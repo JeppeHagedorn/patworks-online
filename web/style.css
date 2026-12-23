@@ -87,6 +87,10 @@ label.button:hover { border-color: var(--ink-2); }
 .visually-hidden:focus-visible + label, input.visually-hidden:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 700px) { .masthead-side { align-items: flex-start; } .file-actions { justify-content: flex-start; } }
 .engine { font: 12px/1.4 var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* Its times differ with every fit, and at these widths the line wraps or not by their digits: the lines it can take are there always, so that a result that comes while something is pressed moves nothing. */
+@media (max-width: 1010px) { .engine { min-height: 2.8em; } }
+@media (max-width: 510px) { .engine { min-height: 4.2em; } }
+@media (max-width: 385px) { .engine { min-height: 5.6em; } }
 
 .error { border: 1px solid var(--critical); border-left-width: 4px; border-radius: 6px; background: var(--surface); padding: 12px 14px; }
 .error strong { display: block; margin-bottom: 2px; }
@@ -109,9 +113,10 @@ input[type="number"], select, button {
   height: 32px;
   padding: 0 8px;
 }
-/* A number field shows its whole value: it is at least --digits wide and grows
-   with what it holds (field-sizing), in the size its text is drawn, so a large
-   axis value or a larger text size is not cut off. --chrome: padding, border
+/* A number field shows its whole value: it is at least --digits wide and as
+   wide as what it holds (field-sizing), in the size its text is drawn, so a large
+   axis value or a larger text size is not cut off. While it is typed in it holds
+   its width (fitNumberFields), and is fitted on Enter and when it is left. --chrome: padding, border
    and the stepping arrows, which some browsers keep inside the field. --fit:
    the characters the field holds (fitNumberFields in analysis.js), which gives
    a long value its width, and room to spare, also where field-sizing is not
@@ -126,6 +131,9 @@ input[type="number"] { --digits: 5; --chrome: 36px; --fit: 0; --room: calc(max(v
    as part of the page, which then scrolls sideways (and lets no select have
    another overflow than visible). Containment keeps it inside. */
 select { contain: layout; }
+/* As wide with a count of one digit as with two, whatever its list says that cannot be chosen: its row must not wrap when a result comes. */
+#lv { width: 14.5em; max-width: 100%; }
+#app.class-mode #lv { width: 17.5em; }
 #cv-folds { --digits: 2; }
 #window-from, #window-to { --digits: 4; }
 #cv-seed { --digits: 6; }
@@ -158,6 +166,14 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .tile-label { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
 .tile-value { font-size: 26px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; }
 .tile-note { font-size: 12px; color: var(--ink-2); min-height: 1.45em; }
+/* The same for the notes in the tiles, which wrap or not by the design's name, what is excluded and the digits of an error:
+   those of a tile lie over the longest texts they can have (data-room, reserveRoom in app.js), which are not seen but give the height. */
+.tile-notes { display: flex; flex-direction: column; gap: 2px; }
+.room { display: grid; font-size: 12px; }
+.room > * { grid-area: 1 / 1; min-width: 0; }
+.room > [data-room] { visibility: hidden; font-style: normal; }
+.room > [data-room]::before { content: attr(data-room); display: block; white-space: pre-line; padding-bottom: 2px; }
+.room.label > [data-room]::before { padding-bottom: 0; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px 16px; }
@@ -265,6 +281,8 @@ td button.row-id { -webkit-tap-highlight-color: transparent; touch-action: manip
 td button.row-id { height: 26px; padding: 0 8px; font-weight: 600; }
 .code-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .code-status { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+#offline-status:empty::before { content: "\00a0"; } /* its line is there from the start: when the text comes, after the start, nothing below moves under a finger */
+@media (max-width: 540px) { #offline-status { min-height: 2.9em; } } /* (it can take two lines here) */
 .code-status.ok { color: var(--ink); }
 .code-status.fail { color: var(--critical); }
 pre.code { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--page); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.5; max-height: 360px; }
@@ -300,7 +318,7 @@ footer strong { color: var(--ink); font-weight: 600; }
   max-width: 260px;
   font-variant-numeric: tabular-nums;
 }
-.tooltip .tip-title { color: var(--ink-2); margin-bottom: 2px; }
+.tooltip .tip-title { color: var(--ink-2); margin-bottom: 2px; white-space: pre-wrap; }
 .tooltip .tip-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .tooltip .tip-row span { color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
 .tooltip .tip-row strong { font-weight: 600; margin-left: 12px; }
@@ -315,12 +333,64 @@ footer strong { color: var(--ink); font-weight: 600; }
 .show-all { height: 44px; margin-top: 6px; }
 .storage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .storage-actions button, #remove-copied { height: 44px; }
-.blind-status ol { max-height: 320px; overflow-y: auto; }
+/* As tall with one entry as with many (about five lines, the latest in view: updateBlind): once locked, every new
+   model adds an entry, and what is below (the buttons that exclude) must not move under a finger when its result comes. */
+.blind-status ol { height: 7.6em; max-height: none; overflow-y: auto; }
 /* Long logs: a change inside a log list is laid out inside it only (a full log can hold thousands of entries). */
 .curation-log ol, .blind-status ol { contain: content; }
 #ask { max-width: min(560px, 92vw); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); padding: 16px; font-size: 14px; }
 #ask::backdrop { background: rgba(0, 0, 0, 0.25); }
 .ask-actions { margin-top: 12px; justify-content: flex-end; }
+.ask-choice { margin-top: 12px; }
+.ask-choice select { height: 44px; max-width: 70vw; }
+/* Batches: the controls of a study that has them, the cross-validation's with them. */
+.batched select, .batched input[type="number"] { height: 44px; }
+.batched .row { flex-wrap: wrap; }
+#batch-controls { flex-basis: 100%; }
+#batch-source { max-width: 280px; }
+#batch-offer { height: 44px; }
+.batch-panel { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--axis); padding: 2px 0 2px 10px; }
+.batch-panel[hidden] { display: none; }
+.batch-panel p { margin: 0; }
+.batch-panel input[type="text"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.batch-panel button, .batch-panel label.button { height: 44px; }
+.batch-panel .batch-problem { color: var(--critical); }
+#batch-unit { font-size: 14px; }
+.batch-refusal p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.batch-refusal .row { flex-wrap: wrap; }
+.batch-refusal button { height: 44px; }
+.batch-refusal input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 240px; min-width: 0; max-width: 520px; }
+/* The Batches card: the map scrolls inside it, the folds' names stay at its left. */
+.split-map { display: flex; overflow: auto; max-height: 75vh; position: relative; }
+.split-map svg { flex: none; display: block; font: 11px var(--font); }
+.split-map text { fill: var(--ink-2); white-space: pre; }
+.split-map .map { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.map-folds { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+path.map-train { fill: var(--series-1); opacity: 0.4; }
+path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
+.split-map .held { fill: var(--series-2); }
+.split-map .test { fill: var(--series-3); }
+.split-map .gap { fill: var(--surface); }
+.split-map .excluded { fill: var(--ink-2); }
+.map-selected { fill: none; stroke: var(--ink); stroke-width: 2; }
+.key.map-train { background: var(--series-1); opacity: 0.4; }
+.key.map-held { background: repeating-linear-gradient(135deg, var(--series-2) 0 3px, var(--surface) 3px 4.5px); }
+.key.map-excluded { background: repeating-linear-gradient(45deg, var(--ink-2) 0 1px, var(--surface) 1px 3.5px); }
+.key.map-test { background: radial-gradient(circle, var(--surface) 1.2px, var(--series-3) 1.6px) 0 0 / 5px 5px; }
+.key.map-both { background: none; border: 2px solid var(--critical); }
+.batch-card.table-first #batch-table-panel { order: 1; }
+.batch-card.table-first #batch-map-more, .batch-card.table-first .split-map { order: 2; }
+.batch-card.table-first .batch-detail { order: 3; }
+/* Names that differ only in their spaces look different: here, in the map and in the table. */
+.batch-detail { margin: 0; min-height: 1.45em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.batch-card summary { line-height: 44px; }
+.batch-table { max-height: 60vh; overflow: auto; }
+.batch-table td { padding-top: 0; padding-bottom: 0; }
+.batch-table td button.row-id { height: 44px; min-width: 44px; max-width: min(40vw, 14em); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.batch-table td:nth-child(5) { white-space: normal; min-width: 6.5em; }
+.batch-table td:last-child { white-space: normal; min-width: 9em; }
+.batch-table th:nth-child(2), .batch-table td:nth-child(2), .batch-table th:last-child, .batch-table td:last-child { text-align: left; }
+#batch-download { height: 44px; }
 .ask-actions button, #outdated-reload { height: 44px; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }

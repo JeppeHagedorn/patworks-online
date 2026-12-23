@@ -403,9 +403,162 @@
     "van-der-voet"
    ],
    "testSet": "blind"
+  },
+  {
+   "file": "v1-batches-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "d5e3398690c13d86f866ffab76cb63940453be7eb900a4ce93759838318281c2",
+   "study": "made-up-batches.csv",
+   "version": 1,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v1-batches-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "3ac924cbd0cd6a3486c4f466b6baced0b38d1e97b2462fa7ca7550b3c5ce6c21",
+   "study": "made-up-batches.csv",
+   "version": 1,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-vdv-batches-wave9-locked.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "653609302d0216a9576cd97759f2349fc2701eb345d20c5237a851dfb5084650",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "van-der-voet"
+   ],
+   "testSet": "locked and shown"
+  },
+  {
+   "file": "v4-whole-batches.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "fef3d407327c335a18d5553dac3943e15224feaa36343a1efa5d4c4c27baa8b2",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-whole-batches-blind.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "6727ade359f6d5a520f019b985e18d35c4257a647575440a7672802df5159ac0",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-rows-batches.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "dbde3ba7920f34f039e530628539944351f562d3dc190f5ecd9ff3e570ee6956",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-rows-batches-blind.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "15254afc6c0a04490b210173cf5d5956fb15b9d39b9967895923e5cb32b35d8b",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-shuffled-batches-locked.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "c127929c0bc4fb4086a05a6cb0a70ef2ac113d942958ea2f0bbaa64ac85f7256",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "locked and shown"
+  },
+  {
+   "file": "v4-voet-batches.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "56e6f276b8790f07e0c8f6c3120a15c6600f4bcc46acc2a0fdf35287054c8a4d",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "van-der-voet",
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-classes-batches-blind.json",
+   "writtenBy": "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead",
+   "sha256": "9c01e0f269b94d0543185ae28e959687d0735edabef10a6e754686277482515b",
+   "study": "made-up-batches.csv",
+   "version": 4,
+   "requires": [
+    "classes",
+    "batches"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-runs-given.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "4ed68b07bebb3f2cf137f2264e9f0c2f11951877330d7f0b9af37476c318738f",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-runs-given-blind.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "79494e3ab94dae30767dd7a5f2efe358b1e5d967afc834a27254bf1e760c190d",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-table-given.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "a69f42bc8abc8b059f91fba04dab0e2b3d6e58f979b381d0b27629fe18c47d1e",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-table-given-blind.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "89c59aade9053674cea6ac9c4a6481e223128e8d6b1a0f9519e19a765241529d",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "blind"
   }
  ],
  "studies": {
-  "made-up.csv": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa"
+  "made-up.csv": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa",
+  "made-up-batches.csv": "a1483cf0f6841e283207b5bb987f821dad8d0a88d89cea8e407b01a753f7bae3"
  }
 }

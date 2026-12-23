@@ -28,7 +28,7 @@ import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } 
 const dir = join(root, "tools/fixtures/saved");
 // The set as it stands. It only grows: change this only after adding files
 // (make_saved_analyses.mjs prints the new line), never to a smaller number.
-const SET = { files: 39, digest: "76e21a0ab4087db712469ca2632bd9f2ba56433abf4598d2198095895a9b4c18" };
+const SET = { files: 53, digest: "efae87ed26b4e5316759404d7f49ad2f7548b5944a5720924020fc377546e290" };
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 
@@ -102,9 +102,12 @@ for (const { file, study, testSet } of index.files) {
     const again = JSON.parse(await saveAnalysis(page));
     // (When a split was applied is a fact about this browser, not about the split.)
     if (saved.split) again.split.appliedAt = saved.split.appliedAt;
-    const same = ["settings", "split", "results", "study"].flatMap((part) => (saved[part] === undefined ? [] : differences(saved[part], again[part], part)));
+    const same = ["settings", "split", "batches", "results", "study"].flatMap((part) => (saved[part] === undefined ? [] : differences(saved[part], again[part], part)));
     check(`${file}: saved again, it has the same settings and results (${count(saved.results)} numbers)`, same.slice(0, 5), []);
-    check(`${file}: saved again, it is of the same version and requires the same`, [again.version, again.requires ?? []], [saved.version, saved.requires ?? []]);
+    // A study with batches says how its design treats them. A file from before could not: it keeps its folds by row and every row equal, labelled.
+    const older = Boolean(again.batches) && !saved.batches;
+    if (older) check(`${file}: from before batches: its design by row, labelled where it splits batches`, [again.batches.whole, again.batches.unit, again.batches.reason, /batches split across folds/.test(await page.textContent("#tile-rmsecv-note"))], [false, "row", "opened from a file saved before the page checked batches", true]);
+    check(`${file}: saved again, it is of the same version and requires the same${older ? ", and batches" : ""}`, [again.version, again.requires ?? []], older ? [4, [...(saved.requires ?? []), "batches"]] : [saved.version, saved.requires ?? []]);
     // The test results: hidden on screen and left out, or shown.
     const tile = await page.innerText(saved.settings.model === "plsda" ? "#ctile-test-ba" : "#tile-rmsep");
     if (testSet === "blind") check(`${file}: its test set stays blind`, [saved.blind.blind, saved.blind.revealed, again.blind.blind, again.blind.revealed, outcomes(again), tile], [true, false, true, false, [], "hidden"]);

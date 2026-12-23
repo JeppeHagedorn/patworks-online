@@ -1,0 +1,195 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "van-der-voet",
+  "batches"
+ ],
+ "savedAt": "2026-12-23T02:36:45.085Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "made-up-batches.csv",
+  "sha256": "a1483cf0f6841e283207b5bb987f821dad8d0a88d89cea8e407b01a753f7bae3"
+ },
+ "batches": {
+  "source": {
+   "kind": "column",
+   "column": "batch"
+  },
+  "readOptions": null,
+  "name": "batch",
+  "labels": {
+   "M1": "B1",
+   "M2": "B1",
+   "M3": "B2",
+   "M4": "B2",
+   "M5": "B2",
+   "M6": "B3",
+   "M7": "B3",
+   "M8": "B3",
+   "M9": "B3",
+   "M10": "B4",
+   "M11": "B4",
+   "M12": "B4",
+   "M13": "B4",
+   "M14": "B4",
+   "M15": "B4",
+   "M16": "B5",
+   "M17": "B5",
+   "M18": "B5",
+   "M19": "B5",
+   "M20": "B5",
+   "M21": "B5",
+   "M22": "B5",
+   "M23": "B5",
+   "M24": "B5",
+   "M25": "B6",
+   "M26": "B6",
+   "M27": "B6",
+   "M28": "B7",
+   "M29": "B7",
+   "M30": "B7",
+   "M31": "B7",
+   "M32": "B7"
+  },
+  "whole": true,
+  "unit": "batch",
+  "reason": null,
+  "scores": {
+   "rmsecv": {
+    "batch": 0.24914813253306864,
+    "row": 0.30534526012129387,
+    "mean": 0.1923587802873385
+   }
+  }
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "pls",
+  "from": 1100,
+  "to": 1490,
+  "cvMethod": "loo",
+  "folds": 5,
+  "seed": 7201,
+  "lv": "vandervoet",
+  "numComponents": 2,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1490, one batch at a time cross-validation.\n// Needs made-up-batches.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = pw.datasets.fromCSV(files[\"made-up-batches.csv\"]).window(1100, 1490);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 4 latent variables: the lowest RMSECV (every batch equal) of 1-10 on the calibration folds, now fixed.\n// Whole batches: batch, one at a time.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"groups\" });\nconst byBatch = await pw.evaluate(cal, cv.predictions, { by: \"group\" }); // .rmseByGroup: equalGroup (every batch equal), pooled (every row equal), meanGroup (mean of batch errors)\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test), { by: \"group\" });\nfitted.dispose();\n\nconsole.log({ rmsecv: byBatch.rmseByGroup, rmsep: evaluation.rmseByGroup });\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, byBatch, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": false,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "rmsecv": 0.30534526012129387,
+  "foldIds": [
+   0,
+   0,
+   1,
+   1,
+   1,
+   2,
+   2,
+   2,
+   2,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4,
+   4
+  ],
+  "outOfFoldPredictions": [
+   6.641706498662993,
+   12.261956459803969,
+   10.271423523070283,
+   7.775748889791347,
+   8.608574676601858,
+   14.362316540960663,
+   6.685265463706438,
+   11.05336928238643,
+   12.90981285877359,
+   12.275210543085622,
+   11.707042551285381,
+   13.779187766467015,
+   5.774665677195133,
+   9.750403477874537,
+   12.017135267712629,
+   7.321558591803555,
+   11.136408700411899,
+   10.222856371044765,
+   7.404583660463796,
+   7.987070286043175,
+   14.102790660134184,
+   12.958191466617436,
+   8.103263238662338,
+   13.685149240406224
+  ],
+  "testPredictions": [
+   14.859811408335588,
+   7.352379554165962,
+   12.344730112920429,
+   6.179966791491938,
+   13.693306034273473,
+   14.15322731669823,
+   7.471154853940426,
+   13.608826810687507
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 24,
+    "rmse": 0.07490565895710731,
+    "bias": -2.0724163126336257e-15,
+    "sep": 0.07651671765363018,
+    "r2": 0.9991876092600066,
+    "referenceSD": 2.6845645411057486,
+    "rpd": 35.83927540965885
+   },
+   "crossValidation": {
+    "n": 24,
+    "rmse": 0.30534526012129387,
+    "bias": -0.1055961794597809,
+    "sep": 0.29266720930754453,
+    "r2": 0.9865004879068998,
+    "referenceSD": 2.6845645411057486,
+    "rpd": 8.79189852182197
+   },
+   "test": {
+    "n": 8,
+    "rmse": 0.1459181122492493,
+    "bias": 0.05417536031419412,
+    "sep": 0.14484326826790303,
+    "r2": 0.9980533605911561,
+    "referenceSD": 3.535594262032096,
+    "rpd": 24.2299890502475
+   }
+  },
+  "rmsep": 0.1459181122492493,
+  "biasTest": 0.05417536031419412,
+  "r2Test": 0.9980533605911561
+ }
+}

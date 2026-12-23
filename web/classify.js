@@ -145,6 +145,11 @@ export function attachClassView(host) {
   const truthOf = (set, index) => (set === "cal" ? C().truth[index] : hidden() ? null : C().testTruth[index]);
   /** Predicted class of a row with the count in use (null: none). */
   const predictedOf = (set, index, k = lv()) => (set === "cal" ? C().calibration[k - 1][index] : C().test[k - 1][index]);
+  /** Whether a row's class is predicted right, at the count in use (null: not known, as the test set while blind). */
+  const agrees = (set, index) => {
+    const [truth, predicted] = [truthOf(set, index), predictedOf(set, index)];
+    return truth === null || predicted === null ? null : truth === predicted;
+  };
 
   /** Colour of a sample by its true class (grey where hidden). */
   function colour(set, index, theme) {
@@ -489,7 +494,7 @@ export function attachClassView(host) {
     const test = host.hasTest();
     const blind = hidden();
     const excluded = r.n - r.nIncluded;
-    const design = req.cvMethod === "loo" ? "leave-one-out" : `${r.cv.numFolds} ${host.cvLabel(req.cvMethod)}`;
+    const design = host.designTile(req);
     $("ctile-lv").textContent = String(k);
     $("ctile-lv-note").textContent =
       req.lv === "auto"
@@ -500,7 +505,7 @@ export function attachClassView(host) {
     $("ctile-cv-acc").textContent = three(r.cv.accuracy[k - 1]);
     $("ctile-cv-acc-note").textContent = `MCC ${three(r.cv.mcc[k - 1])}`;
     $("ctile-test-ba").textContent = !test ? "–" : blind ? "hidden" : three(C().testCurve.balancedAccuracy[k - 1]);
-    $("ctile-test-ba-note").textContent = !test ? "no test set" : blind ? "blind: lock the model to see" : `${r.nTest} test ${info().nouns}`;
+    $("ctile-test-ba-note").textContent = !test ? "no test set" : blind ? "blind: lock the model to see" : [`${r.nTest} test ${info().nouns}`, host.testBatchNote(req)].filter(Boolean).join("; ");
     $("ctile-test-acc").textContent = !test ? "–" : blind ? "hidden" : three(C().testCurve.accuracy[k - 1]);
     $("ctile-test-acc-note").textContent = !test || blind ? "" : `MCC ${three(C().testCurve.mcc[k - 1])}`;
 
@@ -599,7 +604,7 @@ export function attachClassView(host) {
     const pre = host.apiSteps(req.preprocess, ranges).map((s) => s.code);
     const model = (count) => `pw.plsda({ components: ${count}, scale: false, algorithm: 1 })`;
     const def = parseClasses(req.classes);
-    const { needs, source, calibration } = host.dataCode(req, excludedIds);
+    const { needs, source, calibration, design } = host.dataCode(req, excludedIds);
     const labelled =
       def?.kind === "cut"
         ? [
@@ -616,7 +621,7 @@ export function attachClassView(host) {
     const test = host.hasTest();
     const curated = excludedIds.length > 0;
     return [
-      `// ${oneLine(`PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req.cvMethod)} cross-validation.`)}`,
+      `// ${oneLine(`PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req)} cross-validation.`)}`,
       ...needs,
       `const pw = await import(${JSON.stringify(base)});`,
       `await pw.load();`,
@@ -625,6 +630,7 @@ export function attachClassView(host) {
       ...(test ? [`const test = data.role("test");`] : []),
       ``,
       `// Cross-validated over 1-${max} latent variables; bestComponents is the library's choice (highest balanced accuracy, fewest on ties): ${R().cv.best}.`,
+      ...design,
       `const cv = await pw.crossValidate(pw.pipeline(${[...pre, model(max)].join(", ")}), cal, ${host.cvCode(req)});`,
       req.lv === "auto" ? `const k = ${k}; // cv.bestComponents, now fixed` : `const k = ${k}; // chosen by hand`,
       `const template = pw.pipeline(${[...pre, model("k")].join(", ")});`,
@@ -757,7 +763,7 @@ export function attachClassView(host) {
 
   /** Export: Predictions for PLS-DA: the regression columns (empty where they mean nothing), then the classes. */
   function predictionsCsv() {
-    const { cell, num, text } = host.csv;
+    const { cell, num, text, withBatches } = host.csv;
     const k = lv();
     const blind = hidden();
     const tag = host.unitTag();
@@ -778,7 +784,7 @@ export function attachClassView(host) {
       }
       return [cell(host.idOf("cal", i)), "calibration", i + 1, R().cv.foldIds[i] + 1, num(R().y[i]), "", "cross-validation", "", "", "0", "", ...empty6, ...classCells(truth, predicted)];
     });
-    return text(header, rows);
+    return text(...withBatches(header, rows));
   }
 
   /** The results a saved analysis keeps (while blind, without the test metrics). */
@@ -853,5 +859,5 @@ export function attachClassView(host) {
     };
   }
 
-  return { update, clear, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
+  return { update, clear, agrees, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
 }

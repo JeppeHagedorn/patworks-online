@@ -14,8 +14,9 @@
 // each file's commit, SHA-256 and content; the checker holds the size and a
 // checksum of the whole set (SET), which this prints after adding to it.
 //
-// The data are the public beer study in the page and made-up.csv, which is
-// made here by a fixed-seed generator: no measurement is in it.
+// The data are the public beer study in the page, and made-up.csv and
+// made-up-batches.csv, which are made here by a fixed-seed generator: no
+// measurement is in them.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -38,6 +39,8 @@ const PAGES = {
   "v4-classes": "1b1f9f131dc6cfe1c42ed7c685ad37c8c6928230",
   "v4-vdv": "a94f57058f1b9253563da24de74bf64a7cc41be6",
   wave9: "3d2b8f1245d1edec95d2113f29488e17226e54c7", // writes every version and feature
+  batches: "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead", // version 4 with `batches`
+  given: "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b", // batches given in the page, to a file without a column of them
 };
 
 const exclude = (id, reason) => async (page) => {
@@ -54,6 +57,15 @@ const excludeRange = (from, to) => async (page) => {
   await page.click("#exclude-range-button");
   await idle(page);
 };
+const give = (kind, given) => async (page) => {
+  await page.click("#batch-offer");
+  await page.selectOption("#batch-source", kind);
+  await page.waitForSelector(kind === "table" ? 'label[for="batch-table-open"]' : "#batch-given");
+  if (kind === "table") await page.setInputFiles("#batch-table-open", { name: "tanks.csv", mimeType: "text/csv", buffer: Buffer.from(given) });
+  else await page.fill("#batch-given", given);
+  await page.click("#batch-apply"); // (waits until it can be used)
+  await idle(page);
+};
 const choose = (id, value) => async (page) => {
   await page.selectOption(`#${id}`, value);
   await idle(page);
@@ -64,6 +76,13 @@ const cutAt = (cuts) => async (page) => {
   await page.press("#class-cuts", "Enter");
   await idle(page);
   await choose("model", "plsda")(page);
+};
+const byRow = (reason) => async (page) => {
+  await page.uncheck("#batch-whole");
+  await page.waitForSelector("#batch-refusal:not([hidden])");
+  await page.fill("#batch-reason", reason);
+  await page.click("#batch-anyway");
+  await idle(page);
 };
 
 /** The files: `query` (settings in the address), `steps` (the page's controls), `split` ({ method, space, test }), `study` (null: beer). */
@@ -93,6 +112,27 @@ add("wave9", "v3-chain", { query: `pre=${encodeURIComponent("airpls(1e5)>emsc(2)
 add("wave9", "v4-own", { study: "made-up.csv", steps: [choose("class-source", "column"), choose("model", "plsda"), choose("lv", "3")] });
 add("wave9", "v4-all", { study: "made-up.csv", split: { method: "kennard-stone", space: "file", test: 8 }, steps: [exclude("M5", "made up"), choose("pre-spikes", "median"), choose("class-source", "column"), choose("model", "plsda")] });
 add("wave9", "v4-vdv-own-split", { study: "made-up.csv", split: { method: "duplex", space: "scores", test: 8 }, steps: [choose("pre-filter", "whittaker"), choose("lv", "vandervoet")] });
+// A study with batches, by the page of wave 9: folds by row, every row equal (the van der Voet rule by group).
+add("wave9", "v1-batches", { study: "made-up-batches.csv", steps: [choose("lv", "3")] });
+add("wave9", "v4-vdv-batches", { study: "made-up-batches.csv", steps: [choose("lv", "vandervoet")] }, ["locked"]);
+// Batches of 2, 3, 4, 6 and 9 rows: whole, one at a time; and split across folds for a reason.
+add("batches", "v4-whole", { study: "made-up-batches.csv", steps: [choose("lv", "3")] });
+add("batches", "v4-rows", { study: "made-up-batches.csv", steps: [byRow("made up: subsamples of one tank"), choose("batch-unit", "row"), choose("lv", "3")] });
+add("batches", "v4-shuffled", { study: "made-up-batches.csv", steps: [exclude("M5", "made up"), choose("cv-method", "kfold"), choose("batch-unit", "mean")] }, ["locked"]);
+add("batches", "v4-voet", { study: "made-up-batches.csv", steps: [choose("lv", "vandervoet")] }, [false]);
+add("batches", "v4-classes", { study: "made-up-batches.csv", steps: [choose("class-source", "column"), choose("model", "plsda"), choose("lv", "2")] }, [true]);
+// Batches of 8 rows of the file (their test rows shared), and from a table of ids: 3 batches of 8 calibration rows.
+add("given", "v4-runs", { study: "made-up.csv", steps: [give("runs", "8"), choose("lv", "3")] });
+add("given", "v4-table", { study: "made-up.csv", steps: [give("table", `id,tank\n${Array.from({ length: 32 }, (_, i) => `M${i + 1},${i % 4 === 3 ? "T9" : `T${(i % 4) + 1}`}`).join("\n")}\n`), choose("lv", "3")] });
+
+/** The same kind of spectra in batches: 24 calibration rows in 5 batches of unequal size, 8 test rows in 2. */
+function madeUpBatches() {
+  const axis = Array.from({ length: 40 }, (_, k) => 1100 + 10 * k);
+  const { y, rows } = synthetic({ count: 32, axis, seed: 20261223 });
+  const batches = [2, 3, 4, 6, 9, 3, 5].flatMap((size, b) => Array(size).fill(`B${b + 1}`));
+  const lines = rows.map((row, i) => [`M${i + 1}`, i < 24 ? "calibration" : "test", batches[i], y[i], y[i] < 10 ? "low" : "high", ...row.map((v) => v.toFixed(5))].join(","));
+  return `${["id", "role", "batch", "made-up content (%)", "class", ...axis].join(",")}\n${lines.join("\n")}\n`;
+}
 
 /** 32 made-up spectra of 40 points with a response and a class, 8 of them test rows. */
 function madeUp() {
@@ -132,14 +172,15 @@ async function write(browser, origin, file, errors) {
 }
 
 mkdirSync(dir, { recursive: true });
-const csv = join(dir, "made-up.csv");
-if (!existsSync(csv)) writeFileSync(csv, madeUp());
+const studies = { "made-up.csv": madeUp, "made-up-batches.csv": madeUpBatches };
+for (const [name, make] of Object.entries(studies)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), make());
 const indexPath = join(dir, "index.json");
 const index = existsSync(indexPath)
   ? JSON.parse(readFileSync(indexPath, "utf8"))
   : { _: "Saved analyses written by the page of the commit named (tools/make_saved_analyses.mjs), opened by tools/check_saved_analyses.mjs. Never edit or rewrite one.", files: [] };
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
-if (!index.studies) index.studies = { "made-up.csv": sha256(readFileSync(csv, "utf8")) };
+index.studies ??= {};
+for (const name of Object.keys(studies)) index.studies[name] ??= sha256(readFileSync(join(dir, name), "utf8"));
 
 const browser = await launchBrowser();
 const errors = [];

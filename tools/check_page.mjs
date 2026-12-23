@@ -155,6 +155,44 @@ const idle = (target) =>
   });
 /** The page has read its build and redrawn for it (the last redraw of a start). */
 const buildShown = (target) => target.waitForFunction(() => / · build \S/.test(document.getElementById("engine").textContent), null, { timeout: 30000 });
+/** What a page holds of its blind mode, in its state and its stored record, for a failure's report. */
+const blindReport = (target) =>
+  target.evaluate(() => {
+    const page = globalThis.patworksPage;
+    const { blind, revealed, audit, exposures, curationLog } = page.state();
+    return JSON.stringify({ blind, revealed, audit, exposures, curationLog, model: Boolean(page.numbers()), busy: document.body.dataset.busy ?? null, engine: page.engine(), tapped: globalThis.tapped, stored: Object.fromEntries(Object.entries(localStorage).filter(([key]) => /:logs:v4$|:shown|notes/.test(key))) });
+  });
+/**
+ * Tap Lock and show test results, and wait until they are shown. A tap whose
+ * click lands beside the button (the page moved between the touch and its
+ * click) is a fault of the page: it fails here, with where the button was and
+ * what got the click, and the button is then pressed by code so that the rest
+ * still says something.
+ */
+const lockByTap = async (target) => {
+  await target.evaluate(() => {
+    const top = () => Math.round(document.getElementById("reveal").getBoundingClientRect().y + scrollY);
+    globalThis.tapped = [`button at ${top()}`];
+    for (const type of ["touchstart", "touchend", "click"]) addEventListener(type, (event) => globalThis.tapped.push(`${type} on ${event.target.id || event.target.tagName}, button at ${top()}`), { capture: true, once: true });
+  });
+  await target.locator("#reveal").tap();
+  const shown = await target.waitForFunction(() => globalThis.patworksPage.state().revealed, null, { timeout: 5000 }).then(() => true, () => false);
+  if (shown) return;
+  check("a tap on Lock and show test results locks", await blindReport(target), "locked");
+  await target.evaluate(() => document.getElementById("reveal").click());
+};
+/** A study with batches in the design of the page before it kept them whole: 5 venetian blinds by row, every row equal, for a typed reason. */
+const byRow = async (target) => {
+  await target.uncheck("#batch-whole");
+  await target.selectOption("#batch-unit", "row");
+  await target.selectOption("#cv-method", "venetian");
+  await target.fill("#cv-folds", "5");
+  await target.press("#cv-folds", "Enter");
+  await idle(target);
+  await target.fill("#batch-reason", "to compare with the design by row");
+  await target.click("#batch-anyway");
+  await idle(target);
+};
 const settleAfter = (proto, names, pageOf) => {
   for (const name of names) {
     const original = proto[name];
@@ -431,7 +469,7 @@ const tapBlind = async (chart, set, index) => {
   return blind.evaluate(() => globalThis.patworksPage.state().selected?.set ?? null);
 };
 check("blind: tapping where T2's residual would be does not select a test beer", (await tapBlind("residuals", "test", 1)) === "test", false);
-await blind.locator("#reveal").tap();
+await lockByTap(blind);
 check("blind: Lock and show test results reveals RMSEP", await blind.textContent("#tile-rmsep"), "0.792");
 check("blind: the lock is logged with its model", /SNV, 400–2250 nm, 4 LV, venetian blinds \(5 folds\): locked/.test(await blind.textContent("#blind-status")), true);
 await blind.selectOption("#lv", "7");
@@ -952,7 +990,7 @@ check(
   [(await blindLog()).length, /C5 excluded, [^;]*$/.test(await bc.textContent("#curation-log li")), await bc.textContent("#tile-rmsep")],
   [0, true, "hidden"],
 );
-await bc.locator("#reveal").tap();
+await lockByTap(bc);
 await bcSelect(6);
 await bc.locator("#exclude-reason").fill("after the test set");
 await bc.locator("#exclude-sample").tap();
@@ -1025,7 +1063,7 @@ const saveFrom = async (target) => {
 // 1, 2, 3: a file never rewrites or displaces this browser's log entries,
 // and the exclusions it changes are logged.
 await ready(rv, `${origin}/?blind=1&lv=4`);
-await rv.locator("#reveal").tap();
+await lockByTap(rv);
 await rv.locator("#curation-form-panel summary").tap();
 await rv.selectOption("#exclude-id", "C7");
 await rv.fill("#exclude-id-reason", "after the test set");
@@ -1041,6 +1079,7 @@ const genuineBlind = (await blindLines(rv)).find((t) => /sample excluded after t
 const forged = structuredClone(genuine);
 forged.curation.log[0] = { ...forged.curation.log[0], testSeen: false, reason: "decided before unblinding" };
 const forgedExposure = forged.blind.exposures.find((e) => /sample excluded after/.test(e.how));
+check("review 14: ... and the saved file holds its blind-mode entry", forgedExposure ? "held" : await blindReport(rv), "held");
 forgedExposure.model = "SNV, 400–2250 nm, 4 LV; nothing excluded";
 const forgedStatus = await openIn(rv, "forged.json", forged);
 const afterForge = await curationLines(rv);
@@ -1127,7 +1166,7 @@ for (const tab of [tabA, tabB]) tab.on("pageerror", (error) => errors.push(`tabs
 await ready(tabA, `${origin}/?blind=1&lv=4`);
 await ready(tabB, `${origin}/?lv=4`);
 check("review 4: tab B starts blind from storage", await tabB.textContent("#tile-rmsep"), "hidden");
-await tabA.locator("#reveal").tap();
+await lockByTap(tabA);
 await tapIn(tabB, "predicted", "cal", 6);
 await tabB.locator("#exclude-sample").tap();
 const storedTabs = await tabB.evaluate(() => {
@@ -1746,6 +1785,12 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     [/strip a leading apostrophe/.test(readme), /remove\nthe first character of a text cell only where it is an apostrophe followed by\n`=`, `\+`, `-`, `@`, a tab, a carriage return or another apostrophe/.test(readme), /`pw\.datasets\.fromCSV`\nreads spectra and cannot read them/.test(readme)],
     [false, true, true],
   );
+  const moves = /A result can still move the buttons[^]*?\n\n(- [^]*?)\n\n/.exec(readme) ?? ["", ""];
+  check(
+    "the README says that a result can still move the buttons that exclude, what to do, and names the selected sample, the preprocessing, the blind-mode log and a full storage among the cases, not as a complete list",
+    [/wait for the result/.test(moves[0]), /not a complete\s+list/.test(moves[0]), ...[/a sample is selected/, /preprocessing/, /number of entries/, /201st entry/, /storage is full/].map((named) => named.test(moves[1]))],
+    Array(7).fill(true),
+  );
 }
 
 // ------------------------------------------------------------------
@@ -2291,6 +2336,67 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
     [offered, removal, other6.curation.filter((e) => !e.imported).map((e) => e.action), await excludedNow(tab)],
     [1, 0, ["summary"], ["C10", "C12"]],
   );
+  check(
+    "review6 4: ... and the summary says that test results had been seen, as every entry it replaces did (this study never had blind mode on)",
+    [other6.exposures.length, other6.curation.find((e) => e.action === "summary").testSeen, /Summary of 8 earlier entries.*; test results had been seen/.test((await tab.evaluate(() => globalThis.patworksPage.logLines("curation"))).join("\n"))],
+    [0, true, true],
+  );
+  await context.close();
+}
+// ... and what a question asks about one study is not done to another that came on screen while it was open (a file chosen before opens then), nor to that one as "another study".
+for (const asked of ["summarise this study's logs", "Save the history of beer, then summarise its logs"]) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  const busyLog = async (prefix) => {
+    for (const n of [4, 6, 8]) await exclude2(tab, `${prefix}${n}`, "a long reason to take some room in the log of this study");
+    for (const n of [4, 6]) {
+      await tab.locator(`#curation-list button[data-key="restore:${prefix}${n}"]`).click();
+      await idle(tab);
+    }
+  };
+  await busyLog("C");
+  const rows = Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","));
+  const file = Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...rows].join("\n"));
+  await tab.setInputFiles("#spectra-open", { name: "asked.csv", mimeType: "text/csv", buffer: file });
+  await tab.waitForFunction(() => /^Opened asked\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  await busyLog("S");
+  await fillStorage(tab);
+  await exclude2(tab, "S10");
+  const records = () => tab.evaluate(() => Object.entries(localStorage).filter(([key]) => /:logs:v4$/.test(key)).sort().join("\n"));
+  const before = await records();
+  await tab.locator("#storage-warning button", { hasText: asked }).click();
+  await tab.locator("#ask[open]").waitFor();
+  await tab.evaluate(() => document.getElementById("study-beer").click());
+  await tab.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers());
+  await answer(tab, true);
+  await tab.waitForFunction(() => /opened before it could be stored/.test(document.getElementById("curation-status").textContent), null, { timeout: 10000 }).catch(() => {});
+  check(`two studies: "${asked}" asked for on another study and answered once beer is on screen: no log changes, and the page says so`, [(await records()) === before, /summarised: .*opened before it could be stored\. Nothing changed\.$/.test(await tab.textContent("#curation-status"))], [true, true]);
+  // Beer opened in the moment between the summary being stored and the page hearing of it: it is not said that nothing was.
+  await tab.setInputFiles("#spectra-open", { name: "asked.csv", mimeType: "text/csv", buffer: file });
+  await tab.waitForFunction(() => globalThis.patworksPage.split().key !== "beer" && globalThis.patworksPage.numbers(), null, { timeout: 30000 });
+  await idle(tab);
+  await exclude2(tab, "S12");
+  await tab.locator("#storage-warning button", { hasText: asked }).click();
+  await tab.locator("#ask[open]").waitFor();
+  await tab.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request = async (...args) => {
+      navigator.locks.request = request;
+      const done = await request(...args);
+      globalThis.storedNow = true;
+      await new Promise((resolve) => (globalThis.tellPage = resolve));
+      return done;
+    };
+  });
+  await tab.evaluate(() => document.getElementById("ask-yes").click()); // (a click of Playwright's would wait for the page to be idle)
+  await tab.waitForFunction(() => globalThis.storedNow, null, { timeout: 30000 });
+  await tab.evaluate(() => document.getElementById("study-beer").click());
+  await tab.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers());
+  await tab.evaluate(() => globalThis.tellPage());
+  await idle(tab);
+  check(`two studies: "${asked}", and beer opened just after that was stored: it is, and the page does not say that it was not`, [(await records()) !== before && /"action":"summary"/.test(await records()), /could not|opened before it could be stored/.test(await tab.textContent("#curation-status"))], [true, false]);
   await context.close();
 }
 // 5: the warning tells the real situation; it clears once a remedy freed room; a file that can never fit is refused at once.
@@ -3024,9 +3130,16 @@ const openAnalysisIn = async (path) => {
   await idle(inst);
   return inst.textContent("#file-status");
 };
-const openSet = async (files) => {
+/** `asked`: the page asks which column holds the batches (this is what it says); none is chosen. */
+const openSet = async (files, asked = null) => {
   await inst.evaluate(() => (document.getElementById("file-status").textContent = ""));
   await inst.setInputFiles("#spectra-open", asInputs(files));
+  if (asked) {
+    await inst.waitForSelector("#ask[open]", { timeout: 30000 });
+    const question = await inst.textContent("#ask");
+    check("instrument: asked which column holds the batches", asked.test(question) ? true : question, true);
+    await inst.click("#ask-no");
+  }
   await inst.waitForFunction(() => /^(Opened|.* not opened)/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
   await idle(inst);
   return inst.textContent("#file-status");
@@ -3046,8 +3159,15 @@ const scriptAgrees = async (what) => {
   const status = await inst.textContent("#script-status");
   const outputs = await inst.locator("#script-output pre").allTextContents();
   if (!/^Done/.test(status)) return check(`${what}: the generated script runs`, [status, outputs.slice(-1)], ["Done", []]);
-  const summary = JSON.parse(outputs[0]);
+  // With batches, the errors by batch are printed before the summary.
+  const batches = Boolean(page.units);
+  const summary = JSON.parse(outputs[batches ? 1 : 0]);
   const predictions = JSON.parse(outputs[outputs.length - 1]);
+  if (batches) {
+    const byBatch = JSON.parse(outputs[0]);
+    const gaps = [["batch", "equalGroup"], ["row", "pooled"], ["mean", "meanGroup"]].flatMap(([unit, field]) => [byBatch.rmsecv[field] - page.units[unit].rmsecv, ...(test ? [byBatch.rmsep[field] - page.units[unit].rmsep] : [])]);
+    check(`${what}: ... and its errors by batch`, gaps.every((gap) => Math.abs(gap) <= 1e-12) ? true : gaps, true);
+  }
   let worst = Math.abs(summary.rmsecv - page.rmsecv);
   if (test) worst = Math.max(worst, Math.abs(summary.rmsep - page.rmsep));
   predictions.oof.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.outOfFold[i]))));
@@ -3125,7 +3245,7 @@ check(
 check(
   "instrument: two SPC multifiles with a table open, with their batches",
   await openSet(fixtures.spc),
-  "Opened 2 SPC files and fat.csv: 13 spectra of 101 points (1100–1300 nm), 11 calibration, 2 test, 2 groups (batch). They stay on this device.",
+  "Opened 2 SPC files and fat.csv: 13 spectra of 101 points (1100–1300 nm), 11 calibration, 2 test, 2 groups (batch). The cross-validation keeps batches whole: one batch at a time. They stay on this device.",
 );
 await scriptAgrees("instrument: SPC");
 const [spcSaved] = await Promise.all([inst.waitForEvent("download"), inst.locator("#analysis-save").tap()]);
@@ -3192,12 +3312,12 @@ const refusals2 = [
     /were not opened: 10 spectra have no row in refs\.csv \(s01\.jdx, s02\.jdx, s03\.jdx, s04\.jdx, s05\.jdx, …\)\. The ids are file names, not titles, because a title repeats: "Sample 04" \(s04\.jdx, s05\.jdx\); titles become ids only when every spectrum read together has a different one\./,
   ],
   ["a reference column that counts the rows", [...jcampOnly, { name: "count.csv", buffer: Buffer.from(["Sample,Nr", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i + 1}`)].join("\n")) }], /were not opened: AMBIGUOUS_RESPONSE: count\.csv: The column "Nr" counts the rows \(1, 2, 3, \.\.\.\): is it a sample number\?/],
-  ["two group columns, in the page's words", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: in grp\.csv, several columns could define the groups \("Batch", "Run"\); keep one of them in the table, or rename the others\.$/],
-  ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/],
+  ["two group columns, neither chosen", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: no column of batches was chosen in grp\.csv\. Nothing changed\.$/, /grp\.csv has several columns of batches\./],
+  ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/, /wide\.csv has 2 columns besides the spectra that could be the reference values\./],
   ["a spectra CSV picked as the table, briefly", [fixtures.jcamp[0], { name: "beer.csv", buffer: Buffer.from(beerText) }], /^s01\.jdx and beer\.csv were not opened: beer\.csv holds spectra \(926 columns headed by numbers\), not reference values\. Open a spectra CSV file on its own; with instrument files, pick a reference table: an id column and one column of reference values\.$/],
 ];
-for (const [what, files, pattern] of refusals2) {
-  const message = await openSet(files);
+for (const [what, files, pattern, asked] of refusals2) {
+  const message = await openSet(files, asked);
   check(`instrument: refused, ${what}`, pattern.test(message) ? true : message, true);
 }
 check("instrument: after the refusals the study on screen is unchanged", await inst.evaluate(() => globalThis.patworksPage.numbers().key), keyBefore);
@@ -3375,9 +3495,13 @@ await instrumentContext.close();
     "readers: twelve OPUS files with their table open, naming the block read",
     await openReaders(readerSets.opus),
     "Opened 12 OPUS files and protein.csv: 12 spectra of 101 points (9000–7000 cm^-1), 9 calibration, 3 test, 2 groups (Lot). 3 matched their rows by file name. " +
-      'OPUS block read: "a" (PATworks\' automatic choice). They stay on this device.',
+      'OPUS block read: "a" (PATworks\' automatic choice). The cross-validation keeps batches whole: one batch at a time. They stay on this device.',
   );
-  check("readers: …the axis and the response from the files", [await rd.textContent("#window-legend"), await rd.textContent("#tile-rmsep-note")], ["Window (cm^-1)", "%, 3 test samples"]);
+  check(
+    "readers: …the axis and the response from the files, and the batches (lots) the test samples share",
+    [await rd.textContent("#window-legend"), (await rd.textContent("#tile-rmsep-note")).replace(/\d\.\d{3}/g, "#")],
+    ["Window (cm^-1)", "%, 3 test samples; every batch equal; every row #, mean of batches #; 2 of 2 test batches are also in calibration: not an error for new batches"],
+  );
   check("readers: …every file is attached to the script cell, OPUS files as bytes", (await rd.textContent("#script-files")).match(/\.(0|1|opus) \(\d+ kB, bytes\)/g)?.length, 12);
   await sameAsNode(
     "readers: OPUS",
@@ -5354,6 +5478,7 @@ await broken.close();
     await gp.setInputFiles("#spectra-open", { name: "beer-batches.csv", mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) });
     await gp.waitForFunction(() => /^Opened beer-batches/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
     await idle(gp);
+    await byRow(gp);
     await gp.selectOption("#lv", "4");
     await gp.locator("#checks-panel > summary").tap();
     await gp.waitForFunction(() => globalThis.patworksModelChecks);
@@ -5375,7 +5500,7 @@ await broken.close();
     if (count >= 7) {
       check(
         "checks groups: 8 batches of 5 are shuffled whole (= pw.permutationTest with groups: true), and said so in the page's terms",
-        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /do not keep a group together/.test(text), /method: "groups"/.test(text)],
+        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /does not keep batches whole/.test(text), /method: "groups"/.test(text)],
         [true, groupedApi.pValue, true, 8, true, true, false],
       );
     } else {
@@ -5533,6 +5658,7 @@ await broken.close();
     await rp.evaluate(() => [document.getElementById("lv").value, globalThis.patworksPage.state().lv, globalThis.patworksPage.numbers().vanDerVoet?.units, document.getElementById("error").hidden]),
     ["vandervoet", "vandervoet", 20, true],
   );
+  await byRow(rp);
   await rp.selectOption("#pre-scatter", "none");
   await rp.selectOption("#lv", "vandervoet");
   const batchRule = await rp.evaluate(() => globalThis.patworksPage.numbers());

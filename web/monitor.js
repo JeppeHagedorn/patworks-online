@@ -559,8 +559,8 @@ function sourceCode(plan, name, order = "name") {
   if (plan.example === "beer-test") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("test");`] };
   if (plan.csv) {
     const file = `files[${codeString(plan.csv)}]`;
-    const { response, ignore } = plan.csvOptions ?? {};
-    const options = `{ name: ${codeString(plan.csv)}${response === undefined ? "" : `, response: ${codeString(response)}`}${ignore ? `, ignore: ${names(ignore)}` : ""} }`;
+    const { response, ignore, group } = plan.csvOptions ?? {};
+    const options = `{ name: ${codeString(plan.csv)}${response === undefined ? "" : `, response: ${codeString(response)}`}${group === undefined ? "" : `, group: ${codeString(group)}`}${ignore ? `, ignore: ${names(ignore)}` : ""} }`;
     if (plan.orderColumn === undefined) return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(${file}, ${options});`] };
     return {
       needs: [plan.csv],
@@ -582,7 +582,7 @@ function sourceCode(plan, name, order = "name") {
   const needs = [...(plan.jcamp ?? []), ...(plan.spc ?? []), ...(plan.opus ?? []), ...(plan.mrspectra ?? []).flat(), ...(plan.table ? [plan.table] : [])];
   const read = reads.length > 1 ? `pw.datasets.stack([\n  ${reads.join(",\n  ")},\n])` : reads[0];
   const raw = `${name}Read`;
-  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${codeString(plan.table)}], { name: ${codeString(plan.table)} });`] : [])];
+  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${codeString(plan.table)}], { name: ${codeString(plan.table)}${plan.group === undefined ? "" : `, group: ${codeString(plan.group)}`} });`] : [])];
   if (order === "none") return { needs, lines: [...lines, `const ${name} = ${raw};`] };
   return {
     needs,
@@ -1065,12 +1065,17 @@ function calibrationParts(c) {
   const unit = c.responseUnit ? ` ${c.responseUnit}` : "";
   const cv = { venetian: "venetian blinds", contiguous: "contiguous blocks", kfold: "shuffled k-fold", loo: "leave-one-out" }[c.settings.cvMethod];
   const fit = c.residualSource === "fit";
+  // A saved analysis with batches: its folds, and that the numbers here count every row alike whatever its unit.
+  const batches = c.settings.batches;
+  const design = batches?.whole
+    ? `${{ venetian: "every k-th batch", contiguous: "neighbouring batches", kfold: "shuffled batches", loo: "one batch at a time" }[c.settings.cvMethod]}, ${c.numFolds} folds, as saved; every row equal`
+    : `${cv}${c.settings.cvMethod === "loo" ? "" : `, ${c.numFolds} folds`}${batches?.divided ? ", batches split across folds" : ""}${batches ? "; every row equal" : ""}`;
   const parts = [
     strong(capital(modelWords(c))),
     ` on ${c.rows} calibration rows of ${c.studyName ?? "the study"}${c.settings.excluded?.length ? ` (${c.settings.excluded.length} excluded as in the analysis)` : ""}. `,
     fit
       ? `No cross-validation: RMSEC ${fixed(c.rmsec, 4)}${unit}; SD of the fit residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference, narrower than cross-validated residuals, so the charts alarm sooner. `
-      : `RMSECV ${fixed(c.rmsecv, 4)}${unit} (${cv}${c.settings.cvMethod === "loo" ? "" : `, ${c.numFolds} folds`}); SD of the cross-validated residuals ${fixed(c.residualSd, 4)}${unit}: the charts' reference. `,
+      : `RMSECV ${fixed(c.rmsecv, 4)}${unit} (${design}); SD of the cross-validated residuals ${fixed(c.residualSd, 4)}${unit}${batches ? ", every row equal" : ""}: the charts' reference. `,
   ];
   if (c.ignoredExclusions?.length) {
     const ids = c.ignoredExclusions;
@@ -1883,7 +1888,7 @@ function chartCode() {
   const lv = s.lv === "auto" ? "/* the lowest RMSECV: fit the calibration to fix it */ 4" : s.lv;
   const calls = c?.stepsCode ?? preprocessCalls(isPreprocessToken(s.preprocess) ? s.preprocess : "none", null);
   const model = s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
-  const cv = s.cvMethod === "loo" ? `{ method: "loo" }` : s.cvMethod === "kfold" ? `{ method: "kfold", folds: ${s.folds}, seed: ${s.seed} }` : `{ method: "${s.cvMethod}", folds: ${s.folds}, blockSize: 1 }`;
+  const cv = s.batches?.whole ? `{ foldIds }` : s.cvMethod === "loo" ? `{ method: "loo" }` : s.cvMethod === "kfold" ? `{ method: "kfold", folds: ${s.folds}, seed: ${s.seed} }` : `{ method: "${s.cvMethod}", folds: ${s.folds}, blockSize: 1 }`;
   const study = spec.source === "beer" || (spec.source === "analysis" && !c?.plan) ? { lines: [`const study = await pw.datasets.load("beer");`], needs: [] } : sourceCode(c?.plan, "study", "none");
   const seqSummary = chartState.seqSummary;
   const seqOrder = !seqSummary ? "none" : seqSummary.csv || seqSummary.example ? "none" : $("seq-order").value === "time" && seqSummary.timed ? "time" : "name";
@@ -1905,6 +1910,7 @@ function chartCode() {
       ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst cal = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
       : `const cal = data.role("calibration");`,
     `const template = pw.pipeline(${[...calls.map(callCode), model].join(", ")});`,
+    ...(s.batches?.whole ? [oneLine(`// The folds of the saved analysis, one per calibration row: they keep whole batches (${s.batches.name}) together.`), `const foldIds = [${s.batches.foldIds.join(", ")}];`] : []),
     ...(crossValidated ? [`const cv = await pw.crossValidate(template, cal, ${cv});`] : []),
     `const fitted = await template.fit(cal);`,
     ...(crossValidated ? [`print(\`RMSECV \${cv.rmse.toFixed(4)}\`);`] : []),
@@ -2232,7 +2238,7 @@ wireCopy("batch-copy", "batch-code");
 // ================================================================== offline
 
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this view. */
-const OFFLINE_PROTOCOL = 10;
+const OFFLINE_PROTOCOL = 11;
 
 async function registerOffline() {
   const status = $("offline-status");

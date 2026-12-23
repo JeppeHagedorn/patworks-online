@@ -103,13 +103,17 @@ export function acceptMinusSign(root) {
  * Tell the style sheet how many characters each number field in the document
  * holds (--fit, see style.css), so that a field is as wide as its value also
  * in a browser without CSS field-sizing: at the start, for fields added later,
- * and when a value is set by code. A field being typed in keeps its width: it
- * is fitted on Enter (wider only) and when it is left. Then, and to become
- * narrower, it waits a moment, and as long as something is pressed (pressing a
- * button is what leaves the field, and a button that moves before the release
- * gets no click) or another number field has the focus (it would be moved while
- * it is typed in). The field keeps its very width until then, also when the
- * page corrects its value (the window's limits). The width is in the field's own
+ * and when a value is set by code. A field with the focus holds its width, in
+ * every browser: one that grows as it is typed in moves what is beside it, and
+ * itself when its row then wraps (which fields have room depends on the page's
+ * width and the font). A longer number scrolls inside it, the end typed last in
+ * view. It is fitted on Enter (wider only) and when it is left. Then, and to
+ * become narrower, it waits a moment, and as long as something is pressed
+ * (pressing a button is what leaves the field, and a button that moves before
+ * the release gets no click) or a number field has the focus (another would be
+ * moved while it is typed in; this one is fitted when it is left again). The
+ * field keeps its very width until then, also when the page corrects its value
+ * (the window's limits). The width is in the field's own
  * characters, so it follows the text size by itself. Text that is not a number
  * cannot be read (the value is then empty): the field is widened until it no
  * longer cuts it off.
@@ -118,24 +122,30 @@ export function fitNumberFields(document) {
   const isNumber = (node) => node?.tagName === "INPUT" && node.type === "number";
   const fitted = (field) => Number(field.style.getPropertyValue("--fit"));
   const cutsOff = (field) => field.scrollWidth > field.clientWidth;
+  const hold = (field) => field.offsetWidth && (field.style.width = `${field.getBoundingClientRect().width}px`);
+  const typedIn = () => (isNumber(document.activeElement) ? document.activeElement : null);
   const waiting = new WeakSet();
   const later = (field) => {
     if (waiting.has(field)) return;
     waiting.add(field);
     setTimeout(() => {
       waiting.delete(field);
-      const typing = document.activeElement;
-      if (document.querySelector(":active") || (typing !== field && isNumber(typing))) return later(field);
+      if (field === typedIn()) return;
+      if (document.querySelector(":active") || typedIn()) return later(field);
       field.style.width = "";
-      if (field === document.activeElement) return;
       if (!field.validity.badInput) field.style.setProperty("--fit", field.value.length);
       else for (let n = fitted(field); n < 40 && cutsOff(field); ) field.style.setProperty("--fit", ++n);
     }, 300);
   };
   const fit = (field) => {
     const more = field.value.length - fitted(field);
-    if (more > 0 && !waiting.has(field)) field.style.setProperty("--fit", field.value.length);
-    else if (more < 0) later(field);
+    const typing = typedIn();
+    if (more > 0 && (typing === field || (!typing && !waiting.has(field)))) {
+      const { width } = field.style;
+      field.style.width = "";
+      field.style.setProperty("--fit", field.value.length);
+      if (width) hold(field);
+    } else if (more) later(field);
   };
   const fitIn = (root) => (isNumber(root) ? [root] : root.getElementsByTagName?.("input") ?? []);
   const fitAll = (roots) => roots.forEach((root) => [...fitIn(root)].filter(isNumber).forEach(fit));
@@ -149,13 +159,14 @@ export function fitNumberFields(document) {
     },
   });
   new MutationObserver((changes) => changes.forEach((change) => fitAll([...change.addedNodes]))).observe(document, { childList: true, subtree: true });
+  document.addEventListener("focusin", (event) => isNumber(event.target) && hold(event.target));
   document.addEventListener("focusout", (event) => isNumber(event.target) && later(event.target));
   // On leaving a field, change comes before focusout. Heard before the page's own listeners, which may set the field's value.
   document.addEventListener(
     "change",
     ({ target }) => {
       if (!isNumber(target) || target === document.activeElement) return;
-      if (target.offsetWidth) target.style.width = `${target.getBoundingClientRect().width}px`;
+      hold(target);
       later(target);
     },
     true,
@@ -230,22 +241,39 @@ export async function candidateCurve(pw, data, pre, model, cv) {
   }
 }
 
-/** The van der Voet choice on a pw.crossValidate result of `data` (its groups, when they repeat, keep one sign). */
-export async function curveVanDerVoet(pw, data, cv) {
-  const { codes, units } = replicateUnits(data.groups ?? null, Array.from({ length: data.rows }, (_, i) => i));
+/**
+ * The RMSECV curves of a pw.crossValidate result of `data` in the three
+ * units, from its out-of-fold predictions. `batches`: { unit, codes }, a code
+ * per row of `data` (batches.js batchCodes).
+ */
+export const crossValidatedUnits = (data, cv, { codes }) => ({ ...unitCurves(data.y, cv.outOfFold.map((values) => Float64Array.from(values)), codes), row: Float64Array.from(cv.rmsecv) });
+
+/**
+ * The van der Voet choice on a pw.crossValidate result of `data` (its groups,
+ * when they repeat, keep one sign). With `batches` ({ unit, codes }) it is
+ * the rule analyze() applies in that unit: every batch equal scales each
+ * row's error to its batch's share; the mean of the batches' errors has no
+ * such test, and null is returned.
+ */
+export async function curveVanDerVoet(pw, data, cv, batches = null) {
+  if (batches?.unit === "mean") return null;
+  const { codes, units } = replicateUnits(batches ? batches.codes : (data.groups ?? null), Array.from({ length: data.rows }, (_, i) => i));
+  const curve = batches ? crossValidatedUnits(data, cv, batches)[batches.unit] : cv.rmsecv;
+  const scales = batches?.unit === "batch" ? equalBatchScales(batches.codes) : null;
+  const scaled = scales ? (values) => Float64Array.from(values, (value, i) => value * scales[i]) : (values) => values;
   const v = VAN_DER_VOET;
   // vanDerVoetChoice() asks for the p-values one by one; pw's test is asynchronous, so they are looked up.
   const known = [];
   for (;;) {
     let missing = null;
-    const choice = vanDerVoetChoice(cv.rmsecv, units, (k, best) => {
+    const choice = vanDerVoetChoice(curve, units, (k, best) => {
       if (k < known.length) return known[k];
       missing = [k, best];
       return 1;
     });
     if (!missing) return { ...choice, components: choice.index + 1, grouped: Boolean(codes) };
     const [k, best] = missing;
-    known.push((await pw.randomizationTest(data.y, cv.outOfFold[k], cv.outOfFold[best], { ...(codes ? { groups: Array.from(codes) } : {}), tail: v.tail, numPermutations: v.numPermutations, seed: v.seed })).pValue);
+    known.push((await pw.randomizationTest(scaled(data.y), scaled(cv.outOfFold[k]), scaled(cv.outOfFold[best]), { ...(codes ? { groups: Array.from(codes) } : {}), tail: v.tail, numPermutations: v.numPermutations, seed: v.seed })).pValue);
   }
 }
 
@@ -254,29 +282,56 @@ export async function curveVanDerVoet(pw, data, cv) {
  * window): both curves, and what the leaderboard shows for the count each
  * rule chooses. R2CV, bias, reference SD and RPDCV are of the out-of-fold
  * predictions pooled over the folds; RMSEC is of the fit to every row.
+ *
+ * With `batches` ({ unit, codes }) the curves, the counts chosen and the
+ * RMSECV and RMSEC are in that unit, as on the page, and each choice has the
+ * three RMSECVs (`units`); R2CV, bias, SEP and RPDCV stay per row. With the
+ * mean of the batches' errors there is no van der Voet choice (null).
  */
-export async function compareCandidate(pw, data, pre, model, cv) {
+export async function compareCandidate(pw, data, pre, model, cv, batches = null) {
   const curve = await candidateCurve(pw, data, pre, model, cv);
-  const voet = await curveVanDerVoet(pw, data, curve.cv);
+  const voet = await curveVanDerVoet(pw, data, curve.cv, batches);
+  const units = batches ? crossValidatedUnits(data, curve.cv, batches) : null;
+  const rmsecv = units ? units[batches.unit] : curve.cv.rmsecv;
+  const rmsec = batches && batches.unit !== "row" ? await fittedCurve(pw, data, pre, model, curve.maxComponents, batches) : curve.cv.rmsec;
+  const best = units ? bestByUnit(units)[batches.unit] : curve.cv.bestComponents;
   const at = async (count) => {
     const s = (await pw.regressionStatistics(data.y, curve.cv.outOfFold[count - 1])).summary[0];
-    return { components: count, rmsecv: curve.cv.rmsecv[count - 1], rmsec: curve.cv.rmsec[count - 1], r2cv: s.r2, biasCv: s.bias, sepCv: s.sep, referenceSD: s.referenceSD, rpdcv: s.rpd };
+    return { components: count, rmsecv: rmsecv[count - 1], rmsec: rmsec[count - 1], ...(units ? { units: Object.fromEntries(BATCH_UNITS.map((unit) => [unit, units[unit][count - 1]])) } : {}), r2cv: s.r2, biasCv: s.bias, sepCv: s.sep, referenceSD: s.referenceSD, rpdcv: s.rpd };
   };
   return {
     status: "done",
     maxComponents: curve.maxComponents,
-    rmsecv: Array.from(curve.cv.rmsecv),
-    rmsec: Array.from(curve.cv.rmsec),
-    choices: { auto: await at(curve.cv.bestComponents), vandervoet: { ...(await at(voet.components)), test: { best: voet.best + 1, pValues: voet.pValues, units: voet.units, grouped: voet.grouped, rule: voet.rule } } },
+    rmsecv: Array.from(rmsecv),
+    rmsec: Array.from(rmsec),
+    choices: { auto: await at(best), vandervoet: voet && { ...(await at(voet.components)), test: { best: voet.best + 1, pValues: voet.pValues, units: voet.units, grouped: voet.grouped, rule: voet.rule } } },
     warnings: curve.cv.warnings ?? [],
   };
+}
+
+/** The RMSEC of 1 to `count` components in the unit of `batches`: the fits to every row (the preprocessing once). */
+async function fittedCurve(pw, data, pre, model, count, { unit, codes }) {
+  const prepared = pre.length ? await pw.preprocess(data, pre) : data;
+  const curve = [];
+  for (let components = 1; components <= count; components++) {
+    const fitted = await pw.pipeline({ ...model, components }).fit(prepared);
+    try {
+      const { values } = await fitted.predict(prepared);
+      curve.push(batchScores(Float64Array.from(values, (v, i) => v - data.y[i]), codes)[unit]);
+    } finally {
+      fitted.dispose();
+    }
+  }
+  return curve;
 }
 
 /**
  * The leaderboard under a rule ("auto" or "vandervoet"): the finished
  * candidates by RMSECV at the count the rule chose (ties keep their order),
  * numbered, then the failed ones and those not run. `candidates`: the
- * results of compareCandidate, { status: "failed", message } or null.
+ * results of compareCandidate, { status: "failed", message } or null. A
+ * finished candidate without a choice under the rule (van der Voet with the
+ * mean of the batches' errors) has no rank.
  */
 export function leaderboard(candidates, rule) {
   const rows = candidates.map((c, index) => ({ index, status: c?.status ?? "not run", message: c?.message ?? null, choice: c?.choices?.[rule] ?? null }));

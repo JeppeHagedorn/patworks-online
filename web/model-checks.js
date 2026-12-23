@@ -51,20 +51,21 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 
 /** What a result keeps of the model it was run on (no rows, no template). */
 function summary(model) {
-  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "maxComponents", "rmsecv"];
-  return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), excludedRanges: Boolean(model.keptRanges) };
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "maxComponents", "rmsecv", "rmsecvRow"];
+  // With batches: the unit of the errors and whether the folds keep them whole.
+  const batches = model.batches && { unit: model.batches.unit, unitText: model.batches.unitText, whole: model.batches.whole };
+  return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), batches, excludedRanges: Boolean(model.keptRanges) };
 }
 
 /**
- * Library warnings in the page's terms: the page's cross-validation designs
- * cannot hold out whole groups, so the advice to use { method: "groups" } is
- * replaced by what it means here.
+ * Library warnings in the page's terms: the advice to use
+ * { method: "groups" } is replaced by the page's own setting for it.
  */
 function pageWarnings(warnings) {
   return warnings.map((text) => {
     const spread = /^(\d+) of (\d+) groups \(([^)]*)\) have rows in more than one fold/.exec(text);
     return spread
-      ? `${spread[1]} of ${spread[2]} groups (${spread[3]}) have rows in more than one fold: the page's cross-validation designs do not keep a group together, so these statistics are optimistic for new groups.`
+      ? `${spread[1]} of ${spread[2]} groups (${spread[3]}) have rows in more than one fold: this cross-validation does not keep batches whole, so these statistics are optimistic for new groups.`
       : text;
   });
 }
@@ -183,7 +184,9 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const t = chart.theme;
     const { windows } = r.data;
     const best = windows.map((w) => lowest(w.rmsecv));
-    const top = Math.max(r.model.rmsecv || 0, ...best.map((b) => (Number.isFinite(b.value) ? b.value : 0)));
+    // Every row equal, as the bars.
+    const whole = r.model.rmsecvRow;
+    const top = Math.max(whole || 0, ...best.map((b) => (Number.isFinite(b.value) ? b.value : 0)));
     const first = windows[0].span[0];
     const last = windows[windows.length - 1].span[1];
     chart.setDomain([first - Math.sign(last - first) * r.half, last + Math.sign(last - first) * r.half], [0, top * 1.12 || 1]);
@@ -207,8 +210,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
         ctx.fillText(String(r.data.components[best[k].index]), (x0 + x1) / 2, y - 2);
       }
     });
-    if (Number.isFinite(r.model.rmsecv)) {
-      const y = Math.round(chart.sy(r.model.rmsecv)) + 0.5;
+    if (Number.isFinite(whole)) {
+      const y = Math.round(chart.sy(whole)) + 0.5;
       ctx.strokeStyle = t.ink2;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([5, 4]);
@@ -331,6 +334,28 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   /** Whether the shuffles choose the count again: always when the page chose it, else the user's choice. */
   const rechoosing = (model) => chosenByRule(model) || Boolean(model && rechooseByHand);
 
+  /**
+   * The unit of the errors in the generated code. Every batch equal: `weights`
+   * for the cross-validation, whose curve and lowest count are then in that
+   * unit. The mean of the batches' errors: a function of the predictions.
+   */
+  const unitLines = (model) =>
+    ({
+      batch: [
+        `// Every batch equal: a row weighs 1 / (rows of its batch), so the pooled error is the equal-batch one.`,
+        `const rowsOf = new Map();`,
+        `for (const g of cal.groups) rowsOf.set(g, (rowsOf.get(g) ?? 0) + 1);`,
+        `const weights = cal.groups.map((g) => 1 / rowsOf.get(g));`,
+      ],
+      mean: [
+        `// The mean of the batches' root mean squared errors, for every count of a cross-validation.`,
+        `const meanOfBatches = async (cv, d) => Promise.all(cv.outOfFold.map(async (values) => (await pw.evaluate(d, { ids: d.ids, values }, { by: "group" })).rmseByGroup.meanGroup));`,
+      ],
+    })[model.batches?.unit] ?? [];
+  const cvIn = (model) => (model.batches?.unit === "batch" ? `{ ...${model.cvCode}, weights }` : model.cvCode);
+  /** What every check's code starts with: the data, the folds' design, the unit. */
+  const opening = (model, unit = true) => [...model.prelude, ...model.designCode, ...(unit ? unitLines(model) : [])];
+
   function runPermutation() {
     const model = (shown = current());
     if (!model) return;
@@ -347,16 +372,28 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const equalSizes = sizes.size > 1 && new Set(sizes.values()).size === 1;
     const groups = equalSizes && sizes.size >= MIN_GROUPS_EXCHANGED;
     const options = `numPermutations: ${count}, seed: ${PERMUTATION_SEED}${groups ? ", groups: true" : ""}`;
+    const largest = [...model.modelPreCode, modelCode(model.modelStep, rechoose ? model.maxComponents : model.lv)].join(", ");
     const code = [
       `// Permutation test of the model on screen: calibration rows only (no test row is read).`,
-      ...model.prelude,
+      ...opening(model),
       ``,
-      ...(voet
+      ...(model.batches?.unit === "mean"
         ? [
-            ...VOET_CODE,
+            rechoose
+              ? `// Every shuffle chooses the count again as the page does: the lowest mean of the batches' errors of 1-${model.maxComponents} ${model.comp} (ties: fewer).`
+              : `// The same count in every shuffle.`,
+            `const meanRmsecv = async (d) => {`,
+            `  const curve = await meanOfBatches(await pw.crossValidate(pw.pipeline(${largest}), d, ${model.cvCode}), d);`,
+            `  return { score: ${rechoose ? "Math.min(...curve)" : `curve[${model.lv - 1}]`}, scoring: "rmse" };`,
+            `};`,
+            `const perm = await pw.permutationTest(meanRmsecv, cal, { ${options} });`,
+          ]
+        : voet
+        ? [
+            ...voetCode(model),
             `// Every shuffle chooses the count again by that rule, from 1-${model.maxComponents} ${model.comp}.`,
             `const chosenRmsecv = async (d) => {`,
-            `  const cv = await pw.crossValidate(pw.pipeline(${[...model.modelPreCode, modelCode(model.modelStep, model.maxComponents)].join(", ")}), d, ${model.cvCode});`,
+            `  const cv = await pw.crossValidate(pw.pipeline(${largest}), d, ${cvIn(model)});`,
             `  return { score: cv.rmsecv[(await vanDerVoet(cv, d)) - 1], scoring: "rmse" };`,
             `};`,
             `const perm = await pw.permutationTest(chosenRmsecv, cal, { ${options} });`,
@@ -365,17 +402,17 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
         ? [
             `// Every shuffle chooses the count again as the page does: the lowest RMSECV of 1-${model.maxComponents} ${model.comp} (ties: fewer).`,
             `const lowestRmsecv = async (d) => {`,
-            `  const search = await pw.gridSearch(({ components }) => pw.pipeline(${[...model.modelPreCode, modelCode(model.modelStep, "components")].join(", ")}), pw.parameterGrid({ components: [${components.join(", ")}] }), d, { ...${model.cvCode}, refit: false });`,
+            `  const search = await pw.gridSearch(({ components }) => pw.pipeline(${[...model.modelPreCode, modelCode(model.modelStep, "components")].join(", ")}), pw.parameterGrid({ components: [${components.join(", ")}] }), d, { ...${model.cvCode}${model.batches?.unit === "batch" ? ", weights" : ""}, refit: false });`,
             `  return { score: search.bestScore, scoring: search.scoring };`,
             `};`,
             `const perm = await pw.permutationTest(lowestRmsecv, cal, { ${options} });`,
           ]
-        : [`const template = ${model.templateCode};`, `const perm = await pw.permutationTest(template, cal, { cv: ${model.cvCode}, ${options} });`]),
+        : [`const template = ${model.templateCode};`, `const perm = await pw.permutationTest(template, cal, { cv: ${cvIn(model)}, ${options} });`]),
       `console.log({ rmsecv: perm.observedStatistic, pValue: perm.pValue, extremeCount: perm.extremeCount, numPermutations: perm.numPermutations });`,
     ].join("\n");
     start(
       "permutation",
-      { steps: model.template.steps, pre: model.modelPre, model: model.modelStep, components, rechoose, rule: voet ? "vandervoet" : "auto", groups, cv: model.cv, numPermutations: count, seed: PERMUTATION_SEED },
+      { steps: model.template.steps, pre: model.modelPre, model: model.modelStep, components, rechoose, rule: voet ? "vandervoet" : "auto", groups, cv: model.cv, batches: model.batches, numPermutations: count, seed: PERMUTATION_SEED },
       model,
       code,
       { unit: "shuffles", groupNames: sizes.size, groupName: data.groupName, equalSizes },
@@ -398,8 +435,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       : [];
     const options = `width: ${width}, components: [${components.join(", ")}], steps: [${model.preCode.join(", ")}], ...${model.cvCode}${excluded.length ? ", excludedFeatures" : ""}, refit: false`;
     const code = [
-      `// Interval PLS on the calibration rows of the model on screen (no test row is read).`,
-      ...model.prelude,
+      `// Interval PLS on the calibration rows of the model on screen (no test row is read).${model.batches ? " Every row equal." : ""}`,
+      ...opening(model, false),
       ...excluded,
       ``,
       `// The preprocessing is applied to the whole window inside every training fold, then each interval is cut.`,
@@ -423,6 +460,21 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   }
 
   /** The van der Voet rule in the generated code, for `d` (a dataset) and its cross-validation. */
+  const voetCode = (model) => (model.batches?.unit === "batch" ? EQUAL_BATCH_VOET_CODE : VOET_CODE);
+  // Every batch equal: the errors scaled to their batch's share (PATworks' rule gives every row the same weight).
+  const EQUAL_BATCH_VOET_CODE = [
+    `// The van der Voet rule with every batch equal: the fewest components whose cross-validation errors, each scaled to its`,
+    `// batch's share, are not significantly larger than at the lowest RMSECV (one-sided sign-flip test, 1999 patterns, seed ${VAN_DER_VOET.seed});`,
+    `// rows of one batch keep one sign.`,
+    `const share = (values) => Array.from(values, (v, i) => v * Math.sqrt((weights[i] * cal.rows) / rowsOf.size));`,
+    `const vanDerVoet = async (cv, d) => {`,
+    `  for (let k = 1; rowsOf.size > 1 && k < cv.bestComponents; k++) {`,
+    `    const test = await pw.randomizationTest(share(d.y), share(cv.outOfFold[k - 1]), share(cv.outOfFold[cv.bestComponents - 1]), { ...(rowsOf.size < d.rows ? { groups: d.groups } : {}), tail: "left" });`,
+    `    if (test.pValue >= ${VAN_DER_VOET.alpha}) return k;`,
+    `  }`,
+    `  return cv.bestComponents;`,
+    `};`,
+  ];
   const VOET_CODE = [
     `// The van der Voet rule: the fewest components whose cross-validation errors are not significantly larger than at the`,
     `// lowest RMSECV (one-sided sign-flip test, 1999 patterns, seed ${VAN_DER_VOET.seed}); rows of one group keep one sign.`,
@@ -436,8 +488,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     `};`,
   ];
 
-  /** The rule chosen in the card: "auto" (lowest RMSECV) or "vandervoet". */
-  const rule = () => $("grid-rule").value;
+  /** The rule chosen in the card: "auto" (lowest RMSECV) or "vandervoet" (which the mean of the batches' errors does not have). */
+  const rule = () => (results.grid?.model.batches?.unit === "mean" ? "auto" : $("grid-rule").value);
 
   function runGrid() {
     const model = (shown = current());
@@ -449,22 +501,23 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       blocks.grid.status.textContent = "Compare at least one model: tick PLS or PCR.";
       return;
     }
+    const mean = model.batches?.unit === "mean";
     // Each preprocessing with every model, PLS first.
     const list = kinds.flatMap((m, k) => chains.map((c, j) => ({ token: c.token, label: c.label, model: m.kind, name: m.name, comp: m.comp, job: { recipe: j, model: k } })));
     const code = [
       `// Preprocessing and models compared on the calibration rows of the model on screen (no test row is read).`,
-      ...model.prelude,
+      ...opening(model),
       ``,
       `const recipes = [`,
       ...chains.map((c) => `  [${JSON.stringify(c.label)}, [${c.code.join(", ")}]],`),
       `];`,
       `const models = [${kinds.map((m) => `[${JSON.stringify(m.name)}, ${m.code(m.maxComponents)}]`).join(", ")}];`,
-      ...VOET_CODE,
+      ...(mean ? [] : voetCode(model)),
       ...(kinds.some((m) => m.kind === "pcr")
         ? [
             `// PCR cannot have more components than the rank of its smallest training fold: it is then compared up to that rank.`,
             `const crossValidate = async (steps, step) => {`,
-            `  const run = (model) => pw.crossValidate(pw.pipeline(...steps, model), cal, ${model.cvCode});`,
+            `  const run = (model) => pw.crossValidate(pw.pipeline(...steps, model), cal, ${cvIn(model)});`,
             `  try {`,
             `    return await run(step);`,
             `  } catch (error) {`,
@@ -474,15 +527,16 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
             `  }`,
             `};`,
           ]
-        : [`const crossValidate = (steps, step) => pw.crossValidate(pw.pipeline(...steps, step), cal, ${model.cvCode});`]),
+        : [`const crossValidate = (steps, step) => pw.crossValidate(pw.pipeline(...steps, step), cal, ${cvIn(model)});`]),
       `const board = [];`,
       `for (const [model, step] of models) {`,
       `  for (const [recipe, steps] of recipes) {`,
       `    try {`,
       `      const cv = await crossValidate(steps, step);`,
-      `      for (const [rule, components] of [["lowest RMSECV", cv.bestComponents], ["van der Voet", await vanDerVoet(cv, cal)]]) {`,
+      ...(mean ? [`      const rmsecv = await meanOfBatches(cv, cal);`] : []),
+      `      for (const [rule, components] of [["lowest RMSECV", ${mean ? "rmsecv.indexOf(Math.min(...rmsecv)) + 1" : "cv.bestComponents"}]${mean ? "" : `, ["van der Voet", await vanDerVoet(cv, cal)]`}]) {`,
       `        const s = (await pw.regressionStatistics(cal.y, cv.outOfFold[components - 1])).summary[0];`,
-      `        board.push({ rule, recipe, model, components, rmsecv: cv.rmsecv[components - 1], rmsec: cv.rmsec[components - 1], r2cv: s.r2, biasCv: s.bias, referenceSD: s.referenceSD, rpdcv: s.rpd });`,
+      `        board.push({ rule, recipe, model, components, rmsecv: ${mean ? "rmsecv" : "cv.rmsecv"}[components - 1], ${model.batches && model.batches.unit !== "row" ? "rmsecEveryRowEqual" : "rmsec"}: cv.rmsec[components - 1], r2cv: s.r2, biasCv: s.bias, referenceSD: s.referenceSD, rpdcv: s.rpd });`,
       `      }`,
       `    } catch (error) {`,
       `      board.push({ recipe, model, status: error.message });`,
@@ -495,7 +549,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     partial = list.map(() => null);
     start(
       "grid",
-      { candidates: list.map((c) => c.job), recipes: chains.map((c) => c.steps), models: kinds.map((m) => m.step), cv: model.cv },
+      { candidates: list.map((c) => c.job), recipes: chains.map((c) => c.steps), models: kinds.map((m) => m.step), cv: model.cv, batches: model.batches },
       model,
       code,
       { candidates: list, most: kinds[0].maxComponents, unit: "candidates" },
@@ -552,7 +606,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
           ? `rows are shuffled one by one, because there are only ${r.groupNames} groups (${r.groupName ?? "group"}): ${r.groupNames} groups have ${factorial(r.groupNames)} orders, so a test that keeps them together cannot give p below about 1/${factorial(r.groupNames)} (whole groups are shuffled from ${MIN_GROUPS_EXCHANGED} groups on); replicates within a group make this p optimistic`
           : "rows are shuffled one by one";
     $("perm-text").textContent =
-      `Calibration cross-validation only. Real responses: ${fixed(observedStatistic)}${unit}; ` +
+      `Calibration cross-validation only${m.batches ? `, ${m.batches.unitText}` : ""}. Real responses: ${fixed(observedStatistic)}${unit}; ` +
       `p = (1 + ${extremeCount}) / (1 + ${numPermutations}) = ${pValue.toPrecision(3)}` +
       `${extremeCount === 0 ? ` (the smallest possible, 1/${numPermutations + 1} = ${smallest.toPrecision(3)})` : ""}. ${reading} ` +
       `Statistic: ${statistic}. ${plural(r.data.rows, `calibration ${m.noun}`, `calibration ${m.nouns}`)}, the folds above, seed ${seed}; ${shuffled}; ${seconds(r.ms)} in a worker.` +
@@ -591,7 +645,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
         ? `The best interval is ${chosen[0] + 1}, ${axis(...windows[chosen[0]].span)}: RMSECV ${fixed(score)}${unit} with ${lvs} LV`
         : `Forward combination chose intervals ${chosen.map((k) => k + 1).join(", ")} (${chosen.map((k) => axis(...windows[k].span)).join(", ")}): RMSECV ${fixed(score)}${unit} with ${lvs} LV`;
     $("ipls-text").textContent =
-      `Calibration cross-validation only. ${what}; the whole window gives ${fixed(m.rmsecv)}${unit} with ${m.lv} ${m.comp} (dashed line)` +
+      `Calibration cross-validation only${m.batches ? ", every row equal (interval PLS has no other unit)" : ""}. ${what}; the whole window gives ${fixed(m.rmsecvRow)}${unit} with ${m.lv} ${m.comp} (dashed line)` +
       (m.model === "pcr" ? `, with the page's PCR model: interval PLS is PLS by definition, so the bars are PLS models and the line a PCR model. ` : ". ") +
       `Bars: the lowest RMSECV of each interval over 1–${components[components.length - 1]} LV (the count above each bar). ` +
       `${windows.length} intervals of ${plural(r.data.width, "variable")} of ${axis(m.from, m.to)}, ${m.preprocess === "none" ? "no preprocessing" : "preprocessed over the whole window before each interval is cut"}; ` +
@@ -756,7 +810,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const failed = rows.filter((row) => row.status === "failed").length;
     const missing = rows.length - done - failed;
     const voet = rule() === "vandervoet";
-    const tested = r.data.candidates.find((c) => c?.choices)?.choices.vandervoet.test;
+    const tested = r.data.candidates.find((c) => c?.choices)?.choices.vandervoet?.test;
     const few = tested && tested.rule !== "lowest" && 2 ** -tested.units >= VAN_DER_VOET.alpha;
     const warnings = [...new Set(r.data.candidates.flatMap((c) => c?.warnings ?? []))];
     $("grid-text").textContent =
@@ -767,6 +821,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
           ? "The van der Voet rule needs two or more independent groups: the count is the one with the lowest RMSECV. "
           : `Count: the fewest whose cross-validation errors are not significantly larger than at that candidate's lowest RMSECV (van der Voet: one-sided sign-flip test, p ≥ ${VAN_DER_VOET.alpha}${tested?.grouped ? `, the rows of a group keep one sign, ${tested.units} groups` : ""}). ${few ? `With only ${tested.units} groups p cannot fall below ${VAN_DER_VOET.alpha}, so the rule always takes 1. ` : ""}`
         : "Count: the one with each candidate's lowest RMSECV. ") +
+      (m.batches ? `RMSECV and RMSEC with ${{ batch: "every batch equal", row: "every row equal", mean: "the mean of the batches' errors" }[m.batches.unit]}${m.batches.unit === "row" ? "" : "; R²CV, bias, reference SD and RPDCV (over the RMSECV with every row equal) per row"}${m.batches.whole ? "; whole batches held out" : ""}. ` : "") +
+      (m.batches?.unit === "mean" ? "The van der Voet rule has no form for the mean of batch errors. " : "") +
       `RMSEC is of the fit to every calibration row; R²CV, bias and RPDCV are of the pooled out-of-fold predictions. Choosing the lowest of ${rows.length} is optimistic. ` +
       `${missing ? `Stopped: ${done + failed} of ${rows.length} candidates were compared. ` : failed ? `${plural(failed, "candidate")} failed. ` : ""}${seconds(r.ms)} in a worker.` +
       (warnings.length ? ` ${pageWarnings(warnings).join(" ")}` : "");
@@ -792,6 +848,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       const { choice, candidate, result } = row;
       const u = results.grid.model.unit ? ` ${results.grid.model.unit}` : "";
       text = `${row.rank}: ${nameOf(row)}, ${choice.components} ${candidate.comp}. RMSECV ${fixed(choice.rmsecv)}${u}, RMSEC ${fixed(choice.rmsec)}${u}, RPDCV ${rpdText(choice.rpdcv)}.`;
+      if (choice.units) text += ` RMSECV every batch equal ${fixed(choice.units.batch)}, every row equal ${fixed(choice.units.row)}, mean of batches ${fixed(choice.units.mean)}.`;
       const test = choice.test;
       if (test && test.rule !== "lowest") {
         const p = (v) => (v < 0.001 ? v.toFixed(4) : v.toFixed(3));
@@ -810,8 +867,10 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     if (!r || stale("grid")) return;
     const num = (v) => (v === Infinity ? "Inf" : Number.isFinite(v) ? String(v) : "");
     const header = ["rank", "preprocessing", "preprocessing_token", "model", "components", "rmsecv", "rmsec", "r2cv", "bias_cv", "reference_sd", "rpdcv_sd_over_rmse", "rule", "status", "message", "unit"];
+    const { batches } = r.model;
+    if (batches) header.push("error_weighting", "rmsecv_every_batch_equal", "rmsecv_every_row_equal", "rmsecv_mean_of_batches");
     const lines = board().map(({ rank, candidate, choice: c, status, message }) =>
-      [rank ?? "", csvCell(candidate.label), csvCell(candidate.token), csvCell(candidate.name), c?.components ?? "", num(c?.rmsecv), num(c?.rmsec), num(c?.r2cv), num(c?.biasCv), num(c?.referenceSD), num(c?.rpdcv), rule() === "vandervoet" ? "van der Voet" : "lowest RMSECV", status, csvCell(message ?? ""), csvCell(r.model.unit ?? "")].join(","),
+      [rank ?? "", csvCell(candidate.label), csvCell(candidate.token), csvCell(candidate.name), c?.components ?? "", num(c?.rmsecv), num(c?.rmsec), num(c?.r2cv), num(c?.biasCv), num(c?.referenceSD), num(c?.rpdcv), rule() === "vandervoet" ? "van der Voet" : "lowest RMSECV", status, csvCell(message ?? ""), csvCell(r.model.unit ?? ""), ...(batches ? [batches.unitText, num(c?.units?.batch), num(c?.units?.row), num(c?.units?.mean)] : [])].join(","),
     );
     download(`${[header.join(","), ...lines].join("\n")}\n`);
   }
@@ -926,7 +985,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     describeCandidate(row ?? chosenRow());
   }
 
-  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}`;
+  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 
@@ -965,6 +1024,13 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     }
     shownKey = key;
     syncRechoose();
+    // The mean of the batches' errors has no van der Voet test: the list then says so.
+    const option = $("grid-rule").querySelector(`option[value="vandervoet"]`);
+    const none = model?.batches?.unit === "mean";
+    option.disabled = none;
+    option.dataset.name ??= option.textContent;
+    option.textContent = none ? "van der Voet rule (not for the mean of batch errors)" : option.dataset.name;
+    if (none) $("grid-rule").value = "auto";
     // Written only when it changes (it is a live region).
     const said = model
       ? `Checks the model on screen: ${model.text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${chosenByRule(model) ? ` (${model.model === "pcr" ? "principal components" : "latent variables"}: ${model.lvAuto ? "lowest RMSECV" : "van der Voet rule"})` : ""}.`
