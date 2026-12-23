@@ -384,7 +384,8 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  * Why a route does not take a step.
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
- *             "no-response", "columns", "groups", "missing", "features", "chain"
+ *             "no-response", "columns", "rows", "samples", "keeps-model", "missing",
+ *             "features", "chain", "augmenter"
  *   applies   (step, model, branch) => boolean, on declarations; branch is ""
  *             outside a composite
  *   code, id  of the PatworksError
@@ -497,7 +498,7 @@ export const REFUSALS = {
   modelInDeletion: {
     ...unsupported,
     id: "patworks:diagnostics:InfluenceRefitPrefix",
-    reason: "fitted-model",
+    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "keeps-model"),
     applies: (s, _, branch) => s.holdsFittedModel || (s.op === "FoldPLSSelector" && !branch),
     message: (s, _, where) =>
       s.holdsFittedModel
@@ -516,13 +517,25 @@ export const REFUSALS = {
     upstream: false,
     opens: "A3",
   },
+  /**
+   * PATworks runs both. The variables of VIPSelector are then the same in every replicate, out-of-bag rows included;
+   * SRSelector computes its ratios on the replicate, so PATworks stops where one keeps others than the full fit.
+   */
+  fittedInBootstrap: {
+    ...unsupported,
+    reason: "fitted-model",
+    applies: (s) => s.holdsFittedModel,
+    message: (s, _, where) => `${bare(s)} is not available in ${where}: it holds a PLS model fitted on all its data, so every replicate would use a selection that has seen the rows it leaves out, and the intervals would not show how uncertain that selection is. To take the variables as given, keep them with selectFeatures.`,
+    upstream: (s) => s.output === "chosen",
+    opens: null,
+  },
   selectorInBootstrap: {
     ...unsupported,
     id: "patworks:modelSelection:FeatureIdentity",
-    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "columns"),
+    reason: "columns",
     applies: isSelector,
     message: (s) => `${s.as.replace(/^patworks\.featureSelection\./, "")} selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)`,
-    upstream: (s) => !s.holdsFittedModel,
+    upstream: true,
     opens: null,
   },
 
@@ -537,6 +550,16 @@ export const REFUSALS = {
   },
 
   // ---- the interval searches
+  /** PATworks looks into the branches too. */
+  fittedInIntervals: {
+    ...invalid,
+    id: FITTED,
+    reason: "fitted-model",
+    applies: (s) => s.holdsFittedModel,
+    message: (s, _, where) => `Every step before ${where} must be unfitted: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out rows. Leave it out: the search chooses the variables. (${FITTED})`,
+    upstream: true,
+    opens: null,
+  },
   /** The engine compares widths, which a composite can leave as they were. */
   featuresInIntervals: {
     ...unsupported,
@@ -548,7 +571,7 @@ export const REFUSALS = {
   },
   selectorInIntervals: {
     ...invalid,
-    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "columns"),
+    reason: "columns",
     applies: isSelector,
     message: () => "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).",
     upstream: true,
@@ -597,7 +620,7 @@ export const REFUSALS = {
   samplesInView: {
     ...invalid,
     id: "patworks:regression:SpectralView",
-    reason: "rows",
+    reason: "samples",
     applies: (s) => s.mixesRows,
     message: (s, _, where) => `Filter wavelengths (dimension: 2) in ${where}, to predict each specimen independently: ${s.as} with dimension 1 filters along the samples. (patworks:regression:SpectralView)`,
     upstream: true,
@@ -647,7 +670,7 @@ const REGRESSORS = ["regression", "ensemble"];
 /** The wave-7 regressors and the ensembles are refitted by the workflows' loop, which says so. */
 const refitWhere = (m) => (CALIBRATED.includes(m.op) || isClass(m) ? "crossValidate()" : "a cross-validation");
 /** The searches cut windows of the wavelengths after the steps. */
-const INTERVALS = ["featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
+const INTERVALS = ["fittedInIntervals", "featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
 
 /**
  * One entry per public function that fits or refits steps.
@@ -726,11 +749,11 @@ export const ROUTES = {
     refits: true,
     models: ["pls1"],
     notTaken: { code: "UNSUPPORTED_MODEL", id: "patworks:modelSelection:Template", message: () => "The template must end in the corresponding native PCA or PLS class: a pipeline ending with pls(), or a number of components. (patworks:modelSelection:Template)" },
-    refuse: ["rowsInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
+    refuse: ["rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap"],
     where: "bootstrapPLS",
     loop: bootstrapLoop,
   },
-  bootstrapPCA: { refits: true, model: null, refuse: ["rowsInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
+  bootstrapPCA: { refits: true, model: null, refuse: ["rowsInBootstrap", "fittedInBootstrap", "selectorInBootstrap", "pcaInBootstrap", "noResponseInPca"], where: "bootstrapPCA", loop: bootstrapLoop },
   plsdaPathSearch: {
     refits: true,
     missing: "step",
