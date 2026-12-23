@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 147 ported, 52 partly ported, 0 in progress, 36 planned, 18 waiting for a real need, 21 excluded, 24 page view, 36 page view in part, 45 no page view yet (of 379).
+Summary: 149 ported, 52 partly ported, 0 in progress, 34 planned, 18 waiting for a real need, 21 excluded, 24 page view, 36 page view in part, 45 no page view yet (of 379).
 
 The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -356,13 +356,13 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `asca` | ported | medium | easy | `pw.doe.asca`: one or two crossed factors; scores and loadings with the PCA's sign convention |
-| `design` | planned, wave 11 | low | moderate | package A7. Random run orders and Latin hypercubes draw on `mt19937ar`; four of its families (fractional factorial, central composite, Box-Behnken, D-optimal) call the Statistics Toolbox in PATworks and need their own code here |
-| `designSpaceMC` | planned, wave 11 | low | moderate | package A7. Monte Carlo with `randn` on `mrg32k3a`: same method, other draws than MATLAB |
+| `design` | ported | low | moderate | `pw.doe.design`: all seven families, blocks, whole plots, forced and centre runs, `constraint`. Fractional factorial, central composite, Box-Behnken and D-optimal are own code from the literature (MATLAB's Statistics Toolbox in PATworks). Not compared with MATLAB; see README, Differences |
+| `designSpaceMC` | ported | low | moderate | `pw.doe.designSpaceMC`: same method, other draws than MATLAB's `mrg32k3a`; misspelled `fixedValues` are refused |
 | `desirability / optimizeCandidates` | ported | low | easy | `pw.doe.desirability`, `pw.doe.optimizeCandidates` (constraint as a function of row objects) |
 | `FactorSchema` | ported | low | easy | `pw.doe.factorSchema`: encode, decode, toStruct; tables as row objects or columns |
 | `fitResponseSurface / ResponseSurfaceModel` | ported | low | moderate | `pw.doe.fitResponseSurface`, `predict` with mean and prediction intervals |
-| `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans the caller writes (`design` comes in wave 11; fields design sets are filled in as it does without randomisation) |
-| `modelMatrix / diagnostics` | ported | low | moderate | `pw.doe.modelMatrix`, `pw.doe.diagnostics` of a caller's plan { schema, physicalRuns, model, terms } |
+| `joinSpectra / planRunSheet / exportPlan` | ported | low | easy | `pw.doe.joinSpectra`, `pw.doe.planRunSheet`, `pw.doe.exportPlan` (CSV or JSON text; nothing written to disk) on plans of `pw.doe.design` or the caller's own (fields left out are filled in as design does without randomisation) |
+| `modelMatrix / diagnostics` | ported | low | moderate | `pw.doe.modelMatrix`, `pw.doe.diagnostics` of a plan { schema, physicalRuns, model, terms } |
 
 ## compose
 
@@ -429,7 +429,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `correlationLoadings` | no page view yet | – | – | nor a function for its numbers |
 | `cvCurve` | page view | – | – | `index.html#chart-rmse` (RMSEC and RMSECV), `index.html#chart-class-cv` (PLS-DA) |
 | `cvSchemes` | no page view yet | – | – | the designs themselves: `pw.makeSplits` |
-| `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface` |
+| `designSpace` | no page view yet | – | – | the numbers: `pw.doe.fitResponseSurface`, `pw.doe.designSpaceMC` |
 | `distances` | page view in part | – | – | T² and Q of every sample as one map (`index.html#chart-outliers`) and as columns with Cook's distance (`index.html#table-diagnostics`); per spectrum in order for a new sequence (`monitor.html#chart-tq`); no bars per calibration sample |
 | `effects` | no page view yet | – | – | its numbers, `partialDependence` and `accumulatedLocalEffects`, come in wave 12 |
 | `embedding` | no page view yet | – | – | its maps, UMAP and TSNE, come in wave 14 |
@@ -483,7 +483,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
 | `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `plotCVSplits` | no page view yet | – | – | the designs: `pw.makeSplits` |
-| `plotDesignSpace` | no page view yet | – | – | its numbers, `designSpaceMC`, come in wave 11 |
+| `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |
 | `plotPLSComponentSelection` | page view in part | – | – | `index.html#chart-grid-pls` and `index.html#chart-grid-pcr` draw one curve per chain of the page's fixed list, with the best and the selected one marked; `index.html#chart-rmse` draws RMSEC and RMSECV of the chain in use; missing: the result of a search run in a script (`pw.plsPathSearch`, `pw.plsdaPathSearch`) |
