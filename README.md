@@ -6251,7 +6251,7 @@ node tools/check_glucose.mjs
   `check_saved_analyses` take the same choice, but have been run in Chromium
   only.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
-  `tools/fixtures/saved` (39 files of versions 1 to 4, blind and not, each
+  `tools/fixtures/saved` (49 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
   is at fault, not the file: the files are never rewritten or removed (their
@@ -7822,8 +7822,8 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/make_export_reference.py` (NumPy, SciPy, from the definitions).
   Both are read by `tools/check_export.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
-  beer and from `made-up.csv`, spectra made by a fixed-seed generator
-  (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.
+  beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a
+  fixed-seed generator (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.
 - `tools/fixtures/contract_data.json` holds the synthetic spectra of
   `tools/check_contract.mjs` as numbers, and
   `tools/fixtures/contract_golden.json` what every cell gave when it was last
