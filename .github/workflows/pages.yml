@@ -124,6 +124,10 @@ jobs:
         run: node tools/check_adaptation.mjs
       - name: Augmentation, multiway PCA, design of experiments and FeatureSchema against their references
         run: node tools/check_augment.mjs
+      # ---- wave 11: experimental design
+      - name: Experimental plans (design) and the Monte Carlo design space (designSpaceMC) against their references
+        run: node tools/check_doe.mjs
+      # ---- end of wave 11
       # ---- wave 7: scalers, row normalisers, fixed baselines
       - name: Scalers, normalizationReport, GroupCenter and FittedImputer against their references
         run: node tools/check_scalers.mjs
