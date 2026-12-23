@@ -8125,7 +8125,7 @@ export function gridSearch(...args) {
     }
     for (const [j, k] of refitted.entries()) {
       try {
-        outcomes[k].predictions = await refitOutOfFold(templates[k], dataset, plan);
+        outcomes[k].predictions = await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan));
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "CV_FAILED");
       }
@@ -17222,43 +17222,12 @@ const isRefitFitted = (model) =>
   ((model instanceof FittedRegressor || model instanceof FittedStandalone || model instanceof FittedNeighborRegression || model instanceof FittedMixturePipeline) && Boolean(model.model)) ||
   (model instanceof FittedEnsemble && !model.disposed);
 
-/** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
-function foldFailure(error, stage, k, dataset, plan) {
+/** What the routes of this section say of a failing fold: what was done, for which rows; `details.fold` is its number (0-based). */
+const refitFailure = (dataset, folds) => (error, stage, k) => {
   const e = error instanceof PatworksError ? error : regressorError(error, stage === "fit" ? "CV_FAILED" : "PREDICT_FAILED");
-  const what = foldName(dataset, plan, k);
-  const message = stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`;
-  return new PatworksError(e.code, message, { ...(e.details ?? {}), fold: k });
-}
-
-/**
- * Out-of-fold predictions of `template` (anything with fit(dataset) whose
- * result has predict(dataset)), refitted on the training rows of every fold
- * of `plan` (workflowFolds'). A failing fold is named in the error.
- */
-async function refitOutOfFold(template, dataset, plan) {
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  for (let k = 0; k < plan.numFolds; k++) {
-    const train = [];
-    const held = [];
-    plan.foldIds.forEach((f, i) => (f === k ? held : train).push(i));
-    if (!held.length) continue;
-    let fitted;
-    try {
-      fitted = await template.fit(dataset.take(train));
-    } catch (error) {
-      throw foldFailure(error, "fit", k, dataset, plan);
-    }
-    try {
-      const p = await fitted.predict(dataset.take(held));
-      held.forEach((row, j) => (values[row] = p.values[j]));
-    } catch (error) {
-      throw foldFailure(error, "predict", k, dataset, plan);
-    } finally {
-      fitted.dispose();
-    }
-  }
-  return values;
-}
+  const what = foldName(dataset, folds, k);
+  throw new PatworksError(e.code, stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`, { ...(e.details ?? {}), fold: k });
+};
 
 /**
  * Cross-validation by refitting `template` on every training fold: the
@@ -17271,7 +17240,7 @@ async function refitCrossValidate(template, dataset, options, how) {
   checkDataset(dataset, "crossValidate()");
   const plan = workflowFolds(dataset, options);
   checkInput(how, dataset);
-  const values = await refitOutOfFold(template, dataset, plan);
+  const values = await outOfFold(template, dataset, plan.foldIds, refitFailure(dataset, plan));
   let sum = 0;
   for (let i = 0; i < dataset.rows; i++) sum += (values[i] - dataset.y[i]) ** 2;
   const last = template.steps?.[template.steps.length - 1];
@@ -17305,7 +17274,7 @@ function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   const plan = workflowFolds(dataset, cv);
   const weights = rowWeights(cv.weights, dataset.rows);
   const evaluate = async (y) => {
-    const predicted = await refitOutOfFold(workflow, new Dataset({ ...dataset, y }), plan);
+    const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan));
     return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
   };
   return { evaluate, warnings: plan.warnings };
