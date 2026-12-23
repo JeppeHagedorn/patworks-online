@@ -5,7 +5,7 @@
 //! stays behind one handle; `details()` returns its properties as JSON.
 //! Extras module only.
 
-use super::js_error;
+use super::{js_error, JsError};
 use patworks_core::json::Value;
 use patworks_core::pipeline::Preprocessing;
 use patworks_core::regressors::di_pls::DiPls;

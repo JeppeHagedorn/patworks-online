@@ -28,10 +28,14 @@ mod classification;
 mod classifiers;
 #[cfg(feature = "extra")]
 mod diagnostics;
+mod errors;
 #[cfg(feature = "extra")]
 mod export_model;
 #[cfg(feature = "extra")]
 mod mixture;
+// MissingX of PLS and PLS-DA: fits with gaps, and rows with gaps.
+#[cfg(feature = "extra")]
+mod missing;
 // Wave 8, models group: PLS algorithms, full PCA, PLS-DA/KernelPLS sampleDiagnostics, SIMCA contributions.
 #[cfg(feature = "extra")]
 mod models;
@@ -70,9 +74,7 @@ use patworks_core as core;
 use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
 
-fn js_error(error: core::Error) -> JsError {
-    JsError::new(&error.to_string())
-}
+use errors::{js_error, JsError};
 
 fn matrix(x: &[f64], rows: usize, cols: usize) -> Result<Mat, JsError> {
     Mat::new(rows, cols, x.to_vec()).map_err(js_error)

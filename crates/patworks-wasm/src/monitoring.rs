@@ -4,7 +4,7 @@
 //! JSON text (non-finite numbers as null; `web/patworks.js` restores NaN);
 //! matrices go in as flat row-major `Float64Array`s.
 
-use super::{js_error, matrix_of, whole};
+use super::{js_error, matrix_of, whole, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::Mat;

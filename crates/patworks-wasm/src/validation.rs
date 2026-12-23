@@ -10,7 +10,7 @@
 //! function documents. JSON results write a non-finite number as
 //! `{"$f": "NaN" | "Infinity" | "-Infinity"}`; `web/patworks.js` revives it.
 
-use super::{js_error, matrix_of, regression_options, whole, PcrModel, PlsModel};
+use super::{js_error, matrix_of, regression_options, whole, JsError, PcrModel, PlsModel};
 use patworks_core as core;
 use patworks_core::challenge::{ChallengeOptions, ChallengeStudy, Criterion, ProcedureInput};
 use patworks_core::json::Value;

@@ -4,7 +4,7 @@
 //! with their shapes (counts as JS numbers, see `whole`). An optional matrix
 //! is given with 0 rows.
 
-use crate::{js_error, whole};
+use crate::{js_error, whole, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::mixture::{

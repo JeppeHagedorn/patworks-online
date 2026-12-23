@@ -10,7 +10,7 @@
 //! cols, pages]}` pages of such matrices and `{"?": [offset, rows, cols]}` a
 //! matrix of flags (0 or 1). `web/patworks.js` unpacks them.
 
-use crate::{js_error, matrix_of, parse_steps, whole, MlrModel, PcrModel, PlsModel};
+use crate::{js_error, matrix_of, parse_steps, whole, JsError, MlrModel, PcrModel, PlsModel};
 use patworks_core as core;
 use patworks_core::bootstrap::{
     self, Alignment, BootstrapOptions, IntervalMethod, Jackknife, Kind, ProcrustesMode, Quantity,

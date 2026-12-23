@@ -2,7 +2,7 @@
 //! resampling (`patworks_core::interpolate`). Options arrive checked and
 //! resolved by `web/patworks.js`; counts cross as JS numbers (see `whole`).
 
-use super::{js_error, number, whole};
+use super::{js_error, number, whole, JsError};
 use patworks_core::interpolate::{Fill, Interpolator, Method};
 use patworks_core::transfer::{DsOptions, PdsOptions, SstOptions, Transfer};
 use patworks_core::{Error, Mat};

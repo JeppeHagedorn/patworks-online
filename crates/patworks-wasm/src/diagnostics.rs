@@ -8,7 +8,7 @@
 //! method documents; `web/patworks.js` unpacks them. Counts cross as JS
 //! numbers (f64) and are checked by `whole`, so 2^32 + 2 cannot wrap to 2.
 
-use super::{js_error, matrix_of, whole, MlrModel, PcaModel, PcrModel, Pls2Model, PlsModel};
+use super::{js_error, matrix_of, whole, JsError, MlrModel, PcaModel, PcrModel, Pls2Model, PlsModel};
 use patworks_core as core;
 use patworks_core::influence::{CooksDistance, Influence, RefitPlan, Regression};
 use patworks_core::json::Value;

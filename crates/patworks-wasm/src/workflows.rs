@@ -4,7 +4,7 @@
 //! ranks, permutation row orders and the randomization test. The searches'
 //! loops, factories and callbacks live in `web/patworks.js`.
 
-use crate::{js_error, matrix_of, parse_steps, regression_options, whole};
+use crate::{js_error, matrix_of, parse_steps, regression_options, whole, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::mt19937::Mt19937;

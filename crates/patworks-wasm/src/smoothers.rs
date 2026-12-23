@@ -3,7 +3,7 @@
 //! transformer. In pipelines these steps run through `SupervisedPreprocessor`
 //! and `crossValidateChain` (crate::plsfam), as chain items.
 
-use crate::{js_error, matrix_of};
+use crate::{js_error, matrix_of, JsError};
 use patworks_core::json::Value;
 use patworks_core::smoothers::{FittedSmoother, Smoother};
 use wasm_bindgen::prelude::*;

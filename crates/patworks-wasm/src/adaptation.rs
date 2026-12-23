@@ -8,7 +8,7 @@
 //! numbers (see `whole`); NaN stands for PATworks' [] where an option may be
 //! empty. Results with many parts cross as JSON (non-finite numbers as null).
 
-use super::{js_error, number, whole};
+use super::{js_error, number, whole, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::lss::{Extrapolation, Lss, LssOptions};

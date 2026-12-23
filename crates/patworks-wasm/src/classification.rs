@@ -4,14 +4,14 @@
 //! of strings; predicted classes come back as indices into the model's (or
 //! search's) sorted classes, which cross as JSON.
 
-use crate::{js_error, matrix_of, parse_steps, whole};
+use crate::{js_error, matrix_of, parse_steps, whole, JsError};
 use patworks_core as core;
 use patworks_core::class_metrics::{Assignment, Labels};
 use patworks_core::json::Value;
 use patworks_core::Mat;
 use wasm_bindgen::prelude::*;
 
-fn labels(json: &str) -> Result<Labels, JsError> {
+pub(crate) fn labels(json: &str) -> Result<Labels, JsError> {
     Value::parse(json)
         .and_then(|v| Labels::from_json(&v))
         .map_err(js_error)
@@ -25,7 +25,7 @@ fn optional_labels(json: &str) -> Result<Option<Labels>, JsError> {
     labels(json).map(Some)
 }
 
-fn algorithm(value: f64) -> Result<core::pls2::Algorithm, JsError> {
+pub(crate) fn algorithm(value: f64) -> Result<core::pls2::Algorithm, JsError> {
     match value {
         1.0 => Ok(core::pls2::Algorithm::Ikpls1),
         2.0 => Ok(core::pls2::Algorithm::Ikpls2),

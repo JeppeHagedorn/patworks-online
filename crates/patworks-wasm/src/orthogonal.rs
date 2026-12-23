@@ -4,7 +4,7 @@
 //! and a filter fitted on its own (several responses) for checks.
 
 use crate::plsfam::SupervisedPreprocessor;
-use crate::{js_error, matrix_of, regression_options, whole, CvOutput};
+use crate::{js_error, matrix_of, regression_options, whole, CvOutput, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::orthogonal::{Filter, FittedFilter};

@@ -8,7 +8,7 @@
 //! The encoders destructure every field, so a field added to a model and
 //! not carried here is a compile error.
 
-use crate::{MlrModel, PcrModel, PlsModel};
+use crate::{JsError, MlrModel, PcrModel, PlsModel};
 use patworks_core as core;
 use patworks_core::{Mat, RegressionOptions};
 use wasm_bindgen::prelude::*;
