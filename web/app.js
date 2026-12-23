@@ -2515,7 +2515,7 @@ function updateSelection() {
 // page stays responsive; if a worker cannot start, the same code runs here.
 // One request is in the worker at a time: newer requests wait, and requests
 // overtaken by a newer one are dropped before they are computed.
-const engine = { worker: null, busy: false, waiting: new Map(), posted: 0, timer: null, inflight: null, restarting: null, timeouts: 0, testDelay: 0 };
+const engine = { worker: null, busy: false, waiting: new Map(), posted: 0, timer: null, inflight: null, restarting: null, timeouts: 0, testDelay: 0, held: null };
 let drawnResults = 0;
 // How long one request may take in the worker; a check shortens it (patworksPage.slowWorker).
 let watchdogMs = 120000;
@@ -2627,6 +2627,7 @@ function dispatchLatest() {
 }
 
 function onEngineMessage({ data }) {
+  if (engine.held) return void engine.held.push({ data }); // for checks (patworksPage.slowWorker)
   if (data?.type === "ready") return; // a new study arrived in the worker
   clearTimeout(engine.timer);
   engine.busy = false;
@@ -3003,9 +3004,9 @@ const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS :
  * screen. Set when a fit is asked for, not when its result comes, which so
  * moves nothing below the tiles (a button that moves while it is pressed gets
  * no click). Within a study the room only grows, as a fit can also be asked
- * for by pressing a button, which is what leaves the field typed in. Only
- * what no one can know before the result (the rows a fold leaves to train on,
- * their numerical rank) makes room with it, at once and not at the next fit.
+ * for by pressing a button, which is what leaves the field typed in. Only the
+ * numerical rank of the rows a fold trains on, which no one can know before
+ * the result, makes room with it, at once and not at the next fit.
  */
 let roomsOf = null; // the study the rooms are for
 function reserveRoom(batch) {
@@ -3028,15 +3029,24 @@ function reserveRoom(batch) {
   const rule = `van der Voet rule${batch ? " by group, every batch equal (adapted from PATworks' rule by row)" : ""} (p ≥ ${VAN_DER_VOET.alpha}); lowest RMSECV at ${MAX_COMPONENTS}${few}`;
   const test = `${study.test.y.length} test ${nouns}`;
   const testBatches = longest([testBatchNote(batch), testBatchNote(shown?.batch)]);
+  // The longest limitNote() of any design that keeps these batches whole: another number of folds, typed just before a button is pressed, holds others out together.
+  let limit = "";
+  if (batch?.whole) {
+    const sizes = new Map();
+    for (const label of batchSituation().labels) sizes.set(label, (sizes.get(label) ?? 0) + 1);
+    const half = [...sizes.values()].sort((a, b) => b - a).slice(0, Math.ceil(sizes.size / 2));
+    const names = [...sizes.keys()].sort((a, b) => b.length - a.length).slice(0, -1);
+    if (batch.rows - half.reduce((a, b) => a + b, 0) <= MAX_COMPONENTS) limit = `; at most ${MAX_COMPONENTS}: training without batches ${longest(names.map((_, i) => idList(names.slice(0, i + 1), "batches")))} leaves ${MAX_COMPONENTS} rows`;
+  }
   const texts = {
     "tile-lv-label": has((of) => of.model === "pcr") ? "Principal components" : "Latent variables",
-    "tile-lv-note": (has((of) => of.model === "pcr") ? "PCR; " : "") + longest([`set by you; lowest RMSECV at ${MAX_COMPONENTS}`, ...(has((of) => of.batch?.ruleLeft) ? [`lowest RMSECV of 1–${MAX_COMPONENTS}; the van der Voet rule has no form for the mean of batch errors`] : []), ...(has((of) => of.lv === "vandervoet") ? [rule] : [])]) + limitNote(shown?.batch) + rankNote(),
+    "tile-lv-note": (has((of) => of.model === "pcr") ? "PCR; " : "") + longest([`set by you; lowest RMSECV at ${MAX_COMPONENTS}`, ...(has((of) => of.batch?.ruleLeft) ? [`lowest RMSECV of 1–${MAX_COMPONENTS}; the van der Voet rule has no form for the mean of batch errors`] : []), ...(has((of) => of.lv === "vandervoet") ? [rule] : [])]) + longest([limit, limitNote(shown?.batch)]) + rankNote(),
     "tile-rmsec-note": `${unit}calibration fit${byUnit && `, ${byUnit}`}`,
-    "tile-rpdc": `RPDC 888.88 (SD/RMSE${row})`,
+    "tile-rpdc": `RPDC 88888.88 (SD/RMSE${row})`,
     "tile-rmsecv-note": `${unit}${design}${out}${byUnit && `; ${byUnit}`}`,
-    "tile-rpdcv": `RPDCV 888.88 (SD/RMSE${row})`,
+    "tile-rpdcv": `RPDCV 88888.88 (SD/RMSE${row})`,
     "tile-rmsep-note": [`${unit}${test}`, byUnit, testBatches].filter(Boolean).join("; "),
-    "tile-rpdp": `RPDP 888.88 (SD/RMSE${row})`,
+    "tile-rpdp": `RPDP 88888.88 (SD/RMSE${row})`,
     "tile-bias": longest(["blind: lock the model to see", `bias −${withUnit(error)}`]),
     "tile-sep": `SEP ${withUnit(error)}${batch ? " (every row equal)" : ""}`,
     "ctile-lv-note": `PLS-DA; highest CV balanced accuracy of 1–${MAX_COMPONENTS} (fewest on ties)`,
@@ -8678,10 +8688,14 @@ async function start(saved) {
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),
-    // For checks: make every request wait `delay` ms in the worker and stop one after `watchdog` ms (0, 0: as normal).
-    slowWorker: ({ delay = 0, watchdog = 120000 } = {}) => {
+    // For checks: make every request wait `delay` ms in the worker and stop one after `watchdog` ms (0, 0: as normal);
+    // with `hold`, what the worker answers waits until a call without it.
+    slowWorker: ({ delay = 0, watchdog = 120000, hold = false } = {}) => {
       engine.testDelay = delay;
       watchdogMs = watchdog;
+      const held = engine.held ?? [];
+      engine.held = hold ? held : null;
+      if (!hold) held.forEach(onEngineMessage);
     },
     outliers: () => result?.outliers ?? null,
     // What the Spectra plot draws in its current view (Raw or As modelled), and the model's coefficients.

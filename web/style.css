@@ -282,7 +282,7 @@ td button.row-id { height: 26px; padding: 0 8px; font-weight: 600; }
 .code-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .code-status { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 #offline-status:empty::before { content: "\00a0"; } /* its line is there from the start: when the text comes, after the start, nothing below moves under a finger */
-@media (max-width: 385px) { #offline-status { min-height: 2.9em; } } /* (it takes two lines here) */
+@media (max-width: 540px) { #offline-status { min-height: 2.9em; } } /* (it can take two lines here) */
 .code-status.ok { color: var(--ink); }
 .code-status.fail { color: var(--critical); }
 pre.code { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--page); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.5; max-height: 360px; }

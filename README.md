@@ -355,20 +355,23 @@ long value in another) can be cut off.
 
 A fit takes a moment, so its result can come while a button is pressed, and a
 button that moves under the finger gets no click. What a result writes above
-the settings and above the buttons that exclude keeps its height therefore:
-the lines with the times of the fit and with the date of the offline copy,
-the notes in the tiles, and the blind-mode log, which is about five lines
-tall from its first entry on and scrolls, the latest entry in view. The notes
-of a tile, and the line about the batches, have the room of the longest texts
-they can have with the settings asked for and those of the model on screen
+the settings and above the buttons that exclude keeps its height therefore: the
+lines with the times of the fit and with the date of the offline copy, the
+notes in the tiles, and the blind-mode log, which is about five lines tall from
+its first entry on and scrolls, the latest entry in view. The notes of a tile,
+and the line about the batches, have the room of the longest texts they can
+have with the settings asked for and those of the model on screen
 (`reserveRoom` in `web/app.js`), in every kind of study. Within a study that
 room only grows, because pressing a button right after typing in a field is
-also what starts a fit; so there can be empty lines at the foot of a tile,
-such as those of the van der Voet rule after you have left it. That room, and the fields a cross-validation needs, are set when the
-fit is asked for, not when its result comes. What can still move the buttons
-is another kind of view or a message: a switch to or from PLS-DA, batches
-divided for a reason you gave, a fit that failed, and the first note in a study
-that the rows left, or their numerical rank, allow fewer components.
+also what starts a fit; so there can be empty lines at the foot of a tile, such
+as those of the van der Voet rule after you have left it. That room, and the
+fields a cross-validation needs, are set when the fit is asked for, not when
+its result comes. What can still move the buttons is another kind of view or a
+message: a switch to or from PLS-DA, batches divided for a reason you gave, a
+fit that failed, a note that the numerical rank of the rows a fold trains on
+allows fewer components, an RPD of 100 000 or more, and a longer line about the
+offline copy (it could not be updated, or it is from an earlier version and
+lacks files).
 
 ## Curation
 
