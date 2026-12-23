@@ -169,15 +169,20 @@ export function batchesFromRuns(sourceRows, runs) {
  */
 export function batchesFromTable(ids, table) {
   const rowsOf = new Map();
-  table.ids.forEach((id, row) => rowsOf.set(clean(id), [...(rowsOf.get(clean(id)) ?? []), row]));
+  table.ids.forEach((text, row) => {
+    const id = clean(text);
+    if (rowsOf.has(id)) rowsOf.get(id).push(row);
+    else rowsOf.set(id, [row]);
+  });
   const unmatched = [];
   const repeated = [];
   const used = new Set();
   const labels = Array.from(ids, (id) => {
     const rows = rowsOf.get(clean(id)) ?? [];
+    const again = used.has(rows[0]); // an earlier id here took these rows
     if (!rows.length) unmatched.push(id);
-    if (rows.length > 1 || (rows.length && used.has(rows[0]))) repeated.push(id);
-    rows.forEach((row) => used.add(row));
+    if (rows.length > 1 || again) repeated.push(id);
+    if (!again) rows.forEach((row) => used.add(row));
     return clean(table.labels[rows[0]]);
   });
   return { labels: unmatched.length || repeated.length ? null : labels, unmatched, repeated, extra: table.ids.length - used.size };

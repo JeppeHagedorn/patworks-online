@@ -889,6 +889,11 @@ function batchSettings({ batches, unit }, nAll, nTest, included) {
     return null;
   }
   if (batches.cal.length !== nAll || batches.test.length !== nTest) throw new Error(`Batches for ${batches.cal.length} calibration and ${batches.test.length} test rows; the study has ${nAll} and ${nTest}.`);
+  // A name would become code 0 in the Uint32Array below, and with it every batch the same one.
+  for (const [side, codes] of [["calibration", batches.cal], ["test", batches.test]]) {
+    const wrong = Array.from(codes).findIndex((code) => !(Number.isInteger(code) && code >= 0 && code <= 0xffffffff));
+    if (wrong >= 0) throw new Error(`The batch of ${side} row ${wrong + 1} is ${JSON.stringify(codes[wrong])}, not a code (a whole number from 0, as batches.js batchCodes gives).`);
+  }
   if (!BATCH_UNITS.includes(unit)) throw new Error(`Unknown scoring unit "${unit}".`);
   return { unit, cal: Uint32Array.from(included, (i) => batches.cal[i]), test: batches.test };
 }

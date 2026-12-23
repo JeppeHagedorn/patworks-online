@@ -10,8 +10,8 @@
 //   - labels from a table, a pattern (hostile ones in linear time) and runs;
 //   - the van der Voet rule on equal-batch errors: what it tests is the
 //     difference of the equal-batch mean squared errors;
-//   - analyze() without batches gives what it gave: the same bits whether
-//     the folds are named or handed over, and no new field.
+//   - analyze() without batches: the same bits whether the folds are named or
+//     handed over, no new field, and the beer RMSEP.
 //
 //   node tools/check_batches.mjs
 //
@@ -199,6 +199,15 @@ console.log("\nBatches from a table");
   const doubled = batchesFromTable(["S1", "S2"], twice);
   check("an id twice in the table is refused; a repeated id of no row here is not", doubled.labels === null && same(doubled.repeated, ["S1"]) && same(batchesFromTable(["S2"], twice), { labels: ["B1"], unmatched: [], repeated: [], extra: 4 }), doubled);
   check("two ids here that are one to the table are refused", same(batchesFromTable(["\u00e4", "a\u0308"], { ids: ["\u00e4"], labels: ["B1"] }).repeated, ["a\u0308"]));
+  const inner = readBatchTable("id,batch\nS 1,B 1\nS  1,B  1\n");
+  check("names and ids that differ in inner spaces stay apart", same(batchesFromTable(["S  1", "S 1"], inner), { labels: ["B  1", "B 1"], unmatched: [], repeated: [], extra: 0 }) && same(batchesFromPattern(["B 1-1", "B  1-1"], "B 1-{batch}").unmatched, ["B  1-1"]));
+  // A wrong id column can hold one value throughout, in up to 200 000 rows. Time that
+  // grows with the square of the rows takes 10 s or more for these; in proportion, 0.1 s.
+  const before = performance.now();
+  const many = Array(50000).fill("S1");
+  const one = batchesFromTable(many, { ids: many, labels: many });
+  const ms = performance.now() - before;
+  check("one id in 50 000 rows of the table, and here: repeated, within 2 s", one.labels === null && one.repeated.length === 50000 && one.extra === 0 && ms < 2000, `${ms.toFixed(0)} ms`);
   check("the only other column holds the batches, whatever its header", same(readBatchTable("id,role,BatchID\nS1,test,7\n").labels, ["7"]) && same(readBatchTable("id,batch,run\nS1,a,b\n", { group: "run" }).labels, ["b"]));
   const error = (text, options) => {
     try {
@@ -233,8 +242,8 @@ console.log("\nThe digest of a design");
   check("changed by one row in another batch, and by the design", batchDigest(labels) !== batchDigest(inRuns([3, 2, 5])) && batchDigest(labels) !== batchDigest(labels, "rows"));
 }
 
-/** The page's fit of beer with batches in the calibration rows (test rows: batches T1-T4 of 5, or `test`). */
-const testLabels = Array.from({ length: beer.role("test").rows }, (_, i) => `T${1 + Math.floor(i / 5)}`);
+/** The page's fit of beer with batches in the calibration rows (test rows: batches T1-T4 of 1, 3, 6 and 10 rows; were they equally large, the units would agree on RMSEP). */
+const testLabels = inRuns([1, 3, 6, 10]).map((name) => name.replace("B", "T"));
 const base = { first: 0, last: beer.cols, preprocess: "snv", model: "pls", cv: { method: "venetian", folds: 5, blockSize: 1, seed: 0 }, maxComponents: 10, numComponents: "auto", pcaComponents: 2 };
 const beerStudy = studyFromDataset(beer);
 function fit(labels, unit, settings = {}, method = "loo", folds = 5) {
@@ -280,6 +289,10 @@ console.log("\nanalyze() with batches against pw.evaluate");
     check(`${model}: one batch out predicts as crossValidate({ method: "groups" }) (1e-12)`, r.cv.outOfFold.every((values, k) => values.every((v, i) => rel(v, cv.outOfFold[k][i]) <= 1e-12)));
   }
   check(`RMSEC, RMSECV and RMSEP of 1-10 PLS and PCR components in the three units (worst ${worst.toExponential(1)}, 1e-12)`, worst <= 1e-12);
+  // Otherwise a score in the wrong unit would pass the comparison above.
+  const { units } = fit(labels, "batch");
+  const apart = ["rmsec", "rmsecv", "rmsep"].map((key) => Math.min(...["row", "mean"].map((unit) => rel(units[unit][key][3], units.batch[key][3])), rel(units.row[key][3], units.mean[key][3])));
+  check("... which differ from each other here by more than 0.1%, far above that tolerance (4 LV)", apart.every((d) => d > 1e-3), apart);
 
   const [byRow, byBatch, byMean] = ["row", "batch", "mean"].map((unit) => fit(labels, unit, { numComponents: 4 }));
   const shared = ({ cv: { best, ...cv }, ...rest }) => bits({ ...rest, cv });
@@ -305,6 +318,14 @@ console.log("\nanalyze() with batches against pw.evaluate");
   refused("a negative fold", () => fit(labels, "batch", { cv: { foldIds: labels.map((_, i) => (i % 2) - 1) } }), /not numbered/);
   refused("one fold", () => fit(labels, "batch", { cv: { foldIds: labels.map(() => 0) } }), /at least two folds/);
   refused("batches of another study", () => fit(labels, "batch", { batches: { cal: codes, test: [] } }), /40 calibration and 0 test rows; the study has 40 and 20/);
+  const coded = batchCodes([...labels, ...testLabels]).codes;
+  const [calCodes, testCodes] = [Array.from(coded.slice(0, 40)), Array.from(coded.slice(40))];
+  refused("batch names where codes belong", () => fit(labels, "batch", { batches: { cal: labels, test: testCodes } }), /calibration row 1 is "B1", not a code/);
+  refused("... for the test rows", () => fit(labels, "batch", { batches: { cal: calCodes, test: testLabels } }), /test row 1 is "T1", not a code/);
+  for (const [what, code] of [["no code", undefined], ["a missing code", null], ["a number as text", "3"], ["half a code", 1.5], ["a negative code", -1], ["a code past 32 bits", 2 ** 32]]) {
+    const messages = [{ cal: calCodes.with(39, code), test: testCodes }, { cal: calCodes, test: testCodes.with(19, code) }].map((batches) => refusal(() => fit(labels, "batch", { batches, excluded: [39] })));
+    check(`refused: ${what}, in an excluded calibration row or a test row`, /calibration row 40 is .*not a code/.test(messages[0]) && /test row 20 is .*not a code/.test(messages[1]), messages);
+  }
   refused("an unknown unit", () => fit(labels, "batches"), /Unknown scoring unit "batches"/);
   refused("a unit without batches", () => analyze(wasm, beerStudy, { ...base, unit: "row" }), /needs batches/);
 }
@@ -356,7 +377,7 @@ console.log("\nPLS-DA takes the folds");
   check("whole batches held out, the scores per row and without units", same(leakedBatches(r.cv.foldIds, labels), []) && r.cv.numFolds === 5 && !("units" in r) && bits(r) === bits(row));
 }
 
-console.log("\nWithout batches: as it was");
+console.log("\nWithout batches");
 {
   const keys = ["settings", "axis", "kept", "n", "nIncluded", "nTest", "p", "X", "XTest", "y", "yTest", "excluded", "excludedNotes", "cv", "pls", "pca", "outliers", "componentLimit", "timings"];
   let equal = true;

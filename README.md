@@ -6147,16 +6147,18 @@ node tools/check_glucose.mjs
   truncated prefix of several files and thousands of mutated copies.
 - `tools/check_batches.mjs` checks what the page's fit (`analyze()` in
   `web/analysis.js`) does with batches, which `web/batches.js` reads and
-  scores. The page itself has no controls for them yet. Whole-batch folds
-  equal those of `pw.makeSplits` on 300 random designs. RMSEC, RMSECV and
-  RMSEP of every component count, with every batch equal, every row equal and
-  as the mean of the batches' errors, equal `pw.evaluate(..., { by: "group" })`
-  within 1e-12. The number of components each of the three chooses is pinned on
-  beer with made-up batches. The van der Voet rule with every batch equal
-  tests the difference of the equal-batch mean squared errors: an adaptation
-  of PATworks' rule, which adds up errors over rows. Then batch labels from a
-  table, from a pattern in the sample ids and from runs of rows, with what
-  each refuses. Without batches the fit gives the same bits as before.
+  scores. The page itself has no controls for them yet. Whole-batch folds equal
+  those of `pw.makeSplits` on 300 random designs. RMSEC, RMSECV and RMSEP of
+  every component count, with every batch equal, every row equal and as the
+  mean of the batches' errors, equal `pw.evaluate(..., { by: "group" })` within
+  1e-12, on batches of unequal size, where the three differ. The number of
+  components each of the three chooses is pinned on beer with made-up batches.
+  The van der Voet rule with every batch equal tests the difference of the
+  equal-batch mean squared errors: an adaptation of PATworks' rule, which adds
+  up errors over rows. Then batch labels from a table, from a pattern in the
+  sample ids and from runs of rows, with what each refuses. Without batches,
+  the fit gives the same bits whether its folds are named or handed over, its
+  result has no new field, and beer's RMSEP is 0.7921665930.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
