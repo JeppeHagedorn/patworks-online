@@ -87,8 +87,10 @@ label.button:hover { border-color: var(--ink-2); }
 .visually-hidden:focus-visible + label, input.visually-hidden:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 700px) { .masthead-side { align-items: flex-start; } .file-actions { justify-content: flex-start; } }
 .engine { font: 12px/1.4 var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-/* Its times differ with every fit, and at these widths the line wraps or not by their digits: both lines are there always, so that a result that comes while something is pressed moves nothing. */
+/* Its times differ with every fit, and at these widths the line wraps or not by their digits: the lines it can take are there always, so that a result that comes while something is pressed moves nothing. */
 @media (max-width: 1010px) { .engine { min-height: 2.8em; } }
+@media (max-width: 510px) { .engine { min-height: 4.2em; } }
+@media (max-width: 385px) { .engine { min-height: 5.6em; } }
 
 .error { border: 1px solid var(--critical); border-left-width: 4px; border-radius: 6px; background: var(--surface); padding: 12px 14px; }
 .error strong { display: block; margin-bottom: 2px; }
@@ -161,6 +163,9 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .tile-label { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
 .tile-value { font-size: 26px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; }
 .tile-note { font-size: 12px; color: var(--ink-2); min-height: 1.45em; }
+/* The same for the tiles, whose notes wrap or not by the design's name and by the digits of an error. */
+#tile-rmsecv-note { min-height: 2.9em; }
+@media (min-width: 345px) and (max-width: 810px) { #tile-rpdc, #tile-rpdcv { min-height: 2.9em; } }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px 16px; }
@@ -269,6 +274,7 @@ td button.row-id { height: 26px; padding: 0 8px; font-weight: 600; }
 .code-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .code-status { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 #offline-status:empty::before { content: "\00a0"; } /* its line is there from the start: when the text comes, after the start, nothing below moves under a finger */
+@media (max-width: 385px) { #offline-status { min-height: 2.9em; } } /* (it takes two lines here) */
 .code-status.ok { color: var(--ink); }
 .code-status.fail { color: var(--critical); }
 pre.code { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--page); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 12px; line-height: 1.5; max-height: 360px; }
@@ -319,7 +325,9 @@ footer strong { color: var(--ink); font-weight: 600; }
 .show-all { height: 44px; margin-top: 6px; }
 .storage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .storage-actions button, #remove-copied { height: 44px; }
-.blind-status ol { max-height: 320px; overflow-y: auto; }
+/* As tall with one entry as with many (about five lines, the latest in view: updateBlind): once locked, every new
+   model adds an entry, and what is below (the buttons that exclude) must not move under a finger when its result comes. */
+.blind-status ol { height: 7.6em; max-height: none; overflow-y: auto; }
 /* Long logs: a change inside a log list is laid out inside it only (a full log can hold thousands of entries). */
 .curation-log ol, .blind-status ol { contain: content; }
 #ask { max-width: min(560px, 92vw); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); padding: 16px; font-size: 14px; }

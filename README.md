@@ -349,8 +349,17 @@ font. Enter makes it wide enough, leaving it gives it the width of its value.
 That takes 300 ms, and waits for the end of a press (the button pressed to leave
 the field must not move before it gets its click) and, when you go straight on
 to another number field, until you leave that one, which must not move while
-you type in it. Until then a value the page itself put in the field just left
-(a limit of the window) can be cut off.
+you type in it. Until then a value the page itself put in a field (a limit of
+the window in the one just left, or in a browser without `field-sizing` any
+long value in another) can be cut off.
+
+A fit takes a moment, so its result can come while a button is pressed, and a
+button that moves under the finger gets no click. What a result writes above
+the settings and above the buttons that exclude keeps its height therefore:
+the lines with the times of the fit and with the date of the offline copy,
+the notes in the tiles, and the blind-mode log, which is about five lines
+tall from its first entry on and scrolls, the latest entry in view. (The
+notes are longer, and can still change the height, in a study with batches.)
 
 ## Curation
 
@@ -396,7 +405,12 @@ plots do not move down. Its log records every decision (excluded, restored;
 samples and variable ranges) with its time and whether test results had been
 seen by then (on screen, then or at any time before in this browser, also
 before blind mode was switched on, or any entry in the blind-mode log, also
-one written by another tab). The log is kept per study in the browser and is
+one written by another tab), with any roles of the file's rows: after a
+split chosen in the page was locked and left again, also in a file that has no
+test set. One decision gives one entry: a second request for the same sample
+or range while the first is being stored is refused, and once the study's lock
+is held the page looks again whether another tab has made the decision
+meanwhile. The log is kept per study in the browser and is
 the record: what is excluded now is a replay of this browser's decisions in
 it, in time order. So two tabs never overwrite each other (each follows the
 other's decisions, and says so), and a reload changes nothing. The log only
@@ -643,8 +657,11 @@ model that follows is then logged as seen after locking. That holds for test
 results seen before blind mode was switched on (the page then says that they
 were on screen), and for a decision made while no model is on screen (a study
 being opened, or one that cannot be fitted yet), whose entry says so and names
-the settings; the first model drawn includes it. Without a model there is
-nothing to lock, and *Lock* says that. Exclusions decided
+the settings; the first model drawn includes it, and one made in another tab
+meanwhile. Until the first model of a study is on screen there is nothing to
+lock, and *Lock* says that; switching blind mode off waits for it too. For a
+file with a split chosen in the page the log counts as running once it runs
+for the file or for a split of it. Exclusions decided
 while the test set has never been shown are not exposures. *Blind again*
 hides them again and clears earlier script output, but the log stays. Blind mode and the log survive a reload; the log is
 merged, never shortened, across tabs and with the log of any saved analysis
@@ -6287,7 +6304,7 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
-- `tools/check_page_core.mjs` checks the core of the page in about a minute:
+- `tools/check_page_core.mjs` checks the core of the page in a minute or two:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number
   field cuts off its value (also with large values, with letters 10 % wider,

@@ -941,7 +941,8 @@ function holdRecord(record) {
   rememberStored(info().key, record);
   // The exclusions, and the model, follow the log at once (while a file is
   // opened, it does so itself once its changes are stored).
-  if (changed && !holdWrites && result) {
+  // (With no model on screen too: the first one drawn is then fitted with them, see compute.)
+  if (changed && !holdWrites) {
     followLog("taking the stored log");
     modelFollowsLog();
   }
@@ -1568,7 +1569,7 @@ function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = fal
     {
       at, seq: nextSeq(held.curation), action: "summary", excluded: now.excluded, ranges: now.excludedRanges,
       covers: { seq: top(ownCuration), count: ownCuration.length }, reason: "",
-      testSeen: ownBlind.length > 0 || held.revealed === true || (studyKey === info().key && testSeen()), file: fileName,
+      testSeen: ownBlind.length > 0 || held.revealed === true || (studyKey === info().key && familySeen()), file: fileName,
     },
     { studyKey },
   );
@@ -1689,8 +1690,9 @@ function checkShownModel(where) {
 }
 
 function logExposure(how, { blindChanged = false } = {}) {
-  if (!result || outdated) return; // nothing has been shown yet, or this page may not log
-  state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: modelText(), key: modelKey() })];
+  if (outdated) return; // this page may not log
+  const model = decisionModel();
+  state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: model.text, key: model.key })];
   saveExposures({ blindChanged });
 }
 
@@ -1748,6 +1750,12 @@ function concealOutputs() {
 }
 
 function setBlind(on) {
+  // As for Lock: while the first fit of a study is under way there is no model yet that its entry could name.
+  if (!on && !result && computing && testHidden()) {
+    $("file-status").textContent = "Blind mode is still on: no model is on screen yet. Switch it off once it is fitted.";
+    updateBlind();
+    return;
+  }
   let wasHidden = false;
   if (on) {
     state.blind = true;
@@ -1793,9 +1801,12 @@ function updateBlind() {
     parts.push(` Exposure log, ${state.exposures.length} entr${state.exposures.length > 1 ? "ies" : "y"}:`);
     parts.push(...logList(state.exposures, blindLogText, "blind"));
   } else {
-    parts.push(shownBefore() ? " Test results of this study were on screen in this browser before; what is excluded or restored now is logged as decided after seeing them." : " No test results seen yet.");
+    parts.push(familySeen() ? " Test results of this study were on screen in this browser before; what is excluded or restored now is logged as decided after seeing them." : " No test results seen yet.");
   }
   status.replaceChildren(...parts);
+  // The list keeps its height (style.css), so an entry added by a result moves nothing: its latest entries are in view.
+  const list = $("blind-log-list");
+  if (list && logPage.blind === null) list.scrollTop = list.scrollHeight;
 }
 
 const blindLogText = (entry) => `${entry.model}: ${entry.how}, ${shortTime(entry.at)}${provenanceText(entry)}`;
@@ -2024,14 +2035,13 @@ function loadCuration() {
 /** This browser's own blind-mode entries (copied ones never count). */
 const ownExposures = (log = state.exposures) => log.filter(isOwn);
 
-/** Were this study's test results on screen in this browser at any time, also before blind mode was switched on (a note tells: splitShown)? */
-const shownBefore = () => seenKeys.has(info().key) || readNotes(splitBase().info.key).shown.some((note) => note.value === info().key);
 /**
- * Have test results of this study been shown: on screen now or before, or
- * this browser's own blind-mode log (this tab's, or the one another tab
- * stored) has an entry? Copied entries never count.
+ * Have test results of this study, with the roles it has now, been shown: on
+ * screen now, or this browser's own blind-mode log (this tab's, or the one
+ * another tab stored) has an entry? Copied entries never count. (What a
+ * decision asks is familySeen: also before, and with other roles.)
  */
-const testSeen = () => hasTest() && (!testHidden() || ownExposures().length > 0 || ownExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true || shownBefore());
+const testSeen = () => hasTest() && (!testHidden() || ownExposures().length > 0 || ownExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true);
 
 const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" };
 
@@ -2041,8 +2051,8 @@ const decisionModel = () =>
     ? { text: modelText(), key: modelKey() }
     : { text: `no model on screen (${describePreprocess(state.preprocess)}, ${axisRange(state.from, state.to)})`, key: "no-model" };
 
-/** The signed entries of a curation decision: its curation entry, and its blind-mode entry when test results have been seen while the log runs. */
-function curationEntries(entry, words, { seen = testSeen(), audit = state.audit || Boolean(readRecord()?.audit), seqs = {} } = {}) {
+/** The signed entries of a curation decision: its curation entry, and its blind-mode entry when test results (of these roles of the file, or others: a split chosen and left) have been seen while the log runs, for the file or a split of it. */
+function curationEntries(entry, words, { seen = familySeen(), audit = familyAudit(), seqs = {} } = {}) {
   const at = new Date().toISOString();
   const stored = readRecord();
   const stamped = signEntry({ ...entry, at, seq: seqs.curation ?? nextSeq(state.curationLog, stored?.curation), testSeen: seen });
@@ -2059,10 +2069,13 @@ function curationEntries(entry, words, { seen = testSeen(), audit = state.audit 
  * Record a curation decision: its curation entry and, once test results
  * have been seen while the blind-mode log runs (here or in another tab), its
  * blind-mode entry, so a calibration changed after looking at the test set
- * is on record. Both go in one write (commitLogs); false: not stored, and
- * the decision is not to be made.
+ * is on record. Both go in one write (commitLogs). `refusal`: why the
+ * decision cannot be made with given exclusions, or "": asked again once the
+ * lock is held, as another tab may have made the same decision (or one that
+ * leaves too little for this one) while this one waited. Resolves true, or
+ * that refusal, or false (not stored): then the decision is not to be made.
  */
-function logCuration(entry, words) {
+function logCuration(entry, words, refusal) {
   const studyKey = info().key;
   // A new decision is refused once the page is outdated; one already under
   // way when it turned outdated is completed (stored, see writeRecord).
@@ -2078,6 +2091,8 @@ function logCuration(entry, words) {
     // The latest stored log first (another tab may have decided meanwhile).
     const stored = readRecord(studyKey, { fresh: true });
     if (stored) holdRecord(combine(stored, heldRecord()));
+    const refused = refusal(replayCuration(state.curationLog));
+    if (refused) return refused;
     const { curation, exposure } = curationEntries(entry, words);
     if (!curation) return false;
     const ok = commitNow({ curation: [curation], exposures: exposure ? [exposure] : [], audit: state.audit || Boolean(exposure) });
@@ -2112,8 +2127,8 @@ function focusLater(target) {
   if (element && !element.hidden) element.focus({ preventScroll: false });
 }
 
-// Samples (study key and id) whose exclusion or restore is being recorded,
-// with which: a second request for the same sample meanwhile (a double tap,
+// Samples (study key and id) and ranges whose exclusion or restore is being
+// recorded, with which: a second request for the same one meanwhile (a double tap,
 // or two buttons) is refused with a word, so that one decision gives one log
 // entry.
 const curationPending = new Map();
@@ -2146,22 +2161,16 @@ async function excludeSampleNow(index, reasonText, { focus = "restore-sample" } 
     curationStatus(`${id.slice(0, 40)}… was not excluded: its id has ${id.length} characters, and the curation log records ids of at most ${MAX_ID}. Give it a shorter id in the file.`);
     return false;
   }
-  if (exclusionOf(id)) {
-    curationStatus(`${id} is already excluded.`);
-    return false;
-  }
-  const { remaining, needed, batches } = remainingRows([...state.excluded.map((e) => e.id), id]);
-  if (remaining < needed) {
-    curationStatus(`${id} was not excluded: ${remaining} calibration ${remaining === 1 ? info().noun : info().nouns} would be left, and this cross-validation needs at least ${needed}.`);
-    return false;
-  }
-  if (batches) {
-    curationStatus(`${id} was not excluded: ${batches}.`);
-    return false;
-  }
+  const refusal = ({ excluded }) => {
+    if (exclusionOf(id, excluded)) return `${id} is already excluded.`;
+    const { remaining, needed, batches } = remainingRows([...excluded.map((e) => e.id), id]);
+    if (remaining < needed) return `${id} was not excluded: ${remaining} calibration ${remaining === 1 ? info().noun : info().nouns} would be left, and this cross-validation needs at least ${needed}.`;
+    return batches ? `${id} was not excluded: ${batches}.` : "";
+  };
   const reason = cleanReason(reasonText);
-  if (!(await logCuration({ action: "excluded", id, reason }, `excluded ${id}${quoted(reason)}`))) {
-    curationStatus(`${id} was not excluded: ${notStored()}`);
+  const logged = refusal(state) || (await logCuration({ action: "excluded", id, reason }, `excluded ${id}${quoted(reason)}`, refusal));
+  if (logged !== true) {
+    curationStatus(logged || `${id} was not excluded: ${notStored()}`);
     return false;
   }
   followLog("an exclusion");
@@ -2175,8 +2184,9 @@ async function excludeSampleNow(index, reasonText, { focus = "restore-sample" } 
 
 async function restoreSampleNow(id, { focus = null } = {}) {
   if (!exclusionOf(id)) return false;
-  if (!(await logCuration({ action: "restored", id, reason: "" }, `restored ${id}`))) {
-    curationStatus(`${id} was not restored: ${notStored()}`);
+  const logged = await logCuration({ action: "restored", id, reason: "" }, `restored ${id}`, ({ excluded }) => (exclusionOf(id, excluded) ? "" : `${id} is already back in the calibration.`));
+  if (logged !== true) {
+    curationStatus(logged || `${id} was not restored: ${notStored()}`);
     return false;
   }
   followLog("a restore");
@@ -2197,25 +2207,26 @@ async function excludeRange(a, b) {
   const i = nearestIndex(study.axis, a);
   const j = nearestIndex(study.axis, b);
   const range = [Math.min(study.axis[i], study.axis[j]), Math.max(study.axis[i], study.axis[j])];
-  const windowAxis = study.axis.slice(nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to) + 1);
-  const next = [...state.excludedRanges, range];
-  const before = keptRanges(windowAxis, state.excludedRanges);
-  const kept = keptRanges(windowAxis, next);
-  const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
   const text = axisRange(range[0], range[1]);
-  // Only a range that takes variables out of the model is a decision.
-  if (JSON.stringify(before) === JSON.stringify(kept)) {
-    const lo = Math.min(...windowAxis);
-    const hi = Math.max(...windowAxis);
-    curationStatus(range[1] < lo || range[0] > hi ? `${text} lies outside the window; nothing was excluded.` : `${text} is already excluded; nothing changed.`);
-    return false;
-  }
-  if (keptCount < MIN_WINDOW_COLUMNS) {
-    curationStatus(`${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.`);
-    return false;
-  }
-  if (!(await logCuration({ action: "variables excluded", range, reason: "" }, `excluded ${text}`))) {
-    curationStatus(`${text} was not excluded: ${notStored()}`);
+  return once(text, "exclusion", () => excludeRangeNow(range, text));
+}
+
+async function excludeRangeNow(range, text) {
+  const refusal = ({ excludedRanges }) => {
+    const windowAxis = study.axis.slice(nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to) + 1);
+    const kept = keptRanges(windowAxis, [...excludedRanges, range]);
+    const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
+    // Only a range that takes variables out of the model is a decision.
+    if (JSON.stringify(keptRanges(windowAxis, excludedRanges)) === JSON.stringify(kept)) {
+      const lo = Math.min(...windowAxis);
+      const hi = Math.max(...windowAxis);
+      return range[1] < lo || range[0] > hi ? `${text} lies outside the window; nothing was excluded.` : `${text} is already excluded; nothing changed.`;
+    }
+    return keptCount < MIN_WINDOW_COLUMNS ? `${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.` : "";
+  };
+  const logged = refusal(state) || (await logCuration({ action: "variables excluded", range, reason: "" }, `excluded ${text}`, refusal));
+  if (logged !== true) {
+    curationStatus(logged || `${text} was not excluded: ${notStored()}`);
     return false;
   }
   followLog("an excluded range");
@@ -2225,11 +2236,17 @@ async function excludeRange(a, b) {
   return true;
 }
 
-async function restoreRange(range) {
-  if (!state.excludedRanges.some((r) => sameRange(r, range))) return;
+function restoreRange(range) {
   const text = axisRange(range[0], range[1]);
-  if (!(await logCuration({ action: "variables restored", range, reason: "" }, `restored ${text}`))) {
-    curationStatus(`${text} was not restored: ${notStored()}`);
+  return once(text, "restore", () => restoreRangeNow(range, text));
+}
+
+async function restoreRangeNow(range, text) {
+  const held = ({ excludedRanges }) => excludedRanges.some((r) => sameRange(r, range));
+  if (!held(state)) return;
+  const logged = await logCuration({ action: "variables restored", range, reason: "" }, `restored ${text}`, (now) => (held(now) ? "" : `${text} is already back in the model.`));
+  if (logged !== true) {
+    curationStatus(logged || `${text} was not restored: ${notStored()}`);
     return;
   }
   followLog("a restored range");
@@ -2273,7 +2290,7 @@ function followStorage() {
  * decisions, and refit if the exclusions changed.
  */
 function curationFromStorage(before = curationKey(state.excluded, state.excludedRanges)) {
-  if (!study?.info || !result) return;
+  if (!study?.info) return;
   loadCuration();
   const after = curationKey(state.excluded, state.excludedRanges);
   if (before !== after) $("curation-status").textContent = "The exclusions were changed in another tab of this browser; this page follows them.";
@@ -3472,7 +3489,7 @@ async function compute() {
     return false;
   }
   if (mine !== revision) return "superseded";
-  // An exclusion or restore decided while no model was on screen: fitted with it before anything is drawn (modelFollowsLog did not).
+  // An exclusion or restore decided, here or in another tab, while no model was on screen: fitted with it before anything is drawn (modelFollowsLog did not).
   if (!result && !holdWrites && requestedCuration !== curationKey(state.excluded, state.excludedRanges)) return compute();
   result = next;
   result.request = request;
@@ -4545,8 +4562,8 @@ async function openAnalysis(file) {
     const baseIds = excludedIdsOf(base.excluded);
     changes.length = 0;
     const staged = { curation: [], exposures: [] };
-    const seen = testSeen();
-    const audit = state.audit || Boolean(readStore()?.audit);
+    const seen = familySeen();
+    const audit = familyAudit();
     let curationSeq = nextSeq(state.curationLog);
     let exposureSeq = nextSeq(state.exposures);
     const stage = (entry, words, change) => {
@@ -4579,7 +4596,7 @@ async function openAnalysis(file) {
     return {
       curation: [...importedCuration.added, ...staged.curation],
       exposures: [...importedExposures.added, ...staged.exposures],
-      audit: audit || staged.exposures.length > 0,
+      audit: state.audit || Boolean(readStore()?.audit) || staged.exposures.length > 0,
     };
   };
   // One write: the blind state the file sets, its log entries, its changes,
@@ -7701,7 +7718,7 @@ function familyNextSeq(baseKey) {
  */
 function familySeen() {
   if (!study?.info) return false;
-  if (testSeen() || seenKeys.has(info().key)) return true;
+  if (testSeen()) return true;
   const baseKey = splitBase().info.key;
   if (readNotes(baseKey).shown.length) return true;
   return [baseKey, ...splitFamily(baseKey)].some((key) => {
@@ -7709,6 +7726,8 @@ function familySeen() {
     return seenKeys.has(key) || record?.revealed === true || ownExposures(record?.exposures ?? []).length > 0 || ownExposures(studyRecords.get(key)?.exposures ?? []).length > 0;
   });
 }
+/** Does the blind-mode log run, for the study on screen or the same file with other roles? */
+const familyAudit = () => state.audit || [splitBase().info.key, ...splitFamily(splitBase().info.key)].some((key) => readRecord(key)?.audit || studyRecords.get(key)?.audit);
 /**
  * Is a change of split now one made after (possibly) seeing test results?
  * Yes once test results were seen, and for every change after the file's
