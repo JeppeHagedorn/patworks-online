@@ -409,6 +409,31 @@ for (const path of ["", "monitor.html"]) {
   await context.close();
 }
 {
+  // The times of a fit have more or fewer digits than the last one's: the line that gives them keeps its height, as a result can come while a button is pressed.
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(origin);
+  await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
+  const jumps = [];
+  for (const wider of ["", WIDE_LETTERS]) {
+    if (wider) await target.addStyleTag({ content: wider });
+    for (const width of [744, 768, 820, 834, 900, 970, 1010, 1011, 1024]) {
+      await target.setViewportSize({ width, height: 1000 });
+      const tops = await target.evaluate(() => {
+        const line = document.getElementById("engine");
+        const { textContent } = line;
+        const times = [...textContent.matchAll(/\d+\.\d(?= ms|, P| ·)/g)].length;
+        const tops = ["9.9", "41.6", "999.9", "12345.6"].map((ms) => ((line.textContent = textContent.replace(/\d+\.\d(?= ms|, P| ·)/g, ms)), document.querySelector("main").getBoundingClientRect().y));
+        line.textContent = textContent;
+        return times >= 4 ? tops : `${times} times in "${textContent}"`;
+      });
+      if (new Set(tops).size > 1) jumps.push([width, wider ? "wide letters" : "", tops]);
+    }
+  }
+  check("layout: nothing moves when a fit's times have more or fewer digits, from 744 to 1024 px, also with letters 10 % wider", jumps, []);
+  await context.close();
+}
+{
   // Pressing a button is what leaves the field typed in: the button gets its click, also at its left edge, and only then may the field's new width move it.
   const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
   const target = await context.newPage();

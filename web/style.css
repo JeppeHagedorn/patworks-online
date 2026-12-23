@@ -87,6 +87,8 @@ label.button:hover { border-color: var(--ink-2); }
 .visually-hidden:focus-visible + label, input.visually-hidden:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 700px) { .masthead-side { align-items: flex-start; } .file-actions { justify-content: flex-start; } }
 .engine { font: 12px/1.4 var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* Its times differ with every fit, and at these widths the line wraps or not by their digits: both lines are there always, so that a result that comes while something is pressed moves nothing. */
+@media (max-width: 1010px) { .engine { min-height: 2.8em; } }
 
 .error { border: 1px solid var(--critical); border-left-width: 4px; border-radius: 6px; background: var(--surface); padding: 12px 14px; }
 .error strong { display: block; margin-bottom: 2px; }
