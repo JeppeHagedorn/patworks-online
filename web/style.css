@@ -293,7 +293,7 @@ footer strong { color: var(--ink); font-weight: 600; }
   max-width: 260px;
   font-variant-numeric: tabular-nums;
 }
-.tooltip .tip-title { color: var(--ink-2); margin-bottom: 2px; }
+.tooltip .tip-title { color: var(--ink-2); margin-bottom: 2px; white-space: pre-wrap; }
 .tooltip .tip-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .tooltip .tip-row span { color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
 .tooltip .tip-row strong { font-weight: 600; margin-left: 12px; }
@@ -329,13 +329,10 @@ footer strong { color: var(--ink); font-weight: 600; }
 /* The Batches card: the map scrolls inside it, the folds' names stay at its left. */
 .split-map { display: flex; overflow: auto; max-height: 75vh; position: relative; }
 .split-map svg { flex: none; display: block; font: 11px var(--font); }
-.split-map text { fill: var(--ink-2); }
+.split-map text { fill: var(--ink-2); white-space: pre; }
 .split-map .map { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .map-folds { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 path.map-train { fill: var(--series-1); opacity: 0.4; }
-path.map-held { fill: url(#map-held); }
-path.map-excluded { fill: url(#map-excluded); }
-path.map-test { fill: url(#map-test); }
 path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
 .split-map .held { fill: var(--series-2); }
 .split-map .test { fill: var(--series-3); }
@@ -350,11 +347,13 @@ path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
 .batch-card.table-first #batch-table-panel { order: 1; }
 .batch-card.table-first .split-map { order: 2; }
 .batch-card.table-first .batch-detail { order: 3; }
-.batch-detail { margin: 0; min-height: 1.45em; overflow-wrap: anywhere; }
+/* Names that differ only in their spaces look different: here, in the map and in the table. */
+.batch-detail { margin: 0; min-height: 1.45em; overflow-wrap: anywhere; white-space: pre-wrap; }
 .batch-card summary { line-height: 44px; }
 .batch-table { max-height: 60vh; overflow: auto; }
 .batch-table td { padding-top: 0; padding-bottom: 0; }
-.batch-table td button.row-id { height: 44px; min-width: 44px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+.batch-table td button.row-id { height: 44px; min-width: 44px; max-width: min(40vw, 14em); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.batch-table td:nth-child(5) { white-space: normal; min-width: 6.5em; }
 .batch-table td:last-child { white-space: normal; min-width: 9em; }
 .batch-table th:nth-child(2), .batch-table td:nth-child(2), .batch-table th:last-child, .batch-table td:last-child { text-align: left; }
 #batch-download { height: 44px; }

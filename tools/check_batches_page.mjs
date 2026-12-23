@@ -421,6 +421,71 @@ const byGroup = async (page, content) =>
   await p.context().close();
 }
 {
+  // What the table's note says of independence, and which batches everything on screen names, whatever fit is asked for or fails.
+  const p = await openPage();
+  const saying = async () => /in cross-validation (.*?)\.(?: |$)/.exec(await text(p, "batch-table-note"))?.[1];
+  const APART = "each row is predicted by a model that did not see its batch";
+  const TOGETHER = "each row is predicted by a model trained on other rows of its batch";
+  await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i ? labels[i] : "alone") : testLabel(i)) }), "alone.csv");
+  await p.waitForSelector("#chart-batches");
+  check("the note: whole batches are predicted by models that did not see them", await saying(), APART);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "loo");
+  await giveReason(p, "one tank");
+  check("... by row, two batches of one row among larger ones: both kinds, told apart", [(await batchesOf(p)).entries.filter((entry) => entry.set === "cal").map((entry) => entry.split), await saying()], [[false, false, true, true, true, true], "a row of a batch split across folds is predicted by a model trained on other rows of its batch, and any other row by a model that did not see its batch"]);
+
+  // Saved batches (P1, P2) in place of the file's column (B1 to B5), which venetian blinds divide more of.
+  await openCsv(p, FILE);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "venetian");
+  await giveReason(p, "one tank");
+  check("... every batch split: other rows of its batch", await saying(), TOGETHER);
+  const coarse = await save(p);
+  for (const id of Object.keys(coarse.batches.labels)) coarse.batches.labels[id] = id.startsWith("T") ? "Q1" : Number(id.slice(1)) <= 30 ? "P1" : "P2";
+  check("... also where more batches of the file's own column are split", [/^Opened/.test(await openSaved(p, coarse)), (await numbers(p)).batch.leaked, (await batchesOf(p)).entries.map((entry) => [entry.batch, entry.split]), await saying(), /^5 venetian blinds, batches split across folds\. 5 of 5 batches of the file's own column are split across folds, which this does not show\.$/.test((await text(p, "batch-map-hint")).replace(/^One row per fold, one column per batch, as wide as its rows\. /, ""))], [true, { count: 5, of: 5, column: true }, [["P1", true], ["P2", true], ["Q1", false]], TOGETHER, true]);
+  await tick(p, "batch-whole", true);
+  await giveReason(p, "the plant's own batches are smaller");
+  check("... and where only those are: true of the batches drawn, and the others named", [(await batchesOf(p)).entries.some((entry) => entry.split), await saying(), /5 batches of the file's own column (is|are) split across folds, which this does not show/.test(await text(p, "batch-map-hint"))], [false, APART, true]);
+
+  // Keep batches whole puts the file's own batches in their place: only with the model fitted on them.
+  await type(p, "cv-folds", 2);
+  if (await visible(p, "batch-refusal")) await giveReason(p, "the plant's own batches are smaller");
+  await choose(p, "cv-method", "contiguous"); // (its reason is another design's: refused, with Keep batches whole beside it)
+  const everywhere = async () => {
+    const names = (rows) => [...new Set(rows.map((row) => row.batch))].sort().join(" "); // (the card lists them by fold)
+    const files = [];
+    for (const kind of ["batches", "predictions", "outliers"]) files.push(names(records(await exported(p, kind))));
+    await p.emulateMedia({ colorScheme: "dark" });
+    await p.emulateMedia({ colorScheme: "light" }); // each draws the page again
+    await p.waitForTimeout(50);
+    return [...files, names((await batchesOf(p)).entries), /come from a saved analysis/.test(await text(p, "batch-line")), [...new Set(Object.values((await save(p)).batches.labels))].join(" ")];
+  };
+  const P = [...Array(4).fill("P1 P2 Q1"), true, "P1 P2 Q1"];
+  check("before: the saved batches", [await visible(p, "batch-keep"), await everywhere()], [true, P]);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 60000 }));
+  await p.click("#batch-keep");
+  await p.waitForFunction(() => document.body.dataset.busy);
+  check("Keep batches whole, while its fit runs: the model on screen with its own batches, in the card and every file", [await everywhere(), await p.evaluate(() => document.body.dataset.busy)], [P, "1"]);
+  await p.reload(); // (that fit is not waited for)
+  await p.waitForFunction(() => globalThis.patworksPage?.engine().worker, null, { timeout: 60000 });
+  await idle(p);
+  await openCsv(p, FILE);
+  await openSaved(p, coarse);
+  await tick(p, "batch-whole", true);
+  await p.waitForSelector("#batch-keep");
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 }));
+  await p.click("#batch-keep");
+  await idle(p);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker());
+  await p.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  check("... stopped as too slow: still those, and the controls go back to them", [/previous result stays on screen/.test(await text(p, "error")), await everywhere(), await p.$eval("#batch-source", (select) => select.selectedOptions[0].text)], [true, P, "From the saved analysis (batch)"]);
+  await tick(p, "batch-whole", true);
+  await p.click("#batch-keep");
+  await idle(p);
+  check("... and once it is fitted: the file's own", await everywhere(), [...Array(4).fill("B1 B2 B3 B4 B5 T1 T2 T3"), false, "B1 B2 B3 B4 B5 T1 T2 T3"]);
+  await p.context().close();
+}
+{
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
   await context.route("**/batch-card.js", (route) => route.abort());
   const p = await openPage({}, context);
@@ -1100,6 +1165,23 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
     sideways: document.documentElement.scrollWidth > innerWidth,
   }));
   check(`${width} px: every control 44 px high, nothing sideways`, found, { small: [], sideways: false });
+  await openCsv(p, csv({ batch: (i, role) => (role === "test" ? "N" : i < 2 ? "Tank 01 of the plant" : `Tank${" ".repeat(2 + (i % 2))}01 of the plant`) }), "spaces.csv");
+  await tick(p, "batch-whole", false);
+  await giveReason(p, "one tank");
+  await p.click("#batch-table-panel summary"); // closed again with another study
+  await p.waitForSelector("#table-batches button");
+  const seen = await p.evaluate(() => {
+    const scroll = document.querySelector(".batch-table");
+    const width = (node) => Math.round(node.getBoundingClientRect().width);
+    return {
+      names: new Set([...document.querySelectorAll("#table-batches button")].slice(0, 3).map(width)).size,
+      map: new Set([...document.querySelectorAll("#chart-batches text")].filter((node) => node.textContent.startsWith("Tank")).map(width)).size,
+      labels: [...document.querySelectorAll("#chart-batches text")].filter((node) => node.textContent.startsWith("Tank")).length,
+      said: Boolean(document.getElementById("batch-table-wide")?.getClientRects().length) === scroll.scrollWidth > scroll.clientWidth + 1,
+      fallback: ["held", "test"].map((kind) => new RegExp(`^url\\("?#map-${kind}"?\\) rgb`).test(getComputedStyle(document.querySelector(`path.map-${kind}`)).fill)),
+    };
+  });
+  check(`${width} px: names that differ in their spaces look different; columns out of view are said; the map's patterns have a colour behind them`, [seen.names, seen.map === seen.labels && seen.labels > 1, seen.said, seen.fallback], [3, true, true, [true, true]]);
   await p.context().close();
 }
 

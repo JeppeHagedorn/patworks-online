@@ -2658,7 +2658,10 @@ const labelMap = (dataset) => (dataset.groups ? new Map(dataset.ids.map((id, i) 
 const spellingOf = (dataset) => (dataset.groups ? pw.groupSpellingWarnings(dataset, dataset.groupNames()) : []);
 /** The batches of a file as it was read (its column), for study.info; null without. */
 const batchesOf = (dataset) => (dataset.groups ? { source: { kind: "column", column: dataset.groupName }, name: dataset.groupName ?? "batch", byId: false, spelling: spellingOf(dataset) } : null);
-const batchName = () => info().batches?.name ?? "batch";
+/** The study as the model on screen was fitted: that on screen, but for the batches while (or after) a fit with others did not replace that model. */
+const shownStudy = () => result?.fittedOn ?? { study, dataset: studyDataset };
+/** The batches of the model on screen (as study.info has them), or null. */
+const shownBatches = () => shownStudy().study.info.batches ?? null;
 
 /**
  * Give the study on screen other batches, on the file's roles and on the
@@ -2773,7 +2776,7 @@ function batchRequest() {
     smallest: Math.min(...sizes),
     largest: Math.max(...sizes),
     digest: batchDigest(study.cal.groups),
-    name: batchName(),
+    name: info().batches.name ?? "batch",
     testBatches: study.test.groups ? new Set(study.test.groups).size : 0,
     shared,
     reason: reasonInForce(),
@@ -2950,11 +2953,11 @@ function designWords(shown = displayed()) {
 /** Lines of the generated code before the cross-validation: the folds that keep batches whole, or the reason for splitting them. */
 function designCode(shown = displayed()) {
   const { batch } = shown;
-  if (batch?.whole && shown.cvMethod === "loo") return [`// Whole batches: ${oneLine(batchName())}, one at a time.`];
+  if (batch?.whole && shown.cvMethod === "loo") return [`// Whole batches: ${oneLine(batch.name)}, one at a time.`];
   if (batch?.whole) {
     const numFolds = result.cv.numFolds;
     const options = shown.cvMethod === "kfold" ? `method: "group", groups: true, numFolds: ${numFolds}, seed: ${shown.seed}` : `method: "${shown.cvMethod}", groups: true, numFolds: ${numFolds}`;
-    return [`// Folds that keep whole batches (${oneLine(batchName())}) together: ${cvLabel(shown)}.`, `const design = await pw.makeSplits(cal, { ${options} });`];
+    return [`// Folds that keep whole batches (${oneLine(batch.name)}) together: ${cvLabel(shown)}.`, `const design = await pw.makeSplits(cal, { ${options} });`];
   }
   if (!batch?.leaked) return [];
   return [`// ${batch.leaked.of > 1 ? `Batches are split across folds, so the error is too low for a new batch. Reason given: ${oneLine(batch.reason ?? "none")}` : "The calibration rows are all of one batch: the error says nothing about a new one."}`];
@@ -2962,9 +2965,9 @@ function designCode(shown = displayed()) {
 
 /** The last source line, `const data = …`, with batches that are not the file's own column given by sample id. */
 function batchSource(source) {
-  const batches = info().batches;
+  const batches = shownBatches();
   if (!batches?.byId) return source;
-  const labels = labelMap(studyDataset);
+  const labels = labelMap(shownStudy().dataset);
   return [
     ...source.slice(0, -1),
     source[source.length - 1].replace(/^const data = /, "const asRead = "),
@@ -3140,8 +3143,8 @@ function batchLine() {
   if (batch.kind === "batches" && displayed().model !== "plsda") parts.push(batch.whole ? "New batches are harder than new rows of known ones, so this error is usually the larger." : "");
   if (batch.shared) parts.push(`${capital(sharedNote(batch))}.`);
   for (const { batches, classes } of batch.missing) parts.push(`Without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")}, no training row is of class ${listed(classes.map((name) => `"${name}"`))}: that fold cannot predict it.`);
-  if (info().batches?.byId) parts.push("These batches come from a saved analysis, not from the file: they last as long as this page or a saved analysis.");
-  parts.push(...(info().batches?.spelling ?? []));
+  if (shownBatches()?.byId) parts.push("These batches come from a saved analysis, not from the file: they last as long as this page or a saved analysis.");
+  parts.push(...(shownBatches()?.spelling ?? []));
   if (blindAgain && testHidden()) parts.push("The test set is blind again: this is not a model whose test results were seen here. Lock it to see them.");
   return parts.filter(Boolean).join(" ");
 }
@@ -3226,11 +3229,12 @@ function bindBatchControls() {
  * rows whose class is predicted right (null while blind). For the Batches card and its CSV.
  */
 function batchEntries() {
+  const { cal, test } = shownStudy().study;
   const k = result.pls.numComponents - 1;
   const classes = classMode();
   const minus = (predicted, y) => Array.from(y, (value, i) => predicted[i] - value);
   const errors = classes ? {} : { cal: minus(result.cv.outOfFold[k], result.y), ...(testHidden() ? {} : { test: minus(result.pls.predicted[k], result.yTest) }) };
-  return batchTable({ calibration: study.cal.groups, foldIds: result.cv.foldIds, test: study.test.groups ?? [] }).map((entry) => ({
+  return batchTable({ calibration: cal.groups, foldIds: result.cv.foldIds, test: test.groups ?? [] }).map((entry) => ({
     ...entry,
     ...(errors[entry.set] ? errorsOf(errors[entry.set], entry.index) : { rmse: NaN, bias: NaN }),
     correct: classes && !(entry.set === "test" && testHidden()) ? entry.index.filter((i) => classView.agrees(entry.set, i)).length : null,
@@ -3240,7 +3244,7 @@ function batchEntries() {
 /** What the Batches card (batch-card.js) shows; null without a result or without batches. */
 function batchCardData() {
   const batch = result?.request?.batch;
-  if (!batch || !study.cal.groups) return null;
+  if (!batch) return null;
   const entries = batchEntries();
   const classes = classMode();
   // (Other batches than the file's own: those count for the rule too, but the map is of the ones in use.)
@@ -3249,7 +3253,14 @@ function batchCardData() {
     batch.leaked?.column ? `${leakedCount(batch.leaked)} are split across folds, which this does not show` : "",
     batch.shared && batch.shared.count > shared ? `of the file's own column, ${batch.shared.count} of ${plural(batch.shared.of, "test batch", "test batches")} ${batch.shared.count === 1 ? "is" : "are"} also in calibration` : "",
   ].filter(Boolean);
-  const divided = batch.leaked && !batch.leaked.column;
+  // Of the batches drawn, whatever batch.leaked counted (it can be the file's own column).
+  const held = entries.filter((entry) => entry.set === "cal" && entry.rows);
+  const divided = held.filter((entry) => entry.split).length;
+  const independence = !divided
+    ? "each row is predicted by a model that did not see its batch"
+    : divided === held.length
+      ? "each row is predicted by a model trained on other rows of its batch"
+      : "a row of a batch split across folds is predicted by a model trained on other rows of its batch, and any other row by a model that did not see its batch";
   const k = result.pls.numComponents - 1;
   return {
     entries,
@@ -3258,7 +3269,7 @@ function batchCardData() {
     words: [designTile(), ...own].map((text) => `${capital(text)}.`).join(" "),
     note: classes
       ? `Correct: the rows whose class the ${components(k + 1)} model predicts right; calibration rows from the models that did not see them.`
-      : `With ${components(k + 1)}. Folds: those that hold rows of the batch out. Error: the root mean squared error of the batch's rows${hasTest() ? ", RMSECV in calibration and RMSEP in the test set" : " (RMSECV)"}; ${divided ? "in cross-validation each row is predicted by a model trained on other rows of its batch" : "in cross-validation each row is predicted by a model that did not see its batch"}.` +
+      : `With ${components(k + 1)}. Folds: those that hold rows of the batch out. Error: the root mean squared error of the batch's rows${hasTest() ? ", RMSECV in calibration and RMSEP in the test set" : " (RMSECV)"}; in cross-validation ${independence}.` +
         (unitOf() ? ` The mean of the calibration batches' errors is the mean of batch errors (${fixed(result.units.mean.rmsecv[k], 4)}); the root of the mean of their squares is the error with every batch equal (${fixed(result.units.batch.rmsecv[k], 4)}).` : ""),
     noun: info().noun,
     nouns: info().nouns,
@@ -3290,7 +3301,8 @@ function updateBatchCard() {
 function withBatches(header, rows) {
   const { batch } = displayed();
   if (!batch) return [header, rows];
-  return [[...header, "batch"], allRows().map(([set, i], k) => [...rows[k], csvCell(study[set].groups[i])])];
+  const of = shownStudy().study;
+  return [[...header, "batch"], allRows().map(([set, i], k) => [...rows[k], csvCell(of[set].groups[i])])];
 }
 
 /** One row per batch and set: its rows and folds, its error at the count in use, and what the split does to it. */
@@ -3413,6 +3425,7 @@ async function compute() {
     pcaComponents: PCA_COMPONENTS,
   };
   const mine = ++revision;
+  const fittedOn = { study, dataset: studyDataset };
   fitting = mine;
   modelChecks?.refresh(); // the settings now differ from the model shown
   transferCard?.refresh();
@@ -3507,6 +3520,11 @@ async function compute() {
         // The classes go back with the model: none for a regression model.
         state.classes = result.request.classes ?? null;
         if (result.request.batch) Object.assign(state, result.request.batch.settings);
+        // So do the batches it was fitted with, when others were asked for (Keep batches whole, a saved analysis).
+        if (result.fittedOn.study !== study) {
+          ({ study, dataset: studyDataset } = result.fittedOn);
+          sendStudy();
+        }
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
@@ -3540,6 +3558,7 @@ async function compute() {
   if (mine !== revision) return "superseded";
   result = next;
   result.request = request;
+  result.fittedOn = fittedOn;
   if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
@@ -3748,7 +3767,7 @@ function checkedModel() {
   const { ids, ranges } = shownCuration();
   // The rows are copied only when a check runs (this is called on every redraw).
   let calibration = null;
-  const rows = () => (calibration ??= curatedDataset(studyDataset.window(shown.from, shown.to).role("calibration")));
+  const rows = () => (calibration ??= curatedDataset(shownStudy().dataset.window(shown.from, shown.to).role("calibration")));
   const pre = apiSteps(shown.preprocess, null);
   const { needs, source, calibration: calCode, design } = dataCode(shown, ids);
   const { batch } = shown;
@@ -3763,7 +3782,7 @@ function checkedModel() {
     // What the preprocessing comparison depends on: everything but the preprocessing, the model and the count.
     gridKey: JSON.stringify([info().key, shown.from, shown.to, batch?.whole ? ["whole", shown.cvMethod, result.cv.numFolds, shown.seed] : cvOptions(), ids, ranges, ...batchKey]),
     // With batches: the unit of the errors, a code per calibration row, and whether the folds keep batches whole.
-    batches: unitOf() ? { unit: batch.unit, unitText: UNIT_LABELS[batch.unit], codes: Array.from(batchCodes(study.cal.groups.filter(modelRow(shown.excluded))).codes), whole: batch.whole, name: batch.name } : null,
+    batches: unitOf() ? { unit: batch.unit, unitText: UNIT_LABELS[batch.unit], codes: Array.from(batchCodes(shownStudy().study.cal.groups.filter(modelRow(shown.excluded))).codes), whole: batch.whole, name: batch.name } : null,
     // A fit of newer settings is under way (not one that failed: the model shown then stays).
     pending: fitting !== 0,
     // The window the page's window controls would set, and the one asked for now.
@@ -3901,7 +3920,7 @@ function curatedDataset(dataset) {
 function currentRecipe() {
   if (classMode()) return withConfirmation(classView.recipe());
   const shown = displayed();
-  const windowed = curatedDataset(studyDataset.window(shown.from, shown.to));
+  const windowed = curatedDataset(shownStudy().dataset.window(shown.from, shown.to));
   const lv = result.pls.numComponents;
   const { ids, ranges } = shownCuration();
   const recipe = pw.recipe({
@@ -3937,7 +3956,7 @@ function describeBatches(recipe) {
     ...(shown.cvMethod === "kfold" ? { designSeed: shown.seed } : {}),
     groupColumn: batch.name,
     batches: batch.count,
-    batchSource: batch.kind === "none" ? "none" : info().batches.source.kind,
+    batchSource: batch.kind === "none" ? "none" : shownBatches().source.kind,
     unit: batch.unit,
     batchesSplit: batch.leaked?.count ?? 0,
     reason: batch.reason,
@@ -4129,10 +4148,10 @@ function savedBatches() {
   const lv = result.pls.numComponents;
   const unit = unitOf();
   return {
-    source: batch.kind === "none" ? { ...info().batches.source, kind: "none" } : { ...info().batches.source },
+    source: batch.kind === "none" ? { ...shownBatches().source, kind: "none" } : { ...shownBatches().source },
     readOptions: info().readOptions ?? null,
     name: batch.name,
-    labels: Object.fromEntries(labelMap(studyDataset)),
+    labels: Object.fromEntries(labelMap(shownStudy().dataset)),
     whole: batch.whole,
     unit: batch.settings.batchUnit,
     // Why the design may split batches across folds; null when it splits none, or when the study has only one.
@@ -5503,7 +5522,7 @@ function classHost() {
     axisRange,
     rangesText,
     curatedDataset,
-    studyDataset: () => studyDataset,
+    studyDataset: () => shownStudy().dataset,
     templateFor,
     allRows,
     unitTag,

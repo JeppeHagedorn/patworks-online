@@ -118,7 +118,8 @@ export function attachBatchCard(host) {
     element("p", { class: "batch-detail", id: "batch-detail", "aria-live": "polite" }),
     element("details", { id: "batch-table-panel" }, [
       element("summary", { text: "Table: every batch, its folds and its error" }),
-      element("div", { class: "table-scroll batch-table" }, [element("table", { id: "table-batches" })]),
+      element("p", { class: "hint", id: "batch-table-wide", text: "The table is wider than its card: scroll it sideways to see every column, up to Note." }),
+      element("div", { class: "table-scroll batch-table", id: "batch-table-scroll" }, [element("table", { id: "table-batches" })]),
       element("p", { class: "hint", id: "batch-table-note" }),
       element("p", { class: "row export" }, [element("button", { type: "button", id: "batch-download", text: "Download the batches (CSV)" }), element("span", { class: "code-status", id: "batch-download-status", "aria-live": "polite" })]),
     ]),
@@ -209,7 +210,15 @@ export function attachBatchCard(host) {
       pattern("map-test", 6, 0, shape("rect", { width: 6, height: 6, class: "test" }), shape("circle", { cx: 3, cy: 3, r: 1.1, class: "gap" })),
     );
     svg.append(defs);
-    for (const kind of ["train", "held", "excluded", "test", "both"]) if (paths[kind]) svg.append(shape("path", { class: `map-${kind}`, d: paths[kind] }));
+    // A pattern with the plain colour behind it, for a browser that does not find the pattern; set here, not in
+    // style.css, where some browsers look for "#map-held" in the style sheet instead of the page.
+    const plain = { held: "--series-2", excluded: "--ink-2", test: "--series-3" };
+    for (const kind of ["train", "held", "excluded", "test", "both"]) {
+      if (!paths[kind]) continue;
+      const path = shape("path", { class: `map-${kind}`, d: paths[kind] });
+      if (plain[kind]) path.style.fill = `url("#map-${kind}") var(${plain[kind]})`;
+      svg.append(path);
+    }
     for (const [list, y] of [[columns, 0], [tests, testAt - NAMES]]) {
       for (const { entry, x, w } of list) if (String(entry.batch).length * TEXT + 1 <= w) svg.append(shape("text", { x: x + (w - 2) / 2, y: y + NAMES / 2, "text-anchor": "middle", "dominant-baseline": "central" }, entry.batch));
     }
@@ -241,6 +250,8 @@ export function attachBatchCard(host) {
 
   // ------------------------------------------------------------ the table
 
+  /** Say so when columns are out of view. */
+  const sayWide = () => ($("batch-table-wide").hidden = $("batch-table-scroll").scrollWidth <= $("batch-table-scroll").clientWidth + 1);
   /** Filled when it is open. */
   function drawTable() {
     const table = $("table-batches");
@@ -260,6 +271,7 @@ export function attachBatchCard(host) {
       }),
       shown.entries.findIndex((entry) => keyOf(entry) === selected),
     );
+    sayWide();
   }
 
   function draw() {
@@ -284,6 +296,7 @@ export function attachBatchCard(host) {
     if (!shown || card.hidden || width === drawnAt) return;
     drawnAt = width;
     drawMap();
+    sayWide();
   }).observe(card);
 
   /** Follow the model on screen; hidden without batches. */
