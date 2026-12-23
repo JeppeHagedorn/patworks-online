@@ -176,6 +176,8 @@ jobs:
           node tools/check_page_core.mjs
           node tools/check_page_core.mjs --without-field-sizing
           node tools/check_page.mjs
+      - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
+        run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
         run: node tools/check_saved_analyses.mjs
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
@@ -224,12 +226,12 @@ jobs:
   # push from being published. It does mark the run, and a pull request, red:
   # that is meant, so that it is seen. And the run lasts until this job ends,
   # so the next push of the same branch (`concurrency` above) waits for it;
-  # hence the short timeout (the two checks take about a minute in Chromium).
+  # hence the short timeout (the two checks take about three minutes in Chromium).
   # Once it is known to be steady, add `webkit` to the `needs` of `deploy`.
   webkit:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

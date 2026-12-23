@@ -10,6 +10,10 @@
 //   - labels from a table, a pattern (hostile ones in linear time) and runs;
 //   - the van der Voet rule on equal-batch errors: what it tests is the
 //     difference of the equal-batch mean squared errors;
+//   - the comparison of preprocessing and models (Compare) in each unit: the
+//     curves, counts and van der Voet choice of analyze(), and of
+//     pw.crossValidate with a row's weight 1 / (rows of its batch);
+//   - the readers name the columns that could hold the batches;
 //   - analyze() without batches: the same bits whether the folds are named or
 //     handed over, no new field, and the beer RMSEP.
 //
@@ -23,9 +27,9 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
-import { analyze, studyFromDataset } from "../web/analysis.js";
+import { analyze, compareCandidate, curveVanDerVoet, candidateCurve, leaderboard, studyFromDataset } from "../web/analysis.js";
 import { BATCH_UNITS, batchCodes, batchDigest, batchScores, batchesFromPattern, batchesFromRuns, batchesFromTable, bestByUnit, digest32, equalBatchScales, leakedBatches, sharedBatches, wholeBatchFolds } from "../web/batches.js";
-import { readBatchTable } from "../web/csv.js";
+import { readBatchTable, readReferenceTable, readSpectraCsv } from "../web/csv.js";
 import { extra, start as wasm } from "./wasm_modules.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -366,6 +370,56 @@ for (const sizes of [[20, 10, 5, 3, 2], [2, 3, 5, 10, 20], [20, 8, 4, 2, 2, 1, 1
   const alone = fit(single, "batch", { numComponents: "vandervoet" }).cv.vanDerVoet;
   check("every row its own batch: the rule without groups", !alone.grouped && alone.units === 40 && same(alone, fit(single, "row", { numComponents: "vandervoet" }).cv.vanDerVoet), alone);
   refused("the mean of the batches' errors", () => fit(labels, "mean", { numComponents: "vandervoet" }), /no form for the mean/);
+}
+
+console.log("\nCompare in the chosen unit");
+{
+  const labels = inRuns([2, 3, 5, 10, 20]);
+  const grouped = withBatches(cal, labels);
+  const { codes } = batchCodes(labels);
+  const foldIds = Array.from(wholeBatchFolds(wasm, labels, "loo", 5));
+  for (const [kind, step] of [["pls", pw.pls({ components: 10, scale: false })], ["pcr", pw.pcr({ components: 10, scale: false, fitIntercept: true })]]) {
+    const rows = {};
+    for (const unit of BATCH_UNITS) {
+      const row = (rows[unit] = await compareCandidate(pw, grouped, [pw.snv()], step, { foldIds }, { unit, codes }));
+      const page = fit(labels, unit, { model: kind });
+      const worst = Math.max(...["rmsec", "rmsecv"].flatMap((name) => row[name].map((v, k) => rel(v, page.units[unit][name][k]))));
+      check(`${kind}, ${unit}: the RMSEC and RMSECV of every count, and the count chosen, are analyze()'s`, row.rmsecv.length === page.units[unit].rmsecv.length && worst <= 1e-9 && row.choices.auto.components === page.pls.numComponents, { worst, lv: [row.choices.auto.components, page.pls.numComponents] });
+      check(`${kind}, ${unit}: the three RMSECVs beside the choice, and the unit's own is the one ranked`, BATCH_UNITS.every((name) => rel(row.choices.auto.units[name], page.units[name].rmsecv[page.pls.numComponents - 1]) <= 1e-9) && row.choices.auto.rmsecv === row.choices.auto.units[unit]);
+      if (unit === "mean") check(`${kind}, mean: no van der Voet choice, and no rank under that rule`, row.choices.vandervoet === null && same(leaderboard([row], "vandervoet").map((r) => r.rank ?? null), [null]));
+      else {
+        const voet = fit(labels, unit, { model: kind, numComponents: "vandervoet" });
+        check(`${kind}, ${unit}: the van der Voet choice and its p-values are analyze()'s`, row.choices.vandervoet.components === voet.pls.numComponents && same(row.choices.vandervoet.test.pValues, Array.from(voet.cv.vanDerVoet.pValues)), [row.choices.vandervoet, voet.cv.vanDerVoet]);
+      }
+    }
+    // What the page's code writes: weights in the cross-validation.
+    const weights = labels.map((label) => 1 / labels.filter((other) => other === label).length);
+    const weighted = await pw.crossValidate(pw.pipeline(pw.snv(), step), grouped, { foldIds, weights });
+    check(`${kind}: pw.crossValidate with weights 1 / (rows of the batch) is the equal-batch curve and count`, Math.max(...rows.batch.rmsecv.map((v, k) => rel(v, weighted.rmsecv[k]))) <= 1e-12 && weighted.bestComponents === rows.batch.choices.auto.components);
+  }
+  // Without batches, nothing changes: the options left out or null.
+  const plain = [grouped, [pw.snv()], pw.pls({ components: 10, scale: false }), { method: "venetian", folds: 5 }];
+  check("no batches given: the same bits", bits(await compareCandidate(pw, ...plain)) === bits(await compareCandidate(pw, ...plain, null)) && !("units" in (await compareCandidate(pw, ...plain)).choices.auto));
+  const { cv } = await candidateCurve(pw, ...plain);
+  check("... and every row equal is the plain rule by group", bits(await curveVanDerVoet(pw, grouped, cv)) === bits(await curveVanDerVoet(pw, grouped, cv, { unit: "row", codes })));
+}
+
+console.log("\nColumns that could hold the batches, named by the readers");
+{
+  const caught = (run) => {
+    try {
+      run();
+      return null;
+    } catch (error) {
+      return [error.code, error.details];
+    }
+  };
+  const axis = [1100, 1102, 1104, 1106, 1108, 1110];
+  const csv = (...extra) => [["id", ...extra, ...axis].join(","), ...[1, 2, 3, 4].map((i) => [`s${i}`, ...extra.map((name) => (/lot|run/i.test(name) ? `L${i % 2}` : (i * 7) % 5) + (/lot|run/i.test(name) ? "" : 0.5)), ...axis.map((_, j) => (i + j) / 10)].join(","))].join("\n");
+  check("a CSV with two batch columns", same(caught(() => readSpectraCsv(csv("lot", "run", "fat"))), ["AMBIGUOUS_GROUP", { columns: ["lot", "run"] }]), caught(() => readSpectraCsv(csv("lot", "run", "fat"))));
+  check("a CSV with a batch column the reader does not know", same(caught(() => readSpectraCsv(csv("BatchID", "fat"))), ["AMBIGUOUS_RESPONSE", { columns: ["BatchID", "fat"] }]), caught(() => readSpectraCsv(csv("BatchID", "fat"))));
+  check("... beside one it knows: that one is named too", same(caught(() => readSpectraCsv(csv("lot", "fat", "protein"))), ["AMBIGUOUS_RESPONSE", { columns: ["fat", "protein"], group: "lot" }]));
+  check("a reference table: the same", same(caught(() => readReferenceTable("id,BatchID,fat\na,1,2.5\nb,1,3.5\n")), ["AMBIGUOUS_RESPONSE", { columns: ["BatchID", "fat"] }]) && same(caught(() => readReferenceTable("id,lot,fat,protein\na,1,2.5,3\nb,1,3.5,4\n")), ["AMBIGUOUS_RESPONSE", { columns: ["fat", "protein"], group: "lot" }]));
 }
 
 console.log("\nPLS-DA takes the folds");

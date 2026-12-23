@@ -69,7 +69,8 @@ chain, one step per slot joined by `>` (see
 `?pre=asls(1e5,0.01)>snv>sg(15,2,1)>autoscale&model=pcr`.
 
 In the page: choose the preprocessing chain and the model (PLS or PCR), drag across the spectra to select a
-wavelength window, pick a cross-validation design, and click a point on the
+wavelength window, pick a cross-validation design (for a file with batches,
+see [Batches](#in-the-page-batches)), and click a point on the
 RMSECV curve to set the number of latent variables (or principal components). Tap or click any beer (a
 point, a spectrum, a row of the error ranking) to select it: it stays marked
 in every plot, and the bar under the tiles gives its id, source row,
@@ -339,14 +340,56 @@ An emptied or unreadable window field changes nothing (it is not 0).
 
 A number field is as wide as the value it holds (`fitNumberFields` in
 `web/analysis.js`, also for values set by code and in browsers without CSS
-`field-sizing`), up to the width of its row. While you type, the field does
-not become narrower, and it grows only where the browser does that by itself;
-Enter makes it wide enough, leaving it gives it the width of its value. That
-takes 300 ms, and waits for the end of a press (the button pressed to leave
+`field-sizing`), up to the width of its row. While you type, the field keeps
+its width, in every browser, and a longer number scrolls inside it with the
+end you type in view. Letting it grow would show more, but would move the
+fields and buttons beside it, and the field itself when its row then wraps;
+which fields have room for it changes with the width of the page and the
+font. Enter makes it wide enough, leaving it gives it the width of its value.
+That takes 300 ms, and waits for the end of a press (the button pressed to leave
 the field must not move before it gets its click) and, when you go straight on
 to another number field, until you leave that one, which must not move while
-you type in it. Until then a value the page itself put in the field just left
-(a limit of the window) can be cut off.
+you type in it. Until then a value the page itself put in a field (a limit of
+the window in the one just left, or in a browser without `field-sizing` any
+long value in another) can be cut off.
+
+A fit takes a moment, so its result can come while a button is pressed, and a
+button that moves under the finger gets no click. What a result writes above
+the settings and above the buttons that exclude keeps its height therefore
+where the page can know the height beforehand: the lines with the times of the
+fit and with the date of the offline copy, the notes in the tiles, and the list
+of the blind-mode log, which is about five lines tall from
+its first entry on and scrolls, the latest entry in view. The notes of a tile,
+and the line about the batches, have the room of the longest texts they can
+have with the settings asked for and those of the model on screen
+(`reserveRoom` in `web/app.js`), in every kind of study. Within a study that
+room only grows, because pressing a button right after typing in a field is
+also what starts a fit; so there can be empty lines at the foot of a tile, such
+as those of the van der Voet rule after you have left it. That room, and the
+fields a cross-validation needs, are set when the fit is asked for, not when
+its result comes.
+
+A result can still move the buttons, and a press held at that moment is then
+lost without a message. So wait for the result of one change before you press
+*Exclude sample* or *Exclude range* for the next. Known cases, not a complete
+list:
+
+- a sample is selected: the sentence about it, right above the buttons, is
+  written with the result and can take more or fewer lines, for example after
+  *Exclude from calibration* with a reason;
+- a change of the preprocessing: the sentence under its card, which says what is
+  done, can get longer or shorter in the same way;
+- the blind-mode log: on a narrow phone the line above it can wrap when the
+  number of entries in it gets longer (10 after 9), and the 201st entry adds a
+  row with *Earlier entries* and *Later entries*;
+- a message comes or goes: this browser's storage is full, a fit failed, or a
+  longer line about the offline copy (it could not be updated, or it is from an
+  earlier version and lacks files);
+- another kind of view, or longer notes in the tiles than there is room for: a
+  switch to or from PLS-DA, batches divided for a reason you gave, a note that
+  the numerical rank of the rows a fold trains on allows fewer components, an
+  RPD of 100 000 or more, an error of 100 times the span of the reference
+  values or more.
 
 ## Curation
 
@@ -390,8 +433,14 @@ The *Curation* panel (under the selection bar) lists what is excluded, with
 the reasons; beyond three entries the list scrolls inside the panel, so the
 plots do not move down. Its log records every decision (excluded, restored;
 samples and variable ranges) with its time and whether test results had been
-seen by then (shown on screen, or any entry in the blind-mode log, also one
-written by another tab). The log is kept per study in the browser and is
+seen by then (on screen, then or at any time before in this browser, also
+before blind mode was switched on, or any entry in the blind-mode log, also
+one written by another tab), with any roles of the file's rows: after a
+split chosen in the page was locked and left again, also in a file that has no
+test set. One decision gives one entry: a second request for the same sample
+or range while the first is being stored is refused, and once the study's lock
+is held the page looks again whether another tab has made the decision
+meanwhile. The log is kept per study in the browser and is
 the record: what is excluded now is a replay of this browser's decisions in
 it, in time order. So two tabs never overwrite each other (each follows the
 other's decisions, and says so), and a reload changes nothing. The log only
@@ -461,7 +510,10 @@ only after the page has moved to another study (a Lock, then at once
 another file, *Back to beer* or a split applied or left), that record is
 still stored under its own study, not dropped. If storage is full then,
 the storage warning says that the entries of that study are only on this
-page, until going back to it stores them.
+page, until going back to it stores them. A decision (an exclusion or restore,
+a split applied or left, a summary, the removal of copied entries) is not
+stored once another study is on screen: the page says that nothing changed,
+and why.
 
 The blind state of a record follows one rule, in every write and in what
 every tab shows. A change of the blind state made in a tab (Lock, blind
@@ -516,7 +568,8 @@ adding only their own entries that were never stored. Questions before such
 actions are asked in the page (not a blocking dialog), and the record is
 read after the answer, inside the lock.
 
-While a saved analysis is fitted and its changes are stored, changes other
+While a saved analysis is fitted and its changes are stored, another study
+asked for (a file, *Back to beer*) is opened only afterwards, and changes other
 tabs store wait; the file's changes are worked out, in the lock, from the
 latest log (a decision another tab made meanwhile is part of the starting
 point), and the page then follows the log and refits if another tab changed
@@ -566,7 +619,9 @@ and opening that file later adds nothing the summary covers (own entries up
 to its sequence number are not taken again). Another study's logs are
 summarised the same way after their full history is downloaded (a JSON file
 to keep; the page does not open it), its blind-mode summary saying "kept in
-full in a downloaded log file"; its exclusions and blind state stay.
+full in a downloaded log file"; its exclusions and blind state stay, and so
+does "test results had been seen", if an entry it replaces said so or the
+file's test results were on screen in this browser at any time.
 
 When a write fails (storage full or unavailable), a warning under the tiles
 says so; how much the site's storage holds, of it this study's logs (and the
@@ -624,6 +679,11 @@ colour scale are computed from the calibration beers alone. Cross-validation
 results stay visible, so the number of latent variables, the window and the
 preprocessing can be chosen as usual.
 
+The blind-mode log runs from the first tick on. That holds also when the tick
+is all that a reload left (another tab held the study's lock, or storage was
+full), and for a study whose record an earlier build wrote so without the mark
+that its log runs.
+
 *Lock and show test results* records the model it was locked for and reveals
 the test results. From then on every further model whose test results are
 shown is logged as "seen after locking" (or "seen without locking" if nothing
@@ -634,7 +694,15 @@ marked with its name, beside this browser's own, which a file never changes
 or pushes out; see *Curation*), and so is every curation decision (a sample or variable range
 excluded or restored) taken once test results had been seen, as "sample
 excluded after test results were seen" with the model and the reason; the
-model that follows is then logged as seen after locking. Exclusions decided
+model that follows is then logged as seen after locking. That holds for test
+results seen before blind mode was switched on (the page then says that they
+were on screen), and for a decision made while no model is on screen (a study
+being opened, or one that cannot be fitted yet), whose entry says so and names
+the settings; the first model drawn includes it, and one made in another tab
+meanwhile. Until the first model of a study is on screen there is nothing to
+lock, and *Lock* says that; switching blind mode off waits for it too. For a
+file with a split chosen in the page the log counts as running once it runs
+for the file or for a split of it. Exclusions decided
 while the test set has never been shown are not exposures. *Blind again*
 hides them again and clears earlier script output, but the log stays. Blind mode and the log survive a reload; the log is
 merged, never shortened, across tabs and with the log of any saved analysis
@@ -923,7 +991,10 @@ sequence number), so a reload, opening the file again and *Back to beer*
 come back to it. The page then refits with the new roles and keeps the model
 settings. Applied again, a split keeps its own blind state and lock. Before
 leaving a split the page reads the logs afresh, in the lock: a tab whose
-split was changed in another tab refuses (reload to continue).
+split was changed in another tab refuses (reload to continue), also when both
+were asked at the same moment: one tab at a time changes the split of a file.
+All the locks a change needs are held before any of it is stored, so both
+splits' records have it or neither.
 
 Excluded calibration rows are not candidates (`included` leaves them out):
 they stay calibration rows, and excluded, in the new split; so a sample left
@@ -4844,9 +4915,10 @@ another study is opened; a worker that fails is replaced on the next run).
 A result stays tied to the model it was run on and keeps only what it
 shows: when a setting it depends on changes it is marked stale, and what it
 offers to apply is disabled until it is run again, and also while the page
-is still refitting newer settings. The page's cross-validation designs
-cannot hold out whole groups; for a study with groups, the library's
-warning that groups span folds is shown in those terms. Under each check,
+is still refitting newer settings. For a study with batches the checks use
+the page's folds and unit (see [Batches](#in-the-page-batches)); where the
+folds split batches, the library's warning is shown in the page's terms.
+Under each check,
 *Code* shows the `pw.*` calls that reproduce the result shown (with *Copy
 code*; the model step is the page's, `pw.pls` or `pw.pcr`); they read the study and the calibration rows as the code panel's
 script does.
@@ -4877,6 +4949,80 @@ stale and pending marking (also after a fit that fails), the window buttons' lab
 *Use candidate* give the model and tiles the card promised.
 
 <!-- ---- wave 9: compare -->
+### In the page: Batches
+
+A file with a column headed `batch`, `lot`, `run` or `group` opens with the
+*Batches* controls. Where the reader cannot tell which column holds the
+batches (several such columns, or a `BatchID` beside the reference values),
+the page asks, and reads the file again with that column. Beer and other
+files without batches have none of this: their numbers, screen and saved
+files are unchanged.
+
+**Design.** *Keep batches whole* is on: a batch is either in training or held
+out, never both. The four designs then work on batches: one batch at a time
+(the default up to 20 batches), every k-th batch (the default beyond),
+neighbouring batches, and shuffled batches with folds of similar size. They
+are those of `pw.makeSplits` with `groups: true`; there are at most as many
+folds as batches. Training without a large batch leaves few rows, which can
+limit the number of components: the tile then names the batch.
+
+**A batch on both sides.** A split that puts rows of one batch in both
+training and test gives an error that is too low for a new batch. The page
+refuses it until a reason is typed. The reason is kept with that design: it is
+in the saved file, the recipe, the code and the model statistics, and the tile
+says "batches split across folds". Another design asks again. The browser keeps
+the reason beside the file's logs, so a study that opens with that design again
+shows the typed reason; one that was not kept is asked for again. A typed reason
+also goes along when another split is applied or the file's roles restored. An
+old file or study opens with its design by row and the page's own label for it;
+that label is not a reason, so other rows chosen under that design are refused
+until batches are kept whole or a reason is typed, and it never replaces a
+reason typed for the same design. *No batches* sets the column aside, but the
+column still counts for this rule. A study with only one batch cannot hold one
+out; it is fitted by rows and labelled "one batch only: not an error for new
+batches".
+
+Test rows of a batch that is also in calibration keep their RMSEP, labelled,
+for example "3 of 5 test batches are also in calibration: not an error for new
+batches". A split chosen in the page that shares batches needs a reason too.
+The page's methods choose single rows; whole test batches are set with a role
+column in the file.
+
+**Errors.** RMSEC, RMSECV and RMSEP are shown with *every batch equal* (the
+root of the mean of the batches' mean squared errors), beside *every row
+equal* and the *mean of batch errors*. The unit chosen decides the number of
+components, so changing it can change the model. With beer and made-up
+batches of 2, 3, 5, 10 and 20 rows (SNV, one batch at a time), every batch
+equal chooses 8 LV (RMSECV 1.079), every row equal 9 (1.117) and the mean of
+batch errors 9 (0.968). R², bias, SEP and RPD always give every row the same
+weight and say so. PLS-DA is scored by row; when only the held-out batches
+have a class, the page names the batch and the class.
+
+*Model checks* and *Compare* use the same folds and unit. Interval PLS has no
+unit but every row equal, and says so. The van der Voet rule with every batch
+equal scales each error to its batch's share: an adaptation, as PATworks'
+rule adds up errors over rows. It has no form for the mean of batch errors.
+
+**Records.** The blind-mode log names the design: a model with whole batches
+has the field `b:` and a digest of which rows share a batch at the end of its
+key. The unit and the reason are not in the key; they change no fitted
+number. A saved analysis lists `"batches"` in `requires`. A file from before
+opens with its own design by row, labelled, and so does a study this browser
+has logs of. Such a design has every row equal, as it had then; with any
+other design (batches kept whole, a new split) the unit is every batch equal
+again, unless you chose one. The settings such a study brings with it are its own: the study
+opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
+the model fitted at opening is not one whose test results were
+seen here, the test set is hidden again. The Monitoring view fits a file with
+whole batches on its saved folds, says when a design splits batches (and refuses
+one without its reason); its charts give every row the same weight.
+
+Not in the page yet: batches from a separate table, from the sample ids or
+from runs of rows, a map of the split, and batch columns in the exported
+predictions. Batch names that differ in spaces or punctuation (`Lot A`,
+`lot-a`) count as different batches without a warning: `groupSpellingWarnings`
+compares only case and leading zeros.
+
 ### In the page: Compare, RPD and the van der Voet rule
 
 What PATworks' *Compare* and *Model* windows (`patworks.app.Compare`,
@@ -4921,7 +5067,8 @@ are not significantly larger than those at the lowest RMSECV: each smaller
 count is tested against that one by `pw.randomizationTest` with tail "left"
 (1999 sign patterns, seed 2300), and the first with p ≥ 0.05 is taken, as
 PATworks' windows do. In a study with a group column whose groups repeat,
-the rows of a group keep one sign and the tile says *by group*. With m
+the rows of a group keep one sign and the tile says *by group* (with every
+batch equal, see [Batches](#in-the-page-batches)). With m
 groups no p is below 1/2^m, so with four groups or fewer the rule always
 takes one component; the tile says so. With one group there is no test and
 the lowest RMSECV is kept. On beer it takes 3 LV instead of 9 for raw
@@ -5989,9 +6136,10 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count. A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
-| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
+| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
+| `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind; `statistics` (n, RMSE, bias, SEP, R², reference SD and RPD of `calibration`, `crossValidation` and, unless blind, `test`; an infinite RPD, of a zero error, is null). PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
@@ -6253,6 +6401,7 @@ node tools/check_wasm.mjs
 
 ```bash
 node tools/check_batches.mjs
+node tools/check_batches_page.mjs   # needs Playwright and its Chromium
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
@@ -6383,7 +6532,7 @@ node tools/check_glucose.mjs
   truncated prefix of several files and thousands of mutated copies.
 - `tools/check_batches.mjs` checks what the page's fit (`analyze()` in
   `web/analysis.js`) does with batches, which `web/batches.js` reads and
-  scores. The page itself has no controls for them yet. Whole-batch folds equal
+  scores. Whole-batch folds equal
   those of `pw.makeSplits` on 300 random designs. RMSEC, RMSECV and RMSEP of
   every component count, with every batch equal, every row equal and as the
   mean of the batches' errors, equal `pw.evaluate(..., { by: "group" })` within
@@ -6391,17 +6540,26 @@ node tools/check_glucose.mjs
   components each of the three chooses is pinned on beer with made-up batches.
   The van der Voet rule with every batch equal tests the difference of the
   equal-batch mean squared errors: an adaptation of PATworks' rule, which adds
-  up errors over rows. Then batch labels from a table, from a pattern in the
+  up errors over rows. The comparison of preprocessing and models gives, in
+  each unit, the curves, counts and p-values of that fit. Then batch labels from a table, from a pattern in the
   sample ids and from runs of rows, with what each refuses. Without batches,
   the fit gives the same bits whether its folds are named or handed over, its
   result has no new field, and beer's RMSEP is 0.7921665930.
+- `tools/check_batches_page.mjs` drives the page's batches in a browser: the
+  default design, the four designs against `pw.makeSplits` with the page's
+  code run for each, what each unit chooses and how it is named, the refusal
+  of a split that divides batches and its reason, shared test batches, saved
+  files (edited ones refused, with nothing changed), studies this browser saw
+  before, a column of batches the reader cannot tell, a split chosen in the
+  page, exclusions, one batch, a batch per row, blind mode, offline use,
+  PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
-- `tools/check_page_core.mjs` checks the core of the page in a few seconds:
+- `tools/check_page_core.mjs` checks the core of the page in two or three minutes:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number
   field cuts off its value (also with large values, with letters 10 % wider,
@@ -6412,7 +6570,14 @@ node tools/check_glucose.mjs
   (so every select shows its choice whole at these widths, and has
   `contain: layout`). A tap, a click and a slow click on the left edge of the
   button beside a field just typed in must reach that button, and a field typed
-  in right after its neighbour must stay where it is. `--without-field-sizing` runs the same with style sheets
+  in right after its neighbour must stay where it is. A long value typed into
+  every number field of both views, at 744, 768, 820 and 1024 px, also with
+  letters 10 % wider, must move nothing: no field, select or button. In beer,
+  in a study with batches and in one of class labels, a result must not move
+  the buttons that exclude, from 375 to 1366 px and also with wider letters.
+  A decision whose log is held up while another study is opened must be stored
+  nowhere.
+  `--without-field-sizing` runs the same with style sheets
   whose `field-sizing` the browser does not know, as Safari before 26.2; CI
   runs both. `--browser=webkit` or `--browser=firefox` (or
   `PAGE_BROWSER`) runs it in another of Playwright's browsers;
@@ -6420,7 +6585,7 @@ node tools/check_glucose.mjs
   `check_saved_analyses` take the same choice, but only the last has been run
   outside Chromium (in WebKit, by CI).
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
-  `tools/fixtures/saved` (39 files of versions 1 to 4, blind and not, each
+  `tools/fixtures/saved` (49 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
   is at fault, not the file: the files are never rewritten or removed (their
@@ -8053,8 +8218,8 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/extract_missing_fixtures.py`. Both are read by the engine's tests and by
   `tools/check_missing.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
-  beer and from `made-up.csv`, spectra made by a fixed-seed generator
-  (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.
+  beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a
+  fixed-seed generator (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.
 - `tools/fixtures/contract_data.json` holds the synthetic spectra of
   `tools/check_contract.mjs` as numbers, and
   `tools/fixtures/contract_golden.json` what every cell gave when it was last

@@ -172,6 +172,26 @@
       </div>
     </fieldset>
 
+    <!-- Batches: only for a study whose file has them. -->
+    <fieldset id="batch-controls" class="batched" aria-describedby="batch-line" hidden>
+      <legend>Batches</legend>
+      <div class="row">
+        <select id="batch-source" aria-label="Where the batches come from">
+          <option value="column">Column</option>
+          <option value="none">No batches</option>
+        </select>
+        <label class="check check-option" for="batch-whole"><input type="checkbox" id="batch-whole"> Keep batches whole</label>
+        <label class="inline" for="batch-unit" id="batch-unit-label">Errors with
+          <select id="batch-unit">
+            <option value="batch">every batch equal</option>
+            <option value="row">every row equal</option>
+            <option value="mean">mean of batch errors</option>
+          </select>
+        </label>
+      </div>
+      <div class="room hint"><p class="hint" id="batch-line" aria-live="polite"></p></div>
+    </fieldset>
+
     <fieldset>
       <legend id="lv-legend">Model</legend>
       <div class="row">
@@ -207,18 +227,30 @@
 
   </form>
 
+  <!-- A split that puts a batch on both sides: refused, or used for a typed reason. -->
+  <section class="error batch-refusal" id="batch-refusal" role="alert" hidden>
+    <strong id="batch-refusal-title">This cross-validation was not used.</strong>
+    <p id="batch-refusal-text"></p>
+    <div class="row">
+      <input type="text" id="batch-reason" maxlength="200" placeholder="Reason" aria-label="Why it is right that batches are in both training and test" autocomplete="off">
+      <button type="button" id="batch-anyway">Use this split anyway</button>
+      <button type="button" id="batch-keep" class="primary">Keep batches whole</button>
+    </div>
+    <p class="code-status" id="batch-reason-status" aria-live="polite"></p>
+  </section>
+
   <section class="tiles" aria-label="Model summary" data-regression>
-    <div class="tile"><span class="tile-label" id="tile-lv-label">Latent variables</span><span class="tile-value" id="tile-lv">–</span><span class="tile-note" id="tile-lv-note"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span><span class="tile-note" id="tile-rpdc"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="tile-note" id="tile-rmsecv-note">% Plato</span><span class="tile-note" id="tile-rpdcv"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span><span class="tile-note" id="tile-rpdp"></span></div>
-    <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="tile-note" id="tile-bias"></span><span class="tile-note" id="tile-sep"></span></div>
+    <div class="tile"><span class="room label"><span class="tile-label" id="tile-lv-label">Latent variables</span></span><span class="tile-value" id="tile-lv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-lv-note"></span></span></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span><span class="tile-note" id="tile-rpdc"></span></span></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-rmsecv-note">% Plato</span><span class="tile-note" id="tile-rpdcv"></span></span></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span><span class="tile-note" id="tile-rpdp"></span></span></span></div>
+    <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-bias"></span><span class="tile-note" id="tile-sep"></span></span></span></div>
   </section>
   <section class="tiles" aria-label="Classification summary" data-classes>
-    <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="tile-note" id="ctile-lv-note"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-2"></i>Balanced accuracy CV</span><span class="tile-value" id="ctile-cv-ba">–</span><span class="tile-note" id="ctile-cv-ba-note"></span></div>
+    <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-lv-note"></span></span></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-2"></i>Balanced accuracy CV</span><span class="tile-value" id="ctile-cv-ba">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-cv-ba-note"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-1"></i>Accuracy CV</span><span class="tile-value" id="ctile-cv-acc">–</span><span class="tile-note" id="ctile-cv-acc-note"></span></div>
-    <div class="tile"><span class="tile-label"><i class="key key-3"></i>Balanced accuracy test</span><span class="tile-value" id="ctile-test-ba">–</span><span class="tile-note" id="ctile-test-ba-note"></span></div>
+    <div class="tile"><span class="tile-label"><i class="key key-3"></i>Balanced accuracy test</span><span class="tile-value" id="ctile-test-ba">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-test-ba-note"></span></span></span></div>
     <div class="tile"><span class="tile-label">Accuracy test</span><span class="tile-value" id="ctile-test-acc">–</span><span class="tile-note" id="ctile-test-acc-note"></span></div>
   </section>
 
@@ -622,6 +654,7 @@
     </details>
     <details id="test-table-panel">
       <summary>Table: test set predictions</summary>
+      <p class="hint" id="table-test-note" hidden></p>
       <div class="table-scroll"><table id="table-test"></table></div>
       <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint" id="csv-hint">All 60 beers: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits, at full precision (as Export: Predictions).</span></p>
     </details>
@@ -665,6 +698,7 @@
 <div class="tooltip" id="tooltip" role="status" hidden></div>
 <dialog id="ask" aria-labelledby="ask-text">
   <p id="ask-text"></p>
+  <label class="inline ask-choice" for="ask-column" hidden>Column <select id="ask-column"></select></label>
   <div class="row ask-actions"><button type="button" id="ask-yes" class="primary">Yes</button><button type="button" id="ask-no">Cancel</button></div>
 </dialog>
 <script type="module" src="app.js"></script>

@@ -489,7 +489,7 @@ export function attachClassView(host) {
     const test = host.hasTest();
     const blind = hidden();
     const excluded = r.n - r.nIncluded;
-    const design = req.cvMethod === "loo" ? "leave-one-out" : `${r.cv.numFolds} ${host.cvLabel(req.cvMethod)}`;
+    const design = host.designTile(req);
     $("ctile-lv").textContent = String(k);
     $("ctile-lv-note").textContent =
       req.lv === "auto"
@@ -500,7 +500,7 @@ export function attachClassView(host) {
     $("ctile-cv-acc").textContent = three(r.cv.accuracy[k - 1]);
     $("ctile-cv-acc-note").textContent = `MCC ${three(r.cv.mcc[k - 1])}`;
     $("ctile-test-ba").textContent = !test ? "–" : blind ? "hidden" : three(C().testCurve.balancedAccuracy[k - 1]);
-    $("ctile-test-ba-note").textContent = !test ? "no test set" : blind ? "blind: lock the model to see" : `${r.nTest} test ${info().nouns}`;
+    $("ctile-test-ba-note").textContent = !test ? "no test set" : blind ? "blind: lock the model to see" : [`${r.nTest} test ${info().nouns}`, host.testBatchNote(req)].filter(Boolean).join("; ");
     $("ctile-test-acc").textContent = !test ? "–" : blind ? "hidden" : three(C().testCurve.accuracy[k - 1]);
     $("ctile-test-acc-note").textContent = !test || blind ? "" : `MCC ${three(C().testCurve.mcc[k - 1])}`;
 
@@ -599,7 +599,7 @@ export function attachClassView(host) {
     const pre = host.apiSteps(req.preprocess, ranges).map((s) => s.code);
     const model = (count) => `pw.plsda({ components: ${count}, scale: false, algorithm: 1 })`;
     const def = parseClasses(req.classes);
-    const { needs, source, calibration } = host.dataCode(req, excludedIds);
+    const { needs, source, calibration, design } = host.dataCode(req, excludedIds);
     const labelled =
       def?.kind === "cut"
         ? [
@@ -616,7 +616,7 @@ export function attachClassView(host) {
     const test = host.hasTest();
     const curated = excludedIds.length > 0;
     return [
-      `// ${oneLine(`PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req.cvMethod)} cross-validation.`)}`,
+      `// ${oneLine(`PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req)} cross-validation.`)}`,
       ...needs,
       `const pw = await import(${JSON.stringify(base)});`,
       `await pw.load();`,
@@ -625,6 +625,7 @@ export function attachClassView(host) {
       ...(test ? [`const test = data.role("test");`] : []),
       ``,
       `// Cross-validated over 1-${max} latent variables; bestComponents is the library's choice (highest balanced accuracy, fewest on ties): ${R().cv.best}.`,
+      ...design,
       `const cv = await pw.crossValidate(pw.pipeline(${[...pre, model(max)].join(", ")}), cal, ${host.cvCode(req)});`,
       req.lv === "auto" ? `const k = ${k}; // cv.bestComponents, now fixed` : `const k = ${k}; // chosen by hand`,
       `const template = pw.pipeline(${[...pre, model("k")].join(", ")});`,

@@ -272,7 +272,7 @@ export function attachSplitCard(host) {
     if (!seenBlock) $("split-confirm").checked = false;
     const confirmed = !s.seen || $("split-confirm").checked;
     $("split-apply").disabled = !proposal || locked || !confirmed || !s.ready || computing || s.fileBlind;
-    $("split-restore").disabled = !confirmed || !s.ready || computing;
+    $("split-restore").disabled = !confirmed || !s.leavable || computing;
     showProposal(s);
   }
 
