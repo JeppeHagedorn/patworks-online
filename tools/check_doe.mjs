@@ -426,6 +426,12 @@ section("Refusals");
     await refused(`factor names with a hole, ${where}`, () => pw.doe.factorSchema(hole), "FactorNames");
     await refused(`responseNames with a hole, ${where}`, () => designSpaceMC(twoResponses, [[0, 1], [0, 1]], { gridSize: 5, numSimulations: 100, responseNames: hole }), "ResponseNames");
   }
+  const typed = (more) => pw.doe.factorSchema(["x1", "x2"], more);
+  for (const [what, bounds] of [["for the first factor", [, [0, 1]]], ["for the last factor", Object.assign(Array(2), { 0: [0, 1] })], ["for every factor", Array(2)], ["in place of a lower bound", [[, 1], [0, 1]]], ["in place of an upper bound", [[0, 1], Object.assign(Array(2), { 0: 0 })]]]) {
+    await refused(`factorSchema: a hole in bounds ${what}`, () => typed({ bounds }), "FactorBounds");
+  }
+  await refused("factorSchema: a hole for the labels of a categorical factor", () => typed({ types: ["categorical", "continuous"], levels: [, [0, 1]] }), "FactorLevel");
+  same("factorSchema: a hole for the levels of a numeric factor is none, as null", typed({ levels: [, [0, 1]] }).levels, typed({ levels: [null, [0, 1]] }).levels);
   await refused("a forced run outside the bounds", () => design(s, { forcedRuns: [{ x1: 0, x2: 1.5 }] }), "FactorBounds");
   await refused("a forced run with another column", () => design(s, { forcedRuns: [{ x1: 0, X2: 0 }] }), "FactorNames");
   await refused("a forced run with an unknown label", () => design(mixed, { forcedRuns: [{ x: 0, c: "R" }] }), "FactorLevel");
@@ -646,6 +652,14 @@ section("Provenance, explicit terms, units");
   const ds = await designSpaceMC(model, [[null, 7]], { gridSize: 5, numSimulations: 4000 });
   const { prediction } = await model.predict(ds.gridTable);
   same("designSpaceMC: the first label where none is given, the factor's unit", [ds.gridTable[0].Cat, ds.plotFactors, ds.plotFactorUnits, ds.specs, ds.mode, ds.minProbability, ds.numSimulations, ds.seed], ["P", ["T"], ["degC"], [[null, 7]], "predictive", 0.9, 4000, 2300]);
+  // Three factors of different units: each plotted one with its own, in the order asked for.
+  const three = pw.doe.factorSchema(["Time", "Temp", "Load"], { bounds: [[1, 9], [20, 80], [0, 5]], units: ["min", "degC", "kg"] });
+  const settings = (await design(three, { family: "central-composite" })).physicalRuns;
+  const surface = await pw.doe.fitResponseSurface(three, settings, settings.map((r, i) => r.Time + r.Temp / 10 - r.Load + Math.sin(i)), { model: "linear" });
+  for (const [plotFactors, units] of [[["Temp"], ["degC"]], [["Load", "Time"], ["kg", "min"]], [[2, 3], ["degC", "kg"]]]) {
+    const map = await designSpaceMC(surface, [[null, 7]], { plotFactors, gridSize: 5, numSimulations: 100 });
+    same(`designSpaceMC: the unit of each factor plotted (${plotFactors.join(", ")})`, map.plotFactorUnits, units);
+  }
   check("and the fit's own terms", prediction.X.every((v, i) => Math.abs(v - ds.meanPredictions.X[i]) < (5 * ds.predictionSD.X[i]) / Math.sqrt(4000)));
 }
 
@@ -796,6 +810,7 @@ section("What exportPlan writes");
   }
   const words = await design(unit(3), { family: "fractional-factorial", generators: "a b ab" });
   const listed = JSON.parse(await pw.doe.exportPlan(words, "json")).Provenance;
+  same("the generators given are in the plan and in the json", [words.provenance.algorithmSettings.generators, listed.AlgorithmSettings?.Generators], ["a b ab", "a b ab"]);
   same("the table of confounding in the json: PATworks' capitals in every row", listed.Confounding, words.provenance.confounding.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k[0].toUpperCase() + k.slice(1), v]))));
 }
 

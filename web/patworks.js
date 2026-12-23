@@ -7797,6 +7797,8 @@ class FactorSchema {
     let bounds = o.bounds;
     if (bounds === null || (Array.isArray(bounds) && bounds.length === 0)) bounds = types.map((t) => (t === "mixture" ? [0, 1] : t === "categorical" ? [NaN, NaN] : [-1, 1]));
     const isNum = (v) => typeof v === "number" || v === null;
+    // A hole becomes undefined, which every() and map() would pass over.
+    if (Array.isArray(bounds)) bounds = Array.from(bounds, (b) => (Array.isArray(b) ? Array.from(b) : b));
     if (!Array.isArray(bounds) || bounds.length !== p || !bounds.every((b) => Array.isArray(b) && b.length === 2 && b.every(isNum))) {
       throw w7Fail("patworks:doe:FactorBounds", "Bounds must be a real P-by-2 numeric matrix.");
     }
@@ -7807,7 +7809,7 @@ class FactorSchema {
     });
     let levels = o.levels ?? Array(p).fill(null);
     if (!Array.isArray(levels) || levels.length !== p) throw w7Fail("patworks:doe:FactorLevel", "Levels must be a list with one entry per factor.");
-    levels = levels.map((entry, k) => {
+    levels = Array.from(levels, (entry, k) => {
       if (types[k] === "categorical") {
         const labels = textVector(entry ?? [], "FactorLevel");
         if (!labels.length || new Set(labels).size !== labels.length) throw w7Fail("patworks:doe:FactorLevel", "Categories need unique nonempty text labels.");
