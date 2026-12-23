@@ -709,7 +709,7 @@ export function attachDiagnosticsCard(host) {
   function statusText() {
     const result = host.result();
     if (!result) return panel.open ? "Waiting for the model to be fitted." : "";
-    if (failure && failure.result === result && failure.hidden === host.hidden()) return `The sample diagnostics could not be computed for this model: ${failure.message}`;
+    if (failure && failure.result === result && failure.hidden === host.hidden()) return `The sample diagnostics could not be computed for this model: ${failure.message}${shown ? " The numbers below, in grey, are of an earlier model." : ""}`;
     if (!fresh()) return `Computing the sample diagnostics of ${host.modelText()}…`;
     const l = shown.out.limits;
     const counts = { excluded: rows.filter((r) => r.role === "excluded").length, test: rows.filter((r) => r.role === "test").length };

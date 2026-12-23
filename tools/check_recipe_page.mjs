@@ -11,6 +11,9 @@
 //     pw.crossValidate and fit (beer: RMSEP 0.7921665930);
 //   - a recipe of other spectra: what differs is said, and nothing of its own
 //     samples, batches and rows is used; another axis unit is refused;
+//   - recipes that the controls cannot show: the numbers of the API bit for bit, two of them those of
+//     an independent NumPy calculation (make_recipe_reference.py); the list of steps; "Use the controls
+//     instead"; computed features; saved analyses; a locked one reopens, or says that it cannot;
 //   - refused, stopped, too slow, too few components, no room for the log:
 //     settings, model, log, record and card are what they were;
 //   - one Undo, off once the settings are others, with the exclusions logged;
@@ -19,7 +22,7 @@
 //     text, and the card at 390 to 1194 px, light and dark;
 //   - without a recipe: the module is not loaded and the card not shown.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs [--browser=webkit] [--only=<words of a section>,...]
+//   NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs [--browser=webkit] [--only=<words of a section>,...] [--pictures=<folder>]
 //
 // Everything is exact, except the page against pw.crossValidate (1e-12 relative).
 // Exits non-zero on any failure.
@@ -29,7 +32,7 @@ import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
 import { pageFixtures } from "./page_fixtures.mjs";
 import { pressWhile } from "./presses.mjs";
-import { applySplitCard, idle } from "./saved_analyses.mjs";
+import { applySplitCard, idle, saveAnalysis } from "./saved_analyses.mjs";
 
 const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 let failures = 0;
@@ -256,7 +259,6 @@ section("round trip", async () => {
 section("from code", async () => {
   const context = await newContext();
   const page = await go(context, "/?pre=msc&lv=2");
-  const study = pw.datasets.fromJSON(beer);
   /** A script's recipe, and its own errors: crossValidate over the folds, and the test samples. */
   const written = async (template, validation, window = [beer.axis[0], beer.axis.at(-1)]) => {
     const part = study.window(...window);
@@ -354,9 +356,11 @@ section("refused", async () => {
   await beside("another axis unit", foreign(own, (r) => (r.input.axisUnit = "cm⁻¹")), /^x\.json was not opened: its positions are in cm⁻¹, and the axis of beer is in nm\. Nothing changed\.$/);
   await beside("a window beyond these spectra", foreign(own, (r) => (r.input.window = { from: 900, to: 2600 })), /^x\.json was not opened: its window, 900–2600 nm, reaches beyond these spectra \(400–2250 nm\)\. Nothing changed\.$/);
   await beside("a window of too few points", foreign(own, (r) => (r.input.window = { from: 1100, to: 1106 })), /holds 4 variables of these spectra; a model here needs at least 10\. Nothing changed\.$/);
-  await beside("a step the controls cannot show", change((r) => steps(r, pw.snv(), pw.snv(), modelOf.pls(3))), /^x\.json was not opened: step 2 \(\w+\) is the second scatter correction or normalisation; the controls have one of each kind\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
+  await beside("a model that fills in missing values", change((r) => steps(r, pw.snv(), pw.pls({ components: 3, missingX: "em" }))), /^x\.json was not opened: its model fills in missing values \(missingX “em”\), which the page does not fit yet\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
+  await beside("a step that needs batches, where there are none", change((r) => steps(r, pw.step("GroupCenter"), modelOf.pls(3))), /^x\.json was not opened: step 1 \(GroupCenter\) needs the batch of every sample, and beer has no batches here\. They can be set under Cross-validation\./);
+  await beside("a step across the samples", change((r) => steps(r, pw.savgol({ window: 15, polyOrder: 2, dimension: 1 }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(SavGol\) works across the samples, so what it makes of one depends on the others\./);
+  await beside("a band beside these spectra, in steps the controls cannot show", change((r) => steps(r, pw.bandNormalize({ start: 3000, end: 3100 }), pw.snv(), modelOf.pls(2))), /^x\.json was not opened: .*3000.*400.*2250.*Nothing changed\.$/);
   await beside("another model", change((r) => steps(r, pw.snv(), pw.mlr())), /its model is \w+\. The page opens recipes of PLS, PCR and PLS-DA so far\./);
-  await beside("a scaled PLS", change((r) => steps(r, pw.snv(), pw.pls({ components: 3, scale: true }))), /^x\.json was not opened: PLS: scale true has no control on this page \(here it is false\)\. A script/);
   await beside("a seed beyond the control", change((r) => Object.assign(r.validation, { method: "kfold", seed: 2 ** 40 })), /^x\.json was not opened: .*Nothing changed\.$/);
   await beside("a fitted selector", change((r) => r.steps.splice(1, 0, selector)), /^x\.json was not opened: step 2 \(VIPSelector\) keeps the variables that a fitted PLS model chose\. (?!.*patworks:).*Nothing changed\.$/s);
   await beside("a peak outside its window", change((r) => { steps(r, pw.peakNormalize({ point: 700 }), modelOf.pls(3)); r.input.window = { from: 1100, to: 1900 }; delete r.input.channels; }), /^x\.json was not opened: .*700.*Nothing changed\.$/);
@@ -430,6 +434,271 @@ section("a fit that fails", async () => {
   check("more folds than there are rows: refused", [says(await openRecipe(page, foreign(own, (r) => (r.validation.folds = 12)), "twelve.json"), /^twelve\.json was not opened: its cross-validation needs at least 12 calibration samples, and small\.csv has 8\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
   check("more components than these rows allow: refused, never fewer in silence", [says(said, /^nine\.json was not opened: it needs 9 latent variables, and these rows allow \d\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
   await context.close();
+});
+
+// ---------------------------------------------------------------- recipes that the controls cannot show
+const reference = JSON.parse(readFileSync(new URL("fixtures/recipe_reference.json", import.meta.url), "utf8"));
+const derivative = pw.savgol({ window: 15, polyOrder: 2, derivative: 1 });
+const study = pw.datasets.fromJSON(beer);
+const lowHigh = (data) => pw.datasets.withClasses(data, (row) => (row.reference >= 11 ? "high" : "low"), { name: "original extract class" });
+const whole = [beer.axis[0], beer.axis.at(-1)];
+/** pw.recipe() of these steps on beer, as a script writes it. */
+const scripted = (list, { window = whole, validation = { method: "venetian", folds: 5 }, excluded = [] } = {}) => {
+  const template = pw.pipeline(...list);
+  const classes = list.at(-1).op === "plsda";
+  const data = study.window(...window);
+  const out = plain(pw.recipe({ study: classes ? lowHigh(data) : data, window, template, validation }));
+  if (excluded.length) out.selection.excluded = excluded.map((id) => ({ id, reason: "" }));
+  if (classes) out.classDefinition = { token: "cut:11", from: "original extract", unit: "% Plato", cuts: [11] };
+  return out;
+};
+const details = (page) => page.evaluate(() => globalThis.patworksPage.details());
+const same = (a, b) => (a.length === b.length && Array.from(a).every((v, i) => Object.is(v, b[i]))) || [Array.from(a).slice(0, 2), Array.from(b).slice(0, 2), a.length, b.length];
+const close9 = (a, b) => a.length === b.length && Array.from(a).every((v, i) => Math.abs(v - b[i]) <= 1e-9 * Math.max(1, Math.abs(b[i])));
+/** What Run it here says of the code on screen. */
+const ran = async (page) => {
+  await page.evaluate(() => ((document.getElementById("code-status").textContent = ""), document.getElementById("code-run").click()));
+  await page.waitForFunction(() => /^(Same|Different|The API)/.test(document.getElementById("code-status").textContent), null, { timeout: 60000 });
+  return text(page, "code-status");
+};
+const DS2 = [derivative, pw.snv()];
+
+section("steps the controls cannot show", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=msc&lv=5");
+  const cases = {
+    "a derivative, then SNV": [[...DS2, pw.pls({ components: 6, scale: false })], 4],
+    "SNV twice, PCR": [[pw.snv(), pw.snv(), pw.pcr({ components: 5 })], 3],
+    "scaled PLS without steps": [[pw.pls({ components: 4, scale: true })]],
+    "SIMPLS": [[pw.snv(), pw.pls({ components: 4, algorithm: "simpls" })], 2],
+    "PCR without an intercept": [[pw.snv(), pw.pcr({ components: 4, fitIntercept: false })]],
+    "twelve components": [[pw.snv(), pw.pls({ components: 12, scale: false })]],
+    "variables chosen in every fold (CARS)": [[pw.snv(), pw.step("CARSSelector", { seed: 1 }), pw.pls({ components: 3 })]],
+    "PCA before PLS": [[pw.snv(), pw.pca({ numComponents: 5 }), pw.pls({ components: 3 })]],
+    "band features": [[pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500]], measures: ["area", "height"] }), pw.pls({ components: 2 })]],
+    "a window, shuffled folds, samples left out": [[pw.snipBaseline({ maxHalfWidth: 40 }), pw.msc(), pw.pls({ components: 4 })], 3, { window: [1100, 1900], validation: { method: "kfold", folds: 6, seed: 3 }, excluded: ["C3", "C17"] }],
+  };
+  for (const [name, [list, lv = list.at(-1).components, options = {}]] of Object.entries(cases)) {
+    const { window = whole, validation = { method: "venetian", folds: 5 }, excluded = [] } = options;
+    const recipe = scripted(list, options);
+    const said = await openRecipe(page, recipe, "steps.json");
+    if (lv !== list.at(-1).components) await choose(page, "lv", String(lv));
+    const all = study.window(...window);
+    const calibration = all.role("calibration");
+    const cal = excluded.length ? calibration.select(calibration.ids.filter((id) => !excluded.includes(id))) : calibration;
+    const cv = await pw.crossValidate(pw.pipeline(...list), cal, validation);
+    const fitted = await pw.pipeline(...list.slice(0, -1), { ...list.at(-1), components: lv }).fit(cal);
+    const [n, d] = [await numbers(page), await details(page)];
+    const vip = list.at(-1).op === "pls1" && list.at(-1).algorithm === undefined ? await fitted.vip() : null;
+    check(`${name}: the page has the numbers of crossValidate, fit, predict and vip, bit for bit`, [
+      says(said, /^Opened steps\.json: recipe steps\.json \(/), same([n.rmsecv], [cv.rmsecv[lv - 1]]), same(n.outOfFold, cv.outOfFold[lv - 1]), same(n.testPredictions, (await fitted.predict(all.role("test"))).values),
+      same(d.coef, fitted.coef), Object.is(d.intercept, fitted.intercept), vip ? same(d.vip, vip.vip ?? vip.scores ?? vip) : true, n.lv,
+    ], [true, true, true, true, true, true, true, lv]);
+    const asNew = [];
+    for (const id of excluded) asNew.push((await fitted.predict(calibration.select([id]))).values[0]);
+    if (excluded.length) check("... and of the samples left out, as new ones", [n.excludedIds, same(n.excludedPredictions, asNew)], [excluded, true]);
+    fitted.dispose();
+    check("... Run it here agrees, and the recipe is written again with its steps", [says(await ran(page), /^Same results: .* largest difference from the plots 0\.0e\+0/), (await recipeOf(page)).steps], [true, plain(pw.pipeline(...list.slice(0, -1), { ...list.at(-1), components: lv }).describe())]);
+  }
+  for (const [name, list] of [["derivative-snv-pls", [...DS2, pw.pls({ components: 4, scale: false })]], ["snv-snv-pcr", [pw.snv(), pw.snv(), pw.pcr({ components: 3 })]]]) {
+    await openRecipe(page, scripted(list), "steps.json");
+    const [n, wanted] = [await numbers(page), reference[name]];
+    check(`${name}: the numbers of an independent NumPy calculation (1e-9)`, [close9([n.rmsecv, n.rmsep], [wanted.rmsecv.at(-1), wanted.rmsep]), close9(n.outOfFold, wanted.outOfFold), close9(n.testPredictions, wanted.test)], [true, true, true]);
+  }
+  // PLS-DA: the classes predicted, and the curve.
+  const list = [...DS2, pw.plsda({ components: 5 })];
+  await openRecipe(page, scripted(list), "classes.json");
+  await choose(page, "lv", "3");
+  const cal = lowHigh(study).role("calibration");
+  const cv = await pw.crossValidate(pw.pipeline(...list), cal, { method: "venetian", folds: 5 });
+  const seen = await page.evaluate(() => globalThis.patworksPage.classes());
+  check("PLS-DA: Run it here agrees (every class, every measure), and the recipe is written again", [says(await ran(page), /^Same results: 220 class predictions .* 0 different; largest difference in the accuracy, balanced accuracy and MCC 0\.0e\+0/), (await recipeOf(page)).steps.map(({ op }) => op), (await recipeOf(page)).classDefinition.token], [true, ["SavGol", "snv", "plsda"], "cut:11"]);
+  check("... its classes stay a choice of the page, and no regression can be chosen", [seen !== null, cv.curve.balancedAccuracy.length, await page.evaluate(() => [...document.querySelectorAll("#class-source option")].filter((o) => !o.disabled).map((o) => o.value))], [true, 5, ["cut"]]);
+  await context.close();
+});
+
+section("in the place of the controls", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=msc&cv=kfold&folds=6&seed=2&lv=4");
+  await leaveOut(page, 1400, 1500);
+  const was = [await numbers(page), await recipeOf(page), await page.evaluate(() => globalThis.patworksPage.state())];
+  await openRecipe(page, scripted([...DS2, pw.pls({ components: 12, scale: false })]), "steps.json");
+  const shown = () => page.evaluate(() => ({
+    list: [...document.querySelectorAll("#recipe-steps li")].map((e) => e.textContent), title: document.getElementById("recipe-steps-title")?.textContent ?? null, controls: document.getElementById("pre-scatter").offsetParent !== null,
+    model: document.getElementById("model").disabled, counts: [...document.querySelectorAll("#lv option")].map((o) => o.value).join(), note: document.getElementById("tile-lv-note").textContent.split(";")[0],
+  }));
+  check("the steps are listed, with every option, and the preprocessing and the model cannot be set", await shown(), {
+    list: ["SavGol: window 15, poly order 2, derivative 1, padding mode nearest, dimension 2", "SNV: ddof 0", "PLS: 12 latent variables, center yes, scale no"], title: "Recipe from steps.json", controls: false, model: true, counts: "1,2,3,4,5,6,7,8,9,10,11,12", note: "from the recipe",
+  });
+  check("... with the reason", says(await text(page, "recipe-steps"), /Step 2 \(SNV\) comes after step 1 \(SavGol\)/));
+  check("the variables left out before are back in, logged, and said", [await page.evaluate(() => globalThis.patworksPage.state().excludedRanges), says((await card(page)).notes.join(" "), /Opening it changed what is left out, as logged: restored 1400–1500 nm\./)], [[], true]);
+  await page.evaluate(() => ((document.getElementById("range-from").value = 1400), (document.getElementById("range-to").value = 1500), document.getElementById("exclude-range-button").click()));
+  await idle(page);
+  check("no variables can be left out beside its steps, and the page says why", [await page.evaluate(() => globalThis.patworksPage.state().excludedRanges), says(await text(page, "curation-status"), /^Not excluded: the recipe in use has its own choice of variables\./)], [[], true]);
+  await choose(page, "lv", "11");
+  check("another number of components: set by the person", (await shown()).note, "set by you");
+  await choose(page, "lv", "12");
+  await choose(page, "folds", "").catch(() => {});
+  await undo(page);
+  check("Undo: controls, exclusions and numbers are back", [await numbers(page), await recipeOf(page), (await shown()).controls, (await shown()).model], [was[0], was[1], true, false]);
+  await openRecipe(page, scripted([...DS2, pw.pcr({ components: 12 })]), "steps.json");
+  await click(page, "recipe-leave");
+  const left = await page.evaluate(() => globalThis.patworksPage.state());
+  check("Use the controls instead: the preprocessing they had, with the recipe's model and at most ten components", [left.recipe, left.preprocess, left.model, left.lv, (await shown()).controls, (await shown()).title, says(await status(page), /^The recipe steps\.json is no longer in use: the preprocessing is the one of the controls, MSC, with 10 principal components\.$/)], [null, "msc", "pcr", 10, true, null, true]);
+  // Computed features.
+  await openRecipe(page, scripted([pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500]], measures: ["area", "height"] }), pw.pls({ components: 2 })]), "bands.json");
+  await click(page, "view-model");
+  const download = async (id) => {
+    const [file] = await Promise.all([page.waitForEvent("download"), page.evaluate((name) => document.querySelector(`button[data-export="${name}"]`).click(), id)]);
+    return [file.suggestedFilename(), readFileSync(await file.path(), "utf8").trim().split("\n")];
+  };
+  const [name, lines] = await download("coefficients");
+  check("features: coefficients and VIP by their names", [lines[0], lines.slice(1).map((line) => line.split(",")[0]), /^patworks-beer-recipe-[0-9a-f]{8}-2lv-400-2250nm-/.test(name)], ["feature,coefficient,vip,vip_above_1,intercept", ["Band1_area", "Band1_height", "Band2_area", "Band2_height"], true]);
+  await page.locator("#chart-spectra").scrollIntoViewIfNeeded();
+  const plot = await page.locator("#chart-spectra").boundingBox();
+  const across = (x) => page.mouse.move(plot.x + x * plot.width, plot.y + plot.height / 2, { steps: 3 });
+  await across(0.3);
+  await page.mouse.down();
+  await across(0.7);
+  await page.mouse.up();
+  await idle(page);
+  check("... the model view shows them, and dragging there sets no window", await page.evaluate(() => {
+    const { from, to } = globalThis.patworksPage.state();
+    return [from, to, document.getElementById("spectra-hint").textContent.startsWith("What the model sees: 4 features that the recipe's steps compute")];
+  }), [400, 2250, true]);
+  // A split by what the model sees would keep the preprocessing as a token.
+  await click(page, "view-raw");
+  await page.click("#split-toggle");
+  await page.waitForSelector("#split-test");
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await page.click("#split-preview");
+  check("a split by the spectra as modelled: refused, with what to choose", says(await text(page, "split-status"), /The model on screen uses the steps of a recipe\. Measure the distances on the spectra as in the file/));
+  await page.selectOption("#split-space", "file");
+  await page.click("#split-preview");
+  await applySplitCard(page, { blind: false });
+  check("... by the spectra as in the file: applied, and the recipe stays in use", [await page.evaluate(() => [Boolean(globalThis.patworksPage.split().split), globalThis.patworksPage.state().recipe?.name])], [[true, "bands.json"]]);
+  // Another study: the recipe goes.
+  await openCsv(page, csv(), "extract.csv");
+  check("another study opens with the controls", [await page.evaluate(() => globalThis.patworksPage.state().recipe), (await shown()).controls, (await shown()).model], [null, true, false]);
+  await context.close();
+});
+
+section("batches in the steps", async () => {
+  const weeks = csv({ columns: { batch: (i, role) => (role === "test" ? `F${i % 3}` : "ABCDEFGH"[i % 8]) } });
+  const context = await newContext();
+  const page = await go(context);
+  await openCsv(page, weeks, "weeks.csv");
+  const before = await everything(page);
+  const said = await openRecipe(page, foreign(scripted([pw.step("GroupCenter"), pw.pls({ components: 3 })])), "own.json");
+  check("a step that takes no batch it has not seen, with whole batches left out: refused, and nothing changed", [says(said, /^own\.json was not opened: a sample belongs to a group absent from calibration: row C\d+\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
+  const centre = () => pw.step("GroupCenter", { unseenGroup: "centroid" });
+  await openRecipe(page, foreign(scripted([centre(), pw.pls({ components: 3 })])), "centred.json");
+  const n = await numbers(page);
+  const data = pw.datasets.fromCSV(weeks, { group: "batch" });
+  const cal = data.role("calibration");
+  const template = pw.pipeline(centre(), pw.pls({ components: 3 }));
+  const cv = await pw.crossValidate(template, cal, { foldIds: n.batch.foldIds });
+  const fitted = await template.fit(cal);
+  check("centred by batch, whole batches left out: the numbers of the API", [n.batch.whole, same(n.outOfFold, cv.predictions.values), same(n.testPredictions, (await fitted.predict(data.role("test"))).values)], [true, true, true]);
+  fitted.dispose();
+  check("... Run it here agrees", says(await ran(page), /^Same results/));
+  await context.close();
+});
+
+section("a locked recipe", async () => {
+  const recipe = scripted([...DS2, pw.pls({ components: 4, scale: false })]);
+  const context = await newContext();
+  let page = await go(context, "/?blind=1&lv=6");
+  const log = () => page.evaluate(() => globalThis.patworksPage.logLines("blind").length);
+  const steps = () => page.evaluate(() => globalThis.patworksPage.state().recipe?.steps.map(({ op }) => op) ?? null);
+  const box = () => text(page, "blind-status");
+  await openRecipe(page, recipe, "steps.json");
+  check("blind: hidden, and nothing is logged", [(await numbers(page)).rmsep, await log()], [null, 0]);
+  await click(page, "reveal");
+  const locked = await numbers(page);
+  check("locked: shown, and logged with a key of its steps", [locked.rmsep !== null, await page.evaluate(() => { const { key } = globalThis.patworksPage.state().exposures[0]; return [/^recipe\|400\|2250\|venetian\|5\|\|4(\|[^|]*)*\|p:[0-9a-f]{16}$/.test(key), globalThis.patworksPage.sameModelKey(key, key.replace(/p:.*/, "p:0000000000000000"))]; })], [true, [true, false]]);
+  page = await go(page, "/");
+  check("opened again: the locked recipe, its numbers and its test results; nothing new is logged", [await steps(), await numbers(page), await log(), says(await status(page), /^Beer opened with the model locked here .*: recipe steps\.json \(SavGol \+ SNV\), 400–2250 nm, 4 LV, .*opening it showed nothing new\.$/)], [["SavGol", "snv"], locked, 1, true]);
+  await openRecipe(page, scripted([pw.snv(), pw.snv(), pw.pls({ components: 2, scale: false })]), "other.json");
+  check("another recipe after the lock: held back", [(await numbers(page)).rmsep, await log(), says(await status(page), /The test results of this model were not seen here, so they are hidden/)], [null, 1, true]);
+  await click(page, "recipe-leave");
+  check("... and what the controls had then: held back too", [(await numbers(page)).rmsep, await log()], [null, 1]);
+  // A hot reload keeps the recipe in use, if its steps are what its key says.
+  const hot = await newContext();
+  await hot.addInitScript(() => {
+    const kept = sessionStorage.getItem("hot");
+    window.claude = { hot: { data: kept ? JSON.parse(kept) : undefined, snapshot: (take) => sessionStorage.setItem("hot", JSON.stringify(take())) } };
+  });
+  const tab = await go(hot, "/?pre=msc");
+  await openRecipe(tab, recipe, "steps.json");
+  await choose(tab, "lv", "3");
+  const kept = await numbers(tab);
+  await go(tab, "/");
+  check("a hot reload keeps the recipe in use", [await numbers(tab), await tab.isVisible("#recipe-steps")], [kept, true]);
+  await tab.evaluate(() => {
+    const data = JSON.parse(sessionStorage.getItem("hot"));
+    data.recipe.steps[0].Window = 21;
+    sessionStorage.setItem("hot", JSON.stringify(data));
+  });
+  await go(tab, "/");
+  check("... not one that was changed: the controls, then", [await tab.isVisible("#recipe-steps"), await tab.evaluate(() => globalThis.patworksPage.state().preprocess)], [false, "msc"]);
+  await hot.close();
+  // The steps are gone from this browser.
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+  page = await go(page, "/");
+  check("the steps are gone: the page does not show another model's test results, and says how to get it back", [await steps(), (await numbers(page)).rmsep, await log(), says(await box(), /The model locked here cannot be built again: it was made with a recipe steps\.json \(SavGol \+ SNV\), which this browser no longer has: open the recipe file again to get it back\. Test results of the model on screen were not seen here; lock it to see them\./)], [null, null, 1, true]);
+  await openRecipe(page, recipe, "again.json");
+  check("... its file opened again: the locked model, shown, and nothing new is logged", [await numbers(page), await log()], [locked, 1]);
+  // Steps in storage that are not those of the key.
+  await page.evaluate(() => {
+    const [key] = Object.keys(localStorage).filter((name) => name.endsWith(":recipes:v1"));
+    const kept = JSON.parse(localStorage.getItem(key) ?? "[]");
+    kept.forEach((recipe) => (recipe.steps[0].Window = 21));
+    if (key) localStorage.setItem(key, JSON.stringify(kept));
+  });
+  page = await go(page, "/");
+  check("stored steps that are not those locked are not used", [await steps(), (await numbers(page)).rmsep, await log()], [null, null, 1]);
+  await context.close();
+});
+
+section("a saved analysis of a recipe", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  const saved = {};
+  for (const [name, list] of [["steps", [...DS2, pw.pls({ components: 5, scale: false })]], ["features", [pw.snv(), pw.pca({ numComponents: 5 }), pw.pcr({ components: 3 })]], ["classes", [...DS2, pw.plsda({ components: 5 })]]]) {
+    await openRecipe(page, scripted(list, { excluded: ["C4"] }), `${name}.json`);
+    await choose(page, "lv", "3");
+    saved[name] = [await saveAnalysis(page), await numbers(page), await recipeOf(page)];
+  }
+  const file = JSON.parse(saved.steps[0]);
+  check("version 4, with the feature it needs and the steps", [file.version, file.requires, file.settings.preprocess, file.settings.recipe.steps.map(({ op }) => op), file.settings.recipe.model.components, file.settings.numComponents], [4, ["recipe"], "recipe", ["SavGol", "snv"], 5, 3]);
+  await context.close();
+  const other = await newContext();
+  const fresh = await go(other, "/?pre=msc");
+  const opened = async (content) => {
+    await fresh.evaluate((said) => (document.getElementById("file-status").textContent = said), START);
+    await fresh.setInputFiles("#analysis-open", { name: "saved.json", mimeType: "application/json", buffer: Buffer.from(typeof content === "string" ? content : JSON.stringify(content)) });
+    return settled(fresh);
+  };
+  for (const [name, [content, was, recipe]] of Object.entries(saved)) {
+    const said = await opened(content);
+    check(`${name}: opened in another browser, every number matches`, [says(said, /^Opened saved\.json: all \d+ saved (class )?predictions match/), await numbers(fresh), (await recipeOf(fresh)).steps], [true, was, recipe.steps]);
+  }
+  const before = await everything(fresh);
+  const refused = async (name, change, wanted) => {
+    const bad = JSON.parse(saved.steps[0]);
+    change(bad);
+    const said = await opened(bad);
+    check(`${name}: refused, and nothing changed`, [says(said, wanted), alike(await everything(fresh), before)], [true, true]);
+  };
+  await refused("steps without the feature", (f) => (f.requires = ["later-preprocessing"]), /^saved\.json was not opened: it holds the steps of a recipe but does not list "recipe" among the features it needs; nothing changed\.$/);
+  await refused("the feature without steps", (f) => delete f.settings.recipe, /^saved\.json was not opened: it needs the steps of a recipe and does not hold them; nothing changed\.$/);
+  await refused("a step this page does not know", (f) => (f.settings.recipe.steps[0].op = "Magic"), /^saved\.json was not opened: the steps of its recipe cannot be used here: .*Magic.* Nothing changed\.$/);
+  await refused("another model than its steps have", (f) => (f.settings.model = "pcr"), /^saved\.json was not opened: the steps of its recipe cannot be used here: its model is not that of its steps\. Nothing changed\.$/);
+  const more = JSON.parse(saved.steps[0]);
+  more.settings.lv = 9;
+  check("more components than the recipe has: ignored, and said", says(await opened(more), /Ignored as invalid: lv\./));
+  await other.close();
 });
 
 section("undo", async () => {
@@ -529,7 +798,7 @@ section("calibration and test rows", async () => {
   await openRecipe(page, recipe, "split.json");
   check("a recipe with rows chosen in the page: said, offered, and nothing of them applied", [says((await card(page)).notes[0], /^It was made with other calibration and test rows \(.*, 15 test of 60 candidates\)\. Those on screen stay\.$/), (await card(page)).notes.slice(1), await page.isVisible("#recipe-split"), (await numbers(page)).ids], [true, ["Its author had seen the test results."], true, before]);
   await page.click("#recipe-split");
-  await page.waitForFunction(() => /is offered below/.test(document.getElementById("split-status").textContent));
+  await page.waitForFunction(() => /is offered below/.test(document.getElementById("split-status")?.textContent));
   if (await page.isVisible("#split-replace")) await page.check("#split-replace");
   await applySplitCard(page, { blind: false });
   check("... shown and applied: its rows, with its settings and numbers, and no more offer", [await numbers(page), await page.isVisible("#recipe-split")], [was, false]);
@@ -643,6 +912,16 @@ section("layout", async () => {
       };
     });
     check(`${width} px, ${colorScheme}: no sideways scroll, nothing out of the card, readable, targets of 44 px`, [seen, await small(["label[for=recipe-open]", "#recipe-undo", "#recipe-close"])], [{ sideways: false, outside: [], readable: true }, []]);
+    // A recipe that the controls cannot show, with a long list of steps.
+    const long = foreign(scripted([pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500], [1600, 1700]], bandNames: ["averyveryveryverylongnameofabandwithoutanyspacesinit", "b", "c"], measures: ["area", "height", "position"] }), pw.pls({ components: 3 })]));
+    await openRecipe(page, long, "a-long-file-name-of-a-recipe-that-was-written-by-a-script-on-2026-11-03-at-noon.json");
+    await click(page, "view-model");
+    check("... with steps the controls cannot show: the same of the list of steps", [await page.evaluate(() => {
+      const box = document.getElementById("prep-card").getBoundingClientRect();
+      return [document.documentElement.scrollWidth > innerWidth, [...document.querySelectorAll("#recipe-steps, #recipe-steps *")].filter((e) => e.getBoundingClientRect().right > box.right + 0.5 || e.scrollWidth > e.clientWidth + 1).map((e) => e.id || e.tagName), document.getElementById("pre-scatter").offsetParent === null];
+    }), await small(["#recipe-leave"])], [[false, [], true], []]);
+    if (option("pictures")) await page.screenshot({ path: join(option("pictures"), `recipe-${width}.png`), fullPage: true });
+    await openRecipe(page, recipe, "a-long-file-name-of-a-recipe-that-was-written-by-a-script-on-2026-11-03-at-noon.json");
     const place = () => page.evaluate(() => Math.round(document.getElementById("controls").getBoundingClientRect().top + scrollY));
     const at = await place();
     await choose(page, "lv", "5");
@@ -657,7 +936,7 @@ section("without a recipe", async () => {
   context.on("request", (request) => asked.push(new URL(request.url()).pathname));
   const page = await go(context);
   await choose(page, "lv", "4");
-  check("the module is not loaded and the card not shown", [asked.some((path) => /recipe-card/.test(path)), await page.isVisible("#recipe-card"), await card(page), (await numbers(page)).rmsep.toFixed(10)], [false, false, null, "0.7921665930"]);
+  check("the module is not loaded and the card not shown", [asked.some((path) => /recipe-(card|fit)/.test(path)), await page.isVisible("#recipe-card"), await card(page), (await numbers(page)).rmsep.toFixed(10)], [false, false, null, "0.7921665930"]);
   await context.route(/recipe-card\.js/, (route) => route.abort());
   const before = await everything(page);
   const said = await openRecipe(page, await recipeOf(page), "offline.json");

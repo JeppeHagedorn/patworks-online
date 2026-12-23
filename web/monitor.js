@@ -503,7 +503,7 @@ function download(name, text) {
 
 const codeValue = (value) =>
   Array.isArray(value) ? `[${value.map(codeValue).join(", ")}]` : typeof value === "number" && value >= 1000 && Number.isInteger(Math.log10(value)) ? `1e${Math.log10(value)}` : JSON.stringify(value);
-const callCode = ({ fn, options }) => (options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`);
+const callCode = ({ fn, options, ...step }) => (!fn ? JSON.stringify(step) : options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`);
 const stepsCode = (token) => `[${preprocessCalls(isPreprocessToken(token) ? token : "none", null).map(callCode).join(", ")}]`;
 // Text from files in generated code: inside code always as a string literal
 // (codeString, which also escapes U+2028 and U+2029), inside a comment on one
@@ -1887,7 +1887,7 @@ function chartCode() {
   const s = c?.settings ?? { preprocess: spec.preprocess, model: spec.model, from: spec.from, to: spec.to, lv: spec.lv, cvMethod: spec.cvMethod, folds: spec.folds, seed: 7201, excluded: [], excludedRanges: [] };
   const lv = s.lv === "auto" ? "/* the lowest RMSECV: fit the calibration to fix it */ 4" : s.lv;
   const calls = c?.stepsCode ?? preprocessCalls(isPreprocessToken(s.preprocess) ? s.preprocess : "none", null);
-  const model = s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
+  const model = s.recipe ? JSON.stringify({ ...s.recipe.model, components: lv }) : s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
   const cv = s.batches?.whole ? `{ foldIds }` : s.cvMethod === "loo" ? `{ method: "loo" }` : s.cvMethod === "kfold" ? `{ method: "kfold", folds: ${s.folds}, seed: ${s.seed} }` : `{ method: "${s.cvMethod}", folds: ${s.folds}, blockSize: 1 }`;
   const study = spec.source === "beer" || (spec.source === "analysis" && !c?.plan) ? { lines: [`const study = await pw.datasets.load("beer");`], needs: [] } : sourceCode(c?.plan, "study", "none");
   const seqSummary = chartState.seqSummary;

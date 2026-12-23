@@ -499,7 +499,7 @@ export function attachClassView(host) {
     $("ctile-lv-note").textContent =
       req.lv === "auto"
         ? `PLS-DA; highest CV balanced accuracy of 1–${r.pls.maxComponents} (fewest on ties)`
-        : `PLS-DA, ${req.kept ? "kept from the log" : "set by you"}; the best CV balanced accuracy is at ${r.cv.best}`;
+        : `PLS-DA, ${req.kept ? "kept from the log" : host.ofRecipe(req, k) ? "from the recipe" : "set by you"}; the best CV balanced accuracy is at ${r.cv.best}`;
     $("ctile-cv-ba").textContent = three(r.cv.balancedAccuracy[k - 1]);
     $("ctile-cv-ba-note").textContent = `${design}, ${nIn} calibration ${info().nouns}${excluded ? `, ${excluded} excluded` : ""}`;
     $("ctile-cv-acc").textContent = three(r.cv.accuracy[k - 1]);
@@ -601,8 +601,9 @@ export function attachClassView(host) {
     const max = R().pls.maxComponents;
     const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
     const { ids: excludedIds, ranges } = host.shownCuration();
-    const pre = host.apiSteps(req.preprocess, ranges).map((s) => s.code);
-    const model = (count) => `pw.plsda({ components: ${count}, scale: false, algorithm: 1 })`;
+    const chain = host.chainOf(req);
+    const pre = chain.steps(ranges).map((s) => s.code);
+    const model = (count) => chain.model(count).code;
     const def = parseClasses(req.classes);
     const { needs, source, calibration, design } = host.dataCode(req, excludedIds);
     const labelled =
@@ -621,7 +622,7 @@ export function attachClassView(host) {
     const test = host.hasTest();
     const curated = excludedIds.length > 0;
     return [
-      `// ${oneLine(`PATworks: ${req.preprocess === "none" ? "" : `${host.describePreprocess(req.preprocess)}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req)} cross-validation.`)}`,
+      `// ${oneLine(`PATworks: ${chain.raw && !chain.recipe ? "" : `${chain.text}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req)} cross-validation.`)}`,
       ...needs,
       `const pw = await import(${JSON.stringify(base)});`,
       `await pw.load();`,
@@ -632,7 +633,7 @@ export function attachClassView(host) {
       `// Cross-validated over 1-${max} latent variables; bestComponents is the library's choice (highest balanced accuracy, fewest on ties): ${R().cv.best}.`,
       ...design,
       `const cv = await pw.crossValidate(pw.pipeline(${[...pre, model(max)].join(", ")}), cal, ${host.cvCode(req)});`,
-      req.lv === "auto" ? `const k = ${k}; // cv.bestComponents, now fixed` : `const k = ${k}; // chosen ${req.kept ? "as in the log" : "by hand"}`,
+      req.lv === "auto" ? `const k = ${k}; // cv.bestComponents, now fixed` : `const k = ${k}; // ${host.ofRecipe(req, k) ? "as in the recipe" : `chosen ${req.kept ? "as in the log" : "by hand"}`}`,
       `const template = pw.pipeline(${[...pre, model("k")].join(", ")});`,
       ...(test || curated
         ? [
@@ -670,7 +671,7 @@ export function attachClassView(host) {
       study: windowed,
       window: [req.from, req.to],
       template: host.templateFor(lv()),
-      validation: { ...host.cvOptions(), selection: req.lv === "auto" ? `highest balanced accuracy, 1-${R().pls.maxComponents} LV (fewest on ties)` : req.kept ? "kept from the blind-mode log" : "fixed by hand" },
+      validation: { ...host.cvOptions(), selection: req.lv === "auto" ? `highest balanced accuracy, 1-${R().pls.maxComponents} LV (fewest on ties)` : req.kept ? "kept from the blind-mode log" : host.ofRecipe(req, lv()) ? "as in the recipe it was made with" : "fixed by hand" },
     });
     const def = parseClasses(req.classes);
     out.classDefinition = def?.kind === "cut"

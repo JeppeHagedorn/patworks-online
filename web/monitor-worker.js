@@ -653,10 +653,10 @@ function cvOf(method, folds, seed) {
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
   // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
-  // chose), nor do the later preprocessing steps: the fit has them all, and the chain is checked below. Batches: the
+  // chose), nor do the later preprocessing steps, or those of a recipe: the fit has them all, and they are checked below. Batches: the
   // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike.
   const requires = saved?.version === 4 && Array.isArray(saved.requires) ? saved.requires : [];
-  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches"].includes(name));
+  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
     const words = { split: "a calibration/test split chosen in the workbench", classes: "PLS-DA" };
@@ -665,16 +665,18 @@ function analysisSettings(saved, fileName) {
   }
   const s = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
   if (requires.includes("later-preprocessing") && !Object.hasOwn(s, "preprocess")) throw fail(`${fileName} has settings this view cannot fit (no preprocess); open it in the main page to see why.`);
+  if (requires.includes("recipe") !== Object.hasOwn(s, "recipe")) throw fail(`${fileName} has settings this view cannot fit (the steps of its recipe); open it in the main page to see why.`);
+  const recipe = requires.includes("recipe") ? savedRecipe(s, fileName) : null;
   const whole = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
   const rules = {
-    preprocess: isPreprocessToken,
+    ...(recipe ? {} : { preprocess: isPreprocessToken }),
     model: isModelKind,
     from: Number.isFinite,
     to: Number.isFinite,
     cvMethod: (v) => v !== "none" && CV_METHODS.includes(v),
     folds: whole(2, 20),
     seed: whole(0, 4294967295),
-    numComponents: whole(1, 10),
+    numComponents: whole(1, recipe ? recipe.model.components : 10),
   };
   const bad = Object.entries(rules).filter(([key, ok]) => Object.hasOwn(s, key) && !ok(s[key])).map(([key]) => key);
   if (!Object.hasOwn(s, "numComponents") || bad.length) throw fail(`${fileName} has settings this view cannot fit (${bad.length ? bad.join(", ") : "no numComponents"}); open it in the main page to see why.`);
@@ -683,7 +685,7 @@ function analysisSettings(saved, fileName) {
   const own = (key, fallback) => (Object.hasOwn(s, key) ? s[key] : fallback);
   const batches = requires.includes("batches") ? savedBatches(saved, fileName) : null;
   return {
-    preprocess: canonicalPreprocess(own("preprocess", "snv")),
+    ...(recipe ? { preprocess: "recipe", recipe } : { preprocess: canonicalPreprocess(own("preprocess", "snv")) }),
     model: own("model", "pls"),
     from: own("from", 400),
     to: own("to", 2250),
@@ -695,6 +697,25 @@ function analysisSettings(saved, fileName) {
     excludedRanges,
     ...(batches ? { batches } : {}),
   };
+}
+
+/**
+ * The steps of a saved analysis of a recipe that the main page's controls
+ * cannot show (feature "recipe"), read as pw.openRecipe reads a recipe:
+ * { name, steps, model }, the model with the most components it allows.
+ */
+function savedRecipe(s, fileName) {
+  const { name, steps, model } = s.recipe ?? {};
+  let read;
+  try {
+    if (typeof name !== "string" || !Array.isArray(steps)) throw new Error("they cannot be read");
+    read = pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })).template.describe();
+  } catch (error) {
+    throw fail(`${fileName}: the steps of its recipe cannot be used here: ${String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "")}`);
+  }
+  const last = read.pop();
+  if ({ pls1: "pls", pcr: "pcr" }[last.op] !== s.model) throw fail(`${fileName}: its model is not that of its recipe; open it in the main page to see why.`);
+  return { name: name.slice(0, 80), steps: read, model: last };
 }
 
 /**
@@ -837,9 +858,12 @@ async function fitOrCached(spec) {
   const cal = out.size ? all.select(all.ids.filter((id) => !out.has(id))) : all;
   if (!Array.from(cal.y).some(Number.isFinite)) throw fail("The calibration spectra have no reference values.");
   const ranges = keptRanges(Array.from(data.axis), settings.excludedRanges);
-  const calls = preprocessCalls(settings.preprocess, ranges);
-  const steps = () => calls.map(({ fn, options }) => (options ? pw[fn](structuredClone(options)) : pw[fn]()));
-  const modelStep = (lv) => (settings.model === "pcr" ? pw.pcr({ components: lv, scale: false, fitIntercept: true }) : pw.pls({ components: lv, scale: false }));
+  // The steps of a recipe have their own choice of variables, and none are left out beside them.
+  const { recipe = null } = settings;
+  if (recipe && ranges) throw fail(`${spec.analysis.name} leaves out variables beside the steps of its recipe; open it in the main page to see why.`);
+  const calls = recipe ? recipe.steps : preprocessCalls(settings.preprocess, ranges);
+  const steps = () => (recipe ? structuredClone(recipe.steps) : calls.map(({ fn, options }) => (options ? pw[fn](structuredClone(options)) : pw[fn]())));
+  const modelStep = (lv) => (recipe ? { ...recipe.model, components: lv } : settings.model === "pcr" ? pw.pcr({ components: lv, scale: false, fitIntercept: true }) : pw.pls({ components: lv, scale: false }));
   const batches = settings.batches;
   // The batches with rows on both sides of the folds `ids`, by the labels saved.
   const batchLabels = batches && cal.ids.map((id) => (Object.hasOwn(batches.labels, id) ? String(batches.labels[id]) : id));
@@ -961,7 +985,7 @@ function calibrationOut(c) {
     analysisName: c.analysisName,
     savedVersion: c.savedVersion,
     plan: c.read?.plan ?? null,
-    preprocessText: describePreprocess(c.settings.preprocess),
+    preprocessText: c.settings.recipe ? `the steps of the recipe ${c.settings.recipe.name} (${c.settings.recipe.steps.map(({ op }) => (op === "snv" ? "SNV" : op)).join(", ") || "none"})` : describePreprocess(c.settings.preprocess),
     stepsCode: c.stepsCode,
     warnings: c.warnings,
   };

@@ -803,6 +803,61 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     [await openLater("later-unknown", (f) => (f.settings.preprocess = "snv>nosuchstep")), await openLater("later-missing", (f) => delete f.settings.preprocess)].map(([text, fitted]) => [/settings this view cannot fit \((no )?preprocess\)/.test(text), fitted]),
     [[true, null], [true, null]],
   );
+  // The steps of a recipe that the workbench's controls cannot show (version 4, feature "recipe").
+  const stepped = await context.newPage();
+  watch(stepped, "workbench, a recipe");
+  await stepped.goto(origin);
+  await stepped.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
+  const saveRecipe = async (model) => {
+    const classes = model.op === "plsda";
+    const recipe = pw.recipe({
+      study: classes ? pw.datasets.withClasses(beer, (row) => (row.reference >= 11 ? "high" : "low"), { name: "original extract class" }) : beer,
+      window: [400, 2250], template: pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv(), model), validation: { method: "venetian", folds: 5 },
+    });
+    if (classes) recipe.classDefinition = { token: "cut:11", from: "original extract", unit: "% Plato", cuts: [11] };
+    await stepped.setInputFiles("#recipe-open", { name: "steps.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(recipe)) });
+    await stepped.waitForFunction((kind) => /^Opened steps\.json/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy && globalThis.patworksPage.state().model === kind, { pls1: "pls", plsda: "plsda" }[model.op], { timeout: 60000 });
+    const [download] = await Promise.all([stepped.waitForEvent("download"), stepped.click("#analysis-save")]);
+    return JSON.parse(readFileSync(await download.path(), "utf8"));
+  };
+  const recipeFile = await saveRecipe(pw.pls({ components: 4, scale: false }));
+  const classFile = await saveRecipe(pw.plsda({ components: 3 }));
+  await stepped.close();
+  const openStepped = async (label, file, change = () => {}) => {
+    const f = structuredClone(file);
+    change(f);
+    writeFileSync(join(scratch, `${label}.json`), JSON.stringify(f));
+    await act(v, () => v.setInputFiles("#cal-analysis", join(scratch, `${label}.json`)));
+    return [await v.textContent("#cal-text"), await v.evaluate(() => window.patworksMonitor.calibration)];
+  };
+  const [recipeText, recipeCal] = await openStepped("recipe", recipeFile);
+  check(
+    "analysis: one of a recipe (version 4) is fitted with the recipe's steps, reproduced to the last bit, and named",
+    [recipeFile.requires, recipeCal?.settings.lv, recipeCal?.rmsecv === recipeFile.results.rmsecv, recipeCal?.reproduction?.maxDifference, /Reproduces/.test(recipeText), /the steps of the recipe steps\.json \(SavGol, SNV\)/.test(recipeText)],
+    [["recipe"], 4, true, 0, true, true],
+  );
+  await act(v, () => v.click("#chart-run"));
+  const recipeRun = await v.evaluate(() => window.patworksMonitor.chart);
+  const recipeCode = await v.evaluate(async () => {
+    const lines = [];
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)({}, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+    return lines;
+  });
+  check("analysis: ... and the code panel fits the same steps", [recipeCode.some((l) => l.startsWith(`flagged ${recipeRun.checks.count} of ${recipeRun.ids.length}`)), recipeCode.some((l) => l.startsWith(`RMSEP ${recipeRun.statistics.rmse.toFixed(4)}`))], [true, true]);
+  const recipeRefusals = [];
+  for (const [label, file, change] of [
+    ["recipe-gone", recipeFile, (f) => delete f.settings.recipe],
+    ["recipe-unnamed", recipeFile, (f) => (f.requires = ["later-preprocessing"])],
+    ["recipe-unknown", recipeFile, (f) => (f.settings.recipe.steps[0].op = "Magic")],
+    ["recipe-model", recipeFile, (f) => (f.settings.model = "pcr")],
+    ["recipe-classes", classFile, () => {}],
+  ]) recipeRefusals.push(await openStepped(label, file, change));
+  check(
+    "analysis: ... and refused, in words, when its steps are missing, not named as needed, unknown or of another model, and for PLS-DA",
+    recipeRefusals.map(([text, fitted], k) => [[/cannot fit \(the steps of its recipe\)/, /cannot fit \(the steps of its recipe\)/, /the steps of its recipe cannot be used here: .*Magic/, /its model is not that of its recipe/, /it needs PLS-DA\.$/][k].test(text) || text, fitted]),
+    Array(5).fill([true, null]),
+  );
   await v.close();
 }
 

@@ -1080,8 +1080,13 @@ function unitCurves(reference, predictions, codes) {
  * the count with the lowest RMSECV in the unit asked for. cv.rmsec,
  * cv.rmsecv, pls.rmsep and pls.stats give every row the same weight in any
  * unit. PLS-DA takes the folds; its scores stay per row, without units.
+ *
+ * `made`: the chain, the cross-validation and the models of a recipe that the
+ * controls cannot show, from recipe-fit.js; settings.preprocess, ranges and the
+ * page's model steps then have no part. After steps that compute features the
+ * result has their names (`features`), and its axis counts them from 1.
  */
-export function analyze(wasm, study, settings, extra = null) {
+export function analyze(wasm, study, settings, extra = null, made = null) {
   const timings = {};
   const start = now();
   let mark = start;
@@ -1111,7 +1116,7 @@ export function analyze(wasm, study, settings, extra = null) {
   let X = raw;
   let XTest = selectColumns(study.test.X, first, last).data;
   const windowAxis = Float64Array.from(study.axis.subarray(first, last));
-  const axisProblem = preprocessAxisProblem(settings.preprocess, windowAxis, settings.axisUnit ?? "");
+  const axisProblem = made ? null : preprocessAxisProblem(settings.preprocess, windowAxis, settings.axisUnit ?? "");
   if (axisProblem) throw new Error(axisProblem);
   const calIds = (rows) => rows.map((i) => study.cal.ids?.[i] ?? `C${i + 1}`);
   lap("window");
@@ -1121,7 +1126,7 @@ export function analyze(wasm, study, settings, extra = null) {
   // Excluded variable ranges: a RangeSelector after the baseline, scatter
   // correction and derivative, so that they still see whole spectra, and
   // before the scaling (see preprocessCalls).
-  const steps = preprocessSteps(settings.preprocess, settings.ranges);
+  const steps = made ? [] : preprocessSteps(settings.preprocess, settings.ranges);
   const stepsJson = JSON.stringify(steps);
   // Engine errors name a row of the block they came from; name the sample.
   const named = (block, ids, prefix) => (error) => {
@@ -1145,22 +1150,22 @@ export function analyze(wasm, study, settings, extra = null) {
   const rowwise = steps.length ? wasm.rowwiseSteps(stepsJson) : new Uint8Array(0);
   let lead = 0;
   while (lead < steps.length && rowwise[lead]) lead++;
-  const stages = [steps.slice(0, lead), steps.slice(lead)].filter((stage) => stage.length);
+  const stages = made ? [made.chain].filter(Boolean) : [steps.slice(0, lead), steps.slice(lead)].filter((stage) => stage.length);
   let cvInput = { steps: stepsJson, data: { X: raw, y, rows: n, cols: width, axis: windowAxis } };
   let stageAxis = windowAxis;
   // Excluded rows still in the chain, as row-major spectra of the current stage.
   let outRows = excludedRows.map((_, k) => rawOut.subarray(k * width, (k + 1) * width));
   for (const [s, stage] of stages.entries()) {
-    const json = JSON.stringify(stage);
     let pre;
     try {
-      pre = core.fitChain(wasm, json, { X, rows: n, cols: p, axis: stageAxis });
+      pre = made ? stage : core.fitChain(wasm, JSON.stringify(stage), { X, rows: n, cols: p, axis: stageAxis });
     } catch (error) {
       throw named("calibration", curated ? calIds(included) : study.cal.ids, "C")(error);
     }
     try {
       const cols = pre.outputColumns;
-      if (cols !== p) {
+      if (made) kept = pre.kept && Int32Array.from(pre.kept);
+      else if (cols !== p) {
         const stageKept = pre.kept;
         kept = Int32Array.from(stageKept, (j) => (kept ? kept[j] : j));
       }
@@ -1168,7 +1173,7 @@ export function analyze(wasm, study, settings, extra = null) {
       stageAxis = Float64Array.from(pre.axis);
       if (nTest) {
         try {
-          XTest = pre.transform(XTest, nTest);
+          XTest = pre.transform(XTest, nTest, made && study.test.groups);
         } catch (error) {
           throw named("test", study.test.ids, "T")(error);
         }
@@ -1180,7 +1185,7 @@ export function analyze(wasm, study, settings, extra = null) {
         const rowsNow = [];
         outOk.forEach((k, j) => {
           try {
-            rowsNow.push(pre.transform(outRows[j], 1));
+            rowsNow.push(pre.transform(outRows[j], 1, made && study.cal.groups && [study.cal.groups[excludedRows[k]]]));
             okNow.push(k);
           } catch (error) {
             const id = calIds([excludedRows[k]])[0];
@@ -1201,7 +1206,8 @@ export function analyze(wasm, study, settings, extra = null) {
     XOut = new Float64Array(outOk.length * p);
     outRows.forEach((values, k) => XOut.set(values, k * p));
   }
-  const axis = kept ? Float64Array.from(kept, (j) => windowAxis[j]) : windowAxis;
+  const features = made?.features ?? null;
+  const axis = features ? Float64Array.from(features, (_, j) => j + 1) : kept ? Float64Array.from(kept, (j) => windowAxis[j]) : windowAxis;
   const nOk = outOk.length;
   lap("preprocess");
 
@@ -1217,15 +1223,16 @@ export function analyze(wasm, study, settings, extra = null) {
   };
 
   const { method, folds, blockSize, seed } = settings.cv;
-  const foldIds = settings.cv.foldIds ? suppliedFolds(settings.cv.foldIds, n) : wasm.makeFoldIds(n, method, folds, blockSize, seed);
+  const foldIds = made ? made.foldIds : settings.cv.foldIds ? suppliedFolds(settings.cv.foldIds, n) : wasm.makeFoldIds(n, method, folds, blockSize, seed);
   const batches = batchSettings(settings, nAll, nTest, included);
-  const limit = componentLimit(foldIds, p);
+  // (Of a recipe: what these rows and the window allow other models, as Compare asks for it. Its own count is settled in recipe-fit.js.)
+  const limit = componentLimit(foldIds, made ? width : p);
   let maxComponents = Math.min(settings.maxComponents, limit);
   const kind = modelKind(settings.model);
   if (kind === "plsda") {
     lap("crossValidation");
     return classify(wasm, extra, study, settings, {
-      timings, lap, start, X, XTest, XOut, n, nAll, nTest, nOk, p, axis, kept, included, excludedRows, outOk, outNotes, curated, out, yAll, yTest, foldIds, cvInput, maxComponents, limit, spread,
+      made, features, timings, lap, start, X, XTest, XOut, n, nAll, nTest, nOk, p, axis, kept, included, excludedRows, outOk, outNotes, curated, out, yAll, yTest, foldIds, cvInput, maxComponents, limit, spread,
     });
   }
 
@@ -1239,7 +1246,7 @@ export function analyze(wasm, study, settings, extra = null) {
   const crossValidate = (count) => core.crossValidateRegression(wasm.crossValidateModel, cvInput.steps, MODEL_STEPS[kind](count), cvInput.data, foldIds);
   let cvOut;
   try {
-    cvOut = crossValidate(maxComponents);
+    cvOut = made ? made.cv : crossValidate(maxComponents);
   } catch (error) {
     const rank = kind === "pcr" ? rankIn(error) : null;
     if (!rank || rank >= maxComponents) throw error;
@@ -1286,7 +1293,7 @@ export function analyze(wasm, study, settings, extra = null) {
     const step = MODEL_STEPS[kind](count);
     return core.REGRESSIONS[step.op].fit(wasm, step, X, y, n, p);
   };
-  const model = fitModel(maxComponents);
+  const model = made ? made.full : fitModel(maxComponents);
   const fitted = core.predictCounts(model, X, n, maxComponents);
   // Without test rows there is nothing to predict: empty rows, NaN metrics.
   const predicted = nTest ? core.predictCounts(model, XTest, nTest, maxComponents) : core.perCount(new Float64Array(0), maxComponents, 0);
@@ -1339,19 +1346,20 @@ export function analyze(wasm, study, settings, extra = null) {
     explainedX: kind === "pcr" ? Float64Array.from(model.explainedVarianceRatio) : model.explainedX,
     explainedY: kind === "pcr" ? Float64Array.from(r2Cal, (r2, a) => r2 - (a ? r2Cal[a - 1] : 0)) : model.explainedY,
   };
-  model.free();
+  if (!made) model.free();
   lap("pls");
 
   // Outlier statistics of the chosen model (PATworks sampleDiagnostics'
   // T², Q and DModX): calibration rows as the model's own rows, test rows
   // and excluded rows as new samples; limits at 95 %. A PCR's are those of
   // the PCA of the spectra it regresses on. VIP of the same model (PLS only).
-  const chosen = fitModel(numComponents);
+  const chosen = made ? made.chosen : fitModel(numComponents);
   const other = new Float64Array((nTest + nOk) * p);
   if (nTest) other.set(XTest);
   if (nOk) other.set(XOut, nTest * p);
-  const { limits, own, other: asNew } = core.outlierStatistics(chosen, X, n, other, nTest + nOk, OUTLIER_CONFIDENCE);
+  const { limits, own, other: asNew } = made?.withoutOutliers ? noOutliers(n, nTest + nOk) : core.outlierStatistics(chosen, X, n, other, nTest + nOk, OUTLIER_CONFIDENCE);
   const outliers = {
+    ...(made?.withoutOutliers ? { none: made.withoutOutliers } : {}),
     confidence: OUTLIER_CONFIDENCE,
     components: numComponents,
     // Calibration rows: excluded ones scored as new samples (see `excluded`).
@@ -1370,7 +1378,7 @@ export function analyze(wasm, study, settings, extra = null) {
   } else {
     pls.vip = null;
   }
-  chosen.free();
+  if (!made) chosen.free();
   lap("outliers");
 
   const pcaComponents = Math.max(2, Math.min(settings.pcaComponents, n - 1, p));
@@ -1400,6 +1408,8 @@ export function analyze(wasm, study, settings, extra = null) {
     axis,
     // Window columns (0-based) that reach the model; null when all do.
     kept,
+    ...(features ? { features } : {}),
+    ...(made?.notes.length ? { notes: made.notes } : {}),
     n: nAll,
     nIncluded: n,
     nTest,
@@ -1420,6 +1430,30 @@ export function analyze(wasm, study, settings, extra = null) {
   };
 }
 
+/** Outlier statistics that do not exist, in the form of core.outlierStatistics. */
+function noOutliers(n, others) {
+  const none = (length) => ({ t2: new Float64Array(length).fill(NaN), q: new Float64Array(length).fill(NaN), dmodx: new Float64Array(length).fill(NaN) });
+  return { limits: { t2: NaN, t2Calibration: NaN, q: NaN, qChiSquare: NaN, qPercentile: NaN, dmodx: NaN }, own: none(n), other: none(others) };
+}
+
+function classDefinition(settings) {
+  const def = parseClasses(settings.classes);
+  if (!def) throw new Error(`Unknown class definition "${settings.classes}".`);
+  return def;
+}
+
+/** The class of every calibration row of the model (`included`, their positions); refused with fewer than two classes. */
+export function calibrationClasses(study, settings, included) {
+  const def = classDefinition(settings);
+  const all = classLabelsOf(def, study.cal.y, study.cal.classes);
+  const labels = included.length === all.length ? all : included.map((i) => all[i]);
+  const present = sortClasses(labels);
+  if (present.length < 2) {
+    throw new Error(`PLS-DA needs at least two classes among the calibration rows of the model; ${present.length ? `they are all "${present[0]}"` : "there are none"}.${def.kind === "cut" ? " Move the cut points inside the range of the calibration references." : ""}`);
+  }
+  return labels;
+}
+
 /**
  * The PLS-DA branch of analyze(): the classes of the rows, the engine's
  * cross-validation over 1..maxComponents (plsdaPathSearch with one
@@ -1433,18 +1467,13 @@ export function analyze(wasm, study, settings, extra = null) {
  * model), the classification metrics and report (the engine's), and the PCA.
  */
 function classify(wasm, extra, study, settings, c) {
-  if (!extra) throw new Error("PLS-DA needs the engine's extras module, which is not loaded.");
-  const def = parseClasses(settings.classes);
-  if (!def) throw new Error(`Unknown class definition "${settings.classes}".`);
+  if (!extra && !c.made) throw new Error("PLS-DA needs the engine's extras module, which is not loaded.");
+  const def = classDefinition(settings);
   const { timings, lap, X, XTest, XOut, n, nAll, nTest, nOk, p, included, excludedRows, outOk, curated, foldIds, cvInput, spread } = c;
   let maxComponents = c.maxComponents;
   const calAll = classLabelsOf(def, study.cal.y, study.cal.classes);
-  const cal = curated ? included.map((i) => calAll[i]) : calAll;
+  const cal = calibrationClasses(study, settings, included);
   const testTruth = nTest ? classLabelsOf(def, c.yTest, study.test.classes) : [];
-  const present = sortClasses(cal);
-  if (present.length < 2) {
-    throw new Error(`PLS-DA needs at least two classes among the calibration rows of the model; ${present.length ? `they are all "${present[0]}"` : "there are none"}.${def.kind === "cut" ? " Move the cut points inside the range of the calibration references." : ""}`);
-  }
   // Display order: the thresholds from the lowest, or the engine's order.
   const named = def.kind === "cut" ? thresholdNames(def.cuts) : null;
   const ordered = (labels) => (named ? named.filter((name) => labels.includes(name)) : sortClasses(labels));
@@ -1453,15 +1482,15 @@ function classify(wasm, extra, study, settings, c) {
   // Cross-validation: plsdaPathSearch over 1..maxComponents, one candidate (the steps after the row-wise ones).
   const components = Float64Array.from({ length: maxComponents }, (_, a) => a + 1);
   const step = MODEL_STEPS.plsda(maxComponents);
-  const search = core.searchClasses(extra, `[${cvInput.steps}]`, step, cvInput.data, cal, foldIds, components, { scoring: "balancedAccuracy", errorAction: "error" });
-  const { summary, scores: cvScores, outOfFold } = core.readClassSearch(search, maxComponents);
+  const { summary, scores: cvScores, outOfFold } =
+    c.made?.search ?? core.readClassSearch(core.searchClasses(extra, `[${cvInput.steps}]`, step, cvInput.data, cal, foldIds, components, { scoring: "balancedAccuracy", errorAction: "error" }), maxComponents);
   const curve = (truth, path) => core.classCurves((...given) => core.classMetric(wasm, ...given), truth, path);
   const cvCurve = curve(cal, outOfFold);
   const best = summary.bestNumComponents;
   lap("crossValidation");
 
   const numComponents = settings.numComponents === "auto" ? best : Math.max(1, Math.min(settings.numComponents, maxComponents));
-  const model = core.fitClasses(extra, step, X, cal, n, p);
+  const model = c.made ? c.made.full : core.fitClasses(extra, step, X, cal, n, p);
   let classes;
   let path;
   let scores;
@@ -1478,7 +1507,7 @@ function classify(wasm, extra, study, settings, c) {
     maxStable = model.maxStableComponents;
     explainedX = Float64Array.from(model.explainedX);
   } finally {
-    model.free();
+    if (!c.made) model.free();
   }
   const testCurve = nTest ? curve(testTruth, path.test) : { accuracy: new Float64Array(maxComponents).fill(NaN), balancedAccuracy: new Float64Array(maxComponents).fill(NaN), mcc: new Float64Array(maxComponents).fill(NaN) };
   // The confusion matrix (true classes in rows) and the report of one count, over the classes present, in display order.
@@ -1525,6 +1554,8 @@ function classify(wasm, extra, study, settings, c) {
     settings,
     axis: c.axis,
     kept: c.kept,
+    ...(c.features ? { features: c.features } : {}),
+    ...(c.made?.notes.length ? { notes: c.made.notes } : {}),
     n: nAll,
     nIncluded: n,
     nTest,

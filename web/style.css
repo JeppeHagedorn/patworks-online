@@ -540,6 +540,13 @@ label.button[for="recipe-open"] { height: 44px; }
 .recipe-card button { min-height: 44px; }
 .recipe-card .row { gap: 8px; padding-bottom: 4px; }
 .recipe-card [hidden] { display: none !important; }
+/* The steps of a recipe that the preprocessing controls cannot show, in their place. */
+.prep-card.by-recipe .prep-slots, .prep-card.by-recipe .prep-summary { display: none; }
+.recipe-steps h3 { margin: 0 0 4px; font-size: 14px; overflow-wrap: anywhere; }
+.recipe-steps ol { margin: 6px 0; padding-left: 24px; font-size: 14px; }
+.recipe-steps li { margin: 2px 0; overflow-wrap: anywhere; max-width: 80ch; }
+.recipe-steps .hint { margin: 0 0 6px; max-width: 80ch; overflow-wrap: anywhere; }
+.recipe-steps button { min-height: 44px; }
 /* Calibration transfer (transfer-card.js): the Model checks card's layout; fields at least 44 px tall for touch. */
 .transfer-card .check-controls input[type="number"], .transfer-card .check-controls input[type="text"], .transfer-card .check-controls label.button { height: 44px; }
 .transfer-card .check-controls input[type="number"] { --digits: 4; }

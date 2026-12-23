@@ -128,6 +128,7 @@ export function attachSplitCard(host) {
     if (!Number.isInteger(testCount) || testCount < 1 || testCount > n - 1) return { error: `Choose between 1 and ${n - 1} test rows (${n} candidates).` };
     if (n - testCount < s.minCalibration) return { error: `${n - testCount} calibration rows would be too few: the cross-validation needs at least ${s.minCalibration}.` };
     const def = { method: $("split-method").value, space, count: n - testCount, notCandidates: s.excluded.slice(), scale: $("split-scale").checked };
+    if (space !== "file" && s.recipe) return { error: "The model on screen uses the steps of a recipe. Measure the distances on the spectra as in the file, or use the preprocessing controls instead." };
     if (space !== "file") Object.assign(def, { preprocess: s.model.preprocess, from: s.model.from, to: s.model.to, ranges: s.model.ranges });
     if (space === "scores") {
       const components = Math.round(Number($("split-components").value));

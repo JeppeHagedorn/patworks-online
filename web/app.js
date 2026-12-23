@@ -5,6 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
+import { canonicalStep } from "./contract.js";
 import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
@@ -29,6 +30,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   preprocess: "snv",
+  recipe: null, // steps that the controls cannot show, in the place of the preprocessing (which then keeps what the hidden controls have) and of the model's options: see chainOf
   model: "pls", // the model: "pls" or "pcr" (regression), "plsda" (classification; analysis.js MODELS)
   classes: null, // PLS-DA's class definition: null, "column" or "cut:a,b,..." (analysis.js parseClasses)
   from: 400,
@@ -114,7 +116,7 @@ const codeValue = (value) =>
   Array.isArray(value) ? `[${value.map(codeValue).join(", ")}]` : typeof value === "number" && value >= 1000 && Number.isInteger(Math.log10(value)) ? `1e${Math.log10(value)}` : JSON.stringify(value);
 /** Steps of the public API for a preprocessing token (code, recipe, Run it here); see analysis.js preprocessCalls. */
 function apiSteps(token, ranges = null) {
-  return preprocessCalls(isPreprocessToken(token) ? token : "none", ranges).map(({ fn, options }) => ({
+  return preprocessCalls(token, ranges).map(({ fn, options }) => ({
     code: options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`,
     step: () => (options ? pw[fn](structuredClone(options)) : pw[fn]()),
   }));
@@ -126,6 +128,53 @@ function apiModel(kind, lv) {
     ? { code: `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })`, step: () => pw.pcr({ components: lv, scale: false, fitIntercept: true }) }
     : { code: `pw.pls({ components: ${lv}, scale: false })`, step: () => pw.pls({ components: lv, scale: false }) };
 }
+
+/** The word for the preprocessing of a recipe that the controls cannot show, where a token would be. It is no token: a place that does not know recipes cannot take the hidden controls for it. */
+const RECIPE = "recipe";
+/**
+ * The pipeline of a model with these settings (a fit's request, or the state). Every part of the page that shows, runs, names or
+ * saves the preprocessing asks here, as the controls may not be what was fitted. `token`: the preprocessing token, or RECIPE;
+ * `text`: in words; `slug`: in a file name; `raw`: no preprocessing; `signal`: what the preprocessed values are; `steps(ranges)`:
+ * the steps, [{ code, step() }], with the kept variables (a recipe keeps its own); `model(count)`: the model, { code, step() }.
+ */
+function chainOf(shown = displayed()) {
+  const { recipe } = shown;
+  if (!recipe) {
+    const token = shown.preprocess;
+    return {
+      recipe: null, token, text: describePreprocess(token), slug: slug(token), raw: token === "none", signal: processedSignal(token),
+      steps: (ranges = null) => apiSteps(token, ranges), model: (count) => apiModel(shown.model, count),
+    };
+  }
+  const step = (options) => ({ code: JSON.stringify(options), step: () => structuredClone(options) });
+  return {
+    recipe, token: RECIPE, text: recipe.text, slug: `recipe-${recipe.digest.slice(0, 8)}`, raw: !recipe.steps.length, signal: recipe.steps.length ? "Preprocessed value" : null,
+    steps: () => recipe.steps.map(step),
+    // (In the code the count may be a name.)
+    model: (count) => ({ ...step({ ...recipe.model, components: count }), code: JSON.stringify({ ...recipe.model, components: 0 }).replace('"components":0', () => `"components":${count}`) }),
+  };
+}
+/** SHA-256 (16 hex digits) of the steps of a recipe and its model without the number of components, whatever the spelling of the steps and the order of their options. */
+function recipeDigest(steps, { components: _, ...model }) {
+  const plain = steps.map((step) => {
+    const { ddof, ...options } = canonicalStep(step);
+    return options.op === "SNV" ? options : { ...options, ...(ddof === undefined ? {} : { ddof }) };
+  });
+  const sorted = (_key, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+  return hexOf(sha256Sync(new TextEncoder().encode(JSON.stringify([...plain, model], sorted)))).slice(0, 16);
+}
+/** A recipe that this browser kept (recipe-card.js recipeFrom made it), or null: its digest must be that of its steps. */
+function keptRecipe(kept, digest = kept?.digest) {
+  try {
+    const count = kept.model.components;
+    const whole = ["name", "text", "why"].every((key) => typeof kept[key] === "string") && Array.isArray(kept.words) && { pls1: "pls", pcr: "pcr", plsda: "plsda" }[kept.model.op] === kept.kind && Number.isInteger(count) && count >= 1;
+    return whole && typeof digest === "string" && recipeDigest(kept.steps, kept.model) === digest ? kept : null;
+  } catch {
+    return null;
+  }
+}
+/** The same setting? A recipe is known by its digest (it may have been copied). */
+const sameSetting = (a, b) => a === b || (typeof a?.digest === "string" && a.digest === b?.digest);
 
 // ---------------------------------------------------------------- classification (PLS-DA)
 //
@@ -354,7 +403,9 @@ function keyOf(shown, numFolds, count) {
   // Folds of whole batches add "b:" and a digest of which rows share a batch (not of their names). The
   // unit and the reason change no fitted number, so they are not in the key.
   const batches = shown.batch?.whole ? [`b:${shown.batch.digest}`] : [];
-  return [shown.preprocess, shown.from, shown.to, shown.cvMethod, numFolds, shown.cvMethod === "kfold" ? shown.seed : "", count, ...curation, ...model, ...split, ...batches].join("|");
+  // A recipe that the controls cannot show: "recipe" for the preprocessing, and "p:" with a digest of its steps last.
+  const recipe = shown.recipe ? [`p:${shown.recipe.digest}`] : [];
+  return [shown.recipe ? RECIPE : shown.preprocess, shown.from, shown.to, shown.cvMethod, numFolds, shown.cvMethod === "kfold" ? shown.seed : "", count, ...curation, ...model, ...split, ...batches, ...recipe].join("|");
 }
 
 /** "C12, C30", or "14 calibration beers (C1, C2, C3, …)" when long. */
@@ -385,7 +436,7 @@ function modelText() {
         ? `PLS-DA with ${lv} LV, classes ${classView?.definitionText(shown.classes) ?? shown.classes}`
         : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
   const split = info().split ? `, ${SPLIT_NAMES[info().split.method]} split (${info().split.testIds.length} test)` : "";
-  const text = `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, `;
+  const text = `${chainOf(shown).text}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, `;
   const design = `${designWords(shown)}${split}`;
   // With batches, a long text is cut before the design: how the batches were held out is never what is lost.
   if (shown.batch && text.length + design.length > 300) return `${text.slice(0, 297 - design.length)}…, ${design}`.slice(0, 300);
@@ -1795,6 +1846,7 @@ function checkShownModel(where) {
 function logExposure(how, { blindChanged = false } = {}) {
   if (outdated) return Promise.resolve(false); // this page may not log
   const model = decisionModel();
+  keepRecipe();
   state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: model.text, key: model.key })];
   return saveExposures({ blindChanged });
 }
@@ -2199,7 +2251,7 @@ const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored",
 const decisionModel = () =>
   result
     ? { text: modelText(), key: modelKey() }
-    : { text: `no model on screen (${describePreprocess(state.preprocess)}, ${axisRange(state.from, state.to)})`, key: "no-model" };
+    : { text: `no model on screen (${chainOf(state).text}, ${axisRange(state.from, state.to)})`, key: "no-model" };
 
 /** The signed entries of a curation decision: its curation entry, and its blind-mode entry when test results (of these roles of the file, or others: a split chosen and left) have been seen while the log runs, for the file or a split of it. */
 function curationEntries(entry, words, { seen = familySeen(), audit = familyAudit(), seqs = {} } = {}) {
@@ -2368,6 +2420,10 @@ async function restoreSampleNow(id, { focus = null } = {}) {
 
 /** Exclude the variables from `a` to `b` (axis units, snapped to the axis) inside the window. */
 async function excludeRange(a, b) {
+  if (state.recipe) {
+    curationStatus("Not excluded: the recipe in use has its own choice of variables. Narrow the window, or use the controls instead (under Preprocessing).");
+    return false;
+  }
   if (!Number.isFinite(a) || !Number.isFinite(b)) {
     curationStatus("Give both ends of the range to exclude.");
     return false;
@@ -2808,6 +2864,10 @@ function onEngineMessage({ data }) {
 /** The analysis on this page (no worker): PLS-DA and the van der Voet rule load the engine's extras module here first. */
 let pageExtra = null;
 function analyzeHere(settings) {
+  if (settings.recipe) {
+    const of = study;
+    return import("./recipe-fit.js").then(async ({ analyzeRecipe }) => ({ ...(await analyzeRecipe(wasm, of, settings)), where: "page" }));
+  }
   const extra =
     settings.model === "plsda" || settings.numComponents === "vandervoet"
       ? (pageExtra ??= import("./pkg/patworks_extra.js").then(async (glue) => {
@@ -3224,7 +3284,7 @@ function reserveRoom(batch) {
   }
   const texts = {
     "tile-lv-label": has((of) => of.model === "pcr") ? "Principal components" : "Latent variables",
-    "tile-lv-note": (has((of) => of.model === "pcr") ? "PCR; " : "") + longest([`${has((of) => of.kept) || keptCount !== null ? "kept from the log" : "set by you"}; lowest RMSECV at ${MAX_COMPONENTS}`, ...(has((of) => of.batch?.ruleLeft) ? [`lowest RMSECV of 1–${MAX_COMPONENTS}; the van der Voet rule has no form for the mean of batch errors`] : []), ...(has((of) => of.lv === "vandervoet") ? [rule] : [])]) + longest([limit, limitNote(shown?.batch)]) + rankNote(),
+    "tile-lv-note": (has((of) => of.model === "pcr") ? "PCR; " : "") + longest([`${has((of) => of.kept) || keptCount !== null ? "kept from the log" : has((of) => of.recipe) ? "from the recipe" : "set by you"}; lowest RMSECV at ${MAX_COMPONENTS}`, ...(has((of) => of.batch?.ruleLeft) ? [`lowest RMSECV of 1–${MAX_COMPONENTS}; the van der Voet rule has no form for the mean of batch errors`] : []), ...(has((of) => of.lv === "vandervoet") ? [rule] : [])]) + longest([limit, limitNote(shown?.batch)]) + rankNote(),
     "tile-rmsec-note": `${unit}calibration fit${byUnit && `, ${byUnit}`}`,
     "tile-rpdc": `RPDC 88888.88 (SD/RMSE${row})`,
     "tile-rmsecv-note": `${unit}${design}${out}${byUnit && `; ${byUnit}`}`,
@@ -3308,13 +3368,17 @@ function batchSource(source) {
 function settingsOfKey(key) {
   const [preprocess, from, to, cvMethod, folds, seed, lv, ...rest] = String(key).split("|");
   const count = (text, low, high) => (/^\d+$/.test(text ?? "") && Number(text) >= low && Number(text) <= high ? Number(text) : null);
-  if (!isPreprocessToken(preprocess) || !Number.isFinite(Number(from)) || !Number.isFinite(Number(to)) || !Object.hasOwn(CV_LABELS, cvMethod) || count(lv, 1, MAX_COMPONENTS) === null) return null;
   const field = (name) => rest.find((part) => part.startsWith(name))?.slice(name.length) ?? null;
+  // A key has only the digest of a recipe: the steps come from what was kept beside the log.
+  const recipe = preprocess === RECIPE ? recipeOfDigest(field("p:")) : null;
+  const most = recipe ? recipe.model.components : MAX_COMPONENTS;
+  if (!(recipe || isPreprocessToken(preprocess)) || !Number.isFinite(Number(from)) || !Number.isFinite(Number(to)) || !Object.hasOwn(CV_LABELS, cvMethod) || count(lv, 1, most) === null) return null;
   const model = field("m:") ?? "pls";
   const classes = field("c:");
+  if (recipe && model !== recipe.kind) return null;
   if (!isModelKind(model) || (model === "plsda" && !classesUsable(classes))) return null;
   return {
-    preprocess: canonicalPreprocess(preprocess), from: Number(from), to: Number(to), cvMethod, lv: count(lv, 1, MAX_COMPONENTS), model,
+    ...(recipe ? {} : { preprocess: canonicalPreprocess(preprocess) }), recipe, from: Number(from), to: Number(to), cvMethod, lv: count(lv, 1, most), model,
     ...(model === "plsda" ? { classes: canonicalClasses(classes) } : {}),
     ...(cvMethod === "loo" ? {} : { folds: count(folds, 2, MAX_FOLDS) ?? 5 }),
     ...(cvMethod === "kfold" ? { seed: count(seed, 0, 4294967295) ?? state.seed } : {}),
@@ -3393,7 +3457,7 @@ const shownEntries = (log) =>
       ? [...entry.key.matchAll(/\|(lock|seen)=(.*?)(?=\|seen=|$)/g)].map(([, name, key]) => ({ ...entry, key, how: name === "lock" ? "locked" : "seen after locking", before: true }))
       : SHOWN_HOW.has(entry.how) ? [entry] : [];
     // (The key of a decision or of a transfer made with a model is not the model's; one that was too long to be kept is empty.)
-    return named.filter(({ key }) => key.split("|").length > 6 && key.split("|").slice(7).every((part) => /^(x\d+|r|m|c|s|b):/.test(part)));
+    return named.filter(({ key }) => key.split("|").length > 6 && key.split("|").slice(7).every((part) => /^(x\d+|r|m|c|s|b|p):/.test(part)));
   });
 /** The models of the study on screen whose test results this browser showed, by its log: { entry, settings }, oldest first. */
 const shownModels = (log = state.exposures) =>
@@ -3409,7 +3473,7 @@ function settingsWords(settings, key) {
   const [, , , , folds, , , ...rest] = key.split("|");
   const out = rest.find((part) => /^x\d/.test(part))?.slice(1).split(":")[0];
   return [
-    describePreprocess(settings.preprocess),
+    chainOf(settings).text,
     `${axisRange(settings.from, settings.to)}${rest.some((part) => part.startsWith("r:")) ? " without some ranges" : ""}`,
     model === "pls" ? `${lv} LV` : model === "plsda" ? `PLS-DA with ${lv} LV, classes ${classView?.definitionText(settings.classes) ?? settings.classes}` : `${MODEL_NAMES[model]} with ${components(lv, model)}`,
     cvMethod === "loo" && !whole ? "leave-one-out" : `${(whole ? BATCH_CV_LABELS : CV_LABELS)[cvMethod]} (${folds} folds)`,
@@ -3428,6 +3492,7 @@ function lastLock(shown = shownModels()) {
 function lockUnread() {
   const last = lockEntry(state.exposures);
   if (!last || lastLock()) return "";
+  if (last.key.startsWith(`${RECIPE}|`) && !recipeOfDigest(/\|p:([0-9a-f]+)$/.exec(last.key)?.[1])) return `it was made with a ${/^recipe .*?\)(?=, )/.exec(last.model)?.[0] ?? "recipe"}, which this browser no longer has: open the recipe file again to get it back`;
   return last.how === "locked" ? "that entry cannot be read" : "its entries were summarised";
 }
 
@@ -3472,15 +3537,21 @@ const isStill = (model) => sameModelKey(model.entry.key, keyNow(model)) && !hadG
 function modelToOpen() {
   const shown = shownModels();
   const lock = lastLock(shown);
-  if (!lock) return shown.findLast(isStill) ?? shown.at(-1) ?? null;
+  if (!lock) return shown.findLast(isStill) ?? shown.findLast(canFit) ?? null;
   if (isStill(lock)) return lock;
   if (!hadGivenBatches(lock)) {
     const now = keyNow(lock);
     const same = shownModel(now, shown) ?? shown.findLast(({ entry }) => sameModelKey(withoutCount(entry.key), withoutCount(now)));
     if (same) return same;
   }
-  return shown.findLast(isStill) ?? lock;
+  return shown.findLast(isStill) ?? (canFit(lock) ? lock : null);
 }
+/** Whether the settings of a logged model can be fitted at all: a recipe takes no excluded variables. */
+const canFit = ({ settings }) => {
+  if (!settings.recipe) return true;
+  const [a, b] = [settings.from, settings.to].map((value) => nearestIndex(study.axis, value));
+  return keptRanges(study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), state.excludedRanges) === null;
+};
 const withoutCount = (key) => key.split("|").filter((_, i) => i !== 6).join("|");
 
 // What the key of the model locked last does not say, beside the log (an entry with more fields would be another entry to older pages, which
@@ -3500,6 +3571,30 @@ function howOf({ entry }) {
   const kept = readJson(lockedHowKey());
   if (!kept || kept.key !== entry.key) return {};
   return { ...(["auto", "vandervoet"].includes(kept.lv) ? { rule: kept.lv } : {}), byHand: Number.isInteger(kept.lv), ...(BATCH_UNITS.includes(kept.unit) ? { unit: kept.unit } : {}) };
+}
+
+// The recipes of the models in this study's log, beside it: a key has only the digest of the steps, and a locked study must open
+// with the model that was locked. The latest last; the oldest go when they take too much room (the page then says that the
+// recipe has to be opened again).
+const recipesKey = () => `patworks-online:${info().key}:recipes:v1`;
+const RECIPES_ROOM = { count: 20, characters: 500000 };
+const readRecipes = () => ((kept) => (Array.isArray(kept) ? kept : []))(readJson(recipesKey()));
+/** Keep the recipe of the model on screen, which is about to be logged. */
+function keepRecipe() {
+  const recipe = result?.request?.recipe;
+  if (!recipe) return;
+  let kept = [...readRecipes().filter((other) => other?.digest !== recipe.digest), recipe].slice(-RECIPES_ROOM.count);
+  while (kept.length && JSON.stringify(kept).length > RECIPES_ROOM.characters) kept = kept.slice(1);
+  try {
+    localStorage.setItem(recipesKey(), JSON.stringify(kept));
+  } catch {
+    // (No room: as when it is too large.)
+  }
+}
+/** The recipe with this digest: the one in use, or one kept beside the log; null when this browser has it no more. */
+function recipeOfDigest(digest) {
+  const own = [result?.request?.recipe, state.recipe].find((recipe) => recipe?.digest === digest);
+  return own ?? (digest ? keptRecipe(readRecipes().find((recipe) => recipe?.digest === digest), digest) : null);
 }
 
 // How the locked study on screen opened: { pick: modelToOpen(), rule, unit, linked: the address names a model, own: a reload that
@@ -3541,7 +3636,7 @@ function openShownModel({ linked = false, own = false, kept = false } = {}) {
     const { whole: _whole, ...settings } = pick.settings;
     const was = Object.fromEntries(Object.keys(settings).filter((key) => key !== "from" && key !== "to").map((key) => [key, state[key]]));
     Object.assign(state, settings);
-    beforeBatches = { design: {}, replaced: Object.keys(was).filter((key) => state[key] !== was[key]).map((key) => [key, was[key], state[key]]) };
+    beforeBatches = { design: {}, replaced: Object.keys(was).filter((key) => !sameSetting(state[key], was[key])).map((key) => [key, was[key], state[key]]) };
   }
   bringCount(opened.rule ?? pick.settings.lv, !opened.rule && !opened.byHand);
 }
@@ -3596,7 +3691,8 @@ function heldText(why = null) {
   const lock = lastLock();
   if (lock) return `This is not the model locked here ${whenLogged(lock)} (${lock.entry.model}): ${why ?? whyNotLocked(lock)}. Its test results were not seen here; lock it to see them.`;
   const unread = lockUnread();
-  return `${unread ? `The log no longer says which model was locked here (${unread}). ` : ""}Test results of the model on screen were not seen here; lock it to see them.`;
+  const said = unread.startsWith("it was made with") ? `The model locked here cannot be built again: ${unread}. ` : `The log no longer says which model was locked here (${unread}). `;
+  return `${unread ? said : ""}Test results of the model on screen were not seen here; lock it to see them.`;
 }
 let openedSaid = ""; // what openedText said last, for a change of the calibration and test rows, which takes it away
 /** What opening a study says of the model it opened with. In the past tense: it stays when another model is chosen. "" for one never locked here. */
@@ -3612,7 +3708,7 @@ function openedText(study_ = "It") {
     if (lock && sameModelKey(lock.entry.key, seen.entry.key)) {
       said.push(`It opened with the model locked here ${whenLogged(lock)}: ${lock.entry.model}. Its test results were seen then; opening it showed nothing new.`);
     } else {
-      if (unread) said.push(`The log no longer says which model was locked here (${unread}).`);
+      if (unread) said.push(unread.startsWith("it was made with") ? `The model locked here cannot be built again: ${unread}.` : `The log no longer says which model was locked here (${unread}).`);
       else if (lock) said.push(`It did not open with the model locked here ${whenLogged(lock)} (${lock.entry.model}): ${whyNotLocked(lock)}.`);
       said.push(`It opened with a model whose test results were seen here ${whenLogged(seen)}: ${seen.entry.model}. Opening it showed nothing new.`);
     }
@@ -3651,12 +3747,12 @@ function openBatchDesign() {
   let at = null;
   for (const entry of ownExposures()) {
     const settings = settingsOfKey(entry.key);
-    if (settings) [earlier, at] = [settings, entry.at];
+    if (settings && canFit({ settings })) [earlier, at] = [settings, entry.at];
   }
   const locked = !testHidden() && lockedHere() ? modelToOpen() : null;
   if (locked) [earlier, at] = [locked.settings, locked.entry.at];
   if (situation.kind !== "batches" && !earlier) return;
-  const { cvMethod, folds, seed, ...others } = Object.fromEntries(["cvMethod", "folds", "seed", "preprocess", "model", "lv"].map((key) => [key, state[key]]));
+  const { cvMethod, folds, seed, ...others } = Object.fromEntries(["cvMethod", "folds", "seed", "preprocess", "recipe", "model", "lv"].map((key) => [key, state[key]]));
   const designs = readDesigns();
   const record = readRecord();
   // A split chosen since this page checks batches has no older design, whatever the file had.
@@ -3667,7 +3763,7 @@ function openBatchDesign() {
     Object.assign(state, settings, { batchWhole: whole, batchUnit: whole ? "batch" : "row" });
   } else if (older) Object.assign(state, { cvMethod: "venetian", folds: 5, batchWhole: false, batchUnit: "row" });
   else Object.assign(state, firstDesign(situation.count));
-  beforeBatches = { design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => state[key] !== others[key]).map((key) => [key, others[key], state[key]]) };
+  beforeBatches = { design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => !sameSetting(state[key], others[key])).map((key) => [key, others[key], state[key]]) };
   if (state.batchWhole) return;
   const kept = keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" }));
   if (kept) {
@@ -3703,7 +3799,7 @@ function openedBatches() {
 function settingsBefore(before = beforeBatches, now = state) {
   if (!before) return {};
   const { design, replaced, outer } = before;
-  const settings = { ...design, ...Object.fromEntries(replaced.filter(([key, , brought]) => now[key] === brought).map(([key, was]) => [key, was])) };
+  const settings = { ...design, ...Object.fromEntries(replaced.filter(([key, , brought]) => sameSetting(now[key], brought)).map(([key, was]) => [key, was])) };
   return outer ? { ...settings, ...settingsBefore(outer, { ...now, ...settings }) } : settings;
 }
 /** Leaving such a study: the settings it replaced come back. */
@@ -4197,6 +4293,12 @@ async function compute() {
   const excludedIds = excludedIdsOf(state.excluded);
   const ranges = keptRanges(study.axis.slice(first, last), state.excludedRanges);
   requestedCuration = curationKey(state.excluded, state.excludedRanges);
+  // A recipe that the controls cannot show brings its own model and a number of components, which no rule chooses.
+  const { recipe } = state;
+  if (recipe) {
+    state.model = recipe.kind;
+    if (!(Number.isInteger(state.lv) && state.lv <= recipe.model.components)) state.lv = recipe.model.components;
+  }
   // PLS-DA needs classes the study can give (its class column, or a numeric response to cut).
   if (state.model === "plsda") state.classes = canonicalClasses(state.classes);
   // PLS-DA has its own rule for the count.
@@ -4208,13 +4310,14 @@ async function compute() {
   const settings = {
     first,
     last,
-    preprocess: state.preprocess,
+    preprocess: chainOf(state).token,
+    ...(recipe ? { recipe: { steps: recipe.steps, model: recipe.model } } : {}),
     model: state.model,
     classes,
     ranges,
     excluded: excludedIds.map((id) => study.cal.ids.indexOf(id)),
     cv: { method: state.cvMethod, folds: state.folds, blockSize: 1, seed: state.seed },
-    maxComponents: MAX_COMPONENTS,
+    maxComponents: recipe ? recipe.model.components : MAX_COMPONENTS,
     numComponents: state.lv,
     pcaComponents: PCA_COMPONENTS,
   };
@@ -4233,7 +4336,8 @@ async function compute() {
     recipeCard?.refresh();
   });
   const request = {
-    preprocess: state.preprocess,
+    preprocess: chainOf(state).token,
+    ...(recipe ? { recipe, controls: state.preprocess } : {}), // (controls: what the hidden ones have)
     model: state.model,
     classes,
     from: state.from,
@@ -4252,13 +4356,16 @@ async function compute() {
   // Settings that cannot be fitted: `refuse` says why.
   let refuse = null;
   // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
-  const axisProblem = preprocessAxisProblem(state.preprocess, study.axis.slice(first, last), info().axisUnit ?? "");
+  // (The steps of a recipe say so themselves.)
+  const axisProblem = recipe ? null : preprocessAxisProblem(state.preprocess, study.axis.slice(first, last), info().axisUnit ?? "");
   const left = ranges ? study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length : MIN_WINDOW_COLUMNS;
   if (axisProblem) {
     refuse = () => {
       showPreprocessing(state.preprocess, state.model, windowContext());
       showError("The model could not be fitted.", ` ${axisProblem}`);
     };
+  } else if (recipe && ranges) {
+    refuse = () => showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${rangesText(state.excludedRanges, state.from, state.to)} ${state.excludedRanges.length === 1 ? "is" : "are"} excluded here. Restore ${state.excludedRanges.length === 1 ? "it" : "them"} under Curation, or use the controls instead (under Preprocessing).`);
   } else if (left < MIN_WINDOW_COLUMNS) {
     refuse = () => showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
   } else if (state.model === "plsda" && !classesUsable(classes)) {
@@ -4329,7 +4436,9 @@ async function compute() {
     if (error instanceof TooSlow) {
       // The model on screen stays, and so do the controls that describe it.
       if (result?.request) {
-        for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
+        for (const key of ["model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
+        state.recipe = result.request.recipe ?? null;
+        state.preprocess = result.request.recipe ? result.request.controls : result.request.preprocess;
         // The classes go back with the model: none for a regression model.
         state.classes = result.request.classes ?? null;
         keptCount = result.request.kept ? result.request.lv : null;
@@ -4464,7 +4573,8 @@ function analysisCode({ relative = false } = {}) {
   const lv = result.pls.numComponents;
   const base = relative ? "./patworks.js" : new URL("patworks.js", location.href).href;
   const { ids: excludedIds, ranges } = shownCuration();
-  const steps = [...apiSteps(shown.preprocess, ranges).map((s) => s.code), apiModel(shown.model, lv).code];
+  const chain = chainOf(shown);
+  const steps = [...chain.steps(ranges).map((s) => s.code), chain.model(lv).code];
   const curated = excludedIds.length > 0;
   const cv = cvCode(shown);
   const chosen =
@@ -4472,14 +4582,14 @@ function analysisCode({ relative = false } = {}) {
       ? `// ${components(lv, shown.model)}: the lowest RMSECV of 1-${result.pls.maxComponents} on the calibration folds, now fixed.`
       : shown.lv === "vandervoet"
         ? `// ${components(lv, shown.model)}: ${voetText()}, now fixed.`
-        : `// ${components(lv, shown.model)}, chosen ${shown.kept ? "as in the log" : "by hand"}.`;
+        : `// ${components(lv, shown.model)}, ${ofRecipe(shown, lv) ? "as in the recipe" : `chosen ${shown.kept ? "as in the log" : "by hand"}`}.`;
   const test = hasTest();
   const { needs, source, calibration, design } = dataCode(shown, excludedIds);
   const units = Boolean(unitOf());
   const byGroup = units ? `, { by: "group" }` : "";
   const results = [...(units ? ["byBatch"] : []), ...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])];
   return [
-    `// PATworks: ${shown.preprocess === "none" ? "" : `${describePreprocess(shown.preprocess)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${oneLine(axisRange(shown.from, shown.to))}${ranges ? ` without ${oneLine(rangesText(shown.excludedRanges ?? [], shown.from, shown.to))}` : ""}, ${cvLabel(shown)} cross-validation.`,
+    `// PATworks: ${chain.raw && !chain.recipe ? "" : `${oneLine(chain.text)}, `}${shown.model === "pcr" ? "PCR" : "PLS1"}, ${oneLine(axisRange(shown.from, shown.to))}${ranges ? ` without ${oneLine(rangesText(shown.excludedRanges ?? [], shown.from, shown.to))}` : ""}, ${cvLabel(shown)} cross-validation.`,
     ...needs,
     `const pw = await import(${JSON.stringify(base)});`,
     `await pw.load();`,
@@ -4563,9 +4673,13 @@ function spectraCode(plan, shown, vars = { spectra: "spectra", data: "data", pre
 
 function templateFor(lv) {
   const shown = displayed();
-  const steps = [...apiSteps(shown.preprocess, shownCuration().ranges).map((s) => s.step()), apiModel(shown.model, lv).step()];
+  const chain = chainOf(shown);
+  const steps = [...chain.steps(shownCuration().ranges).map((s) => s.step()), chain.model(lv).step()];
   return pw.pipeline(...steps);
 }
+
+/** Whether the number of components is the recipe's own (of a recipe that the controls cannot show): no one here chose it. */
+const ofRecipe = (shown, count) => Boolean(shown.recipe) && shown.recipe.model.components === count && !shown.kept;
 
 function cvOptions() {
   const shown = displayed();
@@ -4594,7 +4708,8 @@ function checkedModel() {
   // The rows are copied only when a check runs (this is called on every redraw).
   let calibration = null;
   const rows = () => (calibration ??= curatedDataset(shownStudy().dataset.window(shown.from, shown.to).role("calibration")));
-  const pre = apiSteps(shown.preprocess, null);
+  const chain = chainOf(shown);
+  const pre = chain.steps(null);
   const { needs, source, calibration: calCode, design } = dataCode(shown, ids);
   const { batch } = shown;
   // Results of a study with batches depend on the unit and on which rows share a batch, which the model's key leaves out.
@@ -4621,7 +4736,9 @@ function checkedModel() {
     axisUnit: study.info.axisUnit ?? "",
     from: shown.from,
     to: shown.to,
-    preprocess: shown.preprocess,
+    preprocess: chain.token,
+    raw: chain.raw, // (no preprocessing)
+    algorithm: chain.recipe?.model.algorithm ?? null, // (of a recipe's PLS, when it is not the usual one)
     // The page's model ("pls" or "pcr") and its components' short name.
     model: shown.model ?? "pls",
     comp: (shown.model ?? "pls") === "pcr" ? "PC" : "LV",
@@ -4643,12 +4760,12 @@ function checkedModel() {
       return ranges ? [...axis.keys()].filter((j) => !ranges.some(([lo, hi]) => axis[j] >= lo && axis[j] <= hi)) : [];
     },
     template,
-    templateCode: `pw.pipeline(${[...apiSteps(shown.preprocess, ranges).map((s) => s.code), apiModel(shown.model, lv).code].join(", ")})`,
+    templateCode: `pw.pipeline(${[...chain.steps(ranges).map((s) => s.code), chain.model(lv).code].join(", ")})`,
     pre: pre.map((s) => s.step()),
     preCode: pre.map((s) => s.code),
     // The template's steps before the model (with the excluded variables), and its model step without the count.
     modelPre: template.steps.slice(0, -1),
-    modelPreCode: apiSteps(shown.preprocess, ranges).map((s) => s.code),
+    modelPreCode: chain.steps(ranges).map((s) => s.code),
     modelStep,
     keptRanges: ranges,
     axisLabel: info().axisUnit ? `${capital(info().axisName)} (${info().axisUnit})` : capital(info().axisName),
@@ -4731,8 +4848,8 @@ function compareModels() {
  */
 function useCandidate({ token, model, rule }) {
   if (!isPreprocessToken(token) || !["pls", "pcr"].includes(model) || !["auto", "vandervoet"].includes(rule)) return Promise.resolve(false);
-  if (token === state.preprocess && model === state.model && rule === state.lv) return Promise.resolve(false);
-  Object.assign(state, { preprocess: token, model, lv: rule });
+  if (!state.recipe && token === state.preprocess && model === state.model && rule === state.lv) return Promise.resolve(false);
+  Object.assign(state, { preprocess: token, recipe: null, model, lv: rule });
   return compute();
 }
 
@@ -4755,7 +4872,7 @@ function currentRecipe() {
     study: windowed,
     window: [shown.from, shown.to],
     template: templateFor(lv),
-    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} ${shown.model === "pcr" ? "PC" : "LV"}` : shown.lv === "vandervoet" ? voetText() : shown.kept ? "kept from the blind-mode log" : "fixed by hand" },
+    validation: { ...cvOptions(), selection: shown.lv === "auto" ? `lowest RMSECV, 1-${result.pls.maxComponents} ${shown.model === "pcr" ? "PC" : "LV"}` : shown.lv === "vandervoet" ? voetText() : shown.kept ? "kept from the blind-mode log" : ofRecipe(shown, lv) ? "as in the recipe it was made with" : "fixed by hand" },
   });
   recipe.study = studyRecord();
   describeBatches(recipe);
@@ -4965,7 +5082,7 @@ const ANALYSIS_SCHEMA = "patworks.analysis";
 // such a file only if it knows every name: an earlier build (an offline copy
 // on an iPad, say) refuses a file from a later one rather than fitting
 // another model.
-const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes", "van-der-voet", "batches"]);
+const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes", "van-der-voet", "batches", "recipe"]);
 const BATCH_SOURCES = new Set(["column", "table", "pattern", "runs", "none"]);
 
 /** The batches of the model on screen, for a saved analysis (feature "batches"); null for a study without. Labels by id, so that it opens without the table they came from. */
@@ -5036,18 +5153,20 @@ function analysisFile() {
   // and the model choice cannot fit (PCR, or a step beyond SNV, MSC and an
   // order-2 Savitzky-Golay derivative): such a page refuses the file rather
   // than fitting another model.
-  const beyond = (shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess);
+  const { recipe } = shown;
+  const beyond = !recipe && ((shown.model ?? "pls") !== "pls" || !isFirstGrammarToken(shown.preprocess));
   // Version 4 when the chain uses a step the first preprocessing card did
   // not have (spike filters, linear baseline, normalisations, Whittaker,
   // moving mean), when the calibration/test split was chosen in the page,
   // or when the model is PLS-DA: a page without them would fit another
   // chain, the file's roles or a regression model, so it must refuse the
   // file (`requires` names what it needs; each feature is optional).
-  const laterSteps = !isFirstCardToken(shown.preprocess);
+  // And when its steps are those of a recipe that the controls cannot show ("recipe"): they are in the settings.
+  const laterSteps = !recipe && !isFirstCardToken(shown.preprocess);
   const classifier = shown.model === "plsda";
   // A study with batches: which rows share one, whether the folds keep them whole, and the unit.
   const batches = savedBatches();
-  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : []), ...(shown.lv === "vandervoet" ? ["van-der-voet"] : []), ...(batches ? ["batches"] : [])];
+  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : []), ...(shown.lv === "vandervoet" ? ["van-der-voet"] : []), ...(batches ? ["batches"] : []), ...(recipe ? ["recipe"] : [])];
   return {
     schema: ANALYSIS_SCHEMA,
     version: requires.length ? 4 : beyond ? 3 : curated ? 2 : 1,
@@ -5059,7 +5178,8 @@ function analysisFile() {
     ...(info().split ? { split: splitRecord() } : {}),
     ...(batches ? { batches } : {}),
     settings: {
-      preprocess: shown.preprocess,
+      preprocess: chainOf(shown).token,
+      ...(recipe ? { recipe: { name: recipe.name, steps: recipe.steps, model: recipe.model } } : {}),
       model: shown.model ?? "pls",
       // PLS-DA's class definition ("column" or "cut:a,b,..."); only with model "plsda".
       ...(classifier ? { classes: shown.classes } : {}),
@@ -5354,6 +5474,7 @@ async function openAnalysisNow(file) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads: PLS-DA and classes are saved as version 4.`;
     return;
   }
+  let recipe = null; // the recipe whose steps the file has, if the controls could not show them
   // From version 4 on, a model or preprocessing this page cannot read refuses
   // the file: fitting another one in their place would misreport it.
   if (saved.version >= 4) {
@@ -5363,7 +5484,23 @@ async function openAnalysisNow(file) {
       status.textContent = `${file.name} was not opened: it uses PLS-DA or classes but does not list "classes" among the features it needs; nothing changed.`;
       return;
     }
-    const unreadable = ["preprocess", "model"].filter((key) => Object.hasOwn(s, key) && !rules[key]?.(s[key]));
+    // The steps of a recipe are listed as needed too, and take the place of the preprocessing.
+    if (Object.hasOwn(s, "recipe") !== saved.requires.includes("recipe")) {
+      status.textContent = `${file.name} was not opened: ${Object.hasOwn(s, "recipe") ? 'it holds the steps of a recipe but does not list "recipe" among the features it needs' : "it needs the steps of a recipe and does not hold them"}; nothing changed.`;
+      return;
+    }
+    if (Object.hasOwn(s, "recipe")) {
+      try {
+        recipe = (await loadRecipeCard()).read(s.recipe);
+        if (recipe.kind !== s.model) throw new Error("its model is not that of its steps");
+      } catch (error) {
+        status.textContent = `${file.name} was not opened: the steps of its recipe cannot be used here: ${error?.message ?? error}${/[.!?]$/.test(error?.message ?? "") ? "" : "."} Nothing changed.`;
+        return;
+      }
+      delete rules.preprocess;
+      rules.lv = isInteger(1, recipe.model.components);
+    }
+    const unreadable = ["preprocess", "model"].filter((key) => Object.hasOwn(s, key) && rules[key] && !rules[key](s[key]));
     if (s.model === "plsda" && !classesUsable(s.classes)) unreadable.push("classes");
     if (unreadable.length) {
       status.textContent = `${file.name} was not opened: this page cannot read its ${unreadable.join(" and ")} (${unreadable.map((key) => JSON.stringify(String(s[key])).slice(0, 80)).join(", ")}); nothing changed.`;
@@ -5372,6 +5509,7 @@ async function openAnalysisNow(file) {
   }
   const ignored = [];
   const previous = structuredClone(state);
+  state.recipe = recipe;
   // A file without a model (every file before the model choice) is PLS.
   if (!Object.hasOwn(s, "model")) state.model = "pls";
   for (const [key, ok] of Object.entries(rules)) {
@@ -5510,7 +5648,7 @@ async function openAnalysisNow(file) {
   if (!fitted) {
     // The saved settings could not be fitted: go back to what was on screen
     // (saying why when a band or peak normalisation lies outside the window).
-    const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
+    const outside = recipe ? fitError : preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
     const leaked = batchRefusal;
     await revert();
     // Read with another of its columns as the batches: say so, not only what follows from it.
@@ -5668,10 +5806,10 @@ async function openAnalysisNow(file) {
 // what the card does through the page: many settings as one change.
 
 /** The settings that make a model, for a change that is taken back whole. */
-const MODEL_SETTINGS = ["preprocess", "model", "classes", "from", "to", "cvMethod", "folds", "seed", "lv", ...BATCH_SETTINGS];
-const modelSettings = (from = state) => structuredClone(Object.fromEntries(MODEL_SETTINGS.map((key) => [key, from[key]])));
+const MODEL_SETTINGS = ["preprocess", "recipe", "model", "classes", "from", "to", "cvMethod", "folds", "seed", "lv", ...BATCH_SETTINGS];
+const modelSettings = (from = state) => Object.fromEntries(MODEL_SETTINGS.map((key) => [key, key === "recipe" ? from.recipe : structuredClone(from[key])])); // (a recipe is never changed)
 /** All that a model on this page follows from, as text: equal for the same settings, exclusions, rows and batches. */
-const settingsKey = () => JSON.stringify([info().key, modelSettings(), curationKey(state.excluded, state.excludedRanges), study.cal.groups ? batchDigest(study.cal.groups) : null]);
+const settingsKey = () => JSON.stringify([info().key, { ...modelSettings(), recipe: state.recipe?.digest ?? null }, curationKey(state.excluded, state.excludedRanges), study.cal.groups ? batchDigest(study.cal.groups) : null]);
 
 // What the result of the fit under way must be to be drawn: { revision, problem(result): why it is not, or "" }; null: anything.
 let expected = null;
@@ -5820,6 +5958,44 @@ const openRecipe = (file) =>
     }
   });
 
+/** Leave the recipe whose steps the controls cannot show: the preprocessing they had comes back, with its model and number of components. */
+function useControls() {
+  if (!state.recipe) return;
+  const { name } = state.recipe;
+  state.recipe = null;
+  if (Number.isInteger(state.lv)) state.lv = Math.min(state.lv, MAX_COMPONENTS);
+  keptCount = null;
+  $("file-status").textContent = `The recipe ${name} is no longer in use: the preprocessing is the one of the controls, ${chainOf(state).text}, with ${components(state.lv, state.model)}.`;
+  return compute().then(() => focusLater($("pre-spikes")));
+}
+
+let stepsDrawn = ""; // the recipe whose steps are drawn
+/** The steps of the recipe in use, in the place of the preprocessing controls, which cannot show them. */
+function showRecipeSteps() {
+  const { recipe } = state;
+  const box = $("recipe-steps");
+  $("prep-card").classList.toggle("by-recipe", Boolean(recipe));
+  $("prep-card").setAttribute("aria-describedby", recipe ? "recipe-steps-title" : "prep-summary");
+  box.hidden = !recipe;
+  $("model").disabled = Boolean(recipe);
+  const key = recipe ? `${recipe.digest}|${recipe.model.components}|${recipe.name}|${recipe.why}` : "";
+  if (key === stepsDrawn) return;
+  stepsDrawn = key;
+  if (!recipe) return box.replaceChildren();
+  const line = (tag, props) => Object.assign(document.createElement(tag), props);
+  const list = line("ol", {});
+  list.append(...recipe.words.map((text) => line("li", { textContent: text })));
+  const leave = line("button", { type: "button", id: "recipe-leave", textContent: "Use the controls instead" });
+  leave.addEventListener("click", useControls);
+  box.replaceChildren(
+    line("h3", { id: "recipe-steps-title", textContent: `Recipe from ${recipe.name}` }),
+    line("p", { className: "hint", textContent: recipe.why ? `These steps cannot be changed here. ${recipe.why}` : "These steps cannot be changed here." }),
+    list,
+    ...(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : []),
+    leave,
+  );
+}
+
 /** What the recipe card (recipe-card.js) reads from and does through the page. */
 function recipeHost() {
   return {
@@ -5839,8 +6015,10 @@ function recipeHost() {
       // Batches a design can hold out whole; and whether the person set them aside.
       batches: ["batches", "none"].includes(batchSituation()?.kind) && batchSituation().count > 1,
       batchesOff: batchSituation()?.kind === "none",
+      groups: Boolean(study.cal.groups),
     }),
     limits: { components: MAX_COMPONENTS, folds: MAX_FOLDS, columns: MIN_WINDOW_COLUMNS, ranges: 100, methods: CV_LABELS },
+    digest: recipeDigest,
     /** The pipeline of these controls, as the page's own recipes describe it. */
     describe: ({ token, ranges, model, components: count }) => pw.pipeline(...apiSteps(token, ranges).map((s) => s.step()), apiModel(model, count).step()).describe(),
     axisRange,
@@ -5848,6 +6026,7 @@ function recipeHost() {
     nameOf: (file) => cleanReason(file.name) || "a file without a name",
     settingsKey,
     /** The model on screen: its words and folds. */
+    warnings: () => result?.notes ?? [],
     model: () => result && { text: modelText(), design: designWords(), foldIds: includedValues(result.cv.foldIds), folds: result.cv.numFolds, whole: Boolean(displayed().batch?.whole), hidden: hasTest() && heldBack() },
     batchDesign: (method) => BATCH_CV_LABELS[method],
     change: changeTogether,
@@ -5950,13 +6129,17 @@ const sourceColumns = () => {
   return Array.from({ length: result.p }, (_, j) => first + (result.kept ? result.kept[j] : j) + 1);
 };
 
+/** The columns that say which variable a row is of: its axis value and column of the spectra; after steps of a recipe that compute features, their names. */
+const variableHeader = () => (result.features ? ["feature"] : [axisHeader(), "source_column"]);
+const variableCells = (j, columns) => (result.features ? [csvCell(result.features[j])] : [num(result.axis[j]), columns[j]]);
+
 /** Regression coefficients (on the preprocessed spectra) and VIP of the model on screen, one row per variable. */
 function coefficientsCsv() {
   const columns = sourceColumns();
-  const header = [axisHeader(), "source_column", "coefficient", "vip", "vip_above_1", "intercept"];
+  const header = [...variableHeader(), "coefficient", "vip", "vip_above_1", "intercept"];
   const rows = Array.from({ length: result.p }, (_, j) => [
     // VIP is a PLS measure: empty for PCR.
-    num(result.axis[j]), columns[j], num(result.pls.coef[j]), result.pls.vip ? num(result.pls.vip[j]) : "", result.pls.vip ? flag(result.pls.vip[j] > 1) : "", num(result.pls.intercept),
+    ...variableCells(j, columns), num(result.pls.coef[j]), result.pls.vip ? num(result.pls.vip[j]) : "", result.pls.vip ? flag(result.pls.vip[j] > 1) : "", num(result.pls.intercept),
   ]);
   return csvText(header, rows);
 }
@@ -5982,9 +6165,9 @@ function pcaScoresCsv() {
 function pcaLoadingsCsv() {
   const k = result.pca.numComponents;
   const columns = sourceColumns();
-  const header = [axisHeader(), "source_column", "mean", ...Array.from({ length: k }, (_, a) => `pc${a + 1}`)];
+  const header = [...variableHeader(), "mean", ...Array.from({ length: k }, (_, a) => `pc${a + 1}`)];
   const rows = Array.from({ length: result.p }, (_, j) => [
-    num(result.axis[j]), columns[j], num(result.pca.mean[j]), ...Array.from({ length: k }, (_, a) => num(result.pca.components[a * result.p + j])),
+    ...variableCells(j, columns), num(result.pca.mean[j]), ...Array.from({ length: k }, (_, a) => num(result.pca.components[a * result.p + j])),
   ]);
   return csvText(header, rows);
 }
@@ -6015,7 +6198,7 @@ function exportName(kind, extension = "csv") {
   const design = `${shown.cvMethod === "loo" ? "loo" : `${shown.cvMethod}${result.cv.numFolds}${shown.cvMethod === "kfold" ? `-seed${shown.seed}` : ""}`}${batches}`;
   const { ids, ranges } = shownCuration();
   return (
-    `patworks-${slug(info().name)}-${slug(shown.preprocess)}-${(shown.model ?? "pls") === "pcr" ? `pcr-${result.pls.numComponents}pc` : shown.model === "plsda" ? `plsda-${result.pls.numComponents}lv` : `${result.pls.numComponents}lv`}-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
+    `patworks-${slug(info().name)}-${chainOf(shown).slug}-${(shown.model ?? "pls") === "pcr" ? `pcr-${result.pls.numComponents}pc` : shown.model === "plsda" ? `plsda-${result.pls.numComponents}lv` : `${result.pls.numComponents}lv`}-${shown.from}-${shown.to}${info().axisUnit ? slug(info().axisUnit) : ""}-${design}` +
     `${ids.length ? `-excluded${ids.length}` : ""}${ranges ? "-variables" : ""}${testHidden() ? "-blind" : ""}${buildId ? `-build${buildId}` : ""}${kind ? `-${kind}` : ""}.${extension}`
   );
 }
@@ -6244,7 +6427,7 @@ function update() {
     updateBlind();
     classView.update();
     const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
-    $("pca-hint").textContent = `Coloured by true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}. These two components hold ${share.toFixed(1)} % of the variance of the ${shown.preprocess === "none" ? "raw" : "preprocessed"} spectra.`;
+    $("pca-hint").textContent = `Coloured by true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}. These two components hold ${share.toFixed(1)} % of the variance of the ${modelled(shown)}.`;
     $("spectra-hint").textContent = spectraHint(shown);
     classView.legend($("class-legend-pca"), readTheme(document.documentElement), true);
     $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by true class${hasTest() && testHidden() ? " (test hidden)" : ""}`);
@@ -6260,7 +6443,7 @@ function update() {
   $("tile-lv").textContent = String(lv);
   $("tile-lv-note").textContent =
     (pls.model === "pcr" ? "PCR; " : "") +
-    (shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : shown.lv === "vandervoet" ? voetNote() : `${shown.kept ? "kept from the log" : "set by you"}; lowest RMSECV at ${cv.best}`) +
+    (shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : shown.lv === "vandervoet" ? voetNote() : `${shown.kept ? "kept from the log" : ofRecipe(shown, lv) ? "from the recipe" : "set by you"}; lowest RMSECV at ${cv.best}`) +
     (shown.batch?.ruleLeft ? "; the van der Voet rule has no form for the mean of batch errors" : "") +
     limitNote(shown.batch) +
     rankNote();
@@ -6289,13 +6472,13 @@ function update() {
   $("tile-rpdp").textContent = !test ? "" : hidden ? "RPDP hidden" : `RPDP ${rpdText(pls.stats.test.rpd)} (SD/RMSE${perRow()})`;
   updateBlind();
 
-  const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
+  const corrected = correctedWord(shown);
   $("predicted-hint").textContent =
     `${capital(components(lv))}. Each calibration ${info().noun} is predicted by a model that did not see it.` +
     (excludedCount ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : "");
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
   $("pca-hint").textContent =
-    `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${corrected} spectra.`;
+    `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${modelled(shown)}.`;
   {
     const flags = outlierFlags();
     const named = (set, keep = () => true) => flags[set].flatMap((f, i) => (f && keep(i) ? [idOf(set, i)] : []));
@@ -6311,7 +6494,7 @@ function update() {
       ...(finite("t2") ? [] : ["T² for new rows"]),
       ...(finite("q") ? [] : ["Q (the calibration residuals are numerically zero)"]),
     ];
-    $("outliers-hint").textContent =
+    $("outliers-hint").textContent = result.outliers.none ??
       `The ${short(lv, pls.model, true)} ${MODEL_NAMES[pls.model]} model${pls.model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
       (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
@@ -6320,7 +6503,7 @@ function update() {
       " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
   }
   $("coef-hint").textContent =
-    `${capital(components(lv))}, applied to the ${corrected} spectra, ${axisRange(shown.from, shown.to)}.` +
+    `${capital(components(lv))}, applied to ${result.features ? `the ${result.p} features that the recipe's steps compute (${featureNames()})` : shown.recipe && result.kept ? `the ${result.p} variables that the recipe keeps, ${corrected}` : `the ${corrected} spectra, ${axisRange(shown.from, shown.to)}`}.` +
     (pls.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "");
   $("spectra-hint").textContent = spectraHint(shown);
 
@@ -6374,14 +6557,20 @@ function update() {
   finishUpdate();
 }
 
+const correctedWord = (shown) => (chainOf(shown).raw ? "raw" : "preprocessed");
+/** What the model and the PCA see, in a sentence. */
+const modelled = (shown) => (result.features ? "features" : `${correctedWord(shown)} spectra`);
+/** "pca0, pca1, pca2, …": the features that the steps of a recipe computed. */
+const featureNames = (most = 4) => `${result.features.slice(0, most).map((name) => clipped(name, 30)).join(", ")}${result.features.length > most ? ", …" : ""}`;
 /** The Spectra plot's hint. */
 function spectraHint(shown) {
-  const corrected = shown.preprocess === "none" ? "raw" : "preprocessed";
+  const corrected = correctedWord(shown);
+  if (state.view === "model" && result.features) return `What the model sees: ${result.p} features that the recipe's steps compute from the spectra (${featureNames()}), numbered from 1. Choose the window in the raw view.`;
   return state.dragMode === "exclude"
     ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under Curation.`
     : state.view === "raw"
       ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}${classMode() ? " Coloured by true class." : ""}`
-      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
+      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept && shown.recipe ? " (those the recipe keeps)" : result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
 }
 
 /** What every redraw ends with, for every model. */
@@ -6433,6 +6622,7 @@ function windowContext() {
 
 function syncControls() {
   showPreprocessing(state.preprocess, state.model, windowContext());
+  showRecipeSteps();
   syncBatchControls();
   $("model").value = state.model;
   $(`view-${state.view}`).checked = true;
@@ -6454,18 +6644,21 @@ function syncControls() {
   // No fit yet (a study whose first fit was refused or failed): the count asked for; the rest describes a result.
   if (!result) {
     const best = state.model === "plsda" ? "Best balanced accuracy" : "Lowest RMSECV";
-    const rules = state.model === "plsda" ? [["auto", best]] : [["auto", best], ["vandervoet", "van der Voet rule"]];
-    $("lv").replaceChildren(...rules.map(([value, text]) => new Option(text, value)), ...Array.from({ length: MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1))));
+    const rules = state.recipe ? [] : state.model === "plsda" ? [["auto", best]] : [["auto", best], ["vandervoet", "van der Voet rule"]];
+    $("lv").replaceChildren(...rules.map(([value, text]) => new Option(text, value)), ...Array.from({ length: state.recipe?.model.components ?? MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1))));
     $("lv").value = String(state.lv);
     return;
   }
   const { cv, pls } = result;
   const select = $("lv");
   select.setAttribute("aria-label", pls.model === "pcr" ? "Number of principal components" : "Number of latent variables");
-  select.replaceChildren(new Option(pls.model === "plsda" ? `Best balanced accuracy (${cv.best})` : `Lowest RMSECV (${cv.best})`, "auto"));
-  if (pls.model !== "plsda") select.add(new Option(`van der Voet rule${cv.vanDerVoet ? ` (${cv.vanDerVoet.components})` : ""}`, "vandervoet"));
+  // (The number of components of a recipe comes from the recipe: no rule chooses it.)
+  const rules = !displayed().recipe;
+  if (!rules) select.replaceChildren();
+  else select.replaceChildren(new Option(pls.model === "plsda" ? `Best balanced accuracy (${cv.best})` : `Lowest RMSECV (${cv.best})`, "auto"));
+  if (rules && pls.model !== "plsda") select.add(new Option(`van der Voet rule${cv.vanDerVoet ? ` (${cv.vanDerVoet.components})` : ""}`, "vandervoet"));
   // The mean of the batches' errors has no test of this kind.
-  if (unitOf() === "mean" && state.batchUnit === "mean") {
+  if (rules && unitOf() === "mean" && state.batchUnit === "mean") {
     const option = select.options[1];
     option.text = "van der Voet rule (not for the mean of batch errors)";
     option.disabled = true;
@@ -6503,7 +6696,9 @@ function syncClassControls() {
   if (source.options.length !== options.length || options.some(([value, text], k) => source.options[k].value !== value || source.options[k].text !== text)) {
     source.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
   }
-  for (const option of source.options) option.disabled = option.value === "column" && Boolean(unusable);
+  // The model of a recipe is the recipe's: with PLS-DA only its classes can be changed, else there are none.
+  const { recipe } = state;
+  for (const option of source.options) option.disabled = (option.value === "column" && Boolean(unusable)) || Boolean(recipe && (option.value === "none") !== (recipe.kind !== "plsda"));
   const def = parseClasses(state.classes);
   // The select shows the model's classes: None for PLS or PCR, whatever classes are kept for PLS-DA.
   const classifying = state.model === "plsda" && Boolean(def) && classesUsable(state.classes);
@@ -6620,11 +6815,11 @@ function classHost() {
     designTile: (request) => designTile(request),
     testBatchNote: (request) => testBatchNote(request.batch),
     shownCuration,
-    apiSteps,
+    chainOf,
+    ofRecipe,
     dataCode,
     cvCode,
     cvOptions,
-    describePreprocess,
     axisRange,
     rangesText,
     curatedDataset,
@@ -6727,6 +6922,10 @@ function spectraSource() {
   }
   return { axis: result.axis, cols: result.p, cal: result.X, test: result.XTest, kept: result.kept };
 }
+/** What the values of the model view are: the study's own signal when nothing was done to it. */
+const shownSignal = () => (state.view === "model" && !chainOf().raw ? chainOf().signal ?? info().signal : info().signal);
+/** The variable at a column of the model view or of the coefficients: its axis value, or its name after steps that compute features. */
+const variableName = (column) => (result.features ? result.features[column] : axisValue(result.axis[column]));
 
 /** A line through `values` against `axis`, broken where excluded variables leave a gap (`kept` columns not adjacent). */
 function strokeLine(ctx, chart, axis, values, count, kept, offset = 0) {
@@ -6734,8 +6933,14 @@ function strokeLine(ctx, chart, axis, values, count, kept, offset = 0) {
   for (let j = 0; j < count; j++) {
     const x = chart.sx(axis[j]);
     const y = chart.sy(values[offset + j]);
-    if (j === 0 || (kept && kept[j] !== kept[j - 1] + 1)) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
+    if (j === 0 || (kept && kept[j] !== kept[j - 1] + 1)) {
+      ctx.moveTo(x, y);
+      // A variable that a recipe keeps without its neighbours: a dash, as a line needs two points.
+      if (kept && displayed().recipe && kept[j + 1] !== kept[j] + 1) {
+        ctx.moveTo(x - 3, y);
+        ctx.lineTo(x + 3, y);
+      }
+    } else ctx.lineTo(x, y);
   }
   ctx.stroke();
 }
@@ -6889,11 +7094,10 @@ function hoverSpectra(position, chart) {
   const source = spectraSource();
   const column = best.column;
   const value = source[best.set][best.index * source.cols + column];
-  const modelled = state.view === "model" && displayed().preprocess !== "none";
   showTip(position, beerName(best.set, best.index), [
     [outcomeName(), extractText(best.set, best.index)],
-    [capital(info().axisName), axisValue(source.axis[column])],
-    [modelled ? processedSignal(displayed().preprocess) ?? info().signal : info().signal, value.toFixed(4)],
+    state.view === "model" && result.features ? ["Feature", variableName(column)] : [capital(info().axisName), axisValue(source.axis[column])],
+    [shownSignal(), value.toFixed(4)],
     ...excludedRows(best),
   ]);
   setHover({ set: best.set, index: best.index, column });
@@ -7303,7 +7507,22 @@ function drawCoef(ctx, chart) {
   ctx.strokeStyle = theme.series1;
   ctx.lineWidth = result.p > 400 ? 1.25 : 2;
   ctx.lineJoin = "round";
+  // Features stand beside each other in no order: a line from one to the next would mean nothing.
+  if (result.features) return drawFeatures(ctx, chart, zero);
   strokeLine(ctx, chart, result.axis, result.pls.coef, result.p, result.kept);
+}
+
+/** The coefficient of each feature as a stem from zero. */
+function drawFeatures(ctx, chart, zero) {
+  ctx.beginPath();
+  for (let j = 0; j < result.p; j++) {
+    const x = chart.sx(result.axis[j]);
+    ctx.moveTo(x, zero);
+    ctx.lineTo(x, chart.sy(result.pls.coef[j]));
+  }
+  ctx.stroke();
+  if (result.p > 80) return;
+  for (let j = 0; j < result.p; j++) marker(ctx, "circle", chart.sx(result.axis[j]), chart.sy(result.pls.coef[j]), 3.5, chart.theme.series1, chart.theme.surface);
 }
 
 function overlayCoef(ctx, chart) {
@@ -7323,7 +7542,7 @@ function overlayCoef(ctx, chart) {
 function hoverCoefficients(position, chart) {
   if (!position.inside) return clearHover();
   hoverCoef = nearestIndex(result.axis, position.x);
-  showTip(position, axisValue(result.axis[hoverCoef]), [
+  showTip(position, variableName(hoverCoef), [
     ["Coefficient", result.pls.coef[hoverCoef].toPrecision(4), chart.theme.series1],
     // VIP is a PLS measure: not for PCR.
     ...(result.pls.vip ? [["VIP", result.pls.vip[hoverCoef].toFixed(2)]] : []),
@@ -7350,6 +7569,7 @@ function renderAll() {
   if (!result) return;
   const source = spectraSource();
   const shown = visibleSets().map((set) => source[set]);
+  charts.spectra.options.integerX = Boolean(state.view === "model" && result.features) && result.p <= 60;
   charts.spectra.setDomain([source.axis[0], source.axis[source.cols - 1]], padded(...extent(shown), 0.04));
 
   const { cv, pls } = result;
@@ -7389,7 +7609,8 @@ function renderRegression(cv, pls) {
     [0, finiteMax([o.limits.t2, o.limits.t2Calibration, ...sets.flatMap((set) => Array.from(flagged[set].x))]) * 1.08 || 1],
     [0, finiteMax([o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))]) * 1.08 || 1],
   );
-  charts.coef.setDomain([result.axis[0], result.axis[result.p - 1]], padded(...extent([pls.coef, [0]]), 0.06));
+  charts.coef.options.integerX = Boolean(result.features) && result.p <= 60;
+  charts.coef.setDomain(result.features ? [0.5, result.p + 0.5] : [result.axis[0], result.axis[result.p - 1]], padded(...extent([pls.coef, [0]]), 0.06));
 }
 
 function createCharts() {
@@ -7410,15 +7631,17 @@ function createCharts() {
       super(canvas, guarded);
     }
   };
+  const variableLabel = () => (result?.features ? "Feature (number)" : axisLabel());
   charts.spectra = new Chart($("chart-spectra"), {
-    xLabel: axisLabel,
-    yLabel: () => (state.view === "model" && displayed().preprocess !== "none" ? processedSignal(displayed().preprocess) ?? info().signal : info().signal),
+    xLabel: () => (state.view === "model" ? variableLabel() : axisLabel()),
+    yLabel: shownSignal,
     brush: true,
     draw: drawSpectra,
     overlay: overlaySpectra,
     onMove: (position) => hoverSpectra(position, charts.spectra),
     onLeave: clearHover,
-    onBrush: (from, to) => (state.dragMode === "exclude" ? excludeRange(from, to) : setWindow(from, to)),
+    // (The number of a feature is no position in the spectra.)
+    onBrush: (from, to) => (state.view === "model" && result?.features ? undefined : state.dragMode === "exclude" ? excludeRange(from, to) : setWindow(from, to)),
     onClick: (position) => {
       const best = nearestSpectrum(position, charts.spectra);
       if (best) select(best);
@@ -7483,7 +7706,7 @@ function createCharts() {
   });
   charts.coef = new Chart($("chart-coef"), {
     regression: true,
-    xLabel: axisLabel,
+    xLabel: variableLabel,
     yLabel: () => (U() ? `Coefficient (${U()} per unit)` : "Coefficient"),
     draw: drawCoef,
     overlay: overlayCoef,
@@ -7996,8 +8219,9 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   Object.assign(
     state,
     keep
-      ? { selected: null, ...(locked ? { from: study.axis[0], to: study.axis[study.axis.length - 1], lv: state.lv === "vandervoet" ? "vandervoet" : "auto" } : {}) }
+      ? { selected: null, ...(locked ? { recipe: null, from: study.axis[0], to: study.axis[study.axis.length - 1], lv: state.lv === "vandervoet" ? "vandervoet" : "auto" } : {}) }
       : {
+          recipe: null, // (a recipe stays with the spectra it was opened for)
           from: study.axis[0],
           to: study.axis[study.axis.length - 1],
           // A count belongs to its study; the van der Voet rule applies to any.
@@ -8040,7 +8264,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // A band or peak normalisation the new study's spectra cannot take (its
   // positions are another study's axis values): SNV takes its place and the
   // rest of the chain is kept; the page says why, as for a link.
-  const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
+  const outside = state.recipe ? null : preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
   if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
   let fitted = await setWindow(state.from, state.to);
   // As at the start: without the engine's extras module the study still opens, with the lowest RMSECV.
@@ -9351,7 +9575,9 @@ function splitHost() {
         splitWords: info().split ? splitWords(info().split) : "",
         file: { cal: base.study.cal.ids.length, test: base.study.test.ids.length, rows: base.dataset.rows, cols: base.dataset.cols },
         excluded: excludedIdsOf(state.excluded),
-        model: { preprocess: shown.preprocess, from: shown.from, to: shown.to, ranges, text: `${describePreprocess(shown.preprocess)}, ${axisRange(shown.from, shown.to)}${ranges ? ", without excluded variables" : ""}` },
+        // (A split keeps the preprocessing of its distances as a token, so not the steps of a recipe.)
+        recipe: Boolean(shown.recipe),
+        model: { preprocess: chainOf(shown).token, from: shown.from, to: shown.to, ranges, text: `${chainOf(shown).text}, ${axisRange(shown.from, shown.to)}${ranges ? ", without excluded variables" : ""}` },
         minCalibration: Math.max(6, state.cvMethod === "loo" ? 2 : state.folds),
         hidden: testHidden(),
         // A change of split now needs the confirmation: test results seen, or a split chosen before.
@@ -9654,6 +9880,11 @@ async function start(saved) {
   for (const key of Object.keys(state)) {
     if (["selected", "exposures", "script", "excluded", "excludedRanges", "curationLog", ...BATCH_SETTINGS].includes(key)) continue;
     if (key === "dragMode" && saved?.dragMode !== "window" && saved?.dragMode !== "exclude") continue;
+    if (key === "recipe") {
+      // (The address names a preprocessing or a model: not the recipe of the session.)
+      if (saved && !Object.keys(linked).some((name) => ["preprocess", "model", "classes", "lv"].includes(name))) state.recipe = keptRecipe(saved.recipe);
+      continue;
+    }
     if (key === "preprocess" && saved && !isPreprocessToken(saved.preprocess)) continue;
     if (key === "preprocess" && saved) {
       state.preprocess = canonicalPreprocess(saved.preprocess);
@@ -9724,7 +9955,8 @@ async function start(saved) {
     let ruleLeft = await fitWithoutRule(words); // said when the page starts without the rule
     if (!result) {
       // Saved or linked settings that cannot be fitted: start from the default preprocessing and model.
-      const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
+      const outside = state.recipe ? null : preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
+      state.recipe = null;
       state.preprocess = "snv";
       state.model = "pls";
       state.classes = null;

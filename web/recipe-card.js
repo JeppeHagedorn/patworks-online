@@ -9,15 +9,18 @@
 // back what was there. pw.openRecipe reads the file and refuses what is
 // damaged or would not run as it says; this file decides what of it the
 // page's controls can show (controlsOf), whether it goes with the study on
-// screen (planOf), and says so in words. Nothing in a file is ever run, and
+// screen (planOf), and says so in words. A recipe of PLS, PCR or PLS-DA whose
+// steps or options the controls cannot show takes their place (recipeOf): its
+// steps are read, not set, and recipe-fit.js fits it. Nothing in a file is ever run, and
 // its texts reach the page as text only.
 //
 // The first part has no DOM dependency: tools/check_recipe_page.mjs runs it
 // under Node.
 
+import { declared, planOf as contractOf } from "./contract.js";
 import { canonicalClasses, isPreprocessToken, keptRanges, nearestIndex, parseClasses, preprocessAxisProblem, preprocessToken } from "./analysis.js";
 
-/** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
+/** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
   constructor(code, message) {
     super(message);
@@ -66,6 +69,9 @@ const CONTROLS = {
 const MODELS = { pls1: "pls", pcr: "pcr", plsda: "plsda" };
 const MODEL_NAMES = { pls: "PLS", pcr: "PCR", plsda: "PLS-DA" };
 
+/** The name of a step in a sentence (the engine writes SNV in small letters). */
+const opName = (op) => (op === "snv" ? "SNV" : op);
+
 const plainOf = (value) => JSON.parse(JSON.stringify(value));
 /** JSON whatever the order of the keys. */
 const inOrder = (value) => JSON.stringify(value, (_, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
@@ -88,7 +94,7 @@ export function controlsOf(steps, describe, { components = 10 } = {}) {
   let ranges = null;
   let before = null; // the step that was placed last, and its place
   for (const [k, step] of given.entries()) {
-    const name = `Step ${k + 1} (${step.op})`;
+    const name = `Step ${k + 1} (${opName(step.op)})`;
     const known = Object.hasOwn(CONTROLS, step.op) ? CONTROLS[step.op] : null;
     const selects = step.op === "RangeSelector";
     if (!known && !selects) outside(`${name} has no control on this page yet.`);
@@ -97,7 +103,7 @@ export function controlsOf(steps, describe, { components = 10 } = {}) {
     const place = selects ? ORDER.indexOf("scaling") - 0.5 : ORDER.indexOf(slot);
     if (selects ? ranges : chain[slot]) outside(`${name} is the second ${selects ? "choice of variables" : KINDS[slot]}; the controls have one of each kind.`);
     if (before && place < before.place) outside(`${name} comes after ${before.name}; the controls apply ${selects ? "the variables left out before the scaling" : "spikes, baseline, scatter, smoothing and scaling in this order, and leave variables out just before the scaling"}.`);
-    before = { place, name: `step ${k + 1} (${step.op})` };
+    before = { place, name: `step ${k + 1} (${opName(step.op)})` };
     if (selects) {
       if (!step.Ranges?.length) outside(`${name} keeps the variables from one position to another; here the window does that.`);
       ranges = step.Ranges;
@@ -124,10 +130,76 @@ export function controlsOf(steps, describe, { components = 10 } = {}) {
     const mine = made[k] ?? {};
     const same = (key) => inOrder(step[key]) === inOrder(mine[key]);
     const key = [...new Set([...Object.keys(step), ...Object.keys(mine)])].find((name) => !same(name) && !(name === "op" && step.op.toLowerCase() === mine.op?.toLowerCase()));
-    if (key) outside(`${k === all.length - 1 ? MODEL_NAMES[model] : `Step ${k + 1} (${step.op})`}: ${key} ${brief(step[key] ?? null)} has no control on this page (here it is ${brief(mine[key] ?? null)}).`);
+    if (key) outside(`${k === all.length - 1 ? MODEL_NAMES[model] : `Step ${k + 1} (${opName(step.op)})`}: ${key} ${brief(step[key] ?? null)} has no control on this page (here it is ${brief(mine[key] ?? null)}).`);
   }
   if (made.length !== all.length) outside("Its steps are not those the controls make.");
   return controls;
+}
+
+// ------------------------------------------------------------ steps the controls cannot show
+
+const MODEL_WORDS = { pls1: "PLS", pcr: "PCR", plsda: "PLS-DA" };
+/** An option's value in a line of the step list; a long list by its length. */
+const valueWords = (value) => {
+  if (Array.isArray(value) && value.length > 8) return `${value.length} values`;
+  if (Array.isArray(value)) {
+    const range = (item) => Array.isArray(item) && item.length === 2 && item.every((v) => typeof v === "number");
+    return value.map((item) => (range(item) ? item.join("–") : valueWords(item))).join("; ");
+  }
+  if (value && typeof value === "object" && Number.isInteger(value.rows)) return `${value.rows} rows of ${value.cols ?? value.columns ?? "?"}`;
+  return typeof value === "string" ? short(value, 40) : typeof value === "boolean" ? (value ? "yes" : "no") : brief(value, 80);
+};
+/** "polyOrder" and "PolyOrder" as "poly order"; "XExternal" as it is. */
+const optionWords = (key) => (/^[A-Za-z][a-z]/.test(key) ? key.replace(/(?<=[a-z])(?=[A-Z])/g, " ").toLowerCase() : key);
+/** A step with every option that says something, as the list shows it. */
+function stepWords({ op, version: _, ...options }) {
+  const { branches, components, ...rest } = options;
+  const said = Object.entries(rest).filter(([, value]) => value !== null && value !== "" && !(Array.isArray(value) && !value.length));
+  const parts = [
+    ...(components === undefined ? [] : [`${components} ${op === "pcr" ? "principal component" : "latent variable"}${components === 1 ? "" : "s"}`]),
+    ...(Array.isArray(branches) ? branches.slice(0, 8).map((branch) => `${short(branch.name ?? "branch", 30)} (${(branch.steps ?? []).map((step) => step.op ?? step.step ?? step.kind).join(", ") || "as it is"})`) : []),
+    ...said.map(([key, value]) => `${optionWords(key)} ${valueWords(value)}`),
+  ];
+  const name = MODEL_WORDS[op] ?? opName(op);
+  return parts.length ? `${name}: ${parts.join(", ")}` : name;
+}
+/** "SavGol + SNV + 2 more": the steps in a sentence. */
+const stepNames = (steps) => [...steps.slice(0, 4).map(({ op }) => opName(op)), ...(steps.length > 4 ? [`${steps.length - 4} more`] : [])].join(" + ") || "no steps";
+
+/**
+ * The recipe as the page uses it in the place of its controls: { name, steps,
+ * model, kind, why, words, text, stored, digest }. Its number of components is
+ * the most that can be chosen. Refused when this page cannot fit it.
+ */
+export function recipeOf(r, name, here, host) {
+  const outside = (message) => refuse("RECIPE_FIT", message);
+  const steps = plainOf(r.template.describe());
+  const model = steps.pop();
+  const kind = Object.hasOwn(MODELS, model.op) ? MODELS[model.op] : null;
+  if (!kind) outside(`Its model is ${model.op}. The page opens recipes of PLS, PCR and PLS-DA so far.`);
+  const { refusal } = contractOf(r.template, "crossValidate");
+  if (refusal) outside(plainWords(refusal));
+  if (String(model.missingX ?? "error").toLowerCase() === "em") outside("Its model fills in missing values (missingX “em”), which the page does not fit yet.");
+  for (const [k, step] of steps.entries()) {
+    const does = declared(step);
+    const named = `Step ${k + 1} (${step.op})`;
+    if (does.mixesRows) outside(`${named} works across the samples, so what it makes of one depends on the others. The page has no such step.`);
+    if (does.rows.length && !here.groups) outside(`${named} needs the batch of every sample, and ${here.name} has no batches here. They can be set under Cross-validation.`);
+  }
+  let why = "";
+  try {
+    controlsOf(r.template.describe(), host.describe, host.limits);
+  } catch (error) {
+    if (error.code !== "RECIPE_CONTROLS") throw error;
+    why = error.message;
+  }
+  const spectra = (r.stored ?? []).map(({ step, spectra: count }) => `Step ${step + 1} uses ${count === 1 ? "one spectrum" : `${count} spectra`} stored in the recipe.`);
+  return Object.freeze({
+    name, steps, model, kind, why, words: [...steps, model].map(stepWords),
+    text: `recipe ${short(name, 40)} (${stepNames(steps)})`,
+    stored: spectra.length ? `${spectra.join(" ")} Whether they come from samples it is judged on here cannot be told.` : null,
+    digest: host.digest(steps, model),
+  });
 }
 
 // ------------------------------------------------------------ the study
@@ -247,11 +319,11 @@ const IN_POINTS = { HampelFilter: "Window", MedianFilter: "Window", SavGol: "Win
 const BY_SMOOTHNESS = new Set(["AsLS", "ArPLS", "AirPLS", "WhittakerFilter"]);
 
 /**
- * What opening the recipe `r` (pw.openRecipe) sets on the study `here`:
+ * What opening the recipe `r` (pw.openRecipe) of the file `name` sets on the study `here`:
  * { same, controls, settings, reason, excluded, excludedRanges, components,
  * notes, split, wanted }. Throws RecipeRefusal when it does not go with it.
  */
-export function planOf(r, here, host) {
+export function planOf(r, here, host, name = "a recipe") {
   const { limits, axisRange, listed, plural } = host;
   const { input = {}, selection = {} } = r.recipe;
   const same = typeof r.study.sha256 === "string" && r.study.sha256 === here.digest;
@@ -259,7 +331,15 @@ export function planOf(r, here, host) {
   // Another unit first: nothing else in the file means the same then.
   const units = [input.axisUnit, here.axisUnit].map((unit) => short(unit ?? "", 20));
   if (!same && units[0] && units[1] && unitKey(input.axisUnit) !== unitKey(here.axisUnit)) refuse("RECIPE_AXIS", `Its positions are in ${units[0]}, and the axis of ${here.name} is in ${units[1]}.`);
-  const controls = controlsOf(r.template.describe(), host.describe, limits);
+  let controls;
+  let recipe = null; // in the place of the controls, which cannot show it
+  try {
+    controls = controlsOf(r.template.describe(), host.describe, limits);
+  } catch (error) {
+    if (error.code !== "RECIPE_CONTROLS") throw error;
+    recipe = recipeOf(r, name, here, host);
+    controls = { token: null, ranges: null, model: recipe.kind, components: recipe.model.components };
+  }
 
   const notes = [];
   const unused = [];
@@ -276,7 +356,11 @@ export function planOf(r, here, host) {
   const variables = variablesOf({ window: r.window, ranges: controls.ranges, recorded: r.excludedRanges, same, here, limits, axisRange });
   if (!r.window) notes.push(`It names no window, so the one on screen stays (${axisRange(variables.from, variables.to)}).`);
   else if (![variables.from, variables.to].every((v) => r.window.includes(v))) notes.push(`Its window is ${axisRange(...r.window)}; the nearest points here are ${axisRange(variables.from, variables.to)}.`);
-  const problem = preprocessAxisProblem(controls.token, variables.axis, here.axisUnit);
+  // (Its own steps choose its variables, so none are left out beside them; the fit says when a position is not on this axis.)
+  if (recipe) variables.excludedRanges = [];
+  const counted = recipe && !same ? recipe.steps.flatMap((step, k) => (step.op === "IndexSelector" || [step.PositionUnits, step.positionUnits].includes("index") || step.indices?.length ? [k + 1] : [])) : [];
+  if (counted.length) notes.push(`Step${counted.length > 1 ? "s" : ""} ${listed(counted)} count${counted.length > 1 ? "" : "s"} variables by number, not by position: on these spectra they can lie elsewhere.`);
+  const problem = recipe ? null : preprocessAxisProblem(controls.token, variables.axis, here.axisUnit);
   if (problem) refuse("RECIPE_AXIS", problem);
   // The same number of points means something else where they lie closer or further apart.
   if (!same && r.window && input.channels > 1 && input.channels !== variables.columns) {
@@ -325,7 +409,8 @@ export function planOf(r, here, host) {
   if (r.filled.length) notes.push(`Filled in, as the file leaves it out: ${r.filled.join("; ")}.`);
   return {
     same, controls, components: controls.components, excluded, excludedRanges: variables.excludedRanges, reason: design.reason, wanted: design.wanted ?? null, split: same ? split : null, notes,
-    settings: { preprocess: controls.token, model: controls.model, ...classes, from: variables.from, to: variables.to, lv: controls.components, ...design.settings },
+    recipe,
+    settings: { ...(recipe ? {} : { preprocess: controls.token }), recipe, model: controls.model, ...classes, from: variables.from, to: variables.to, lv: controls.components, ...design.settings },
   };
 }
 
@@ -417,10 +502,10 @@ export function attachRecipeCard(host) {
     let plan;
     try {
       const r = host.pw.openRecipe(content);
-      plan = planOf(r, host.here(), host);
+      plan = planOf(r, host.here(), host, name);
     } catch (error) {
       if (!(error instanceof RecipeRefusal) && !(error instanceof host.pw.PatworksError)) throw error;
-      return not(plainWords(error), error.code === "RECIPE_CONTROLS" ? SCRIPT : "");
+      return not(plainWords(error), ["RECIPE_CONTROLS", "RECIPE_FIT"].includes(error.code) ? SCRIPT : "");
     }
     const { digest } = host.here();
     const before = current;
@@ -442,7 +527,7 @@ export function attachRecipeCard(host) {
       return not(done.why);
     }
     const model = host.model();
-    const said = [...plan.notes];
+    const said = [...(plan.recipe ? ["The controls cannot show all of its steps. They are listed under Preprocessing, as the recipe has them."] : []), ...plan.notes, ...host.warnings()];
     if (plan.split && JSON.stringify(plan.split.testIds) !== JSON.stringify(host.here().testIds)) said.unshift(`It was made with other calibration and test rows (${host.splitWords(plan.split)}). Those on screen stay.`);
     if (done.changes.length) said.push(`Opening it changed what is left out, as logged: ${host.listed(done.changes.slice(0, 6))}${done.changes.length > 6 ? ` and ${done.changes.length - 6} more` : ""}.`);
     if (done.superseded) {
@@ -476,8 +561,20 @@ export function attachRecipeCard(host) {
     });
   }
 
+  /** The recipe that a saved analysis holds ({ name, steps, model }), read as a recipe file is; throws when it cannot be used here. */
+  function read(saved) {
+    const { name, steps, model } = saved ?? {};
+    if (typeof name !== "string" || !Array.isArray(steps)) throw new Error("they cannot be read");
+    try {
+      return recipeOf(host.pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })), host.clipped(name, 80), host.here(), host);
+    } catch (error) {
+      throw new Error(plainWords(error));
+    }
+  }
+
   return {
     open,
+    read,
     refresh,
     inspect: () => current && { name: current.name, text: current.text, notes: current.notes.slice(), fitting: Boolean(current.fitting), undo: !undo.hidden && !undo.disabled, state: state.firstChild?.textContent ?? "" },
   };

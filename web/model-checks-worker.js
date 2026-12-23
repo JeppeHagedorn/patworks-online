@@ -110,6 +110,7 @@ async function intervals(job) {
     width: job.width,
     components: job.components,
     steps: job.pre,
+    ...(job.scale ? { scale: true } : {}),
     ...job.cv,
     ...(job.excludedFeatures?.length ? { excludedFeatures: job.excludedFeatures } : {}),
     refit: false,
