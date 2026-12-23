@@ -461,8 +461,9 @@ section("Studies this browser has seen before");
   await again();
   check("... which opens next time (with every batch equal: the unit is not part of the design)", [(await shown())[1], (await numbers(p)).batch.unit], [wholeShown[1], "batch"]);
   await choose(p, "batch-unit", "row");
-  check("... with the same test result", await shown(), wholeShown);
+  check("... every row equal: the same model, with the test error the row-wise design showed (the same 6 LV)", await shown(), [locked[0], wholeShown[1]]);
   await choose(p, "batch-unit", "batch");
+  check("... every batch equal again: the same test result", await shown(), wholeShown);
   // The record names a model this page would not make again: another device's batches.
   await p.evaluate(() => {
     for (const key of Object.keys(localStorage)) {
