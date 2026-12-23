@@ -4693,12 +4693,15 @@ refuses it until a reason is typed. The reason is kept with that design: it is
 in the saved file, the recipe, the code and the model statistics, and the tile
 says "batches split across folds". Another design asks again. The browser keeps
 the reason beside the file's logs, so a study that opens with that design again
-shows the typed reason; one that was not kept is asked for again. The reason
-also goes along when another split is applied or the file's roles restored.
-*No batches*
-sets the column aside, but the column still counts for this rule. A study with
-only one batch cannot hold one out; it is fitted by rows and labelled "one
-batch only: not an error for new batches".
+shows the typed reason; one that was not kept is asked for again. A typed reason
+also goes along when another split is applied or the file's roles restored. An
+old file or study opens with its design by row and the page's own label for it;
+that label is not a reason, so other rows chosen under that design are refused
+until batches are kept whole or a reason is typed, and it never replaces a
+reason typed for the same design. *No batches* sets the column aside, but the
+column still counts for this rule. A study with only one batch cannot hold one
+out; it is fitted by rows and labelled "one batch only: not an error for new
+batches".
 
 Test rows of a batch that is also in calibration keep their RMSEP, labelled,
 for example "3 of 5 test batches are also in calibration: not an error for new
@@ -4735,7 +4738,9 @@ one without its reason); its charts give every row the same weight.
 
 Not in the page yet: batches from a separate table, from the sample ids or
 from runs of rows, a map of the split, and batch columns in the exported
-predictions.
+predictions. Batch names that differ in spaces or punctuation (`Lot A`,
+`lot-a`) count as different batches without a warning: `groupSpellingWarnings`
+compares only case and leading zeros.
 
 ### In the page: Compare, RPD and the van der Voet rule
 

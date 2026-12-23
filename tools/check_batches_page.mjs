@@ -173,6 +173,7 @@ const exported = async (page, kind) => {
  * the statistics file and the file names. [] when all agree.
  */
 const UNITS = ["batch", "row", "mean"];
+const UNIT_WORDS = { batch: "every batch equal", row: "every row equal", mean: "mean of batch errors" };
 const wrongUnits = async (page, unit) => {
   const { units, drawn, lv } = await numbers(page);
   const wrong = [];
@@ -198,6 +199,7 @@ for (const [unit, lv] of [["batch", 8], ["row", 9], ["mean", 9]]) {
   const n = (units[unit] = await numbers(page));
   check(`${unit}: the count of its lowest RMSECV, and its error on the tiles`, [n.lv, await text(page, "tile-rmsecv"), await text(page, "tile-rmsep")], [lv, n.units[unit].rmsecv.toFixed(3), n.units[unit].rmsep.toFixed(3)]);
   check(`${unit}: the tiles, the chart, the table, the statistics file and its name are each in it`, await wrongUnits(page, unit), []);
+  check(`${unit}: the model's text, for the blind-mode log and Model checks, names it alone`, [n.batch.text.split(", ").pop(), Object.values(UNIT_WORDS).filter((words) => n.batch.text.includes(words)).length], [UNIT_WORDS[unit], 1]);
 }
 await choose(page, "lv", "2"); // where RMSEC, too, differs between the units on the tile
 for (const unit of ["batch", "row", "mean"]) {
@@ -748,7 +750,7 @@ section("A split chosen in the page");
   await p.click("#split-apply");
   await p.waitForFunction(() => /Not applied|Split applied/.test(document.getElementById("split-card").textContent), null, { timeout: 60000 });
   await idle(p);
-  check("... a split whose rows they would divide: refused before anything changes", [/Not applied: with those calibration rows, the cross-validation in use would put \d of \d+ batches in both training and test\. Tick Keep batches whole/.test(await text(p, "split-card")), await agree()], [true, [false, null, true, true, null]]);
+  check("... a split whose rows they would divide: refused before anything changes", [/Not applied: with those calibration rows, the cross-validation in use would put \d of \d+ batches in both training and test\. Under Batches, first keep batches whole/.test(await text(p, "split-card")), await agree()], [true, [true, null, true, true, null]]);
   await tick(p, "batch-whole", true);
   await p.click("#split-apply");
   await p.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 60000 });
@@ -764,6 +766,153 @@ section("A split chosen in the page");
   await applySplitCard(q, { blind: false });
   check("... applied without asking again, then the file opens", /all 60 saved predictions match/.test(await openSaved(q, saved)));
   await q.context().close();
+}
+
+// ---------------------------------------------------------------- the page's own reasons
+section("The page's own reason is for the old design only");
+{
+  const options = { viewport: { width: 1024, height: 768 }, serviceWorkers: "block" };
+  const PAGE_FILE = "opened from a file saved before the page checked batches";
+  const PAGE_STUDY = "the design of this study's earlier results in this browser";
+  /** What `work` leaves in this browser with the page from before batches, for the page of today: { context, made }. */
+  const madeBefore = async (work) => {
+    const old = await browser.newContext(options);
+    const p = await openPage({}, old, before9.origin);
+    const made = await work(p, old);
+    const stored = await p.evaluate(() => Object.entries(localStorage));
+    await old.close();
+    const context = await browser.newContext(options);
+    const q = await openPage({}, context);
+    await q.evaluate((stored) => (localStorage.clear(), stored.forEach(([key, value]) => localStorage.setItem(key, value))), stored);
+    await q.close();
+    return { context, made };
+  };
+  const reopen = async (context, content = FILE, name = "batches.csv") => {
+    const p = await openPage({}, context);
+    await openCsv(p, content, name);
+    return p;
+  };
+  /** Preview a DUPLEX split of 12 and apply it (for a reason, as it shares batches with the test set), or give back the file's roles: what the page says. */
+  const chosen = async (p, button) => {
+    await p.evaluate(() => (document.getElementById("split-status").textContent = ""));
+    if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+    await p.click(button);
+    await p.waitForFunction(() => /Not applied|Split applied|Not restored|roles are back/.test(document.getElementById("split-status").textContent), null, { timeout: 60000 });
+    await idle(p);
+    return text(p, "split-status");
+  };
+  const openCard = async (p) => {
+    if (!(await p.isVisible("#split-preview"))) await p.click("#split-toggle");
+    await p.waitForSelector("#split-preview");
+  };
+  const apply = async (p) => {
+    await openCard(p);
+    if (await p.isVisible("#split-replace")) await p.check("#split-replace");
+    await p.fill("#split-test", "12");
+    await p.dispatchEvent("#split-test", "change");
+    await p.click("#split-preview");
+    await p.waitForSelector("#split-apply:not([hidden])");
+    await p.fill("#split-reason", "tank");
+    return chosen(p, "#split-apply");
+  };
+  /** The study on screen: [test rows of a split chosen here, whole batches, batches divided, reason, asked for a reason]. */
+  const design = async (p) => {
+    const { batch } = await numbers(p);
+    return [await p.evaluate(() => globalThis.patworksPage.split().split?.testIds.length ?? null), batch.whole, batch.leaked?.of > 1, batch.reason, await visible(p, "batch-refusal")];
+  };
+  const refused = /^Not applied: with those calibration rows, the cross-validation in use would put \d of \d batches in both training and test\. Under Batches, first keep batches whole, type why this is right/;
+
+  // An old file: its own design, then a split chosen now.
+  const { context, made: oldFile } = await madeBefore((p) => openCsv(p, FILE).then(() => save(p)));
+  let p = await reopen(context);
+  await openSaved(p, oldFile);
+  check("an old file: its design by row, with the page's reason", await design(p), [null, false, true, PAGE_FILE, false]);
+  check("... then a split: refused, as no one typed why; the model stays, and the page asks", [refused.test(await apply(p)), await design(p), await text(p, "batch-refusal-title")], [true, [null, false, true, PAGE_FILE, true], "The calibration rows were not changed."]);
+  await giveReason(p, "one tank");
+  check("... a reason typed: the model on screen has it", await design(p), [null, false, true, "one tank", false]);
+  check("... and the split is applied with it, also in the code and the saved file", [/^Split applied/.test(await apply(p)), await design(p), (await save(p)).batches.reason, /Reason given: one tank/.test(await text(p, "code")), (await text(p, "code")).includes(PAGE_FILE)], [true, [12, false, true, "one tank", false], "one tank", true, false]);
+  await p.close();
+
+  // An older study: a split of today is refused, or has whole batches; and its old split does not give the file's roles a reason.
+  const study = await madeBefore((p) => openCsv(p, FILE));
+  p = await reopen(study.context);
+  check("an older study: its design by row, with the page's reason", await design(p), [null, false, true, PAGE_STUDY, false]);
+  check("... then a split: refused", [refused.test(await apply(p)), await design(p)], [true, [null, false, true, PAGE_STUDY, true]]);
+  await p.click("#batch-keep");
+  await idle(p);
+  check("... applied once batches are kept whole", [/^Split applied/.test(await apply(p)), await design(p)], [true, [12, true, false, null, false]]);
+  await study.context.close();
+  const split = await madeBefore((p) => openCsv(p, FILE).then(() => apply(p)));
+  p = await reopen(split.context);
+  check("an older split: its design by row, with the page's reason", await design(p), [12, false, true, PAGE_STUDY, false]);
+  await openCard(p);
+  check("... the file's roles: not restored under that design", [/^Not restored: with those calibration rows/.test(await chosen(p, "#split-restore")), await design(p)], [true, [12, false, true, PAGE_STUDY, true]]);
+  await split.context.close();
+
+  // One batch: its folds divide none, so nothing says that those of other rows may.
+  const ONE = csv({ batch: (i, role) => (role === "calibration" ? "A" : `B${i % 2}`) });
+  const one = await madeBefore(async (p) => {
+    await openCsv(p, ONE, "one.csv");
+    await tick(p, "blind", true);
+    await p.click("#reveal");
+    await idle(p);
+    return text(p, "tile-rmsep");
+  });
+  p = await reopen(one.context, ONE, "one.csv");
+  check("an older study of one batch, locked: its test result, labelled, without a reason", [await design(p), await text(p, "tile-rmsep"), /one batch only: not an error for new batches/.test(await text(p, "tile-rmsecv-note"))], [[null, false, false, null, false], one.made, true]);
+  check("... then a split: refused", [/^Not applied: with those calibration rows, the cross-validation in use would put \d of \d batches/.test(await apply(p)), await design(p)], [true, [null, false, false, null, true]]);
+  await p.click("#batch-keep");
+  await idle(p);
+  check("... applied once batches are kept whole", [/^Split applied/.test(await apply(p)), await design(p)], [true, [12, true, false, null, false]]);
+  await one.context.close();
+
+  // A split chosen today has no older design, although its file has one.
+  const blind = await madeBefore((p) => openCsv(p, FILE));
+  p = await reopen(blind.context);
+  await choose(p, "cv-method", "contiguous");
+  await giveReason(p, "one tank");
+  check("a split applied for a typed reason", [/^Split applied/.test(await apply(p)), await design(p), await text(p, "tile-rmsep")], [true, [12, false, true, "one tank", false], "hidden"]);
+  await p.close();
+  p = await reopen(blind.context);
+  check("... opened again: never with the page's reason", [await design(p), await text(p, "tile-rmsep")], [[12, true, false, null, false], "hidden"]);
+  await blind.context.close();
+
+  // An older split that waited for the file's own blind test set comes back with its own design.
+  const waited = await madeBefore(async (p, old) => {
+    await openCsv(p, FILE);
+    const second = await openPage({}, old, before9.origin);
+    await openCsv(second, FILE);
+    await apply(p);
+    await tick(second, "blind", true);
+    await second.close();
+  });
+  p = await reopen(waited.context);
+  check("an older split waits while the file's own test set is blind", [await design(p), await text(p, "tile-rmsep")], [[null, false, true, PAGE_STUDY, false], "hidden"]);
+  await p.click("#reveal");
+  await p.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 60000 });
+  await idle(p);
+  check("... then comes back: its older design, labelled; hidden", [await design(p), await text(p, "tile-rmsep")], [[12, false, true, PAGE_STUDY, false], "hidden"]);
+  await waited.context.close();
+
+  // The same design with a typed reason, then an old file: the typed one is kept.
+  for (const source of ["column", "none"]) {
+    const typed = await browser.newContext(options);
+    p = await reopen(typed);
+    await choose(p, "cv-method", "venetian");
+    if (source === "none") await choose(p, "batch-source", "none");
+    else await tick(p, "batch-whole", false);
+    await giveReason(p, `typed for ${source}`);
+    await lock(p);
+    const says = async () => [(await numbers(p)).batch.reason, await p.$eval("#batch-source", (e) => e.value), await p.$eval("#batch-unit", (e) => e.value), await text(p, "tile-rmsecv"), await text(p, "tile-rmsep")];
+    const locked = await says();
+    await openSaved(p, oldFile);
+    check(`${source}: an old file of the design in use, with its own label`, [(await numbers(p)).batch.reason, (await numbers(p)).batch.unit], [PAGE_FILE, "row"]);
+    await p.close();
+    p = await reopen(typed);
+    check("... opened again: the typed reason, batches, unit and test result", [locked[0], await says()], [`typed for ${source}`, locked]);
+    await typed.close();
+  }
+  await context.close();
 }
 
 // ---------------------------------------------------------------- PLS-DA
