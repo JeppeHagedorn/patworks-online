@@ -924,6 +924,17 @@ impl ChainItem {
             _ => false,
         }
     }
+
+    /// Whether the item gives features of its own number, which
+    /// [`Chain::widest_output`] can only bound before the fit.
+    fn gives_features(&self) -> bool {
+        matches!(
+            self,
+            ChainItem::Pca(_)
+                | ChainItem::Composite(_)
+                | ChainItem::Smoother(crate::smoothers::Smoother::SpectralBandFeatures { .. })
+        )
+    }
 }
 
 impl Chain {
@@ -1283,6 +1294,7 @@ impl Chain {
                 }
                 ChainItem::Pca(options) => {
                     crate::pca_step::check(options)?;
+                    crate::compose::require_finite("PCA", input)?;
                     let fitted = crate::pca_model::PcaModel::fit(input, options)?;
                     let (out, _) = fitted.transform(input, None)?;
                     state = State::computed((0..out.cols).map(|a| format!("pca{a}")).collect());
@@ -1358,7 +1370,10 @@ impl FittedChain {
                 FittedItem::Filter(k) => self.filters[*k].fitted.transform(input)?,
                 FittedItem::Smoother(f) => f.transform(input)?,
                 FittedItem::Prep(f) => f.transform(input, groups)?,
-                FittedItem::Pca(f) => f.transform(input, None)?.0,
+                FittedItem::Pca(f) => {
+                    crate::compose::require_finite("PCA", input)?;
+                    f.transform(input, None)?.0
+                }
                 FittedItem::Composite(f) => f.transform(input, groups)?,
                 FittedItem::Mask(positions) => {
                     let all: Vec<usize> = (0..input.rows).collect();
@@ -1527,14 +1542,12 @@ pub fn cross_validate_chain_grouped(
     // only); here the widest the chain can give bounds it.
     let widest = rest.widest_output(x_prefixed.cols);
     let num_folds = match check_folds(x.rows, widest, y.len(), fold_ids, max_components) {
-        // The bound of a composite that is itself wrong (no output, columns
-        // that do not exist) says nothing: the first fold's fit does.
+        // The bound of a PCA, band or composite step that is itself wrong
+        // (more components than variables, no output, columns that do not
+        // exist) says nothing: the first fold's fit does.
         Err(e)
             if e.id == "patworks:regression:TooManyComponents"
-                && rest
-                    .items
-                    .iter()
-                    .any(|i| matches!(i, ChainItem::Composite(_))) =>
+                && rest.items.iter().any(ChainItem::gives_features) =>
         {
             let (test, train): (Vec<usize>, Vec<usize>) =
                 (0..x.rows).partition(|&i| fold_ids[i] == 0);

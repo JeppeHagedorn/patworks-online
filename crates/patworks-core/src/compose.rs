@@ -687,8 +687,9 @@ fn check_output(name: &str, x: &Mat) -> Result<()> {
 }
 
 /// Composites take no missing values, even with an imputer in a branch
-/// (PATworks: `acceptsMissingX` is not overridden).
-fn require_finite(what: &str, x: &Mat) -> Result<()> {
+/// (PATworks: `acceptsMissingX` is not overridden); nor does PCA as a step
+/// ([`crate::pca_step`]).
+pub(crate) fn require_finite(what: &str, x: &Mat) -> Result<()> {
     match (0..x.rows).find(|&i| x.row(i).iter().any(|v| !v.is_finite())) {
         Some(i) => Err(Error::new(
             "MATLAB:validators:mustBeFinite",

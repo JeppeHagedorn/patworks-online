@@ -290,10 +290,11 @@ fn invalid_options_columns_and_empty_output_fail() {
     }
 }
 
-/// Cross-validation gives a wrong composite's own error, as the fit does,
-/// also when more components are asked for than it could ever give.
+/// Cross-validation gives the own error of a wrong PCA, band or composite
+/// step, as the fit does, also when more components are asked for than it
+/// could ever give.
 #[test]
-fn cross_validation_names_what_is_wrong_with_a_composite() {
+fn cross_validation_names_what_is_wrong_with_a_feature_step() {
     let (x, _) = data();
     let y = difference(&x);
     let folds: Vec<usize> = (0..x.rows).map(|i| i % 3).collect();
@@ -314,10 +315,21 @@ fn cross_validation_names_what_is_wrong_with_a_composite() {
         (columns("[99]"), invalid),
         (columns("[true,false]"), invalid),
         (columns(r#"["zz"]"#), invalid),
+        // Five components of three variables, and bands without an axis.
+        (
+            r#"[{"step":"IndexSelector","Features":[0,1,2]},{"step":"PCA","NumComponents":5}]"#
+                .into(),
+            "patworks:decomposition:TooManyComponents",
+        ),
+        (
+            r#"[{"step":"SpectralBandFeatures","Bands":[[1,2],[3,4]],"Measures":["area"]}]"#.into(),
+            "patworks:data:SpectralAxis",
+        ),
         // Nothing wrong with it: the count is.
         (columns("[0,1]"), too_many),
+        (r#"[{"step":"PCA","NumComponents":2}]"#.into(), too_many),
     ] {
-        for count in [1, 3] {
+        for count in [1, 4] {
             let r = cross_validate_chain(
                 &x,
                 &y,

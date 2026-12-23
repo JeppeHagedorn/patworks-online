@@ -314,15 +314,24 @@ fn nuisance_spectra_follow_the_columns_or_are_refused() {
             "patworks:preprocessing:ExternalWidth"
         );
     }
-    // Refused even when their width happens to fit the scores.
+    // Refused even when their width happens to fit the scores or the bands.
     let four = columns(&external, &[0, 1, 2, 3]);
-    assert_eq!(
-        id(
-            format!(r#"[{{"step":"PCA","NumComponents":4}},{epo}]"#),
-            &[&four]
-        ),
-        "patworks:preprocessing:ExternalWidth"
-    );
+    let cuts: Vec<[f64; 2]> = (0..4)
+        .map(|k| [b.axis[200 * k], b.axis[200 * k + 100]])
+        .collect();
+    let bands =
+        format!(r#"{{"step":"SpectralBandFeatures","Bands":{cuts:?},"Measures":["area"]}}"#);
+    let (fitted, _) = chain(&format!("[{bands}]"))
+        .fit_transform(&b.x, &b.y, Some(&b.axis))
+        .unwrap();
+    assert_eq!(fitted.output_columns(), 4);
+    for before in [r#"{"step":"PCA","NumComponents":4}"#, &bands[..]] {
+        assert_eq!(
+            id(format!("[{before},{epo}]"), &[&four]),
+            "patworks:preprocessing:ExternalWidth",
+            "{before}"
+        );
+    }
     // In front of it, and in a branch behind a range (the range is hoisted
     // out of the folds), they are cut to the right columns.
     let (start, end) = (b.axis[100], b.axis[799]);
@@ -440,7 +449,21 @@ fn values_that_are_not_finite_are_refused() {
     new.row_mut(1).iter_mut().for_each(|v| *v = -*v);
     let e = fitted.transform(&new).unwrap_err();
     println!("{e:?}");
-    assert_eq!(e.id, "patworks:compose:InvalidOutput");
+    // OPLEC on its own either lets the row through as NaN, which is the
+    // branch's output error, or refuses it under an id the branch keeps.
+    let (alone, _) = chain(r#"[{"step":"OPLEC","NumComponents":2}]"#)
+        .fit_transform(&mixtures, &share, None)
+        .unwrap();
+    match alone.transform(&new) {
+        Ok(z) => {
+            assert!(z.row(1).iter().all(|v| v.is_nan()));
+            assert_eq!(e.id, "patworks:compose:InvalidOutput");
+        }
+        Err(own) => {
+            assert_eq!(own.id, "patworks:preprocessing:NonPositivePathLength");
+            assert_eq!(e.id, own.id);
+        }
+    }
     assert!(e.message.contains("Branch \"a\"") && e.message.contains("row 1"));
     // At the fit: a step that refuses its own NaN is the branch's output
     // error too, and so are values a step let through (near the largest
@@ -485,6 +508,37 @@ fn values_that_are_not_finite_are_refused() {
         fitted.transform(&gaps).unwrap_err().id,
         "MATLAB:validators:mustBeFinite"
     );
+}
+
+/// Gaps in front of PCA as a step: the message names the row (of the whole
+/// data in a cross-validation) and advises what a chain can do, not the
+/// MissingX="em" the step refuses.
+#[test]
+fn gaps_before_a_pca_step_name_the_row_and_a_way_out() {
+    let b = beer();
+    let mut gaps = b.x.clone();
+    gaps.row_mut(7)[5] = f64::NAN;
+    let pca = r#"{"step":"PCA","NumComponents":2}"#;
+    let c = chain(&format!("[{pca}]"));
+    let (fitted, _) = c.fit_transform(&b.x, &b.y, None).unwrap();
+    let cv = |c: &_| cross_validate_chain(&gaps, &b.y, None, c, &b.folds, &PLS, 2);
+    for e in [
+        c.fit_transform(&gaps, &b.y, None).unwrap_err(),
+        fitted.transform(&gaps).unwrap_err(),
+        cv(&c).unwrap_err(),
+    ] {
+        assert_eq!(e.id, "MATLAB:validators:mustBeFinite");
+        assert!(e.message.contains("row 7 (0-based)"), "{}", e.message);
+        assert!(
+            !e.message.to_lowercase().contains("missingx"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("in a step before it"), "{}", e.message);
+    }
+    // The advice works.
+    let filled = chain(&format!(r#"[{{"step":"FittedImputer"}},{pca}]"#));
+    assert!(cv(&filled).unwrap().out_of_fold_predictions.is_finite());
 }
 
 #[test]
