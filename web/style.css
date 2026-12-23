@@ -170,8 +170,10 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
    those of a tile lie over the longest texts they can have (data-room, reserveRoom in app.js), which are not seen but give the height. */
 .tile-notes { display: flex; flex-direction: column; gap: 2px; }
 .room { display: grid; font-size: 12px; }
-.room > *, .room::before { grid-area: 1 / 1; min-width: 0; }
-.room::before { content: attr(data-room); white-space: pre-line; padding-bottom: 2px; visibility: hidden; }
+.room > * { grid-area: 1 / 1; min-width: 0; }
+.room > [data-room] { visibility: hidden; font-style: normal; }
+.room > [data-room]::before { content: attr(data-room); display: block; white-space: pre-line; padding-bottom: 2px; }
+.room.label > [data-room]::before { padding-bottom: 0; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px 16px; }

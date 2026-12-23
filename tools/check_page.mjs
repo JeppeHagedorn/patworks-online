@@ -2335,6 +2335,37 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
   );
   await context.close();
 }
+// ... and what a question asks about one study is not done to another that came on screen while it was open (a file chosen before opens then), nor to that one as "another study".
+for (const asked of ["summarise this study's logs", "Save the history of beer, then summarise its logs"]) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
+  const tab = await context.newPage();
+  await ready(tab, `${origin}/?lv=4`);
+  const busyLog = async (prefix) => {
+    for (const n of [4, 6, 8]) await exclude2(tab, `${prefix}${n}`, "a long reason to take some room in the log of this study");
+    for (const n of [4, 6]) {
+      await tab.locator(`#curation-list button[data-key="restore:${prefix}${n}"]`).click();
+      await idle(tab);
+    }
+  };
+  await busyLog("C");
+  const rows = Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","));
+  await tab.setInputFiles("#spectra-open", { name: "asked.csv", mimeType: "text/csv", buffer: Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...rows].join("\n")) });
+  await tab.waitForFunction(() => /^Opened asked\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await idle(tab);
+  await busyLog("S");
+  await fillStorage(tab);
+  await exclude2(tab, "S10");
+  const records = () => tab.evaluate(() => Object.entries(localStorage).filter(([key]) => /:logs:v4$/.test(key)).sort().join("\n"));
+  const before = await records();
+  await tab.locator("#storage-warning button", { hasText: asked }).click();
+  await tab.locator("#ask[open]").waitFor();
+  await tab.evaluate(() => document.getElementById("study-beer").click());
+  await tab.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers());
+  await answer(tab, true);
+  await tab.waitForFunction(() => /opened before it could be stored/.test(document.getElementById("curation-status").textContent), null, { timeout: 10000 }).catch(() => {});
+  check(`two studies: "${asked}" asked for on another study and answered once beer is on screen: no log changes, and the page says so`, [(await records()) === before, /summarised: .*opened before it could be stored\. Nothing changed\.$/.test(await tab.textContent("#curation-status"))], [true, true]);
+  await context.close();
+}
 // 5: the warning tells the real situation; it clears once a remedy freed room; a file that can never fit is refused at once.
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });

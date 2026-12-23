@@ -307,11 +307,96 @@ await blind.context().close();
     check(`split: ${what} applied in two tabs at once: one is, logged once, and the other tab says why not`, [said.filter((text) => text.startsWith("Split applied")).length, said.filter((text) => /changed in another tab/.test(text)).length, stored], [1, 1, [[1, 1]]]);
     await first.context().close();
   }
+  // Something is to be stored for the study on screen, but its log is held up (as by another tab), and beer is opened meanwhile:
+  // nothing of it is stored, least of all in beer's log, and the page says so.
+  const away = await openPage(browser, `${origin}/?lv=2`, errors);
+  await openOther(away);
+  const own = await away.evaluate(() => globalThis.patworksPage.split().key);
+  const propose = async (size) => {
+    if (!(await away.isVisible("#split-test"))) await away.click("#split-toggle");
+    await away.waitForSelector("#split-test");
+    if (await away.isVisible("#split-replace")) await away.check("#split-replace");
+    await away.fill("#split-test", String(size));
+    await away.dispatchEvent("#split-test", "change");
+    await away.click("#split-preview");
+    await away.waitForSelector("#split-apply:not([hidden])");
+    if (await away.isVisible("#split-confirm")) await away.check("#split-confirm");
+  };
+  await propose(6);
+  await away.click("#split-apply");
+  await away.waitForFunction(() => globalThis.patworksPage.split().split);
+  await idle(away);
+  if (await away.isVisible("#reveal")) await away.click("#reveal");
+  await idle(away);
+  const inUse = await away.evaluate(() => globalThis.patworksPage.split().key);
+  const records = () => away.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => /:logs:v4$/.test(key)).map(([key, raw]) => [key, JSON.parse(raw)]).map(([key, { curation, exposures }]) => [key, [...curation, ...exposures].map((entry) => entry.action ?? entry.how)]).filter(([, log]) => log.length)));
+  const keeper = await away.context().newPage();
+  await keeper.goto(`${origin}/sw.js`);
+  const heldUp = async (name, act, said) => {
+    await keeper.evaluate((lock) => new Promise((held) => void navigator.locks.request(`patworks-online:${lock}`, () => (held(), new Promise((release) => (globalThis.release = release))))), name);
+    await act();
+    await away.waitForTimeout(200);
+    await away.evaluate(() => document.getElementById("study-beer").click());
+    await away.waitForTimeout(200);
+    await keeper.evaluate(() => globalThis.release());
+    await away.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers(), null, { timeout: 15000 }).catch(() => {});
+    await idle(away);
+    return away.textContent(said);
+  };
+  for (const [what, lock, act, said] of [
+    ["the file's roles restored", `${own}:split`, () => away.check("#split-confirm").then(() => away.click("#split-restore")), "#split-status"],
+    ["another split applied", `${own}:split`, () => propose(7).then(() => away.click("#split-apply")), "#split-status"],
+    ["another split applied (the log of the one in use held)", inUse, () => propose(7).then(() => away.click("#split-apply")), "#split-status"],
+    ["a sample excluded", inUse, () => away.evaluate(() => { document.getElementById("exclude-id").value = [...document.getElementById("exclude-id").options].at(-1).value; document.getElementById("exclude-id-button").click(); }), "#curation-status"],
+  ]) {
+    if ((await away.evaluate(() => globalThis.patworksPage.split().key)) !== inUse) await openOther(away);
+    const earlier = [await away.evaluate(() => globalThis.patworksPage.split().key), await records()];
+    const message = await heldUp(lock, act, said);
+    check(`two studies: ${what}, and beer opened before it could be stored: nothing is, and the page says so`, [earlier[0], JSON.stringify(await records()) === JSON.stringify(earlier[1]), Object.keys(await records()).includes("patworks-online:beer:logs:v4"), /^Not (restored|applied|recorded).*another study was opened before it could be stored/.test(message) || message], [inUse, true, false, true]);
+    if (JSON.stringify(await records()) !== JSON.stringify(earlier[1])) break; // (the next ones start from these logs)
+  }
+  await away.context().close();
+  // A saved analysis opens, and beer is asked for during its fit: beer comes once the file is open, and what the file brings is in its own study.
+  const sender = await openPage(browser, origin, errors);
+  await openOther(sender);
+  await sender.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  await sender.selectOption("#exclude-id", "S3");
+  await sender.click("#exclude-id-button");
+  await idle(sender);
+  const brought = await saveIn(sender);
+  const taker = await openPage(browser, origin, errors);
+  await openOther(taker);
+  await taker.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  await taker.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 700 }));
+  await taker.setInputFiles("#analysis-open", brought.path);
+  await taker.waitForFunction(() => document.body.dataset.busy && globalThis.patworksPage.state().excluded.length);
+  await taker.evaluate(() => document.getElementById("study-beer").click());
+  await taker.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers(), null, { timeout: 60000 });
+  await taker.evaluate(() => globalThis.patworksPage.slowWorker());
+  await idle(taker);
+  const logs = await taker.evaluate(() => ["beer", "csv-"].map((start) => Object.entries(localStorage).filter(([key]) => key.startsWith(`patworks-online:${start}`) && key.endsWith(":logs:v4")).flatMap(([, raw]) => JSON.parse(raw).curation.map((entry) => entry.id))));
+  check("two studies: beer asked for while a saved analysis of another study opens: the exclusions of the file are in that study's log, and not in beer's", [logs[0], logs[1].length > 0 && logs[1].every((id) => id === "S3"), await taker.evaluate(() => globalThis.patworksPage.numbers().excludedIds)], [[], true, []]);
+  await taker.context().close();
+  await sender.context().close();
 }
 await page.context().close();
 
 // ---------------------------------------------------------------- layout
 const atRest = (target) => target.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 60000 });
+// Until every number field left has the width of its value: 300 ms later (fitNumberFields), or more on a busy machine. One that never takes it fails here.
+let limit = 20000; // (once one has not, the others need not be waited for as long)
+const fitted = async (target) => {
+  const late = () => {
+    const wrong = ({ style, value, validity }) => style.width || (!validity.badInput && Number(style.getPropertyValue("--fit")) !== value.length);
+    return [...document.querySelectorAll('input[type="number"]')].filter((field) => field.offsetWidth && field !== document.activeElement && wrong(field)).map((field) => field.id);
+  };
+  await target.waitForFunction(`!(${late})().length`, null, { timeout: limit }).catch(() => {});
+  const never = await target.evaluate(late);
+  if (never.length) {
+    limit = 1000;
+    check("fields: each takes the width of its value once it is left", never, []);
+  }
+};
 // Every number field in view: is its text wider than the field? And does the page scroll sideways?
 const fields = (target) =>
   target.evaluate(() => {
@@ -457,7 +542,7 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   await target.keyboard.press("ControlOrMeta+A");
   await target.keyboard.type("42");
   await target.evaluate(() => document.activeElement.blur());
-  await settled();
+  await target.waitForFunction((width) => Math.round(document.getElementById("cv-seed").getBoundingClientRect().width) < width, long[2], { timeout: 20000 }).catch(() => {});
   check("fields: ... and is narrow again when it is left", (await box())[2] < long[2], true);
   const added = await target.evaluate(async () => {
     const row = document.createElement("p");
@@ -541,7 +626,7 @@ for (const path of ["", "monitor.html"]) {
           document.activeElement.blur();
           list.forEach((id, i) => (document.getElementById(id).value = was[i]));
         }, [ids, values]);
-        await target.waitForTimeout(400);
+        await fitted(target);
       }
     }
   };
@@ -716,6 +801,71 @@ for (const path of ["", "monitor.html"]) {
   await target.context().close();
 }
 {
+  // The room in the tiles does not shrink at a later fit: pressing Exclude right after typing starts one, and has to get its click.
+  for (const width of [320, 390]) {
+    // (Without the offline copy: the line about it can take a second row at 390 px when a first visit's copy is complete.)
+    const context = await browser.newContext({ viewport: { width, height: 800 }, serviceWorkers: "block" });
+    const target = await context.newPage();
+    await target.goto(origin);
+    await target.waitForFunction(() => globalThis.patworksPage?.numbers());
+    await idle(target);
+    await target.addStyleTag({ content: "* { overflow-anchor: none !important; }" }); // (which Safari lacks)
+    await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    for (const lv of ["vandervoet", "4"]) {
+      await target.selectOption("#lv", lv);
+      await idle(target);
+    }
+    await target.selectOption("#exclude-id", "C7");
+    await target.focus("#window-from");
+    await target.keyboard.press("ControlOrMeta+A");
+    await target.keyboard.type("440");
+    await target.evaluate(() => document.getElementById("exclude-id-button").scrollIntoView({ block: "center" }));
+    const box = await target.locator("#exclude-id-button").boundingBox();
+    await target.mouse.move(box.x + 15, box.y + box.height - 6);
+    await target.mouse.down();
+    await target.waitForTimeout(80);
+    const during = await target.locator("#exclude-id-button").boundingBox();
+    await target.mouse.up();
+    await target.waitForTimeout(100);
+    await idle(target);
+    check(`layout: at ${width} px, the van der Voet rule left for 4 LV, then a window typed and Exclude sample pressed: it stays and gets its click`, [Math.round(during.y - box.y), await target.evaluate(() => globalThis.patworksPage.state().excluded.map((entry) => entry.id))], [0, ["C7"]]);
+    await context.close();
+  }
+  // A study whose rank limits the components: once a model on screen has said so, that note too has its room.
+  const target = await openPage(browser, origin, errors);
+  const rows = Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","));
+  await target.setInputFiles("#spectra-open", { name: "rank.csv", mimeType: "text/csv", buffer: Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...rows].join("\n")) });
+  await target.waitForFunction(() => /^Opened rank/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await idle(target);
+  await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  await target.selectOption("#model", "pcr");
+  await idle(target);
+  const noted = /numerical rank of a training fold allows/.test(await target.textContent("#tile-lv-note"));
+  const WIDTHS = [375, 390, 507, 694, 768, 834, 1024, 1194];
+  const places = async () => {
+    const at = [];
+    for (const width of WIDTHS) {
+      await target.setViewportSize({ width, height: 1000 });
+      at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y)));
+    }
+    return at;
+  };
+  await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  const moved = [];
+  for (const lv of ["2", "vandervoet", "auto", "1"]) {
+    await target.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 2500 }));
+    await target.selectOption("#lv", lv);
+    const asked = await places();
+    if (!(await target.evaluate(() => Boolean(document.body.dataset.busy)))) moved.push([lv, "its result came too soon to tell"]);
+    await idle(target);
+    await target.evaluate(() => globalThis.patworksPage.slowWorker());
+    const come = await places();
+    come.forEach((y, i) => y !== asked[i] && moved.push([lv, WIDTHS[i], asked[i], y]));
+  }
+  check(`layout: a study whose rank limits the components: no result moves the buttons that exclude, from ${WIDTHS[0]} to ${WIDTHS.at(-1)} px`, [noted, moved], [true, []]);
+  await target.context().close();
+}
+{
   // Pressing a button is what leaves the field typed in: the button gets its click, also at its left edge, and only then may the field's new width move it.
   const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
   const target = await context.newPage();
@@ -767,7 +917,7 @@ for (const path of ["", "monitor.html"]) {
       for (const value of sizesItself ? ["1350.5", "-12500.125"] : ["-12500.125"]) {
         await target.fill(`#${field}`, "");
         await target.evaluate(() => document.activeElement.blur());
-        await settled();
+        await fitted(target);
         await idle(target);
         if (start) await target.evaluate(([id, long]) => void (document.getElementById(id).value = long), [field, start]);
         await target.focus(`#${field}`);
@@ -780,7 +930,7 @@ for (const path of ["", "monitor.html"]) {
         await target.waitForTimeout(50);
         const clicked = await target.evaluate(() => globalThis.clicked);
         // Afterwards the button has moved (the field has taken its value's width), so the press did test the wait.
-        await settled();
+        await fitted(target);
         const after = await place();
         const moved = Math.abs(after.apart[0] - before.apart[0]) > 5 || Math.abs(after.apart[1] - before.apart[1]) > 5;
         got[`${how}, ${value}`] = moved ? clicked : `${clicked}, but the button had no cause to move`;
@@ -795,7 +945,7 @@ for (const path of ["", "monitor.html"]) {
   for (const [left, next, short, value] of pairs) {
     await target.fill(`#${left}`, short);
     await target.evaluate(() => document.activeElement.blur());
-    await settled();
+    await fitted(target);
     await idle(target);
     const apart = () =>
       target.evaluate(
@@ -817,7 +967,7 @@ for (const path of ["", "monitor.html"]) {
     const during = await apart();
     const typedInto = await target.evaluate(() => document.activeElement.id);
     await target.evaluate(() => document.activeElement.blur());
-    await settled();
+    await fitted(target);
     await idle(target);
     check(`fields: ${next} stays put while it is typed in, right after ${left}, which is fitted afterwards`, [typedInto, same(before, during), same(during, await apart()), (await fields(target)).cut], [next, true, false, []]);
   }
@@ -826,7 +976,7 @@ for (const path of ["", "monitor.html"]) {
   await target.keyboard.press("ControlOrMeta+A");
   await target.keyboard.type("-12500.12.5e");
   await target.evaluate(() => document.activeElement.blur());
-  await settled();
+  await fitted(target);
   check("fields: one left with text that is no number shows it whole", [await target.evaluate(() => document.getElementById("range-to").validity.badInput), (await fields(target)).cut], [true, []]);
   await context.close();
 }

@@ -1086,6 +1086,16 @@ async function withStudyLock(studyKey, fn) {
 }
 
 /**
+ * What a lock is waited for is decided for the study on screen before the
+ * wait. If another one is on screen once the lock is held, nothing of it is
+ * stored: every log is its own study's, and what the page holds is by then
+ * the other study's. (A result shown or a Lock is stored all the same, from
+ * what saveLogs took with it.)
+ */
+const isElsewhere = (studyKey) => study?.info?.key !== studyKey;
+const ELSEWHERE = "another study was opened before it could be stored. Nothing changed.";
+
+/**
  * Without Web Locks a write can still race another tab's; a union of
  * entries survives that (the next write of either tab puts back what the
  * other lacks), a new generation (summary, removal of copied entries) does
@@ -1322,7 +1332,7 @@ function commitLogs(entries) {
   const studyKey = info().key;
   // Started before the page turned outdated, it is completed: its entries are owed.
   return withStudyLock(studyKey, () => {
-    if (study?.info?.key !== studyKey) return false;
+    if (isElsewhere(studyKey)) return false;
     const resolved = typeof entries === "function" ? entries() : entries;
     return resolved ? commitNow(resolved) : false;
   });
@@ -1538,10 +1548,10 @@ function roomFreed(message) {
 async function removeCopiedEntries() {
   const copied = copiedSize(state.exposures, state.curationLog);
   if (!copied || !hasLocks() || outdated) return;
+  const studyKey = info().key; // (the one the question names)
   if (!(await ask(`Remove the ${kB(copied)} of entries copied from saved analyses from this browser's logs for ${info().name}? They stay in the files they came from; this browser's own entries are kept.`, "Remove copied entries"))) return;
-  const studyKey = info().key;
   const done = await withStudyLock(studyKey, () => {
-    if (study?.info?.key !== studyKey || outdated) return false;
+    if (isElsewhere(studyKey) || outdated) return false;
     // Read inside the lock: nothing written by another tab meanwhile is lost.
     const next = writeMerged((stored) => {
       const held = combine(stored, heldRecord());
@@ -1553,7 +1563,8 @@ async function removeCopiedEntries() {
     roomFreed("Copied entries removed from this browser's logs; they remain in the files they came from.");
     return true;
   });
-  if (!done) {
+  if (isElsewhere(studyKey)) curationStatus(`No copied entries were removed: ${ELSEWHERE}`);
+  else if (!done) {
     refusedForSpace = true;
     showStorageWarning();
   }
@@ -1606,17 +1617,17 @@ function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = fal
  */
 async function compactLogs() {
   if (!result || !hasLocks() || outdated) return;
+  const studyKey = info().key; // (the one the question names)
   if (!(await ask(`Save the analysis, with both logs in full, and then replace this browser's own log entries for ${info().name} by a summary? What is excluded, the lock and the blind state stay as they are; the full history is in the saved file (keep it).`, "Save and summarise"))) return;
-  const studyKey = info().key;
   let fileName = null;
   const done = await withStudyLock(studyKey, async () => {
-    if (study?.info?.key !== studyKey || outdated || !secret({ create: true })) return false;
+    if (isElsewhere(studyKey) || outdated || !secret({ create: true })) return false;
     // Saved now, in the lock, from the latest log: everything the summary covers is in the file.
     const fresh = readRecord(studyKey, { fresh: true });
     if (fresh) holdRecord(combine(fresh, heldRecord()));
     // The file's model is the one its log replays to (refitted first if another tab changed it).
     for (let tries = 0; tries < 3 && result && curationKey(result.request?.excluded, result.request?.excludedRanges) !== curationKey(state.excluded, state.excludedRanges); tries++) await compute();
-    if (study?.info?.key !== studyKey || outdated || !result) return false;
+    if (isElsewhere(studyKey) || outdated || !result) return false;
     fileName = saveAnalysis();
     const at = new Date().toISOString();
     // Copied entries are kept if there is room for them.
@@ -1629,7 +1640,8 @@ async function compactLogs() {
     roomFreed(`This study's own log entries are summarised; the full history is in ${fileName}. What is excluded did not change.`);
     return true;
   });
-  if (!done) {
+  if (isElsewhere(studyKey)) curationStatus(`Nothing was summarised: ${ELSEWHERE}`);
+  else if (!done) {
     refusedForSpace = true;
     showStorageWarning();
     curationStatus(`Nothing was summarised: ${notStored()}`);
@@ -1645,7 +1657,8 @@ async function summariseOtherStudy(other) {
   const done = await withStudyLock(other.study, () => {
     // Downloaded now, in the lock: everything the summary covers is in the file.
     const raw = readRaw(other.key);
-    if (raw === null || outdated) return false;
+    // (On screen by now, the page itself holds its entries: then compactLogs is the way.)
+    if (raw === null || outdated || !isElsewhere(other.study)) return false;
     download(fileName, raw + "\n", "application/json");
     const next = writeMerged((stored) => (stored ? summarised(stored, other.study, fileName, true, new Date().toISOString(), { downloaded: true }) : null), other.study);
     if (!next) return false;
@@ -1656,7 +1669,8 @@ async function summariseOtherStudy(other) {
     roomFreed(`The logs of ${name} are summarised; their full history is in ${fileName}.`);
     return true;
   });
-  if (!done) {
+  if (!isElsewhere(other.study)) curationStatus(`The logs of ${name} were not summarised: it was opened before it could be stored. Nothing changed.`);
+  else if (!done) {
     refusedForSpace = true;
     showStorageWarning();
   }
@@ -2088,7 +2102,7 @@ function logCuration(entry, words, refusal) {
   // way when it turned outdated is completed (stored, see writeRecord).
   if (outdated) return Promise.resolve(false);
   return withStudyLock(studyKey, () => {
-    if (study?.info?.key !== studyKey) return false;
+    if (isElsewhere(studyKey)) return `Not recorded (${words}): ${ELSEWHERE}`;
     // Without a stored secret nothing can be signed: the decision is refused.
     if (!secret({ create: true })) {
       refusedForSpace = true;
@@ -2280,7 +2294,7 @@ function followStorage() {
   const lacking = stored.merged || [...state.exposures, ...state.curationLog].some((entry) => !there.has(fullKeyOf(entry)));
   if (lacking) {
     withStudyLock(studyKey, () => {
-      if (study?.info?.key !== studyKey) return;
+      if (isElsewhere(studyKey)) return;
       const written = writeMerged((latest) => combine(latest, heldRecord(), { storedBlind: true }));
       if (written) holdRecord(written);
       else unstored = unstoredOwn(state.exposures).length > 0;
@@ -2970,6 +2984,9 @@ function limitNote(batch) {
   return `; at most ${result.componentLimit}: training without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")} leaves ${rows} rows`;
 }
 
+/** The same for the numerical rank of the rows a fold trains on. */
+const rankNote = () => (result?.pls.rankLimit ? ` (the numerical rank of a training fold allows ${result.pls.rankLimit})` : "");
+
 /** What a row-wise design does to the batches, for the tile, the model's text and the file name; "" when nothing. */
 const splitBatchWords = (batch) => (!batch?.leaked ? "" : batch.leaked.of > 1 ? "batches split across folds" : "one batch only");
 /** Why RMSEP is not an error for new batches, or "". */
@@ -2983,10 +3000,14 @@ const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS :
  * Room in the tiles, and in the line about the batches, for what a result can
  * write there, whatever it is: they are at least as tall as with the longest
  * texts they can have with the settings asked for and those of the model on
- * screen. Set when a fit is asked for, never when its result comes, which so
+ * screen. Set when a fit is asked for, not when its result comes, which so
  * moves nothing below the tiles (a button that moves while it is pressed gets
- * no click).
+ * no click). Within a study the room only grows, as a fit can also be asked
+ * for by pressing a button, which is what leaves the field typed in. Only
+ * what no one can know before the result (the rows a fold leaves to train on,
+ * their numerical rank) makes room with it, at once and not at the next fit.
  */
+let roomsOf = null; // the study the rooms are for
 function reserveRoom(batch) {
   const shown = result?.request;
   const has = (test) => test({ ...state, batch }) || Boolean(shown && test(shown));
@@ -3008,7 +3029,8 @@ function reserveRoom(batch) {
   const test = `${study.test.y.length} test ${nouns}`;
   const testBatches = longest([testBatchNote(batch), testBatchNote(shown?.batch)]);
   const texts = {
-    "tile-lv-note": (has((of) => of.model === "pcr") ? "PCR; " : "") + longest([`set by you; lowest RMSECV at ${MAX_COMPONENTS}`, ...(has((of) => of.batch?.ruleLeft) ? [`lowest RMSECV of 1–${MAX_COMPONENTS}; the van der Voet rule has no form for the mean of batch errors`] : []), ...(has((of) => of.lv === "vandervoet") ? [rule] : [])]) + limitNote(shown?.batch),
+    "tile-lv-label": has((of) => of.model === "pcr") ? "Principal components" : "Latent variables",
+    "tile-lv-note": (has((of) => of.model === "pcr") ? "PCR; " : "") + longest([`set by you; lowest RMSECV at ${MAX_COMPONENTS}`, ...(has((of) => of.batch?.ruleLeft) ? [`lowest RMSECV of 1–${MAX_COMPONENTS}; the van der Voet rule has no form for the mean of batch errors`] : []), ...(has((of) => of.lv === "vandervoet") ? [rule] : [])]) + limitNote(shown?.batch) + rankNote(),
     "tile-rmsec-note": `${unit}calibration fit${byUnit && `, ${byUnit}`}`,
     "tile-rpdc": `RPDC 888.88 (SD/RMSE${row})`,
     "tile-rmsecv-note": `${unit}${design}${out}${byUnit && `; ${byUnit}`}`,
@@ -3028,7 +3050,17 @@ function reserveRoom(batch) {
     const room = $(id).closest(".room");
     rooms.set(room, rooms.has(room) ? `${rooms.get(room)}\n${text}` : text);
   }
-  for (const [room, text] of rooms) if (room.dataset.room !== text) room.dataset.room = text;
+  // Each text lies under the notes on its own, so that the room is that of the tallest at every width.
+  const fresh = roomsOf !== info().key;
+  roomsOf = info().key;
+  for (const [room, text] of rooms) {
+    const held = [...room.querySelectorAll("[data-room]")];
+    if (fresh) held.forEach((node) => node.remove());
+    else if (held.some((node) => node.dataset.room === text)) continue;
+    const node = document.createElement("i");
+    node.dataset.room = text;
+    room.append(node);
+  }
 }
 
 /** The design with its folds, as the RMSECV tile says it. */
@@ -3556,6 +3588,7 @@ async function compute() {
   if (!result && !holdWrites && requestedCuration !== curationKey(state.excluded, state.excludedRanges)) return compute();
   result = next;
   result.request = request;
+  reserveRoom(batch);
   if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
@@ -4295,7 +4328,14 @@ function saveAnalysis() {
 }
 
 /** Open a saved analysis: restore it, recompute, compare with the saved results. */
-async function openAnalysis(file) {
+function openAnalysis(file) {
+  const opening = openAnalysisNow(file).finally(() => openings.delete(opening));
+  openings.add(opening);
+  return opening;
+}
+// Saved analyses being opened: until each is open or refused, the study it was opened in stays on screen (switchStudy waits), as its settings and log entries are for that study.
+const openings = new Set();
+async function openAnalysisNow(file) {
   const status = $("file-status");
   if (roomWanted !== null) {
     roomWanted = null;
@@ -5166,7 +5206,7 @@ function update() {
     (shown.lv === "auto" ? `lowest RMSECV of 1–${pls.maxComponents}` : shown.lv === "vandervoet" ? voetNote() : `set by you; lowest RMSECV at ${cv.best}`) +
     (shown.batch?.ruleLeft ? "; the van der Voet rule has no form for the mean of batch errors" : "") +
     limitNote(shown.batch) +
-    (pls.rankLimit ? ` (the numerical rank of a training fold allows ${pls.rankLimit})` : "");
+    rankNote();
   showModelLabels();
   // In the unit chosen (every row equal without batches); RPD, R², bias and SEP stay per row, and say so.
   const { batch } = shown;
@@ -6842,6 +6882,7 @@ async function fitWithoutRule(instead) {
 
 /** Show another study: reset the settings, restore its stored state, refit. */
 async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
+  while (openings.size) await Promise.allSettled(openings);
   // A file whose split was chosen in this page opens with that split (the latest of its split entries).
   const resumed = activeSplitStudy({ study: next, dataset, info: nextInfo });
   if (resumed) ({ study: next, dataset, info: nextInfo } = resumed);
@@ -7896,8 +7937,23 @@ function updateSplitLine() {
 const offeredSplits = new Set();
 let splitBusy = false;
 const splitRefusal = (message) => ({ ok: false, message });
-/** The lock (withStudyLock) a tab holds while it changes which split of a file is in use; the records written then have their own. */
-const splitTurn = (baseKey) => `${baseKey}:split`;
+/**
+ * Run `change` (which stores a change of the split in use for a file) with
+ * every lock it needs: the file's own for this, so that one tab at a time
+ * chooses its split, then those of the `records` it writes. All are held
+ * before anything is stored, and only while the study `from` is still on
+ * screen, with its split still the one in use: else nothing is, and this
+ * resolves to why.
+ */
+function inSplitTurn(from, baseKey, records, change) {
+  const locks = [`${baseKey}:split`, ...records];
+  const next = () => {
+    if (locks.length) return withStudyLock(locks.shift(), next);
+    if (isElsewhere(from.key)) return ELSEWHERE;
+    return splitInUseHere() ? change() : SPLIT_STALE;
+  };
+  return next();
+}
 const lateWhy = (seen) =>
   seen
     ? "test results of this file have been seen in this browser; tick the box to record that the split is changed after seeing test results."
@@ -7909,7 +7965,7 @@ function askDivided(divided) {
   showBatchRefusal(divided, { rows: true });
   return `with those calibration rows, the cross-validation in use would put ${leakedCount(divided)} in both training and test. Under Batches, first keep batches whole, type why this is right, or choose another cross-validation. Nothing changed.`;
 }
-const SPLIT_STALE = "Not applied: the split in use was changed in another tab of this browser; reload this page to continue. Nothing changed.";
+const SPLIT_STALE = "the split in use was changed in another tab of this browser; reload this page to continue. Nothing changed.";
 
 /** The entries of leaving the split on screen (in its own record): "split left", and its blind-mode entry once test results were seen. */
 function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
@@ -7936,6 +7992,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   if (outdated) return splitRefusal(`Not applied: ${OUTDATED}`);
   if (!result || holdWrites || splitBusy) return splitRefusal("Not applied: the page is still computing or opening a file; try again in a moment.");
   const split = cleanSplit(def);
+  const from = info();
   const base = splitBase();
   const target = split && splitStudy(base, split);
   if (!target) return splitRefusal("Not applied: this split does not fit this file (rows it does not have, or counts that do not add up).");
@@ -7952,7 +8009,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   }
   // The file's own test set is blind: a split would show the references of its test rows (as calibration rows at once). Refused until they are locked and shown, or blind mode is off, which the file's own log records.
   if (fileTest.length && recordHidden(base.info.key)) return splitRefusal(FILE_BLIND);
-  if (!splitInUseHere()) return splitRefusal(SPLIT_STALE); // (asked again in the lock)
+  if (!splitInUseHere()) return splitRefusal(`Not applied: ${SPLIT_STALE}`); // (asked again in the lock)
   const calibration = new Set(target.study.cal.ids);
   const carried = state.excluded.filter((entry) => calibration.has(entry.id));
   const rows = target.study.cal.ids.length - carried.length;
@@ -7988,6 +8045,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   refreshBusy();
   try {
     const divided = await dividedWithoutReason(target, carried);
+    if (isElsewhere(from.key)) return splitRefusal(`Not applied: ${ELSEWHERE}`);
     if (divided) return splitRefusal(`Not applied: ${askDivided(divided)}`);
     const key = target.info.key;
     const note = cleanReason(reason);
@@ -7995,51 +8053,49 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     let at = null;
     let previewed = 0;
     let left = true;
-    // One tab at a time chooses the split of a file: the split in use must still be the one on screen once it is this one's turn.
-    const refused = await withStudyLock(splitTurn(base.info.key), async () => {
-      if (!splitInUseHere()) return splitRefusal(SPLIT_STALE);
-      if (!seen && familySeen()) return splitRefusal(`Not applied: ${lateWhy(true)}`);
+    const refused = await inSplitTurn(from, base.info.key, [...(from.split ? [from.key] : []), key], () => {
+      if (!seen && familySeen()) return lateWhy(true);
       // This split counts as previewed (a file's split too), and the entry says how many were.
       addNote(base.info.key, "preview", splitDigest(split.testIds));
       previewed = previewCount(base.info.key);
       at = new Date().toISOString();
-      const from = info();
       const leftSeq = familyNextSeq(base.info.key);
       const was = from.split ? `replacing ${splitWords(from.split)}` : fileTest.length ? `replacing the file's roles (${base.study.cal.ids.length} calibration, ${fileTest.length} test)` : "on a file without a test set";
-      const written = await withStudyLock(key, () =>
-        writeMerged((stored) => {
-          const record = stored ?? { generation: 0, resetAt: null, audit: false, blind: false, revealed: false, exposures: [], curation: [] };
-          let seq = Math.max(leftSeq + 1, nextSeq(record.curation));
-          const entries = [signEntry({ at, seq: seq++, action: "split applied", reason: note, testSeen: seen, ...(again ? { chosenAgain: true } : {}), ...(file ? { file } : {}), split, previewed }, { studyKey: key })];
-          // The exclusions of the study on screen, carried over (each difference from this split's own log).
-          const replay = replayCuration(record.curation, target.study.cal.ids);
-          const stage = (entry) => entries.push(signEntry({ ...entry, at, seq: seq++, testSeen: seen }, { studyKey: key }));
-          for (const entry of carried) if (!replay.excluded.some((r) => r.id === entry.id)) stage({ action: "excluded", id: entry.id, reason: entry.reason });
-          for (const entry of replay.excluded) if (!carried.some((c) => c.id === entry.id)) stage({ action: "restored", id: entry.id, reason: "" });
-          for (const range of state.excludedRanges) if (!replay.excludedRanges.some((r) => sameRange(r, range))) stage({ action: "variables excluded", range, reason: "" });
-          for (const range of replay.excludedRanges) if (!state.excludedRanges.some((r) => sameRange(r, range))) stage({ action: "variables restored", range, reason: "" });
-          if (entries.some((entry) => !entry?.mac)) return null;
-          const exposure = seen
-            ? signEntry({ at, seq: nextSeq(record.exposures), how: SPLIT_SEEN, model: `${capital(words)}, ${was}`.slice(0, 300), key: `split|${splitDigest(split.testIds)}|applied`.slice(0, 300) }, { studyKey: key })
-            : null;
-          if (seen && !exposure?.mac) return null;
-          // The blind-mode log runs from the split on, so every later exposure of its test set is on record.
-          // A split applied again keeps its blind state and lock.
-          return {
-            ...record, name: target.info.recordName, audit: true, blind: stored ? record.blind : Boolean(blind), revealed: stored ? record.revealed : false,
-            exposures: exposure ? mergeLogs(record.exposures, [exposure]) : record.exposures, curation: mergeCurationLogs(record.curation, entries),
-          };
-        }, key),
-      );
+      const written = writeMerged((stored) => {
+        const record = stored ?? { generation: 0, resetAt: null, audit: false, blind: false, revealed: false, exposures: [], curation: [] };
+        let seq = Math.max(leftSeq + 1, nextSeq(record.curation));
+        const entries = [signEntry({ at, seq: seq++, action: "split applied", reason: note, testSeen: seen, ...(again ? { chosenAgain: true } : {}), ...(file ? { file } : {}), split, previewed }, { studyKey: key })];
+        // The exclusions of the study on screen, carried over (each difference from this split's own log).
+        const replay = replayCuration(record.curation, target.study.cal.ids);
+        const stage = (entry) => entries.push(signEntry({ ...entry, at, seq: seq++, testSeen: seen }, { studyKey: key }));
+        for (const entry of carried) if (!replay.excluded.some((r) => r.id === entry.id)) stage({ action: "excluded", id: entry.id, reason: entry.reason });
+        for (const entry of replay.excluded) if (!carried.some((c) => c.id === entry.id)) stage({ action: "restored", id: entry.id, reason: "" });
+        for (const range of state.excludedRanges) if (!replay.excludedRanges.some((r) => sameRange(r, range))) stage({ action: "variables excluded", range, reason: "" });
+        for (const range of replay.excludedRanges) if (!state.excludedRanges.some((r) => sameRange(r, range))) stage({ action: "variables restored", range, reason: "" });
+        if (entries.some((entry) => !entry?.mac)) return null;
+        const exposure = seen
+          ? signEntry({ at, seq: nextSeq(record.exposures), how: SPLIT_SEEN, model: `${capital(words)}, ${was}`.slice(0, 300), key: `split|${splitDigest(split.testIds)}|applied`.slice(0, 300) }, { studyKey: key })
+          : null;
+        if (seen && !exposure?.mac) return null;
+        // The blind-mode log runs from the split on, so every later exposure of its test set is on record.
+        // A split applied again keeps its blind state and lock.
+        return {
+          ...record, name: target.info.recordName, audit: true, blind: stored ? record.blind : Boolean(blind), revealed: stored ? record.revealed : false,
+          exposures: exposure ? mergeLogs(record.exposures, [exposure]) : record.exposures, curation: mergeCurationLogs(record.curation, entries),
+        };
+      }, key);
       if (!written) {
         refusedForSpace = true;
         showStorageWarning();
-        return splitRefusal(`Not applied: ${NOT_STORED}`);
+        return NOT_STORED;
       }
-      if (from.split) left = await commitLogs(() => splitLeftEntries(from, leftSeq, at, seen, `another split (${SPLIT_NAMES[split.method]}, ${split.testIds.length} test)`, note, !seen));
+      if (from.split) {
+        const entries = splitLeftEntries(from, leftSeq, at, seen, `another split (${SPLIT_NAMES[split.method]}, ${split.testIds.length} test)`, note, !seen);
+        left = Boolean(entries) && commitNow(entries);
+      }
       return null;
     });
-    if (refused) return refused;
+    if (refused) return splitRefusal(`Not applied: ${refused}`);
     // The stored record decides its blind state and logs, not this page's memory of an earlier visit.
     studyRecords.delete(key);
     const next = splitStudy(base, split, { at, testSeen: seen, chosenAgain: again, previewed, file });
@@ -8063,7 +8119,7 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
   if (!from.split) return splitRefusal("The file's roles are in use.");
   if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
   if ((!result && computing) || holdWrites || splitBusy) return splitRefusal("Not restored: the page is still computing or opening a file; try again in a moment.");
-  if (!splitInUseHere()) return splitRefusal(SPLIT_STALE.replace("Not applied", "Not restored"));
+  if (!splitInUseHere()) return splitRefusal(`Not restored: ${SPLIT_STALE}`);
   // Leaving a split is always a change after one: logged as seen only when results were seen.
   const seen = familySeen();
   if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);
@@ -8075,13 +8131,13 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
     const base = from.split.base;
     const baseLog = mergeCurationLogs(readRecord(base.info.key)?.curation, curationRecords.get(base.info.key)?.log);
     const divided = await dividedWithoutReason(base, replayCuration(baseLog, base.study.cal.ids).excluded);
+    if (isElsewhere(from.key)) return splitRefusal(`Not restored: ${ELSEWHERE}`);
     if (divided) return splitRefusal(`Not restored: ${askDivided(divided)}`);
-    let stale = false;
-    // In the lock: the split in use must still be this one (another tab may have changed it meanwhile).
-    const ok = await withStudyLock(splitTurn(base.info.key), () =>
-      commitLogs(() => ((stale = !splitInUseHere()) ? null : splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen))),
-    );
-    if (!ok) return splitRefusal(stale ? SPLIT_STALE.replace("Not applied", "Not restored") : `Not restored: ${notStored()}`);
+    const refused = await inSplitTurn(from, base.info.key, [from.key], () => {
+      const entries = splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen);
+      return entries && commitNow(entries) ? null : notStored();
+    });
+    if (refused) return splitRefusal(`Not restored: ${refused}`);
     await switchStudy(base.study, base.dataset, base.info, { keep: true });
     return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.` };
   } finally {

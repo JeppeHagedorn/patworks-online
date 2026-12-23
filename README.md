@@ -361,12 +361,14 @@ the notes in the tiles, and the blind-mode log, which is about five lines
 tall from its first entry on and scrolls, the latest entry in view. The notes
 of a tile, and the line about the batches, have the room of the longest texts
 they can have with the settings asked for and those of the model on screen
-(`reserveRoom` in `web/app.js`), in every kind of study; so there can be empty
-lines at the foot of a tile. That room, and the fields a cross-validation needs, are set when the
+(`reserveRoom` in `web/app.js`), in every kind of study. Within a study that
+room only grows, because pressing a button right after typing in a field is
+also what starts a fit; so there can be empty lines at the foot of a tile,
+such as those of the van der Voet rule after you have left it. That room, and the fields a cross-validation needs, are set when the
 fit is asked for, not when its result comes. What can still move the buttons
 is another kind of view or a message: a switch to or from PLS-DA, batches
-divided for a reason you gave, a fit that failed, and a note that the rows
-left allow fewer components.
+divided for a reason you gave, a fit that failed, and the first note in a study
+that the rows left, or their numerical rank, allow fewer components.
 
 ## Curation
 
@@ -487,7 +489,10 @@ only after the page has moved to another study (a Lock, then at once
 another file, *Back to beer* or a split applied or left), that record is
 still stored under its own study, not dropped. If storage is full then,
 the storage warning says that the entries of that study are only on this
-page, until going back to it stores them.
+page, until going back to it stores them. A decision (an exclusion or restore,
+a split applied or left, a summary, the removal of copied entries) is not
+stored once another study is on screen: the page says that nothing changed,
+and why.
 
 The blind state of a record follows one rule, in every write and in what
 every tab shows. A change of the blind state made in a tab (Lock, blind
@@ -542,7 +547,8 @@ adding only their own entries that were never stored. Questions before such
 actions are asked in the page (not a blocking dialog), and the record is
 read after the answer, inside the lock.
 
-While a saved analysis is fitted and its changes are stored, changes other
+While a saved analysis is fitted and its changes are stored, another study
+asked for (a file, *Back to beer*) is opened only afterwards, and changes other
 tabs store wait; the file's changes are worked out, in the lock, from the
 latest log (a decision another tab made meanwhile is part of the starting
 point), and the page then follows the log and refits if another tab changed
@@ -966,6 +972,8 @@ settings. Applied again, a split keeps its own blind state and lock. Before
 leaving a split the page reads the logs afresh, in the lock: a tab whose
 split was changed in another tab refuses (reload to continue), also when both
 were asked at the same moment: one tab at a time changes the split of a file.
+All the locks a change needs are held before any of it is stored, so both
+splits' records have it or neither.
 
 Excluded calibration rows are not candidates (`included` leaves them out):
 they stay calibration rows, and excluded, in the new split; so a sample left
@@ -6335,6 +6343,8 @@ node tools/check_glucose.mjs
   letters 10 % wider, must move nothing: no field, select or button. In beer,
   in a study with batches and in one of class labels, a result must not move
   the buttons that exclude, from 375 to 1366 px and also with wider letters.
+  A decision whose log is held up while another study is opened must be stored
+  nowhere.
   `--without-field-sizing` runs the same with style sheets
   whose `field-sizing` the browser does not know, as Safari before 26.2; CI
   runs both. `--browser=webkit` or `--browser=firefox` (or
