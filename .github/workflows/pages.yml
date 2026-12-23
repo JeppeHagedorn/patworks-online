@@ -168,6 +168,8 @@ jobs:
           npx playwright install --with-deps chromium
           node tools/check_page_core.mjs
           node tools/check_page.mjs
+      - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
+        run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
         run: node tools/check_saved_analyses.mjs
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline

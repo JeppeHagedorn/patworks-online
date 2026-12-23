@@ -165,22 +165,39 @@ export async function candidateCurve(pw, data, pre, model, cv) {
   }
 }
 
-/** The van der Voet choice on a pw.crossValidate result of `data` (its groups, when they repeat, keep one sign). */
-export async function curveVanDerVoet(pw, data, cv) {
-  const { codes, units } = replicateUnits(data.groups ?? null, Array.from({ length: data.rows }, (_, i) => i));
+/**
+ * The RMSECV curves of a pw.crossValidate result of `data` in the three
+ * units, from its out-of-fold predictions. `batches`: { unit, codes }, a code
+ * per row of `data` (batches.js batchCodes).
+ */
+export const crossValidatedUnits = (data, cv, { codes }) => ({ ...unitCurves(data.y, cv.outOfFold.map((values) => Float64Array.from(values)), codes), row: Float64Array.from(cv.rmsecv) });
+
+/**
+ * The van der Voet choice on a pw.crossValidate result of `data` (its groups,
+ * when they repeat, keep one sign). With `batches` ({ unit, codes }) it is
+ * the rule analyze() applies in that unit: every batch equal scales each
+ * row's error to its batch's share; the mean of the batches' errors has no
+ * such test, and null is returned.
+ */
+export async function curveVanDerVoet(pw, data, cv, batches = null) {
+  if (batches?.unit === "mean") return null;
+  const { codes, units } = replicateUnits(batches ? batches.codes : (data.groups ?? null), Array.from({ length: data.rows }, (_, i) => i));
+  const curve = batches ? crossValidatedUnits(data, cv, batches)[batches.unit] : cv.rmsecv;
+  const scales = batches?.unit === "batch" ? equalBatchScales(batches.codes) : null;
+  const scaled = scales ? (values) => Float64Array.from(values, (value, i) => value * scales[i]) : (values) => values;
   const v = VAN_DER_VOET;
   // vanDerVoetChoice() asks for the p-values one by one; pw's test is asynchronous, so they are looked up.
   const known = [];
   for (;;) {
     let missing = null;
-    const choice = vanDerVoetChoice(cv.rmsecv, units, (k, best) => {
+    const choice = vanDerVoetChoice(curve, units, (k, best) => {
       if (k < known.length) return known[k];
       missing = [k, best];
       return 1;
     });
     if (!missing) return { ...choice, components: choice.index + 1, grouped: Boolean(codes) };
     const [k, best] = missing;
-    known.push((await pw.randomizationTest(data.y, cv.outOfFold[k], cv.outOfFold[best], { ...(codes ? { groups: Array.from(codes) } : {}), tail: v.tail, numPermutations: v.numPermutations, seed: v.seed })).pValue);
+    known.push((await pw.randomizationTest(scaled(data.y), scaled(cv.outOfFold[k]), scaled(cv.outOfFold[best]), { ...(codes ? { groups: Array.from(codes) } : {}), tail: v.tail, numPermutations: v.numPermutations, seed: v.seed })).pValue);
   }
 }
 
@@ -189,29 +206,56 @@ export async function curveVanDerVoet(pw, data, cv) {
  * window): both curves, and what the leaderboard shows for the count each
  * rule chooses. R2CV, bias, reference SD and RPDCV are of the out-of-fold
  * predictions pooled over the folds; RMSEC is of the fit to every row.
+ *
+ * With `batches` ({ unit, codes }) the curves, the counts chosen and the
+ * RMSECV and RMSEC are in that unit, as on the page, and each choice has the
+ * three RMSECVs (`units`); R2CV, bias, SEP and RPDCV stay per row. With the
+ * mean of the batches' errors there is no van der Voet choice (null).
  */
-export async function compareCandidate(pw, data, pre, model, cv) {
+export async function compareCandidate(pw, data, pre, model, cv, batches = null) {
   const curve = await candidateCurve(pw, data, pre, model, cv);
-  const voet = await curveVanDerVoet(pw, data, curve.cv);
+  const voet = await curveVanDerVoet(pw, data, curve.cv, batches);
+  const units = batches ? crossValidatedUnits(data, curve.cv, batches) : null;
+  const rmsecv = units ? units[batches.unit] : curve.cv.rmsecv;
+  const rmsec = batches && batches.unit !== "row" ? await fittedCurve(pw, data, pre, model, curve.maxComponents, batches) : curve.cv.rmsec;
+  const best = units ? bestByUnit(units)[batches.unit] : curve.cv.bestComponents;
   const at = async (count) => {
     const s = (await pw.regressionStatistics(data.y, curve.cv.outOfFold[count - 1])).summary[0];
-    return { components: count, rmsecv: curve.cv.rmsecv[count - 1], rmsec: curve.cv.rmsec[count - 1], r2cv: s.r2, biasCv: s.bias, sepCv: s.sep, referenceSD: s.referenceSD, rpdcv: s.rpd };
+    return { components: count, rmsecv: rmsecv[count - 1], rmsec: rmsec[count - 1], ...(units ? { units: Object.fromEntries(BATCH_UNITS.map((unit) => [unit, units[unit][count - 1]])) } : {}), r2cv: s.r2, biasCv: s.bias, sepCv: s.sep, referenceSD: s.referenceSD, rpdcv: s.rpd };
   };
   return {
     status: "done",
     maxComponents: curve.maxComponents,
-    rmsecv: Array.from(curve.cv.rmsecv),
-    rmsec: Array.from(curve.cv.rmsec),
-    choices: { auto: await at(curve.cv.bestComponents), vandervoet: { ...(await at(voet.components)), test: { best: voet.best + 1, pValues: voet.pValues, units: voet.units, grouped: voet.grouped, rule: voet.rule } } },
+    rmsecv: Array.from(rmsecv),
+    rmsec: Array.from(rmsec),
+    choices: { auto: await at(best), vandervoet: voet && { ...(await at(voet.components)), test: { best: voet.best + 1, pValues: voet.pValues, units: voet.units, grouped: voet.grouped, rule: voet.rule } } },
     warnings: curve.cv.warnings ?? [],
   };
+}
+
+/** The RMSEC of 1 to `count` components in the unit of `batches`: the fits to every row (the preprocessing once). */
+async function fittedCurve(pw, data, pre, model, count, { unit, codes }) {
+  const prepared = pre.length ? await pw.preprocess(data, pre) : data;
+  const curve = [];
+  for (let components = 1; components <= count; components++) {
+    const fitted = await pw.pipeline({ ...model, components }).fit(prepared);
+    try {
+      const { values } = await fitted.predict(prepared);
+      curve.push(batchScores(Float64Array.from(values, (v, i) => v - data.y[i]), codes)[unit]);
+    } finally {
+      fitted.dispose();
+    }
+  }
+  return curve;
 }
 
 /**
  * The leaderboard under a rule ("auto" or "vandervoet"): the finished
  * candidates by RMSECV at the count the rule chose (ties keep their order),
  * numbered, then the failed ones and those not run. `candidates`: the
- * results of compareCandidate, { status: "failed", message } or null.
+ * results of compareCandidate, { status: "failed", message } or null. A
+ * finished candidate without a choice under the rule (van der Voet with the
+ * mean of the batches' errors) has no rank.
  */
 export function leaderboard(candidates, rule) {
   const rows = candidates.map((c, index) => ({ index, status: c?.status ?? "not run", message: c?.message ?? null, choice: c?.choices?.[rule] ?? null }));

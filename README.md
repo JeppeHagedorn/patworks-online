@@ -68,7 +68,8 @@ chain, one step per slot joined by `>` (see
 `?pre=asls(1e5,0.01)>snv>sg(15,2,1)>autoscale&model=pcr`.
 
 In the page: choose the preprocessing chain and the model (PLS or PCR), drag across the spectra to select a
-wavelength window, pick a cross-validation design, and click a point on the
+wavelength window, pick a cross-validation design (for a file with batches,
+see [Batches](#in-the-page-batches)), and click a point on the
 RMSECV curve to set the number of latent variables (or principal components). Tap or click any beer (a
 point, a spectrum, a row of the error ranking) to select it: it stays marked
 in every plot, and the bar under the tiles gives its id, source row,
@@ -4635,9 +4636,10 @@ another study is opened; a worker that fails is replaced on the next run).
 A result stays tied to the model it was run on and keeps only what it
 shows: when a setting it depends on changes it is marked stale, and what it
 offers to apply is disabled until it is run again, and also while the page
-is still refitting newer settings. The page's cross-validation designs
-cannot hold out whole groups; for a study with groups, the library's
-warning that groups span folds is shown in those terms. Under each check,
+is still refitting newer settings. For a study with batches the checks use
+the page's folds and unit (see [Batches](#in-the-page-batches)); where the
+folds split batches, the library's warning is shown in the page's terms.
+Under each check,
 *Code* shows the `pw.*` calls that reproduce the result shown (with *Copy
 code*; the model step is the page's, `pw.pls` or `pw.pcr`); they read the study and the calibration rows as the code panel's
 script does.
@@ -4668,6 +4670,68 @@ stale and pending marking (also after a fit that fails), the window buttons' lab
 *Use candidate* give the model and tiles the card promised.
 
 <!-- ---- wave 9: compare -->
+### In the page: Batches
+
+A file with a column headed `batch`, `lot`, `run` or `group` opens with the
+*Batches* controls. Where the reader cannot tell which column holds the
+batches (several such columns, or a `BatchID` beside the reference values),
+the page asks, and reads the file again with that column. Beer and other
+files without batches have none of this: their numbers, screen and saved
+files are unchanged.
+
+**Design.** *Keep batches whole* is on: a batch is either in training or held
+out, never both. The four designs then work on batches: one batch at a time
+(the default up to 20 batches), every k-th batch (the default beyond),
+neighbouring batches, and shuffled batches with folds of similar size. They
+are those of `pw.makeSplits` with `groups: true`; there are at most as many
+folds as batches. Training without a large batch leaves few rows, which can
+limit the number of components: the tile then names the batch.
+
+**A batch on both sides.** A split that puts rows of one batch in both
+training and test gives an error that is too low for a new batch. The page
+refuses it until a reason is typed. The reason is kept with that design: it is
+in the saved file, the recipe, the code and the model statistics, and the tile
+says "batches split across folds". Another design asks again. *No batches*
+sets the column aside, but the column still counts for this rule. A study with
+only one batch cannot hold one out; it is fitted by rows and labelled "one
+batch only: not an error for new batches".
+
+Test rows of a batch that is also in calibration keep their RMSEP, labelled,
+for example "3 of 5 test batches are also in calibration: not an error for new
+batches". A split chosen in the page that shares batches needs a reason too.
+The page's methods choose single rows; whole test batches are set with a role
+column in the file.
+
+**Errors.** RMSEC, RMSECV and RMSEP are shown with *every batch equal* (the
+root of the mean of the batches' mean squared errors), beside *every row
+equal* and the *mean of batch errors*. The unit chosen decides the number of
+components, so changing it can change the model. With beer and made-up
+batches of 2, 3, 5, 10 and 20 rows (SNV, one batch at a time), every batch
+equal chooses 8 LV (RMSECV 1.079), every row equal 9 (1.117) and the mean of
+batch errors 9 (0.968). R², bias, SEP and RPD always give every row the same
+weight and say so. PLS-DA is scored by row; when only the held-out batches
+have a class, the page names the batch and the class.
+
+*Model checks* and *Compare* use the same folds and unit. Interval PLS has no
+unit but every row equal, and says so. The van der Voet rule with every batch
+equal scales each error to its batch's share: an adaptation, as PATworks'
+rule adds up errors over rows. It has no form for the mean of batch errors.
+
+**Records.** The blind-mode log names the design: a model with whole batches
+has the field `b:` and a digest of which rows share a batch at the end of its
+key. The unit and the reason are not in the key; they change no fitted
+number. A saved analysis lists `"batches"` in `requires`. A file from before
+opens with its own design by row, labelled, and so does a study this browser
+has logs of. The file holds the batch names, as it holds the sample ids. If
+the model fitted at opening is not one whose test results were
+seen here, the test set is hidden again. The Monitoring view fits a file with
+whole batches on its saved folds, says when a design splits batches (and refuses
+one without its reason); its charts give every row the same weight.
+
+Not in the page yet: batches from a separate table, from the sample ids or
+from runs of rows, a map of the split, and batch columns in the exported
+predictions.
+
 ### In the page: Compare, RPD and the van der Voet rule
 
 What PATworks' *Compare* and *Model* windows (`patworks.app.Compare`,
@@ -4712,7 +4776,8 @@ are not significantly larger than those at the lowest RMSECV: each smaller
 count is tested against that one by `pw.randomizationTest` with tail "left"
 (1999 sign patterns, seed 2300), and the first with p ≥ 0.05 is taken, as
 PATworks' windows do. In a study with a group column whose groups repeat,
-the rows of a group keep one sign and the tile says *by group*. With m
+the rows of a group keep one sign and the tile says *by group* (with every
+batch equal, see [Batches](#in-the-page-batches)). With m
 groups no p is below 1/2^m, so with four groups or fewer the rule always
 takes one component; the tile says so. With one group there is no test and
 the lowest RMSECV is kept. On beer it takes 3 LV instead of 9 for raw
@@ -5775,9 +5840,10 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count. A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
-| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
+| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
+| `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind; `statistics` (n, RMSE, bias, SEP, R², reference SD and RPD of `calibration`, `crossValidation` and, unless blind, `test`; an infinite RPD, of a zero error, is null). PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
@@ -6033,6 +6099,7 @@ node tools/check_wasm.mjs
 
 ```bash
 node tools/check_batches.mjs
+node tools/check_batches_page.mjs   # needs Playwright and its Chromium
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
@@ -6147,7 +6214,7 @@ node tools/check_glucose.mjs
   truncated prefix of several files and thousands of mutated copies.
 - `tools/check_batches.mjs` checks what the page's fit (`analyze()` in
   `web/analysis.js`) does with batches, which `web/batches.js` reads and
-  scores. The page itself has no controls for them yet. Whole-batch folds equal
+  scores. Whole-batch folds equal
   those of `pw.makeSplits` on 300 random designs. RMSEC, RMSECV and RMSEP of
   every component count, with every batch equal, every row equal and as the
   mean of the batches' errors, equal `pw.evaluate(..., { by: "group" })` within
@@ -6155,10 +6222,19 @@ node tools/check_glucose.mjs
   components each of the three chooses is pinned on beer with made-up batches.
   The van der Voet rule with every batch equal tests the difference of the
   equal-batch mean squared errors: an adaptation of PATworks' rule, which adds
-  up errors over rows. Then batch labels from a table, from a pattern in the
+  up errors over rows. The comparison of preprocessing and models gives, in
+  each unit, the curves, counts and p-values of that fit. Then batch labels from a table, from a pattern in the
   sample ids and from runs of rows, with what each refuses. Without batches,
   the fit gives the same bits whether its folds are named or handed over, its
   result has no new field, and beer's RMSEP is 0.7921665930.
+- `tools/check_batches_page.mjs` drives the page's batches in a browser: the
+  default design, the four designs against `pw.makeSplits` with the page's
+  code run for each, what each unit chooses and how it is named, the refusal
+  of a split that divides batches and its reason, shared test batches, saved
+  files (edited ones refused, with nothing changed), studies this browser saw
+  before, a column of batches the reader cannot tell, a split chosen in the
+  page, exclusions, one batch, a batch per row, blind mode, offline use,
+  PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in

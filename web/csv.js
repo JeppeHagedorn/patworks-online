@@ -296,6 +296,7 @@ function readRows(rows, delimiter, options) {
     throw new CsvError(
       "AMBIGUOUS_GROUP",
       `Several columns could define the groups (${groupCandidates.map((j) => `"${header[j]}"`).join(", ")}); name one with { group: "..." }.`,
+      { columns: groupCandidates.map((j) => header[j]) },
     );
   } else groupColumn = groupCandidates[0];
   const rest = otherColumns.filter((j) => j !== idColumn && j !== roleColumn && j !== explicitClass && j !== groupColumn && !groupCandidates.includes(j) && header[j] !== "");
@@ -321,6 +322,8 @@ function readRows(rows, delimiter, options) {
       throw new CsvError(
         "AMBIGUOUS_RESPONSE",
         `Several columns could be the response (${rest.map((j) => `"${header[j]}"`).join(", ")}); name one with { response: "..." }.`,
+        // group: the column read as the groups, when there is one.
+        { columns: rest.map((j) => header[j]), ...(groupColumn !== undefined ? { group: header[groupColumn] } : {}) },
       );
     }
   }
@@ -386,6 +389,7 @@ function readRows(rows, delimiter, options) {
     throw new CsvError(
       "AMBIGUOUS_RESPONSE",
       `The column "${header[responseColumn]}" counts the rows (${y[0]}, ${y[1]}, ${y[2]}, ...): is it a sample number? Name the response with { response: "..." }, or call that column "id".`,
+      { columns: [header[responseColumn]], counter: true },
     );
   }
   // A transposed export: numbered columns (1, 2, 3, ...) and one column named
@@ -658,7 +662,7 @@ export function readReferenceTable(text, options = {}) {
   } else if (classColumn !== undefined) {
     // With a class column named, the response is optional.
     if (rest.length > 1) {
-      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`, { columns: rest.map((j) => header[j]) });
+      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`, { columns: rest.map((j) => header[j]), ...(groupColumn !== undefined ? { group: header[groupColumn] } : {}) });
     }
     responseColumn = rest[0];
   } else {
@@ -668,7 +672,7 @@ export function readReferenceTable(text, options = {}) {
       classColumn = classes[0];
       responseColumn = rest.find((j) => j !== classColumn);
     } else if (rest.length > 1) {
-      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`, { columns: rest.map((j) => header[j]) });
+      throw new CsvError("AMBIGUOUS_RESPONSE", `Several columns could be the response (${quoteList(rest)}); a reference table has one response column besides id, role and group.`, { columns: rest.map((j) => header[j]), ...(groupColumn !== undefined ? { group: header[groupColumn] } : {}) });
     } else if (!rest.length) {
       throw new CsvError("NO_RESPONSE", "The reference table has no response column: besides the id (and role or group) it needs one column of reference values, headed with their name, e.g. \"moisture (%)\", or of class labels, headed class.");
     } else {

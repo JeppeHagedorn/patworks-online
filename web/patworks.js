@@ -2524,7 +2524,7 @@ class Pipeline {
 }
 
 /** The warning of crossValidate about group names that differ only in case or leading zeros. */
-function groupSpellingWarnings(dataset, names) {
+export function groupSpellingWarnings(dataset, names) {
   const key = (name) => name.toLowerCase().replace(/\d+/g, (digits) => String(Number(digits)));
   const byKey = new Map();
   for (const name of names) byKey.set(key(name), [...(byKey.get(key(name)) ?? []), name]);
