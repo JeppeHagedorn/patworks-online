@@ -109,9 +109,10 @@ input[type="number"], select, button {
   height: 32px;
   padding: 0 8px;
 }
-/* A number field shows its whole value: it is at least --digits wide and grows
-   with what it holds (field-sizing), in the size its text is drawn, so a large
-   axis value or a larger text size is not cut off. --chrome: padding, border
+/* A number field shows its whole value: it is at least --digits wide and as
+   wide as what it holds (field-sizing), in the size its text is drawn, so a large
+   axis value or a larger text size is not cut off. While it is typed in it holds
+   its width (fitNumberFields), and is fitted on Enter and when it is left. --chrome: padding, border
    and the stepping arrows, which some browsers keep inside the field. --fit:
    the characters the field holds (fitNumberFields in analysis.js), which gives
    a long value its width, and room to spare, also where field-sizing is not

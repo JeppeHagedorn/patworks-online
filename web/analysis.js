@@ -103,13 +103,17 @@ export function acceptMinusSign(root) {
  * Tell the style sheet how many characters each number field in the document
  * holds (--fit, see style.css), so that a field is as wide as its value also
  * in a browser without CSS field-sizing: at the start, for fields added later,
- * and when a value is set by code. A field being typed in keeps its width: it
- * is fitted on Enter (wider only) and when it is left. Then, and to become
- * narrower, it waits a moment, and as long as something is pressed (pressing a
- * button is what leaves the field, and a button that moves before the release
- * gets no click) or another number field has the focus (it would be moved while
- * it is typed in). The field keeps its very width until then, also when the
- * page corrects its value (the window's limits). The width is in the field's own
+ * and when a value is set by code. A field with the focus holds its width, in
+ * every browser: one that grows as it is typed in moves what is beside it, and
+ * itself when its row then wraps (which fields have room depends on the page's
+ * width and the font). A longer number scrolls inside it, the end typed last in
+ * view. It is fitted on Enter (wider only) and when it is left. Then, and to
+ * become narrower, it waits a moment, and as long as something is pressed
+ * (pressing a button is what leaves the field, and a button that moves before
+ * the release gets no click) or a number field has the focus (another would be
+ * moved while it is typed in; this one is fitted when it is left again). The
+ * field keeps its very width until then, also when the page corrects its value
+ * (the window's limits). The width is in the field's own
  * characters, so it follows the text size by itself. Text that is not a number
  * cannot be read (the value is then empty): the field is widened until it no
  * longer cuts it off.
@@ -118,24 +122,30 @@ export function fitNumberFields(document) {
   const isNumber = (node) => node?.tagName === "INPUT" && node.type === "number";
   const fitted = (field) => Number(field.style.getPropertyValue("--fit"));
   const cutsOff = (field) => field.scrollWidth > field.clientWidth;
+  const hold = (field) => field.offsetWidth && (field.style.width = `${field.getBoundingClientRect().width}px`);
+  const typedIn = () => (isNumber(document.activeElement) ? document.activeElement : null);
   const waiting = new WeakSet();
   const later = (field) => {
     if (waiting.has(field)) return;
     waiting.add(field);
     setTimeout(() => {
       waiting.delete(field);
-      const typing = document.activeElement;
-      if (document.querySelector(":active") || (typing !== field && isNumber(typing))) return later(field);
+      if (field === typedIn()) return;
+      if (document.querySelector(":active") || typedIn()) return later(field);
       field.style.width = "";
-      if (field === document.activeElement) return;
       if (!field.validity.badInput) field.style.setProperty("--fit", field.value.length);
       else for (let n = fitted(field); n < 40 && cutsOff(field); ) field.style.setProperty("--fit", ++n);
     }, 300);
   };
   const fit = (field) => {
     const more = field.value.length - fitted(field);
-    if (more > 0 && !waiting.has(field)) field.style.setProperty("--fit", field.value.length);
-    else if (more < 0) later(field);
+    const typing = typedIn();
+    if (more > 0 && (typing === field || (!typing && !waiting.has(field)))) {
+      const { width } = field.style;
+      field.style.width = "";
+      field.style.setProperty("--fit", field.value.length);
+      if (width) hold(field);
+    } else if (more) later(field);
   };
   const fitIn = (root) => (isNumber(root) ? [root] : root.getElementsByTagName?.("input") ?? []);
   const fitAll = (roots) => roots.forEach((root) => [...fitIn(root)].filter(isNumber).forEach(fit));
@@ -149,13 +159,14 @@ export function fitNumberFields(document) {
     },
   });
   new MutationObserver((changes) => changes.forEach((change) => fitAll([...change.addedNodes]))).observe(document, { childList: true, subtree: true });
+  document.addEventListener("focusin", (event) => isNumber(event.target) && hold(event.target));
   document.addEventListener("focusout", (event) => isNumber(event.target) && later(event.target));
   // On leaving a field, change comes before focusout. Heard before the page's own listeners, which may set the field's value.
   document.addEventListener(
     "change",
     ({ target }) => {
       if (!isNumber(target) || target === document.activeElement) return;
-      if (target.offsetWidth) target.style.width = `${target.getBoundingClientRect().width}px`;
+      hold(target);
       later(target);
     },
     true,

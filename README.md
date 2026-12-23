@@ -340,10 +340,13 @@ An emptied or unreadable window field changes nothing (it is not 0).
 
 A number field is as wide as the value it holds (`fitNumberFields` in
 `web/analysis.js`, also for values set by code and in browsers without CSS
-`field-sizing`), up to the width of its row. While you type, the field does
-not become narrower, and it grows only where the browser does that by itself;
-Enter makes it wide enough, leaving it gives it the width of its value. That
-takes 300 ms, and waits for the end of a press (the button pressed to leave
+`field-sizing`), up to the width of its row. While you type, the field keeps
+its width, in every browser, and a longer number scrolls inside it with the
+end you type in view. Letting it grow would show more, but would move the
+fields and buttons beside it, and the field itself when its row then wraps;
+which fields have room for it changes with the width of the page and the
+font. Enter makes it wide enough, leaving it gives it the width of its value.
+That takes 300 ms, and waits for the end of a press (the button pressed to leave
 the field must not move before it gets its click) and, when you go straight on
 to another number field, until you leave that one, which must not move while
 you type in it. Until then a value the page itself put in the field just left
@@ -6282,7 +6285,7 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
-- `tools/check_page_core.mjs` checks the core of the page in a few seconds:
+- `tools/check_page_core.mjs` checks the core of the page in about a minute:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number
   field cuts off its value (also with large values, with letters 10 % wider,
@@ -6293,7 +6296,10 @@ node tools/check_glucose.mjs
   (so every select shows its choice whole at these widths, and has
   `contain: layout`). A tap, a click and a slow click on the left edge of the
   button beside a field just typed in must reach that button, and a field typed
-  in right after its neighbour must stay where it is. `--without-field-sizing` runs the same with style sheets
+  in right after its neighbour must stay where it is. A long value typed into
+  every number field of both views, at 744, 768, 820 and 1024 px, also with
+  letters 10 % wider, must move nothing: no field, select or button.
+  `--without-field-sizing` runs the same with style sheets
   whose `field-sizing` the browser does not know, as Safari before 26.2; CI
   runs both. `--browser=webkit` or `--browser=firefox` (or
   `PAGE_BROWSER`) runs it in another of Playwright's browsers;

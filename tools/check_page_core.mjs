@@ -161,6 +161,7 @@ await blind.context().close();
 await page.context().close();
 
 // ---------------------------------------------------------------- layout
+const atRest = (target) => target.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 60000 });
 // Every number field in view: is its text wider than the field? And does the page scroll sideways?
 const fields = (target) =>
   target.evaluate(() => {
@@ -265,13 +266,12 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   }
 }
 {
-  // Typing: the field stays where and as wide as it is, or grows where the browser does that itself; it takes its value's width afterwards.
+  // Typing: the field stays where and as wide as it is; it takes its value's width afterwards.
   const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
   const target = await context.newPage();
   await target.goto(origin);
   await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
   check("fields: the browser sizes them itself as this mode has it", await target.evaluate(() => CSS.supports("field-sizing", "content") && getComputedStyle(document.getElementById("cv-seed")).fieldSizing === "content"), fieldSizing && (await target.evaluate(() => CSS.supports("field-sizing", "content"))));
-  // Within its form: the line about the offline copy, above, comes when that is saved.
   const box = () =>
     target.evaluate(() => {
       const [field, form] = ["cv-seed", "controls"].map((id) => document.getElementById(id).getBoundingClientRect());
@@ -287,7 +287,7 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   await target.keyboard.type("4294967295");
   await settled();
   const typed = await box();
-  check("fields: one being typed in does not move or become narrower", [start[2] > 40, typed[0] === start[0], typed[1] === start[1], typed[2] >= start[2], fieldSizing || typed[2] === start[2]], [true, true, true, true, true]);
+  check("fields: one being typed in does not move and keeps its width", [start[2] > 40, typed], [true, start]);
   await target.keyboard.press("Enter");
   const entered = await fields(target);
   check("fields: ... and shows a long value whole once it is entered", [entered.cut, entered.tight, await target.inputValue("#cv-seed")], [[], [], "4294967295"]);
@@ -295,6 +295,17 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   for (let i = 0; i < 8; i++) await target.keyboard.press("Backspace");
   await settled();
   check("fields: ... keeps that width while it is shortened", await box(), long);
+  // Left, and at once back in it: Enter still shows the value whole.
+  await target.evaluate(() => {
+    document.activeElement.blur();
+    document.getElementById("cv-seed").focus();
+  });
+  await target.keyboard.press("ControlOrMeta+A");
+  await target.keyboard.type("4294967295");
+  await target.keyboard.press("Enter");
+  check("fields: ... whole again on Enter right after coming back to it", (await fields(target)).cut, []);
+  await target.keyboard.press("ControlOrMeta+A");
+  await target.keyboard.type("42");
   await target.evaluate(() => document.activeElement.blur());
   await settled();
   check("fields: ... and is narrow again when it is left", (await box())[2] < long[2], true);
@@ -307,6 +318,94 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   });
   const later = await fields(target);
   check("fields: one added later is fitted too", [added, later.cut, later.tight], ["10", [], []]);
+  await context.close();
+}
+// Every number field of both views, at iPad widths, also with letters 10 % wider: a long value is typed, and nothing may
+// move for it: neither the field, nor another field, a select or a button. (What the page itself does with a value once a
+// field is left is held back, so that a message of its own does not count.)
+for (const path of ["", "monitor.html"]) {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 1000 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(`${origin}/${path}${path ? "" : `?pre=${encodeURIComponent("msc>sg(21,2,2)")}`}`);
+  await target.waitForFunction((main) => (main ? document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy : globalThis.patworksMonitor), !path, { timeout: 60000 });
+  // Panels open, and the fields that show only with some choice; those of a second choice in a second round.
+  const second = [["#pre-scatter", "peak"], ["#transfer-method", "SpectralSpaceTransform"]];
+  if (!path) {
+    await target.selectOption("#pre-scatter", "band");
+    await target.selectOption("#cv-method", "kfold");
+    await target.click("#split-toggle");
+    await target.waitForFunction(() => document.getElementById("split-test"));
+    await target.check("#split-replace");
+    await target.selectOption("#split-space", "scores");
+  }
+  await target.evaluate(() => document.querySelectorAll("details").forEach((panel) => (panel.open = true)));
+  if (!path) await target.selectOption("#transfer-std-mode", "ks"); // (the card's module comes with its panel)
+  await atRest(target);
+  await target.evaluate((css) => {
+    document.addEventListener("change", (event) => event.target.type === "number" && event.stopImmediatePropagation(), true);
+    document.head.append(Object.assign(document.createElement("style"), { id: "wide-letters", media: "not all", textContent: css }));
+    const watched = () => [...document.querySelectorAll('input[type="number"], select, button')].filter((node) => node.offsetParent);
+    const places = () => watched().map((node) => [node.id || node.textContent.trim().slice(0, 30), node.getBoundingClientRect(), scrollX, scrollY]).map(([name, box, x, y]) => [name, box.x + x, box.y + y]);
+    globalThis.typing = {
+      begin(id) {
+        const field = document.getElementById(id);
+        field.scrollIntoView({ block: "center" });
+        field.focus();
+        field.select();
+        this.at = [places(), field.getBoundingClientRect().width];
+      },
+      moved(id) {
+        const [before, width] = this.at;
+        const after = places();
+        const list = after.filter(([, x, y], i) => Math.abs(x - before[i]?.[1]) > 0.5 || Math.abs(y - before[i]?.[2]) > 0.5).map(([name]) => name);
+        if (Math.abs(document.getElementById(id).getBoundingClientRect().width - width) > 0.5) list.unshift("its width");
+        return list.length ? `${id}: ${list.slice(0, 4).join(", ")}` : null;
+      },
+    };
+  }, WIDE_LETTERS);
+  const typedInto = new Set();
+  const moved = [];
+  const sweep = async (ids, sizes) => {
+    // (Cards that compute by themselves after a fit still grow for a moment.)
+    await target.evaluate(async () => {
+      for (let still = 0, height = 0; still < 10; ) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        still = document.body.scrollHeight === height ? still + 1 : 0;
+        height = document.body.scrollHeight;
+      }
+    });
+    const values = await target.evaluate((list) => list.map((id) => document.getElementById(id).value), ids);
+    for (const width of sizes) {
+      for (const wider of [false, true]) {
+        await target.setViewportSize({ width, height: 1000 });
+        await target.evaluate((on) => void (document.getElementById("wide-letters").media = on ? "" : "not all"), wider);
+        for (const id of ids) {
+          await target.evaluate((name) => globalThis.typing.begin(name), id);
+          await target.keyboard.type(id === "cv-seed" ? "4294967295" : "-12500.125");
+          const what = await target.evaluate((name) => globalThis.typing.moved(name), id);
+          if (what) moved.push(`${width} px${wider ? ", wider letters" : ""}: ${what}`);
+          typedInto.add(id);
+        }
+        // Left, the values as they were, each with its width: as found for the next.
+        await target.evaluate(([list, was]) => {
+          document.activeElement.blur();
+          list.forEach((id, i) => (document.getElementById(id).value = was[i]));
+        }, [ids, values]);
+        await target.waitForTimeout(400);
+      }
+    }
+  };
+  const inView = () => target.evaluate(() => [...document.querySelectorAll('input[type="number"]')].filter((field) => field.offsetParent && !field.disabled).map((field) => field.id));
+  const SIZES = [744, 768, 820, 1024];
+  await target.evaluate(() => document.querySelectorAll('input[type="number"]').forEach((field) => (field.disabled = false)));
+  await sweep(await inView(), SIZES);
+  if (!path) {
+    for (const [select, value] of second) await target.selectOption(select, value);
+    await atRest(target);
+    await sweep((await inView()).filter((id) => !typedInto.has(id)), SIZES);
+  }
+  const all = await target.evaluate(() => [...document.querySelectorAll('input[type="number"]')].map((field) => field.id));
+  check(`fields: ${path || "index.html"}: a long value typed into each of its ${all.length} number fields moves nothing, at ${SIZES.join(", ")} px, also with letters 10 % wider`, [all.filter((id) => !typedInto.has(id)), moved.length, moved.slice(0, 12)], [[], 0, []]);
   await context.close();
 }
 {
@@ -346,7 +445,8 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   };
   const sizesItself = await target.evaluate(() => getComputedStyle(document.getElementById("range-to")).fieldSizing === "content");
   const settled = () => target.waitForTimeout(700); // fitNumberFields looks every 300 ms whether the press is over
-  for (const [field, button] of [["range-to", "exclude-range-button"], ["window-to", "preset-full"]]) {
+  // (The window's end starts with a long value, which its limits then make a short one: it becomes narrower.)
+  for (const [field, button, start] of [["range-to", "exclude-range-button", ""], ["window-to", "preset-full", "-12500.125"]]) {
     const place = () =>
       target.evaluate(
         (ids) => {
@@ -362,7 +462,9 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
         await target.evaluate(() => document.activeElement.blur());
         await settled();
         await idle(target);
+        if (start) await target.evaluate(([id, long]) => void (document.getElementById(id).value = long), [field, start]);
         await target.focus(`#${field}`);
+        await target.keyboard.press("ControlOrMeta+A");
         await target.keyboard.type(value);
         await target.locator(`#${button}`).scrollIntoViewIfNeeded();
         await target.evaluate(() => (globalThis.clicked = "nothing"));
@@ -370,11 +472,10 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
         await press(before.x + 4, before.y);
         await target.waitForTimeout(50);
         const clicked = await target.evaluate(() => globalThis.clicked);
-        // Afterwards the button has moved (the field is wider by the room to spare, or narrower as the page corrects
-        // the window's limit), so the press did test the wait. Without field-sizing the corrected limit needs no new width.
+        // Afterwards the button has moved (the field has taken its value's width), so the press did test the wait.
         await settled();
         const after = await place();
-        const moved = (field === "window-to" && !sizesItself) || Math.abs(after.apart[0] - before.apart[0]) > 5 || Math.abs(after.apart[1] - before.apart[1]) > 5;
+        const moved = Math.abs(after.apart[0] - before.apart[0]) > 5 || Math.abs(after.apart[1] - before.apart[1]) > 5;
         got[`${how}, ${value}`] = moved ? clicked : `${clicked}, but the button had no cause to move`;
       }
     }
