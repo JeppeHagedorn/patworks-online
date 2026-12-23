@@ -370,10 +370,22 @@ batches loses its room when the batches are taken away, as it is hidden then.) T
 fields a cross-validation needs, are set when the fit is asked for, not when
 its result comes.
 
-A result can still move the buttons, and a press held at that moment is then
-lost without a message. So wait for the result of one change before you press
-*Exclude sample* or *Exclude range* for the next. Known cases, not a complete
-list:
+While a button, a link, a checkbox or a chart is pressed (with a finger also a
+field or a list), nothing else is written into the page: the result of a fit, what
+another tab decided, a decision whose log came free, the storage warning and the
+answers of the cards and of scripts wait until the press is over (`web/press.js`).
+They are written in the click itself, before the button does its work, so *Lock*
+locks the model you then see. Without a click they are written when the
+page scrolls instead or is hidden, 0.4 seconds after the finger goes up, and after
+five seconds in any case.
+
+A result can still move the buttons after you have aimed and before the finger
+lands: the press then misses its button and is lost without a message. So wait for the result of one change before you press
+*Exclude sample* or *Exclude range* for the next. Splits, opened files, the line
+about the offline copy and the bar of an outdated page do not wait for a press,
+nor does the monitoring page. The rule is checked in Chromium, with a mouse, the
+space bar and an emulated touch; it has not been tried on a real iPad or in
+Safari. Known cases in which a result moves the buttons, not a complete list:
 
 - a sample is selected: the sentence about it, right above the buttons, is
   written with the result and can take more or fewer lines, for example after
@@ -6796,7 +6808,9 @@ node tools/check_glucose.mjs
   opened twice, or in two tabs, has its entries in the logs once; of a split and
   an exclusion, a restore or a saved analysis that cross, one is refused with the
   reason and none is lost; Lock and blind mode off leave their entry also when
-  the page is left before the log is free, and wait for a fit under way.
+  the page is left before the log is free, and wait for a fit under way; and a
+  control pressed while a result, another tab's change, a log that comes free or a
+  card's worker would write to the page stays where it is and gets its click.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
 - `tools/check_page_core.mjs` checks the core of the page in two or three minutes:
@@ -6986,7 +7000,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

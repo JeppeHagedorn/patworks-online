@@ -8,7 +8,12 @@
 //     two files still queue;
 //   - Lock, or blind mode off, and the page left before its log was free: the
 //     entry is there afterwards. Either during a fit: refused, as it would name
-//     the model just left.
+//     the model just left;
+//   - a control pressed (web/press.js) while a result, another tab's change, a
+//     decision whose log came free or a card's own worker writes to the page:
+//     nothing is written until the press is over, the press counts, and what
+//     waited is on screen when it does. A press that never ends holds nothing up
+//     for longer than five seconds.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs [--browser=webkit] [--commit=<revision>] [--only=<words of a section>]
 //
@@ -20,6 +25,7 @@
 import { readFileSync } from "node:fs";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { idle } from "./saved_analyses.mjs";
+import { answered, pressWhile } from "./presses.mjs";
 
 const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 let failures = 0;
@@ -407,6 +413,316 @@ section("Lock, or blind mode off, before the log is free or the fit is done", as
     await idle(page);
     check(`${what} while 5 LV are fitted and 4 are on screen: refused with the reason; afterwards it names the 5`, [during, after, await how(page), (await outcome(page))[0] !== "hidden"], [[refusal, [], ["hidden", true]], ["5", ["hidden", true], []], [`5 LV: ${entry}`], true]);
     await context.close();
+  }
+});
+
+// ---------------------------------------------------------------- presses
+section("a control pressed while something else writes to the page", async () => {
+  const calm = (page) => page.addStyleTag({ content: "* { overflow-anchor: none !important; }" }); // (which Safari lacks)
+  const narrow = async (width, options = {}) => {
+    const context = await newContext({ viewport: { width, height: 1024 }, ...options });
+    // (Every message of every worker, to know that what is waited for has come.)
+    await context.addInitScript(() => {
+      globalThis.sent = [];
+      globalThis.Worker = class extends Worker {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message", ({ data }) => globalThis.sent.push(data?.type ?? "answer"));
+        }
+      };
+    });
+    const page = await openPage(context, "/?lv=3");
+    await calm(page);
+    await page.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    return page;
+  };
+  /** Ask for a fit with `ask`, its result held back; what lets it come, for pressWhile. */
+  const held = async (page, ask) => {
+    const { posted } = await page.evaluate(() => globalThis.patworksPage.engine());
+    await slow(page, { hold: true });
+    await ask();
+    return async () => {
+      await slow(page);
+      await answered(page, posted);
+    };
+  };
+  const set = (page, id, value) => page.evaluate(([name, now]) => {
+    const field = document.getElementById(name);
+    field.value = now;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  }, [id, value]);
+  const pickOnChart = async (page, index = 6) => {
+    await page.evaluate(() => document.querySelector("#chart-predicted").scrollIntoView());
+    const at = await page.evaluate((i) => globalThis.patworksPage.point("predicted", "cal", i), index);
+    await page.mouse.click(at.x, at.y);
+    await page.waitForFunction(() => globalThis.patworksPage.state().selected);
+  };
+  const sends = (page, type) => page.waitForFunction((which) => (which ? globalThis.sent.includes(which) : globalThis.sent.length), type, { timeout: 60000 });
+  const ok = [true, 0, 1];
+
+  for (const width of [390, 768]) {
+    const page = await narrow(width);
+    await page.selectOption("#exclude-id", "C7");
+    const comes = await held(page, () => page.evaluate(() => {
+      const list = [...document.querySelectorAll("select")].find((select) => [...select.options].some((option) => option.value === "band"));
+      list.value = "band";
+      list.dispatchEvent(new Event("change", { bubbles: true }));
+    }));
+    const pressed = await pressWhile(page, "#exclude-id-button", comes);
+    await idle(page);
+    check(`at ${width} px, a preprocessing step added, whose summary gets longer with the result: Exclude sample gets its click`, [pressed, await excluded(page)], [ok, ["C7"]]);
+    await page.context().close();
+  }
+  {
+    const page = await narrow(744);
+    await pickOnChart(page);
+    await page.fill("#exclude-reason", "spectrum looks odd, bubble in the cell");
+    const [first] = [await page.evaluate(() => globalThis.patworksPage.state().selected.id ?? null)];
+    const comes = await held(page, async () => {
+      await page.click("#exclude-sample");
+      await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+    });
+    await page.selectOption("#exclude-id", "C9");
+    const pressed = await pressWhile(page, "#exclude-id-button", comes);
+    await idle(page);
+    check("at 744 px, a selected sample excluded with a reason, which the result tells at length: the next one's click counts", [pressed, (await excluded(page)).length, (await excluded(page)).includes("C9"), first === null || (await excluded(page)).includes(first)], [ok, 2, true, true]);
+    await page.context().close();
+  }
+  {
+    // Storage full as the result comes: the warning at the top of the page moves everything below it by some 130 px.
+    const page = await narrow(1024);
+    await page.check("#blind");
+    await idle(page);
+    await click(page, "reveal");
+    await idle(page);
+    await page.selectOption("#exclude-id", "C7");
+    const comes = await held(page, () => set(page, "window-to", "2100"));
+    const warned = () => page.isVisible("#storage-warning");
+    let during;
+    const pressed = await pressWhile(page, "#exclude-id-button", async () => {
+      // (Another tab's change, which this one cannot take over: the warning.)
+      await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+          throw new DOMException("full", "QuotaExceededError");
+        };
+        window.dispatchEvent(new StorageEvent("storage", { key: null }));
+      });
+      await comes();
+      await page.waitForTimeout(250);
+      during = await warned();
+    });
+    await page.waitForFunction(() => document.getElementById("curation-status").textContent, null, { timeout: 5000 }).catch(() => {});
+    await idle(page);
+    check("the storage is full as the result comes: no warning until the press counts, then the warning, and why the sample is not excluded", [pressed, during, await warned(), /storage is full or unavailable/.test(await text(page, "curation-status")), await excluded(page)], [ok, false, true, true, []]);
+    await page.context().close();
+  }
+  for (const how of ["mouse", "touch", "space"]) {
+    const page = await narrow(768, { hasTouch: how === "touch" });
+    await exclude(page, "C7");
+    await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+    await idle(page);
+    const comes = await held(page, () => set(page, "window-to", "2100"));
+    const pressed = await pressWhile(page, "#curation-list button.restore", comes, { y: 20, how });
+    await idle(page);
+    check(`Restore pressed by ${how} while a result comes that builds its list again: restored`, [pressed, await excluded(page)], [ok, []]);
+    await page.context().close();
+  }
+  {
+    const page = await narrow(768);
+    const comes = await held(page, () => set(page, "window-to", "2100"));
+    const pressed = await pressWhile(page, "#share-list button", comes, { y: 10 });
+    check("a row of the predictions pressed while a result comes that builds the list again: selected", [pressed, await page.evaluate(() => Boolean(globalThis.patworksPage.state().selected))], [ok, true]);
+    await page.context().close();
+  }
+  {
+    // The button that leaves the field typed in: the press itself asks for the fit.
+    const page = await narrow(390);
+    await page.selectOption("#exclude-id", "C7");
+    const { posted } = await page.evaluate(() => globalThis.patworksPage.engine());
+    await page.focus("#window-from");
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("1340");
+    const pressed = await pressWhile(page, "#exclude-id-button", () => answered(page, posted));
+    await idle(page);
+    check("at 390 px, a window typed and Exclude sample pressed: the result waits, the click counts, and both are fitted", [pressed, await excluded(page), await page.evaluate(() => globalThis.patworksPage.state().from)], [ok, ["C7"], 1340]);
+    await page.context().close();
+  }
+  for (const [what, press, entry] of [["Lock", "reveal", "locked"], ["blind mode off", "blind", "blind mode switched off"]]) {
+    // It names the model that is on screen when the click counts, and is not refused as during a fit.
+    const page = await narrow(1024);
+    await page.check("#blind");
+    await idle(page);
+    const comes = await held(page, () => set(page, "lv", "5"));
+    const pressed = await pressWhile(page, `#${press}`, comes, { x: 6, y: 6 });
+    await idle(page);
+    const log = await page.evaluate(() => globalThis.patworksPage.logLines("blind").map((line) => /, (\d+ LV), .*?: ([a-z ]+), /.exec(line)?.slice(1).join(": ") ?? line));
+    check(`${what} pressed while the result of 5 LV comes: one entry, for the model on screen`, [pressed, await text(page, "tile-lv"), log, (await text(page, "tile-rmsep")) !== "hidden"], [ok, "5", [`5 LV: ${entry}`], true]);
+    await page.context().close();
+  }
+  for (const width of [390, 744, 1024]) {
+    // A decision that waited for the log another tab held.
+    const page = await narrow(width);
+    await pickOnChart(page);
+    await page.fill("#exclude-reason", "spectrum looks odd, bubble in the cell");
+    const log = await holder(page.context(), "beer");
+    await page.click("#exclude-sample");
+    await page.selectOption("#exclude-id", "C9");
+    const curation = () => page.evaluate(() => ["curation-list", "curation-log-list", "curation-status", "exclude-reason"].map((id) => document.getElementById(id)?.textContent));
+    const before = await curation();
+    let during;
+    const [still, , atClick] = await pressWhile(page, "#exclude-id-button", async () => {
+      await log.release();
+      await page.waitForTimeout(400);
+      during = JSON.stringify(await curation()) === JSON.stringify(before);
+      during &&= (await stored(page))[1].length === 1; // (it is in the log by then)
+    });
+    await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 2, null, { timeout: 5000 }).catch(() => {});
+    await idle(page);
+    check(`at ${width} px, the log comes free for one exclusion while Exclude sample is pressed for another: nothing moves or is said until the click, both are excluded`, [still, during, atClick !== null, (await excluded(page)).length, (await stored(page))[1].length], [true, true, true, 2, 2]);
+    await page.context().close();
+  }
+  {
+    // What another tab decides comes as a storage event.
+    const page = await narrow(1024);
+    const other = await openPage(page.context(), "/?lv=3");
+    await page.selectOption("#exclude-id", "C9");
+    await page.bringToFront();
+    let during;
+    const [still, drawn, atClick] = await pressWhile(page, "#exclude-id-button", async () => {
+      await exclude(other, "C7");
+      await other.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+      await page.waitForTimeout(400);
+      during = await excluded(page);
+    });
+    await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 2, null, { timeout: 5000 }).catch(() => {});
+    await idle(page);
+    check("another tab excludes a sample while Exclude sample is pressed for another: followed after the press, both are excluded", [still, drawn, during, atClick !== null, (await excluded(page)).sort()], [true, 0, [], true, ["C7", "C9"]]);
+    await page.context().close();
+  }
+  for (const width of [390, 768, 1024]) {
+    // The diagnostics card's own worker answers.
+    const page = await narrow(width);
+    const rest = () => page.waitForFunction(() => !document.body.dataset.diagnosticsBusy && !document.body.dataset.busy, null, { timeout: 30000 });
+    await page.evaluate(() => (document.getElementById("diagnostics-panel").open = true));
+    await page.waitForTimeout(200);
+    await rest();
+    await pickOnChart(page);
+    await rest();
+    await page.evaluate(() => (globalThis.__patworksTestOnlyDiagnosticsDelayMs = 1500));
+    await page.selectOption("#lv", "5");
+    await idle(page);
+    await page.evaluate(() => (globalThis.sent = []));
+    let busy;
+    const card = () => page.evaluate(() => [Boolean(document.body.dataset.diagnosticsBusy), document.getElementById("diagnostics-panel").textContent]);
+    const before = await card();
+    const [still, drawn, atClick] = await pressWhile(page, "#diagnostics-exclude", async () => {
+      await sends(page);
+      await page.waitForTimeout(250);
+      busy = await card();
+    }, { x: 20, y: 5 });
+    await rest();
+    check(`at ${width} px, the Sample diagnostics come while its Exclude is pressed: nothing in the card changes, the sample is excluded`, [before[0], busy[0] && busy[1] === before[1], still, drawn, atClick !== null, (await excluded(page)).length], [true, true, true, 0, true, 1]);
+    await page.context().close();
+  }
+  {
+    // The other cards with a worker of their own; each is started while a button of the page is down (a script's click is no release).
+    const page = await narrow(1024);
+    for (const id of ["checks-panel", "transfer-panel", "code-panel"]) await page.evaluate((name) => (document.getElementById(name).open = true), id);
+    await page.waitForSelector("#transfer-example:not([hidden])");
+    await page.click("#transfer-example");
+    await page.waitForSelector("#transfer-run:not([disabled])", { timeout: 30000 });
+    await page.fill("#script", 'print("first"); print("second");');
+    await page.selectOption("#perm-count", "99");
+    const cards = {
+      "Model checks": ["perm-run", "perm-status", /^(Done|Finished|Ran|Run)/],
+      "Calibration transfer": ["transfer-run", "transfer-status", /^(Done|Finished|Transferred|Ran|Run)/],
+      "Scripts": ["script-run", "script-status", /^Done in/],
+      "Check this code": ["code-run", "code-status", /same|match|equal|identical/i],
+    };
+    for (const [what, [button, status, done]] of Object.entries(cards)) {
+      const now = () => page.evaluate((name) => [document.getElementById(name).textContent, document.getElementById("script-output").textContent], status);
+      let during;
+      let started;
+      const [, , atClick] = await pressWhile(page, "#exclude-range-button", async () => {
+        started = await page.evaluate(([name, line]) => {
+          globalThis.sent = [];
+          document.getElementById(name).click();
+          return [document.getElementById(line).textContent, document.getElementById("script-output").textContent];
+        }, [button, status]);
+        await sends(page, "done");
+        await page.waitForTimeout(250);
+        during = JSON.stringify(await now()) === JSON.stringify(started);
+      }, { rest: 0 });
+      const after = await now();
+      check(`${what}: what its worker sends is written after the press`, [during, atClick !== null, JSON.stringify(after) !== JSON.stringify(started) && (done.test(after[0]) || after[0])], [true, true, true]);
+    }
+    await page.context().close();
+  }
+  // Presses that do not end in a click.
+  const until = async (page, comes) => {
+    const count = await page.evaluate(() => globalThis.patworksPage.engine().drawn);
+    await comes();
+    const start = Date.now();
+    await page.waitForFunction((n) => globalThis.patworksPage.engine().drawn > n, count, { timeout: 20000, polling: 10 });
+    return Date.now() - start;
+  };
+  const button = async (page) => {
+    await page.evaluate(() => document.getElementById("exclude-id-button").scrollIntoView({ block: "center" }));
+    const box = await page.locator("#exclude-id-button").boundingBox();
+    return { x: box.x + 9, y: box.y + 9 };
+  };
+  {
+    const page = await narrow(768, { hasTouch: true });
+    const { x, y } = await button(page);
+    let comes = await held(page, () => set(page, "window-to", "2100"));
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    const start = Date.now();
+    await until(page, comes);
+    const long = Date.now() - start;
+    check("a press that never ends: the result is drawn after five seconds", long > 4500 && long < 7500 ? true : long);
+    await page.mouse.up();
+    await idle(page);
+
+    const touch = await page.context().newCDPSession?.(page).catch(() => null);
+    if (touch) {
+      comes = await held(page, () => set(page, "window-to", "2110"));
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      const count = await page.evaluate(() => globalThis.patworksPage.engine().drawn);
+      await comes();
+      await page.waitForTimeout(250);
+      const waits = (await page.evaluate(() => globalThis.patworksPage.engine().drawn)) === count;
+      const took = await until(page, () => touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] }));
+      check("a touch that the browser takes over (a scroll that starts on a button): drawn as soon as it does", [waits, took < 350 || took], [true, true]);
+      await idle(page);
+    }
+
+    // The finger up, and no click with it (or later, as Safari may send it): 400 ms more. Told by events made here, as no browser here does it.
+    comes = await held(page, () => set(page, "window-to", "2120"));
+    const pointer = (type) => page.evaluate((name) => document.getElementById("exclude-id-button").dispatchEvent(new PointerEvent(name, { bubbles: true, isPrimary: true, button: 0, pointerId: 77, pointerType: "touch" })), type);
+    await pointer("pointerdown");
+    await comes();
+    await page.waitForTimeout(100);
+    const late = await page.evaluate(() => new Promise((resolve) => {
+      const { drawn } = globalThis.patworksPage.engine();
+      const start = performance.now();
+      document.getElementById("exclude-id-button").dispatchEvent(new PointerEvent("pointerup", { bubbles: true, isPrimary: true, button: 0, pointerId: 77, pointerType: "touch" }));
+      const look = () => (globalThis.patworksPage.engine().drawn > drawn ? resolve(performance.now() - start) : setTimeout(look, 5));
+      look();
+    }));
+    check("a finger up without a click: the result waits 400 ms for a late one", (late > 380 && late < 1500) || late);
+    await idle(page);
+
+    // Nothing that can be pressed under the mouse, or another button of it: the result does not wait.
+    const heading = await page.locator("h1").first().boundingBox();
+    comes = await held(page, () => set(page, "window-to", "2130"));
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.mouse.move(heading.x + 5, heading.y + 5);
+    await page.mouse.down();
+    const free = await until(page, comes);
+    await page.mouse.up();
+    check("the mouse down on plain text holds no result back", free < 1500 || free);
+    await page.context().close();
   }
 });
 

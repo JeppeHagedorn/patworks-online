@@ -35,6 +35,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
 import { jcampFile } from "./page_fixtures.mjs";
+import { answered, pressWhile } from "./presses.mjs";
 import { applySplitCard } from "./saved_analyses.mjs";
 
 const beer = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
@@ -1699,15 +1700,18 @@ section("Batches given while a log is held up, a fit runs or another study opens
   check("batches given: the keyboard is on Batches at once, before the result", [await focus(), await p.evaluate(() => Boolean(document.body.dataset.busy))], ["batch-source", true]);
   await p.evaluate(() => (document.activeElement.blur(), document.getElementById("exclude-id-button").scrollIntoView({ block: "center" })));
   const at = await place();
-  const box = await p.locator("#exclude-id-button").boundingBox();
-  await p.mouse.move(box.x + 15, box.y + 9);
-  await p.mouse.down();
-  const waited = await result();
-  const then = await place();
-  await p.mouse.up();
+  let waited;
+  let then;
+  const pressed = await pressWhile(p, "#exclude-id-button", async () => {
+    waited = await p.evaluate(() => Boolean(document.body.dataset.busy));
+    await p.evaluate(() => globalThis.patworksPage.slowWorker());
+    await answered(p, 0);
+    await p.waitForTimeout(250);
+    then = await place();
+  });
   await p.waitForFunction(() => globalThis.patworksPage.state().excluded.length, null, { timeout: 5000 }).catch(() => {});
   await idle(p);
-  check("... scrolled to Exclude sample and pressing it when the result comes: nothing moves, and the sample is excluded", [waited, then, (await numbers(p)).excludedIds], [true, at, [id]]);
+  check("... scrolled to Exclude sample and pressing it when the result comes: nothing moves or is drawn until the click, and the sample is excluded", [waited, then, pressed, (await numbers(p)).excludedIds], [true, at, [true, 0, 1], [id]]);
   await p.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
   await give(p, "runs", "5");
   await p.click("#batch-apply");

@@ -33,6 +33,7 @@
 import * as pw from "./patworks.js";
 import { Chart, padded } from "./plot.js";
 import { oneLine } from "./analysis.js";
+import { afterPress } from "./press.js";
 
 const $ = (id) => document.getElementById(id);
 const seconds = (ms) => `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
@@ -170,16 +171,20 @@ export function attachTransferCard(host) {
   function ensureWorker() {
     if (!worker) {
       worker = new Worker(new URL("./transfer-worker.js", import.meta.url), { type: "module" });
-      worker.onmessage = ({ data: message }) => {
+      const mine = worker;
+      worker.onmessage = afterPress(({ data: message }) => {
         if (!running || message.id !== running.id) return;
         finish(message.type === "done" ? "done" : "failed", message);
-      };
-      worker.onerror = (event) => {
-        event.preventDefault?.();
-        worker?.terminate();
-        worker = null;
-        finish("failed", { message: event.message || "The transfer's worker could not start (transfer-worker.js did not load)." });
-      };
+      });
+      worker.onerror = afterPress(
+        (event) => {
+          if (worker !== mine) return; // (stopped meanwhile)
+          worker.terminate();
+          worker = null;
+          finish("failed", { message: event.message || "The transfer's worker could not start (transfer-worker.js did not load)." });
+        },
+        (event) => event.preventDefault?.(),
+      );
     }
     return worker;
   }

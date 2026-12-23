@@ -20,6 +20,7 @@
 
 import { Chart, marker, padded } from "./plot.js";
 import { VAN_DER_VOET, leaderboard } from "./analysis.js";
+import { afterPress } from "./press.js";
 
 export const PERMUTATION_SEED = 2300; // patworks.js's default, shown on the page
 const MAX_INTERVALS = 3; // forward combination: at most this many windows
@@ -228,14 +229,18 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   function ensureWorker() {
     if (!worker) {
       worker = new Worker(new URL("./model-checks-worker.js", import.meta.url), { type: "module" });
-      worker.onmessage = onMessage;
-      worker.onerror = (event) => {
-        event.preventDefault?.();
-        // A worker that failed (it could not load, or crashed) is not reused.
-        worker?.terminate();
-        worker = null;
-        finish("failed", { message: event.message || "The checks' worker could not start (model-checks-worker.js did not load)." });
-      };
+      const mine = worker;
+      worker.onmessage = afterPress(onMessage);
+      worker.onerror = afterPress(
+        (event) => {
+          if (worker !== mine) return; // (stopped meanwhile)
+          // A worker that failed (it could not load, or crashed) is not reused.
+          worker.terminate();
+          worker = null;
+          finish("failed", { message: event.message || "The checks' worker could not start (model-checks-worker.js did not load)." });
+        },
+        (event) => event.preventDefault?.(),
+      );
     }
     return worker;
   }

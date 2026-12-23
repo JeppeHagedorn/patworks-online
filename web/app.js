@@ -13,6 +13,7 @@ import { asciiMinus, acceptMinusSign } from "./analysis.js";
 import { BATCH_UNITS, batchCodes, batchDigest, batchSummary, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, digest32, errorsOf, leakedBatches, sharedBatches, suggestPattern, wholeBatchFolds } from "./batches.js";
 import { readBatchTable } from "./csv.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
+import { isPressed, released, watchPresses, whenReleased } from "./press.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
@@ -965,7 +966,7 @@ function showBlindState(next) {
     if (state.selected?.set === "test") state.selected = null;
     concealOutputs();
   }
-  if (result && !holdWrites) queueMicrotask(() => result && update());
+  if (result && !holdWrites) queueMicrotask(() => whenReleased(() => result && update()));
 }
 
 /** The exclusions of the last fit asked for, to know whether the model on screen (or coming) follows the log. */
@@ -1443,7 +1444,13 @@ const summaryGain = (record) => {
   return sizeOf(ownBlind) + sizeOf(ownCuration) - (260 + kept) - (ownBlind.length ? 340 : 0);
 };
 
+let warningWaits = false;
 function showStorageWarning() {
+  if (isPressed()) {
+    if (!warningWaits) whenReleased(() => ((warningWaits = false), showStorageWarning()));
+    warningWaits = true;
+    return;
+  }
   updateOutdated();
   const box = $("storage-warning");
   if (!box) return;
@@ -2131,7 +2138,7 @@ function logCuration(entry, words, refusal) {
   // A new decision is refused once the page is outdated; one already under
   // way when it turned outdated is completed (stored, see writeRecord).
   if (outdated) return Promise.resolve(false);
-  return withStudyLock(studyKey, () => {
+  const logged = withStudyLock(studyKey, () => {
     if (isElsewhere(studyKey)) return `Not recorded (${words}): ${ELSEWHERE}`;
     // Without a stored secret nothing can be signed: the decision is refused.
     if (!secret({ create: true })) {
@@ -2147,8 +2154,18 @@ function logCuration(entry, words, refusal) {
     const { curation, exposure } = curationEntries(entry, words);
     if (!curation) return false;
     const ok = commitNow({ curation: [curation], exposures: exposure ? [exposure] : [], audit: state.audit || Boolean(exposure) });
-    if (ok && exposure) updateBlind();
+    if (ok && exposure) whenReleased(updateBlind);
     return ok;
+  });
+  // What the page then says and fits waits for the end of a press (with the lock given back).
+  return logged.then(async (outcome) => {
+    if (!isPressed()) return outcome;
+    operations++;
+    refreshBusy();
+    await released();
+    operations--;
+    refreshBusy();
+    return outcome;
   });
 }
 
@@ -3878,11 +3895,7 @@ async function compute() {
   const classes = state.model === "plsda" ? state.classes : null;
   // The study's batches, as this fit uses them (null without batches: nothing below then concerns them).
   const batch = batchRequest();
-  // What the settings alone decide is shown now, not when the result comes, which so moves nothing under a finger.
-  reserveRoom(batch);
-  syncBatchControls();
-  $("cv-folds").disabled = state.cvMethod === "loo";
-  $("cv-seed-label").hidden = state.cvMethod !== "kfold";
+  const mine = ++revision;
   const settings = {
     first,
     last,
@@ -3896,11 +3909,19 @@ async function compute() {
     numComponents: state.lv,
     pcaComponents: PCA_COMPONENTS,
   };
-  const mine = ++revision;
   const fittedOn = { study, dataset: studyDataset, beforeBatches: copyOfBefore() };
   fitting = mine;
-  modelChecks?.refresh(); // the settings now differ from the model shown
-  transferCard?.refresh();
+  // What the settings alone decide is shown now, not when the result comes, which so moves nothing under a finger. (Pressing
+  // a button is also what leaves the field typed in, and so asks for a fit: then it is shown once that press is over.)
+  whenReleased(() => {
+    if (mine !== revision) return; // (a newer fit shows its own)
+    reserveRoom(batch);
+    syncBatchControls();
+    $("cv-folds").disabled = state.cvMethod === "loo";
+    $("cv-seed-label").hidden = state.cvMethod !== "kfold";
+    modelChecks?.refresh(); // the settings now differ from the model shown
+    transferCard?.refresh();
+  });
   const request = {
     preprocess: state.preprocess,
     model: state.model,
@@ -3917,28 +3938,30 @@ async function compute() {
     revision: mine,
     batch,
   };
+  // Settings that cannot be fitted: `refuse` says why.
+  let refuse = null;
   // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
   const axisProblem = preprocessAxisProblem(state.preprocess, study.axis.slice(first, last), info().axisUnit ?? "");
+  const left = ranges ? study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length : MIN_WINDOW_COLUMNS;
   if (axisProblem) {
-    setBusy(false);
-    fitFailed(mine);
-    showPreprocessing(state.preprocess, state.model, windowContext());
-    showError("The model could not be fitted.", ` ${axisProblem}`);
-    return false;
+    refuse = () => {
+      showPreprocessing(state.preprocess, state.model, windowContext());
+      showError("The model could not be fitted.", ` ${axisProblem}`);
+    };
+  } else if (left < MIN_WINDOW_COLUMNS) {
+    refuse = () => showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
+  } else if (state.model === "plsda" && !classesUsable(classes)) {
+    refuse = () => showError("The model could not be fitted.", ` PLS-DA needs classes: ${hasResponse() ? "choose the class column or thresholds on the reference values under Classes" : "this study has no class column"}.`);
   }
-  if (ranges) {
-    const left = study.axis.slice(first, last).filter((v) => ranges.some(([lo, hi]) => v >= lo && v <= hi)).length;
-    if (left < MIN_WINDOW_COLUMNS) {
-      setBusy(false);
-      fitFailed(mine);
-      showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
-      return false;
+  if (refuse) {
+    if (isPressed()) {
+      setBusy(true);
+      await released();
+      if (mine !== revision) return "superseded";
     }
-  }
-  if (state.model === "plsda" && !classesUsable(classes)) {
     setBusy(false);
     fitFailed(mine);
-    showError("The model could not be fitted.", ` PLS-DA needs classes: ${hasResponse() ? "choose the class column or thresholds on the reference values under Classes" : "this study has no class column"}.`);
+    refuse();
     return false;
   }
   setBusy(true);
@@ -3948,6 +3971,7 @@ async function compute() {
       // (Shuffled batches wait for the engine's extras module.)
       folds = await batchFolds(batch);
     } catch (error) {
+      await released();
       if (mine !== revision) return "superseded";
       setBusy(false);
       fitFailed(mine);
@@ -3960,6 +3984,8 @@ async function compute() {
     Object.assign(batch, found);
     // A batch on both sides needs a reason (a study of one batch can only be labelled).
     if (batch.leaked?.of > 1 && !batch.reason) {
+      await released();
+      if (mine !== revision) return "superseded";
       setBusy(false);
       fitFailed(mine);
       fitError = leakText(batch.leaked);
@@ -3974,15 +4000,16 @@ async function compute() {
     const { foldIds, ...fields } = batchFields(batch, given);
     Object.assign(settings, fields);
     if (foldIds) settings.cv.foldIds = foldIds;
-    reserveRoom(batch); // (what the folds do to the batches is known now, and still before the result)
+    whenReleased(() => mine === revision && reserveRoom(batch)); // (what the folds do to the batches is known now, and still before the result)
   }
-  if (!$("batch-refusal").hidden) showBatchRefusal(null);
+  if (!$("batch-refusal").hidden) whenReleased(() => mine === revision && showBatchRefusal(null));
   let next;
   try {
     // The classification view is loaded before its first result arrives.
     if (state.model === "plsda") await loadClassView();
     next = await runAnalysis(settings, mine);
   } catch (error) {
+    await released();
     if (mine !== revision || error instanceof Superseded) return "superseded";
     setBusy(false);
     fitFailed(mine);
@@ -4030,6 +4057,8 @@ async function compute() {
     else if (batch) syncBatchControls();
     return false;
   }
+  // The result waits for the end of a press (press.js); newer settings may have overtaken it meanwhile.
+  await released();
   if (mine !== revision) return "superseded";
   // An exclusion or restore decided, here or in another tab, while no model was on screen: fitted with it before anything is drawn (modelFollowsLog did not).
   if (!result && !holdWrites && requestedCuration !== curationKey(state.excluded, state.excludedRanges)) return compute();
@@ -6907,6 +6936,7 @@ function createCharts() {
 // ---------------------------------------------------------------- controls
 
 function bindControls() {
+  watchPresses();
   $("controls").addEventListener("submit", (event) => event.preventDefault());
   // The Preprocessing card composes one token (prep-card.js).
   attachPreprocessingCard((token) => {
@@ -7031,18 +7061,21 @@ function bindControls() {
   // stored record lacks (keeping the stored blind state), so no entry is
   // lost while any tab has it; a newer generation (a removal) replaces what
   // this page holds.
+  let storageWaits = false; // (one followStorage for all that came during a press)
   window.addEventListener("storage", (event) => {
     if (!study?.info) return;
     for (const [key, cached] of recordCache) {
       if (event.key === null || [recordKey(key), legacyKey(key, "exposures"), legacyKey(key, "logs:v3"), asideKey(key)].includes(event.key)) cached.trusted = false;
     }
     if (event.key !== null && ![recordKey(info().key), legacyKey(info().key, "exposures"), legacyKey(info().key, "logs:v3"), asideKey(info().key)].includes(event.key)) return;
-    // While a saved analysis is being opened, another tab's change waits; it is followed once the file is stored.
-    if (holdWrites) {
-      storageChangedWhileOpening = true;
-      return;
-    }
-    followStorage();
+    if (storageWaits) return;
+    storageWaits = true;
+    whenReleased(() => {
+      storageWaits = false;
+      // While a saved analysis is being opened, another tab's change waits; it is followed once the file is stored.
+      if (holdWrites) storageChangedWhileOpening = true;
+      else followStorage();
+    });
   });
   // A newer build in another tab says so; this one then stops writing.
   // Not a security boundary (any script of this origin can post here, or
@@ -7954,7 +7987,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 11;
+const OFFLINE_PROTOCOL = 12;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -8755,7 +8788,7 @@ function splitHost() {
         leavable: (Boolean(result) || !computing) && !holdWrites && !splitBusy && !outdated,
       };
     },
-    select: (def) => splitSelection(def, splitBase().dataset),
+    select: (def) => splitSelection(def, splitBase().dataset).finally(released), // (the card is above the settings)
     // Every distinct proposal shown is noted (signed), and counted in the entry of the split applied.
     previewed: (testIds) => addNote(splitBase().info.key, "preview", splitDigest(testIds)),
     clean: cleanSplit,
@@ -9175,7 +9208,7 @@ async function start(saved) {
     logCsv: (which) => logCsv(which),
     logLines: (which) => (which === "blind" ? state.exposures.map(blindLogText) : state.curationLog.map((entry) => curationLogText(entry, shortTime))),
     state: () => structuredClone(state),
-    engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
+    engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, busy: Boolean(engine.busy), drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),
     // For checks: make every request wait `delay` ms in the worker and stop one after `watchdog` ms (0, 0: as normal);
