@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2579 kB (899 kB gzipped) and 531 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`). Both are downloaded once and kept for offline use: installing the offline copy downloads 1149 kB of gzipped WebAssembly and 58 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.6-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA, whose bindings come later, 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped). |
+| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2630 kB (913 kB gzipped) and 564 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); missing values inside PLS and PLS-DA; the Python export (`pw.exportModel`, `pw.exportBundle`). Both are downloaded once and kept for offline use: installing the offline copy downloads 1163 kB of gzipped WebAssembly and 60 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.6-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -2402,6 +2402,11 @@ await fitted.transform(test);                 // scores (pls(), pcr())
 await fitted.predictionDiagnostics(test);     // PATworks' diagnostics(X, Y) of MLR/PCR: predictions, residuals, metrics
 await fitted.score(test, { sampleWeights });  // R² (PLS.score; LinearRegressor.score for pcr(), mlr())
 
+// Missing values inside pls() and plsda(): see "Missing values in pls() and plsda()" below.
+const holed = await pw.pipeline(pw.pls({ components: 3, missingX: "em" })).fit(gappedCal);
+holed.imputation;                             // converged, numIterations, maxAbsImputed, missingEntries, ...
+await holed.predict(gappedTest);              // rows with gaps by "tsr"; { missingX: "pmp" } or "error" on request
+
 // sampleDiagnostics of plsda() and kernelPls() pipelines, modelContributions of one SIMCA class.
 await (await pw.pipeline(pw.snv(), pw.plsda({ components: 3 })).fit(classedCal)).sampleDiagnostics(classed, { response: 2 });
 await (await pw.pipeline(pw.snv(), pw.kernelPls({ components: 3 })).fit(cal)).sampleDiagnostics(beer);
@@ -2450,6 +2455,62 @@ and DSPLS from fitSIMPLS.m with orthonormal scores (T'T = I), XWeights the
 NIPALS weights for every algorithm, and the same coefficients, predictions,
 T², Q and VIP as algorithm 1 to rounding; the fitted model is fitted in the
 extras module and rebuilt in the start module from its state.
+
+### Missing values in pls() and plsda()
+
+`pls({ components, missingX: "em" })` and `plsda({ components, missingX: "em" })`
+fit spectra with gaps (NaN) when no step comes before the model, as
+`regression.PLS` and `classification.PLSDA` with `MissingX="em"` (Rust `em`,
+`pls_missing`): the gaps start at the column means and are replaced by the
+reconstruction of the model with the asked components until their relative
+change is at most `tolerance` (10⁻⁸), at most `maxIterations` (500) times.
+`fitted.imputation` has the fields of a `pw.pca()` fit (`converged`,
+`terminationReason`, `numIterations`, `lastRelativeChange`, `maxAbsImputed`,
+`maxAbsObserved`, `numMissing`, `missingFraction`, `missingEntries`,
+`imputedValues`), and is null without the option. On complete spectra the
+model has the bits of the plain one. A model that stops at `maxIterations` is
+kept, with a warning; judge it as described for the PCA above.
+
+New rows with gaps are predicted from scores estimated by "tsr" after such a
+fit; `{ missingX: "pmp" }` or `"error"` chooses otherwise, in `predict`,
+`transform`, `diagnostics` and `predictionDiagnostics`. A model of complete
+spectra takes "pmp", and "tsr" when fitted with `storeCovariance: true`
+(`fitted.covarianceFactor`; `plsda()` has no such option, as in PATworks).
+Rows without gaps keep their predictions to the bit. `diagnostics` gives such
+a row T² of its estimated scores, Q over the observed variables (so on the low
+side of its limit) and `numMissing`. The option is refused when a step comes
+before the model: gaps have to be filled before that step, by
+`fittedImputerStep()`.
+
+`crossValidate` imputes every fold's training rows on their own and predicts
+the held-out rows by "tsr". `emConverged` has one value per fold and
+`emConvergence` one row per fold with an imputing model. There is no curve
+over component counts, since each count has an imputation of its own
+(`curveNote`): compare counts by `gridSearch`. That and `randomSearch` fail a
+candidate with a fold that did not converge (`EM_NOT_CONVERGED`,
+`patworks:modelSelection:EMNotConverged`), unless `allowNonconvergedEM: true`.
+
+It is not better by itself than a simpler fill. On the beer spectra of the
+lesson beerImputationCheck (73 wavelengths, every 19th value missing, 3
+components, 5 folds) the RMSECV is 0.933 % Plato with "em", 0.891 with column
+means before a PLS that predicts by "tsr", and 0.935 with complete spectra.
+
+Checked by `tools/check_missing.mjs` (79 checks) against
+`missing_reference.json` (`tools/make_missing_reference.py`: NIPALS with
+deflation and the normal equations of TSR, no route shared with the engine;
+18 cases, four algorithms: the same iteration counts, imputed values to
+7·10⁻¹⁵, coefficients 5·10⁻¹⁴, TSR and PMP predictions 2·10⁻¹⁵ and scores
+6·10⁻¹⁵, relative, limit 10⁻¹²), against the results PATworks prints for its
+two missing-data lessons and the assertions of its tests that need no random
+numbers of MATLAB (`missing_patworks.json`), and against leaks between folds:
+gaps added to a held-out row, in variables that have gaps in training rows,
+change not one bit of the fold's coefficients or of another row's prediction,
+for 15 models; `crossValidate`, `gridSearch` and `imputedCrossValidate` equal
+the refit by hand in predictions and scores, bit for bit, for nine recipes of
+four candidates.
+
+### Linear and sample diagnostics
+
 `predictionDiagnostics()` and `score()` port `LinearRegressor.diagnostics`
 (with `predictionMetrics`), `LinearRegressor.score` and `PLS.score`;
 `latentVariables()` of a pcr() pipeline gives its XScores, XLoadings,
@@ -2934,16 +2995,22 @@ items in `supervised_pipeline.rs`; all in the extras module):
   fold's rows with their `dataset.groups`; mode "within" centres every row by
   its own group's mean, at predict too (a group absent from the fit is
   `UnseenGroup` unless `unseenGroup: "centroid"`; no groups,
-  `MissingGroupLabels`).
+  `MissingGroupLabels`). It goes before every model. In mode "within" a
+  cross-validation that holds out whole groups therefore stops, and says so.
 - **fittedImputerStep({ strategy, allMissing, fillValue })** is FittedImputer
-  in a pipeline: as the first step of a `pls()`, `pcr()` or `mlr()` pipeline
-  it lets `fit`, `predict` and `crossValidate`, and the fitted pipeline's
+  in a pipeline: as the first step before any model it lets `fit`, `predict`
+  and `crossValidate`, and a fitted `pls()`, `pcr()` or `mlr()` pipeline's
   `transform`, `score` and `predictionDiagnostics` (PATworks' Pipeline
   transform, score and diagnostics) and `latentDiagnostics` (reference, test
   and validation rows), take spectra with NaN, the fill values
   learned in each fit (each training fold). `gridSearch`, `randomSearch` and
   `nestedValidate` take such spectra too: a candidate that starts with the
   imputer is scored as `crossValidate` scores it, any other fails alone.
+  So do `plsPathSearch`, `plsdaPathSearch`, `screenPLS`, `permutationTest`,
+  `splitConformal`, `predictionEnsemble` (the imputer in every member) and
+  `selectSamples`, an extension of this port (see *Differences from
+  PATworks*). `bootstrapPLS`, `bootstrapPCA`, the interval searches,
+  `mccvOutlierMap`, the deletion refit and `batchMonitor` refuse the step.
   Infinite values are still
   refused (`InvalidMissingData`), and so are missing reference values. The
   diagnostics whose PATworks functions take finite matrices only
@@ -2951,8 +3018,9 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `plsInnerRelations`, `limitOfDetection`) refuse NaN spectra
   (`NON_FINITE`), as PATworks does. **imputedCrossValidate(template,
   data, { imputer, ...crossValidate's options })** runs that
-  cross-validation for a template without the step (default imputer:
-  column means).
+  cross-validation for a template without the step, with any model of
+  `crossValidate` (default imputer: column means). Put the imputer before
+  `groupCenterStep()`: the other order refuses gaps, as PATworks'.
 - **vipSelector(fitted, { threshold })** and **srSelector(fitted, {
   threshold, center })** are VIPSelector and SRSelector as pipeline steps:
   the VIP of the fitted `pls()` pipeline (computed when the step is made) or
@@ -4869,8 +4937,10 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   These run the candidates through `fitPreprocessing` and one PLS-DA fit per
   count; plain candidates with a metric name keep the engine's path search.
   Selector and orthogonal-filter candidates stay refused
-  (`UNSUPPORTED_PIPELINE`): PATworks' selectors refuse class labels; so do
-  GroupCenter and FittedImputer candidates, as before a `plsda()` model.
+  (`UNSUPPORTED_PIPELINE`): PATworks' selectors refuse class labels.
+  GroupCenter and FittedImputer candidates are refitted on each split too,
+  the held-out rows with their groups; on spectra with NaN a candidate
+  without the imputer first fails alone.
 - `screenPLS(..., { groups })`: without split options the folds are
   venetian over whole groups, min(5, groups) of them (runScreen's default);
   with them a fold that splits a group is `GROUP_LEAKAGE`. `foldIds` is
@@ -4976,9 +5046,10 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
   or `pooledScore`; `scores` from `plsda()` only, `foldScores` and
   `meanScore` from the other three only).
 - `gridSearch`, `randomSearch` and `nestedValidate` take NaN spectra, as
-  PATworks 432f9a3: a candidate whose first step is `fittedImputerStep` is
+  PATworks 432f9a3: a candidate whose first step is `fittedImputerStep`, or
+  a `pls()` with `missingX: "em"` and no step before it, is
   scored as `crossValidate` of that pipeline (the same out-of-fold
-  predictions to the bit); any other fails alone (`status: "failed"`,
+  predictions to the bit, and since wave 10 the same pooled RMSE); any other fails alone (`status: "failed"`,
   `errorCode: "NON_FINITE"`, and the new `errorId:
   "MATLAB:validators:mustBeFinite"`), and when all fail the search is
   `NoSuccessfulCandidates` naming that id. Infinite spectra and missing
@@ -5873,6 +5944,12 @@ fails when a number differs by more than `absTol` + `relTol` x |expected|
 | `allowTrainingData` | PATworks' disclosure guard: without it a model that must carry training spectra (nonlinear LS-SVM) is refused as `TRAINING_DATA_EXPORT`. The port exports no such model yet, so with it the answer is `UNSUPPORTED_EXPORT` |
 | `allowNonconvergedEM` | accepted for PATworks' sake; the exportable models of the port have no EM fit, so it changes nothing |
 
+**After an imputation.** A `pls()` fitted with `missingX: "em"` is exported as
+the model it is, and its code refuses NaN. If the imputation did not
+converge, the export is refused (`NONCONVERGED_EM`) unless
+`allowNonconvergedEM: true`; `report.em` and `EM` in `manifest.json` say how it
+went. `calibration` rows may keep NaN exactly where the fit imputed.
+
 **What can be exported.** `pls` (every algorithm), `pcr` and `mlr` after any
 of: SNV, MSC (mean or median, weights), Savitzky–Golay, Norris–Williams,
 MeanFilter, MeanCenter, StandardScaler, ParetoScaler, VastScaler,
@@ -6363,7 +6440,7 @@ node tools/check_glucose.mjs
 | `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. Raw WebAssembly binding `Pls2Model` (no JS pipeline: datasets carry one response). |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `pca_model`, `missing` | `decomposition.PCA` (all deterministic options), `+internal/missingStart.m`, `covarianceFactor.m`, `missingScores.m` | Fraction counts, whitening, "covariance_eigh", the covariance factor, EM imputation, TSR and PMP. JS: `pw.pca()`. |
-| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. Rust only: no JavaScript API yet. |
+| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. JS: `pls({ missingX, maxIterations, tolerance, storeCovariance })`, `plsda({ missingX, maxIterations, tolerance })`, `fitted.imputation`, `predict(data, { missingX })`; several responses only in the raw binding `GappedPls2`. |
 | `pls_algorithms` | `regression.PLS` `Algorithm`, `fitSIMPLS.m` | "ikpls2", "simpls", "dspls" for one response. JS: `pls({ algorithm })`. |
 | `model_completions` | `diagnostics.sampleDiagnostics` (`plsdaStatistics`, `kernelStatistics`), `modelContributions` (`Class=`), `LinearRegressor.diagnostics`, `predictionMetrics.m`, `score` | JS: `fitted.sampleDiagnostics()` of plsda() and kernelPls(), `fitted.modelContributions({ class })` of simca(), `fitted.predictionDiagnostics()`, `fitted.score()`. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
@@ -6730,8 +6807,8 @@ identifiers. Indices and fold numbers are 0-based.
     it the edges and counts would not fit in a browser's memory.
   - Option names and table column names ignore case, so two names that
     differ only in case are refused rather than one silently winning.
-- **Not ported:** single precision, missing-value handling outside
-  `pw.pca()` (`missingX`), the FittedImputer step (in searches too) and `imputedCrossValidate`,
+- **Not ported:** single precision, missing reference values
+  (`MissingY="omit"`),
   `ScoreTolerance` outside the path searches (`plsPathSearch`,
   `plsdaPathSearch`), the diagnostic outputs of the ported steps (`despike`
   details), and the PATworks methods docs/PORTING.md lists as not ported.
@@ -6760,6 +6837,21 @@ identifiers. Indices and fold numbers are 0-based.
   than PATworks' `InvalidResponses` error (the page and scripts relied on
   this before the metrics were ported); the Rust `metrics::evaluate` refuses
   them as PATworks does.
+- **Missing values.** Spectra with NaN run behind a leading
+  `fittedImputerStep()` on more routes than in PATworks: `permutationTest`,
+  `splitConformal`, `predictionEnsemble`, `screenPLS`, `plsPathSearch`,
+  `plsdaPathSearch` and `selectSamples` take them here, and PATworks refuses
+  NaN there whatever fills it. The imputer is refitted in each of their fits,
+  so no held-out row touches the fill values; a resample in which a variable
+  has no observed value fails as any other failed fit. They do not take
+  `missingX: "em"`, having no place to report an imputation that stopped.
+  `imputedCrossValidate` with `strategy: "interpolate"` interpolates along
+  the axis, as the step does; PATworks' function does so along the variable
+  numbers, which on an uneven axis moved predictions by up to 6·10⁻⁴ of a
+  response of order 1. TSR is computed from a direct factor of the
+  covariance instead of a singular value decomposition: equal up to rounding.
+  Where PATworks warns while a search or a cross-validation runs, the text is
+  in the result's `warnings`.
 - **PLS-DA and the classification metrics.** Labels are numbers or
   strings: MATLAB's logical, integer-typed and categorical labels have no
   counterpart (use numbers or text; PATworks orders categorical classes by
@@ -6767,7 +6859,7 @@ identifiers. Indices and fold numbers are 0-based.
   Dataset classes may not be empty strings (PATworks' `PLSDA` accepts `""`
   as a class; `classificationReport` reads it as "not assigned"). `plsda()`
   needs `components`, like `pls()` (PATworks defaults to 2). Not ported:
-  `MissingX`, single precision, `diagnostics()` of a PLS-DA pipeline
+  single precision, `diagnostics()` of a PLS-DA pipeline
   (refused, `UNSUPPORTED_MODEL`; `sampleDiagnostics` is ported, wave 8),
   metadata. `plsdaPathSearch` takes fold ids and any makeSplits design
   (`splits`), metric names or scoring callbacks and `groups` (model-selection
