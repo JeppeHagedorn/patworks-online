@@ -671,8 +671,9 @@ function refusalOf(route, steps, m) {
  *             "numeric" when the model or any step needs numbers, else "none"
  *   rows      the per-row fields the steps read
  *   prefix    how many leading steps learn nothing and may run once
- *   loop      "engine-plain", "engine-chain" or "refit" (undefined for a
- *             route without held-out rows)
+ *   loop      "engine-plain", "engine-chain" or "refit": the engine's loop over
+ *             the folds, or refitFolds of patworks.js, which fits each fold here
+ *             (undefined for a route without held-out rows)
  */
 export function planOf(template, route, about = {}) {
   const r = ROUTES[route];
