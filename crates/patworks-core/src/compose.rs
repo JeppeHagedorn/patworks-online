@@ -227,7 +227,7 @@ impl Columns {
                 };
                 let fitted = selector
                     .fit(input, layout.axis.as_deref())
-                    .map_err(|e| columns_error(e.message))?;
+                    .map_err(|e| columns_error(e.message.clone()))?;
                 return Ok(match fitted.kept_columns() {
                     Some(kept) => kept.to_vec(),
                     None => (0..width).collect(),

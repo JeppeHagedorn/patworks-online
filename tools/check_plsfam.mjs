@@ -288,6 +288,20 @@ for (const c of upstream.interval) {
   }
   truth(`PATworks: ${c.name}`, !problems.length, problems.join(", "));
 }
+{
+  // A flat spectrum that only MSC inside a fold finds (Savitzky-Golay is first):
+  // the row of the data, whether it trains or is held out, not its place in the fold.
+  const X = Array.from({ length: 20 }, (_, i) => Array.from({ length: 30 }, (_, j) => (i === 13 ? 2 : 1 + 0.1 * i + Math.sin(0.5 * j + i) * (1 + 0.05 * i) + 0.02 * j * ((7 * i) % 5))));
+  const data = datasetOf(X, X.map((_, i) => i + Math.sin(i)));
+  const steps = [pw.savgol({ window: 3, polyOrder: 1 }), pw.msc()];
+  for (const [how, foldIds] of [["in training", X.map((_, i) => i % 4)], ["held out", X.map((_, i) => (i === 13 || i === 15 ? 0 : 1 + (i % 3)))]]) {
+    for (const search of ["intervalPLSSearch", "multiIntervalPLSSearch"]) {
+      let error;
+      await pw[search](data, { width: 10, components: [1, 2], steps, foldIds, errorAction: "error" }).catch((e) => (error = e));
+      truth(`${search}, a flat spectrum ${how}: FLAT_SPECTRUM names it`, error?.code === "FLAT_SPECTRUM" && error.details.ids.join() === "R14" && error.message === "MSC is undefined for flat spectra: R14.", `${error?.code}: ${error?.message} ${JSON.stringify(error?.details)}`);
+    }
+  }
+}
 typed('strategy "genetic": NOT_PORTED', await expectError("NOT_PORTED", () => pw.multiIntervalPLSSearch(cal, { width: 100, strategy: "genetic" })));
 typed("physicalIntervals and width: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.intervalPLSSearch(cal, { width: 100, physicalIntervals: [[1100, 1300]] })));
 typed("an exhaustive search over budget: BUDGET_EXCEEDED", await expectError("BUDGET_EXCEEDED", () => pw.multiIntervalPLSSearch(cal, { width: 50, strategy: "exhaustive", maxIntervals: 3 })));

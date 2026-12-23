@@ -216,6 +216,17 @@ console.log("\nErrors and contracts:");
   check("refitRows: only those rows refitted", last.every((r) => (r.id === "C3" || r.id === "C7" ? r.refitStatus === "ok" && Number.isFinite(r.cooksDistance) : r.refitStatus === "not-requested" && Number.isNaN(r.cooksDistance))));
   const all = await fitted.regressionInfluence(cal, { method: "refit" });
   check("refitRows: a row's value equals the one of a run over every row", last.filter((r) => r.refitStatus === "ok").every((r) => r.cooksDistance === all.paths[2].rows.find((x) => x.id === r.id).cooksDistance));
+  {
+    // Without D0, centring leaves D5 flat (it is the mean of the others) and SNV
+    // stops: the failure names row 5 of the data, not its place among the rest.
+    const X = Array.from({ length: 9 }, (_, i) => Array.from({ length: 6 }, (_, j) => ((3 * i + 5 * j + i * j) % 7) + 0.5 * ((i * i * (j + 1)) % 4)));
+    X[5] = X[5].map((_, j) => X.reduce((t, row, i) => (i === 0 || i === 5 ? t : t + row[j]), 0) / 7 + 1);
+    const data = new pw.Dataset({ X: Float64Array.from(X.flat()), y: Float64Array.from(X, (_, i) => Math.sin(i)), axis: Float64Array.from({ length: 6 }, (_, j) => j), ids: X.map((_, i) => `D${i}`), roles: Array(9).fill("calibration"), sourceRows: X.map((_, i) => i) });
+    const centred = await pw.pipeline(pw.meanCenter(), pw.snv(), pw.pls({ components: 1 })).fit(data);
+    const { refitFailures } = await centred.regressionInfluence(data, { method: "refit" });
+    check("a refit that fails names the row of the calibration data", refitFailures.length === 1 && refitFailures[0].id === "D0" && /\brow 5 \(0-based\)/.test(refitFailures[0].message), JSON.stringify(refitFailures));
+    centred.dispose();
+  }
   const full = await fitted.sampleDiagnostics(beer);
   const own = await fitted.sampleDiagnostics(cal);
   check("sampleDiagnostics: other rows never change the training rows", own.rows.every((r, i) => JSON.stringify(r) === JSON.stringify({ ...full.rows[i] })));

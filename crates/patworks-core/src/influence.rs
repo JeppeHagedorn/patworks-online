@@ -816,7 +816,7 @@ fn influence_refit(
                 for s in status.iter_mut() {
                     s[row] = RefitStatus::Failed;
                 }
-                errors[row] = Some((error.id.to_string(), error.message));
+                errors[row] = Some((error.id.to_string(), error.message.clone()));
             }
         }
     }
@@ -840,7 +840,8 @@ fn deleted_fit(
     let keep: Vec<usize> = (0..n).filter(|&i| i != row).collect();
     let (fitted, x_train) = plan
         .preprocessing
-        .fit_transform(&plan.x.select_rows(&keep), plan.axis)?;
+        .fit_transform(&plan.x.select_rows(&keep), plan.axis)
+        .map_err(|e| e.remap_rows(&keep))?;
     let query = fitted.transform(plan.x)?;
     if x_train.rows != keep.len() || query.rows != n {
         return Err(Error::new(
