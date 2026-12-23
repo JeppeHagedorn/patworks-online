@@ -365,7 +365,9 @@ have with the settings asked for and those of the model on screen
 (`reserveRoom` in `web/app.js`), in every kind of study. Within a study that
 room only grows, because pressing a button right after typing in a field is
 also what starts a fit; so there can be empty lines at the foot of a tile, such
-as those of the van der Voet rule after you have left it. (The line about the
+as those of the van der Voet rule after you have left it. While a locked study
+holds test results back, the blind mode box has the room of its longest sentence,
+and *Lock* keeps its place when there is nothing to lock. (The line about the
 batches loses its room when the batches are taken away, as it is hidden then.) That room, and the
 fields a cross-validation needs, are set when the fit is asked for, not when
 its result comes.
@@ -539,7 +541,7 @@ stored, in turn.
 The blind state of a record follows one rule, in every write and in what
 every tab shows. A change of the blind state made in a tab (Lock, blind
 mode on or off, *Blind again*, or a saved analysis made in blind mode
-opened on a page that is not hidden) is owed to the record until a write has
+opened on a page that is not hidden and has no locked model) is owed to the record until a write has
 decided it, in the order made, also when its write failed for want of
 room. A change that hides (*Blind again*, blind mode on) always applies,
 whatever was written since. A change that reveals (Lock, blind mode off)
@@ -643,8 +645,10 @@ room) asks first, then, in the study's lock and from the latest log (with
 what other tabs recorded while the question was open), saves the analysis
 with both logs in full and replaces this study's
 own entries by one signed summary per log: what is excluded, with the
-reasons, whether test results had been seen, and whether this browser had
-locked. Nothing in effect changes, the full history is in the saved file,
+reasons, whether test results had been seen, whether this browser had
+locked, and the settings of the model locked last and of the last one shown, so
+that the study still opens with its locked model. (Logs that an earlier version of the page
+summarised do not name it: the page then says so.) Nothing in effect changes, the full history is in the saved file,
 and opening that file later adds nothing the summary covers (own entries up
 to its sequence number are not taken again). Another study's logs are
 summarised the same way after their full history is downloaded (a JSON file
@@ -701,8 +705,9 @@ more room at the cost of making every write asynchronous and a migration.
 
 ## Blind mode
 
-Tick *Blind* under *Test set* (or open the page with `?blind=1`) to choose the
-model without seeing the test set. RMSEP, R², bias, test residuals, the error
+Tick *Blind* under *Test set* to choose the
+model without seeing the test set. (Or open the page with `?blind=1`: beer then
+starts blind until a model has been locked in this browser.) RMSEP, R², bias, test residuals, the error
 ranking, test reference values (in tooltips, tables and the CSV) and the
 extract colouring of the test spectra and scores are hidden; the axes and the
 colour scale are computed from the calibration beers alone. Cross-validation
@@ -741,6 +746,27 @@ hides them again and clears earlier script output, but the log stays. Blind mode
 merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
+
+A study in which a model was locked opens with that model (the one locked last)
+and its test results, and opening it adds nothing to the log; the page says when
+the model was locked. If that model cannot be built any more, because samples or
+ranges were excluded or restored since or because it had other batches, another
+one opens whose test results were seen here: the locked settings with the
+exclusions of now, else the last one seen. The page names the locked model and
+says why. If none was seen, the locked settings open with their test results held
+back: the study stays locked, but only a model whose test results were seen in
+this browser shows them, until you lock again. The blind mode box says why. The same holds
+for an address that names a model (`?lv=8`) and for a saved analysis with hidden
+test results that is opened in a locked study. Only *Blind again*, or ticking *Blind*, takes
+a lock back; the study then opens as one that was never locked, hidden. With
+blind mode off nothing is held back.
+
+When a model of beer is locked, the settings and `blind` leave the address, so a
+tab that Safari loads again shows the locked model and not the one the address
+named. The number of components comes back with the way it was chosen (lowest RMSECV, van der
+Voet, by hand). Where that is not known, as for a model locked with an earlier version of the page, the
+tile says "kept from the log".
+
 The *Sample diagnostics* card withholds the test references from its
 computation while they are hidden (see *Outliers*). So does the *Calibration transfer* card,
 whose RMSEPs, once shown, are logged with the transfer (see *In the page:
@@ -1022,7 +1048,8 @@ the exclusions of the study on screen carried over (each a signed
 in use for a file is the latest of these entries over all its splits (by
 sequence number), so a reload, opening the file again and *Back to beer*
 come back to it. The page then refits with the new roles and keeps the model
-settings. Applied again, a split keeps its own blind state and lock. Before
+settings. Applied again, a split keeps its own blind state and lock, and opens
+with the model locked for it; so do the file's roles when they are restored. Before
 leaving a split the page reads the logs afresh, in the lock: a tab whose
 split was changed in another tab refuses (reload to continue), also when both
 were asked at the same moment: one tab at a time changes the split of a file.
@@ -5170,7 +5197,8 @@ shows the typed reason; one that was not kept is asked for again, for the design
 that the controls and the message then name. A design by row that was used with
 batches given in the page is not one for the file's own column: where it divides
 the column's batches, the file opens with those kept whole, and says so; where it
-does not (one batch only, a batch per row), it opens as it was. A typed reason
+does not (one batch only, a batch per row), it opens as it was. (For a locked
+study the blind mode box says it.) A typed reason
 also goes along when another split is applied or the file's roles restored. An
 old file or study opens with its design by row and the page's own label for it;
 that label is not a reason, so other rows chosen under that design are refused
@@ -5223,15 +5251,16 @@ has the field `b:` and a digest of which rows share a batch at the end of its
 key. The unit and the reason are not in the key; they change no fitted
 number. A saved analysis lists `"batches"` in `requires`. A file from before
 opens with its own design by row, labelled, and so does a study this browser
-has logs of. Such a design has every row equal, as it had then; with any
+has logs of. A study with a locked model opens with that model (see
+[Blind mode](#blind-mode)), in the unit it was locked with. Such a design has every row equal, as it had then; with any
 other design (batches kept whole, a new split) the unit is every batch equal
 again, unless you chose one. The settings such a study brings with it are its own: the study
-opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
-the model fitted at opening is not one whose test results were
-seen here, the test set is hidden again. That also holds for a file without a
-batch column that was locked with batches given in the page (one per row too),
-as it opens without them. Setting the same batches again does not show its
-results; locking does. A split that is applied, or left, while its log is held up
+opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. A model
+locked with batches given in the page cannot come back with the file, which opens
+without them or with its own column (unless each row was its own batch: that is
+the design by row itself): the page opens the last model seen here that
+does not need them, or holds the test results back, and says why. Give the same batches and design
+again, and the locked model is there with its results. A split that is applied, or left, while its log is held up
 by another tab is refused if the batches were set again meanwhile, as it was
 checked against those before. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses
@@ -6631,6 +6660,7 @@ node tools/check_batches_page.mjs   # needs Playwright and its Chromium
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs
+NODE_PATH=$(npm root -g) node tools/check_page_reopen.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
 ```
 
@@ -6813,6 +6843,13 @@ node tools/check_glucose.mjs
   card's worker would write to the page stays where it is and gets its click.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
+- `tools/check_page_reopen.mjs` opens locked studies again: beer with every kind
+  of model, locked with this page and with an earlier version (commit `c8d2910`, so the check needs
+  the repository's history), at every kind of address; after exclusions, a
+  summary, a saved analysis, batches given in the page and splits; studies that an earlier version or a
+  person has hidden, and studies never locked. Each time it compares the model,
+  its test result, the log and what the page says. `--commit=<revision>` runs it
+  on the page of an earlier commit, where most of it fails.
 - `tools/check_page_core.mjs` checks the core of the page in two or three minutes:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number

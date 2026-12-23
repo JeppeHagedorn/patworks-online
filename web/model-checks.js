@@ -990,7 +990,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     describeCandidate(row ?? chosenRow());
   }
 
-  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
+  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : model.lvKept ? " (kept from the log)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 

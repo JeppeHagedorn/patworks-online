@@ -756,30 +756,40 @@ section("Studies this browser has seen before");
   await tick(p, "batch-whole", true);
   const wholeShown = await shown();
   check("... then whole batches: another model, logged as seen after locking", [wholeShown[1], (await p.evaluate(() => globalThis.patworksPage.state().exposures.map((e) => e.how)))], [`snv|400|2250|venetian|5||6|b:${whole.batch.digest}`, ["locked", "seen after locking"]]);
+  const logged = await p.evaluate(() => globalThis.patworksPage.state().exposures.length);
   await again();
-  check("... which opens next time (with every batch equal: the unit is not part of the design)", [(await shown())[1], (await numbers(p)).batch.unit], [wholeShown[1], "batch"]);
+  check("... the locked model opens next time all the same, with its test results; nothing new in the log", [await shown(), await p.evaluate(() => globalThis.patworksPage.state().exposures.length)], [locked, logged]);
+  await tick(p, "batch-whole", true);
+  check("... whole batches again: the other model, with every batch equal (the unit is not part of the design)", [await shown(), (await numbers(p)).batch.unit], [wholeShown, "batch"]);
   await choose(p, "batch-unit", "row");
   check("... every row equal: the same model, with the test error the row-wise design showed (the same 6 LV)", await shown(), [locked[0], wholeShown[1]]);
   await choose(p, "batch-unit", "batch");
   check("... every batch equal again: the same test result", await shown(), wholeShown);
-  // The record names a model this page would not make again: another device's batches.
+  // The record names only models this page cannot make again: another device's batches.
   await p.evaluate(() => {
     for (const key of Object.keys(localStorage)) {
       const value = localStorage.getItem(key);
-      if (/\|b:[0-9a-f]{8}/.test(value)) localStorage.setItem(key, value.replace(/\|b:[0-9a-f]{8}/g, "|b:00000000").replace(/venetian\|5\|\|6(?!\|b)/g, "venetian|5||7"));
+      if (/\|b:[0-9a-f]{8}/.test(value)) localStorage.setItem(key, value.replace(/\|b:[0-9a-f]{8}/g, "|b:00000000").replace(/venetian\|5\|\|6(?!\|b)/g, "venetian|5||6|b:00000000"));
     }
   });
   await again();
-  check("a record of another model: the test set is blind again, and why", [await text(p, "tile-rmsep"), /The test set is blind again/.test(await text(p, "batch-line"))], ["hidden", true]);
-  const hiddenOnOpening = (target) => target.evaluate(() => [Object.keys(localStorage).filter((key) => key.endsWith(":hidden-on-opening:v1")).map((key) => JSON.parse(localStorage.getItem(key)).seq), globalThis.patworksPage.state().exposures.at(-1).seq]);
-  const [marks, newest] = await hiddenOnOpening(p);
-  check("... kept beside the record as hidden by the opening, with the newest entry of that moment", [marks, Number.isInteger(newest)], [[newest], true]);
+  /** The blind state stored, the newest own entry's place in the log, and whether the opening left a key beside the record that says it hid the test set (as the page before this one did). */
+  const stored = () => p.evaluate(() => {
+    const [record] = Object.keys(localStorage).filter((key) => /^patworks-online:csv-.*:logs:v4$/.test(key)).map((key) => JSON.parse(localStorage.getItem(key)));
+    return [record.blind, record.revealed, record.exposures.at(-1).seq, Object.keys(localStorage).some((key) => key.endsWith(":hidden-on-opening:v1"))];
+  });
+  check("a record of models with other batches: the test results are held back, and why", [await text(p, "tile-rmsep"), /This is not the model locked here on .*: that one had other batches\. Its test results were not seen here; lock it to see them\./.test(await text(p, "blind-status")) || (await text(p, "blind-status"))], ["hidden", true]);
+  const [blind, revealed, newest, key] = await stored();
+  check("... which is a fact of this page: the record says that the study is locked, as before", [blind, revealed, newest, key], [true, true, await p.evaluate(() => globalThis.patworksPage.state().exposures.at(-1).seq), false]);
   await p.click("#reveal");
   await idle(p);
+  const [, , lock2] = await stored();
   await p.click("#reblind");
   await idle(p);
-  const [after, later] = await hiddenOnOpening(p);
-  check("... Lock and Blind again after it: an entry newer than that one, so it is the person's own", [after, later > newest], [[newest], true]);
+  const own = await stored();
+  check("... Lock and Blind again after it: hidden in the record too, after an entry newer than that one", [own, lock2 > newest], [[true, false, lock2, false], true]);
+  await again();
+  check("... so it is still when the study is opened again", [await text(p, "tile-rmsep"), await stored()], ["hidden", own]);
   await context.close();
 }
 
@@ -851,7 +861,7 @@ section("A typed reason is kept with the study");
   };
   await forgotten();
   check("a reason that was not kept: asked again; no test result meanwhile", [await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /not fitted yet: its cross-validation splits batches/.test(await p.$eval("#script", (e) => e.value))], [true, "–", true]);
-  check("... the controls and the message name the design asked about", await p.evaluate(() => [...["cv-method", "lv"].map((id) => document.getElementById(id).value), document.getElementById("cv-folds").disabled, document.getElementById("batch-whole").checked, /^This split \(leave-one-out\) puts 5 of 5 batches/.test(document.getElementById("batch-refusal-text").textContent)]), ["loo", rows[0].split("|")[6], true, false, true]);
+  check("... the controls and the message name the design asked about", await p.evaluate(() => [...["cv-method", "lv"].map((id) => document.getElementById(id).value), document.getElementById("cv-folds").disabled, document.getElementById("batch-whole").checked, /^This split \(leave-one-out\) puts 5 of 5 batches/.test(document.getElementById("batch-refusal-text").textContent)]), ["loo", "auto", true, false, true]); // (it was locked with the lowest RMSECV)
   check("... the blind box follows the study", [await p.isChecked("#blind"), await p.evaluate(() => globalThis.patworksPage.state().blind)], [true, true]);
   await giveReason(p, "one tank");
   check("... answered: the locked model, with the result it was locked for", await design(), rows);
@@ -1032,6 +1042,8 @@ const apply = async (p) => {
   await idle(p);
   await p.waitForFunction(() => document.getElementById("batch-panel").hidden);
 };
+/** Why the results of a study locked with such batches are held back, in the blind mode box. */
+const GIVEN = /^Blind: test outcomes are hidden\. This is not the model locked here on .*\): that one had batches that were given in the page\. Its test results were not seen here; lock it to see them\./;
 const applicable = (p) => p.isEnabled("#batch-apply");
 const chosen = (p) => p.$eval("#batch-source", (e) => [e.value, e.selectedOptions[0].text]);
 /** The numbers that must not depend on where the batches come from. */
@@ -1342,19 +1354,19 @@ const fitted = async (p) => {
   await idle(p);
   const [lockedKey, seen] = [(await numbers(p)).batch.key, await text(p, "tile-rmsep")];
   const said = await again();
-  check("locked with given batches, opened again without them: hidden, and why; nothing new in the log", [await text(p, "tile-rmsep"), /The test set is blind again: the model whose test results were seen here had batches that were given in the page\./.test(said) || said, await exposures(p)], ["hidden", true, [`locked ${lockedKey}`]]);
-  check("... and that only locking shows results again", /set the same batches and lock that model; locking the model on screen shows its own\./.test(said) || said);
+  const box = await text(p, "blind-status");
+  check("locked with given batches, opened again without them: hidden, and why; nothing new in the log", [await text(p, "tile-rmsep"), /It opened with a model whose test results were not seen here, so they were hidden: the blind mode box says why\./.test(said) || said, /This is not the model locked here on .*: that one had batches that were given in the page\./.test(box) || box, await exposures(p)], ["hidden", true, true, [`locked ${lockedKey}`]]);
+  check("... and that only locking shows this one's results", /Its test results were not seen here; lock it to see them\./.test(box) || box);
   await give(p, "pattern", "{batch}-*");
   await apply(p);
-  check("... the same batches again: still hidden, said of the very model that was locked", [(await numbers(p)).batch.key, await text(p, "tile-rmsep"), / Test results of the model on screen were seen here before: lock it to see them again\.$/.test(await text(p, "batch-line")), /not a model whose/.test(await text(p, "batch-line"))], [lockedKey, "hidden", true, false]);
+  check("... the same batches again: the very model that was locked, with its test result, nothing to lock and nothing new in the log", [(await numbers(p)).batch.key, await text(p, "tile-rmsep"), await visible(p, "reveal"), /This is not the model/.test(await text(p, "blind-status")), await exposures(p)], [lockedKey, seen, false, false, [`locked ${lockedKey}`]]);
   await give(p, "runs", "4");
   await apply(p);
-  check("... other batches: not a model whose results were seen", [await text(p, "tile-rmsep"), /this is not a model whose test results were seen here\. Lock it to see them\.$/.test(await text(p, "batch-line"))], ["hidden", true]);
+  const others = await text(p, "blind-status");
+  check("... other batches: not a model whose results were seen", [await text(p, "tile-rmsep"), await visible(p, "reveal"), /This is not the model locked here on .*Its test results were not seen here; lock it to see them\./.test(others) || others, await exposures(p)], ["hidden", true, true, [`locked ${lockedKey}`]]);
   await give(p, "pattern", "{batch}-*");
   await apply(p);
-  await p.click("#reveal");
-  await idle(p);
-  check("... the same batches again, and locked: the same model and test result", [(await numbers(p)).batch.key, await text(p, "tile-rmsep")], [lockedKey, seen]);
+  check("... the same batches again: the same model and test result", [(await numbers(p)).batch.key, await text(p, "tile-rmsep")], [lockedKey, seen]);
   // By row for a reason: a key without a digest, and still not the model the file opens with.
   await tick(p, "batch-whole", false);
   await giveReason(p, "one tank");
@@ -1372,10 +1384,12 @@ const fitted = async (p) => {
   await choose(p, "batch-source", "read");
   await choose(p, "cv-method", "contiguous");
   await lock(p);
+  const model = async () => (({ lv, rmsecv, rmsep, batch }) => [lv, rmsecv, rmsep, batch ?? null])(await numbers(p));
+  const [locked, log] = [await model(), await exposures(p)];
   await p.close();
   p = await openPage({}, context);
   const said = await openCsv(p, PLAIN, "plain.csv");
-  check("locked without batches after some were given: hidden, and not said to have had them", [await text(p, "tile-rmsep"), /The test set is blind again: this is not a model whose test results were seen here\./.test(said) || said, /given in the page/.test(said)], ["hidden", true, false]);
+  check("locked without batches after some were given: it opens with that model and its result, and is not said to have had them", [await model(), locked[2] > 0, /\d/.test(await text(p, "tile-rmsep")), await p.inputValue("#cv-method"), /It opened with the model locked here on .*, contiguous blocks \(5 folds\)\. Its test results were seen then; opening it showed nothing new\./.test(said) || said, /given in the page/.test(said), await exposures(p)], [locked, true, true, "contiguous", true, false, log]);
   await context.close();
 }
 {
@@ -1389,22 +1403,29 @@ const fitted = async (p) => {
   await choose(p, "cv-method", "contiguous");
   await giveReason(p, "the week");
   await lock(p);
-  const log = await exposures(p);
+  const [log, seen] = [await exposures(p), await text(p, "tile-rmsep")];
   for (const time of ["opened again", "and again"]) {
     await p.close();
     p = await openPage({}, context);
     const said = await openCsv(p, named(FILE), "own.csv");
     const n = await numbers(p);
-    check(`locked by row with batches given beside the column, ${time}: the column's kept whole, said, the test set hidden, no new entry`, [n?.batch.whole, n?.batch.leaked, n?.batch.unit, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), / keeps batches whole: one batch at a time\. The last model shown here was cross-validated by row, with batches that were given in the page and are not in the file\./.test(said) || said, await exposures(p)], [true, null, "batch", false, "hidden", true, log]);
-    check("... and the controls are that model's", [await p.inputValue("#cv-method"), await p.isChecked("#batch-whole"), await p.inputValue("#lv"), await chosen(p)], ["loo", true, String(n?.lv), ["column", 'Column "batch"']]);
+    check(`locked by row with batches given beside the column, ${time}: the column's kept whole, said, the test set hidden, no new entry`, [n?.batch.whole, n?.batch.leaked, n?.batch.unit, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), / keeps batches whole: one batch at a time\. It opened with a model whose test results were not seen here, so they were hidden: the blind mode box says why\./.test(said) || said, GIVEN.test(await text(p, "blind-status")) || (await text(p, "blind-status")), await exposures(p)], [true, null, "batch", false, "hidden", true, true, log]);
+    // (It was locked with the lowest RMSECV; so is this one chosen.)
+    check("... and the controls are that model's", [await p.inputValue("#cv-method"), await p.isChecked("#batch-whole"), await p.inputValue("#lv"), await text(p, "tile-lv"), await chosen(p)], ["loo", true, "auto", String(n?.lv), ["column", 'Column "batch"']]);
   }
-  // The same batches and design again: its reason was kept for them, and locking shows the result it was locked for.
+  // The same batches and design again: its reason was kept for them, and it is the model that was locked.
   await give(p, "runs", "4");
   await apply(p);
   await tick(p, "batch-whole", false);
   await choose(p, "cv-method", "contiguous");
   await giveReason(p, "the week");
-  check("... the same batches and design again: that model, hidden until it is locked", [`locked ${(await numbers(p)).batch.key}`, await text(p, "tile-rmsep")], [log[0], "hidden"]);
+  check("... the same batches and design again: that model, with the result it was locked for, nothing new in the log", [`locked ${(await numbers(p)).batch.key}`, await text(p, "tile-rmsep"), await visible(p, "reveal"), await exposures(p)], [log[0], seen, false, log]);
+  // Blind again: the study opens as one that is not locked, with the design of its last model, or whole batches in place of one for given batches.
+  await p.click("#reblind");
+  await p.close();
+  p = await openPage({}, context);
+  const blind = await openCsv(p, named(FILE), "own.csv");
+  check("... Blind again, and opened again: the column's kept whole, said, the test set hidden", [(await numbers(p)).batch.whole, await p.inputValue("#lv"), await text(p, "tile-rmsep"), / keeps batches whole: one batch at a time\. The last model shown here was cross-validated by row, with batches that were given in the page and are not in the file\./.test(blind) || blind, await exposures(p)], [true, "10", "hidden", true, log]);
   await context.close();
 }
 for (const [what, batch, runs, kind] of [
@@ -1448,7 +1469,7 @@ for (const [what, batch, runs, kind] of [
     p = await openPage({}, context);
     const said = await openCsv(p, named(FILE), "own.csv");
     const n = await numbers(p);
-    check(`locked with a batch per row given beside the column, ${time}: a model of the column's whole batches, said, the test set hidden`, [asked, n?.batch.whole, n?.batch.leaked, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /with batches that were given in the page and are not in the file\./.test(said) || said, await exposures(p)], [true, true, null, false, "hidden", true, log]);
+    check(`locked with a batch per row given beside the column, ${time}: a model of the column's whole batches, said, the test set hidden`, [asked, n?.batch.whole, n?.batch.leaked, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /It opened with a model whose test results were not seen here, so they were hidden: the blind mode box says why\./.test(said) || said, GIVEN.test(await text(p, "blind-status")) || (await text(p, "blind-status")), await exposures(p)], [true, true, null, false, "hidden", true, true, log]);
   }
   await context.close();
 }
@@ -1817,11 +1838,11 @@ section("Batches given while a log is held up, a fit runs or another study opens
   await p.close();
   p = await openPage({}, context);
   const said = await openCsv(p, PLAIN, "plain.csv");
-  check("locked with a batch per row given, opened again with another model: hidden, said, nothing new in the log", [kind, /\d/.test(seen), await text(p, "tile-rmsep"), /The test set is blind again: this is not a model whose test results were seen here\. Lock it to see them\./.test(said) || said, await exposures(p)], ["single", true, "hidden", true, log]);
+  check("locked with a batch per row given, opened again without them: the same model (its numbers are the same), its result, nothing new in the log", [kind, /\d/.test(seen), (await numbers(p)).batch ?? null, await text(p, "tile-rmsep"), await p.inputValue("#cv-method"), /It opened with the model locked here on .*, contiguous blocks \(5 folds\)\. Its test results were seen then; opening it showed nothing new\./.test(said) || said, await exposures(p)], ["single", true, null, seen, "contiguous", true, log]);
+  await choose(p, "cv-method", "venetian");
+  const other = await exposures(p);
   await choose(p, "cv-method", "contiguous");
-  await p.click("#reveal");
-  await idle(p);
-  check("... that model again, and locked: the result it was locked for", await text(p, "tile-rmsep"), seen);
+  check("... another design is shown and logged, as after any lock; that model again: the result it was locked for", [other.length, other.at(-1).startsWith("seen after locking snv|400|2250|venetian|5||"), await text(p, "tile-rmsep")], [2, true, seen]);
   await p.close();
   // Opened with the very model that was locked (the same numbers, with or without a batch per row): its result, as for any file.
   p = await openPage({}, context);

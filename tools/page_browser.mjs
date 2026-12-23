@@ -47,18 +47,19 @@ const types = {
  * Serve web/ (or, with `commit`, web/ as that commit has it, from git) on a
  * free local port: { origin, close }. `fieldSizing: false` serves the style
  * sheets so that the browser does not know CSS field-sizing, as Safari before
- * 26.2: the @supports not branches apply.
+ * 26.2: the @supports not branches apply. `versions`: use(commit) serves
+ * another revision from then on (null: web/ as it is) at the same address, so
+ * with the storage a browser has there; nothing is kept by the browser.
  */
-export async function servePage({ commit = null, fieldSizing = true } = {}) {
-  const read = commit
-    ? (path) => execFileSync("git", ["show", `${commit}:web/${path}`], { cwd: root, maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] })
-    : (path) => readFile(join(web, path));
+export async function servePage({ commit = null, fieldSizing = true, versions = false } = {}) {
+  let served = commit;
+  const read = (path) => (served ? execFileSync("git", ["show", `${served}:web/${path}`], { cwd: root, maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }) : readFile(join(web, path)));
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
     try {
       let body = await read(path);
       if (!fieldSizing && path.endsWith(".css")) body = body.toString().replaceAll("field-sizing", "unknown-field-sizing");
-      response.writeHead(200, { "content-type": types[extname(path)] ?? "text/plain" }).end(body);
+      response.writeHead(200, { "content-type": types[extname(path)] ?? "text/plain", ...(versions ? { "cache-control": "no-store" } : {}) }).end(body);
     } catch {
       response.writeHead(404).end();
     }
@@ -66,6 +67,7 @@ export async function servePage({ commit = null, fieldSizing = true } = {}) {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
+    use: (next) => (served = next),
     close: () => {
       server.closeAllConnections();
       server.close();

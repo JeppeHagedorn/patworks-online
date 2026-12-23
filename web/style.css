@@ -174,6 +174,10 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .room > [data-room] { visibility: hidden; font-style: normal; }
 .room > [data-room]::before { content: attr(data-room); display: block; white-space: pre-line; padding-bottom: 2px; }
 .room.label > [data-room]::before { padding-bottom: 0; }
+/* The same in the blind mode box, whose first words are bold (data-lead). */
+.blind-status .room { font-size: inherit; }
+.room > [data-lead]::before { content: attr(data-lead); display: inline; font-weight: 600; }
+.room > [data-lead]::after { content: attr(data-room); }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px 16px; }

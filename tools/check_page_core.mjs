@@ -752,7 +752,7 @@ for (const path of ["", "monitor.html"]) {
     batches: [["#lv", "auto"], ["#lv", "1"], ["#lv", "vandervoet"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#batch-unit", "mean"], ["#batch-unit", "row"], ["#model", "pcr"], ["#exclude-id", "C12"]],
     // Batches given in the page: the line about them comes with the first result that has them; then others, divided for a reason, and taken away.
     given: [["runs", "4"], ["runs", "6, 2, 4, 4, 4, 4, 4, 4, 4, 4, 20"], ["#cv-method", "contiguous"], ["reason", REASON], ["#exclude-id", "C12"], ["#batch-source", "read"]],
-    // Only its result says whether the test results of a model were seen here: given the same batches again, they were; with other components, not.
+    // Only its result says whether the test results of a model were seen here: given the same batches again, they were, and are shown; with other components they are held back, with why in the blind mode box.
     reopened: [["runs", "4"], ["#lv", "2"], ["#lv", "3"], ["#lv", "4"]],
     classes: [["#lv", "1"], ["#lv", "auto"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#exclude-id", "C12"]],
   };
@@ -831,11 +831,11 @@ for (const path of ["", "monitor.html"]) {
       await target.evaluate(() => globalThis.patworksPage.slowWorker());
       await idle(target);
       const come = [await places(false), await places(true)];
-      if (kind === "reopened") again.add(await target.evaluate(() => /The test set has been blind since|The test set is blind again/.exec(document.getElementById("batch-line").textContent)?.[0]));
+      if (kind === "reopened") again.add(await target.evaluate(() => [/This is not the model locked here|Models whose test results were not seen here stay hidden/.exec(document.getElementById("blind-status").textContent)?.[0], /\d/.test(document.getElementById("tile-rmsep").textContent), getComputedStyle(document.getElementById("reveal")).visibility].join()));
       if (!waiting) moved.push([select, value, "no fit was under way"]);
       come.forEach((list, wide) => list.forEach((y, i) => y !== asked[wide][i] && moved.push([`${select} ${value}`, `${WIDTHS[i]} px${wide ? ", wide letters" : ""}`, asked[wide][i], y])));
     }
-    if (kind === "reopened") check("(locked with given batches, opened again and given them: the line has a longer or a shorter word on the test set)", [...again].sort(), ["The test set has been blind since", "The test set is blind again"]);
+    if (kind === "reopened") check("(locked with given batches, opened again and given them: the test results shown, or held back with why and a button to lock)", [...again].sort(), ["Models whose test results were not seen here stay hidden,true,hidden", "This is not the model locked here,false,visible"]);
     check(`layout: a study of ${kind}: no result moves the buttons that exclude, from ${WIDTHS[0]} to ${WIDTHS.at(-1)} px, also with letters 10 % wider`, moved, []);
   }
   await target.context().close();
