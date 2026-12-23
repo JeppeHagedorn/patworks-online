@@ -20,6 +20,7 @@
 
 import { Chart, marker, padded } from "./plot.js";
 import { VAN_DER_VOET, leaderboard } from "./analysis.js";
+import { afterPress } from "./press.js";
 
 export const PERMUTATION_SEED = 2300; // patworks.js's default, shown on the page
 const MAX_INTERVALS = 3; // forward combination: at most this many windows
@@ -51,7 +52,7 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 
 /** What a result keeps of the model it was run on (no rows, no template). */
 function summary(model) {
-  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "maxComponents", "rmsecv", "rmsecvRow"];
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "lvKept", "maxComponents", "rmsecv", "rmsecvRow"];
   // With batches: the unit of the errors and whether the folds keep them whole.
   const batches = model.batches && { unit: model.batches.unit, unitText: model.batches.unitText, whole: model.batches.whole };
   return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), batches, excludedRanges: Boolean(model.keptRanges) };
@@ -228,14 +229,18 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   function ensureWorker() {
     if (!worker) {
       worker = new Worker(new URL("./model-checks-worker.js", import.meta.url), { type: "module" });
-      worker.onmessage = onMessage;
-      worker.onerror = (event) => {
-        event.preventDefault?.();
-        // A worker that failed (it could not load, or crashed) is not reused.
-        worker?.terminate();
-        worker = null;
-        finish("failed", { message: event.message || "The checks' worker could not start (model-checks-worker.js did not load)." });
-      };
+      const mine = worker;
+      worker.onmessage = afterPress(onMessage);
+      worker.onerror = afterPress(
+        (event) => {
+          if (worker !== mine) return; // (stopped meanwhile)
+          // A worker that failed (it could not load, or crashed) is not reused.
+          worker.terminate();
+          worker = null;
+          finish("failed", { message: event.message || "The checks' worker could not start (model-checks-worker.js did not load)." });
+        },
+        (event) => event.preventDefault?.(),
+      );
     }
     return worker;
   }
@@ -562,7 +567,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   // test also depends on how the count was chosen (its shuffles choose it that way), interval PLS does not.
   const ruleKey = (model) => (model && chosenByRule(model) ? model.lvRule : "fixed");
   const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : kind === "permutation" && model ? `${model.key}|${ruleKey(model)}` : model?.key);
-  const ruleText = (model) => ({ auto: "by the lowest RMSECV", vandervoet: "by the van der Voet rule" })[ruleKey(model)] ?? "by hand";
+  const ruleText = (model) => ({ auto: "by the lowest RMSECV", vandervoet: "by the van der Voet rule" })[ruleKey(model)] ?? (model?.lvKept ? "as in the log" : "by hand");
   const stale = (kind) => Boolean(results[kind] && keyOf(kind, results[kind].model) !== keyOf(kind, shown));
   // Nothing may be applied from a stale result, nor while the page refits newer settings.
   const frozen = (kind) => stale(kind) || Boolean(shown?.pending);
@@ -985,7 +990,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     describeCandidate(row ?? chosenRow());
   }
 
-  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
+  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : model.lvKept ? " (kept from the log)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 

@@ -28,6 +28,7 @@
 import { Chart, marker, padded } from "./plot.js";
 import { computeSampleDiagnostics } from "./sample-diagnostics.js";
 import * as pw from "./patworks.js";
+import { whenReleased } from "./press.js";
 
 const CONFIDENCE = 0.95;
 // A request overtaken by newer settings that is still running after this
@@ -214,6 +215,12 @@ export function attachDiagnosticsCard(host) {
 
   function answered(data, where) {
     if (!running || data?.seq !== running.seq) return;
+    clearTimeout(running.timer); // (the worker is done: not stopped while its answer waits for the end of a press)
+    whenReleased(() => taken(data, where));
+  }
+
+  function taken(data, where) {
+    if (!running || data.seq !== running.seq) return;
     clearTimeout(running.timer);
     running = null;
     if (wanted && data.seq === wanted.seq && (wanted.result !== host.result() || wanted.hidden !== host.hidden())) wanted = null;

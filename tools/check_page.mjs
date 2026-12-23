@@ -1719,7 +1719,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   );
   await migrateContext.close();
 }
-// D: entries a file brings back from this same browser are its own again.
+// D: entries a file brings back from this same browser are its own again. (Blind at each start, so that opening the file shows nothing: Lock has taken that out of the address.)
 {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true });
   const tab = await context.newPage();
@@ -1729,7 +1729,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
   await tab.selectOption("#lv", "6");
   const kept = await saveFrom(tab);
   await tab.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
-  await tab.reload();
+  await tab.goto(`${origin}/?lv=4&blind=1`);
   await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab);
   await openIn(tab, "kept.json", kept);
@@ -1739,7 +1739,7 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     [["seen after locking", "own"]],
   );
   await tab.evaluate(() => localStorage.clear());
-  await tab.reload();
+  await tab.goto(`${origin}/?lv=4&blind=1`);
   await tab.waitForFunction(() => globalThis.patworksPage && document.getElementById("tile-rmsecv").textContent !== "–");
   await idle(tab);
   await openIn(tab, "kept.json", kept);
@@ -2986,8 +2986,9 @@ const ownHows = (record) => (record?.exposures ?? []).filter((e) => !e.imported)
   await context.close();
 }
 
-// Locking while a newer fit is pending logs the model whose results were on
-// screen at the lock, then the new one when it arrives.
+// Locking while a newer fit is pending would log the model just left: it is
+// refused, with the reason, and nothing is logged or shown. Once the new model
+// is on screen, Lock logs that one alone.
 const raceContext = await browser.newContext();
 const race = await raceContext.newPage();
 race.on("pageerror", (error) => errors.push(`race: ${error.message}`));
@@ -2998,14 +2999,18 @@ await race.evaluate(() => {
   const scatter = document.getElementById("pre-scatter");
   scatter.value = "none";
   scatter.dispatchEvent(new Event("change")); // a new fit starts in the worker
-  document.getElementById("reveal").click(); // locked before it returns
+  document.getElementById("reveal").click(); // pressed before it returns
 });
+const raceSaid = await race.textContent("#file-status");
+await idle(race);
+const raceRefused = [raceSaid, await race.$$eval("#blind-status li", (items) => items.length), await race.textContent("#tile-rmsep")];
+await race.evaluate(() => document.getElementById("reveal").click());
 await idle(race);
 const raceLog = await race.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
 check(
-  "blind: a lock during a pending fit logs the model on screen, then the new one",
-  [raceLog.length, /^SNV, 400–2250 nm, 4 LV.*: locked/.test(raceLog[0] ?? ""), /^no preprocessing, 400–2250 nm, 4 LV.*: seen after locking/.test(raceLog[1] ?? "")],
-  [2, true, true],
+  "blind: a lock during a pending fit is refused with the reason, with nothing logged or shown; pressed again, it logs the new model alone",
+  [...raceRefused, raceLog.length, /^no preprocessing, 400–2250 nm, 4 LV.*: locked/.test(raceLog[0] ?? ""), (await race.textContent("#tile-rmsep")) !== "hidden"],
+  ["Not locked: the model for the last change is still being fitted. Lock once it is on screen.", 0, "hidden", 1, true, true],
 );
 await raceContext.close();
 
@@ -9290,7 +9295,7 @@ await broken.close();
     check("housekeeping aba: another tab's blind off and on in one write block an older owed Lock", [await beerRecord(a), await shows(a), await shows(b), await newTab(ctx)], [{ blind: true, revealed: false }, hidden, hidden, hidden]);
     await ctx.close();
   }
-  // 3. A saved analysis made blind, opened over a record that is not hidden (blind mode off) and over a locked one.
+  // 3. A saved analysis made blind, opened over a record that is not hidden (blind mode off), over a locked one, and without a record.
   {
     const ctx = await fresh({ acceptDownloads: true });
     const s = watch(await ctx.newPage(), "save");
@@ -9320,7 +9325,9 @@ await broken.close();
       await idle(p);
       await p.selectOption("#lv", "5");
       await idle(p);
-      check(`housekeeping aba: a blind saved analysis opened over a beer record (${label}) makes it blind and hidden, and keeps it so (nothing more seen)`, [await beerRecord(p), await shows(p), (await seenOf()) - seenBefore, await newTab(c)], [{ blind: true, revealed: false }, hidden, 0, hidden]);
+// (Only the person takes a lock back: over a locked record, models not seen here are held back, and the locked one opens in a new tab.)
+      if (label === "locked") check("housekeeping aba: a blind saved analysis opened over a locked beer record leaves it locked, holds back a model not seen here (nothing more seen), and a new tab shows the locked model", [await beerRecord(p), await shows(p), (await seenOf()) - seenBefore, await newTab(c)], [{ blind: true, revealed: true }, { revealed: true, rmsep: "hidden" }, 0, { revealed: true, rmsep: "0.792" }]);
+      else check(`housekeeping aba: a blind saved analysis opened over a beer record (${label}) makes it blind and hidden, and keeps it so (nothing more seen)`, [await beerRecord(p), await shows(p), (await seenOf()) - seenBefore, await newTab(c)], [{ blind: true, revealed: false }, hidden, 0, hidden]);
       await c.close();
     }
   }

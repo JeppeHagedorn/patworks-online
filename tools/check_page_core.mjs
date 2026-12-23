@@ -22,6 +22,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browserName, launchBrowser, root, servePage } from "./page_browser.mjs";
 import { applySplitCard, idle, openPage } from "./saved_analyses.mjs";
+import { answered, pressWhile } from "./presses.mjs";
 
 let failures = 0;
 const check = (what, actual, wanted) => {
@@ -712,23 +713,21 @@ for (const path of ["", "monitor.html"]) {
     await target.setViewportSize({ width, height: 1000 });
     await target.selectOption("#exclude-id", id);
     await target.evaluate(() => {
-      globalThis.patworksPage.slowWorker({ delay: 700 });
-      document.getElementById("exclude-id-button").scrollIntoView({ block: "center" });
-      globalThis.drawn = globalThis.patworksPage.logLines("blind").length;
+      globalThis.patworksPage.slowWorker({ hold: true });
+      globalThis.asked = [globalThis.patworksPage.engine().posted, globalThis.patworksPage.logLines("blind").length];
       const lv = document.getElementById("lv");
       lv.value = lv.value === "3" ? "2" : "3";
       lv.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    const box = await target.locator("#exclude-id-button").boundingBox();
-    await target.mouse.move(box.x + 15, box.y + 9);
-    await target.mouse.down();
-    const during = await target.evaluate(() => globalThis.patworksPage.logLines("blind").length === globalThis.drawn);
-    await target.waitForFunction(() => globalThis.patworksPage.logLines("blind").length > globalThis.drawn, null, { timeout: 60000 });
-    await target.mouse.up();
-    await target.evaluate(() => globalThis.patworksPage.slowWorker());
-    await target.waitForTimeout(100);
+    let during;
+    const pressed = await pressWhile(target, "#exclude-id-button", async () => {
+      await target.evaluate(() => globalThis.patworksPage.slowWorker());
+      await answered(target, await target.evaluate(() => globalThis.asked[0]));
+      await target.waitForTimeout(250);
+      during = await target.evaluate(() => globalThis.patworksPage.logLines("blind").length === globalThis.asked[1]);
+    });
     await idle(target);
-    check(`layout: at ${width} px, once locked: Exclude sample pressed while a result comes gets its click`, [during, await target.evaluate((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), id)], [true, true]);
+    check(`layout: at ${width} px, once locked: Exclude sample pressed while a result comes gets its click, with the result on screen by then, and nothing before`, [pressed, during, await target.evaluate((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), id)], [[true, 0, 1], true, true]);
   }
   await target.context().close();
 }
@@ -753,7 +752,7 @@ for (const path of ["", "monitor.html"]) {
     batches: [["#lv", "auto"], ["#lv", "1"], ["#lv", "vandervoet"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#batch-unit", "mean"], ["#batch-unit", "row"], ["#model", "pcr"], ["#exclude-id", "C12"]],
     // Batches given in the page: the line about them comes with the first result that has them; then others, divided for a reason, and taken away.
     given: [["runs", "4"], ["runs", "6, 2, 4, 4, 4, 4, 4, 4, 4, 4, 20"], ["#cv-method", "contiguous"], ["reason", REASON], ["#exclude-id", "C12"], ["#batch-source", "read"]],
-    // Only its result says whether the test results of a model were seen here: given the same batches again, they were; with other components, not.
+    // Only its result says whether the test results of a model were seen here: given the same batches again, they were, and are shown; with other components they are held back, with why in the blind mode box.
     reopened: [["runs", "4"], ["#lv", "2"], ["#lv", "3"], ["#lv", "4"]],
     classes: [["#lv", "1"], ["#lv", "auto"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#exclude-id", "C12"]],
   };
@@ -769,20 +768,18 @@ for (const path of ["", "monitor.html"]) {
     for (const [width, first, then] of [[744, "C7", "C8"], [1112, "C9", "C10"]]) {
       // Two samples one after the other: the first one's result comes while the button is pressed for the second.
       await target.setViewportSize({ width, height: 1000 });
-      await target.evaluate(() => (globalThis.patworksPage.slowWorker({ delay: 900 }), document.getElementById("exclude-id-button").scrollIntoView({ block: "center" })));
+      await target.evaluate(() => (globalThis.patworksPage.slowWorker({ hold: true }), document.getElementById("exclude-id-button").scrollIntoView({ block: "center" })));
+      const { posted } = await target.evaluate(() => globalThis.patworksPage.engine());
       await target.selectOption("#exclude-id", first);
       await target.click("#exclude-id-button");
       await target.waitForFunction((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), first);
       await target.selectOption("#exclude-id", then);
-      const box = await target.locator("#exclude-id-button").boundingBox();
-      await target.mouse.move(box.x + 15, box.y + 9);
-      await target.mouse.down();
-      await target.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 60000 });
-      await target.mouse.up();
-      await target.evaluate(() => globalThis.patworksPage.slowWorker());
-      await target.waitForTimeout(100);
+      const pressed = await pressWhile(target, "#exclude-id-button", async () => {
+        await target.evaluate(() => globalThis.patworksPage.slowWorker());
+        await answered(target, posted);
+      });
       await idle(target);
-      check(`layout: a study of ${kind} at ${width} px: a sample excluded while the result without another one comes`, await target.evaluate((ids) => ids.map((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id)), [first, then]), [true, true]);
+      check(`layout: a study of ${kind} at ${width} px: a sample excluded while the result without another one comes, which is drawn with the click, not before`, [pressed, ...(await target.evaluate((ids) => ids.map((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id)), [first, then]))], [[true, 0, 1], true, true]);
     }
     const places = async (wider) => {
       const style = wider ? await target.addStyleTag({ content: WIDE_LETTERS }) : null;
@@ -834,11 +831,11 @@ for (const path of ["", "monitor.html"]) {
       await target.evaluate(() => globalThis.patworksPage.slowWorker());
       await idle(target);
       const come = [await places(false), await places(true)];
-      if (kind === "reopened") again.add(await target.evaluate(() => /The test set has been blind since|The test set is blind again/.exec(document.getElementById("batch-line").textContent)?.[0]));
+      if (kind === "reopened") again.add(await target.evaluate(() => [/This is not the model locked here|Models whose test results were not seen here stay hidden/.exec(document.getElementById("blind-status").textContent)?.[0], /\d/.test(document.getElementById("tile-rmsep").textContent), getComputedStyle(document.getElementById("reveal")).visibility].join()));
       if (!waiting) moved.push([select, value, "no fit was under way"]);
       come.forEach((list, wide) => list.forEach((y, i) => y !== asked[wide][i] && moved.push([`${select} ${value}`, `${WIDTHS[i]} px${wide ? ", wide letters" : ""}`, asked[wide][i], y])));
     }
-    if (kind === "reopened") check("(locked with given batches, opened again and given them: the line has a longer or a shorter word on the test set)", [...again].sort(), ["The test set has been blind since", "The test set is blind again"]);
+    if (kind === "reopened") check("(locked with given batches, opened again and given them: the test results shown, or held back with why and a button to lock)", [...again].sort(), ["Models whose test results were not seen here stay hidden,true,hidden", "This is not the model locked here,false,visible"]);
     check(`layout: a study of ${kind}: no result moves the buttons that exclude, from ${WIDTHS[0]} to ${WIDTHS.at(-1)} px, also with letters 10 % wider`, moved, []);
   }
   await target.context().close();
@@ -856,23 +853,17 @@ for (const path of ["", "monitor.html"]) {
     await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
     return target;
   };
-  // Type `value` in a field, press Exclude sample `at` px below its top edge (above its bottom edge when negative) and hold it until the fit's result is there: how far the button moved, and what is excluded.
+  // Type `value` in a field, press Exclude sample `at` px below its top edge (above its bottom edge when negative) and hold it until the fit's result has come: whether the button stayed, how many results were drawn while it was down and by the click, and what is excluded.
   const typeAndExclude = async (target, id, field, value, at) => {
     await target.selectOption("#exclude-id", id);
     await target.focus(field);
     await target.keyboard.press("ControlOrMeta+A");
     await target.keyboard.type(value);
     await target.evaluate(() => document.getElementById("exclude-id-button").scrollIntoView({ block: "center" }));
-    const drawn = await target.evaluate(() => globalThis.patworksPage.engine().drawn);
-    const box = await target.locator("#exclude-id-button").boundingBox();
-    await target.mouse.move(box.x + 15, box.y + (at < 0 ? box.height : 0) + at);
-    await target.mouse.down();
-    await target.waitForFunction((count) => globalThis.patworksPage.engine().drawn > count, drawn, { timeout: 60000 });
-    const during = await target.locator("#exclude-id-button").boundingBox();
-    await target.mouse.up();
-    await target.waitForTimeout(100);
+    const { posted } = await target.evaluate(() => globalThis.patworksPage.engine());
+    const pressed = await pressWhile(target, "#exclude-id-button", () => answered(target, posted), { y: at });
     await idle(target);
-    return [Math.round(during.y - box.y), await target.evaluate(() => globalThis.patworksPage.state().excluded.map((entry) => entry.id))];
+    return [pressed, await target.evaluate(() => globalThis.patworksPage.state().excluded.map((entry) => entry.id))];
   };
   for (const width of [320, 390]) {
     const target = await narrowPage(width);
@@ -880,7 +871,7 @@ for (const path of ["", "monitor.html"]) {
       await target.selectOption("#lv", lv);
       await idle(target);
     }
-    check(`layout: at ${width} px, the van der Voet rule left for 4 LV, then a window typed and Exclude sample pressed: it stays and gets its click`, await typeAndExclude(target, "C7", "#window-from", "440", -6), [0, ["C7"]]);
+    check(`layout: at ${width} px, the van der Voet rule left for 4 LV, then a window typed and Exclude sample pressed: it stays and gets its click`, await typeAndExclude(target, "C7", "#window-from", "440", -6), [[true, 0, 1], ["C7"]]);
     // Batches of unequal size, whole: two folds hold more of them out together than five, and the note that says so is longer.
     const labels = Object.entries({ "Kampagne-2024-Nord": 9, "Kampagne-2024-Sued": 2, "Kampagne-2025-Ost": 2, "Kampagne-2025-West": 2, K5: 2, T1: 8 }).flatMap(([label, count]) => Array(count).fill(label));
     const lines = labels.map((label, i) => [`S${i}`, label === "T1" ? "test" : "calibration", label, ((i * 7) % 11) + i / 10, ...Array.from({ length: 14 }, (_, j) => Math.sin(i * 1.3 + j) + Math.cos(i * i * 0.7 + 3 * j) + j * ((i * 7) % 11) * 0.1)].join(","));
@@ -892,14 +883,14 @@ for (const path of ["", "monitor.html"]) {
     const limited = () => target.evaluate(() => (/training without (batch(?:es)?) /.exec(document.getElementById("tile-lv-note").textContent) ?? [])[1]);
     const before = await limited();
     const pressed = await typeAndExclude(target, "S3", "#cv-folds", "2", 6);
-    check(`layout: at ${width} px, folds typed that hold more batches out together, so that a longer note says how few rows are left: the same`, [before, pressed, await limited()], ["batch", [0, ["S3"]], "batches"]);
+    check(`layout: at ${width} px, folds typed that hold more batches out together, so that a longer note says how few rows are left: the same`, [before, pressed, await limited()], ["batch", [[true, 0, 1], ["S3"]], "batches"]);
     await target.context().close();
   }
   {
     // A window that overfits: RPDC 6597.33, one digit more than its line has room for here.
     const target = await narrowPage(390);
     const pressed = await typeAndExclude(target, "C7", "#window-from", "1340", 6);
-    check("layout: at 390 px, a window typed that gives an RPD of four digits: the same", [pressed, /^RPDC \d{4,}\./.test(await target.textContent("#tile-rpdc"))], [[0, ["C7"]], true]);
+    check("layout: at 390 px, a window typed that gives an RPD of four digits: the same", [pressed, /^RPDC \d{4,}\./.test(await target.textContent("#tile-rpdc"))], [[[true, 0, 1], ["C7"]], true]);
     await target.context().close();
   }
   {

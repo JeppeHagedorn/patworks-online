@@ -180,6 +180,8 @@ jobs:
           npx playwright install --with-deps chromium
           node tools/check_page_core.mjs
           node tools/check_page_core.mjs --without-field-sizing
+          node tools/check_page_turns.mjs
+          node tools/check_page_reopen.mjs
           node tools/check_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         run: node tools/check_batches_page.mjs
@@ -255,6 +257,32 @@ jobs:
       - name: Saved analyses written by earlier pages
         if: ${{ !cancelled() }}
         run: node tools/check_saved_analyses.mjs --browser=webkit
+
+  # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
+  webkit-turns:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-build
+          path: web/pkg
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Playwright's WebKit
+        run: |
+          npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps webkit
+      - name: Presses, locks, splits and files that cross
+        run: node tools/check_page_turns.mjs --browser=webkit
+      - name: Locked studies opened again
+        if: ${{ !cancelled() }}
+        run: node tools/check_page_reopen.mjs --browser=webkit
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

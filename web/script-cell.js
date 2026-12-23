@@ -4,6 +4,7 @@
 // rendering of what the script prints, tabulates and plots.
 
 import { Chart, marker, padded, readTheme } from "./plot.js";
+import { afterPress, whenReleased } from "./press.js";
 
 const MAX_ENTRIES = 200;
 
@@ -250,9 +251,11 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
       finish(`Scripts cannot run here: ${error.message}. Open the page from its own address.`, "fail");
       return;
     }
-    worker.onmessage = onMessage;
-    worker.onerror = (event) => {
-      event.preventDefault?.();
+    // What a worker sent waits for the end of a press; nothing of it is shown once the run was stopped or its output cleared (blind mode).
+    const mine = worker;
+    worker.onmessage = afterPress((event) => worker === mine && onMessage(event));
+    const failed = (event) => {
+      if (worker !== mine) return;
       if (!workerReady) {
         finish(`The script worker failed to start${event.message ? `: ${event.message}` : ""}. Scripts need module workers (Safari 15 or later).`, "fail");
         return;
@@ -261,6 +264,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
       print(`${event.message || "Uncaught error"} (in a callback; the line is not known)`, "error");
       finish("Stopped with an error in a callback.", "fail");
     };
+    worker.onerror = afterPress(failed, (event) => event.preventDefault?.());
     started = performance.now();
     run.disabled = true;
     stop.disabled = false;
@@ -354,7 +358,7 @@ export function runShownCode(source, files = {}, { timeoutMs = 120000 } = {}) {
     const end = (fn, value) => {
       clearTimeout(timer);
       worker.terminate();
-      fn(value);
+      whenReleased(() => fn(value)); // (the page shows it at once: not during a press)
     };
     const timer = setTimeout(() => end(reject, new Error(`it took more than ${Math.round(timeoutMs / 60000)} minutes`)), timeoutMs);
     worker.onerror = (event) => {
