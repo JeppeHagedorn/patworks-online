@@ -116,7 +116,9 @@ struct Current {
 pub struct Selection {
     /// 0-based candidate rows, ascending.
     pub rows: Vec<usize>,
-    /// `log det(X'X + F'F)` of the plan.
+    /// `log det(X'X + F'F)`, F the fixed rows as the search got them. A
+    /// plan of K replicates divides them by `sqrt(K)`; its own log
+    /// determinant is then this plus `terms ln K`.
     pub log_det: f64,
     /// Final log determinant of every start.
     pub starts: Vec<f64>,

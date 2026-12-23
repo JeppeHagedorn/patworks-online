@@ -26,6 +26,9 @@ mod augment;
 mod classification;
 #[cfg(feature = "extra")]
 mod classifiers;
+// Wave 11: design and designSpaceMC.
+#[cfg(feature = "extra")]
+mod design;
 #[cfg(feature = "extra")]
 mod diagnostics;
 #[cfg(feature = "extra")]

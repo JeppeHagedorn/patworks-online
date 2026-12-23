@@ -13,13 +13,15 @@
 
 use super::{js_error, number, whole};
 use patworks_core::augment::{scatter_basis, Augmenter, RandomState};
-use patworks_core::doe::{self, Factor, FactorKind, Goal, Model, ResponseSurface};
+use patworks_core::doe::{
+    self, DesignDiagnostics, Factor, FactorKind, Goal, Model, ModelMatrix, ResponseSurface,
+};
 use patworks_core::json::Value;
 use patworks_core::multiway::MultiwayPca;
 use patworks_core::{Error, Mat};
 use wasm_bindgen::prelude::*;
 
-fn shaped(x: &[f64], rows: f64, cols: f64) -> Result<Mat, JsError> {
+pub(crate) fn shaped(x: &[f64], rows: f64, cols: f64) -> Result<Mat, JsError> {
     let (r, c) = (whole("rows", rows, 0)?, whole("cols", cols, 0)?);
     if r.checked_mul(c) != Some(x.len()) {
         return Err(js_error(Error::new(
@@ -43,19 +45,19 @@ fn store(stream: &RandomState, words: &mut [u32]) {
     words.copy_from_slice(&stream.words());
 }
 
-fn parse(text: &str) -> Result<Value, JsError> {
+pub(crate) fn parse(text: &str) -> Result<Value, JsError> {
     Value::parse(text).map_err(js_error)
 }
 
-fn numbers(values: &[f64]) -> Value {
+pub(crate) fn numbers(values: &[f64]) -> Value {
     Value::Array(values.iter().map(|&v| Value::Number(v)).collect())
 }
 
-fn texts(values: &[String]) -> Value {
+pub(crate) fn texts(values: &[String]) -> Value {
     Value::Array(values.iter().map(|v| Value::String(v.clone())).collect())
 }
 
-fn object(members: Vec<(&str, Value)>) -> String {
+pub(crate) fn object(members: Vec<(&str, Value)>) -> String {
     Value::Object(
         members
             .into_iter()
@@ -254,7 +256,7 @@ impl MultiwayPcaModel {
 
 // ------------------------------------------------------------ design of experiments
 
-fn factors_of(json: &str) -> Result<Vec<Factor>, JsError> {
+pub(crate) fn factors_of(json: &str) -> Result<Vec<Factor>, JsError> {
     let value = parse(json)?;
     let bad = || {
         js_error(Error::new(
@@ -307,41 +309,22 @@ fn matrix_value(m: &Mat) -> Value {
     numbers(&m.data)
 }
 
-/// `modelMatrix`: coded runs (rows x factors), the factors as JSON, the
-/// model, and explicit exponent rows (`terms`: JSON rows, or "" for none).
-#[wasm_bindgen(js_name = doeModelMatrix)]
-pub fn doe_model_matrix(
-    coded: &[f64],
-    rows: f64,
-    cols: f64,
-    factors: &str,
-    model: &str,
-    terms: &str,
-) -> Result<String, JsError> {
-    let coded = shaped(coded, rows, cols)?;
-    let factors = factors_of(factors)?;
-    let model = Model::parse(model).map_err(js_error)?;
-    let explicit = if terms.is_empty() {
-        None
-    } else {
-        let value = parse(terms)?;
-        let rows = value.as_array().ok_or_else(|| {
-            js_error(Error::new(
-                "patworks:doe:ModelTerms",
-                "Terms must be rows of exponents.",
-            ))
-        })?;
-        let parsed = rows
-            .iter()
-            .map(|r| r.as_f64_vec().ok_or_else(|| js_error(Error::new("patworks:doe:ModelTerms", "Terms must be unique nonnegative integer exponent rows over the reported basis."))))
-            .collect::<Result<Vec<_>, _>>()?;
-        Some(parsed)
-    };
-    let m = doe::model_matrix(&coded, &factors, model, explicit.as_deref()).map_err(js_error)?;
-    Ok(object(vec![
-        ("matrix", matrix_value(&m.matrix)),
-        ("rows", Value::Number(m.matrix.rows as f64)),
-        ("cols", Value::Number(m.matrix.cols as f64)),
+/// Explicit exponent rows (`Terms`).
+pub(crate) fn term_rows(value: &Value) -> Result<Vec<Vec<f64>>, JsError> {
+    let rows = value.as_array().ok_or_else(|| {
+        js_error(Error::new(
+            "patworks:doe:ModelTerms",
+            "Terms must be rows of exponents.",
+        ))
+    })?;
+    rows.iter()
+        .map(|r| r.as_f64_vec().ok_or_else(|| js_error(Error::new("patworks:doe:ModelTerms", "Terms must be unique nonnegative integer exponent rows over the reported basis."))))
+        .collect()
+}
+
+/// `INFO` of `modelMatrix`, without the model's name.
+pub(crate) fn model_members(m: &ModelMatrix) -> Vec<(&'static str, Value)> {
+    vec![
         (
             "terms",
             Value::Array(
@@ -363,7 +346,36 @@ pub fn doe_model_matrix(
             ),
         ),
         ("droppedMixtureFactors", texts(&m.dropped_mixture_factors)),
-    ]))
+    ]
+}
+
+/// `modelMatrix`: coded runs (rows x factors), the factors as JSON, the
+/// model, and explicit exponent rows (`terms`: JSON rows, or "" for none).
+#[wasm_bindgen(js_name = doeModelMatrix)]
+pub fn doe_model_matrix(
+    coded: &[f64],
+    rows: f64,
+    cols: f64,
+    factors: &str,
+    model: &str,
+    terms: &str,
+) -> Result<String, JsError> {
+    let coded = shaped(coded, rows, cols)?;
+    let factors = factors_of(factors)?;
+    let model = Model::parse(model).map_err(js_error)?;
+    let explicit = if terms.is_empty() {
+        None
+    } else {
+        Some(term_rows(&parse(terms)?)?)
+    };
+    let m = doe::model_matrix(&coded, &factors, model, explicit.as_deref()).map_err(js_error)?;
+    let mut members = vec![
+        ("matrix", matrix_value(&m.matrix)),
+        ("rows", Value::Number(m.matrix.rows as f64)),
+        ("cols", Value::Number(m.matrix.cols as f64)),
+    ];
+    members.extend(model_members(&m));
+    Ok(object(members))
 }
 
 /// `ResponseSurfaceModel`: OLS of `y` (rows x ycols) on the model matrix.
@@ -458,7 +470,12 @@ pub fn doe_diagnostics(
         Some(shaped(prediction, prows, cols)?)
     };
     let d = doe::design_diagnostics(&m, p.as_ref()).map_err(js_error)?;
-    Ok(object(vec![
+    Ok(object(diagnostics_members(&d)))
+}
+
+/// `diagnostics` as JSON members.
+pub(crate) fn diagnostics_members(d: &DesignDiagnostics) -> Vec<(&'static str, Value)> {
+    vec![
         ("rank", Value::Number(d.rank as f64)),
         ("numTerms", Value::Number(d.num_terms as f64)),
         ("numRuns", Value::Number(d.num_runs as f64)),
@@ -475,7 +492,7 @@ pub fn doe_diagnostics(
         ("predictionVariance", numbers(&d.prediction_variance)),
         ("leverage", numbers(&d.leverage)),
         ("logDetInformation", Value::Number(d.log_det_information)),
-    ]))
+    ]
 }
 
 /// `desirability`: `settings` is `{ goals: [...], bounds: [[lo, hi], ...],
