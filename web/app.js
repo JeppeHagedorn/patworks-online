@@ -3273,7 +3273,7 @@ let batchCardLoading = null;
 /** Bring the Batches card up to date; its module is loaded with the first study that has batches. */
 function updateBatchCard() {
   if (batchCard) return batchCard.update();
-  if (!result?.request?.batch) return;
+  if (!result?.request?.batch) return void ($("batch-card").hidden = true); // (it may say that it could not load)
   batchCardLoading ??= import("./batch-card.js")
     .then(({ attachBatchCard }) => {
       batchCard = attachBatchCard({ data: batchCardData, tip: showTip, hideTip, fillTable, fixed, signed, withUnit, download: (status) => exportFile("batches", status) });

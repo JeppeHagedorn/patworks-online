@@ -421,6 +421,19 @@ const byGroup = async (page, content) =>
   await p.context().close();
 }
 {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  await context.route("**/batch-card.js", (route) => route.abort());
+  const p = await openPage({}, context);
+  const logged = errors.length;
+  await openCsv(p, FILE);
+  await p.waitForFunction(() => /could not load/.test(document.getElementById("batch-card").textContent));
+  check("the map's module cannot be loaded: said in its place; the model and its files are there", [await visible(p, "batch-card"), (await numbers(p)).batch.count, records(await exported(p, "batches")).length], [true, 5, 8]);
+  await openCsv(p, FILE.split("\n").map((line) => line.split(",").filter((_, k) => k !== 2).join(",")).join("\n"), "without.csv");
+  check("... and gone with the next study without batches", [await visible(p, "batch-card"), await visible(p, "batch-controls")], [false, false]);
+  errors.splice(logged, errors.length, ...errors.slice(logged).filter((text) => !/ERR_FAILED|Failed to load resource/.test(text))); // the module refused above
+  await context.close();
+}
+{
   // Many batches, on 20 made-up points.
   const many = (batches) => {
     const axis = Array.from({ length: 20 }, (_, j) => 1100 + 10 * j);
