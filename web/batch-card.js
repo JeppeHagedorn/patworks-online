@@ -322,13 +322,19 @@ export function attachBatchCard(host) {
   $("batch-table-panel").addEventListener("toggle", () => shown && drawTable());
   // Drawn to the width it has; again when that changes (a rotated iPad, a resized window).
   let drawnAt = 0;
+  let resizing = 0;
   new ResizeObserver(() => {
     const width = card.clientWidth;
     if (!shown || card.hidden) return;
-    if (width === drawnAt) return sayMore(); // (the map's height follows the window's)
-    drawnAt = width;
-    drawMap();
-    sayWide();
+    // In the next frame: what these change resizes the card itself, which an observer may not do in its own callback (a window error event, on every resize).
+    cancelAnimationFrame(resizing);
+    resizing = requestAnimationFrame(() => {
+      if (!shown || card.hidden) return;
+      if (width === drawnAt) return sayMore(); // (the map's height follows the window's)
+      drawnAt = width;
+      drawMap();
+      sayWide();
+    });
   }).observe(card);
 
   /** Follow the model on screen; hidden without batches. */

@@ -728,7 +728,7 @@ for (const path of ["", "monitor.html"]) {
   await target.context().close();
 }
 {
-  // The same in a study with batches (three of them, for the longest note of the van der Voet rule) and in one of class labels,
+  // The same in a study with batches (three of them, for the longest note of the van der Voet rule), in one given batches in the page and in one of class labels,
   // whose tiles say more: the buttons that exclude stay where they are once a fit is asked for, whatever its result says.
   const target = await openPage(browser, `${origin}/?lv=4`, errors);
   await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
@@ -739,10 +739,14 @@ for (const path of ["", "monitor.html"]) {
   const table = (names, columns) => [["id", "role", ...names, ...beer.axis].join(","), ...beer.ids.map((id, i) => [id, beer.roles[i], ...columns(i), ...beer.rows[i]].join(","))].join("\n");
   const studies = {
     batches: table(["batch", "extract"], (i) => [beer.roles[i] === "test" ? `F${i % 2}` : "ABC"[i % 3], beer.y[i]]),
+    given: table(["extract"], (i) => [beer.y[i]]),
     classes: table(["class"], (i) => [beer.y[i] > 12 ? "strong" : beer.y[i] > 9 ? "medium" : "light"]),
   };
+  const REASON = "all of one tank, and filled in the same week by the same people, so that no row differs from another by its batch";
   const steps = {
     batches: [["#lv", "auto"], ["#lv", "1"], ["#lv", "vandervoet"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#batch-unit", "mean"], ["#batch-unit", "row"], ["#model", "pcr"], ["#exclude-id", "C12"]],
+    // Batches given in the page: the line about them comes with the first result that has them; then others, divided for a reason, and taken away.
+    given: [["runs", "4"], ["runs", "6, 2, 4, 4, 4, 4, 4, 4, 4, 4, 20"], ["#cv-method", "contiguous"], ["reason", REASON], ["#exclude-id", "C12"], ["#batch-source", "read"]],
     classes: [["#lv", "1"], ["#lv", "auto"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#exclude-id", "C12"]],
   };
   const WIDTHS = [375, 507, 639, 694, 744, 768, 820, 834, 1024, 1112, 1194, 1366];
@@ -783,7 +787,19 @@ for (const path of ["", "monitor.html"]) {
     for (const [select, value] of steps[kind]) {
       // The place once the fit is asked for (its result is held back until it is measured), then with its result.
       await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
-      await target.selectOption(select, value);
+      if (select === "runs") {
+        if (await target.isVisible("#batch-offer")) await target.click("#batch-offer");
+        await target.selectOption("#batch-source", "runs");
+        await target.fill("#batch-given", value);
+        await target.press("#batch-given", "Enter");
+        await target.click("#batch-apply");
+      } else if (select === "reason") {
+        await target.setChecked("#batch-whole", false);
+        await target.waitForSelector("#batch-refusal:not([hidden])");
+        await target.fill("#batch-reason", value);
+        await target.click("#batch-anyway");
+        await target.waitForSelector("#batch-refusal", { state: "hidden" });
+      } else await target.selectOption(select, value);
       if (select === "#exclude-id") {
         await target.click("#exclude-id-button");
         await target.waitForFunction((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), value);

@@ -426,9 +426,6 @@
     </section>
   </div>
 
-  <!-- The map of the batches (batch-card.js): only for a study that has them. -->
-  <section class="card wide batch-card" id="batch-card" aria-labelledby="batch-card-title" hidden></section>
-
   <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title" data-regression>
     <details id="diagnostics-panel">
       <summary><h2 id="diagnostics-title">Sample diagnostics: leverage, studentized residuals, Cook's distance</h2></summary>
@@ -453,6 +450,9 @@
       </div>
     </details>
   </section>
+
+  <!-- The map of the batches (batch-card.js): only for a study that has them. It comes with a result, and as tall as its folds: so below everything that excludes. -->
+  <section class="card wide batch-card" id="batch-card" aria-labelledby="batch-card-title" hidden></section>
 
   <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title" data-regression>
     <details id="checks-panel">

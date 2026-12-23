@@ -2714,6 +2714,7 @@ const batchSettingsOf = (from = state) => Object.fromEntries(BATCH_SETTINGS.map(
 // the preprocessing, model and choice of components that its last model shown here brought with it
 // (`replaced`: [setting, before, brought]).
 let beforeBatches = null;
+const copyOfBefore = (before = beforeBatches) => before && { ...before, replaced: before.replaced.slice() };
 // Why the last fit was refused for a batch on both sides ({ leaked, of, text }), or null.
 let batchRefusal = null;
 
@@ -3030,7 +3031,7 @@ const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS :
  * Room in the tiles, and in the line about the batches, for what a result can
  * write there, whatever it is: they are at least as tall as with the longest
  * texts they can have with the settings asked for and those of the model on
- * screen. Set when a fit is asked for, not when its result comes, which so
+ * screen. Set when a fit is asked for (and its folds are made), not when its result comes, which so
  * moves nothing below the tiles (a button that moves while it is pressed gets
  * no click). Within a study the room only grows, as a fit can also be asked
  * for by pressing a button, which is what leaves the field typed in. Only the
@@ -3082,8 +3083,8 @@ function reserveRoom(batch) {
     "ctile-cv-ba-note": `${design}, ${study.cal.y.length} calibration ${nouns}${out}`,
     "ctile-test-ba-note": longest(["blind: lock the model to see", [test, testBatches].filter(Boolean).join("; ")]),
   };
-  // An exclusion can make batches of one size batches of two.
-  if (batch) texts["batch-line"] = batchLine({ ...(shown?.batch ?? batch), smallest: "88" });
+  // An exclusion can make batches of one size batches of two. (Other batches than those of the model on screen have their own words.)
+  if (batch) texts["batch-line"] = longest([batchLine({ ...batch, smallest: "88" }, info().batches), shown?.batch ? batchLine({ ...shown.batch, smallest: "88" }) : ""]);
   const rooms = new Map();
   for (const [id, text] of Object.entries(texts)) {
     const room = $(id).closest(".room");
@@ -3206,13 +3207,14 @@ function dividesOwnBatches() {
 }
 /** Keep the design just fitted (before its test results are shown and logged). An old file with the same design does not replace a typed reason, nor the unit chosen with it. */
 function keepDesign({ kind, whole, reason, settings }) {
-  // (Batches of one row each can still have a reason: for a design that divides the file's own column.)
-  if (kind === "single" && !reason) return;
   const baseKey = splitBase().info.key;
   const held = readDesigns();
   if (reason && !typedReason(reason) && held.rows.some((d) => d.for === designSignature() && typedReason(d.reason))) return;
+  // Batches of one row each are the designs by row themselves: only `since` is kept (a file that was given them
+  // opens without them: guardOpening), unless there is a reason: for a design that divides the file's own column.
+  const plain = kind === "single" && !reason;
   const mine = { for: designSignature(), source: settings.batchSource, unit: settings.batchUnit, reason, ...(settings.batchUnitOf === designSignature() ? { unitOlder: true } : {}) };
-  const next = { since: held.since ?? new Date().toISOString(), whole: held.whole || whole, rows: whole ? held.rows : [...held.rows.filter((d) => d.for !== mine.for), mine].slice(-MAX_KEPT_DESIGNS) };
+  const next = { since: held.since ?? new Date().toISOString(), whole: held.whole || whole, rows: whole || plain ? held.rows : [...held.rows.filter((d) => d.for !== mine.for), mine].slice(-MAX_KEPT_DESIGNS) };
   if (JSON.stringify(next) === JSON.stringify(held)) return;
   try {
     localStorage.setItem(designsKey(baseKey), JSON.stringify(next));
@@ -3338,8 +3340,8 @@ function checkOpening() {
 
 // ------------------------------------------------------------ the controls
 
-/** The line under Batches: what the model on screen uses, and what to know about it. */
-function batchLine(batch = result?.request?.batch) {
+/** The line under Batches: what the model on screen uses, and what to know about it (or one with `batch`, of the batches `given`, as study.info has them). */
+function batchLine(batch = result?.request?.batch, given = shownBatches()) {
   if (!batch) return "";
   const noun = (count) => (count === 1 ? info().noun : info().nouns);
   const sizes = batch.smallest === batch.largest ? `${batch.smallest} each` : `${batch.smallest}–${batch.largest} each`;
@@ -3351,8 +3353,8 @@ function batchLine(batch = result?.request?.batch) {
   if (batch.kind === "batches" && displayed().model !== "plsda") parts.push(batch.whole ? "New batches are harder than new rows of known ones, so this error is usually the larger." : "");
   if (batch.shared) parts.push(`${capital(sharedNote(batch))}.`);
   for (const { batches, classes } of batch.missing) parts.push(`Without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")}, no training row is of class ${listed(classes.map((name) => `"${name}"`))}: that fold cannot predict it.`);
-  if (shownBatches()?.byId) parts.push(`These batches come from ${shownBatches().saved ? "a saved analysis" : sourceWords(shownBatches())}, not from ${info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
-  parts.push(...(shownBatches()?.spelling ?? []));
+  if (given?.byId) parts.push(`These batches come from ${given.saved ? "a saved analysis" : sourceWords(given)}, not from ${info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
+  parts.push(...(given?.spelling ?? []));
   if (blindAgain && testHidden()) parts.push(blindAgainText());
   return parts.filter(Boolean).join(" ");
 }
@@ -3595,12 +3597,13 @@ function proposedBatches(kind, given) {
 
 /** Use them: "" when the study has them (whatever the fit then says), or why not. */
 async function applyBatches(kind, given) {
-  if (holdWrites || splitBusy) return "Not used yet: the page is opening a file; try again in a moment.";
+  if (holdWrites || splitBusy) return `Not used yet: the page is ${holdWrites ? "opening a file" : "changing the calibration and test rows"}; try again in a moment.`;
   const { next, problem } = proposedBatches(kind, given);
   if (problem) return problem;
+  const { key } = info();
   closeBatchPanel();
   await useBatches(next);
-  focusLater("batch-source");
+  if (info().key === key) focusLater("batch-source"); // (not in a study opened meanwhile)
   return "";
 }
 
@@ -3611,7 +3614,6 @@ async function applyBatches(kind, given) {
  * batches gets its design by row back when they are taken away.
  */
 async function useBatches(next) {
-  const was = { study, beforeBatches: beforeBatches && { ...beforeBatches, replaced: beforeBatches.replaced.slice() } };
   const first = !info().batches;
   const { cvMethod, folds, seed } = state;
   const chosen = batchSituation()?.kind === "batches" && state.batchWhole && cvMethod !== "loo";
@@ -3629,10 +3631,7 @@ async function useBatches(next) {
     leaveBatchDesign();
     Object.assign(state, BATCH_DEFAULTS);
   }
-  const fitted = await compute();
-  // Too slow: the model on screen and its batches are back, and so is what they had replaced.
-  if (study === was.study) beforeBatches = was.beforeBatches;
-  return fitted;
+  return compute();
 }
 
 // ------------------------------------------------------------ the split map and the errors by batch
@@ -3845,7 +3844,7 @@ async function compute() {
     pcaComponents: PCA_COMPONENTS,
   };
   const mine = ++revision;
-  const fittedOn = { study, dataset: studyDataset };
+  const fittedOn = { study, dataset: studyDataset, beforeBatches: copyOfBefore() };
   fitting = mine;
   modelChecks?.refresh(); // the settings now differ from the model shown
   transferCard?.refresh();
@@ -3922,6 +3921,7 @@ async function compute() {
     const { foldIds, ...fields } = batchFields(batch, given);
     Object.assign(settings, fields);
     if (foldIds) settings.cv.foldIds = foldIds;
+    reserveRoom(batch); // (what the folds do to the batches is known now, and still before the result)
   }
   if (!$("batch-refusal").hidden) showBatchRefusal(null);
   let next;
@@ -3939,10 +3939,12 @@ async function compute() {
         for (const key of ["preprocess", "model", "from", "to", "cvMethod", "folds", "seed", "lv"]) state[key] = result.request[key];
         // The classes go back with the model: none for a regression model.
         state.classes = result.request.classes ?? null;
-        if (result.request.batch) Object.assign(state, result.request.batch.settings);
-        // So do the batches it was fitted with, when others were asked for (Keep batches whole, a saved analysis).
-        // (The worker was stopped; the one that is starting gets this study when it is ready.)
+        Object.assign(state, result.request.batch?.settings ?? BATCH_DEFAULTS);
+        // So do the batches it was fitted with, when others were asked for (given in the page, Keep batches whole, a
+        // saved analysis), and what they had replaced. (The worker was stopped; the one that is starting gets this
+        // study when it is ready. A split waiting for its lock is then refused: see inSplitTurn.)
         ({ study, dataset: studyDataset } = result.fittedOn);
+        beforeBatches = copyOfBefore(result.fittedOn.beforeBatches);
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
@@ -8202,7 +8204,9 @@ async function resumeSplitAfterUnblind() {
     // The unblinding is stored in the file's record first (its write waits for the record's lock and is
     // dropped once another study is on screen): if it cannot be stored, the page stays on the file's roles.
     if (!(await saveLogs()) || outdated || holdWrites || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
-    await switchStudy(base.study, base.dataset, base.info, { keep: true });
+    // (The study as it is now: other batches can have been given while the write waited.)
+    const now = splitBase();
+    await switchStudy(now.study, now.dataset, now.info, { keep: true });
   } finally {
     splitBusy = false;
     operations--;
@@ -8353,15 +8357,17 @@ const splitRefusal = (message) => ({ ok: false, message });
  * Run `change` (which stores a change of the split in use for a file) with
  * every lock it needs: the file's own for this, so that one tab at a time
  * chooses its split, then those of the `records` it writes. All are held
- * before anything is stored, and only while the study `from` is still on
- * screen, with its split still the one in use: else nothing is, and this
- * resolves to why.
+ * before anything is stored, and only while the study `from` (its info) is
+ * still on screen, with its split still the one in use and the batches it had
+ * (which the change was checked against; a fit that was too slow also puts
+ * others back): else nothing is, and this resolves to why.
  */
 function inSplitTurn(from, baseKey, records, change) {
   const locks = [`${baseKey}:split`, ...records];
   const next = () => {
     if (locks.length) return withStudyLock(locks.shift(), next);
     if (isElsewhere(from.key)) return ELSEWHERE;
+    if (info().batches !== from.batches) return "the batches of this study were set again before it could be stored; try again. Nothing changed.";
     return splitInUseHere() ? change() : SPLIT_STALE;
   };
   return next();

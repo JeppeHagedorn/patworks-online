@@ -386,10 +386,12 @@ list:
   longer line about the offline copy (it could not be updated, or it is from an
   earlier version and lacks files);
 - another kind of view, or longer notes in the tiles than there is room for: a
-  switch to or from PLS-DA, batches divided for a reason you gave, a note that
-  the numerical rank of the rows a fold trains on allows fewer components, an
+  switch to or from PLS-DA, a note that the numerical rank of the rows a fold trains on allows fewer components, an
   RPD of 100 000 or more, an error of 100 times the span of the reference
-  values or more.
+  values or more;
+- *Exclude from calibration* in *Sample diagnostics*, below the plots: a sentence
+  over a plot can take a line more or fewer. (The map of the batches comes with
+  a result and is as tall as its folds; it is therefore below that card.)
 
 ## Curation
 
@@ -5046,7 +5048,7 @@ errors and the error with every batch equal. For PLS-DA it gives the rows
 whose class is predicted right. Beyond 60 batches the table comes first and is
 open; a wide map scrolls inside its card; beyond 100 folds there is only the
 table. While the test set is blind, its batches are shown without their
-errors. When batches from a saved analysis replace the file's own column, the
+errors. When batches given in the page or by a saved analysis replace the file's own column, the
 map is of those in use, and a sentence says what the split does to the
 column's.
 
@@ -5065,9 +5067,12 @@ other design (batches kept whole, a new split) the unit is every batch equal
 again, unless you chose one. The settings such a study brings with it are its own: the study
 opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
 the model fitted at opening is not one whose test results were
-seen here, the test set is hidden again; so it is when a file without a batch
-column was locked with batches given in the page, as it opens without them. Setting
-the same batches again does not show its results; locking does. The Monitoring view fits a file with
+seen here, the test set is hidden again. That also holds for a file without a
+batch column that was locked with batches given in the page (one per row too),
+as it opens without them. Setting the same batches again does not show its
+results; locking does. A split that is applied, or left, while its log is held up
+by another tab is refused if the batches were set again meanwhile, as it was
+checked against those before. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses
 one without its reason); its charts give every row the same weight.
 
@@ -6611,7 +6616,9 @@ node tools/check_glucose.mjs
   files (edited ones refused, with nothing changed), studies this browser saw
   before, a column of batches the reader cannot tell, batches given from a
   table, a pattern or runs of rows (each with the numbers of the same batches in
-  a column, bit for bit), a split chosen in the
+  a column, bit for bit), those given or taken away while a split or an
+  exclusion waits for its lock, while a fit is too slow and while another study
+  opens, a split chosen in the
   page, exclusions, one batch, a batch per row, blind mode, offline use,
   the split map with its table and the batches in the exported files, PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
@@ -6634,7 +6641,8 @@ node tools/check_glucose.mjs
   in right after its neighbour must stay where it is. A long value typed into
   every number field of both views, at 744, 768, 820 and 1024 px, also with
   letters 10 % wider, must move nothing: no field, select or button. In beer,
-  in a study with batches and in one of class labels, a result must not move
+  in a study with batches, in one given batches in the page and in one of class
+  labels, a result must not move
   the buttons that exclude, from 375 to 1366 px and also with wider letters.
   A decision whose log is held up while another study is opened must be stored
   nowhere.

@@ -16,6 +16,9 @@
 //   - batches given in the page: from a table, a pattern in the sample ids and
 //     runs of rows, each shown before it is used, refused where it does not
 //     fit every row, and with the numbers of the same batches in a column;
+//   - those batches given, or taken away, while a split or an exclusion waits
+//     for its lock, while a fit runs or is too slow, and while another study
+//     opens; the map below the buttons that exclude;
 //   - Model checks and Compare in the unit chosen, and Monitoring;
 //   - beer: no control, no field, today's numbers, before and after a study
 //     with batches.
@@ -1522,6 +1525,230 @@ for (const [what, batch, runs, kind] of [
   await choose(p, "batch-source", "read");
   check("... and in a saved analysis", [/: all 24 saved predictions match/.test(await openSaved(p, saved)) || (await text(p, "file-status")), (await numbers(p)).batch.count], [true, 4]);
   await p.context().close();
+}
+
+// ---------------------------------------------------------------- the batches given, and what waits for a lock
+section("Batches given while a log is held up, a fit runs or another study opens");
+{
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  const p = await openPage({}, context);
+  const keeper = await context.newPage();
+  await keeper.goto(`${origin}/sw.js`);
+  /** Hold the lock `name` as another tab would, do `act`, and let go: the page is then idle. */
+  const heldUp = async (name, act) => {
+    await keeper.evaluate((lock) => new Promise((held) => void navigator.locks.request(`patworks-online:${lock}`, () => (held(), new Promise((release) => (globalThis.release = release))))), name);
+    await act();
+    await keeper.evaluate(() => globalThis.release());
+    await idle(p);
+  };
+  const waits = (count = 1) => keeper.waitForFunction((n) => navigator.locks.query().then(({ pending }) => pending.length >= n), count);
+  const split = () => p.evaluate(() => globalThis.patworksPage.split().split);
+  const records = () => p.evaluate(() => Object.keys(localStorage).filter((key) => /~split-.*:logs:v4$/.test(key)).length);
+  await openCsv(p, PLAIN, "plain.csv");
+  const file = await p.evaluate(() => globalThis.patworksPage.split().key);
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await p.click("#split-toggle");
+  await p.waitForSelector("#split-preview");
+  const propose = async () => {
+    if (await p.isVisible("#split-replace")) await p.check("#split-replace");
+    await p.fill("#split-test", "12");
+    await p.dispatchEvent("#split-test", "change");
+    await p.click("#split-preview");
+    await p.waitForSelector("#split-apply:not([hidden])");
+    if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+    await p.fill("#split-reason", "one tank");
+  };
+  const status = () => text(p, "split-status");
+  const AGAIN = /^Not applied: the batches of this study were set again before it could be stored; try again\. Nothing changed\.$/;
+
+  // A split was checked against the batches in use; others while it waits: it is not applied, and nothing of it is stored.
+  await propose();
+  await heldUp(`${file}:split`, async () => {
+    await p.click("#split-apply");
+    await waits();
+    await give(p, "runs", "4");
+    await p.click("#batch-apply");
+    const said = await text(p, "batch-panel-status");
+    check("a split waits for its turn: batches given meanwhile are not used, and why", [said, (await numbers(p)).batch.count], ["Not used yet: the page is changing the calibration and test rows; try again in a moment.", 5]);
+    await p.click("#batch-cancel");
+    await p.selectOption("#batch-source", "read");
+    await p.waitForFunction(() => !globalThis.patworksPage.numbers().batch);
+  });
+  check("... taken away meanwhile: the split is not applied, and nothing is stored", [AGAIN.test(await status()) || (await status()), await split(), await records(), (await numbers(p)).batch ?? null], [true, null, 0, null]);
+
+  // The same when a fit with other batches is too slow, and those of the model on screen come back.
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  const before = await fitted(p);
+  await propose();
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 4000, watchdog: 1500 }));
+  await heldUp(`${file}:split`, async () => {
+    await give(p, "runs", "4");
+    await p.click("#batch-apply");
+    await p.click("#split-apply");
+    await waits();
+    await p.waitForFunction(() => /previous result stays on screen/.test(document.getElementById("error").textContent), null, { timeout: 60000 });
+    await p.evaluate(() => globalThis.patworksPage.slowWorker());
+    await p.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  });
+  check("a fit with other batches is too slow while a split waits: the model and its batches are back, the split is not applied", [await fitted(p) === before, await chosen(p), AGAIN.test(await status()) || (await status()), await split(), await records()], [true, ["given", "Pattern {batch}-* in the sample ids"], true, null, 0]);
+
+  // Nothing changes meanwhile: the split is applied, with the batches given.
+  await propose();
+  await heldUp(`${file}:split`, async () => {
+    await p.click("#split-apply");
+    await waits();
+  });
+  check("... and applied when the batches stay: with those batches, whole", [(await split())?.testIds.length, (await numbers(p)).batch.whole, await chosen(p), await records()], [12, true, ["given", "Pattern {batch}-* in the sample ids"], 1]);
+  await heldUp(`${file}:split`, async () => {
+    if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+    await p.click("#split-restore");
+    await waits();
+    await p.selectOption("#batch-source", "read");
+    await p.waitForFunction(() => !globalThis.patworksPage.numbers().batch);
+  });
+  check("the file's roles restored, the batches taken away meanwhile: not restored, and the split stays", [/^Not restored: the batches of this study were set again/.test(await status()) || (await status()), (await split())?.testIds.length], [true, 12]);
+  if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+  await p.click("#split-restore");
+  await p.waitForFunction(() => !globalThis.patworksPage.split().split, null, { timeout: 60000 });
+  await idle(p);
+
+  // An exclusion waits for the study's log while batches are given: one decision, in both logs, and in the model with those batches.
+  await lock(p);
+  const [count] = [(await exposures(p)).length];
+  await p.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  const id = NAMES[12];
+  await heldUp(file, async () => {
+    await p.selectOption("#exclude-id", id);
+    await p.click("#exclude-id-button");
+    await waits();
+    await give(p, "runs", "4");
+    await p.click("#batch-apply");
+    await p.waitForFunction(() => globalThis.patworksPage.numbers().batch?.count === 10);
+  });
+  await p.waitForFunction(() => globalThis.patworksPage.numbers().excludedIds.length === 1);
+  await idle(p);
+  const log = (await exposures(p)).slice(count);
+  check("an exclusion waits for the log while batches are given: logged once, and the model on screen has both", [(await numbers(p)).excludedIds, (await numbers(p)).batch.count, log.filter((entry) => entry.includes(`excluded:${id}`)).length, log.filter((entry) => /^sample excluded after test results were seen/.test(entry)).length], [[id], 10, 1, 1]);
+  // A fit that was too slow after another change: what the batches had replaced comes back with the study without batches.
+  await choose(p, "batch-source", "read");
+  await choose(p, "cv-method", "venetian");
+  await give(p, "pattern", "{batch}-*");
+  await p.evaluate(() => {
+    globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 });
+    document.getElementById("batch-apply").click();
+    const unit = document.getElementById("batch-unit"); // (a second change, asked for while the first is fitted)
+    unit.value = "row";
+    unit.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await idle(p);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker());
+  await p.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  check("two changes, both too slow: no batches again", [await visible(p, "batch-controls"), (await numbers(p)).batch ?? null], [false, null]);
+  await choose(p, "cv-method", "contiguous");
+  await p.click("#study-beer");
+  await idle(p);
+  check("... they replaced no design: the one chosen after them goes on to the next study", await p.evaluate(() => globalThis.patworksPage.state().cvMethod), "contiguous");
+  await openCsv(p, PLAIN, "plain.csv");
+  // Another study is opened while the batches just given are fitted: it has its own, and keeps the keyboard; the design chosen before them goes on.
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 2500 }));
+  await give(p, "pattern", "{batch}-*");
+  await p.click("#batch-apply");
+  await openCsv(p, FILE, "own.csv");
+  check("another study opened while given batches are fitted: its own batches and design, the keyboard not taken", [await chosen(p), (await numbers(p)).batch.count, await p.inputValue("#cv-method"), await visible(p, "batch-panel"), await p.evaluate(() => document.activeElement?.id === "batch-source")], [["column", 'Column "batch"'], 5, "loo", false, false]);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker());
+  await p.click("#study-beer");
+  await p.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers(), null, { timeout: 60000 });
+  await idle(p);
+  check("... and beer after it: no batches, with the design chosen before them", [(await numbers(p)).batch ?? null, await visible(p, "batch-controls"), await visible(p, "batch-card"), await p.evaluate(() => globalThis.patworksPage.state().cvMethod)], [null, false, false, "contiguous"]);
+  await context.close();
+}
+{
+  // The file's own test set was made blind in a tab opened before its split, which therefore waits. Lock brings the split
+  // back once that is stored: with the batches given by then, not with those from before the wait.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  const early = await openPage({}, context);
+  await openCsv(early, PLAIN, "plain.csv");
+  const file = await early.evaluate(() => globalThis.patworksPage.split().key);
+  let p = await openPage({}, context);
+  await openCsv(p, PLAIN, "plain.csv");
+  await p.click("#split-toggle");
+  await p.waitForSelector("#split-preview");
+  await p.check("#split-replace");
+  await p.fill("#split-test", "12");
+  await p.dispatchEvent("#split-test", "change");
+  await p.click("#split-preview");
+  await p.waitForSelector("#split-apply:not([hidden])");
+  if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+  await p.click("#split-apply");
+  await p.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 60000 });
+  await idle(p);
+  await p.close();
+  await tick(early, "blind", true);
+  p = await openPage({}, context);
+  await openCsv(p, PLAIN, "plain.csv");
+  const waiting = [await p.evaluate(() => globalThis.patworksPage.split().split), await text(p, "tile-rmsep")];
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await early.evaluate((lock) => new Promise((held) => void navigator.locks.request(`patworks-online:${lock}`, () => (held(), new Promise((release) => (globalThis.release = release))))), file);
+  await p.click("#reveal");
+  await early.waitForFunction(() => navigator.locks.query().then(({ pending }) => pending.length > 0));
+  await p.selectOption("#batch-source", "read");
+  await p.waitForFunction(() => !globalThis.patworksPage.numbers().batch);
+  await early.evaluate(() => globalThis.release());
+  await p.waitForFunction(() => globalThis.patworksPage.split().split && globalThis.patworksPage.numbers(), null, { timeout: 60000 });
+  await idle(p);
+  check("a split that waited comes back after Lock: without the batches taken away meanwhile", [waiting, (await p.evaluate(() => globalThis.patworksPage.split().split.testIds.length)), (await numbers(p)).batch ?? null, await visible(p, "batch-controls")], [[null, "hidden"], 12, null, false]);
+  await context.close();
+}
+{
+  // One batch per row, given to a file without batches: the designs stay by row, and the page opens the file without them.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, PLAIN, "plain.csv");
+  await give(p, "runs", "1");
+  await apply(p);
+  await choose(p, "cv-method", "contiguous");
+  await lock(p);
+  const [kind, seen, log] = [(await numbers(p)).batch.kind, await text(p, "tile-rmsep"), await exposures(p)];
+  await p.close();
+  p = await openPage({}, context);
+  const said = await openCsv(p, PLAIN, "plain.csv");
+  check("locked with a batch per row given, opened again with another model: hidden, said, nothing new in the log", [kind, /\d/.test(seen), await text(p, "tile-rmsep"), /The test set is blind again: this is not a model whose test results were seen here\. Lock it to see them\./.test(said) || said, await exposures(p)], ["single", true, "hidden", true, log]);
+  await choose(p, "cv-method", "contiguous");
+  await p.click("#reveal");
+  await idle(p);
+  check("... that model again, and locked: the result it was locked for", await text(p, "tile-rmsep"), seen);
+  await p.close();
+  // Opened with the very model that was locked (the same numbers, with or without a batch per row): its result, as for any file.
+  p = await openPage({}, context);
+  await choose(p, "cv-method", "contiguous");
+  await openCsv(p, PLAIN, "plain.csv");
+  check("... opened with the very model that was locked: its result", await text(p, "tile-rmsep"), seen);
+  await context.close();
+}
+{
+  // The map: below the buttons that exclude, and no error of the window when it is resized.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  await context.addInitScript(() => addEventListener("error", (event) => (globalThis.windowErrors ??= []).push(event.message)));
+  const p = await openPage({}, context);
+  await openCsv(p, PLAIN, "plain.csv");
+  await give(p, "runs", "2");
+  await apply(p);
+  await p.waitForSelector("#batch-map svg");
+  const drawn = [];
+  for (const [width, height] of [[800, 700], [500, 400], [1180, 820], [700, 300], [1024, 768]]) {
+    await p.setViewportSize({ width, height });
+    await p.waitForTimeout(150);
+    drawn.push(await p.evaluate(() => {
+      const box = document.getElementById("batch-map");
+      return document.getElementById("batch-map-more").hidden === !(box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1);
+    }));
+  }
+  check("the window resized: the map says whether a part of it is out of view, and no error event", [drawn, await p.evaluate(() => globalThis.windowErrors ?? [])], [[true, true, true, true, true], []]);
+  check("every button that excludes is above the map", await p.evaluate(() => ["exclude-sample", "exclude-id-button", "exclude-range-button", "diagnostics-exclude"].filter((id) => !(document.getElementById(id).compareDocumentPosition(document.getElementById("batch-card")) & Node.DOCUMENT_POSITION_FOLLOWING))), []);
+  await context.close();
 }
 
 // ---------------------------------------------------------------- a split chosen in the page
