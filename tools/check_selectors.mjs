@@ -470,13 +470,31 @@ console.log("API");
   };
   const classes = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (cal.y[i] > 12 ? "hi" : "lo")) });
   for (const step of selectorSteps()) {
-    // PLS-DA cross-validates through the engine's plain chains: refused when built.
-    await refusedAs(`${step.op} in a plsda() pipeline`, "plsda()", step, async () => pw.pipeline(step, pw.plsda({ components: 2 })));
-    await refusedAs(`${step.op} in a plsdaPathSearch candidate`, "plsdaPathSearch", step, () => pw.plsdaPathSearch([[pw.snv()], [step]], [1, 2], classes, { folds: 5 }));
-    await refusedAs(`${step.op} in batchMonitor's preprocessing`, "batchMonitor()", step, async () => pw.batchMonitor({ preprocessing: [pw.snv(), step] }));
+    if (step.op === "SPASelector") {
+      // It learns no response: a step before plsda(), refitted in every fold (tools/check_combinations.mjs has its numbers).
+      const cv = await pw.crossValidate(pw.pipeline(step, pw.plsda({ components: 2 })), classes, { folds: 5 });
+      const path = await pw.plsdaPathSearch([[pw.snv()], [step]], [1, 2], classes, { folds: 5 });
+      truth("SPASelector before plsda(): crossValidate and plsdaPathSearch give one score per count", path.results.slice(2).every((r, a) => r.status === "passed" && r.selectionScore === cv.scores[a]));
+    } else {
+      // PATworks gives the steps before plsda() the class labels, which these refuse: refused when built.
+      await refusedAs(`${step.op} in a plsda() pipeline`, "plsda()", step, async () => pw.pipeline(step, pw.plsda({ components: 2 })));
+      await refusedAs(`${step.op} in a plsdaPathSearch candidate`, "plsdaPathSearch", step, () => pw.plsdaPathSearch([[pw.snv()], [step]], [1, 2], classes, { folds: 5 }));
+    }
+    if (step.op === "SPASelector") {
+      const monitor = await pw.batchMonitor({ preprocessing: [pw.snv(), step] }).fit(cal);
+      truth("SPASelector in batchMonitor's preprocessing: it learns no response, and the monitor keeps its variables", monitor.axis.length === step.numVariables && monitor.limitQ.every(Number.isFinite), `${monitor.axis.length} variables`);
+      monitor.dispose();
+    } else await refusedAs(`${step.op} in batchMonitor's preprocessing`, "batchMonitor()", step, async () => pw.batchMonitor({ preprocessing: [pw.snv(), step] }));
     const f = await pw.pipeline(pw.snv(), step, pw.pls({ components: 2 })).fit(cal);
-    await refusedAs(`${step.op}: regressionInfluence, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.regressionInfluence(cal, { method: "refit" }));
-    await refusedAs(`${step.op}: cooksDistance, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.cooksDistance(cal, { method: "refit" }));
+    if (["VIPSelector", "SRSelector", "FoldPLSSelector"].includes(step.op)) {
+      // PATworks (influenceRefit) takes no step there that keeps a fitted model.
+      await refusedAs(`${step.op}: regressionInfluence, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.regressionInfluence(cal, { method: "refit" }));
+      await refusedAs(`${step.op}: cooksDistance, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.cooksDistance(cal, { method: "refit" }));
+    } else {
+      // tools/check_contract.mjs has the numbers of the refit by hand.
+      const refit = await f.regressionInfluence(cal, { method: "refit", refitRows: cal.ids.slice(0, 3) });
+      truth(`${step.op}: the deletion refit selects again without the row`, refit.refitFailures.length === 0 && refit.paths[0].rows.slice(0, 3).every((r) => r.refitStatus === "ok" && r.cooksDistance > 0));
+    }
     const conditional = await f.regressionInfluence(cal);
     truth(`${step.op}: regressionInfluence (conditional) still runs`, conditional.paths[0].rows.length === cal.rows);
     f.dispose();

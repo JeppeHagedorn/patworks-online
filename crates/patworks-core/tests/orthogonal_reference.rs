@@ -915,19 +915,25 @@ fn nuisance_matrices_passed_beside_the_json_match_json_numbers() {
     let a = filter(&format!(r#"{{"step":"EPO","XExternal":{rows}}}"#))
         .fit(&x, None, None)
         .unwrap();
-    let mut passed = vec![Some(ext.clone())];
+    let passed = [std::rc::Rc::new(ext.clone())];
     let b = Filter::from_json_with(
         &CoreValue::parse(r#"{"step":"EPO","XExternal":{"$matrix":0}}"#).unwrap(),
-        &mut passed,
+        &passed,
     )
     .unwrap()
     .fit(&x, None, None)
     .unwrap();
     assert_eq!(a.weights, b.weights);
-    // A matrix is taken once; a missing one is an option error.
+    // Filters share a matrix, not copies of it.
+    let steps = r#"[{"step":"EPO","XExternal":{"$matrix":0}},{"step":"GLSW","XExternal":{"$matrix":0}}]"#;
+    let chain = Chain::from_json_with(&CoreValue::parse(steps).unwrap(), &passed).unwrap();
+    assert_eq!(std::rc::Rc::strong_count(&passed[0]), 3);
+    drop(chain);
+    assert_eq!(std::rc::Rc::strong_count(&passed[0]), 1);
+    // One that was not passed is an option error.
     let e = Filter::from_json_with(
-        &CoreValue::parse(r#"{"step":"EPO","XExternal":{"$matrix":0}}"#).unwrap(),
-        &mut passed,
+        &CoreValue::parse(r#"{"step":"EPO","XExternal":{"$matrix":1}}"#).unwrap(),
+        &passed,
     )
     .unwrap_err();
     assert_eq!(e.id, "patworks:preprocessing:InvalidOption");

@@ -57,7 +57,7 @@ fn epo_chain(external: &Mat, components: usize) -> Chain {
     );
     Chain::from_json_with(
         &CoreValue::parse(&json).unwrap(),
-        &mut vec![Some(external.clone())],
+        &[std::rc::Rc::new(external.clone())],
     )
     .unwrap()
 }

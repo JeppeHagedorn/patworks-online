@@ -349,12 +349,14 @@ export function declaredModel(step) {
 const unsupported = { code: "UNSUPPORTED_PIPELINE", id: null };
 const invalid = { code: "INVALID_OPTION", id: null };
 const FITTED = "patworks:modelSelection:FittedTemplate";
+/** The selector to use instead: a route on class labels, or on the spectra alone, takes the one that learns no response. */
+const refitted = (m) => (m.op === null || m.response === "labels" ? "spaSelector, which learns no response and" : "foldPLSSelector, which");
 const fittedModel = (code, id = FITTED) => ({
   reason: "fitted-model",
   applies: (s) => s.holdsFittedModel,
   code,
   id,
-  message: (s, _, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (${FITTED})`,
+  message: (s, m, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use ${refitted(m)} is refitted on each training fold. (${FITTED})`,
   upstream: true,
   opens: null,
 });
@@ -364,25 +366,16 @@ const fittedModelInFolds = (id) => ({
   applies: (s, m) => s.holdsFittedModel && isLatent(m),
   message: (s) => `Every model and pipeline step must be unfitted before cross-validation: ${s.op} holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (${FITTED})`,
 });
-const filterWords = (s, _, where) =>
-  `${s.as} is not available in ${where}: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references.`;
-const selectorWords = (why) => (s, _, where) =>
-  `${s.as} is not available in ${where}, ${why}: use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`;
-const NO_LABELS = selectorWords("where no selector is refitted (PATworks' selectors refuse class labels)");
+/** Before a classifier: the steps that learn from numbers, and what to use instead. */
+const filterOnClasses = (s, m, where) =>
+  `${s.as} is not available in ${where}: it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with ${REGRESSION_MODELS}, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`;
+const selectorOnClasses = (s, m, where) =>
+  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
+/** A selector that learns which variables to keep from the numeric references. */
+const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
 const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.groupCenter()");
 const learnsReferences = (rest) => (s) =>
   `selectSamples measures the spectra alone, but ${onlyPlain(s)} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${rest(s)}.`;
-
-/** Of a step a route's engine loop does not take: why, and what opens it. */
-const chainReason = (s) => (s.holdsFittedModel ? "fitted-model" : isPrep(s) ? "rows" : isFeatures(s) ? "features" : "chain");
-const chainOpens = (s) => (s.holdsFittedModel ? null : isPrep(s) ? "A3" : "A2 step 8");
-/** batchMonitor has no reference values; the deletion refit has, and only its engine takes plain steps alone. */
-const needsReferences = (s, route) => s.response === "numeric" && route === "batchMonitor";
-const inPlain = {
-  reason: (s, route) => (s.holdsFittedModel ? "fitted-model" : needsReferences(s, route) ? "no-response" : chainReason(s)),
-  upstream: (s, route) => needsReferences(s, route) || (s.holdsFittedModel && route === "deletionRefit"),
-  opens: (s, route) => (needsReferences(s, route) || s.holdsFittedModel ? null : chainOpens(s)),
-};
 
 /** preprocess() has no reference values; the other steps it refuses are fitted in the extras' chain, which it does not run. */
 const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain");
@@ -392,7 +385,8 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
  *             "no-response", "columns", "groups", "missing", "features", "chain"
- *   applies   (step, model) => boolean, on declarations
+ *   applies   (step, model, branch) => boolean, on declarations; branch is ""
+ *             outside a composite
  *   code, id  of the PatworksError
  *   message   (step, model, where)
  *   upstream  whether PATworks refuses it too
@@ -429,18 +423,17 @@ export const REFUSALS = {
     ...unsupported,
     reason: "labels",
     applies: (s, m) => isClass(m) && isFilter(s) && s.response === "numeric",
-    message: (s, m) => `${s.as} is not available in ${m.op}(): it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines.`,
+    message: (s, m) => filterOnClasses(s, m, `${m.op}()`),
     upstream: true,
     opens: null,
   },
-  selectorBeforePlsda: { ...unsupported, reason: "labels", applies: (s, m) => m.op === "plsda" && isSelector(s), message: (s, m) => NO_LABELS(s, m, "plsda()"), upstream: (s) => s.response === "numeric", opens: (s) => (s.response === "numeric" ? null : "A2 step 7") },
   selectorOnLabels: {
     ...unsupported,
     reason: "labels",
-    applies: (s, m) => isClass(m) && m.op !== "plsda" && isSelector(s) && s.op !== "SPASelector",
-    message: (s, m) => `${s.as} is not available in a ${m.op}() pipeline: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`,
-    upstream: (s) => s.response === "numeric",
-    opens: (s) => (s.response === "numeric" ? null : "A2 step 7"),
+    applies: (s, m) => isClass(m) && learnsSelection(s),
+    message: (s, m) => selectorOnClasses(s, m, m.op === "plsda" ? "plsda()" : `a ${m.op}() pipeline`),
+    upstream: true,
+    opens: null,
   },
   smootherOnLabels: {
     code: "INVALID_STEP",
@@ -451,7 +444,6 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
-  filterBeforeModel: { ...unsupported, reason: "chain", applies: (s, m) => CALIBRATED.includes(m.op) && isFilter(s), message: (s, m) => filterWords(s, m, `${m.op}()`), upstream: false, opens: "A2 step 7" },
 
   // ---- raised by the engine in the fit
   /** multiBlockRegressor aligns its blocks by sample id and carries no groups. */
@@ -486,38 +478,33 @@ export const REFUSALS = {
   fittedInScreen: { ...fittedModel("CV_FAILED"), upstream: false },
   fittedInTemplate: fittedModel("FITTED_TEMPLATE"),
 
-  // ---- lists of steps, and pipelines the engine refits as plain steps
-  filterInPlain: { ...unsupported, ...inPlain, applies: isFilter, message: filterWords },
-  filterInPlsdaSearch: { ...unsupported, reason: (s) => (s.response === "numeric" ? "labels" : "chain"), applies: isFilter, message: filterWords, upstream: (s) => s.response === "numeric", opens: (s) => (s.response === "numeric" ? null : "A2 step 7") },
-  selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: isSelector, message: NO_LABELS, upstream: (s) => s.response === "numeric" || s.holdsFittedModel, opens: (s) => (s.op === "SPASelector" ? "A2 step 7" : null) },
-  selectorInPlain: { ...unsupported, ...inPlain, applies: isSelector, message: selectorWords("which runs plain preprocessing steps only (no selector is refitted there)") },
-  smootherInPlain: {
+  // ---- lists of steps, and the engine's own loops
+  filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterOnClasses, upstream: true, opens: null },
+  fittedInPlsdaSearch: fittedModel("UNSUPPORTED_PIPELINE"),
+  selectorInPlsdaSearch: { ...unsupported, reason: "labels", applies: learnsSelection, message: selectorOnClasses, upstream: true, opens: null },
+  /** PATworks' BatchMonitor looks at IsFitted alone, which VIPSelector and SRSelector pass; its held-out distances would then come from rows the selection has seen. */
+  fittedInMonitor: { ...fittedModel("UNSUPPORTED_PIPELINE"), upstream: false },
+  responseInMonitor: {
     ...unsupported,
-    ...inPlain,
-    applies: isSmoother,
-    message: (s, _, where) => `${s.op} is not available in ${where}, which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first.`,
+    reason: "no-response",
+    applies: (s) => s.response === "numeric",
+    message: (s, _, where) => `${shownName(s)} is not available in ${where}: it learns from the reference values, and a monitor is fitted on the spectra alone, in PATworks too.${s.op === "EISC" ? " Give EISC constituentSpectra." : isFilter(s) ? " EPO and GLSW learn no reference values." : isSelector(s) ? " SPASelector learns no reference values." : ""}`,
+    upstream: true,
+    opens: null,
   },
-  rowsInPlain: {
+  fittedInMccv: fittedModel("UNSUPPORTED_PIPELINE"),
+  /** PATworks takes no step here with a property Model: FoldPLSSelector has one too, though it is refitted. Inside a composite it does not see them. */
+  modelInDeletion: {
     ...unsupported,
-    reason: "rows",
-    applies: isPrep,
-    message: (s, _, where) => `${s.op} is not available in ${where}, which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there). Fit ${factoryOf(s)} on its own and transform the data first.`,
-    upstream: false,
-    opens: "A3",
-  },
-  compoundInPlain: {
-    ...unsupported,
-    ...inPlain,
-    applies: isCompound,
-    message: (s, _, where) => `${shownName(s)} is not available in ${where}, which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines.`,
-  },
-  chainInMccv: {
-    ...unsupported,
-    reason: chainReason,
-    applies: isChained,
-    message: (s, _, where) => `${onlyPlain(s)} is not available in ${where}, which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr().`,
-    upstream: (s) => s.holdsFittedModel,
-    opens: chainOpens,
+    id: "patworks:diagnostics:InfluenceRefitPrefix",
+    reason: "fitted-model",
+    applies: (s, _, branch) => s.holdsFittedModel || (s.op === "FoldPLSSelector" && !branch),
+    message: (s, _, where) =>
+      s.holdsFittedModel
+        ? `${s.as} is not available in ${where}: it holds a PLS model fitted on all its data, so the deleted row would still shape its selection. Use foldPLSSelector in a branch, which is refitted without the row. (patworks:diagnostics:InfluenceRefitPrefix)`
+        : `${s.as} is not available in ${where}: PATworks takes no step there that keeps a fitted model, this one included although it is refitted without each row. In a branch it runs, there as here: featureUnion([["picked", foldPLSSelector()]]). (patworks:diagnostics:InfluenceRefitPrefix)`,
+    upstream: (_, __, branch) => !branch,
+    opens: null,
   },
 
   // ---- the bootstraps
@@ -549,10 +536,6 @@ export const REFUSALS = {
     opens: null,
   },
 
-  // ---- screenPLS
-  nuisanceInScreen: { ...unsupported, reason: "chain", applies: (s) => s.nuisance.length > 0, message: (s, _, where) => `${bare(s)} is not available in ${where}, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate.`, upstream: false, opens: "A2 step 7" },
-  groupsInScreen: { ...unsupported, reason: "rows", applies: (s) => s.item === "selector" && s.rows.length > 0, message: (s, _, where) => `${bare(s)} with groupField is not available in ${where}, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch.`, upstream: false, opens: "A2 step 7" },
-
   // ---- the interval searches
   /** The engine compares widths, which a composite can leave as they were. */
   featuresInIntervals: {
@@ -563,15 +546,13 @@ export const REFUSALS = {
     upstream: (s) => s.item !== "composite",
     opens: null,
   },
-  // Past its engine loop, a step that changes the width is refused there as in PATworks (IntervalPreprocessingWidth).
-  smootherInIntervals: { ...invalid, reason: (s) => (s.output === "same" ? "chain" : "columns"), applies: isSmoother, message: (s) => `Interval searches do not take ${s.op} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`, upstream: (s) => s.output !== "same", opens: (s) => (s.output === "same" ? "A2 step 8" : null) },
-  chainInIntervals: {
+  selectorInIntervals: {
     ...invalid,
-    reason: (s) => (s.item === "selector" ? "columns" : chainReason(s)),
-    applies: isChained,
+    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "columns"),
+    applies: isSelector,
     message: () => "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).",
-    upstream: isSelector,
-    opens: (s) => (s.item === "selector" ? null : chainOpens(s)),
+    upstream: true,
+    opens: null,
   },
   widthInIntervals: { ...invalid, id: "patworks:modelSelection:IntervalPreprocessingWidth", reason: "columns", applies: (s) => s.output !== "same", message: () => "Interval preprocessing must preserve the original variable count. (patworks:modelSelection:IntervalPreprocessingWidth)", upstream: true, opens: null, by: "engine" },
 
@@ -606,14 +587,21 @@ export const REFUSALS = {
   smootherInPreprocess: { ...invalid, reason: inPreprocess, applies: isSmoother, message: () => "preprocess takes the steps of the start module; fit SNIPBaseline, EISC and the other steps of their section with await pw.fitStep(step, dataset).", upstream: (s) => s.response === "numeric", opens: null },
   chainInFitSteps: {
     ...invalid,
-    reason: (s) => (s.response === "numeric" ? "no-response" : isPrep(s) ? "rows" : "chain"),
-    applies: (s) => isChained(s) && !isFeatures(s),
-    message: (s) =>
-      isSmoother(s)
-        ? `fitSteps takes plain preprocessing steps; fit ${s.op} with await pw.fitStep(step, dataset), or use it in a pipeline.`
-        : `fitSteps takes steps that do not need reference values; ${s.as} does (or needs the extras module's chain): use a pipeline.`,
-    upstream: (s) => s.response === "numeric",
-    opens: (s) => (s.response === "numeric" ? null : isPrep(s) ? "A3" : "A2 step 7"),
+    reason: "no-response",
+    applies: (s) => s.response === "numeric",
+    message: (s) => `fitSteps takes steps that do not need reference values, and ${onlyPlain(s)} learns from them: use it in a pipeline${isSmoother(s) ? `, or fit it on its own with await pw.fitStep(step, dataset)${s.op === "EISC" ? ", or give it constituentSpectra" : ""}` : ""}.`,
+    upstream: true,
+    opens: null,
+  },
+  /** PATworks' validateSpectralView: such a filter would make a prediction depend on the specimens predicted with it. */
+  samplesInView: {
+    ...invalid,
+    id: "patworks:regression:SpectralView",
+    reason: "rows",
+    applies: (s) => s.mixesRows,
+    message: (s, _, where) => `Filter wavelengths (dimension: 2) in ${where}, to predict each specimen independently: ${s.as} with dimension 1 filters along the samples. (patworks:regression:SpectralView)`,
+    upstream: true,
+    opens: null,
   },
   chainInView: {
     ...invalid,
@@ -638,9 +626,8 @@ const crossValidateLoop = (steps, m) => (m.op === "plsda" ? (m.missing === "acce
 // The searches' engine loops fit the scaler steps too, but take no nuisance matrices.
 const searchLoop = (steps, m) => (!inEngine(m) || steps.some(isFilter) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
 const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
-const plain = () => "engine-plain";
 
-const BUILD = ["filterOnLabels", "selectorBeforePlsda", "selectorOnLabels", "smootherOnLabels", "filterBeforeModel"];
+const BUILD = ["filterOnLabels", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];
 /** A template the route does not take. `got` describes it, `what` or `k` says which one it is. */
 const invalidTemplate = { code: "INVALID_OPTION", id: "patworks:regression:InvalidTemplate", message: (_, { what }) => `${what} must be a regression model step (pw.pls(), pw.kernelPls(), ...) or a pipeline ending with one. (patworks:regression:InvalidTemplate)` };
@@ -649,7 +636,8 @@ const classSearch = (m) => (isClass(m) ? "A17" : null);
 const REGRESSORS = ["regression", "ensemble"];
 /** The wave-7 regressors and the ensembles are refitted by the workflows' loop, which says so. */
 const refitWhere = (m) => (CALIBRATED.includes(m.op) || isClass(m) ? "crossValidate()" : "a cross-validation");
-const PLAIN_ONLY = ["filterInPlain", "selectorInPlain", "smootherInPlain", "rowsInPlain", "compoundInPlain"];
+/** The searches cut windows of the wavelengths after the steps. */
+const INTERVALS = ["featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
 
 /**
  * One entry per public function that fits or refits steps.
@@ -737,28 +725,28 @@ export const ROUTES = {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["filterInPlsdaSearch", "selectorInPlsdaSearch", "smootherOnLabels"],
+    refuse: ["fittedInPlsdaSearch", "filterInPlsdaSearch", "selectorInPlsdaSearch", "smootherOnLabels"],
     where: "plsdaPathSearch",
     loop: crossValidateLoop,
   },
-  screenPLS: { refits: true, missing: "step", model: "pls1", refuse: ["fittedInScreen", "nuisanceInScreen", "groupsInScreen"], where: "screenPLS", loop: () => "engine-chain" },
+  screenPLS: { refits: true, missing: "step", model: "pls1", refuse: ["fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
   screenPLSDA: {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels", "nuisanceInScreen"],
+    refuse: ["fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels"],
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
-  intervalPLSSearch: { refits: true, model: "pls1", refuse: ["featuresInIntervals", "smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "intervalPLSSearch()", loop: plain },
-  multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: ["featuresInIntervals", "smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "multiIntervalPLSSearch()", loop: plain },
-  mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["chainInMccv"], where: "mccvOutlierMap()", loop: plain },
-  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
-  batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
+  intervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
+  multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
+  mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
+  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
+  batchMonitor: { refits: true, model: null, refuse: ["fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
-  fitSteps: { model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
-  sportView: { model: null, refuse: ["chainInView"], where: "a sport() view" },
+  fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
+  sportView: { model: null, refuse: ["samplesInView", "chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, refuse: ["groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
   domainInvariantPls: { model: null, refuse: ["groupsInTarget"], where: "domainInvariantPls()" },
@@ -778,10 +766,10 @@ function refusalOf(route, steps, m) {
   const all = everyStep(steps);
   for (const name of ["augmenter", "gapsInPca", ...(r.refuse ?? [])]) {
     const rule = REFUSALS[name];
-    const found = all.find(({ s }) => rule.applies(s, m));
+    const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;
     const { s, at, branch } = found;
-    const field = (key) => valueOf(rule[key], s, route);
+    const field = (key) => valueOf(rule[key], s, route, branch);
     return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m))}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
   }
   return null;

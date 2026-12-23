@@ -17,7 +17,7 @@ use patworks_core::kalman::{
     ModelInput,
 };
 use patworks_core::mt19937::Mt19937;
-use patworks_core::pipeline::Preprocessing;
+use patworks_core::supervised_pipeline::Chain;
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -194,11 +194,11 @@ fn batch_monitor_cases_of_batch_monitor_test() {
     let steps = Json::parse(&case["steps"].to_string()).unwrap();
     let options = BatchMonitorOptions {
         num_components: n(case, "numComponents"),
-        preprocessing: Preprocessing::from_json(&steps).unwrap(),
         ..Default::default()
     };
     let axis = flat(&case["axis"]);
-    let monitor = BatchMonitor::fit(&options, &x, Some(&axis)).unwrap();
+    let chain = Chain::from_json(&steps).unwrap();
+    let monitor = BatchMonitor::fit_after(&options, &chain, &x, Some(&axis), None).unwrap();
     assert_eq!(monitor.axis, flat(&case["expectedAxis"]));
     // The scaler's mean is the mean of the selected columns: the
     // preprocessed calibration rows are centred.
@@ -270,11 +270,10 @@ fn batch_monitor_cases_of_batch_monitor_test() {
     let options = BatchMonitorOptions {
         num_components: n(case, "numComponents"),
         confidence: f(case, "confidence"),
-        preprocessing: Preprocessing::from_json(&Json::parse(r#"[{"step":"MSC"}]"#).unwrap())
-            .unwrap(),
         ..Default::default()
     };
-    let monitor = BatchMonitor::fit(&options, &s, None).unwrap();
+    let chain = Chain::from_json(&Json::parse(r#"[{"step":"MSC"}]"#).unwrap()).unwrap();
+    let monitor = BatchMonitor::fit_after(&options, &chain, &s, None, None).unwrap();
     let (rel, abs) = (f(case, "relTol"), f(case, "absTol"));
     let d1 = assert_close("MSC Q", &monitor.limit_q, &flat(&case["limitQ"]), abs, rel);
     let d2 = assert_close(

@@ -10,6 +10,7 @@ use patworks_core::json::Value;
 use patworks_core::orthogonal::{Filter, FittedFilter};
 use patworks_core::supervised_pipeline::{cross_validate_chain_grouped, Chain};
 use patworks_core::Mat;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 fn parse(json: &str) -> Result<Value, JsError> {
@@ -22,9 +23,10 @@ fn axis_of(axis: &[f64]) -> Option<&[f64]> {
 
 /// The nuisance matrices passed beside a chain's JSON: `data` holds them
 /// one after another (row-major), `shapes` their rows and columns in pairs.
-/// A step option `{"$matrix": k}` takes the k-th. Passed as numbers, not as
-/// JSON, so a block of spectra costs its own size here and no more.
-fn nuisance_of(data: Vec<f64>, shapes: &[u32]) -> Result<Vec<Option<Mat>>, JsError> {
+/// A step option `{"$matrix": k}` is the k-th, which any number of steps may
+/// name. Passed as numbers, not as JSON, so a block of spectra costs its own
+/// size here and no more.
+pub(crate) fn nuisance_of(data: Vec<f64>, shapes: &[u32]) -> Result<Vec<Rc<Mat>>, JsError> {
     if !shapes.len().is_multiple_of(2) {
         return Err(js_error(core::Error::new(
             "patworks:arguments:Size",
@@ -34,7 +36,7 @@ fn nuisance_of(data: Vec<f64>, shapes: &[u32]) -> Result<Vec<Option<Mat>>, JsErr
     // One matrix (the usual case): its values, not a copy of them.
     if let [rows, cols] = *shapes {
         return Mat::new(rows as usize, cols as usize, data)
-            .map(|m| vec![Some(m)])
+            .map(|m| vec![Rc::new(m)])
             .map_err(js_error);
     }
     let mut out = Vec::with_capacity(shapes.len() / 2);
@@ -50,9 +52,8 @@ fn nuisance_of(data: Vec<f64>, shapes: &[u32]) -> Result<Vec<Option<Mat>>, JsErr
                     "The nuisance matrices hold fewer values than their shapes.",
                 ))
             })?;
-        out.push(Some(
-            Mat::new(rows, cols, data[at..at + len].to_vec()).map_err(js_error)?,
-        ));
+        let block = data[at..at + len].to_vec();
+        out.push(Rc::new(Mat::new(rows, cols, block).map_err(js_error)?));
         at += len;
     }
     if at != data.len() {
@@ -69,8 +70,8 @@ pub(crate) fn chain_of(
     nuisance: Vec<f64>,
     shapes: &[u32],
 ) -> Result<Chain, JsError> {
-    let mut matrices = nuisance_of(nuisance, shapes)?;
-    Chain::from_json_with(&parse(steps_json)?, &mut matrices).map_err(js_error)
+    let matrices = nuisance_of(nuisance, shapes)?;
+    Chain::from_json_with(&parse(steps_json)?, &matrices).map_err(js_error)
 }
 
 /// Group codes, one per row; an empty array is "no groups". Any other

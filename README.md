@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2748 kB (956 kB gzipped) and 583 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. Both are downloaded once and kept for offline use: installing the offline copy downloads 1206 kB of gzipped WebAssembly and 62 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.8-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module. |
+| How big is it? | The page starts with 672 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2751 kB (957 kB gzipped) and 590 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. Both are downloaded once and kept for offline use: installing the offline copy downloads 1207 kB of gzipped WebAssembly and 63 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.8-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1287,9 +1287,13 @@ const ellipse = await pw.scoreEllipse(path.calibration.scores, { components: [1,
   (`NOT_CALIBRATION`). `"conditional"` (default) keeps the fitted scores
   and preprocessing fixed: D = e² h / (p s² (1 − h)²) on the design
   [1 T(:, 1:A)], p its rank, computed on e / max|e| so that no square
-  overflows; `"refit"` refits the preprocessing and the model without each
-  row (`refitRows`: ids, default all) and divides the change of all n
-  predictions by the same p s². Undefined values are NaN with the reason
+  overflows; `"refit"` refits every step (the selectors, orthogonal filters,
+  smoothers and branches too, on the references and groups left) and the
+  model without each row (`refitRows`: ids, default all) and divides the
+  change of all n predictions by the same p s². As PATworks, it takes no
+  VIPSelector, SRSelector or FoldPLSSelector, which keep a fitted model
+  (`UNSUPPORTED_PIPELINE`; PATworks looks no deeper than the pipeline's own
+  steps: a FoldPLSSelector in a branch runs, there as here). Undefined values are NaN with the reason
   (`highLeverage`, `perfectFit`, no residual degrees of freedom, a PLS
   count beyond its stable components, a failed refit with its error). 4/N is
   a screening line, not a confidence limit.
@@ -1777,7 +1781,12 @@ These port `patworks.regression.BiasCorrectedRegressor` and `correctBias`,
   window (0-based columns or a mask), fits the preprocessing (`steps`, or
   several recipes in `preprocessingCandidates`) on the full spectrum inside
   every training fold before cutting the window (so a derivative sees the
-  neighbouring variables), and per fold fits one PLS model with the largest
+  neighbouring variables). A recipe takes every step that keeps all the
+  variables: the orthogonal filters (which learn from the training rows'
+  references), baselines and smoothers, `groupCenterStep` and grouped GLSW
+  (on `dataset.groups`) too; one that cuts or selects gives windows of
+  other variables and is refused, as in PATworks
+  (`IntervalPreprocessingWidth`). Then it per fold fits one PLS model with the largest
   feasible count, reading the smaller ones from its coefficient path. A count
   above min(training rows, window width) fails for that window only (the
   results say why; `errorAction: "error"` raises instead). The score is the
@@ -1888,13 +1897,17 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   (fit, predict, `crossValidate`, `gridSearch`, `nestedValidate`,
   `permutationTest`), and in the pipelines that refit every step per fold
   (`simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`,
-  `cls()`, `pacls()`). Where only plain preprocessing chains run they are
-  refused with `UNSUPPORTED_PIPELINE`, naming the step and where, when the
-  pipeline or call is built: `plsda()` pipelines (PLS-DA's cross-validation
-  and `plsdaPathSearch` run the engine's plain chains, which refit no
-  selector), `plsdaPathSearch` candidates, the deletion refit
-  (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
-  `batchMonitor`'s `preprocessing`. `preprocess()` refuses them
+  `cls()`, `pacls()`, and `plsda()` for `spaSelector`). Where they have no
+  numeric response to learn from they are refused with `UNSUPPORTED_PIPELINE`, naming the step and where, when the
+  pipeline or call is built: all but `spaSelector` in `plsda()` pipelines,
+  `plsdaPathSearch` and `screenPLSDA` (as in the other classifiers'
+  pipelines, whose steps PATworks fits on the class labels, which they
+  refuse; `spaSelector` learns no response and is refitted in every fold)
+  and all but `spaSelector` in `batchMonitor`'s `preprocessing`, which has no
+  reference values. The deletion refit
+  (`regressionInfluence` / `cooksDistance` with `method: "refit"`) selects
+  again without each row, all but `foldPLSSelector`, which it takes in a
+  branch only, as PATworks. `preprocess()` refuses them
   (`INVALID_OPTION`; for SPA, use `spaSelect`), and `selectSamples` refuses
   all but `spaSelector`, which learns no references. To use a selection
   there, select first (`carsSelect`, `mcuveSelect`, `spaSelect`, or a
@@ -2234,19 +2247,20 @@ variation in the rows it was fitted on (all of it removed: too many
 components for these rows, or for GLSW an Alpha so small that every
 direction shrinks to nothing) is refused in a pipeline
 (`NoVariationLeft`), since the model after it would fit rounding noise.
+Every regression model takes them, `knnRegression()`, `cls()` and `pacls()`
+too (a fixed `pureSpectra` library is then given in the space of the
+filtered spectra; the filters are not applied to it, as in PATworks).
 In `gridSearch` (and so `nestedValidate`) and `permutationTest` a
 `pls()`, `pcr()` or `mlr()` candidate with a filter is refitted on every
 training fold (every shuffle too), as a wave-7 regressor's is: its score is
 that of fitting each training fold and predicting its held-out rows.
-Everywhere that runs plain preprocessing chains a filter is refused
+Where a filter cannot learn it is refused
 with `UNSUPPORTED_PIPELINE`, naming the filter and where, when the
-pipeline or call is built: `knnRegression()`, `cls()` and `pacls()`
-pipelines (and OSC, OPLSFilter and DirectOrthogonalization in `plsda()`,
-`simca()`, `knn()` and `discriminantAnalysis()` pipelines, which take EPO
-and GLSW: see "Uncertainty and filter completions"), `plsdaPathSearch`
-candidates, the deletion
-refit (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
-`batchMonitor`'s `preprocessing`; `preprocess()` refuses them with
+pipeline or call is built: OSC, OPLSFilter and DirectOrthogonalization in
+`plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines
+and in `plsdaPathSearch` candidates (which take EPO and GLSW: see
+"Uncertainty and filter completions") and in `batchMonitor`'s
+`preprocessing` (which has no reference values); `preprocess()` refuses them with
 `INVALID_OPTION`, and `selectSamples` refuses OSC, OPLSFilter and
 DirectOrthogonalization (above).
 
@@ -2394,11 +2408,11 @@ has class labels: `pw.pipeline(...)` refuses them before `plsda()`,
 `simca()`, `knn()` and `discriminantAnalysis()`, and `plsdaPathSearch` as a
 candidate (`INVALID_STEP`).
 `bootstrapPLS` and `bootstrapPCA` refit them on every replicate (see
-"Uncertainty and filter completions"). Where only
-plain steps run (`batchMonitor`, the
-deletion refit with `method: "refit"`) they are refused
-(`UNSUPPORTED_PIPELINE`, naming the step and the place), as are they in
-the interval searches and `preprocess()` (`INVALID_OPTION`);
+"Uncertainty and filter completions"). `batchMonitor`, which has no
+reference values, takes them but for EISC without `constituentSpectra` and
+OPLEC (`UNSUPPORTED_PIPELINE`, naming the step and the place); `preprocess()`
+refuses them (`INVALID_OPTION`); the interval searches take all but
+SIMCADerivative, which crops the spectrum;
 `selectSamples` refuses EISC without `constituentSpectra` and OPLEC, which
 learn from the reference values, and takes the others.
 
@@ -2865,7 +2879,8 @@ options (camelCase), defaults, rules and error identifiers:
   of each latent variable of a `pls()` pipeline from the observed responses.
 - **mccvOutlierMap** refits the template (a component count, or a pipeline
   ending with `pls()`, `pcr()` or `mlr()`, every step refitted on each
-  training subset) on `numResamples` random subsets of `sampleFraction` of
+  training subset: the selectors, orthogonal filters, smoothers, `pca()` and
+  branches too, on the subset's references and `dataset.groups`) on `numResamples` random subsets of `sampleFraction` of
   the rows or `groups`, records each left-out row's error, and flags rows
   above median + `thresholdZ` × 1.4826 MAD in mean absolute error
   ("y-error-suspect"), error SD ("leverage-sensitive") or both.
@@ -3084,6 +3099,15 @@ identifiers:
   the extras module, so a pipeline, `crossValidate` or `fitSteps` with one of
   them loads it first, and `pw.preprocess` with one of them returns a
   promise.
+- **fitSteps(steps, dataset)** takes every step that needs no reference
+  values, alone or in a chain: these scalers, the smoothers and baselines,
+  EPO and GLSW, `spaSelector`, `vipSelector` and `srSelector`,
+  `groupCenterStep` and grouped GLSW (on `dataset.groups`), PCA, branches,
+  and `fittedImputerStep`, behind which the spectra may hold NaN. `kept` and
+  `outputAxis` say which variables came out, `warnings` those of the filters.
+  OSC, OPLSFilter, DirectOrthogonalization, EISC (unless given
+  `constituentSpectra`), OPLEC and the other selectors learn from the
+  references: they are refused (`INVALID_OPTION`), use a pipeline.
 - **normalizationReport(steps, scans, { step, fitOn, scanIds,
   absDivisorLimits })** fits `steps` (a step, a list, a pipeline template,
   or a fitted pipeline of any kind: regression, `plsda()`, `simca()`,
@@ -3240,8 +3264,10 @@ items in `supervised_pipeline.rs`; all in the extras module):
   So do `plsPathSearch`, `plsdaPathSearch`, `screenPLS`, `permutationTest`,
   `splitConformal`, `predictionEnsemble` (the imputer in every member) and
   `selectSamples`, for all but `permutationTest` an extension of this port
-  (see *Differences from PATworks*). `bootstrapPLS`, `bootstrapPCA`, the interval searches,
-  `mccvOutlierMap`, the deletion refit and `batchMonitor` refuse the step.
+  (see *Differences from PATworks*). The interval searches take the step but,
+  as in PATworks, complete spectra only, and so do `mccvOutlierMap`,
+  the deletion refit and `batchMonitor`. `bootstrapPLS` and `bootstrapPCA`
+  refuse the step.
   Infinite values are still
   refused (`InvalidMissingData`), and so are missing reference values. The
   diagnostics whose PATworks functions take finite matrices only
@@ -3260,7 +3286,9 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `prepSteps` give the choice and scores). The rows reaching the step must
   have the model's width (`FeatureMismatch`). Cross-validation is refused
   before every model (`patworks:modelSelection:FittedTemplate`), as PATworks
-  refuses it: the model saw every row.
+  refuses it: the model saw every row. `plsda()`, `simca()`, `knn()` and
+  `discriminantAnalysis()` pipelines take them as the regression pipelines
+  do, for a fit and its predictions.
 
 On beer (40 calibration rows, five venetian folds, 4 LV) GroupCenter with
 three made-up lots gives RMSECV 1.295 and RMSEP 0.713, the imputer with 1 %
@@ -3360,7 +3388,8 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
 - **Where they run.** `fit`, `predict`, `crossValidate`, `gridSearch`,
   `randomSearch`, `nestedValidate`, `permutationTest`, `splitConformal`,
   `predictionEnsemble`, `plsPathSearch`, `plsdaPathSearch`, `screenPLS`,
-  `screenPLSDA`, `selectSamples` and `fitSteps`, before every model, and
+  `screenPLSDA`, `mccvOutlierMap`, the deletion refit, `batchMonitor`,
+  `selectSamples` and `fitSteps`, before every model, and
   `bootstrapPLS` / `bootstrapPCA` when no branch computes scores or selects.
   A rule for a step holds in a branch as it does outside: what learns from the reference
   values is refused before a classifier, a selector before a bootstrap, and
@@ -3368,8 +3397,7 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
 - **Refused, by name** (`UNSUPPORTED_PIPELINE`, or `INVALID_OPTION` where the
   place takes options): the interval searches and `cls()` / `pacls()` with
   given `pureSpectra` behind computed features, which stand at no wavelength;
-  views of `sport()`, `mccvOutlierMap`, the deletion refit, `batchMonitor` and
-  `preprocess()`, which run plain steps only; a PCA before a bootstrapped
+  views of `sport()` and `preprocess()`, which run plain steps only; a PCA before a bootstrapped
   model, whose components may change sign or order between resamples;
   `pca({ missingX: "em" })` as a step (put `fittedImputerStep()` first).
 - **The order of steps.** A step behind a composite sees the joined columns as
@@ -3456,7 +3484,9 @@ a.availability;  // per prediction time: the reference values already usable, an
 ```
 
 - **`batchMonitor`** learns from the calibration rows only: the optional
-  preprocessing chain (any of the ported steps), each variable's mean and
+  preprocessing chain (any step that learns no reference values, on the
+  dataset's groups if it reads them; branches, `pca()` and nuisance spectra
+  too), each variable's mean and
   sample SD (an SD of 0 becomes 1), a PCA of the standardised rows with
   `min(numComponents, n − 1, p)` components, histogram bins at the
   calibration quantiles, and empirical limits. With `limitMethod:
@@ -3473,7 +3503,12 @@ a.availability;  // per prediction time: the reference values already usable, an
   descriptive: no p-values, and PSI depends on the batch size. A stream
   checks each spectrum as `compare` does and keeps only running sums and
   bin counts (not the spectra or their distances), so its memory and the
-  cost of `summary()` do not grow with the number of spectra.
+  cost of `summary()` do not grow with the number of spectra. Behind
+  `groupCenterStep()` the groups of new spectra are read by name, from the
+  dataset at `compare` and from the third argument of
+  `stream.push(spectrum, id, group)`. Behind `pca()` take as many components
+  as it has: autoscaled scores are uncorrelated with SD 1, so that fewer
+  directions of them are not determined (in PATworks neither).
 - **`residualControlChart`** standardises each response by its reference SD
   around its target (the reference mean, or `target`), and charts the EWMA
   with its exact start-up variance (limit `limitMultiplier` SDs of the EWMA)
@@ -5564,8 +5599,10 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   labelled by its steps' labels joined with "+".
 - screenPLS passes the dataset's groups to its pipelines, sliced to each
   fold's rows (runScreen slices Metadata): a GroupCenter stage option
-  (`pw.groupCenterStep`, either mode) gets the RMSECV crossValidate gives
-  on the same folds. A VIPSelector or SRSelector stage option, which holds
+  (`pw.groupCenterStep`, either mode), GLSW grouped and a selector with
+  `groupField` get the RMSECV crossValidate gives on the same folds. A
+  dataset without groups fails those pipelines only (with PATworks' id);
+  another name in `groupField` is an `INVALID_OPTION` of the call. A VIPSelector or SRSelector stage option, which holds
   a PLS model fitted on every row, is refused as in crossValidate and the
   other searches (`CV_FAILED`, `patworks:modelSelection:FittedTemplate`;
   PATworks' checkScreeningStep only checks IsFitted).
@@ -5900,9 +5937,9 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   pipeline then takes the refitting route, one PLS-DA fit per component
   count) work as with the other steps. OSC, OPLSFilter and
   DirectOrthogonalization, which learn from a numeric response, are refused
-  there (`UNSUPPORTED_PIPELINE`, naming EPO and GLSW as the ones that fit);
-  `plsdaPathSearch`, `knnRegression()`, `cls()` and `pacls()` pipelines
-  still refuse every filter.
+  there (`UNSUPPORTED_PIPELINE`, naming EPO and GLSW as the ones that fit).
+  `plsdaPathSearch` takes and refuses the same filters: an EPO or GLSW
+  candidate is refitted on every fold and scores as `crossValidate` does.
 - **Filters and smoothers refitted per bootstrap replicate.**
   `bootstrapPLS` and `bootstrapPCA` refit OSC, OPLSFilter, DO, EPO, GLSW
   and the baselines and smoothers on every replicate's rows (repeats
@@ -6117,11 +6154,14 @@ the orthogonal filters and the baselines and smoothers before or after
 them, end in any regression model (`pls()`, the wave-7 regressors,
 `knnRegression()`, `cls()`) or SIMCA / k-NN / discriminant analysis, and
 are refused where selectors are (`plsda()` pipelines, the bootstraps,
-`batchMonitor`, the deletion refit, `preprocess()`, `selectSamples`).
-`screenPLS` refits OSC, OPLSFilter, DirectOrthogonalization, the selectors
-and the smoothers in every training fold, but refuses EPO, GLSW and
-selectors with a `groupField` (`UNSUPPORTED_PIPELINE`): its engine passes
-no nuisance spectra and no row groups.
+`batchMonitor`, `preprocess()`, `selectSamples`; the deletion refit takes
+them).
+`screenPLS` refits every orthogonal filter, selector and smoother in every
+training fold. The nuisance spectra of EPO and GLSW are given with the
+step and pass whole into each fold; pipelines that name the same spectra
+share them. A selector with `groupField` draws whole groups of the rows it
+is fitted on. `screenPLSDA` takes EPO and GLSW in the same way (and
+`spaSelector`, the selector that learns no response).
 
 ## Classification: PLS-DA
 
@@ -6782,6 +6822,7 @@ node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
 node tools/check_one_fit.mjs
 node tools/check_missing.mjs
+node tools/check_combinations.mjs
 ```
 
 ```bash
@@ -6828,11 +6869,17 @@ node tools/check_glucose.mjs
   alter cells records them with `--write`, which prints each one.
   Independently of that record and of the table: a classifier's result does not
   change when the numeric references are shuffled, each count of
-  `plsdaPathSearch` scores as the pipeline refitted by hand, and a view of
-  `sport()` equals its step before the model. Every refusal is the one
+  `plsdaPathSearch` scores as the pipeline refitted by hand, a view of
+  `sport()` equals its step before the model, and the routes with a loop of
+  their own in the engine give the numbers of the pipelines refitted by hand
+  (to 1e-12): `intervalPLSSearch` those of every window, `mccvOutlierMap`
+  those of every split, the deletion refit those of every row (its squared
+  changes to 1e-9), `batchMonitor` those of the steps fitted alone. Every refusal is the one
   `web/contract.js` declares, whose facts about the steps are tested by
   behaviour and against the engine
-  (`crates/patworks-core/tests/fixtures/step_facts.json`); `--write` also
+  (`crates/patworks-core/tests/fixtures/step_facts.json`); what its words
+  advise and claim is tried too (the selector it names runs in that place,
+  the models a filter is said to work in are all that take it); `--write` also
   writes the reasons into `docs/PORTING.md`. `--pairs` tries every pair of
   steps, `--time` prints timings on beer.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
@@ -6841,6 +6888,21 @@ node tools/check_glucose.mjs
   hand, every route against `crossValidate`, PCA then MLR against PCR, no
   leakage from held-out rows (with a control that must fail), the names of the
   features and what is refused.
+- `tools/check_combinations.mjs` runs the pairs of a learned step and a model
+  or route that wave 10 opened, against NumPy
+  (`tools/make_combinations_reference.py`, which reuses the reference
+  scripts of the filters, the classifiers and CLS) and against every fold
+  refitted by hand (difference 0): the orthogonal filters before
+  `knnRegression()`, `cls()` and `pacls()`; `spaSelector` before `plsda()`,
+  in `plsdaPathSearch` and `screenPLSDA`; `epo` and `glsw` in
+  `plsdaPathSearch`, `screenPLSDA` and `screenPLS`; `carsSelector` and
+  `mcuveSelector` with `groupField` in `screenPLS`; `vipSelector` and
+  `srSelector` before the four classifiers (a fit and its predictions); the
+  steps that need no references fitted without a model (`fitSteps`); and a
+  baseline, EISC, OSC, EPO, grouped GLSW and group centring before
+  `intervalPLSSearch`, and before `mccvOutlierMap` and the
+  deletion refit with two selectors, PCA and `featureUnion` besides, and
+  before `batchMonitor` with those that learn no references.
 - `tools/check_screen_plsda.mjs` runs `screenPLSDA` against NumPy (scores,
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
   models of another screen against `crossValidate`, `modelOptions` and the
@@ -7504,6 +7566,9 @@ identifiers. Indices and fold numbers are 0-based.
     orthogonalised against the other axes), where LAPACK returns some
     orthonormal completion. T² is undefined there in both; Q is the same
     when the components span all variables, and can differ otherwise.
+  - A step that holds a fitted model (VIPSelector, SRSelector) is refused in
+    `preprocessing`: PATworks looks at `IsFitted` alone, which they pass, and
+    takes its limits from held-out rows that the selection has seen.
   - The monitor checks the axis by equality (`AXIS_MISMATCH`) where
     PATworks' `FeatureSchema` raises `patworks:io:FeatureAxis` and also
     checks units; there is no `Metadata` option. Preprocessing is the
@@ -7707,9 +7772,10 @@ identifiers. Indices and fold numbers are 0-based.
   The `NoFeaturesSelected` rule of the selectors above applies.
 - **Selector steps outside regression pipelines.** No selector step
   (FoldPLS, IntervalPLS, CARS, MC-UVE, CovSel, rPLS, SPA) runs in a
-  `plsda()` pipeline, a `plsdaPathSearch` candidate, the deletion refit or
-  `batchMonitor`'s preprocessing, whose chains refit no selector per fold
-  (`UNSUPPORTED_PIPELINE`; see *Where selector steps run*). Select first and
+  `plsda()` pipeline, a `plsdaPathSearch` candidate or
+  `batchMonitor`'s preprocessing, which have no numeric reference values
+  (`UNSUPPORTED_PIPELINE`; see *Where selector steps run*), except SPA, which
+  learns none. Select first and
   keep the columns with `selectFeatures`. The selectors that learn from a
   response (all but SPA) are refused in `simca()`, `knn()` and
   `discriminantAnalysis()` pipelines too (`UNSUPPORTED_PIPELINE` when
@@ -7750,10 +7816,9 @@ identifiers. Indices and fold numbers are 0-based.
   SIMCA, k-NN, discriminant analysis) take EPO and GLSW, which learn no
   response, and the bootstraps refit every filter per replicate (see
   "Uncertainty and filter completions"); the filters are not available in
-  `knnRegression()`, `cls()` / `pacls()` pipelines, `plsdaPathSearch`,
-  the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`,
-  or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines and
-  `selectSamples`, and `crossValidate` does not report their warnings per
+  `preprocess()`,
+  or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines,
+  `plsdaPathSearch`, `batchMonitor` and `selectSamples`, and `crossValidate` does not report their warnings per
   fold. `gridSearch`, `permutationTest` and `nestedValidate` (through
   `gridSearch`) take them in `pls()`, `pcr()` and `mlr()` pipelines as in
   the wave-7 regressors' pipelines: such a candidate is refitted on every
@@ -7843,9 +7908,10 @@ identifiers. Indices and fold numbers are 0-based.
   they are pipeline steps of `fit`, `predict`, `crossValidate`,
   `gridSearch`, `nestedValidate`, `permutationTest`, `splitConformal` and
   the bootstraps (refitted per replicate: see "Uncertainty and filter
-  completions"), but not of `batchMonitor` or the deletion refit
-  (`UNSUPPORTED_PIPELINE`), the interval searches (`INVALID_OPTION`) or
-  `plsdaPathSearch` (`INVALID_STEP`). `crossValidate` of a `plsda()`
+  completions"), and of `batchMonitor` where they learn no reference values
+  (`UNSUPPORTED_PIPELINE` otherwise); `plsdaPathSearch` refuses those that learn from
+  numbers (`INVALID_STEP`), and the interval searches SIMCADerivative, which
+  crops the spectrum. `crossValidate` of a `plsda()`
   pipeline with them refits every training fold, with one PLS-DA fit per
   component count (the engine's path search, which plain chains take, fits
   the largest count once; both give the manual per-fold fits' labels,
@@ -7894,7 +7960,8 @@ identifiers. Indices and fold numbers are 0-based.
   `NoiseCalibrationOnly` error cannot arise. SPORT's views take the
   start module's plain preprocessing steps only (no selectors, orthogonal
   filters or the steps of the baselines and smoothers section:
-  `patworks:regression:SpectralView`, naming the step); the five pipeline
+  `patworks:regression:SpectralView`, naming the step), and as in PATworks
+  no filter along the samples (`dimension: 1`); the five pipeline
   models take all of them before the model, each refitted per training
   fold. MultiBlockRegressor
   takes an object of named blocks (datasets or `{ X, ids }`) instead of
@@ -7928,9 +7995,12 @@ identifiers. Indices and fold numbers are 0-based.
   two `crossValidate` results of classifier pipelines (`plsda()`,
   `simca()`, `knn()`, `discriminantAnalysis()`) with the dataset they ran on
   (`dataset` and `specimenIds` replace `SampleInfo`). `mccvOutlierMap` has
-  no `NJobs` or `Execution`, uses the dataset's ids as `SampleIDs`, and
-  refuses selector steps, orthogonal filters and the baselines and
-  smoothers of `pw.fitStep` (`UNSUPPORTED_PIPELINE`, naming the step).
+  no `NJobs` or `Execution` and uses the dataset's ids as `SampleIDs`. A
+  step that reads the rows' groups (GroupCenter, GLSW in grouped mode, CARS
+  and MC-UVE with `groupField`) gets those of each split's rows; PATworks
+  hands every split the `Metadata` of all rows, whose number such a step
+  refuses, so there each of its splits is skipped. Without groups the call
+  is refused here, as `fit` is.
   `challengeModel` and `propagateSpectralUncertainty` take any fitted
   regression model with numeric predictions (pipelines with selectors,
   filters or smoothers, the wave-7 regressors, ensembles, `knnRegression()`,
@@ -8202,8 +8272,8 @@ identifiers. Indices and fold numbers are 0-based.
     crossValidate of every pipeline kind, `permutationTest` and `gridSearch`
     (code `CV_FAILED`; `gridSearch` records it as each candidate's failure),
     and `splitConformal(...)` and `predictionEnsemble([...])` when built
-    (code `FITTED_TEMPLATE`); `mccvOutlierMap`, `bootstrapPLS` and the
-    `plsda()` pipelines refuse selector steps altogether. This is so even
+    (code `FITTED_TEMPLATE`); `mccvOutlierMap`, `bootstrapPLS`,
+    `plsdaPathSearch` and the screens refuse them too. This is so even
     though the wave-8 plan asked for steps refitted per fold: that
     selection is `foldPLSSelector({ method: "vip" | "sr" })`, already
     ported. A selection that keeps no variable is an
@@ -8314,8 +8384,7 @@ identifiers. Indices and fold numbers are 0-based.
     computes features; PATworks reports all of them when the number of features
     happens to equal the number of variables.
   - `pca()` with `missingX: "em"` or solver "randomized" is no step yet, and
-    composites are refused in the views of `sport()`, in `mccvOutlierMap`,
-    `regressionInfluence` with `method: "refit"` and `batchMonitor`.
+    composites are refused in the views of `sport()`.
 - **screenPLSDA** takes the folds of `screenPLS` and stratified ones (every row
   held out once: no repeated designs) and no `Metadata`, `NJobs`, inspector or plots. A step
   that learns from a numeric response stops the screen before the first fit, also

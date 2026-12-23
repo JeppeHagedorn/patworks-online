@@ -568,7 +568,8 @@ export function crossValidatePls(x, y, rows, cols, fold_ids, max_components, sca
 }
 
 /**
- * Check BatchMonitor's options as its constructor does.
+ * Check BatchMonitor's options as its constructor does. `steps_json`: the
+ * steps, when they are plain ones ("[]" otherwise: `resolveChainSteps`).
  * @param {string} steps_json
  * @param {number} num_components
  * @param {number} num_bins

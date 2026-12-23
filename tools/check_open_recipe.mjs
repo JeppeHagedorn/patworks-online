@@ -296,7 +296,7 @@ const sg = { op: "SavGol", version: 1, Window: 9, PolyOrder: 2, Derivative: 0, P
   for (const op of ["constructor", "toString", "Evil"]) refused(`the model ${op}`, typed([{ op, components: 2 }]), "RECIPE_TYPE");
   const e = refused("an option the engine refuses, with its words and code", typed([{ ...sg, Window: 8 }, PLS]), "RECIPE_STEP", /Step 1 \(SavGol\).*odd/i);
   check("... which step, and the engine's code", e?.details?.step === 0 && e.details.reason === "INVALID_STEP", JSON.stringify(e?.details));
-  const pair = refused("a step and a model that are no pipeline", write(pw.pipeline(pw.epo({ xExternal: data.external }), pw.pls({ components: 2 }))).replace(/\{"op":"pls1"[^}]*\}/, JSON.stringify(pw.pipeline(pw.cls()).describe()[0])), "RECIPE_STEP", /cannot be one pipeline: EPO is not available in cls\(\)/);
+  const pair = refused("a step and a model that are no pipeline", write(pw.pipeline(pw.oplsFilter(), pw.pls({ components: 2 }))).replace(/\{"op":"pls1"[^}]*\}/, JSON.stringify(pw.pipeline(pw.simca()).describe()[0])), "RECIPE_STEP", /cannot be one pipeline: OPLSFilter is not available in simca\(\)/);
   check("... with the code of pipeline()", pair?.details?.reason === "UNSUPPORTED_PIPELINE", JSON.stringify(pair?.details));
 }
 

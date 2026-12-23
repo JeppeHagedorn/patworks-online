@@ -364,14 +364,18 @@ fn path_options(o: &Opts) -> Result<PathOptions, JsError> {
     })
 }
 
-fn recipes(o: &Opts) -> Result<Vec<core::pipeline::Preprocessing>, JsError> {
+/// The recipes of a search; a filter's `{"$matrix": k}` is the k-th of the
+/// nuisance matrices (`orthogonal::nuisance_of`).
+#[cfg(feature = "extra")]
+fn recipes(o: &Opts, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Vec<Chain>, JsError> {
+    let matrices = crate::orthogonal::nuisance_of(nuisance, shapes)?;
     match o.get("recipes") {
         None => Ok(Vec::new()),
         Some(v) => v
             .as_array()
             .ok_or_else(|| invalid("recipes must be a list of step lists."))?
             .iter()
-            .map(|r| core::pipeline::Preprocessing::from_json(r).map_err(js_error))
+            .map(|r| Chain::from_json_with(r, &matrices).map_err(js_error))
             .collect(),
     }
 }
@@ -424,7 +428,8 @@ fn common(
 /// `intervalPLSSearch` on `x` (rows x cols) with fold ids. `options_json`:
 /// width, step, ranges, mandatoryFeatures, excludedFeatures, components,
 /// scale, scoring, direction, aggregation, errorAction, recipes (lists of
-/// steps). Returns the result as JSON.
+/// steps). `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
+/// `SupervisedPreprocessor.fitGrouped`. Returns the result as JSON.
 #[wasm_bindgen(js_name = intervalPlsSearch)]
 #[allow(clippy::too_many_arguments)]
 pub fn interval_pls_search(
@@ -436,6 +441,9 @@ pub fn interval_pls_search(
     axis: &[f64],
     units: &str,
     fold_ids: &[u32],
+    groups: &[u32],
+    nuisance: Vec<f64>,
+    shapes: &[u32],
 ) -> Result<String, JsError> {
     let value = parse(options_json)?;
     let o = Opts {
@@ -449,7 +457,8 @@ pub fn interval_pls_search(
         input.axis,
         input.units,
         &window_spec(&o, true)?,
-        &recipes(&o)?,
+        &recipes(&o, nuisance, shapes)?,
+        crate::orthogonal::groups_of(groups).as_deref(),
         &input.folds,
         &path_options(&o)?,
     )
@@ -505,6 +514,9 @@ pub fn multi_interval_pls_search(
     axis: &[f64],
     units: &str,
     fold_ids: &[u32],
+    groups: &[u32],
+    nuisance: Vec<f64>,
+    shapes: &[u32],
 ) -> Result<String, JsError> {
     let value = parse(options_json)?;
     let o = Opts {
@@ -529,7 +541,8 @@ pub fn multi_interval_pls_search(
         input.axis,
         input.units,
         &window_spec(&o, true)?,
-        &recipes(&o)?,
+        &recipes(&o, nuisance, shapes)?,
+        crate::orthogonal::groups_of(groups).as_deref(),
         &input.folds,
         &path_options(&o)?,
         &multi,

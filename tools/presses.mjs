@@ -34,9 +34,16 @@ export async function pressWhile(page, selector, comes, { x = 15, y = 9, how = "
   const at = await place(page, selector);
   let release;
   if (how === "touch") {
-    const touch = await page.context().newCDPSession(page);
-    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: px, y: py }] });
-    release = () => touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const touch = await page.context().newCDPSession(page).catch(() => null);
+    if (touch) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: px, y: py }] });
+      release = () => touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      // Only Chromium's own protocol holds a finger down. Elsewhere the finger's landing is an event made here, and its
+      // release a whole tap at the same place (press.js takes no click made by a script for a release).
+      await page.evaluate(([x, y]) => document.elementFromPoint(x, y).dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, button: 0, buttons: 1, pointerId: 78, pointerType: "touch", clientX: x, clientY: y })), [px, py]);
+      release = () => page.touchscreen.tap(px, py);
+    }
   } else if (how === "space") {
     await page.keyboard.down(" ");
     release = () => page.keyboard.up(" ");

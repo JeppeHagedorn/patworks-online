@@ -45,6 +45,7 @@ use crate::preprocess::Step;
 use crate::variable_selection::{
     validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
 };
+use std::rc::Rc;
 
 /// A step that learns from the responses.
 #[derive(Clone, Debug, PartialEq)]
@@ -877,7 +878,7 @@ fn centred_squares(x: &Mat) -> f64 {
 }
 
 /// Group codes of the rows, checked against the row count.
-fn check_groups(groups: Option<&[usize]>, rows: usize) -> Result<()> {
+pub(crate) fn check_groups(groups: Option<&[usize]>, rows: usize) -> Result<()> {
     match groups {
         Some(g) if g.len() != rows => Err(Error::new(
             "patworks:preprocessing:SampleIDsSize",
@@ -941,14 +942,13 @@ impl Chain {
     /// wavelength: a caller reads [`FittedChain::layout`], whose
     /// [`Layout::columns`] is `None` after one.
     pub fn from_json(value: &Value) -> Result<Chain> {
-        Chain::from_json_with(value, &mut Vec::new())
+        Chain::from_json_with(value, &[])
     }
 
     /// [`Chain::from_json`] with the filters' nuisance matrices passed beside
     /// the JSON (see `Filter::from_json_with`).
-    /// The matrices are taken in the order of the filters, branches depth
-    /// first.
-    pub fn from_json_with(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Chain> {
+    /// Filters, in branches and in other chains too, may share a matrix.
+    pub fn from_json_with(value: &Value, matrices: &[Rc<Mat>]) -> Result<Chain> {
         let items = value.as_array().ok_or_else(|| {
             Error::new(
                 "patworks:preprocessing:InvalidOption",
@@ -1451,6 +1451,77 @@ impl FittedChain {
     }
 }
 
+/// A chain to refit on many subsets of the same rows. Its leading row-by-row
+/// steps learn nothing from other rows: they are applied once to all rows,
+/// which gives the numbers of a refit on every subset.
+pub(crate) struct SplitChain {
+    /// All rows after the leading steps.
+    pub x: Mat,
+    /// What is refitted.
+    pub rest: Chain,
+    pub state: State,
+}
+
+impl SplitChain {
+    pub fn new(chain: &Chain, x: &Mat, axis: Option<&[f64]>) -> Result<SplitChain> {
+        let mut rest = chain.clone();
+        let mut prefix = Preprocessing::default();
+        if let Some(ChainItem::Steps(first)) = rest.items.first_mut() {
+            let split = first.rowwise_prefix();
+            prefix = Preprocessing::new(first.steps[..split].to_vec());
+            first.steps.drain(..split);
+            if first.steps.is_empty() {
+                rest.items.remove(0);
+            }
+        }
+        let (fitted, prefixed) = prefix.fit_transform(x, axis)?;
+        Ok(SplitChain {
+            x: prefixed,
+            rest,
+            state: State::input(x.cols, axis).after_steps(&fitted),
+        })
+    }
+
+    /// The rest fitted on the rows `rows`, and these rows after it. `y` and
+    /// `groups` have a value per row of the whole data, whose rows an error
+    /// names.
+    pub fn fit(
+        &self,
+        y: Option<&[f64]>,
+        groups: Option<&[usize]>,
+        rows: &[usize],
+    ) -> Result<(FittedChain, Mat)> {
+        let y: Option<Vec<f64>> = y.map(|y| rows.iter().map(|&i| y[i]).collect());
+        self.rest
+            .fit_from(
+                &self.x.select_rows(rows),
+                y.as_deref(),
+                pick_groups(groups, rows).as_deref(),
+                self.state.clone(),
+            )
+            .map_err(|e| remap_row(e, rows))
+    }
+
+    /// The rows `rows` after the fitted rest.
+    pub fn apply(
+        &self,
+        fitted: &FittedChain,
+        groups: Option<&[usize]>,
+        rows: &[usize],
+    ) -> Result<Mat> {
+        fitted
+            .transform_grouped(
+                &self.x.select_rows(rows),
+                pick_groups(groups, rows).as_deref(),
+            )
+            .map_err(|e| remap_row(e, rows))
+    }
+}
+
+pub(crate) fn pick_groups(groups: Option<&[usize]>, rows: &[usize]) -> Option<Vec<usize>> {
+    groups.map(|g| rows.iter().map(|&i| g[i]).collect())
+}
+
 /// Cross-validate `chain` followed by `model` with 1..`max_components`
 /// components. Leading row-wise steps run once on all rows; everything from
 /// the first step that learns from the data (every selector included) is
@@ -1495,49 +1566,23 @@ pub fn cross_validate_chain_grouped(
             "Fold ids and responses must have one value per sample.",
         ));
     }
-    let mut rest = chain.clone();
-    let mut prefix = Preprocessing::default();
-    if let Some(ChainItem::Steps(first)) = rest.items.first_mut() {
-        let split = first.rowwise_prefix();
-        prefix = Preprocessing::new(first.steps[..split].to_vec());
-        first.steps.drain(..split);
-        if first.steps.is_empty() {
-            rest.items.remove(0);
-        }
-    }
     model.check_components(max_components)?;
-    let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
-    let prefix_state = State::input(x.cols, axis).after_steps(&prefix_fit);
+    let split = SplitChain::new(chain, x, axis)?;
     let mut prepare = |train: &[usize], test: &[usize]| {
-        let train_rows = x_prefixed.select_rows(train);
-        let y_train: Vec<f64> = train.iter().map(|&i| y[i]).collect();
-        let groups_train: Option<Vec<usize>> =
-            groups.map(|g| train.iter().map(|&i| g[i]).collect());
-        let (fitted, train_out) = rest
-            .fit_from(
-                &train_rows,
-                Some(&y_train),
-                groups_train.as_deref(),
-                prefix_state.clone(),
-            )
-            .map_err(|e| remap_row(e, train))?;
-        let groups_test: Option<Vec<usize>> = groups.map(|g| test.iter().map(|&i| g[i]).collect());
-        let test_out = fitted
-            .transform_grouped(&x_prefixed.select_rows(test), groups_test.as_deref())
-            .map_err(|e| remap_row(e, test))?;
-        Ok((train_out, test_out))
+        let (fitted, train_out) = split.fit(Some(y), groups, train)?;
+        Ok((train_out, split.apply(&fitted, groups, test)?))
     };
     // Selections differ between folds, so the component count is checked in
     // each fold's fit (as PATworks' crossValidate, which fits the folds
     // only); here the widest the chain can give bounds it.
-    let widest = rest.widest_output(x_prefixed.cols);
+    let widest = split.rest.widest_output(split.x.cols);
     let num_folds = match check_folds(x.rows, widest, y.len(), fold_ids, max_components) {
         // The bound of a PCA, band or composite step that is itself wrong
         // (more components than variables, no output, columns that do not
         // exist) says nothing: the first fold's fit does.
         Err(e)
             if e.id == "patworks:regression:TooManyComponents"
-                && rest.items.iter().any(ChainItem::gives_features) =>
+                && split.rest.items.iter().any(ChainItem::gives_features) =>
         {
             let (test, train): (Vec<usize>, Vec<usize>) =
                 (0..x.rows).partition(|&i| fold_ids[i] == 0);
@@ -1559,7 +1604,10 @@ pub fn cross_validate_chain_grouped(
     // PATworks' cross-validation, so it never fails the run. Counts the
     // all-rows selection cannot fit (narrower than in the folds), or a
     // refit that fails, give NaN.
-    if let Ok((_, full)) = rest.fit_from(&x_prefixed, Some(y), groups, prefix_state) {
+    let all = split
+        .rest
+        .fit_from(&split.x, Some(y), groups, split.state.clone());
+    if let Ok((_, full)) = all {
         let feasible = max_components.min(full.cols).min(full.rows);
         if feasible >= 1 {
             if let Ok(fitted) = model.fit_predict_all(&full, y, feasible, &full) {

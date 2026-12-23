@@ -679,6 +679,128 @@ for (const s of Object.keys(STEPS)) {
   }
 }
 
+/**
+ * The routes with a loop of their own in the engine, against the same refits
+ * by hand through the pipelines: `run(steps)` gives the route's numbers and
+ * `hand(steps, numbers)` those by hand, both as one list. Rows of every group
+ * are held out, so that OPLEC and GroupCenter(within) can run.
+ */
+const relative = (a, b) => (Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b)) ? 0 : Math.abs(a - b) / Math.max(Math.abs(b), 1e-300));
+const rmse = (predicted) => Math.sqrt(predicted.reduce((sum, v, i) => sum + (v - full.y[i]) ** 2, 0) / n);
+const [arriving, monitored] = [true, false].map((late) => full.ids.flatMap((_, i) => (i % 4 === 3 === late ? [i] : [])));
+const deletionRows = full.ids.flatMap((_, i) => (i % 5 === 4 ? [] : [i]));
+const REFITS = {
+  /** Every window with every count is a pipeline of the steps, the window and pls(). */
+  intervalPLSSearch: {
+    limit: 1e-12,
+    run: async (steps) => {
+      const r = await pw.intervalPLSSearch(full, { width: 20, components: [1, 2], steps, foldIds: rowFolds, errorAction: "error", refit: false });
+      return { numbers: [...r.scores.flatMap((v) => Array.from(v)), ...outputs(r.bestCV)], windows: r.intervals.map((w) => w.columns), best: [r.bestInterval, r.bestComponents] };
+    },
+    hand: async (steps, { windows, best }) => {
+      const predicted = await Promise.all(windows.map((features) => Promise.all([1, 2].map((components) => byHand(() => pw.pipeline(...steps, pw.selectFeatures({ features }), pw.pls({ components })), full, rowFolds)))));
+      return [...predicted.flat().map(rmse), ...predicted[best[0]][best[1] - 1]];
+    },
+  },
+  /** Every split is the pipeline fitted on its training rows (those of a plain PLS with the same seed); one that cannot be fitted leaves NaN. */
+  mccvOutlierMap: {
+    limit: 1e-12,
+    run: async (steps) => ({ numbers: (await pw.mccvOutlierMap(pw.pipeline(...steps, pw.pls({ components: 2 })), full, { numResamples: 20 })).errors.flatMap((row) => Array.from(row)) }),
+    hand: async (steps) => {
+      const splits = (await pw.mccvOutlierMap(2, full, { numResamples: 20 })).errors;
+      const out = splits.map(() => new Array(20).fill(NaN));
+      for (let b = 0; b < 20; b++) {
+        const [train, test] = [true, false].map((trains) => splits.flatMap((row, i) => (Number.isNaN(row[b]) === trains ? [i] : [])));
+        const fitted = await pw.pipeline(...steps, pw.pls({ components: 2 })).fit(full.take(train)).catch(() => null);
+        const predicted = fitted && (await fitted.predict(full.take(test)).then(outputs, () => null));
+        fitted?.dispose();
+        if (predicted) test.forEach((i, j) => (out[i][b] = predicted[j] - full.y[i]));
+      }
+      return out.flat();
+    },
+  },
+  /** Every deleted row is the pipeline fitted on the others: the squared change of all predictions over the design rank times the error variance. NaN where it cannot be fitted. */
+  influenceRefit: {
+    limit: 1e-9,
+    run: async (steps) => {
+      const make = () => pw.pipeline(...steps, pw.pls({ components: 2 }));
+      const [fitted, some] = [await make().fit(full), await make().fit(full.take(deletionRows))];
+      const r = await fitted.regressionInfluence(full, { method: "refit" });
+      const trainingRows = deletionRows.map((i) => full.ids[i]);
+      // A filter along the samples mixes the other rows into them: these rows alone.
+      const acrossRows = steps.some((step) => step.dimension === 1);
+      const { rows } = await some.sampleDiagnostics(acrossRows ? full.take(deletionRows) : full, { method: "refit", trainingRows });
+      return { numbers: [...r.paths.flatMap((path) => path.rows), ...rows.filter((row) => row.training)].map((row) => row.cooksDistance) };
+    },
+    hand: async (steps) => {
+      const deleted = async (d, counts) => {
+        const out = [];
+        for (const components of counts) {
+          const predicted = async (rows) => {
+            const fitted = await pw.pipeline(...steps, pw.pls({ components })).fit(d.take(rows));
+            const values = outputs(await fitted.predict(d));
+            fitted.dispose();
+            return values;
+          };
+          const rows = d.ids.map((_, i) => i);
+          const all = await predicted(rows);
+          const scale = ((components + 1) * all.reduce((t, v, i) => t + (v - d.y[i]) ** 2, 0)) / (d.rows - components - 1);
+          for (const i of rows) out.push(await predicted(rows.filter((k) => k !== i)).then((p) => p.reduce((t, v, k) => t + (all[k] - v) ** 2, 0) / scale, () => NaN));
+        }
+        return out;
+      };
+      return [...(await deleted(full, [1, 2])), ...(await deleted(full.take(deletionRows), [2]))];
+    },
+  },
+  /** The steps fitted alone, and a monitor without steps on what they give: of all rows but one for the held-out distances, of all of them for the comparison and the stream of others. */
+  batchMonitor: {
+    limit: 1e-12,
+    run: async (steps) => {
+      const m = await pw.batchMonitor({ preprocessing: steps, numComponents: 2 }).fit(full.take(monitored));
+      const r = await m.compare(full.take(arriving));
+      const stream = m.stream();
+      const streamed = arriving.map((i) => stream.push(full.X.subarray(i * full.cols, (i + 1) * full.cols), full.ids[i], full.groups[i]));
+      const { psi, standardizedMeanShift } = stream.summary();
+      const alone = [...streamed.map((v) => v.q), ...streamed.map((v) => v.t2), ...psi, ...standardizedMeanShift];
+      const numbers = [...m.limitQ, ...m.limitT2, ...m.calibrationQ, ...r.q, ...r.t2, ...r.psi, ...r.standardizedMeanShift];
+      // A filter along the samples sees one spectrum at a time in the stream.
+      const acrossRows = steps.some((step) => step.dimension === 1);
+      return { numbers: acrossRows || JSON.stringify(alone) === JSON.stringify([...r.q, ...r.t2, ...r.psi, ...r.standardizedMeanShift]) ? numbers : [] };
+    },
+    hand: async (steps) => {
+      const after = async (rows, others) => {
+        const fitted = steps.length ? await pw.fitSteps(steps, full.take(rows)) : null;
+        const [known, asked] = await Promise.all([rows, others].map(async (r) => ({ rows: r.length, X: (fitted ? await fitted.transform(full.take(r)) : full.take(r)).X })));
+        fitted?.dispose();
+        const m = await pw.batchMonitor({ numComponents: 2, limitMethod: "resubstitution" }).fit(known);
+        return { m, r: await m.compare(asked) };
+      };
+      const out = [];
+      for (const i of monitored) out.push((await after(monitored.filter((k) => k !== i), [i])).r);
+      const { m, r } = await after(monitored, arriving);
+      return [...out.map((v) => v.q[0]), ...out.map((v) => v.t2[0]), ...m.calibrationQ, ...r.q, ...r.t2, ...r.psi, ...r.standardizedMeanShift];
+    },
+  },
+};
+const refits = {};
+for (const [route, { limit, run, hand }] of Object.entries(REFITS)) {
+  const seen = (refits[route] = { runs: 0, refused: [], worst: 0, wrong: [] });
+  for (const s of Object.keys(STEPS)) {
+    if (s === "Augment") continue;
+    const got = await cell(() => run(list(s)));
+    if (!got.ok) {
+      seen.refused.push(s);
+      continue;
+    }
+    seen.runs++;
+    if (!got.value.numbers.some(Number.isFinite)) seen.wrong.push(`${s}: no number at all`);
+    const want = await cell(() => hand(list(s), got.value));
+    const off = want.ok && got.value.numbers.length === want.value.length ? Math.max(...want.value.map((v, i) => relative(got.value.numbers[i], v))) : Infinity;
+    seen.worst = Math.max(seen.worst, off);
+    if (!(off <= limit)) seen.wrong.push(`${s}: ${want.ok ? off : want.refusal.message.slice(0, 160)}`);
+  }
+}
+
 /** The routes the golden file does not hold: { route: { step: cell } }. */
 const unrecorded = {};
 const wrongViews = [];
@@ -701,6 +823,10 @@ console.log(`  ${tokens.length} cells: ${tokens.length - refused} run, ${refused
 check(`crossValidate is the manual refit of every fold: bit for bit in ${agree.bits} cells, to 1e-12 in ${agree.near} (pls({ algorithm })), both refuse in ${agree.refused}`, !wrong.length, `${wrong.length}: ${wrong.slice(0, 20).join("\n         ")}`);
 check(`${REPRESENTATIVES.length ** 2} pairs of steps before pls(): bit for bit in ${pairs.bits}, both refuse in ${pairs.refused}`, !wrongPairs.length, `${wrongPairs.length}: ${wrongPairs.slice(0, 20).join("\n         ")}`);
 check(`every step in a branch of featureUnion() before pls() and plsda(): bit for bit the manual refit in ${nested.bits} cells and the step alone in ${nested.same}, both refuse in ${nested.refused}, naming the branch`, !wrongNested.length, `${wrongNested.length}: ${wrongNested.slice(0, 20).join("\n         ")}`);
+for (const [route, { limit }] of Object.entries(REFITS)) {
+  const { runs, refused: not, worst, wrong: off } = refits[route];
+  check(`${route} gives the numbers of the refit by hand with ${runs} steps, to ${worst.toExponential(1)} (limit ${limit}); refused: ${not.join(", ")}`, runs > 0 && !off.length, `${off.length}: ${off.slice(0, 20).join("\n         ")}`);
+}
 check(`screenPLSDA's out-of-fold labels are those of the pipeline refitted by hand on every fold (${screens.counts} counts)`, screens.counts > 0 && !screens.wrong.length, `${screens.wrong.length}: ${screens.wrong.slice(0, 20).join("\n         ")}`);
 check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
 check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);
@@ -962,7 +1088,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   };
   /** What these data (and the option "Within") do where whole groups are held out, or a band filled in has no peak: no declaration can know it. */
   const BY_DATA = { OPLEC: /NonPositivePathLength/, "GroupCenter(within)": /UnseenGroup/, SpectralBandFeatures: /BandPeak/ };
-  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS", "screenPLSDA", "plsdaPathSearch", "plsdaPathSearch(refit: false)"];
+  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS", "screenPLSDA", "plsdaPathSearch", "plsdaPathSearch(refit: false)", "intervalSearch"];
   const outcome = (token) => (token.startsWith("!") ? refusals[token.slice(1)] : null);
   const count = { runs: 0, declared: 0, data: 0 };
   const wrong = [];
@@ -1002,7 +1128,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   for (const [route, line] of Object.entries(unrecorded)) {
     for (const [s, { token }] of Object.entries(line)) {
       const through = contract.ROUTES[route].through;
-      compare(`${s}, ${route}`, token, through ? viaPls(steps(s), through) : plan(steps(s), route), through && BY_DATA[s]);
+      compare(`${s}, ${route}`, token, through ? viaPls(steps(s), through) : plan(steps(s), route), (through || route === "multiIntervalPLSSearch") && BY_DATA[s]);
     }
   }
   check(`every cell is as declared: ${count.runs} run, ${count.declared} are refused with the declared code, id and words, ${count.data} by these data (OPLEC, GroupCenter within, a band without a peak)`, !wrong.length, wrongOnes(wrong));
@@ -1035,6 +1161,46 @@ console.log("\nThe declaration (web/contract.js)\n");
   check("the reasons are the step's own: a fitted model, references it learns from; none waits for the compositions; the deletion refit takes the models that have one", !wrong.length, wrongOnes(wrong));
 }
 {
+  // What a refusal advises and claims is so (that a cell runs where the table says so is tested above).
+  const wrong = new Set();
+  let count = 0;
+  /** Every model by the name of its factory, as messages write it. */
+  const models = Object.entries(MODELS).filter(([name, make]) => make && !name.includes("(")).map(([name, make]) => [`${name === "lwpls" ? "locallyWeightedPls" : name}()`, make()]);
+  const regressions = models.filter(([, m]) => contract.declaredModel(m).kind === "regression");
+  const names = Object.keys(STEPS).filter((name) => STEPS[name] && name !== "Augment");
+  const isSelector = (name) => contract.declared(STEPS[name]()).item === "selector";
+  const named = (text, words) => new RegExp(`(^|\\W)${words.replace(/[()]/g, "\\$&")}`).test(text);
+  for (const [route, r] of Object.entries(contract.ROUTES)) {
+    if (!r.refuse) continue;
+    for (const [model, last] of r.model === undefined ? models : [[null, null]]) {
+      const refusalAt = (name, at) => contract.planOf(last ? { steps: [STEPS[name](), last] } : [STEPS[name]()], at, { got: "", k: 0, what: "" }).refusal;
+      // A pair that pw.pipeline() refuses reaches no other route: its words are those of "build".
+      const built = names.filter((name) => route === "build" || !last || !refusalAt(name, "build"));
+      const taken = built.filter((name) => !refusalAt(name, route));
+      for (const name of built) {
+        const refusal = refusalAt(name, route);
+        if (!refusal || refusal.reason === "model" || refusal.by === "engine") continue;
+        count++;
+        const { message, reason } = refusal;
+        const not = (what) => wrong.add(`${name}${model ? ` before ${model}` : ""}, ${route}: ${what}: ${message.slice(0, 200)}`);
+        // The selector to use instead (in a branch is another matter) runs in the same place.
+        for (const [, other] of message.matchAll(/\bUse (\w+Selector)\b(?! in a branch)/g)) if (!taken.some((t) => t.toLowerCase() === other.toLowerCase())) not(`${other} is refused there too`);
+        // Where only spaSelector is refitted, a refused selector says so.
+        if (["labels", "fitted-model"].includes(reason) && isSelector(name) && taken.includes("SPASelector") && !taken.some((t) => isSelector(t) && contract.declared(STEPS[t]()).response === "numeric") && !/spaSelector/i.test(message)) not("spaSelector runs there, unsaid");
+        const others = taken.filter((t) => !["plain", "prep"].includes(contract.declared(STEPS[t]()).item));
+        if (/takes? (the )?plain preprocessing steps/.test(message) && others.length) not(`it takes ${others.slice(0, 3).join(", ")} too`);
+        // The list of models a filter works in is every regression model that takes it.
+        const list = / work in (.*)/.exec(message)?.[1];
+        for (const [other, m] of list ? regressions : []) {
+          const runs = !["build", "fit"].some((at) => contract.planOf({ steps: [STEPS[name](), m] }, at).refusal);
+          if (contract.declared(STEPS[name]()).item === "filter" && runs !== named(list, other)) not(`${other} ${runs ? "takes it, unsaid" : "refuses it"}`);
+        }
+      }
+    }
+  }
+  check(`what the refusals advise and claim is so (${count} refusals): the selector to use instead runs there, spaSelector is named where it runs, "plain steps only" where nothing else runs, and a filter's models are all named`, count > 0 && !wrong.size, wrongOnes([...wrong]));
+}
+{
   // What preprocess() returns, as README says: a promise for these steps, a dataset for the others.
   const PROMISED = ["MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "FeatureModeScaler", "PQN", "SubsetSNV", "CenteredVectorNormalizer", "ConstantBaseline", "ReferenceBaseline", "GroupCenter", "FittedImputer"];
   const wrong = [];
@@ -1053,7 +1219,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   const WHY = {
     augmenter: "an augmenter is applied to the calibration data first, with pw.augmentation.augment",
     "fitted-model": "the step holds a model fitted on all its rows, so held-out rows would have been seen",
-    labels: "the step learns from a numeric response, and a classifier is fitted on class labels (or, for a selector, none is refitted there)",
+    labels: "the step learns from a numeric response, and a classifier is fitted on class labels",
     "no-response": "the step learns from reference values, which the route does not have",
     columns: "the step changes the number of variables, or chooses them anew in every refit",
     rows: "the step reads the rows' groups or missing values, which do not reach it there",

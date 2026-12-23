@@ -85,14 +85,14 @@ fn snv_steps() -> Preprocessing {
     Preprocessing::from_json(&Value::parse(r#"[{"step":"SNV"}]"#).unwrap()).unwrap()
 }
 
-fn recipe(name: &str) -> Vec<Preprocessing> {
+fn recipe(name: &str) -> Vec<Chain> {
     let json = match name {
         "none" => return vec![],
         "snv" => r#"[{"step":"SNV"}]"#,
         "msc" => r#"[{"step":"MSC"}]"#,
         other => panic!("{other}"),
     };
-    vec![Preprocessing::from_json(&Value::parse(json).unwrap()).unwrap()]
+    vec![Chain::from_json(&Value::parse(json).unwrap()).unwrap()]
 }
 
 /// Options shared by the fixture's search cases.
@@ -554,11 +554,12 @@ fn interval_searches_against_patworks_tests() {
         let o = get(case, "options");
         let options = path_options(o);
         let spec = window_spec(o);
-        let recipes: Vec<Preprocessing> =
-            opt(o, "steps").map_or(vec![], |s| vec![Preprocessing::from_json(s).unwrap()]);
+        let recipes: Vec<Chain> =
+            opt(o, "steps").map_or(vec![], |s| vec![Chain::from_json(s).unwrap()]);
         let single = get(case, "kind").as_str() == Some("single");
         if single {
-            let result = interval_pls_search(&x, &y, None, None, &spec, &recipes, &folds, &options);
+            let result =
+                interval_pls_search(&x, &y, None, None, &spec, &recipes, None, &folds, &options);
             if let Some(id) = opt(case, "error") {
                 assert_eq!(result.unwrap_err().id, id.as_str().unwrap(), "{what}");
                 continue;
@@ -641,7 +642,8 @@ fn interval_searches_against_patworks_tests() {
                 // and the window was chosen on MeanFilter output: a different
                 // window score than without the filter.
                 let plain =
-                    interval_pls_search(&x, &y, None, None, &spec, &[], &folds, &options).unwrap();
+                    interval_pls_search(&x, &y, None, None, &spec, &[], None, &folds, &options)
+                        .unwrap();
                 assert_ne!(
                     plain.path.rows[0].selection_score, r.path.rows[0].selection_score,
                     "{what}"
@@ -651,7 +653,7 @@ fn interval_searches_against_patworks_tests() {
         }
         let multi = multi_options(o);
         let result = multi_interval_pls_search(
-            &x, &y, None, None, &spec, &recipes, &folds, &options, &multi,
+            &x, &y, None, None, &spec, &recipes, None, &folds, &options, &multi,
         );
         if let Some(id) = opt(case, "error") {
             assert_eq!(result.unwrap_err().id, id.as_str().unwrap(), "{what}");
@@ -785,6 +787,7 @@ fn interval_searches_against_numpy() {
             Some("nm"),
             &spec,
             &recipes,
+            None,
             &folds,
             &options,
         )
@@ -835,7 +838,7 @@ fn interval_searches_against_numpy() {
         if let Some(t) = opt(case, "testPredictions") {
             // The refit: the recipe on all rows, the window, PLS.
             let recipe = recipes.first().cloned().unwrap_or_default();
-            let (fitted, xf) = recipe.fit_transform(&b.x, Some(&b.axis)).unwrap();
+            let (fitted, xf) = recipe.fit_transform(&b.x, &b.y, Some(&b.axis)).unwrap();
             let pick = |m: &Mat| {
                 let rows: Vec<f64> = (0..m.rows)
                     .flat_map(|i| r.selected.iter().map(move |&j| m.get(i, j)))
@@ -859,6 +862,7 @@ fn interval_searches_against_numpy() {
             None,
             &window_spec(case),
             &recipe("snv"),
+            None,
             &usizes(get(case, "folds")),
             &options,
             &multi_options(case),

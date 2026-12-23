@@ -25,26 +25,29 @@
 //! fast path; a pipeline refits every step that learns from data on each
 //! training subset (row-wise steps are applied once, which is the same) and
 //! its model with the components it was given; a split it cannot fit is
-//! skipped, as PATworks skips a split whose fit fails.
+//! skipped, as PATworks skips a split whose fit fails. A step sees the
+//! responses of the training rows only. A step that reads the rows' groups
+//! gets those of each subset; PATworks hands every split the metadata of all
+//! rows, which such a step refuses, so there every split of it is skipped.
 
 use crate::cv::CvModel;
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::mt19937::Mt19937;
 use crate::permutation::randperm;
-use crate::pipeline::Preprocessing;
 use crate::pls::Pls;
 use crate::sort::{sort_f64, sort_usize};
 use crate::spectral_distance::spacing;
+use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
 
 /// What is refitted in every split.
 #[derive(Clone, Debug)]
 pub enum MccvTemplate {
     /// PATworks' integer template or plain PLS: fits min(A, n_train - 1, p).
     PlainPls { components: usize, scale: bool },
-    /// A pipeline: preprocessing, then `model` with `components` (1 for MLR).
+    /// A pipeline: a chain of steps, then `model` with `components` (1 for MLR).
     Pipeline {
-        preprocessing: Preprocessing,
+        chain: Chain,
         model: CvModel,
         components: usize,
     },
@@ -121,38 +124,43 @@ fn invalid(id: &'static str, message: impl Into<String>) -> Error {
 }
 
 /// Errors of the held-out rows of one split, or None when the fit fails.
+/// `split`: the steps of a pipeline template.
 fn split_errors(
     template: &MccvTemplate,
+    split: Option<&SplitChain>,
     x: &Mat,
-    axis: Option<&[f64]>,
     y: &[f64],
+    step_groups: Option<&[usize]>,
     train: &[usize],
     test: &[usize],
 ) -> Option<Vec<f64>> {
-    let xt = x.select_rows(train);
     let yt: Vec<f64> = train.iter().map(|&i| y[i]).collect();
-    let xs = x.select_rows(test);
-    let predictions = match template {
-        MccvTemplate::PlainPls { components, scale } => {
+    let predictions = match (template, split) {
+        (MccvTemplate::PlainPls { components, scale }, _) => {
             let k = (*components).min(train.len() - 1).min(x.cols);
             if k < 1 {
                 return None;
             }
-            Pls::fit(&xt, &yt, k, *scale).ok()?.predict(&xs).ok()?
+            Pls::fit(&x.select_rows(train), &yt, k, *scale)
+                .ok()?
+                .predict(&x.select_rows(test))
+                .ok()?
         }
-        MccvTemplate::Pipeline {
-            preprocessing,
-            model,
-            components,
-        } => {
-            let (fitted, xt) = preprocessing.fit_transform(&xt, axis).ok()?;
-            let xs = fitted.transform(&xs).ok()?;
+        (
+            MccvTemplate::Pipeline {
+                model, components, ..
+            },
+            Some(split),
+        ) => {
+            let (fitted, xt) = split.fit(Some(y), step_groups, train).ok()?;
+            let xs = split.apply(&fitted, step_groups, test).ok()?;
             if !matches!(model, CvModel::Mlr(_)) && *components > train.len().min(xt.cols) {
                 return None;
             }
             let all = model.fit_predict_all(&xt, &yt, *components, &xs).ok()?;
             all.row(all.rows - 1).to_vec()
         }
+        _ => return None,
     };
     let errors: Vec<f64> = predictions
         .iter()
@@ -163,13 +171,15 @@ fn split_errors(
 }
 
 /// mccvOutlierMap of `x` (n x p) and one response `y`. `axis` (one value
-/// per column) is passed to the preprocessing, which a pipeline template
-/// applies with its row-wise steps first.
+/// per column) is passed to the steps of a pipeline template, and
+/// `step_groups` (a code per row) to those that read the rows' groups; the
+/// splits are drawn by `options.groups`.
 pub fn mccv_outlier_map(
     template: &MccvTemplate,
     x: &Mat,
     y: &[f64],
     axis: Option<&[f64]>,
+    step_groups: Option<&[usize]>,
     options: &MccvOptions,
 ) -> Result<MccvOutlierMap> {
     let n = x.rows;
@@ -184,6 +194,15 @@ pub fn mccv_outlier_map(
             "patworks:regression:ResponseSize",
             format!("Y must have {n} rows and 1 column."),
         ));
+    }
+    check_groups(step_groups, n)?;
+    if let MccvTemplate::Pipeline { chain, .. } = template {
+        if let Some(step) = chain.holds_fitted_model() {
+            return Err(invalid(
+                "patworks:modelSelection:FittedTemplate",
+                format!("{step} holds a PLS model fitted on all its data: a held-out row would have shaped it. Use FoldPLSSelector."),
+            ));
+        }
     }
     if options.num_resamples < 20 {
         return Err(invalid(
@@ -251,26 +270,9 @@ pub fn mccv_outlier_map(
         }
     };
     // Row-wise steps once, on every row (they learn nothing from the others).
-    let (prefixed, rest_axis, rest_template) = match template {
-        MccvTemplate::Pipeline {
-            preprocessing,
-            model,
-            components,
-        } => {
-            let split = preprocessing.rowwise_prefix();
-            let prefix = Preprocessing::new(preprocessing.steps[..split].to_vec());
-            let (fitted, xp) = prefix.fit_transform(x, axis)?;
-            (
-                xp,
-                fitted.axis,
-                MccvTemplate::Pipeline {
-                    preprocessing: Preprocessing::new(preprocessing.steps[split..].to_vec()),
-                    model: *model,
-                    components: *components,
-                },
-            )
-        }
-        MccvTemplate::PlainPls { .. } => (x.clone(), None, template.clone()),
+    let split = match template {
+        MccvTemplate::Pipeline { chain, .. } => Some(SplitChain::new(chain, x, axis)?),
+        MccvTemplate::PlainPls { .. } => None,
     };
     let b_count = options.num_resamples;
     let mut errors = Mat::new(n, b_count, vec![f64::NAN; n * b_count])?;
@@ -298,14 +300,7 @@ pub fn mccv_outlier_map(
                 (train, test)
             }
         };
-        match split_errors(
-            &rest_template,
-            &prefixed,
-            rest_axis.as_deref(),
-            y,
-            &train,
-            &test,
-        ) {
+        match split_errors(template, split.as_ref(), x, y, step_groups, &train, &test) {
             Some(e) => {
                 for (k, &i) in test.iter().enumerate() {
                     errors.data[i * b_count + b] = e[k];
@@ -409,7 +404,7 @@ mod tests {
                 num_resamples: 20,
                 ..Default::default()
             };
-            let e = mccv_outlier_map(&template, &x, &y, None, &options).unwrap_err();
+            let e = mccv_outlier_map(&template, &x, &y, None, None, &options).unwrap_err();
             assert_eq!(e.id, "patworks:outliers:TooFewSamples");
         }
     }

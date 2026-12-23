@@ -1763,6 +1763,7 @@ class FittedSteps {
     this.outputAxis = Float64Array.from(prepared.features ?? prepared.axis, (v, k) => (prepared.features ? k : v));
     this.kept = prepared.kept ? prepared.kept.slice() : null;
     this.features = prepared.features;
+    this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
@@ -1787,7 +1788,7 @@ class FittedSteps {
     if (!sameAxis(dataset.axis, this.axis)) {
       throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
     }
-    requireFinite(dataset);
+    requireFinite(dataset, { missing: gapFiller(resolvePlan(this.steps, "fitSteps")) });
     try {
       return this.#output(dataset, chainRows(this.#handle, dataset.X, dataset));
     } catch (error) {
@@ -1829,15 +1830,18 @@ class FittedSteps {
 }
 
 /**
- * Fit preprocessing steps (any, the scalers above included) on the rows of
+ * Fit preprocessing steps (any that needs no reference values) on the rows of
  * `dataset` and keep them, to apply to other spectra later, as PATworks'
  * fit and transform of a transformer:
  *
  *   const scaler = await pw.fitSteps([pw.minMaxScale()], calibration);
  *   const scaled = await scaler.transform(newSpectra);   // calibration minima and maxima
  *
- * `fitted.transformed` holds the calibration rows transformed. Steps that
- * need reference values (the PLS selectors) belong in a pipeline.
+ * `fitted.transformed` holds the calibration rows transformed, `warnings`
+ * those of orthogonal filters. groupCenterStep() and grouped glsw() read the
+ * dataset's groups; behind fittedImputerStep() the spectra may hold NaN.
+ * Steps that need reference values (OSC, EISC, the PLS selectors) belong in a
+ * pipeline.
  */
 export function fitSteps(...args) {
   const run = async (steps, dataset) => {
@@ -2245,9 +2249,14 @@ const FEATURES = {
 function chainRows(preprocessor, X, dataset) {
   const names = preprocessor?.prepGroupNames;
   if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
-  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
+  return preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups));
+}
+
+/** The codes of `groups` (or none) in the order `names` that a fit gave them; a group it did not see gets a new one. */
+function fittedGroupCodes(names, groups) {
+  if (!names || !groups) return new Uint32Array(0);
   const codes = new Map(names.map((g, k) => [g, k]));
-  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
+  return Uint32Array.from(groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
 }
 
 /**
@@ -13538,7 +13547,7 @@ class FittedNeighborRegression {
     this.trainIds = dataset.ids.slice();
     this.numNeighbors = Math.min(last.neighbors, dataset.rows);
     this.appliedRegularization = model.appliedRegularization;
-    this.warnings = [];
+    this.warnings = filterWarnings(prepared.handle);
     if (last.neighbors > dataset.rows) this.warnings.push(`${last.neighbors} neighbours asked for, ${dataset.rows} calibration rows: every row is averaged.`);
     if (last.distance === "mahalanobis" && this.appliedRegularization > last.regularization) {
       this.warnings.push(`The covariance of the ${dataset.rows} calibration rows is singular or ill conditioned: it was shrunk with regularization ${this.appliedRegularization} (asked ${last.regularization}).`);
@@ -13704,11 +13713,13 @@ function modelInput(fitted, dataset, what, { response = false, missing = false }
   return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
-// The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
+// The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis] and what the steps read besides: [groups, nuisance matrices, shapes].
 function refitArguments(fitted, dataset, method) {
-  if (method !== "refit") return [false, "[]", new Float64Array(0), 0, new Float64Array(0)];
+  const none = new Float64Array(0);
+  if (method !== "refit") return [[false, "[]", none, 0, none], [new Uint32Array(0), none, new Uint32Array(0)]];
   resolvePlan(fitted, "deletionRefit");
-  return [true, engineSteps(fitted.steps.slice(0, -1)), dataset.X, dataset.cols, Float64Array.from(dataset.axis)];
+  const { json, data, shapes, codes } = chainPayloadWithGroups(fitted.steps.slice(0, -1), dataset);
+  return [[true, json, dataset.X, dataset.cols, Float64Array.from(dataset.axis)], [codes, data, shapes]];
 }
 
 function requireLatent(fitted, what) {
@@ -13760,13 +13771,13 @@ function influenceOf(fitted, calibration, options, detector) {
   if (refitRows !== undefined && method !== "refit") throw new PatworksError("INVALID_OPTION", 'refitRows applies to method "refit" only.');
   const X = modelInput(fitted, calibration, what, { response: true });
   const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
-  const [refit, steps, raw, rawCols, axis] = refitArguments(fitted, calibration, method);
+  const [refit, reads] = refitArguments(fitted, calibration, method);
   const read = readInfluence(calibration.ids, detector);
   return withExtrasModel(fitted, (model) => ({
     method,
     ...diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
+      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, ...refit, rows, ...reads),
       read,
     ),
   }));
@@ -13898,11 +13909,11 @@ Object.assign(FittedPipeline.prototype, {
     const train = order.slice(0, n);
     const others = order.slice(n);
     const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-    const [refit, steps, raw, rawCols, axis] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
+    const [refit, reads] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
     return withExtrasModel(this, (model) =>
       diagnosticsCall(
         "DIAGNOSTICS_FAILED",
-        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
+        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, ...refit, ...reads),
         (v, codes, kind) => {
           const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
           const rows = new Array(dataset.rows);
@@ -14687,7 +14698,8 @@ const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joi
  * `template`: a number of components (PLS without scaling) or a pipeline
  * ending with pls(), pcr() or mlr(); a plain PLS fits min(A, n_train - 1,
  * p) components per split, a pipeline refits every step on each training
- * subset; a split that cannot be fitted is skipped (failedSplits).
+ * subset (a step that reads the dataset's groups gets those of the subset);
+ * a split that cannot be fitted is skipped (failedSplits).
  * `groups`: true (the dataset's groups) or one label per row (at least 4
  * groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
  * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
@@ -14710,17 +14722,28 @@ export function mccvOutlierMap(...args) {
     if (typeof thresholdZ !== "number" || !(thresholdZ > 0) || !Number.isFinite(thresholdZ)) throw vfail("MATLAB:validators:mustBePositive", `thresholdZ must be a positive finite number; got ${shown(thresholdZ)}.`);
     if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw vfail("MATLAB:validators:mustBeInteger", `seed must be a whole number from 0 to 4294967295; got ${shown(seed)}.`);
     let spec;
+    let reads = [new Uint32Array(0), new Float64Array(0), new Uint32Array(0)];
     if (typeof template === "number") {
       if (!Number.isInteger(template) || template < 1) throw new PatworksError("INVALID_ESTIMATOR", "A numeric template is a number of PLS components: a whole number of at least 1.");
       spec = { kind: "plain", components: template, scale: false };
     } else {
-      resolvePlan(isPipelineTemplate(template) ? template : null, "mccvOutlierMap");
+      const plan = resolvePlan(isPipelineTemplate(template) ? template : null, "mccvOutlierMap");
       const pre = template.steps.slice(0, -1);
       const last = template.steps[template.steps.length - 1];
       const model = MODELS[last.op].engine;
+      const payload = chainPayloadWithGroups(pre, dataset);
+      reads = [payload.codes, payload.data, payload.shapes];
+      if (plan.rows.length && !dataset.groups) {
+        // Every split would fail for want of the groups, and be skipped: the fit on all rows says so.
+        try {
+          fitChain(payload, dataset, dataset.y).free();
+        } catch (error) {
+          throw preprocessError(error, dataset, null, "MCCV_FAILED");
+        }
+      }
       spec = pre.length === 0 && model === "pls"
         ? { kind: "plain", components: last.components, scale: last.scale ?? false }
-        : { kind: "pipeline", steps: JSON.parse(engineSteps(pre)), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
+        : { kind: "pipeline", steps: JSON.parse(payload.json), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
     }
     let groups = null;
     if (options.groups !== undefined && options.groups !== null && options.groups !== false) {
@@ -14732,7 +14755,7 @@ export function mccvOutlierMap(...args) {
     }
     const request = { numResamples, sampleFraction, groups, thresholdZ, seed };
     return unpack(
-      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request))),
+      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads)),
       (v, codes) => {
         const [n, B, meanCutoff, sdCutoff, pooledRMSE, failedSplits, numTrainUnits, numUnits] = v;
         let at = 8;
@@ -16043,6 +16066,7 @@ export function biasCorrected(model, options = {}) {
       requireEngine();
       requireFittedModel(model);
       requireFinite(dataset, { response: true });
+      dataset = stable(dataset); // read again after an await: the rows as they are at the call
       const predicted = await referencePredictions(model, dataset, input, predictions);
       await extras();
       let handle;
@@ -16101,6 +16125,7 @@ class FittedBiasCorrected {
   /** Corrected predictions of every row of `dataset`: (model prediction - intercept) / slope. */
   async predict(dataset) {
     if (!this.handle) throw new PatworksError("STALE_HANDLE", "This bias correction was disposed.");
+    dataset = stable(dataset);
     const raw = await this.model.predict(dataset);
     let values;
     try {
@@ -16114,7 +16139,8 @@ class FittedBiasCorrected {
   /** R² of the corrected predictions of `dataset` (patworks.metrics.r2). */
   async score(dataset) {
     requireFinite(dataset, { response: true });
-    return scoreResponse(dataset.y, (await this.predict(dataset)).values).r2;
+    const y = dataset.y.slice(); // before the await, as predict() reads the spectra
+    return scoreResponse(y, (await this.predict(dataset)).values).r2;
   }
 
   /** Release the engine's copy of the correction (not of the wrapped model). */
@@ -16155,8 +16181,8 @@ function searchFolds(dataset, options) {
   return { split, foldIds, names };
 }
 
-/** The engine's options JSON of a search, and the recipes as step lists. */
-function searchRequest(kind, options, extra) {
+/** The engine's options JSON of a search, the recipes as step lists, and what their steps read besides: [groups, nuisance matrices, shapes]. */
+function searchRequest(kind, dataset, options, extra) {
   const { steps, preprocessingCandidates, components = [1, 2, 3, 4, 5], physicalIntervals, ...rest } = options;
   if (steps !== undefined && preprocessingCandidates !== undefined) {
     throw new PatworksError("INVALID_OPTION", "Give steps (one preprocessing recipe) or preprocessingCandidates (several), not both.");
@@ -16172,6 +16198,7 @@ function searchRequest(kind, options, extra) {
     }
   }
   const counts = countList(`${kind}()`, components);
+  const { json, data, shapes } = chainPayload(recipes, dataset, true);
   const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
   const request = {
     width: rest.width,
@@ -16185,10 +16212,10 @@ function searchRequest(kind, options, extra) {
     direction: rest.direction,
     aggregation: rest.aggregation,
     errorAction: rest.errorAction,
-    recipes: recipes.map((r) => JSON.parse(engineSteps(r))),
+    recipes: JSON.parse(json),
     ...extra,
   };
-  return { request: strictJSON(kind, request), recipes, counts };
+  return { request: strictJSON(kind, request), recipes, counts, reads: [groupCodes(dataset), data, shapes] };
 }
 
 /** Run one engine search and the parts of the result both searches share. */
@@ -16198,12 +16225,12 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   requireFinite(dataset, { response: true });
   const { refit = true } = options;
   const { split, foldIds, names } = searchFolds(dataset, options);
-  const { request, recipes, counts } = searchRequest(kind, options, extra);
+  const { request, recipes, counts, reads } = searchRequest(kind, dataset, options, extra);
   for (const recipe of recipes) checkFlat(recipe, dataset);
   const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
   let out;
   try {
-    out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds));
+    out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds, ...reads));
   } catch (error) {
     throw plsFamilyError(error, "SEARCH_FAILED", dataset);
   }
@@ -16266,9 +16293,11 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  * Options: width (50), step (default width: windows do not overlap; the last
  * can be shorter), mandatoryFeatures / excludedFeatures (0-based columns or a
  * mask, added to / removed from every window), steps (preprocessing fitted on
- * the FULL spectrum inside every training fold before the window is cut) or
- * preprocessingCandidates (several such recipes, searched too), scale (PLS
- * autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
+ * the FULL spectrum, and the references of the same rows, inside every
+ * training fold before the window is cut: any step that keeps every variable,
+ * so also the orthogonal filters, smoothers, groupCenterStep and
+ * fittedImputerStep) or preprocessingCandidates (several such recipes,
+ * searched too), scale (PLS autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
  * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
  * errorAction ("record": a failing window or count is recorded and skipped;
  * "error"), and the split options of crossValidate (method, folds,
@@ -17444,7 +17473,7 @@ class FittedMixturePipeline {
     // The library, in the space of the preprocessed spectra.
     this.spectra = matrixOf(handle.spectra, handle.components, handle.columns);
     this.conditionRatio = handle.conditionRatio;
-    this.warnings = [];
+    this.warnings = filterWarnings(prepared.handle);
     if (last.op === "pacls") {
       for (const id of JSON.parse(handle.warnings)) {
         if (id === "patworks:regression:ResidualShapesNoEffect") {
@@ -17779,17 +17808,24 @@ const isNuisanceKey = (key) => /^x(external|reference)$/i.test(key);
 /**
  * The steps as the engine's chain reads them, with the filters' nuisance
  * matrices passed beside the JSON: { json, data, shapes }. A matrix that
- * came from a dataset must be on `dataset`'s axis (AXIS_MISMATCH).
+ * came from a dataset must be on `dataset`'s axis (AXIS_MISMATCH). With
+ * `many`, `steps` is a list of such chains; a matrix that several steps hold
+ * is passed once.
  */
-function chainPayload(steps, dataset) {
+function chainPayload(steps, dataset, many = false) {
   const blocks = [];
-  const json = JSON.stringify(
-    mapSteps(steps, (step) => {
+  const places = new Map();
+  const read = (list) =>
+    mapSteps(list, (step) => {
       const { op } = step;
       if (declared(step).item !== "filter") return engineStep(step);
       const out = engineStep(step);
       for (const [key, value] of Object.entries(out)) {
         if (!isNuisanceKey(key) || value === null || value === undefined) continue;
+        if (places.has(value)) {
+          out[key] = { $matrix: places.get(value) };
+          continue;
+        }
         const m = asNuisance(op, key, value);
         if (m.axis && !(m.cols === dataset.cols && sameAxis(m.axis, dataset.axis))) {
           throw new PatworksError(
@@ -17798,11 +17834,12 @@ function chainPayload(steps, dataset) {
           );
         }
         out[key] = { $matrix: blocks.length };
+        places.set(value, blocks.length);
         blocks.push(m);
       }
       return out;
-    }),
-  );
+    });
+  const json = JSON.stringify(many ? steps.map(read) : read(steps));
   let data;
   if (blocks.length === 1) {
     data = nuisanceValues.get(blocks[0]);
@@ -19102,6 +19139,7 @@ class FittedEnsemble {
     checkDataset(dataset, "This ensemble");
     // Gaps only when every member's first step fills them, as at fit.
     checkInput(planOf(this.template, "predictionEnsemble"), dataset, { response: false });
+    dataset = stable(dataset); // every member the rows as they are at the call
     const out = [];
     for (const m of this.members) {
       const p = await m.predict(dataset);
@@ -19113,9 +19151,11 @@ class FittedEnsemble {
 
   /** The mean (weighted with memberWeights) or median of the members' predictions. */
   async predict(dataset) {
-    const parts = await this.predictMembers(dataset);
-    const values = new Float64Array(dataset.rows);
-    for (let i = 0; i < dataset.rows; i++) {
+    const members = this.predictMembers(dataset);
+    const ids = dataset?.ids?.slice(); // before the await, as the members read the rows
+    const parts = await members;
+    const values = new Float64Array(ids.length);
+    for (let i = 0; i < values.length; i++) {
       if (this.method === "median") {
         const sorted = parts.map((p) => p[i]).sort((a, b) => a - b);
         const h = sorted.length >> 1;
@@ -19126,7 +19166,7 @@ class FittedEnsemble {
         values[i] = total;
       }
     }
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+    return new Predictions(ids, values, this.responseName, this.responseUnit);
   }
 
   dispose() {
@@ -20176,6 +20216,8 @@ const SELECTION_WORKFLOW_CODES = {
   "patworks:modelSelection:InvalidDistribution": "INVALID_OPTION",
   "patworks:modelSelection:InvalidCandidateCount": "INVALID_OPTION",
   "patworks:modelSelection:StabilityRows": "INVALID_OPTION",
+  "patworks:featureSelection:CARSGroups": "NO_GROUPS",
+  "patworks:featureSelection:MonteCarloGroups": "NO_GROUPS",
   "patworks:modelSelection:StabilityGroups": "INVALID_LABELS",
   "patworks:modelSelection:StabilitySupport": "INVALID_SELECTION",
   "patworks:modelSelection:StabilityAxis": "AXIS_MISMATCH",
@@ -20367,8 +20409,7 @@ Object.defineProperty(FittedPipeline.prototype, "features", FEATURES);
 // a fitted regression pipeline does (FittedPipeline's getters read only
 // model, preprocessor, axis and trainIds, which they all hold): an empty
 // list where the pipeline holds none (classifier pipelines may hold EPO and
-// GLSW but refuse OSC, OPLSFilter and DO; knnRegression(), cls() and pacls()
-// refuse the filters; plsda() refuses the selectors).
+// GLSW but refuse OSC, OPLSFilter and DO).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
   for (const name of ["selectors", "filters", "features"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }
@@ -21268,8 +21309,9 @@ async function runScreen(task, stages, components, dataset, options = {}) {
       const label = row[name] === undefined ? null : String(row[name]);
       if (label === null) throw selectionError("patworks:modelSelection:InvalidPlan", `Row ${p} of the plan has no label for stage ${name}.`);
       const step = row.steps[name] ?? null;
+      if (seen.get(label)?.step === step) return;
       const key = step === null ? "null" : JSON.stringify(resolveSteps(step instanceof StepChain ? step.steps : [step]));
-      if (!seen.has(label)) seen.set(label, { key, row: p });
+      if (!seen.has(label)) seen.set(label, { key, row: p, step });
       else if (seen.get(label).key !== key) {
         throw selectionError("patworks:modelSelection:AmbiguousPlanLabel", `Stage ${name} uses the label "${label}" for two different steps (rows ${seen.get(label).row} and ${p}). Give them distinct labels in screeningPlan.`);
       }
@@ -21284,6 +21326,7 @@ async function runScreen(task, stages, components, dataset, options = {}) {
 
   // Each row's active steps in its stage order, recipe, family, selection.
   const checked = new Set();
+  const kinds = new Map(); // of each step once: a filter's description reads its nuisance spectra
   const pipes = plan.map((row, p) => {
     const active = [];
     const tokens = [];
@@ -21292,7 +21335,8 @@ async function runScreen(task, stages, components, dataset, options = {}) {
     for (const name of order[p]) {
       const step = row.steps[name] ?? null;
       if (step === null) continue;
-      const { kind } = describeScreeningStep(step, axis);
+      if (!kinds.has(step)) kinds.set(step, describeScreeningStep(step, axis).kind);
+      const kind = kinds.get(step);
       if (step instanceof StepChain) active.push(...step.steps);
       else active.push(step);
       tokens.push(String(row[name]));
@@ -21316,17 +21360,21 @@ async function runScreen(task, stages, components, dataset, options = {}) {
   // Groups (model-selection completions section): venetian folds on them by default, else checked.
   const folds = await task.folds(dataset, splitOptions, o.groups);
   const nComp = counts.length;
+  // A groupField that names other groups is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
+  if (dataset.groups) selectorGroupCodes([...checked], dataset);
+  const { json, data: nuisance, shapes } = chainPayload(pipes.map((pipe) => pipe.steps), dataset, true);
   let screen;
   try {
-    screen = task.engine(`[${pipes.map((pipe) => engineSteps(pipe.steps)).join(",")}]`, {
+    screen = task.engine(json, {
       dataset,
       axis: Float64Array.from(dataset.axis),
       foldIds: folds.foldIds,
       counts: Float64Array.from(counts),
       model,
       weights: weights ?? new Float64Array(0),
-      // GroupCenter reads the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
+      // GroupCenter, GLSW and the selectors with a groupField read the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
       groups: pipes.some((pipe) => pipe.steps.some((s) => declared(s).rows.length)) ? groupCodes(dataset) : new Uint32Array(0),
+      nuisance: [nuisance, shapes],
     });
   } catch (error) {
     throw selectionEngineError(error, "SCREEN_FAILED", dataset);
@@ -21501,7 +21549,7 @@ const REGRESSION_SCREEN = {
   },
   input: (dataset) => ({ gapped: searchInput(dataset) }),
   folds: (dataset, options, groups) => screenFolds(dataset, options, groups),
-  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups),
+  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance),
   predictions: (values) => values,
   rank: (models, ...rule) =>
     screenNumbers(
@@ -21570,7 +21618,7 @@ const CLASS_SCREEN = {
     const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, blockSize, seed, ...(grouped ? { groups } : {}) });
     return { ...workflowFolds(dataset, { foldIds: design.foldIds }), split: { method: "stratified", folds: numFolds, blockSize: 1, seed: design.seed } };
   },
-  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups),
+  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups, ...nuisance),
   predictions: (positions, classes) => Array.from(positions, (k) => classes[k]),
   rank: (models, ...rule) =>
     screenNumbers(
@@ -21613,8 +21661,8 @@ const CLASS_SCREEN = {
  *                    error rate (default 0.02), or "1se"
  *   modelOptions     { scale, algorithm } of plsda()
  * A class must be in every training set, else that pipeline fails. A step
- * that learns from reference values (OSC, EISC, a selector, in a branch too)
- * is refused before the first fit: there are none.
+ * that learns from reference values (OSC, EISC, a selector other than
+ * spaSelector, in a branch too) is refused before the first fit: there are none.
  * Returns what screenPLS returns, with the columns errorRateCal, errorRateCV,
  * balancedErrorCV, accuracyCV, balancedAccuracyCV, rmsec, rmsecv, ratio;
  * minErrorModelId; classes; thresholds { maxRatio, errorTolerance, rule,
@@ -21975,12 +22023,15 @@ function monitoringError(error, fallback = "MONITORING_FAILED") {
 
 const failWith = (id, message) => monitoringError(new Error(`${message} (${id})`));
 
-function monitoringCall(run) {
+/** `chainOf`: the spectra a chain of steps runs on, whose errors are typed as in a pipeline. */
+function monitoringCall(run, chainOf) {
   requireEngine();
   try {
     return run();
   } catch (error) {
-    throw monitoringError(error);
+    const typed = monitoringError(error);
+    if (chainOf && /^patworks:(?!monitoring:|estimator:)/.test(typed.details?.id ?? "")) throw preprocessError(error, { ...chainOf, ids: chainOf.ids ?? [] }, null, "FIT_FAILED");
+    throw typed;
   }
 }
 
@@ -22044,7 +22095,7 @@ function rowsOf(data, rows, cols) {
 function spectraInput(input, what) {
   if (Array.isArray(input)) {
     const m = monitorMatrixInput(input, what);
-    return { X: Float64Array.from(m.data), rows: m.rows, cols: m.cols, axis: null, ids: null };
+    return { X: Float64Array.from(m.data), rows: m.rows, cols: m.cols, axis: null, ids: null, groups: null };
   }
   if (!input || !input.X) throw new PatworksError("INVALID_INPUT", `${what} must be a dataset, { X, rows, cols } or a list of rows.`);
   if (!(input.X instanceof Float64Array) && !Array.from(input.X).every((v) => v === null || isNumber(v))) {
@@ -22055,7 +22106,9 @@ function spectraInput(input, what) {
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || input.X.length !== rows * cols) {
     throw new PatworksError("INVALID_INPUT", `${what}: X must hold rows x cols values.`);
   }
-  return { X: Float64Array.from(input.X, nanOf), rows, cols, axis: input.axis ? Array.from(input.axis) : null, ids: input.ids ?? null };
+  const groups = input.groups ? Array.from(input.groups) : null;
+  if (groups && groups.length !== rows) throw new PatworksError("INVALID_INPUT", `${what}: groups must name the group of every row.`);
+  return { X: Float64Array.from(input.X, nanOf), rows, cols, axis: input.axis ? Array.from(input.axis) : null, axisUnit: input.axisUnit, ids: input.ids ?? null, groups };
 }
 
 // Spectra must be finite (NaN, null and infinities are NON_FINITE, as for
@@ -22083,7 +22136,8 @@ const BATCH_MONITOR_OPTIONS = ["numComponents", "numBins", "confidence", "pseudo
  * patworks.monitoring.BatchMonitor: does a new batch of spectra still look
  * like the calibration? `fit(calibration)` learns, from the calibration
  * rows only, an optional preprocessing chain (`preprocessing: [pw.snv(), …]`,
- * refitted in every held-out fit), per-variable means and SDs, a PCA of the
+ * refitted in every held-out fit: any step that learns no reference values
+ * and holds no fitted model, on the rows' groups if it reads them), per-variable means and SDs, a PCA of the
  * standardised data (numComponents, capped at n - 1 and p), histogram bins
  * and empirical Q and T² limits: "crossvalidated" (default) takes the
  * ceil(confidence (n + 1))-th smallest held-out distance (leave-one-out up
@@ -22109,8 +22163,10 @@ export function batchMonitor(options = {}) {
   for (const key of ["numComponents", "numBins", "confidence", "pseudoCount", "psiThreshold", "meanShiftThreshold"]) {
     if (!isNumber(resolved[key])) throw new PatworksError("INVALID_OPTION", `${key} must be a number; got ${shown(resolved[key])}.`);
   }
-  const stepsJson = steps.length ? engineSteps(steps) : "[]";
-  monitoringCall(() => engine.checkBatchMonitorOptions(stepsJson, resolved.numComponents, resolved.numBins, resolved.confidence, resolved.pseudoCount, resolved.psiThreshold, resolved.meanShiftThreshold));
+  // Steps with nuisance spectra, branches and the like are checked by resolveSteps; the plain ones with the options.
+  const chained = steps.some((s) => declared(s).item !== "plain");
+  if (chained) resolveSteps(steps);
+  monitoringCall(() => engine.checkBatchMonitorOptions(chained ? "[]" : engineSteps(steps), resolved.numComponents, resolved.numBins, resolved.confidence, resolved.pseudoCount, resolved.psiThreshold, resolved.meanShiftThreshold));
   const settings = Object.freeze({ ...resolved, preprocessing: steps.slice() });
   return Object.freeze({
     options: settings,
@@ -22118,8 +22174,10 @@ export function batchMonitor(options = {}) {
       const run = async function (calibration) {
         const data = spectraInput(calibration, "The calibration spectra");
         monitorFiniteSpectra(data, "The calibration spectra");
-        const model = monitoringCall(() =>
-          xengine().BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
+        const { json, data: nuisance, shapes } = chainPayload(settings.preprocessing, { ...data, axis: data.axis ?? [] });
+        const model = monitoringCall(
+          () => xengine().BatchMonitorModel.fit(json, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution", groupCodes(data), nuisance, shapes),
+          chained && data,
         );
         return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
       };
@@ -22174,7 +22232,12 @@ class FittedBatchMonitor {
     this.axis = Float64Array.from(s.axis);
     this.inputAxis = data.axis;
     this.inputColumns = data.cols;
+    this.groupNames = data.groups && [...new Set(data.groups)];
     this.warnings = s.warnings;
+  }
+
+  get #chained() {
+    return this.options.preprocessing.some((s) => declared(s).item !== "plain");
   }
 
   #check(data) {
@@ -22189,12 +22252,14 @@ class FittedBatchMonitor {
     const data = spectraInput(batch, "The new spectra");
     this.#check(data);
     monitorFiniteSpectra(data, "The new spectra");
-    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows)), data.ids);
+    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows, fittedGroupCodes(this.groupNames, data.groups)), this.#chained && data), data.ids);
   }
 
   /**
-   * New spectra one at a time: push(spectrum, id?) checks the spectrum as
-   * compare() does and returns its { index, q, t2, qExceeded, t2Exceeded,
+   * New spectra one at a time: push(spectrum, id?, group?) checks the
+   * spectrum as compare() does (`group`: the name of its group, for steps
+   * that read one; a filter along the samples sees this spectrum alone) and
+   * returns its { index, q, t2, qExceeded, t2Exceeded,
    * alarm }; summary() gives the batch-level part of compare() of the
    * spectra so far (psi, standardizedMeanShift, psiFlag, meanShiftFlag,
    * batchBinCounts, samples, and how many spectra exceeded each limit; PSI
@@ -22205,15 +22270,16 @@ class FittedBatchMonitor {
   stream() {
     this.#check({ cols: this.inputColumns });
     let stream = monitoringCall(() => this.model.stream());
+    const [names, chained] = [this.groupNames, this.#chained];
     const limits = { qLimit: this.qLimit, t2Limit: this.t2Limit, definedT2: this.definedT2 };
     return {
-      push(spectrum, id) {
+      push(spectrum, id, group) {
         const live = liveHandle(stream, "batch monitor stream");
         if (!ArrayBuffer.isView(spectrum) && !Array.isArray(spectrum)) throw new PatworksError("INVALID_INPUT", "push takes one spectrum: a list of numbers.");
         const m = monitorMatrixInput([spectrum], "The spectrum");
         const data = { X: Float64Array.from(m.data), rows: 1, cols: m.cols, ids: id === undefined ? null : [id] };
         monitorFiniteSpectra(data, "The new spectra");
-        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X));
+        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X, fittedGroupCodes(names, group === undefined ? null : [group])), chained && data);
         const out = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
         if (id !== undefined) out.id = id;
         return { ...out, alarm: out.qExceeded || out.t2Exceeded };

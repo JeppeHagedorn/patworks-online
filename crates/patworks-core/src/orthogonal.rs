@@ -32,7 +32,6 @@
 //!   (`TooManyComponents`); PATworks fits it and then fails in `transform`
 //!   (an index beyond its weights).
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::{Error, Result};
@@ -170,9 +169,9 @@ pub enum Filter {
 struct Reader<'a> {
     value: &'a Value,
     step: &'static str,
-    /// Nuisance matrices passed beside the JSON (`{"$matrix": k}` takes the
+    /// Nuisance matrices passed beside the JSON (`{"$matrix": k}` is the
     /// k-th), so that large spectra never travel as JSON numbers.
-    matrices: RefCell<&'a mut Vec<Option<Mat>>>,
+    matrices: &'a [Rc<Mat>],
 }
 
 /// `a, b, c` with each item between `quote`s (a plain loop: `join` would
@@ -284,17 +283,16 @@ impl Reader<'_> {
                 .as_f64()
                 .filter(|k| k.fract() == 0.0 && *k >= 0.0)
                 .ok_or_else(bad)? as usize;
-            let mut matrices = self.matrices.borrow_mut();
-            let taken = matrices.get_mut(k).and_then(Option::take).ok_or_else(|| {
+            let shared = self.matrices.get(k).ok_or_else(|| {
                 option_error(format!(
-                    "{}: {key} names nuisance matrix {k}, which was not passed (or is used twice).",
+                    "{}: {key} names nuisance matrix {k}, which was not passed.",
                     self.step
                 ))
             })?;
-            if taken.data.iter().any(|x| !x.is_finite()) {
+            if shared.data.iter().any(|x| !x.is_finite()) {
                 return Err(bad());
             }
-            return Ok(Some(Rc::new(taken)));
+            return Ok(Some(Rc::clone(shared)));
         }
         let items = v.as_array().ok_or_else(bad)?;
         let (rows, cols, data) = if items.iter().all(|x| matches!(x, Value::Number(_))) {
@@ -380,18 +378,19 @@ impl Filter {
     /// option names (any case) and its fit metadata `XExternal`,
     /// `ExternalSampleIDs` and `XReference` as options.
     pub fn from_json(value: &Value) -> Result<Filter> {
-        Filter::from_json_with(value, &mut Vec::new())
+        Filter::from_json_with(value, &[])
     }
 
     /// [`Filter::from_json`] with nuisance matrices passed beside the JSON:
-    /// an option `{"$matrix": k}` takes (moves out) `matrices[k]`.
-    pub fn from_json_with(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Filter> {
+    /// an option `{"$matrix": k}` is `matrices[k]`, shared with every other
+    /// filter that names it.
+    pub fn from_json_with(value: &Value, matrices: &[Rc<Mat>]) -> Result<Filter> {
         let step =
             filter_name(value).ok_or_else(|| option_error("Not an orthogonal filter step."))?;
         let r = Reader {
             value,
             step,
-            matrices: RefCell::new(matrices),
+            matrices,
         };
         match step {
             "OSC" => {

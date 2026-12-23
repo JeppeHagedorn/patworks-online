@@ -316,13 +316,14 @@ console.log("\nOption bounds:");
   raw("scoreEllipse 2^32 + 3 point rows", () => extra.scoreEllipse(X, 10, 3, Float64Array.of(1, 2), 0.95, X, 2 ** 32 + 3, 3, 241));
   const Z = engine.snv(cal.X, cal.rows, cal.cols);
   const model = extra.PlsModel.fit(Z, cal.y, cal.rows, cal.cols, 3, false);
-  raw("regressionInfluence components 2^32 + 1", () => model.regressionInfluence(Z, cal.rows, cal.y, Float64Array.of(2 ** 32 + 1), false, NaN, false, "[]", none, 0, none, none));
-  raw("regressionInfluence 1e300 rows", () => model.regressionInfluence(Z, 1e300, cal.y, none, false, NaN, false, "[]", none, 0, none, none));
-  raw("sampleDiagnostics response 2^32 + 1", () => model.sampleDiagnostics(Z, cal.rows, cal.y, none, 0, none, 0.95, 2 ** 32 + 1, false, "[]", none, 0, none));
+  const reads = [new Uint32Array(0), none, new Uint32Array(0)];
+  raw("regressionInfluence components 2^32 + 1", () => model.regressionInfluence(Z, cal.rows, cal.y, Float64Array.of(2 ** 32 + 1), false, NaN, false, "[]", none, 0, none, none, ...reads));
+  raw("regressionInfluence 1e300 rows", () => model.regressionInfluence(Z, 1e300, cal.y, none, false, NaN, false, "[]", none, 0, none, none, ...reads));
+  raw("sampleDiagnostics response 2^32 + 1", () => model.sampleDiagnostics(Z, cal.rows, cal.y, none, 0, none, 0.95, 2 ** 32 + 1, false, "[]", none, 0, none, ...reads));
   raw("latentDiagnostics components 2^32 + 2", () => model.latentDiagnostics(Z, cal.rows, none, 0, none, 0, Float64Array.of(2 ** 32 + 2), 0.95));
   let message = "";
   try {
-    model.regressionInfluence(Z, cal.rows, cal.y, none, false, NaN, true, "[]", Z, cal.cols, none, Float64Array.of(40)).free();
+    model.regressionInfluence(Z, cal.rows, cal.y, none, false, NaN, true, "[]", Z, cal.cols, none, Float64Array.of(40), ...reads).free();
   } catch (error) {
     message = error.message;
   }

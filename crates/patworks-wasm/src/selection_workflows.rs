@@ -360,12 +360,15 @@ pub fn stability_summary(
 
 // -------------------------------------------------------------- screening
 
-fn pipelines_of(json: &str) -> Result<Vec<Chain>, JsError> {
+/// The pipelines' chains; a nuisance matrix (`nuisance`, `shapes`: see
+/// `orthogonal::nuisance_of`) that several name is held once.
+fn pipelines_of(json: &str, nuisance: Vec<f64>, shapes: &[u32]) -> Result<Vec<Chain>, JsError> {
+    let matrices = crate::orthogonal::nuisance_of(nuisance, shapes)?;
     parse(json)?
         .as_array()
         .ok_or_else(|| invalid("Pipelines must be a list."))?
         .iter()
-        .map(|steps| Chain::from_json(steps).map_err(js_error))
+        .map(|steps| Chain::from_json_with(steps, &matrices).map_err(js_error))
         .collect()
 }
 
@@ -399,6 +402,8 @@ fn component_counts(components: &[f64]) -> Result<Vec<usize>, JsError> {
 
 /// The screening of a list of pipelines (each a JSON list of steps,
 /// selectors included) followed by PLS with every count of `components`.
+/// `groups` are the rows' group codes (or none), sliced for every fold;
+/// `nuisance` and `shapes` the filters' matrices (`{"$matrix": k}`).
 #[wasm_bindgen]
 pub struct ScreenRun(Screen);
 
@@ -418,13 +423,15 @@ impl ScreenRun {
         scale: bool,
         weights: &[f64],
         groups: &[u32],
+        nuisance: Vec<f64>,
+        shapes: &[u32],
     ) -> Result<ScreenRun, JsError> {
         Screen::new(
             matrix_of(x, rows, cols)?,
             y.to_vec(),
             (!axis.is_empty()).then(|| axis.to_vec()),
             &fold_ids.iter().map(|f| *f as usize).collect::<Vec<_>>(),
-            pipelines_of(pipelines_json)?,
+            pipelines_of(pipelines_json, nuisance, shapes)?,
             component_counts(components)?,
             scale,
             (!weights.is_empty()).then(|| weights.to_vec()),
@@ -600,6 +607,8 @@ impl ClassScreenRun {
         algorithm: f64,
         weights: &[f64],
         groups: &[u32],
+        nuisance: Vec<f64>,
+        shapes: &[u32],
     ) -> Result<ClassScreenRun, JsError> {
         let options = core::Pls2Options {
             scale,
@@ -611,7 +620,7 @@ impl ClassScreenRun {
             crate::classification::labels(labels_json)?,
             (!axis.is_empty()).then(|| axis.to_vec()),
             &fold_ids.iter().map(|f| *f as usize).collect::<Vec<_>>(),
-            pipelines_of(pipelines_json)?,
+            pipelines_of(pipelines_json, nuisance, shapes)?,
             component_counts(components)?,
             options,
             (!weights.is_empty()).then(|| weights.to_vec()),

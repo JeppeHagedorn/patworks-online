@@ -24,6 +24,7 @@ use patworks_core::pls2::Algorithm;
 use patworks_core::sample_diagnostics::{
     sample_diagnostics, Archetype, SampleDiagnosticsOptions, StudentizedResiduals,
 };
+use patworks_core::supervised_pipeline::{Chain, ChainItem};
 use patworks_core::{Mat, Mlr, Pca, Pcr, Pls, Pls2, Pls2Options, RegressionOptions};
 use serde_json::Value;
 
@@ -275,10 +276,14 @@ fn regression_influence_matches_patworks_cases() {
             let (_, z) = prefix.fit_transform(&x, None).unwrap();
             (Models::fit(&case["model"], &z, &y), z)
         };
+        let chain = Chain {
+            items: vec![ChainItem::Steps(prefix.clone())],
+        };
         let plan = RefitPlan {
             x: &x,
             axis: None,
-            preprocessing: &prefix,
+            chain: &chain,
+            groups: None,
             rows: None,
         };
         if case["detector"].as_bool() == Some(true) {

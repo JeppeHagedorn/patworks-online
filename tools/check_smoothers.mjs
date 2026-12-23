@@ -644,12 +644,12 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     !!readmeLine && readmeBands.value?.rows === testSet.rows,
     readmeBands.error?.message ?? "README line not found",
   );
-  const interval = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.snipBaseline()] }));
-  check(
-    "intervalPLSSearch with SNIPBaseline: INVALID_OPTION naming the step (not 'no selector')",
-    interval.error?.code === "INVALID_OPTION" && /do not take SNIPBaseline yet/.test(interval.error.message),
-    interval.error?.message,
-  );
+  const interval = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.snipBaseline()], folds: 5 }));
+  const window = interval.value && (await pw.crossValidate(pw.pipeline(pw.snipBaseline(), pw.selectFeatures({ features: interval.value.selected.columns }), pw.pls({ components: 2 })), cal, { method: "venetian", folds: 5 }));
+  const off = window ? Math.abs(interval.value.bestScore - window.rmsecv[1]) : Infinity;
+  check(`intervalPLSSearch with SNIPBaseline: the best score is crossValidate's of that pipeline (${off})`, off <= 1e-12, interval.error?.message);
+  const cropped = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.simcaDerivative()], errorAction: "error" }));
+  check("... and SIMCADerivative, which crops, is refused as PATworks does", cropped.error?.code === "INVALID_OPTION" && cropped.error.details?.id === "patworks:modelSelection:IntervalPreprocessingWidth", cropped.error?.message);
   // Band features in a cross-validation: every fold by hand.
   {
     const bandStep = () => pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]] });
@@ -736,9 +736,19 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   check("bootstrapPLS with SNIPBaseline: refitted per replicate, every replicate valid", bootPls.value?.numValid === 50, bootPls.error?.message);
   const bootPca = await outcome(() => pw.bootstrapPCA({ components: 2, steps: [snip()] }, cal, { numBootstraps: 50, method: "percentile" }));
   check("bootstrapPCA with SNIPBaseline: refitted per replicate, every replicate valid", bootPca.value?.numValid === 50, bootPca.error?.message);
-  await refusedIn("batchMonitor", async () => pw.batchMonitor({ preprocessing: [pw.snv(), snip()] }), "UNSUPPORTED_PIPELINE", "batchMonitor()");
+  // Row by row, so that the monitor with SNIPBaseline is the monitor of the corrected spectra (tools/check_contract.mjs has the steps that learn).
+  const monitor = await outcome(() => pw.batchMonitor({ preprocessing: [pw.snv(), snip()] }).fit(cal));
+  const corrected = await pw.batchMonitor().fit((await pw.fitSteps([pw.snv(), snip()], cal)).transformed);
+  check("batchMonitor with SNIPBaseline: the limits of a monitor of the corrected spectra", [...(monitor.value?.limitQ ?? [NaN]), monitor.value?.t2Limit].every((v, i) => Math.abs(v / [...corrected.limitQ, corrected.t2Limit][i] - 1) < 1e-9), monitor.error?.message);
+  await refusedIn("batchMonitor with EISC", async () => pw.batchMonitor({ preprocessing: [pw.snv(), pw.eisc()] }), "UNSUPPORTED_PIPELINE", "batchMonitor()", "EISC");
   const fittedSnip = await P(snip(), pw.pls({ components: 3 })).fit(cal);
-  await refusedIn("the deletion refit", () => fittedSnip.regressionInfluence(cal, { method: "refit" }), "UNSUPPORTED_PIPELINE", 'the deletion refit (method: "refit")');
+  // Without row 0: the steps and the model fitted on the others, all rows predicted.
+  const deleted = await outcome(() => fittedSnip.regressionInfluence(cal, { method: "refit", refitRows: [cal.ids[0]] }));
+  const without = await P(snip(), pw.pls({ components: 3 })).fit(cal.take(cal.ids.flatMap((_, i) => (i ? [i] : []))));
+  const [all, others] = [(await fittedSnip.predict(cal)).values, (await without.predict(cal)).values];
+  const squares = (a, b) => a.reduce((t, v, i) => t + (v - b[i]) ** 2, 0);
+  const cook = squares(all, others) / ((4 * squares(all, cal.y)) / (cal.rows - 4));
+  check("the deletion refit with SNIPBaseline: Cook's distance is that of the refit by hand", Math.abs((deleted.value?.paths.at(-1).rows[0].cooksDistance ?? NaN) / cook - 1) < 1e-9, deleted.error?.message);
   for (const [op, step] of [["EISC", pw.eisc()], ["OPLEC", pw.oplec()]]) {
     await refusedIn(`selectSamples with ${op}`, () => pw.selectSamples(cal, { count: 20, steps: [step] }), "INVALID_OPTION", "learns from the reference values", op);
   }
