@@ -43,15 +43,21 @@ const types = {
   ".webmanifest": "application/manifest+json",
 };
 
-/** Serve web/ (or, with `commit`, web/ as that commit has it, from git) on a free local port: { origin, close }. */
-export async function servePage({ commit = null } = {}) {
+/**
+ * Serve web/ (or, with `commit`, web/ as that commit has it, from git) on a
+ * free local port: { origin, close }. `fieldSizing: false` serves the style
+ * sheets so that the browser does not know CSS field-sizing, as Safari before
+ * 26.2: the @supports not branches apply.
+ */
+export async function servePage({ commit = null, fieldSizing = true } = {}) {
   const read = commit
     ? (path) => execFileSync("git", ["show", `${commit}:web/${path}`], { cwd: root, maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] })
     : (path) => readFile(join(web, path));
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
     try {
-      const body = await read(path);
+      let body = await read(path);
+      if (!fieldSizing && path.endsWith(".css")) body = body.toString().replaceAll("field-sizing", "unknown-field-sizing");
       response.writeHead(200, { "content-type": types[extname(path)] ?? "text/plain" }).end(body);
     } catch {
       response.writeHead(404).end();

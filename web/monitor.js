@@ -13,7 +13,7 @@
 // its origin with the workbench and its signed logs.
 
 import { Chart, padded } from "./plot.js";
-import { describePreprocess, isPreprocessToken, preprocessCalls, acceptMinusSign } from "./analysis.js";
+import { describePreprocess, isPreprocessToken, preprocessCalls, acceptMinusSign, fitNumberFields } from "./analysis.js";
 
 const $ = (id) => document.getElementById(id);
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -685,6 +685,7 @@ const numberOf = (id) => {
 };
 // Every number field takes U+2212 as "-" (where only positive values are meant, the field then refuses it rather than taking a positive number).
 acceptMinusSign(document);
+fitNumberFields(document);
 
 // ================================================================== 1. blend end point
 

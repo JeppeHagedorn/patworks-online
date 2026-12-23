@@ -5,7 +5,14 @@
 // 1024 px, with no number field cutting off its value. tools/check_page.mjs
 // and check_monitor_page.mjs check far more, in Chromium.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_page_core.mjs [--browser=webkit]
+//   NODE_PATH=$(npm root -g) node tools/check_page_core.mjs [--browser=webkit] [--without-field-sizing]
+//
+// --without-field-sizing: the same checks with style sheets in which the
+// browser does not know CSS field-sizing (Safari before 26.2). In either mode
+// two rules of WebKit's that Chromium does not have are checked by themselves,
+// so that a fault they cause is seen here first: a number field needs room for
+// the caret beside its text, and what a select hides of the choice it shows
+// counts as part of the page.
 //
 // (See tools/page_browser.mjs for the browsers, and for what Playwright's
 // WebKit is not: Safari on an iPad.)
@@ -23,7 +30,9 @@ const check = (what, actual, wanted) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}: ${JSON.stringify(actual)}${ok ? "" : ` (expected ${JSON.stringify(wanted)})`}`);
 };
 
-const { origin, close } = await servePage();
+const fieldSizing = !process.argv.includes("--without-field-sizing");
+const mode = `${browserName}${fieldSizing ? "" : ", without field-sizing"}`;
+const { origin, close } = await servePage({ fieldSizing });
 const browser = await launchBrowser();
 const errors = [];
 const texts = (page, ids) => page.evaluate((list) => list.map((id) => document.getElementById(id).innerText), ids);
@@ -111,8 +120,45 @@ await page.context().close();
 const fields = (target) =>
   target.evaluate(() => {
     const shown = [...document.querySelectorAll('input[type="number"]')].filter((field) => field.offsetParent && field.getBoundingClientRect().width);
-    return { count: shown.length, cut: shown.filter((field) => field.scrollWidth > field.clientWidth).map((field) => `${field.id} ${field.value}`), sideways: document.documentElement.scrollWidth > innerWidth };
+    // With 2 px less inside than it has: the caret takes one in WebKit.
+    const withLess = (field) => {
+      const { cssText } = field.style;
+      const width = `${field.getBoundingClientRect().width}px`;
+      const padding = parseFloat(getComputedStyle(field).paddingRight);
+      for (const [name, value] of [["field-sizing", "fixed"], ["width", width], ["min-width", width], ["max-width", width], ["padding-right", `${padding + 2}px`]]) field.style.setProperty(name, value, "important");
+      const cut = field.scrollWidth > field.clientWidth;
+      field.style.cssText = cssText;
+      return cut;
+    };
+    const pen = document.createElement("canvas").getContext("2d");
+    const hides = (select) => {
+      const style = getComputedStyle(select);
+      pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      pen.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+      return pen.measureText(select.selectedOptions[0]?.text ?? "").width > select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    };
+    const selects = [...document.querySelectorAll("select")].filter((select) => select.offsetParent && select.getBoundingClientRect().width);
+    return { tight: shown.filter(withLess).map((field) => `${field.id} ${field.value}`), hidden: selects.filter(hides).map((select) => select.id), count: shown.length, cut: shown.filter((field) => field.scrollWidth > field.clientWidth).map((field) => `${field.id} ${field.value}`), sideways: document.documentElement.scrollWidth > innerWidth };
   });
+/** What makes the page scroll sideways, for the log: what ends past the right edge, and the innermost element without which it would not scroll (WebKit also counts what is clipped). */
+const culprits = (target) =>
+  target.evaluate(() => {
+    const scrolls = () => document.documentElement.scrollWidth > innerWidth;
+    const name = (node) => `${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ""}${typeof node.className === "string" && node.className ? `.${node.className.trim().replace(/\s+/g, ".")}` : ""}`;
+    const past = [...document.body.querySelectorAll("*")].filter((node) => node.getBoundingClientRect().right > innerWidth && !node.closest(".table-scroll")).map((node) => `${name(node)} to ${Math.round(node.getBoundingClientRect().right)} px`);
+    const without = (node) => {
+      const { cssText } = node.style;
+      node.style.setProperty("display", "none", "important");
+      const still = scrolls();
+      node.style.cssText = cssText;
+      return !still;
+    };
+    let inner = document.body;
+    for (let next = inner; next; next = [...inner.children].find(without)) inner = next;
+    return `scroll width ${document.documentElement.scrollWidth} px of ${innerWidth}; past the edge: ${past.slice(0, 12).join(", ") || "nothing"}; innermost cause: ${name(inner)}`;
+  });
+// Letters (and digits) about 10 % wider, as another browser's or device's font may have them.
+const WIDE_LETTERS = "* { letter-spacing: 0.06em !important }";
 // A larger text size: on an iPad, Safari's page zoom leaves a narrower page
 // (tried as one here), other browsers and settings enlarge the text alone.
 const LARGE_TEXT = "body { font-size: 28px } .inline-field, .inline-field input, .inline-field select, .mon-field { font-size: 26px !important }";
@@ -135,6 +181,13 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
     }
     const asOpened = await fields(target);
     check(`layout: ${view} at ${width} px: no number field cuts off its value, nothing scrolls sideways`, [asOpened.count >= (path ? 10 : 6), asOpened.cut, asOpened.sideways], [true, [], false]);
+    if (asOpened.sideways) console.log(`     ${await culprits(target)}`);
+    check("layout: ... each has 2 px to spare for the caret, and every select shows its choice whole", [asOpened.tight, asOpened.hidden], [[], []]);
+    await target.evaluate((css) => document.head.append(Object.assign(document.createElement("style"), { id: "wide-letters", textContent: css })), WIDE_LETTERS);
+    const wideLetters = (on) => target.evaluate((yes) => void (document.getElementById("wide-letters").media = yes ? "" : "not all"), on);
+    const wide = await fields(target);
+    check("layout: ... also with letters 10 % wider", [wide.cut, wide.tight, wide.hidden, wide.sideways], [[], [], [], false]);
+    await wideLetters(false);
     const fill = () =>
       target.evaluate(() => {
         // Axis values and other real numbers: nine digits' worth. Counts: the largest the field takes (the seed's is 4294967295), or 9999.
@@ -143,11 +196,177 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
     await fill();
     const large = await fields(target);
     check(`layout: ... nor large values (-12500.125 nm, seed 4294967295, 9999 rows)`, [large.cut, large.sideways], [[], false]);
+    if (large.sideways) console.log(`     ${await culprits(target)}`);
+    await wideLetters(true);
+    const wideLarge = await fields(target);
+    check("layout: ... these with 2 px to spare, also with letters 10 % wider", [large.tight, wideLarge.cut, wideLarge.tight, wideLarge.sideways], [[], [], [], false]);
+    await wideLetters(false);
     await target.addStyleTag({ content: LARGE_TEXT });
     const enlarged = await fields(target);
     check(`layout: ... nor with the text at twice its size`, enlarged.cut, []);
+    check("layout: ... there too with 2 px to spare", enlarged.tight, []);
+    // What a select hides must not widen the page (WebKit; seen in Chromium only as this property).
+    check("layout: ... every select contains its layout", await target.evaluate(() => [...document.querySelectorAll("select")].filter((select) => !/layout|content|strict/.test(getComputedStyle(select).contain)).map((select) => select.id)), []);
     await context.close();
   }
+}
+{
+  // Typing: the field stays where and as wide as it is, or grows where the browser does that itself; it takes its value's width afterwards.
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(origin);
+  await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
+  check("fields: the browser sizes them itself as this mode has it", await target.evaluate(() => CSS.supports("field-sizing", "content") && getComputedStyle(document.getElementById("cv-seed")).fieldSizing === "content"), fieldSizing && (await target.evaluate(() => CSS.supports("field-sizing", "content"))));
+  // Within its form: the line about the offline copy, above, comes when that is saved.
+  const box = () =>
+    target.evaluate(() => {
+      const [field, form] = ["cv-seed", "controls"].map((id) => document.getElementById(id).getBoundingClientRect());
+      return [field.x - form.x, field.y - form.y, field.width].map(Math.round);
+    });
+  const settled = () => target.waitForTimeout(400); // longer than the 300 ms of fitNumberFields
+  await target.selectOption("#cv-method", "kfold"); // shows the seed
+  await idle(target);
+  const start = await box();
+  await target.focus("#cv-seed");
+  await target.keyboard.press("End");
+  for (let i = 0; i < 4; i++) await target.keyboard.press("Backspace");
+  await target.keyboard.type("4294967295");
+  await settled();
+  const typed = await box();
+  check("fields: one being typed in does not move or become narrower", [start[2] > 40, typed[0] === start[0], typed[1] === start[1], typed[2] >= start[2], fieldSizing || typed[2] === start[2]], [true, true, true, true, true]);
+  await target.keyboard.press("Enter");
+  const entered = await fields(target);
+  check("fields: ... and shows a long value whole once it is entered", [entered.cut, entered.tight, await target.inputValue("#cv-seed")], [[], [], "4294967295"]);
+  const long = await box();
+  for (let i = 0; i < 8; i++) await target.keyboard.press("Backspace");
+  await settled();
+  check("fields: ... keeps that width while it is shortened", await box(), long);
+  await target.evaluate(() => document.activeElement.blur());
+  await settled();
+  check("fields: ... and is narrow again when it is left", (await box())[2] < long[2], true);
+  const added = await target.evaluate(async () => {
+    const row = document.createElement("p");
+    row.innerHTML = '<input type="number" id="added-later" step="any" value="-12500.125">';
+    document.getElementById("controls").append(row);
+    await new Promise((resolve) => setTimeout(resolve));
+    return document.getElementById("added-later").style.getPropertyValue("--fit");
+  });
+  const later = await fields(target);
+  check("fields: one added later is fitted too", [added, later.cut, later.tight], ["10", [], []]);
+  await context.close();
+}
+{
+  // Pressing a button is what leaves the field typed in: the button gets its click, also at its left edge, and only then may the field's new width move it.
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(origin);
+  await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
+  await target.click("#curation-form-panel summary");
+  await target.fill("#range-from", "1300");
+  // Which element gets the click is all that is asked: it does nothing.
+  await target.evaluate(() =>
+    document.addEventListener(
+      "click",
+      (event) => {
+        globalThis.clicked = event.target.id || event.target.tagName;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      true,
+    ),
+  );
+  const presses = {
+    tap: (x, y) => target.touchscreen.tap(x, y),
+    click: async (x, y) => {
+      await target.mouse.move(x, y);
+      await target.mouse.down();
+      await target.waitForTimeout(90);
+      await target.mouse.up();
+    },
+    "slow click": async (x, y) => {
+      await target.mouse.move(x, y);
+      await target.mouse.down();
+      await target.waitForTimeout(700); // longer than the 300 ms of fitNumberFields, twice
+      await target.mouse.up();
+    },
+  };
+  const sizesItself = await target.evaluate(() => getComputedStyle(document.getElementById("range-to")).fieldSizing === "content");
+  const settled = () => target.waitForTimeout(700); // fitNumberFields looks every 300 ms whether the press is over
+  for (const [field, button] of [["range-to", "exclude-range-button"], ["window-to", "preset-full"]]) {
+    const place = () =>
+      target.evaluate(
+        (ids) => {
+          const [a, b] = ids.map((id) => document.getElementById(id).getBoundingClientRect());
+          return { x: b.x, y: b.y + b.height / 2, apart: [b.x - a.x, b.y - a.y] };
+        },
+        [field, button],
+      );
+    const got = {};
+    for (const [how, press] of Object.entries(presses)) {
+      for (const value of sizesItself ? ["1350.5", "-12500.125"] : ["-12500.125"]) {
+        await target.fill(`#${field}`, "");
+        await target.evaluate(() => document.activeElement.blur());
+        await settled();
+        await idle(target);
+        await target.focus(`#${field}`);
+        await target.keyboard.type(value);
+        await target.locator(`#${button}`).scrollIntoViewIfNeeded();
+        await target.evaluate(() => (globalThis.clicked = "nothing"));
+        const before = await place();
+        await press(before.x + 4, before.y);
+        await target.waitForTimeout(50);
+        const clicked = await target.evaluate(() => globalThis.clicked);
+        // Afterwards the button has moved (the field is wider by the room to spare, or narrower as the page corrects
+        // the window's limit), so the press did test the wait. Without field-sizing the corrected limit needs no new width.
+        await settled();
+        const after = await place();
+        const moved = (field === "window-to" && !sizesItself) || Math.abs(after.apart[0] - before.apart[0]) > 5 || Math.abs(after.apart[1] - before.apart[1]) > 5;
+        got[`${how}, ${value}`] = moved ? clicked : `${clicked}, but the button had no cause to move`;
+      }
+    }
+    check(`fields: a press on the left edge of ${button}, right after typing in ${field}, is its click`, got, Object.fromEntries(Object.keys(got).map((key) => [key, button])));
+  }
+  // Going straight from one field to the next: the one typed in stays put, and the one just left takes its width when that is over.
+  // (Without field-sizing the window's fields have room for any ordinary value from the start.)
+  await target.selectOption("#cv-method", "kfold"); // shows the seed
+  const pairs = [["range-from", "range-to", "400", sizesItself ? "1300.5" : "-12500.125"], ["cv-folds", "cv-seed", "5", "12"], ...(sizesItself ? [["window-from", "window-to", "400", "1200.5"]] : [])];
+  for (const [left, next, short, value] of pairs) {
+    await target.fill(`#${left}`, short);
+    await target.evaluate(() => document.activeElement.blur());
+    await settled();
+    await idle(target);
+    const apart = () =>
+      target.evaluate(
+        (ids) => {
+          const [a, b] = ids.map((id) => document.getElementById(id).getBoundingClientRect());
+          return [b.x - a.x, b.y - a.y];
+        },
+        [left, next],
+      );
+    const same = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1);
+    await target.focus(`#${left}`);
+    await target.keyboard.press("ControlOrMeta+A");
+    await target.keyboard.type(value);
+    await target.keyboard.press("Tab");
+    const before = await apart();
+    await target.keyboard.type("18");
+    await settled();
+    await target.keyboard.type("00");
+    const during = await apart();
+    const typedInto = await target.evaluate(() => document.activeElement.id);
+    await target.evaluate(() => document.activeElement.blur());
+    await settled();
+    await idle(target);
+    check(`fields: ${next} stays put while it is typed in, right after ${left}, which is fitted afterwards`, [typedInto, same(before, during), same(during, await apart()), (await fields(target)).cut], [next, true, false, []]);
+  }
+  // Text that is no number: the field's value is then empty, but what was typed has to be seen to be corrected.
+  await target.focus("#range-to");
+  await target.keyboard.press("ControlOrMeta+A");
+  await target.keyboard.type("-12500.12.5e");
+  await target.evaluate(() => document.activeElement.blur());
+  await settled();
+  check("fields: one left with text that is no number shows it whole", [await target.evaluate(() => document.getElementById("range-to").validity.badInput), (await fields(target)).cut], [true, []]);
+  await context.close();
 }
 {
   const context = await browser.newContext({ viewport: { width: 384, height: 512 }, hasTouch: true });
@@ -162,7 +381,7 @@ check("no page logged an error", errors, []);
 await browser.close();
 close();
 if (failures) {
-  console.error(`${failures} check(s) failed in ${browserName}`);
+  console.error(`${failures} check(s) failed in ${mode}`);
   process.exit(1);
 }
-console.log(`Core page checks passed in ${browserName}.`);
+console.log(`Core page checks passed in ${mode}.`);

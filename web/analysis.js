@@ -99,6 +99,71 @@ export function acceptMinusSign(root) {
   });
 }
 
+/**
+ * Tell the style sheet how many characters each number field in the document
+ * holds (--fit, see style.css), so that a field is as wide as its value also
+ * in a browser without CSS field-sizing: at the start, for fields added later,
+ * and when a value is set by code. A field being typed in keeps its width: it
+ * is fitted on Enter (wider only) and when it is left. Then, and to become
+ * narrower, it waits a moment, and as long as something is pressed (pressing a
+ * button is what leaves the field, and a button that moves before the release
+ * gets no click) or another number field has the focus (it would be moved while
+ * it is typed in). The field keeps its very width until then, also when the
+ * page corrects its value (the window's limits). The width is in the field's own
+ * characters, so it follows the text size by itself. Text that is not a number
+ * cannot be read (the value is then empty): the field is widened until it no
+ * longer cuts it off.
+ */
+export function fitNumberFields(document) {
+  const isNumber = (node) => node?.tagName === "INPUT" && node.type === "number";
+  const fitted = (field) => Number(field.style.getPropertyValue("--fit"));
+  const cutsOff = (field) => field.scrollWidth > field.clientWidth;
+  const waiting = new WeakSet();
+  const later = (field) => {
+    if (waiting.has(field)) return;
+    waiting.add(field);
+    setTimeout(() => {
+      waiting.delete(field);
+      const typing = document.activeElement;
+      if (document.querySelector(":active") || (typing !== field && isNumber(typing))) return later(field);
+      field.style.width = "";
+      if (field === document.activeElement) return;
+      if (!field.validity.badInput) field.style.setProperty("--fit", field.value.length);
+      else for (let n = fitted(field); n < 40 && cutsOff(field); ) field.style.setProperty("--fit", ++n);
+    }, 300);
+  };
+  const fit = (field) => {
+    const more = field.value.length - fitted(field);
+    if (more > 0 && !waiting.has(field)) field.style.setProperty("--fit", field.value.length);
+    else if (more < 0) later(field);
+  };
+  const fitIn = (root) => (isNumber(root) ? [root] : root.getElementsByTagName?.("input") ?? []);
+  const fitAll = (roots) => roots.forEach((root) => [...fitIn(root)].filter(isNumber).forEach(fit));
+  const fields = document.defaultView.HTMLInputElement.prototype;
+  const value = Object.getOwnPropertyDescriptor(fields, "value");
+  Object.defineProperty(fields, "value", {
+    ...value,
+    set(text) {
+      value.set.call(this, text);
+      if (isNumber(this)) fit(this);
+    },
+  });
+  new MutationObserver((changes) => changes.forEach((change) => fitAll([...change.addedNodes]))).observe(document, { childList: true, subtree: true });
+  document.addEventListener("focusout", (event) => isNumber(event.target) && later(event.target));
+  // On leaving a field, change comes before focusout. Heard before the page's own listeners, which may set the field's value.
+  document.addEventListener(
+    "change",
+    ({ target }) => {
+      if (!isNumber(target) || target === document.activeElement) return;
+      if (target.offsetWidth) target.style.width = `${target.getBoundingClientRect().width}px`;
+      later(target);
+    },
+    true,
+  );
+  document.addEventListener("keydown", (event) => event.key === "Enter" && isNumber(event.target) && fit(event.target));
+  fitAll([document]);
+}
+
 /** Index of the axis value nearest to `value`. */
 export function nearestIndex(axis, value) {
   let best = 0;
