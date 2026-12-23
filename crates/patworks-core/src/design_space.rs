@@ -23,6 +23,8 @@
 //! Marsaglia polar method ([`RandomState`], NumPy's legacy
 //! `standard_normal`). With B draws a probability P has the standard error
 //! `sqrt(P (1 - P) / B)`: 0.004 at P = 0.9 and the default 5,000 draws.
+//! Seeds 0 and 5489 give the same draws (`mt19937ar`'s rule in MATLAB), so
+//! comparing these two says nothing about the Monte Carlo error.
 //!
 //! PATworks holds grid x draws arrays; here one draw is made at a time and
 //! only counts and sums are kept. The order of the draws: for each draw, for
@@ -83,6 +85,7 @@ pub struct DesignSpaceOptions {
     pub predictive: bool,
     pub min_probability: f64,
     pub response_names: Option<Vec<String>>,
+    /// 0 and 5489 give the same draws.
     pub seed: u32,
 }
 

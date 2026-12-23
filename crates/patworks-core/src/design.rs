@@ -25,6 +25,13 @@
 //! not proven, to equal PATworks' for a seed; D-optimal plans and the run
 //! orders after them are not.
 //!
+//! Settings are compared exactly after coding, with PATworks' arithmetic: for
+//! some bounds the middle level of the default D-optimal grid and a centre
+//! run differ by one rounding step ([3.6, 29.9]: 16.750000000000004 and
+//! 16.75). They then count as two settings, for `avoid_duplicates` and for
+//! `replicate_group`. The centre given in `forced_runs` instead of
+//! `center_points` equals the middle level.
+//!
 //! Settings travel as matrices with one column per factor: physical values,
 //! and for a categorical factor the 1-based index of its level.
 
@@ -761,9 +768,10 @@ pub struct DesignOptions {
     pub avoid_duplicates: bool,
     pub max_candidates: usize,
     pub randomize: bool,
-    /// One label (any code) per run in standard order.
+    /// One label (any code) per run in standard order; empty as none.
     pub blocks: Option<Vec<u64>>,
     pub hard_to_change: Vec<String>,
+    /// 0 and 5489 are the same stream, as MATLAB's.
     pub seed: u32,
 }
 
@@ -935,8 +943,9 @@ impl Planner {
         mut options: DesignOptions,
         mut constraint: Option<&mut Constraint>,
     ) -> Result<Planner> {
-        // As upstream: no rows means the model's own terms.
+        // As upstream: empty means the model's own terms, and one block.
         options.terms = options.terms.filter(|t| !t.is_empty());
+        options.blocks = options.blocks.filter(|b| !b.is_empty());
         let o = &options;
         let p = schema.len();
         if let Some(n) = o.num_runs {
@@ -1196,8 +1205,8 @@ impl Planner {
         })
     }
 
-    /// Search for about `work` multiply-adds; true when nothing is left to
-    /// do. The plan does not depend on the size of the steps.
+    /// Search for about `work` multiply-adds, at least one unit; true when
+    /// nothing is left to do. The plan does not depend on the size of the steps.
     pub fn step(&mut self, work: f64) -> Result<bool> {
         match &mut self.search {
             Some(search) => search.step(&mut self.stream, work),

@@ -801,6 +801,192 @@ fn d_optimal_special_cases() {
     );
 }
 
+#[test]
+fn a_step_without_work_still_ends_the_search() {
+    // As a missing argument from JavaScript (NaN) or 0 would ask.
+    let o = || DesignOptions {
+        family: Family::DOptimal,
+        num_runs: Some(6.0),
+        model: Model::Quadratic,
+        ..DesignOptions::default()
+    };
+    let whole = design(unit(2), o(), None).unwrap();
+    for work in [0.0, -1.0, f64::NAN] {
+        let mut planner = Planner::new(unit(2), o(), None).unwrap();
+        let ended = (0..10_000).any(|_| planner.step(work).unwrap());
+        assert!(ended, "work {work}: progress {}", planner.progress());
+        assert_eq!(planner.finish().unwrap(), whole);
+    }
+}
+
+#[test]
+fn selected_candidates_count_in_the_list_as_given() {
+    // Rows 0 and 2 break the constraint, row 4 repeats row 1; the four
+    // corners left are the best four runs of a linear model.
+    #[rustfmt::skip]
+    let list = [
+        0.5, 0.5,  -1.0, -1.0,  1.0, 0.5,  1.0, -1.0,  -1.0, -1.0,  -1.0, 1.0,  1.0, 1.0,
+    ];
+    let plan = |forced: Option<Mat>| {
+        let o = DesignOptions {
+            family: Family::DOptimal,
+            num_runs: Some(4.0),
+            candidates: Some(Mat::new(7, 2, list.to_vec()).unwrap()),
+            forced_runs: forced,
+            ..DesignOptions::default()
+        };
+        let mut corners = |m: &Mat| Ok(m.column(1).iter().map(|v| *v != 0.5).collect());
+        design(unit(2), o, Some(&mut corners)).unwrap()
+    };
+    let free = plan(None);
+    assert_eq!(free.selected_candidates, [1, 3, 5, 6]);
+    assert_eq!(
+        (free.candidate_count, free.rejected_candidate_count),
+        (4, 2)
+    );
+    // Row 3 is forced, so it is no longer a candidate.
+    let forced = plan(Some(Mat::new(1, 2, vec![1.0, -1.0]).unwrap()));
+    assert_eq!(forced.selected_candidates, [1, 5, 6]);
+    assert_eq!(forced.candidate_count, 3);
+}
+
+#[test]
+fn a_centre_run_can_miss_the_middle_level_by_rounding() {
+    // Documented in design.rs: PATworks' arithmetic, not a wish.
+    let plan = |centers, forced: Option<f64>| {
+        let o = DesignOptions {
+            family: Family::DOptimal,
+            num_runs: Some(4.0),
+            center_points: centers,
+            forced_runs: forced.map(|v| Mat::new(1, 1, vec![v]).unwrap()),
+            model: Model::Quadratic,
+            randomize: false,
+            ..DesignOptions::default()
+        };
+        design(
+            Schema::new(vec![numeric("x", [3.6, 29.9])]).unwrap(),
+            o,
+            None,
+        )
+    };
+    let p = plan(1, None).unwrap();
+    assert_eq!(p.physical.data, [3.6, 16.750000000000004, 29.9, 16.75]);
+    assert_eq!((p.candidate_count, p.replicate_group[3]), (3, 1));
+    assert_eq!(p.replicate_group[1], 2);
+    // As a forced run it is the middle level: two candidates left for three.
+    assert_eq!(id(plan(0, Some(16.75))), "patworks:doe:RunBudget");
+}
+
+// ------------------------------------------------------------ rules by hand
+
+#[test]
+fn defaults_are_those_of_the_m_files() {
+    // The arguments blocks of design.m and designSpaceMC.m, commit 432f9a3.
+    assert_eq!(
+        DesignOptions::default(),
+        DesignOptions {
+            family: Family::FullFactorial,
+            num_runs: None,
+            replicates: 1,
+            center_points: 0,
+            forced_runs: None,
+            candidates: None,
+            model: Model::Linear,
+            terms: None,
+            generators: String::new(),
+            mixture_degree: 3,
+            num_starts: 10,
+            avoid_duplicates: true,
+            max_candidates: 50000,
+            randomize: true,
+            blocks: None,
+            hard_to_change: Vec::new(),
+            seed: 2300,
+        }
+    );
+    assert_eq!(
+        DesignSpaceOptions::default(),
+        DesignSpaceOptions {
+            plot_factors: None,
+            fixed_values: Vec::new(),
+            grid_size: 41,
+            num_simulations: 5000,
+            predictive: true,
+            min_probability: 0.90,
+            response_names: None,
+            seed: 2300,
+        }
+    );
+}
+
+#[test]
+fn blocks_run_in_order_of_first_appearance() {
+    let plan = |labels: Option<Vec<u64>>, seed| {
+        let o = DesignOptions {
+            blocks: labels,
+            randomize: true,
+            seed,
+            ..family(Family::FullFactorial)
+        };
+        design(unit(2), o, None).unwrap()
+    };
+    for seed in 1..=20 {
+        let p = plan(Some(vec![9, 2, 5, 9]), seed);
+        assert_eq!(p.blocks, [0, 1, 2, 0]);
+        assert!(is_permutation(&p.run_order, 4));
+        assert_eq!(p.run_order[2..], [1, 2]);
+    }
+    // No labels at all is one block, as `isempty(blocks)` in design.m.
+    assert_eq!(plan(Some(Vec::new()), 3), plan(None, 3));
+}
+
+#[test]
+fn encode_accepts_rounding_and_no_more() {
+    let accepts = |s: &Schema, row: &[f64]| {
+        let row = Mat::new(1, row.len(), row.to_vec()).unwrap();
+        match s.encode(&row) {
+            Ok(_) => "",
+            Err(e) => e.id,
+        }
+    };
+    let outside = "patworks:doe:FactorBounds";
+    // 8 min(max(eps(low), eps(high)), eps(high - low)), as (units accepted,
+    // unit in the last place) of each bound: eps(60) = 2^-47 below eps(80) =
+    // 2^-46, so 2^-44; eps(70) = 2^-46 below eps(130) = 2^-45, so 2^-43;
+    // 8 eps(1) = 2^-49, less than one unit of 1000 or 1001 (2^-43).
+    let ulp = |power| 2f64.powi(power);
+    for (bounds, (low_units, below), (high_units, above)) in [
+        ([20.0, 80.0], (16.0, ulp(-48)), (4.0, ulp(-46))),
+        ([-60.0, 70.0], (16.0, ulp(-47)), (8.0, ulp(-46))),
+        ([1000.0, 1001.0], (0.0, ulp(-43)), (0.0, ulp(-43))),
+    ] {
+        let s = Schema::new(vec![numeric("x", bounds)]).unwrap();
+        for (v, expected) in [
+            (bounds[0] - low_units * below, ""),
+            (bounds[0] - (low_units + 1.0) * below, outside),
+            (bounds[1] + high_units * above, ""),
+            (bounds[1] + (high_units + 1.0) * above, outside),
+        ] {
+            assert_eq!(accepts(&s, &[v]), expected, "{bounds:?}: {v:e}");
+        }
+    }
+    // Mixture parts: 1e-12 beyond a bound, 1e-10 beside a sum of one.
+    let s = Schema::new(vec![part("A", [0.2, 0.7]), part("B", [0.0, 0.8])]).unwrap();
+    let sum = "patworks:doe:MixtureSum";
+    for (row, expected) in [
+        ([0.7 + 0.9e-12, 0.3], ""),
+        ([0.7 + 1.1e-12, 0.3], outside),
+        ([0.2 - 0.9e-12, 0.8], ""),
+        ([0.2 - 1.1e-12, 0.8], outside),
+        ([0.5 + 0.9e-10, 0.5], ""),
+        ([0.5 + 1.1e-10, 0.5], sum),
+        ([0.5 - 0.9e-10, 0.5], ""),
+        ([0.5 - 1.1e-10, 0.5], sum),
+    ] {
+        assert_eq!(accepts(&s, &row), expected, "{row:?}");
+    }
+}
+
 // ------------------------------------------------------------ refusals
 
 #[test]
@@ -999,6 +1185,26 @@ fn design_space_makes_the_documented_draws() {
                 );
             }
         }
+        // Mean, minimum, maximum over the whole grid and the first best
+        // point, from the reference's counts: 0 where the mixture is open.
+        let mut joint = vec![0.0; ds.grid.rows];
+        let mut marginal = vec![vec![0.0; ds.grid.rows]; ds.response_names.len()];
+        let rows = flat(&case["marginal"]);
+        for (k, &i) in ok.iter().enumerate() {
+            joint[i] = num(&case["joint"][k]);
+            for (r, m) in marginal.iter_mut().enumerate() {
+                m[i] = rows[k * ds.response_names.len() + r] / draws;
+            }
+        }
+        let largest = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
+        let top = largest(&joint);
+        assert_eq!(Some(ds.best), joint.iter().position(|v| *v == top));
+        assert_eq!(ds.compliance.len(), marginal.len());
+        for (got, m) in ds.compliance.iter().zip(&marginal) {
+            let mean = m.iter().sum::<f64>() / m.len() as f64;
+            let least = m.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(max_abs_diff(got, &[mean, least, largest(m)]) < 1e-12);
+        }
         let ids: Vec<&str> = ds.warnings.iter().map(|w| w.0).collect();
         let expected: Vec<String> = serde_json::from_value(case["warnings"].clone()).unwrap();
         assert_eq!(ids, expected, "{name}");
@@ -1181,6 +1387,161 @@ fn design_space_closes_unvaried_mixture_factors() {
             assert_eq!(g, ds.grid.row(44)); // the first feasible point
         }
     }
+}
+
+/// A fit of `y` to coded rows given in physical units.
+fn fitted(
+    schema: Schema,
+    rows: Vec<Vec<f64>>,
+    y: Vec<Vec<f64>>,
+    terms: Option<Vec<Vec<f64>>>,
+) -> SurfaceModel {
+    let physical = Mat::new(rows.len(), schema.len(), rows.concat()).unwrap();
+    let coded = schema.encode(&physical).unwrap();
+    let (factors, model) = (schema.model_factors(), Model::Linear);
+    let x = model_matrix(&coded, &factors, model, terms.as_deref()).unwrap();
+    let y = Mat::new(y.len(), y[0].len(), y.concat()).unwrap();
+    SurfaceModel {
+        surface: ResponseSurface::fit(&x.matrix, &y).unwrap(),
+        schema,
+        model,
+        terms,
+    }
+}
+
+const OPEN: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
+
+fn small(grid_size: usize) -> DesignSpaceOptions {
+    DesignSpaceOptions {
+        grid_size,
+        num_simulations: 100,
+        ..DesignSpaceOptions::default()
+    }
+}
+
+#[test]
+fn open_mixture_parts_share_by_the_middle_of_their_bounds() {
+    // Middles of B and C 0.2 and 0.6: a quarter and three quarters of the
+    // rest. At A = 0.8 C would be 0.15, below its bound.
+    let s = Schema::new(vec![
+        part("A", [0.0, 0.8]),
+        part("B", [0.0, 0.4]),
+        part("C", [0.2, 1.0]),
+    ])
+    .unwrap();
+    let rows = [
+        [0.0, 0.0, 1.0],
+        [0.0, 0.4, 0.6],
+        [0.8, 0.0, 0.2],
+        [0.4, 0.4, 0.2],
+        [0.4, 0.2, 0.4],
+    ];
+    let y = [1.0, 2.0, 1.5, 2.5, 2.2].map(|v| vec![v]).to_vec();
+    let model = fitted(s, rows.map(|r| r.to_vec()).to_vec(), y, None);
+    let o = DesignSpaceOptions {
+        plot_factors: Some(vec![FactorRef::Name("A".into())]),
+        ..small(5)
+    };
+    let ds = design_space(&[model], &[OPEN], o).unwrap();
+    assert_eq!(ds.feasible, [true, true, true, true, false]);
+    #[rustfmt::skip]
+    let hand = [
+        0.0, 0.25, 0.75,  0.2, 0.2, 0.6,  0.4, 0.15, 0.45,  0.6, 0.1, 0.3,
+        0.0, 0.25, 0.75, // the first feasible point stands in
+    ];
+    assert!(max_abs_diff(&ds.grid.data, &hand) < 1e-15);
+    // Certain at four of five points.
+    assert_eq!(ds.joint_probability, [1.0, 1.0, 1.0, 1.0, 0.0]);
+    assert!(max_abs_diff(&ds.compliance[0], &[0.8, 0.0, 1.0]) < 1e-15);
+    assert_eq!((ds.best, ds.design_space_fraction), (0, 0.8));
+}
+
+#[test]
+fn an_unplotted_category_is_its_first_label_and_terms_are_the_fits() {
+    // y = 3 + x^2 for P and 10 more for Q, x coded; noise of 0.001.
+    let s = Schema::new(vec![
+        labels("c", &["P", "Q"]),
+        numeric("x", [0.0, 10.0]),
+        numeric("z", [2.0, 4.0]),
+    ])
+    .unwrap();
+    let (mut rows, mut y) = (Vec::new(), Vec::new());
+    for label in [1.0, 2.0] {
+        for x in [-1.0, 0.0, 1.0] {
+            for z in [-1.0, 1.0] {
+                rows.push(vec![label, 5.0 + 5.0 * x, 3.0 + z]);
+                y.push(vec![3.0 + x * x + 10.0 * (label - 1.0) + 0.001 * z]);
+            }
+        }
+    }
+    // Intercept, Q, x^2.
+    let terms = vec![vec![0., 0., 0.], vec![1., 0., 0.], vec![0., 2., 0.]];
+    // With x four columns, as "linear" has: a mix-up is wrong, not an error.
+    let four = [terms.clone(), vec![vec![0., 1., 0.]]].concat();
+    for terms in [terms, four] {
+        let model = fitted(s.clone(), rows.clone(), y.clone(), Some(terms));
+        let ds = design_space(&[model], &[[2.9, 4.1]], small(5)).unwrap();
+        assert_eq!(ds.plot_factors, [1, 2]);
+        assert!(ds.grid.column(0).iter().all(|c| *c == 1.0));
+        for i in 0..ds.grid.rows {
+            let x = ds.grid.get(i, 1) / 5.0 - 1.0;
+            let mean = ds.mean_predictions.get(i, 0);
+            assert!((mean - 3.0 - x * x).abs() < 0.002, "{x}: {mean}");
+        }
+        assert_eq!(ds.joint_probability, [1.0; 25]);
+        assert_eq!(ds.best, 0); // the first of 25 equal points
+    }
+}
+
+#[test]
+fn nearly_equal_responses_are_drawn_independently_below_the_limit() {
+    // Residuals e and e + d g with e, g orthonormal: correlation
+    // r = 1 / sqrt(1 + d^2), reciprocal condition (1 - r) / (1 + r), d^2 / 4
+    // to first order. The limit is 1e-12.
+    let e = [1.0, -1.0, -1.0, 1.0].map(|v| v / 2.0);
+    let x = [-3.0, -1.0, 1.0, 3.0];
+    let g = [-1.0, 3.0, -3.0, 1.0].map(|v| v / 20f64.sqrt());
+    for (rcond, warned) in [(1.1e-12, false), (0.9e-12, true)] {
+        let d = 2.0 * f64::sqrt(rcond);
+        let model = fitted(
+            Schema::new(vec![numeric("x", [-3.0, 3.0])]).unwrap(),
+            x.iter().map(|v| vec![*v]).collect(),
+            (0..4).map(|i| vec![e[i], e[i] + d * g[i]]).collect(),
+            None,
+        );
+        assert_eq!(model.surface.dfe, 2);
+        let ds = design_space(&[model], &[OPEN; 2], small(5)).unwrap();
+        let ids: Vec<&str> = ds.warnings.iter().map(|w| w.0).collect();
+        assert_eq!(
+            ids.contains(&"patworks:doe:IndependentResponses"),
+            warned,
+            "{rcond:e}"
+        );
+    }
+}
+
+#[test]
+fn seeds_0_and_5489_are_one_stream() {
+    // Documented at both `seed` options.
+    let c = &load("doe_patworks.json")["designSpace"]
+        ["designSpaceMCAndPlotCaptureJointMultiCQACompliance"];
+    let (model, limits) = (surface(c), specs(&c["specs"]));
+    let space = |seed| {
+        let o = DesignSpaceOptions { seed, ..small(5) };
+        design_space(std::slice::from_ref(&model), &limits, o).unwrap()
+    };
+    assert_eq!(space(0), space(5489));
+    assert_ne!(space(0), space(1));
+    let order = |seed| {
+        let o = DesignOptions {
+            seed,
+            randomize: true,
+            ..family(Family::FullFactorial)
+        };
+        design(unit(3), o, None).unwrap().run_order
+    };
+    assert_eq!(order(0), order(5489));
+    assert_ne!(order(0), order(1));
 }
 
 #[test]

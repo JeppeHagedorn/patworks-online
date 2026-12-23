@@ -189,13 +189,13 @@ impl ExchangeSearch {
         self.starts.len() == self.num_starts
     }
 
-    /// Work until about `work` multiply-adds are spent (at least one unit);
-    /// true when every start is finished. The result does not depend on how
-    /// the work is divided.
+    /// Work until about `work` multiply-adds are spent, at least one unit (so
+    /// that a loop also ends with 0 or NaN); true when every start is
+    /// finished. The result does not depend on how the work is divided.
     pub fn step(&mut self, stream: &mut Mt19937, work: f64) -> Result<bool> {
         let (nc, q) = (self.z.rows as f64, self.z.cols as f64);
         let mut spent = 0.0;
-        while !self.is_done() && spent < work {
+        while !self.is_done() {
             match self.current.take() {
                 None => {
                     let start = self.random_start(stream)?;
@@ -222,6 +222,9 @@ impl ExchangeSearch {
                     c.slot += 1;
                     self.current = Some(c);
                 }
+            }
+            if !(spent < work) {
+                break;
             }
         }
         Ok(self.is_done())

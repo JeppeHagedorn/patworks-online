@@ -245,7 +245,7 @@ def random_cases():
                     "replicates": K, "numRuns": len(rows_), "coded": rows_,
                     "runOrder": run_order(rs, rows_.tolist(), [0] * len(rows_), [])})
     for name, levels, seed, K, blocks, hard in (
-            ("plain", 2, 2300, 1, None, []), ("blocks", 3, 5, 2, "aabbbaacc" * 6, []),
+            ("plain", 2, 2300, 1, None, []), ("blocks", 3, 5, 2, "bbaaabbcc" * 6, []),
             ("whole plots", 3, 9, 2, None, [1]), ("blocks and two hard factors", 3, 41, 2, "xy" * 27, [2, 0])):
         g = np.linspace(-1, 1, levels)
         X = np.array([r[::-1] for r in itertools.product(g, repeat=3)])  # first factor fastest
