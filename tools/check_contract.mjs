@@ -82,7 +82,8 @@ const dataset = (gaps) => {
 const full = dataset(false);
 const gaps = dataset(true);
 /** The same rows and classes, each with the numeric reference of another row. */
-const shuffled = new pw.Dataset({ ...full, y: full.y.map((_, i) => full.y[(7 * i + 5) % n]) });
+const shuffle = (d) => new pw.Dataset({ ...d, y: d.y.map((_, i) => d.y[(7 * i + 5) % n]) });
+const shuffled = shuffle(full);
 const { external, pure } = data;
 /** Three folds of whole groups (g0 and g3, g1 and g4, g2 and g5). */
 const foldIds = data.y.map((_, i) => 1 + (Math.floor(i / 6) % 3));
@@ -115,21 +116,23 @@ const STEPS = {
 const HOLDS_FITTED_MODEL = ["VIPSelector", "SRSelector"];
 
 const MODELS = {
-  pls: () => pw.pls({ components: 2 }), "pls(simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls(dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(),
-  plsda: () => pw.plsda({ components: 2 }), simca: () => pw.simca({ components: 2 }), knn: () => pw.knn({ neighbors: 3 }), discriminantAnalysis: () => pw.discriminantAnalysis({ regularization: 0.5 }),
+  pls: () => pw.pls({ components: 2 }), "pls(em)": () => pw.pls({ components: 2, missingX: "em" }), "pls(simpls)": () => pw.pls({ components: 2, algorithm: "simpls" }), "pls(dspls)": () => pw.pls({ components: 2, algorithm: "dspls" }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(),
+  plsda: () => pw.plsda({ components: 2 }), "plsda(em)": () => pw.plsda({ components: 2, missingX: "em" }), simca: () => pw.simca({ components: 2 }), knn: () => pw.knn({ neighbors: 3 }), discriminantAnalysis: () => pw.discriminantAnalysis({ regularization: 0.5 }),
   knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(),
   "cls(library)": () => pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" }), "pacls(library)": () => pw.pacls({ pureSpectra: pure, component: 0 }),
   huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), lwpls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }),
   ensemble: null, // predictionEnsemble of (the step, pls) and pcr
 };
-const CLASSIFIERS = ["plsda", "simca", "knn", "discriminantAnalysis"];
+const CLASSIFIERS = ["plsda", "plsda(em)", "simca", "knn", "discriminantAnalysis"];
+/** The other member of an ensemble: after the imputer too, which every member needs to take gaps. */
+const partner = (step) => chain(step === "FittedImputer" ? [STEPS.FittedImputer] : [], MODELS.pcr);
 /** pls({ algorithm }): crossValidate fits the folds by IKPLS 1. */
 const NEAR = { "pls(simpls)": 1e-12, "pls(dspls)": 1e-12 };
 
 const chain = (steps, model) => pw.pipeline(...steps.map((s) => s()), model());
 const template = (step, model) => {
   const steps = STEPS[step] ? [STEPS[step]] : [];
-  return model === "ensemble" ? pw.predictionEnsemble([chain(steps, MODELS.pls), chain([], MODELS.pcr)]) : chain(steps, MODELS[model]);
+  return model === "ensemble" ? pw.predictionEnsemble([chain(steps, MODELS.pls), partner(step)]) : chain(steps, MODELS[model]);
 };
 
 // ------------------------------------------------------------ hashes
@@ -230,9 +233,9 @@ const ROUTES = {
     const r = await (await pw.splitConformal(make(), { coverage: 0.8 }).fit(d)).predict(d);
     return [r.values, r.lower, r.upper];
   },
-  ensemble: async (make, d) => outputs(await (await pw.predictionEnsemble([make(), chain([], MODELS.pcr)]).fit(d)).predict(d)),
+  ensemble: async (make, d) => outputs(await (await pw.predictionEnsemble([make(), partner(d === gaps && "FittedImputer")]).fit(d)).predict(d)),
   "ensemble(cvWeighting)": async (make, d) => {
-    const fitted = await pw.predictionEnsemble([make(), chain([], MODELS.pcr)], { cvWeighting: true }).fit(d);
+    const fitted = await pw.predictionEnsemble([make(), partner(d === gaps && "FittedImputer")], { cvWeighting: true }).fit(d);
     return [outputs(await fitted.predict(d)), fitted.cvErrors, fitted.memberWeights];
   },
 };
@@ -523,10 +526,10 @@ const leaking = [];
 /** Classifiers' cells whose result changes with the numeric references. */
 const seeing = [];
 let blind = 0;
-const seesReferences = async (where, c, run) => {
+const seesReferences = async (where, c, run, other = shuffled) => {
   if (!c.ok) return;
   blind++;
-  const again = await cell(() => run(shuffled));
+  const again = await cell(() => run(other));
   if (again.token !== c.token) seeing.push(`${where}: ${again.ok ? "another result" : `${again.refusal.code}: ${again.refusal.message.slice(0, 120)}`} with shuffled references`);
 };
 /** Each count of plsdaPathSearch's last candidate against its pipeline refitted by hand on every fold. */
@@ -561,7 +564,7 @@ const everyRoute = async (section, step, model, d) => {
     if (!ran.fit.ok) unfit.push(`${where}, ${route}`);
     if (HOLDS_FITTED_MODEL.includes(step)) leaking.push(`${where}, ${route}`);
   }
-  if (CLASSIFIERS.includes(model)) for (const [route, c] of Object.entries(ran)) if (route !== "build") await seesReferences(`${where}, ${route}`, c, (d) => ROUTES[route](make, d));
+  if (CLASSIFIERS.includes(model)) for (const [route, c] of Object.entries(ran)) if (route !== "build") await seesReferences(`${where}, ${route}`, c, (d) => ROUTES[route](make, d), shuffle(d));
   const verdict = agreement(ran.cv, await cell(() => byHand(make, d, foldIds)), NEAR[model]);
   if (verdict in agree) agree[verdict]++;
   // A step holding a fitted model is refused by crossValidate alone (rule 2), and fit()'s refusals are rule 2's too.
@@ -714,6 +717,17 @@ const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n    
     await balanced("plsdaPathSearch", () => FIXED["plsdaPathSearch(second candidate)"]("SNIPBaseline"), 3);
     await balanced("permutationTest", () => ROUTES.perm(() => template("SNIPBaseline", "kernelPls"), full), 3);
     await balanced("gridSearch", () => ROUTES.grid(() => template("OSC", "pls"), full), 3);
+    // The models that impute keep a second object beside the plain model, and rows with gaps may need one for the call.
+    for (const model of ["pls(em)", "plsda(em)"]) await balanced(`crossValidate of ${model} on gaps, 3 folds`, () => ROUTES.cv(() => template(NONE, model), gaps), 3);
+    await balanced("gridSearch of pls(em) on gaps", () => ROUTES.grid(() => template(NONE, "pls(em)"), gaps), 3);
+    await balanced("plsdaPathSearch behind an imputer", () => FIXED["plsdaPathSearch(second candidate)"]("FittedImputer", gaps), 3);
+    for (const model of ["pls", "plsda"]) {
+      await balanced(`missingX "pmp" of ${model}`, async () => {
+        const fitted = await template(NONE, model).fit(full);
+        await fitted.predict(gaps, { missingX: "pmp" });
+        fitted.dispose();
+      });
+    }
     await balanced("ensemble(cvWeighting)", () => FAILS["ensemble(cvWeighting)"](FAILING.fit));
     // A fold that fails after its model or its steps were fitted.
     for (const [kind, f] of Object.entries(FAILING)) {
@@ -844,7 +858,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   // Every cell against the first refusal the table gives for it.
   const NO_CANDIDATE = { code: "NO_SUCCESSFUL_CANDIDATES", id: "patworks:modelSelection:NoSuccessfulCandidates" };
   const model = (name) => MODELS[name]();
-  const raw = (steps, name) => (name === "ensemble" ? { members: [{ steps: [...steps, model("pls")] }, { steps: [model("pcr")] }] } : { steps: [...steps, model(name)] });
+  const raw = (steps, name) => (name === "ensemble" ? { members: [{ steps: [...steps, model("pls")] }, { steps: partner(steps[0]?.op).steps }] } : { steps: [...steps, model(name)] });
   const about = { got: "<got>", k: 0, what: "Member 1 of predictionEnsemble()" };
   const plan = (t, route) => contract.planOf(t, route, about).refusal;
   const built = (t) => (t.members ? (t.members.map(built).find(Boolean) ?? thrown(plan({ members: t.members }, "crossValidate(splits)") && plan(t.members[0], "predictionEnsemble"))) : plan(t, "build"));
@@ -879,7 +893,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   };
   /** What these data (and the option "Within") do where whole groups are held out: no declaration can know it. */
   const BY_DATA = { OPLEC: /NonPositivePathLength/, "GroupCenter(within)": /UnseenGroup/ };
-  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS"];
+  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS", "plsdaPathSearch", "plsdaPathSearch(refit: false)"];
   const outcome = (token) => (token.startsWith("!") ? refusals[token.slice(1)] : null);
   const count = { runs: 0, declared: 0, data: 0 };
   const wrong = [];
@@ -906,7 +920,7 @@ console.log("\nThe declaration (web/contract.js)\n");
       const refusal = refusalAt(t, column);
       const route = NAMES[column] ?? "gridSearch";
       const lets = contract.planOf(t, route, about).missing;
-      const gap = { code: "NON_FINITE", id: route === "gridSearch" ? "MATLAB:validators:mustBeFinite" : null };
+      const gap = { code: "NON_FINITE", id: "MATLAB:validators:mustBeFinite" };
       compare(`${row}, ${column} (gaps)`, token, refusal ?? (lets ? null : column === "nested" ? NO_CANDIDATE : gap));
     }
   }
@@ -978,7 +992,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   };
   const doc = `${root}docs/PORTING.md`;
   const [START, END] = ["<!-- refusals: written by tools/check_contract.mjs --write -->", "<!-- end of refusals -->"];
-  const models = Object.entries(MODELS).filter(([name, make]) => make && !name.includes("(simpls)") && !name.includes("(dspls)"));
+  const models = Object.entries(MODELS).filter(([name, make]) => make && !/\((simpls|dspls|em)\)/.test(name));
   const groups = new Map();
   /** Every step a route refuses, once per reason: the models it is before, together. */
   for (const [route, r] of Object.entries(contract.ROUTES)) {

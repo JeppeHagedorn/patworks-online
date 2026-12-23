@@ -553,8 +553,6 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | build | SPASelector | plsda | labels | runs | A2 step 7 |
 | build | VIPSelector, SRSelector | plsda, simca, knn, discriminantAnalysis | labels | runs | A2 step 7 |
 | build | OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped) | knnRegression, cls, pacls, cls(library), pacls(library) | chain | runs | A2 step 7 |
-| build | GroupCenter(within), FittedImputer | plsda, simca, knn, discriminantAnalysis, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport | rows | runs | A3 |
-| build | GroupCenter(centroid) | plsda | rows | runs | A3 |
 | fit | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector | cls(library), pacls(library) | columns | refused too | stays refused |
 | fit, crossValidate, crossValidate(splits) | SpectralBandFeatures | any model it reaches | features | runs | A4 |
 | crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | cls(library), pacls(library) | columns | refused too | stays refused |
@@ -568,7 +566,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | bootstrapPCA, plsdaPathSearch, screenPLS, batchMonitor, selectSamples, fitSteps, multiBlockRegressor, domainInvariantPls | SpectralBandFeatures | its own model or none | features | runs | A4 |
 | bootstrapPCA | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | its own model or none | columns | refused too | stays refused |
 | bootstrapPCA, screenPLS, batchMonitor | VIPSelector, SRSelector | its own model or none | fitted-model | runs | stays refused |
-| bootstrapPCA, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, fitSteps | GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | rows | runs | A3 |
+| bootstrapPCA, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, fitSteps | GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | rows | runs | A3 |
 | plsdaPathSearch | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | labels | refused too | stays refused |
 | plsdaPathSearch | SPASelector | its own model or none | labels | runs | A2 step 7 |
 | plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, sportView | VIPSelector, SRSelector | its own model or none | fitted-model | refused too | stays refused |

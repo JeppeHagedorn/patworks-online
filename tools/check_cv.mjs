@@ -455,7 +455,11 @@ console.log("gaps in gridSearch, randomSearch and nestedValidate (beer, 1 % of t
     "huberPls": () => P(pw.huberPls({ components: 2 })),
     "knnRegression": () => P(pw.knnRegression()),
     "cls": () => P(pw.cls()),
-    "predictionEnsemble": () => pw.predictionEnsemble([imputed(2), imputed(3)]),
+    "imputer, huberPls": () => P(pw.fittedImputerStep(), pw.huberPls({ components: 2 })),
+    "imputer, knnRegression": () => P(pw.fittedImputerStep(), pw.knnRegression()),
+    "imputer, cls": () => P(pw.fittedImputerStep(), pw.cls()),
+    "imputer in every member, predictionEnsemble": () => pw.predictionEnsemble([imputed(2), imputed(3)]),
+    "predictionEnsemble with a member that fills none": () => pw.predictionEnsemble([imputed(2), P(pw.pls({ components: 3 }))]),
   };
   const mixed = await pw.gridSearch((p) => kinds[p.kind](), Object.keys(kinds).map((kind) => ({ kind })), gapped, split5);
   for (const row of mixed.results) {
@@ -512,8 +516,11 @@ console.log("gaps in gridSearch, randomSearch and nestedValidate (beer, 1 % of t
   const allowed = await pw.gridSearch(factory, candidates, cal, { ...split5, AllowNonconvergedEM: true });
   const nestedEM = await thrown(() => runs.nestedValidate(cal, { allowNonconvergedEM: true }));
   check("allowNonconvergedEM: checked, and changes nothing; not an option of nestedValidate (as in PATworks)", same(complete.results, allowed.results) && nestedEM?.code === "INVALID_OPTION");
-  const path = await thrown(() => pw.plsPathSearch([[pw.fittedImputerStep()]], [1, 2], gapped, split5));
-  check("plsPathSearch still takes complete spectra only (as PATworks'): NON_FINITE", path?.code === "NON_FINITE");
+  // An extension: PATworks' plsPathSearch takes complete spectra only.
+  const path = await pw.plsPathSearch([[pw.fittedImputerStep()], []], [1, 2], gapped, split5);
+  const ones = [];
+  for (const components of [1, 2]) ones.push((await pw.crossValidate(P(pw.fittedImputerStep(), pw.pls({ components })), gapped, split5)).rmse);
+  check("plsPathSearch takes gaps for the recipe that starts with an imputer, scored as crossValidate; the other fails alone", path.results.map((r) => r.status).join() === "passed,passed,failed,failed" && path.results.slice(0, 2).every((r, k) => rel(r.score, ones[k]) <= 1e-14) && path.results[2].errorId === "MATLAB:validators:mustBeFinite", path.results.map((r) => `${r.status} ${r.score}`).join());
 }
 
 // outOfFold: the predictions with every count, beside `predictions` (the template's count), and kept when a score is asked for.

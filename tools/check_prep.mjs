@@ -355,7 +355,6 @@ await expectError("infinite spectra with FittedImputer", () => pw.pipeline(pw.fi
 const imputerFit = await pw.fittedImputer().fit(gappy);
 await expectError("imputedCrossValidate with a fitted imputer", () => pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 3 })), gappy, { imputer: imputerFit }), "INVALID_OPTION", "patworks:modelSelection:AlreadyFittedImputer");
 await expectError("imputedCrossValidate with something else", () => pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 3 })), gappy, { imputer: pw.snv() }), "INVALID_OPTION", "patworks:modelSelection:InvalidImputer");
-await expectError("imputedCrossValidate of a classifier", () => pw.imputedCrossValidate(pw.pipeline(pw.plsda({ components: 2 })), gappy), "UNSUPPORTED_PIPELINE");
 const icv = await pw.imputedCrossValidate(pw.pipeline(pw.pls({ components: 3 })), gappy, { method: "venetian", folds: 5, imputer: pw.fittedImputer({ strategy: "median" }) });
 const pcv = await pw.crossValidate(pw.pipeline(pw.fittedImputerStep({ strategy: "median" }), pw.pls({ components: 3 })), gappy, { method: "venetian", folds: 5 });
 check("imputedCrossValidate = crossValidate with the imputer first", icv.rmse === pcv.rmse && icv.imputer.strategy === "median", `${icv.rmse} ${pcv.rmse}`);
@@ -440,29 +439,39 @@ for (const [name, tail] of [
   manual.dispose();
 }
 
-// GroupCenter and FittedImputer outside pls(), pcr() and mlr() pipelines:
-// refused when built, except GroupCenter in mode "centroid" before the
-// models other than plsda(), which is refitted per fold.
+// GroupCenter and FittedImputer before the other models: crossValidate is the
+// pipeline refitted on every fold's training rows, with their groups and gaps.
 const classes = new pw.Dataset({ ...grouped, classes: Array.from(cal.y, (v) => (v > 12 ? "hi" : "lo")) });
-for (const [what, build] of [
-  ["GroupCenter before plsda()", () => pw.pipeline(pw.groupCenterStep(), pw.plsda({ components: 2 }))],
-  ['GroupCenter (centroid) before plsda()', () => pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.plsda({ components: 2 }))],
-  ['GroupCenter (within) before knn()', () => pw.pipeline(pw.groupCenterStep(), pw.knn({ neighbors: 3 }))],
-  ['GroupCenter (within, raw step) before knnRegression()', () => pw.pipeline(pw.step("GroupCenter", {}), pw.knnRegression({ neighbors: 3 }))],
-  ['GroupCenter (within) before huberPls()', () => pw.pipeline(pw.groupCenterStep(), pw.huberPls({ components: 2 }))],
-  ["FittedImputer before simca()", () => pw.pipeline(pw.fittedImputerStep(), pw.simca({ components: 2 }))],
-  ["FittedImputer before kernelPls()", () => pw.pipeline(pw.fittedImputerStep(), pw.kernelPls({ components: 2 }))],
+const gappyClasses = new pw.Dataset({ ...classes, X: gappy.X });
+for (const [what, make, data] of [
+  ["GroupCenter before plsda()", () => pw.pipeline(pw.groupCenterStep(), pw.plsda({ components: 2 })), classes],
+  ["GroupCenter (centroid) before plsda()", () => pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.plsda({ components: 2 })), classes],
+  ["GroupCenter (within) before knn()", () => pw.pipeline(pw.groupCenterStep(), pw.knn({ neighbors: 3 })), classes],
+  ["GroupCenter (centroid) before knn()", () => pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knn({ neighbors: 3 })), classes],
+  ["GroupCenter (within, raw step) before knnRegression()", () => pw.pipeline(pw.step("GroupCenter", {}), pw.knnRegression({ neighbors: 3 })), grouped],
+  ["GroupCenter (centroid) before knnRegression()", () => pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knnRegression({ neighbors: 3 })), grouped],
+  ["GroupCenter (within) before huberPls()", () => pw.pipeline(pw.groupCenterStep(), pw.huberPls({ components: 2 })), grouped],
+  ["GroupCenter (centroid) before huberPls()", () => pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.huberPls({ components: 2 })), grouped],
+  ["FittedImputer before simca()", () => pw.pipeline(pw.fittedImputerStep(), pw.simca({ components: 2 })), gappyClasses],
+  ["FittedImputer before kernelPls()", () => pw.pipeline(pw.fittedImputerStep(), pw.kernelPls({ components: 2 })), gappyClasses],
+  ["FittedImputer and GroupCenter before plsda()", () => pw.pipeline(pw.fittedImputerStep(), pw.groupCenterStep(), pw.plsda({ components: 2 })), gappyClasses],
 ]) {
-  await expectError(`${what} is refused when built`, build, "UNSUPPORTED_PIPELINE");
+  const r = await outcome(() => pw.crossValidate(make(), data, { method: "venetian", folds: 5 }));
+  const answers = (q) => Array.from(q.values ?? q.labels);
+  const hand = new Array(data.rows);
+  if (!r.error) {
+    for (let k = 0; k < 5; k++) {
+      const [train, held] = [false, true].map((test) => Array.from({ length: data.rows }, (_, i) => i).filter((i) => (r.value.foldIds[i] === k) === test));
+      const fitted = await make().fit(data.take(train));
+      answers(await fitted.predict(data.take(held))).forEach((v, j) => (hand[held[j]] = v));
+      fitted.dispose();
+    }
+  }
+  check(`${what} cross-validates as the pipeline refitted by hand, bit for bit`, !r.error && answers(r.value.predictions).every((v, i) => Object.is(v, hand[i])), shown(r.error));
 }
-for (const [what, template, data] of [
-  ["knn()", pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knn({ neighbors: 3 })), classes],
-  ["knnRegression()", pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knnRegression({ neighbors: 3 })), grouped],
-  ["huberPls()", pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.huberPls({ components: 2 })), grouped],
-]) {
-  const r = await outcome(() => pw.crossValidate(template, data, { method: "venetian", folds: 5 }));
-  check(`GroupCenter (centroid) before ${what} cross-validates`, !r.error, shown(r.error));
-}
+const icvClass = await pw.imputedCrossValidate(pw.pipeline(pw.plsda({ components: 2 })), gappyClasses, { method: "venetian", folds: 5 });
+const pcvClass = await pw.crossValidate(pw.pipeline(pw.fittedImputerStep(), pw.plsda({ components: 2 })), gappyClasses, { method: "venetian", folds: 5 });
+check("imputedCrossValidate of a classifier = crossValidate with the imputer first", icvClass.predictions.labels.join() === pcvClass.predictions.labels.join() && icvClass.score === pcvClass.score && icvClass.imputer.strategy === "mean");
 
 // VIPSelector and SRSelector hold a PLS model fitted on all rows: every
 // route that refits per fold or calibrates refuses them, as PATworks'
