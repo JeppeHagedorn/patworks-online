@@ -20,7 +20,8 @@ const PREFIX = "patworks-online:copy:";
 // 8: the Calibration and test card (split-card.js). 9: the classification view (classify.js, PLS-DA).
 // 10: batches (batches.js) and the pipeline contract (contract.js, which patworks.js imports).
 // 11: the Batches card (batch-card.js).
-const PROTOCOL = 11;
+// 12: the fit shared by the page and patworks.js (fit-core.js).
+const PROTOCOL = 12;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -31,6 +32,7 @@ const ASSETS = [
   "boot.js",
   "app.js",
   "analysis.js",
+  "fit-core.js",
   "batches.js",
   "batch-card.js",
   "prep-card.js",

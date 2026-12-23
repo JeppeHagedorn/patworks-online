@@ -169,6 +169,8 @@ jobs:
         run: node tools/check_open_recipe.mjs
       - name: predictPath, explained variance and row-by-row prediction against PATworks, separate fits and the page
         run: node tools/check_predict_path.mjs
+      - name: The page and the API fit alike, bit for bit, and as before they shared the fit
+        run: node tools/check_one_fit.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API

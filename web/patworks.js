@@ -29,6 +29,7 @@ import { readSpectraCsv, readReferenceTable } from "./csv.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
+import * as core from "./fit-core.js"; // the fit, its folds and its predictions, shared with the page's worker
 
 export const API_VERSION = 1;
 
@@ -1195,17 +1196,17 @@ const MODELS = {
   pls1: {
     name: "pls()",
     engine: "pls",
-    fit: (m, X, y, rows, cols) => (keepsGaps(m) ? fitGappedPls(m, X, y, rows, cols) : m.algorithm ? fitPlsAlgorithm(m, X, y, rows, cols) : engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale)),
+    fit: (m, X, y, rows, cols) => (keepsGaps(m) ? fitGappedPls(m, X, y, rows, cols) : m.algorithm ? fitPlsAlgorithm(m, X, y, rows, cols) : core.REGRESSIONS.pls1.fit(engine, m, X, y, rows, cols)),
   },
   pcr: {
     name: "pcr()",
     engine: "pcr",
-    fit: (m, X, y, rows, cols) => engine.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
+    fit: (...given) => core.REGRESSIONS.pcr.fit(engine, ...given),
   },
   mlr: {
     name: "mlr()",
     engine: "mlr",
-    fit: (m, X, y, rows, cols) => engine.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
+    fit: (...given) => core.REGRESSIONS.mlr.fit(engine, ...given),
   },
 };
 const isModel = (step) => Object.hasOwn(MODELS, step?.op ?? "");
@@ -2191,7 +2192,7 @@ function fitPreprocessing(steps, dataset, response) {
   try {
     handle = payload
       ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
-      : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
+      : core.fitChain(engine, engineSteps(steps), dataset);
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
   }
@@ -2530,7 +2531,7 @@ class FittedPipeline {
         X = gapped.X;
       }
     }
-    const statistics = (model) => model.outliers(cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence);
+    const statistics = (model) => core.outlierStatistics(model, cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence);
     const out = engineCall("DIAGNOSTICS_FAILED", () => {
       if (!state) return statistics(this.model);
       const model = engine.PlsModel.fromState(state);
@@ -2540,27 +2541,20 @@ class FittedPipeline {
         model.free();
       }
     });
-    try {
-      const [t2, t2Calibration, q, qChiSquare, qPercentile, dmodx] = out.limits;
-      const limits = { t2, t2Calibration, q, qChiSquare, qPercentile, dmodx };
-      const T2 = own ? out.t2 : out.t2Other;
-      const Q = own ? out.q : out.qOther;
-      const D = own ? out.dmodx : out.dmodxOther;
-      const t2Limit = own ? t2Calibration : t2;
-      const result = ids.map((id, i) => {
-        const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
-        if (gapped?.counts[i]) Object.assign(row, { q: gapped.q[i], dmodx: NaN, numMissing: gapped.counts[i] });
-        row.t2Ratio = row.t2 / t2Limit;
-        row.qRatio = row.q / q;
-        row.dmodxRatio = row.dmodx / dmodx;
-        // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
-        row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
-        return row;
-      });
-      return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(gapped?.warnings.length ? { warnings: gapped.warnings } : {}) };
-    } finally {
-      out.free();
-    }
+    const { limits } = out;
+    const { t2: T2, q: Q, dmodx: D } = own ? out.own : out.other;
+    const t2Limit = own ? limits.t2Calibration : limits.t2;
+    const result = ids.map((id, i) => {
+      const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
+      if (gapped?.counts[i]) Object.assign(row, { q: gapped.q[i], dmodx: NaN, numMissing: gapped.counts[i] });
+      row.t2Ratio = row.t2 / t2Limit;
+      row.qRatio = row.q / limits.q;
+      row.dmodxRatio = row.dmodx / limits.dmodx;
+      // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
+      row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
+      return row;
+    });
+    return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(gapped?.warnings.length ? { warnings: gapped.warnings } : {}) };
   }
 
   /**
@@ -2604,8 +2598,9 @@ class FittedPipeline {
     const given = estimatorRows(this, dataset, "predictPath()", others);
     const { X, ids, gaps } = given;
     const { components, responseName, responseUnit } = this;
-    const { values, warnings } = gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model.predictAll(X, ids.length)), warnings: [] } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
-    return Object.freeze({ ids, components, values: rowsOf2(values, components, ids.length), responseName, responseUnit, ...(warnings.length ? { warnings } : {}) });
+    const { values, warnings } = gaps === null ? { values: null, warnings: [] } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
+    const path = values ? core.perCount(values, components, ids.length) : engineCall("PREDICT_FAILED", () => core.predictCounts(this.model, X, ids.length, components));
+    return Object.freeze({ ids, components, values: path.map((v) => v.slice()), responseName, responseUnit, ...(warnings.length ? { warnings } : {}) });
   }
 
   #checkAxis(dataset) {
@@ -2970,7 +2965,7 @@ function prepareFold(template, trainSet, testSet, labelPath) {
       rows: trainSet.rows,
       cols: prepared.cols,
       fit(count) {
-        const model = typed(() => xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), count, scale, algorithm));
+        const model = typed(() => core.fitClasses(xengine(), { components: count, scale, algorithm }, prepared.X, trainSet.classes, trainSet.rows, prepared.cols));
         return {
           predict: () =>
             typed(() => {
@@ -3185,65 +3180,48 @@ export function crossValidate(...args) {
     let out;
     try {
       const chained = plan.loop === "engine-chain";
-      out = (chained ? chainCrossValidation(dataset, steps) : engine.crossValidateModel)(
-        chained ? null : engineSteps(steps),
-        MODELS[last.op].engine,
-        dataset.X,
-        dataset.y,
-        dataset.rows,
-        dataset.cols,
-        Float64Array.from(dataset.axis),
-        foldIds,
-        components,
-        last.fitIntercept ?? true,
-        last.scale,
-      );
+      out = core.crossValidateRegression(chained ? chainCrossValidation(dataset, steps) : engine.crossValidateModel, chained ? null : engineSteps(steps), last, dataset, foldIds);
     } catch (error) {
       const message = error?.message ?? String(error);
       if (STEP_ERROR.test(message)) throw preprocessError(error, dataset);
       const named = nameFolds(message, dataset, { split, foldIds, names });
       throw modelError(named === message ? error : new Error(named), "CV_FAILED");
     }
-    try {
-      if (out.maxComponents < components) {
-        throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
-      }
-      const all = out.outOfFoldPredictions;
-      const values = Float64Array.from(all.subarray((components - 1) * dataset.rows, components * dataset.rows));
-      const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
-      // Warnings: a row-wise split of grouped data puts rows of one group in
-      // several folds (optimistic for new groups); groups whose names differ
-      // only in case or leading zeros may be one batch written two ways.
-      const warnings = leakWarnings(dataset, { split, foldIds, names });
-      // MLR with as many variables as rows interpolates: RMSEC is zero.
-      if (last.op === "mlr") {
-        const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
-        const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
-        if (out.rmsec[0] <= 1e-8 * spread) {
-          warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
-        }
-      }
-      warnings.push(...groupSpellingWarnings(dataset, names));
-      const result = {
-        ...split,
-        ...(split.method === "groups" ? { foldNames: names } : {}),
-        warnings,
-        numFolds: out.numFolds,
-        foldIds: Array.from(foldIds),
-        predictions,
-        // The same out-of-fold predictions with 1..components components, one array per count.
-        outOfFold: Array.from({ length: components }, (_, a) => all.slice(a * dataset.rows, (a + 1) * dataset.rows)),
-        rmse: out.rmsecv[components - 1],
-        components: last.components ?? null,
-        rmsecv: Float64Array.from(out.rmsecv),
-        rmsec: Float64Array.from(out.rmsec),
-        bestComponents: last.components === undefined ? null : out.bestNumComponents,
-      };
-      if (!scorer) return result;
-      return await scoredCV(result, dataset, scorer, result.outOfFold);
-    } finally {
-      out.free();
+    if (out.maxComponents < components) {
+      throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
     }
+    const values = out.outOfFold[components - 1].slice();
+    const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
+    // Warnings: a row-wise split of grouped data puts rows of one group in
+    // several folds (optimistic for new groups); groups whose names differ
+    // only in case or leading zeros may be one batch written two ways.
+    const warnings = leakWarnings(dataset, { split, foldIds, names });
+    // MLR with as many variables as rows interpolates: RMSEC is zero.
+    if (last.op === "mlr") {
+      const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
+      const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
+      if (out.rmsec[0] <= 1e-8 * spread) {
+        warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
+      }
+    }
+    warnings.push(...groupSpellingWarnings(dataset, names));
+    const result = {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings,
+      numFolds: out.numFolds,
+      foldIds: Array.from(foldIds),
+      predictions,
+      // The same out-of-fold predictions with 1..components components, one array per count.
+      outOfFold: out.outOfFold.map((held) => held.slice()),
+      rmse: out.rmsecv[components - 1],
+      components: last.components ?? null,
+      rmsecv: out.rmsecv,
+      rmsec: out.rmsec,
+      bestComponents: last.components === undefined ? null : out.best,
+    };
+    if (!scorer) return result;
+    return await scoredCV(result, dataset, scorer, result.outOfFold);
   };
   return planOf(args[0], "crossValidate").module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
 }
@@ -12272,13 +12250,7 @@ function datasetWithClasses(dataset, labels, options = {}) {
   return new Dataset({ ...dataset, classes: list, className: name });
 }
 
-/**
- * Labels as the engine reads them: JSON, with NaN and undefined as null
- * and the infinities as the engine's Infinity / -Infinity tokens (JSON
- * would write them as null, which is "missing").
- */
-const labelJSON = (labels) =>
-  `[${Array.from(labels, (v) => (v === Infinity ? "Infinity" : v === -Infinity ? "-Infinity" : JSON.stringify(v ?? null))).join(",")}]`;
+const { labelJSON } = core;
 
 /** An engine error about labels or a classifier, as a PatworksError. */
 function classError(error, fallback) {
@@ -12428,8 +12400,7 @@ class FittedClassifier {
     const { X, ids, gaps } = estimatorRows(this, dataset, "predictPath()", { missingX: this.steps.length > 1 ? undefined : "error" });
     if (gaps !== null) throw new PatworksError("NON_FINITE", "predictPath() of plsda() takes complete spectra.");
     const { components, classes, className } = this;
-    const path = engineCall("PREDICT_FAILED", () => this.model.predictClassPath(X, ids.length));
-    const labels = Array.from({ length: components }, (_, a) => Array.from(path.subarray(a * ids.length, (a + 1) * ids.length), (k) => classes[k]));
+    const labels = engineCall("PREDICT_FAILED", () => core.labelCounts(this.model, classes, X, ids.length, components));
     return Object.freeze({ ids, components, labels, classes: classes.slice(), className });
   }
 
@@ -12486,7 +12457,7 @@ class ClassifierPipeline {
             `plsda() with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
           );
         }
-        model = keepsGaps(last) ? fitGappedPlsda(last, prepared.X, classes, dataset.rows, prepared.cols) : xengine().PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
+        model = keepsGaps(last) ? fitGappedPlsda(last, prepared.X, classes, dataset.rows, prepared.cols) : core.fitClasses(xengine(), last, prepared.X, classes, dataset.rows, prepared.cols);
       } catch (error) {
         prepared.handle?.free();
         throw /\(patworks:missing:\w+\)$/.test(error?.message) ? missingError(error, "plsda", dataset, prepared.axis) : error instanceof PatworksError ? error : classError(error, "FIT_FAILED");
@@ -12529,24 +12500,7 @@ function runClassSearch(dataset, candidates, components, foldIds, model, setting
   checkInput(plan, dataset);
   for (const steps of candidates) checkFlat(steps, dataset);
   try {
-    return xengine().plsdaPathSearch(
-      JSON.stringify(candidates.map((steps) => JSON.parse(engineSteps(steps)))),
-      dataset.X,
-      dataset.rows,
-      dataset.cols,
-      Float64Array.from(dataset.axis),
-      labelJSON(classes),
-      foldIds,
-      Float64Array.from(components),
-      model.scale,
-      model.algorithm,
-      settings.scoring,
-      settings.direction ?? "auto",
-      settings.aggregation ?? "pooled",
-      settings.scoreTolerance ?? NaN,
-      settings.weights ?? new Float64Array(0),
-      settings.errorAction !== "error",
-    );
+    return core.searchClasses(xengine(), JSON.stringify(candidates.map((steps) => JSON.parse(engineSteps(steps)))), model, dataset, classes, foldIds, components, settings);
   } catch (error) {
     const message = error?.message ?? String(error);
     if (STEP_ERROR.test(message)) throw preprocessError(error, dataset);
@@ -12557,7 +12511,7 @@ function runClassSearch(dataset, candidates, components, foldIds, model, setting
 /** Pooled classification metrics of out-of-fold labels against the truth. */
 function classMetric(truth, predicted, metric, weights) {
   try {
-    return JSON.parse(engine.classificationMetric(labelJSON(truth), labelJSON(predicted), metric, weights ?? new Float64Array(0), ""));
+    return core.classMetric(engine, truth, predicted, metric, weights ?? undefined);
   } catch (error) {
     throw classError(error, "EVALUATE_FAILED");
   }
@@ -12586,29 +12540,23 @@ async function crossValidateClasses(template, dataset, options, plan) {
   // The engine's PLS-DA path search takes plain steps only.
   if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" }, plan);
-  try {
-    const summary = JSON.parse(search.summary);
-    const outOfFold = components.map((_, a) => Array.from(search.predictions(a), (k) => summary.classes[k]));
-    // An undefined metric (MCC with a constant prediction) is NaN, as PATworks' matthewsCorrelation and evaluate() give it (the engine writes null).
-    const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
-    return {
-      ...split,
-      ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: leakWarnings(dataset, { split, foldIds, names }),
-      numFolds: summary.numFolds,
-      foldIds: Array.from(foldIds),
-      scoring,
-      components: last.components,
-      predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: summary.classes, className: dataset.className, components: last.components }),
-      score: summary.rows[last.components - 1].selectionScore ?? NaN,
-      scores: Float64Array.from(summary.rows, (r) => r.selectionScore ?? NaN),
-      curve,
-      bestComponents: summary.bestNumComponents,
-      outOfFold,
-    };
-  } finally {
-    search.free();
-  }
+  const { summary, scores, outOfFold } = core.readClassSearch(search, last.components);
+  const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
+  return {
+    ...split,
+    ...(split.method === "groups" ? { foldNames: names } : {}),
+    warnings: leakWarnings(dataset, { split, foldIds, names }),
+    numFolds: summary.numFolds,
+    foldIds: Array.from(foldIds),
+    scoring,
+    components: last.components,
+    predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: summary.classes, className: dataset.className, components: last.components }),
+    score: scores[last.components - 1],
+    scores,
+    curve,
+    bestComponents: summary.bestNumComponents,
+    outOfFold,
+  };
 }
 
 /**
@@ -12670,7 +12618,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
       );
     },
   });
-  const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
+  const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
   const scores = curve[scoring];
   // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
   if (!scores.every(Number.isFinite)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");

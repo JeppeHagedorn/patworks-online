@@ -947,11 +947,17 @@ script all the same.
 
 ### The page and the API
 
-The page itself fits through `web/analysis.js`, which computes every number
-of latent variables at once for the plots; `patworks.js` fits one model at a
-time. Both are thin layers over the same WebAssembly engine, and the checks
-hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
-they are two layers, not one.
+The page and a script fit with the same code: `web/fit-core.js` makes the
+engine's calls (preprocessing and model, folds, every number of components
+from one fit, the class search, outlier statistics) and reads its answers.
+`web/analysis.js` (the page) and `web/patworks.js` both use it. What each adds
+is its own. The page computes the test set, the excluded rows and the
+statistics in one go. It lowers a number of components the calibration rows
+cannot give, leaves out an excluded spectrum that cannot be predicted, refuses
+PLS-DA with one class and scores by batch. `patworks.js` has the datasets, the
+typed errors, the warnings and every other step and model.
+`check_one_fit` holds the two to the same bits, and pins each case where the
+page decides otherwise than a script would.
 
 ## Sample selection: Kennard-Stone and DUPLEX
 
@@ -6709,6 +6715,7 @@ node tools/check_grid.mjs
 node tools/check_contract.mjs
 node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
+node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 ```
 
@@ -6785,6 +6792,13 @@ node tools/check_glucose.mjs
   fit of its own for every count (665 models, bit for bit) and with the page's
   fit, and `onError: "row"` in every model with the prediction of the good rows
   alone.
+- `tools/check_one_fit.mjs` compares the page's fit (`analyze()`) with the one
+  before `web/fit-core.js` (kept in `tools/page_fit_reference.mjs`, which calls
+  the engine itself), on 900 random studies and settings: every value bit for
+  bit, every refusal word for word. Then with `crossValidate`, `fit`,
+  `predictPath`, `evaluate`, `confusionMatrix`, `diagnostics` and `vip()`, bit
+  for bit; then each case where the page has a rule of its own. A changed last
+  digit must be found.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),
@@ -7044,7 +7058,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
