@@ -60,6 +60,9 @@
 //! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
 //! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
 //! | [`doe`]   | `+patworks/+doe/{modelMatrix,diagnostics,ResponseSurfaceModel,desirability,asca}.m` |
+//! | [`design`](mod@design) | `+patworks/+doe/design.m` (seven design families, run order) |
+//! | [`d_optimal`] | D-optimal row exchange, in place of the Statistics Toolbox's `candexch` |
+//! | [`design_space`](mod@design_space) | `+patworks/+doe/designSpaceMC.m`          |
 //! | [`sort`]  | the crate's only sorts: one shared copy each in WebAssembly   |
 //! | [`variable_selection`] | `+featureSelection/{CARSSelector,MCUVESelector,SPASelector}.m` |
 //! | [`covsel`] | `+featureSelection/CovSelSelector.m` (selection workflows)  |
@@ -106,6 +109,9 @@ pub mod contributions;
 pub mod control_chart;
 pub mod covsel;
 pub mod cv;
+pub mod d_optimal;
+pub mod design;
+pub mod design_space;
 pub mod detection;
 pub mod discriminant;
 pub mod doe;

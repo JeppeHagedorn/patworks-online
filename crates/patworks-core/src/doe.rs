@@ -274,7 +274,7 @@ pub fn model_matrix(
 
 /// The unpivoted Householder QR of a full-column-rank model matrix (as
 /// MATLAB's `qr(C, 0)`): the crate's [`Qr`].
-fn householder(a: &Mat) -> Qr {
+pub(crate) fn householder(a: &Mat) -> Qr {
     let columns: Vec<Vec<f64>> = (0..a.cols).map(|j| a.column(j)).collect();
     Qr::new(&columns)
 }
@@ -301,7 +301,7 @@ fn row_leverage(m: &Mat, r: &[f64]) -> Vec<f64> {
 
 /// All singular values (descending) and the rank at MATLAB's tolerance
 /// `max(size) * eps(max([s; 1]))`.
-fn singular_rank(m: &Mat) -> (Vec<f64>, usize, f64) {
+pub(crate) fn singular_rank(m: &Mat) -> (Vec<f64>, usize, f64) {
     let s = if m.rows == 0 || m.cols == 0 {
         Vec::new()
     } else {

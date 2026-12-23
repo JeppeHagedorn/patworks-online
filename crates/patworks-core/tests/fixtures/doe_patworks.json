@@ -1,0 +1,1632 @@
+{
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "note": "Transcribed from the MATLAB tests named in each case's source; data drawn with randn there are redrawn with NumPy's RandomState.",
+ "design": {
+  "fullFactorialContainsEveryKnownCorner": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "fullFactorialContainsEveryKnownCorner",
+    "lines": [
+     14,
+     17
+    ],
+    "matlab": [
+     "Family=\"full-factorial\",Randomize=false",
+     "[-1 -1;-1 1;1 -1;1 1],AbsTol=1e-14"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "full-factorial",
+    "randomize": false
+   }
+  },
+  "levelsCategoricalFactorsAndReplicatesAreExplicit": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "levelsCategoricalFactorsAndReplicatesAreExplicit",
+    "lines": [
+     25,
+     26,
+     28,
+     29,
+     30,
+     31
+    ],
+    "matlab": [
+     "Types=[\"continuous\",\"categorical\"],Bounds=[1 3;NaN NaN]",
+     "Levels={[1 2 3],[\"A\",\"B\"]}",
+     "Replicates=2,Randomize=false",
+     "height(plan.PhysicalRuns),12",
+     "numel(unique(plan.ReplicateGroup)),6",
+     "[ones(6,1);2*ones(6,1)]"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Dose",
+     "type": "continuous",
+     "bounds": [
+      1,
+      3
+     ],
+     "levels": [
+      1,
+      2,
+      3
+     ]
+    },
+    {
+     "name": "Catalyst",
+     "type": "categorical",
+     "levels": [
+      "A",
+      "B"
+     ]
+    }
+   ],
+   "options": {
+    "family": "full-factorial",
+    "replicates": 2,
+    "randomize": false
+   }
+  },
+  "centersForcedRowsAndBudgetHaveNoSilentOverrun": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "centersForcedRowsAndBudgetHaveNoSilentOverrun",
+    "lines": [
+     35,
+     37,
+     42,
+     43
+    ],
+    "matlab": [
+     "forced=table(35,5",
+     "ForcedRuns=forced,CenterPoints=2,NumRuns=7,Randomize=false",
+     "Family=\"full-factorial\",CenterPoints=2,NumRuns=5",
+     "'patworks:doe:RunBudget'"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "full-factorial",
+    "forcedRuns": [
+     [
+      35,
+      5
+     ]
+    ],
+    "centerPoints": 2,
+    "numRuns": 7,
+    "randomize": false
+   },
+   "also": [
+    {
+     "family": "full-factorial",
+     "centerPoints": 2,
+     "numRuns": 5
+    }
+   ],
+   "error": "patworks:doe:RunBudget"
+  },
+  "latinHypercubeHasOneValuePerStratum": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "latinHypercubeHasOneValuePerStratum",
+    "lines": [
+     47,
+     49
+    ],
+    "matlab": [
+     "Family=\"latin-hypercube\",NumRuns=9,Seed=15",
+     "repmat((0:8).',1,2)"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "latin-hypercube",
+    "numRuns": 9,
+    "seed": 15
+   }
+  },
+  "localSeedDoesNotConsumeTheCallerStream": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "localSeedDoesNotConsumeTheCallerStream",
+    "lines": [
+     56
+    ],
+    "matlab": [
+     "Family=\"latin-hypercube\",NumRuns=10,Seed=99"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "latin-hypercube",
+    "numRuns": 10,
+    "seed": 99
+   }
+  },
+  "runIDsDoNotDependOnRandomizedOrder": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "runIDsDoNotDependOnRandomizedOrder",
+    "lines": [
+     66,
+     68
+    ],
+    "matlab": [
+     "Family=\"full-factorial\",Seed=10",
+     "Family=\"full-factorial\",Seed=20"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "full-factorial",
+    "seed": 10
+   },
+   "also": [
+    {
+     "family": "full-factorial",
+     "seed": 20
+    }
+   ]
+  },
+  "blocksAndWholePlotsRemainContiguous": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "blocksAndWholePlotsRemainContiguous",
+    "lines": [
+     75,
+     78,
+     79
+    ],
+    "matlab": [
+     "Blocks=[1;1;1;1;2;2;2;2],HardToChange=\"Temperature\",Seed=8",
+     "sum(diff(sheet.Temperature(1:4))~=0),1",
+     "sum(diff(sheet.Temperature(5:8))~=0),1"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "full-factorial",
+    "replicates": 2,
+    "blocks": [
+     1,
+     1,
+     1,
+     1,
+     2,
+     2,
+     2,
+     2
+    ],
+    "hardToChange": [
+     "Temperature"
+    ],
+    "seed": 8
+   }
+  },
+  "constrainedMixtureLatticeStaysOnSimplex": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "constrainedMixtureLatticeStaysOnSimplex",
+    "lines": [
+     85,
+     87,
+     89
+    ],
+    "matlab": [
+     "Bounds=[.2 .8;0 .8;0 .8]",
+     "MixtureDegree=5,Randomize=false",
+     "AbsTol=1e-12"
+    ]
+   },
+   "factors": [
+    {
+     "name": "A",
+     "type": "mixture",
+     "bounds": [
+      0.2,
+      0.8
+     ],
+     "group": "mixture"
+    },
+    {
+     "name": "B",
+     "type": "mixture",
+     "bounds": [
+      0,
+      0.8
+     ],
+     "group": "mixture"
+    },
+    {
+     "name": "C",
+     "type": "mixture",
+     "bounds": [
+      0,
+      0.8
+     ],
+     "group": "mixture"
+    }
+   ],
+   "options": {
+    "family": "mixture",
+    "mixtureDegree": 5,
+    "randomize": false
+   }
+  },
+  "constraintsCannotBeSilentlyIgnored": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "constraintsCannotBeSilentlyIgnored",
+    "lines": [
+     96,
+     97
+    ],
+    "matlab": [
+     "ConstraintFcn=@(runs) runs.Temperature<0",
+     "'patworks:doe:NoFeasibleRuns'"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "full-factorial"
+   },
+   "error": "patworks:doe:NoFeasibleRuns",
+   "constraint": "Temperature<0"
+  },
+  "rankDeficientDOptimalCandidateSetFailsClearly": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "rankDeficientDOptimalCandidateSetFailsClearly",
+    "lines": [
+     100,
+     103,
+     104,
+     105
+    ],
+    "matlab": [
+     "candidates=table([20;20;20],[4;6;8]",
+     "Family=\"d-optimal\",NumRuns=3",
+     "Candidates=candidates,Model=\"linear\"",
+     "'patworks:doe:RankDeficient'"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "d-optimal",
+    "numRuns": 3,
+    "candidates": [
+     [
+      20,
+      4
+     ],
+     [
+      20,
+      6
+     ],
+     [
+      20,
+      8
+     ]
+    ],
+    "model": "linear"
+   },
+   "error": "patworks:doe:RankDeficient"
+  },
+  "fractionalFactorialUsesAnExplicitGenerator": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "fractionalFactorialUsesAnExplicitGenerator",
+    "lines": [
+     113,
+     115,
+     116
+    ],
+    "matlab": [
+     "Generators=\"a b ab\",Randomize=false",
+     "verifySize(coded,[4 3])",
+     "coded(:,3),coded(:,1).*coded(:,2),AbsTol=1e-14"
+    ]
+   },
+   "factors": [
+    {
+     "name": "A",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "B",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "C",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    }
+   ],
+   "options": {
+    "family": "fractional-factorial",
+    "generators": "a b ab",
+    "randomize": false
+   }
+  },
+  "centralCompositeUsesBoundedFaceCenteredAxialPoints": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "centralCompositeUsesBoundedFaceCenteredAxialPoints",
+    "lines": [
+     122,
+     124,
+     125,
+     126
+    ],
+    "matlab": [
+     "Family=\"central-composite\",CenterPoints=2,Randomize=false",
+     "height(plan.PhysicalRuns),10",
+     "abs(coded),1+1e-14",
+     "sum(all(coded==0,2)),2"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "central-composite",
+    "centerPoints": 2,
+    "randomize": false
+   }
+  },
+  "boxBehnkenUsesTheInstalledStatisticsEngine": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "boxBehnkenUsesTheInstalledStatisticsEngine",
+    "lines": [
+     134,
+     135,
+     136
+    ],
+    "matlab": [
+     "CenterPoints=1,Randomize=false",
+     "height(plan.PhysicalRuns),13",
+     "sum(all(plan.CodedRuns{:,:}==0,2)),1"
+    ]
+   },
+   "factors": [
+    {
+     "name": "A",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "B",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "C",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    }
+   ],
+   "options": {
+    "family": "box-behnken",
+    "centerPoints": 1,
+    "randomize": false
+   }
+  },
+  "dOptimalRetainsForcedRowsAndFitsTheRunBudget": {
+   "source": {
+    "file": "tests/DOEDesignTest.m",
+    "test": "dOptimalRetainsForcedRowsAndFitsTheRunBudget",
+    "lines": [
+     141,
+     143,
+     145,
+     146,
+     149,
+     150
+    ],
+    "matlab": [
+     "candidates=table([20;20;50;50;80;80],[4;8;4;8;4;8]",
+     "forced=table(35,5",
+     "Family=\"d-optimal\",NumRuns=5,Candidates=candidates",
+     "ForcedRuns=forced,Model=\"linear\",Seed=9",
+     "plan.Diagnostics.Rank,3",
+     "verifyFalse(plan.Provenance.GlobalOptimumCertified)"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    },
+    {
+     "name": "pH",
+     "type": "continuous",
+     "bounds": [
+      4,
+      8
+     ]
+    }
+   ],
+   "options": {
+    "family": "d-optimal",
+    "numRuns": 5,
+    "candidates": [
+     [
+      20,
+      4
+     ],
+     [
+      20,
+      8
+     ],
+     [
+      50,
+      4
+     ],
+     [
+      50,
+      8
+     ],
+     [
+      80,
+      4
+     ],
+     [
+      80,
+      8
+     ]
+    ],
+    "forcedRuns": [
+     [
+      35,
+      5
+     ]
+    ],
+    "model": "linear",
+    "seed": 9
+   }
+  },
+  "sixFactorBoxBehnkenFitsItsActualFortyEightRunBudget": {
+   "source": {
+    "file": "tests/DOEBudgetBoundaryTest.m",
+    "test": "sixFactorBoxBehnkenFitsItsActualFortyEightRunBudget",
+    "lines": [
+     16,
+     17
+    ],
+    "matlab": [
+     "CenterPoints=0,MaxCandidates=50,Randomize=false",
+     "height(plan.PhysicalRuns),48"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Factor1",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor2",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor3",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor4",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor5",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor6",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    }
+   ],
+   "options": {
+    "family": "box-behnken",
+    "maxCandidates": 50,
+    "randomize": false
+   }
+  },
+  "aCapBelowTheActualBoxBehnkenSizeStillRejects": {
+   "source": {
+    "file": "tests/DOEBudgetBoundaryTest.m",
+    "test": "aCapBelowTheActualBoxBehnkenSizeStillRejects",
+    "lines": [
+     25,
+     26
+    ],
+    "matlab": [
+     "CenterPoints=0,MaxCandidates=47",
+     "'patworks:doe:CandidateBudget'"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Factor1",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor2",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor3",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor4",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor5",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    },
+    {
+     "name": "Factor6",
+     "type": "continuous",
+     "bounds": [
+      -1,
+      1
+     ]
+    }
+   ],
+   "options": {
+    "family": "box-behnken",
+    "maxCandidates": 47
+   },
+   "error": "patworks:doe:CandidateBudget"
+  }
+ },
+ "designSpace": {
+  "designSpaceJointProbabilityUsesResidualCovariance": {
+   "source": {
+    "file": "tests/MonteCarloSuiteTest.m",
+    "test": "designSpaceJointProbabilityUsesResidualCovariance",
+    "lines": [
+     43,
+     44,
+     45,
+     47,
+     48,
+     50,
+     55,
+     56,
+     57,
+     69,
+     71,
+     72,
+     73
+    ],
+    "matlab": [
+     "RandStream('mrg32k3a', 'Seed', 3)",
+     "Bounds=[0 10]",
+     "table(linspace(0, 10, 30).'",
+     "noise = 0.2*[z(:,1), 0.9*z(:,1) + sqrt(1 - 0.81)*z(:,2)];",
+     "[1 + 0.5*runs.Temperature, 2 - 0.3*runs.Temperature]",
+     "point = 3;",
+     "nu = 30 - 2 - 2 + 1;",
+     "scale = sqrt((1 + details.Leverage)*diag(S).'/nu);",
+     "usl = yhat + 1.1*scale;",
+     "NumSimulations=40000, Seed=11",
+     "joint, AbsTol=0.008",
+     "marginal, AbsTol=0.008",
+     "joint - prod(marginal), 0.05"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      0,
+      10
+     ]
+    }
+   ],
+   "runs": [
+    [
+     0.0
+    ],
+    [
+     0.3448275862068966
+    ],
+    [
+     0.6896551724137931
+    ],
+    [
+     1.0344827586206897
+    ],
+    [
+     1.3793103448275863
+    ],
+    [
+     1.7241379310344829
+    ],
+    [
+     2.0689655172413794
+    ],
+    [
+     2.413793103448276
+    ],
+    [
+     2.7586206896551726
+    ],
+    [
+     3.1034482758620694
+    ],
+    [
+     3.4482758620689657
+    ],
+    [
+     3.793103448275862
+    ],
+    [
+     4.137931034482759
+    ],
+    [
+     4.482758620689656
+    ],
+    [
+     4.827586206896552
+    ],
+    [
+     5.172413793103448
+    ],
+    [
+     5.517241379310345
+    ],
+    [
+     5.862068965517242
+    ],
+    [
+     6.206896551724139
+    ],
+    [
+     6.551724137931035
+    ],
+    [
+     6.8965517241379315
+    ],
+    [
+     7.241379310344828
+    ],
+    [
+     7.586206896551724
+    ],
+    [
+     7.931034482758621
+    ],
+    [
+     8.275862068965518
+    ],
+    [
+     8.620689655172415
+    ],
+    [
+     8.965517241379311
+    ],
+    [
+     9.310344827586208
+    ],
+    [
+     9.655172413793103
+    ],
+    [
+     10.0
+    ]
+   ],
+   "y": [
+    [
+     1.3577256946860636,
+     2.3600071717422937
+    ],
+    [
+     1.1917132867178502,
+     1.751465740871068
+    ],
+    [
+     1.2893499457040167,
+     1.7122464010243272
+    ],
+    [
+     1.5006930830138527,
+     1.6201010539908154
+    ],
+    [
+     1.6808915386186074,
+     1.5367167227686052
+    ],
+    [
+     1.599296014844705,
+     1.323382556280214
+    ],
+    [
+     2.2107463670621956,
+     1.6869847168461902
+    ],
+    [
+     2.21690328015951,
+     1.2495891654577802
+    ],
+    [
+     2.2702383553036802,
+     0.9394302357898485
+    ],
+    [
+     2.7481976247826667,
+     1.1498028048146531
+    ],
+    [
+     2.4871286256304486,
+     0.734280723929036
+    ],
+    [
+     3.193781395152849,
+     1.1502121151733533
+    ],
+    [
+     2.864208489256086,
+     0.5121820583340062
+    ],
+    [
+     3.366428303577394,
+     0.7537232771180199
+    ],
+    [
+     3.2600258333844296,
+     0.3932799814271889
+    ],
+    [
+     3.7352181498327983,
+     0.7546593341197037
+    ],
+    [
+     3.509796023863985,
+     0.06627562674692805
+    ],
+    [
+     3.7702812638433056,
+     -0.11418936843706684
+    ],
+    [
+     3.9186898715229117,
+     -0.11761094886757845
+    ],
+    [
+     4.500657660757011,
+     0.22529877503315754
+    ],
+    [
+     4.123618772901917,
+     -0.3047810385774412
+    ],
+    [
+     4.549435503283066,
+     -0.38850604229223895
+    ],
+    [
+     4.673773519939022,
+     -0.4345714728646144
+    ],
+    [
+     4.790740781826851,
+     -0.5340187680570863
+    ],
+    [
+     4.688279480967438,
+     -0.9107879570494035
+    ],
+    [
+     5.5129815159635065,
+     -0.329488684852379
+    ],
+    [
+     5.7043961206766545,
+     -0.39259520752791816
+    ],
+    [
+     5.952681040191612,
+     -0.6228368779530766
+    ],
+    [
+     5.996752888307988,
+     -0.9065302989026719
+    ],
+    [
+     5.879422979198556,
+     -1.2754191220700943
+    ]
+   ],
+   "model": "linear",
+   "specs": [
+    [
+     "-Infinity",
+     3.727198419259468
+    ],
+    [
+     "-Infinity",
+     0.7152680536517002
+    ]
+   ],
+   "options": {
+    "gridSize": 5,
+    "numSimulations": 40000,
+    "seed": 11
+   },
+   "point": 2,
+   "joint": 0.8233023495780935,
+   "marginal": [
+    0.8594783207723671,
+    0.8594783207723671
+   ],
+   "absTol": 0.008
+  },
+  "designSpaceMCAndPlotCaptureJointMultiCQACompliance": {
+   "source": {
+    "file": "tests/MonteCarloSuiteTest.m",
+    "test": "designSpaceMCAndPlotCaptureJointMultiCQACompliance",
+    "lines": [
+     77,
+     79,
+     80,
+     83,
+     84,
+     87,
+     88,
+     92,
+     93
+    ],
+    "matlab": [
+     "testSupport.seed(3102)",
+     "Bounds=[50 90; 100 300]",
+     "meshgrid(linspace(50, 90, 5), linspace(100, 300, 5))",
+     "y1 = 98 - 0.015*(runs.Temperature - 70).^2 - 0.0004*(runs.Speed - 200).^2 + 0.25*randn(stream, 25, 1);",
+     "y2 = 0.8 + 0.03*(runs.Temperature - 50) + 0.08*randn(stream, 25, 1);",
+     "[95 102; 0.5 1.7]",
+     "GridSize=25, NumSimulations=2000, MinProbability=0.90",
+     "DesignSpaceFraction, 0.05",
+     "DesignSpaceFraction, 0.95"
+    ]
+   },
+   "factors": [
+    {
+     "name": "Temperature",
+     "type": "continuous",
+     "bounds": [
+      50,
+      90
+     ]
+    },
+    {
+     "name": "Speed",
+     "type": "continuous",
+     "bounds": [
+      100,
+      300
+     ]
+    }
+   ],
+   "runs": [
+    [
+     50.0,
+     100.0
+    ],
+    [
+     50.0,
+     150.0
+    ],
+    [
+     50.0,
+     200.0
+    ],
+    [
+     50.0,
+     250.0
+    ],
+    [
+     50.0,
+     300.0
+    ],
+    [
+     60.0,
+     100.0
+    ],
+    [
+     60.0,
+     150.0
+    ],
+    [
+     60.0,
+     200.0
+    ],
+    [
+     60.0,
+     250.0
+    ],
+    [
+     60.0,
+     300.0
+    ],
+    [
+     70.0,
+     100.0
+    ],
+    [
+     70.0,
+     150.0
+    ],
+    [
+     70.0,
+     200.0
+    ],
+    [
+     70.0,
+     250.0
+    ],
+    [
+     70.0,
+     300.0
+    ],
+    [
+     80.0,
+     100.0
+    ],
+    [
+     80.0,
+     150.0
+    ],
+    [
+     80.0,
+     200.0
+    ],
+    [
+     80.0,
+     250.0
+    ],
+    [
+     80.0,
+     300.0
+    ],
+    [
+     90.0,
+     100.0
+    ],
+    [
+     90.0,
+     150.0
+    ],
+    [
+     90.0,
+     200.0
+    ],
+    [
+     90.0,
+     250.0
+    ],
+    [
+     90.0,
+     300.0
+    ]
+   ],
+   "y": [
+    [
+     88.07576749195368,
+     0.67180663306453
+    ],
+    [
+     91.50272266084139,
+     0.7628246774207789
+    ],
+    [
+     91.6273407360972,
+     0.8680066393265387
+    ],
+    [
+     91.0323884634264,
+     0.9341709992041601
+    ],
+    [
+     88.22447795145402,
+     0.8014102877663261
+    ],
+    [
+     92.55877973932833,
+     0.9763699034424447
+    ],
+    [
+     95.60817072176664,
+     0.986917360311384
+    ],
+    [
+     96.67382741211708,
+     1.1175319570713997
+    ],
+    [
+     95.23196019788318,
+     1.0604067182235
+    ],
+    [
+     92.88755788425298,
+     1.080023651396651
+    ],
+    [
+     93.97687590384363,
+     1.2637521993022474
+    ],
+    [
+     96.88461187849197,
+     1.2989294431470058
+    ],
+    [
+     98.36714129414973,
+     1.453434894275256
+    ],
+    [
+     96.88765868972717,
+     1.307599391667831
+    ],
+    [
+     94.38498975915465,
+     1.2788962714629544
+    ],
+    [
+     92.49728451311803,
+     1.626907102678887
+    ],
+    [
+     94.94076088154523,
+     1.6157102478131338
+    ],
+    [
+     96.39408646208996,
+     1.645146156440452
+    ],
+    [
+     95.39192710983913,
+     1.6750323561099705
+    ],
+    [
+     92.57062219657911,
+     1.5746154967114556
+    ],
+    [
+     88.10573079356658,
+     2.0254545130506765
+    ],
+    [
+     90.93491276625711,
+     2.000476689204936
+    ],
+    [
+     91.82689947487927,
+     1.955793252151436
+    ],
+    [
+     91.20343779672571,
+     2.1630851220831557
+    ],
+    [
+     88.09259386666244,
+     1.991562508856733
+    ]
+   ],
+   "model": "quadratic",
+   "specs": [
+    [
+     95,
+     102
+    ],
+    [
+     0.5,
+     1.7
+    ]
+   ],
+   "options": {
+    "gridSize": 25,
+    "numSimulations": 2000,
+    "minProbability": 0.9,
+    "responseNames": [
+     "Assay",
+     "Impurity"
+    ],
+    "seed": 77
+   }
+  },
+  "designSpaceClosesUnvariedMixtureFactors": {
+   "source": {
+    "file": "tests/AxisAndBugFixesTest.m",
+    "test": "designSpaceClosesUnvariedMixtureFactors",
+    "lines": [
+     328,
+     329,
+     335,
+     336,
+     341
+    ],
+    "matlab": [
+     "[1 4], PlotFactors=[\"A\", \"T\"]",
+     "GridSize=11, NumSimulations=200, Seed=3",
+     "a >= 0.4 - 1e-9",
+     "(1 - a(feasible))/2, AbsTol=1e-12",
+     "height(runs), 18"
+    ]
+   },
+   "data": {
+    "file": "tests/AxisAndBugFixesTest.m",
+    "test": "mixtureModel",
+    "lines": [
+     368,
+     369,
+     370,
+     375,
+     376
+    ],
+    "matlab": [
+     "Bounds=[0 1; 0 0.3; 0 0.3; 20 80]",
+     "blends = [1 0 0; 0.7 0.3 0; 0.7 0 0.3; 0.4 0.3 0.3; 0.7 0.15 0.15; 0.85 0.15 0];",
+     "levels = [20; 50; 80];",
+     "noise = 0.01*sin(1:height(runs)).';",
+     "y = 2*runs.A + 3*runs.B + runs.C + 0.01*runs.T + noise;"
+    ]
+   },
+   "rFactor": {
+    "file": "tests/AxisAndBugFixesTest.m",
+    "test": "responseSurfaceKeepsItsExactRFactor",
+    "lines": [
+     348
+    ],
+    "matlab": [
+     "inv(X.'*X), RelTol=1e-9, AbsTol=1e-12"
+    ]
+   },
+   "factors": [
+    {
+     "name": "A",
+     "type": "mixture",
+     "bounds": [
+      0,
+      1
+     ],
+     "group": "mixture"
+    },
+    {
+     "name": "B",
+     "type": "mixture",
+     "bounds": [
+      0,
+      0.3
+     ],
+     "group": "mixture"
+    },
+    {
+     "name": "C",
+     "type": "mixture",
+     "bounds": [
+      0,
+      0.3
+     ],
+     "group": "mixture"
+    },
+    {
+     "name": "T",
+     "type": "continuous",
+     "bounds": [
+      20,
+      80
+     ]
+    }
+   ],
+   "runs": [
+    [
+     1,
+     0,
+     0,
+     20
+    ],
+    [
+     0.7,
+     0.3,
+     0,
+     20
+    ],
+    [
+     0.7,
+     0,
+     0.3,
+     20
+    ],
+    [
+     0.4,
+     0.3,
+     0.3,
+     20
+    ],
+    [
+     0.7,
+     0.15,
+     0.15,
+     20
+    ],
+    [
+     0.85,
+     0.15,
+     0,
+     20
+    ],
+    [
+     1,
+     0,
+     0,
+     50
+    ],
+    [
+     0.7,
+     0.3,
+     0,
+     50
+    ],
+    [
+     0.7,
+     0,
+     0.3,
+     50
+    ],
+    [
+     0.4,
+     0.3,
+     0.3,
+     50
+    ],
+    [
+     0.7,
+     0.15,
+     0.15,
+     50
+    ],
+    [
+     0.85,
+     0.15,
+     0,
+     50
+    ],
+    [
+     1,
+     0,
+     0,
+     80
+    ],
+    [
+     0.7,
+     0.3,
+     0,
+     80
+    ],
+    [
+     0.7,
+     0,
+     0.3,
+     80
+    ],
+    [
+     0.4,
+     0.3,
+     0.3,
+     80
+    ],
+    [
+     0.7,
+     0.15,
+     0.15,
+     80
+    ],
+    [
+     0.85,
+     0.15,
+     0,
+     80
+    ]
+   ],
+   "y": [
+    [
+     2.2084147098480793
+    ],
+    [
+     2.5090929742682566
+    ],
+    [
+     1.9014112000805985
+    ],
+    [
+     2.192431975046921
+    ],
+    [
+     2.1904107572533684
+    ],
+    [
+     2.347205845018011
+    ],
+    [
+     2.506569865987188
+    ],
+    [
+     2.8098935824662337
+    ],
+    [
+     2.2041211848524176
+    ],
+    [
+     2.4945597888911064
+    ],
+    [
+     2.490000097934493
+    ],
+    [
+     2.6446342708199957
+    ],
+    [
+     2.804201670368266
+    ],
+    [
+     3.109906073556948
+    ],
+    [
+     2.5065028784015713
+    ],
+    [
+     2.797120966833349
+    ],
+    [
+     2.790386025081204
+    ],
+    [
+     2.9424901275322832
+    ]
+   ],
+   "model": "linear",
+   "specs": [
+    [
+     1,
+     4
+    ]
+   ],
+   "options": {
+    "gridSize": 11,
+    "numSimulations": 200,
+    "seed": 3,
+    "plotFactors": [
+     "A",
+     "T"
+    ]
+   }
+  }
+ }
+}
