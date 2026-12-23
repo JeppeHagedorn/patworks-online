@@ -60,6 +60,7 @@ const state = {
   batchWhole: true, // keep batches whole in the cross-validation
   batchUnit: "batch", // the error's unit: "batch", "row" or "mean" (batches.js BATCH_UNITS)
   batchReason: null, // { text, for }: why a design may split batches, and the design it was typed for
+  batchUnitOf: null, // the older design by row (designSignature) that brought "row" as its unit; null: the unit is the default, or a person's choice
 };
 
 let study = null;
@@ -2655,8 +2656,8 @@ const OLDER_STUDY = "the design of this study's earlier results in this browser"
 /** A reason a person typed, or null: the page's own two are only for the design an old file or study came with. */
 const typedReason = (text) => (text && text !== OLDER_FILE && text !== OLDER_STUDY ? text : null);
 // The settings of `state` about batches, which a fit's request keeps with it.
-const BATCH_SETTINGS = ["batchSource", "batchWhole", "batchUnit", "batchReason"];
-const BATCH_DEFAULTS = Object.freeze({ batchSource: "column", batchWhole: true, batchUnit: "batch", batchReason: null });
+const BATCH_SETTINGS = ["batchSource", "batchWhole", "batchUnit", "batchReason", "batchUnitOf"];
+const BATCH_DEFAULTS = Object.freeze({ batchSource: "column", batchWhole: true, batchUnit: "batch", batchReason: null, batchUnitOf: null });
 const batchSettingsOf = (from = state) => Object.fromEntries(BATCH_SETTINGS.map((key) => [key, from[key]]));
 
 // What opening a study with batches replaced, for the next study: the design in use before (`design`), and
@@ -2749,8 +2750,13 @@ function designSignature({ of = study, source = state.batchSource } = {}) {
 /** The reason in force for the design asked for, or null. */
 const reasonInForce = () => (state.batchReason?.for === designSignature() ? state.batchReason.text : null);
 const useReason = (text) => (state.batchReason = { text, for: designSignature() });
-/** The page's own reason, for a design by row from before it checked batches. (A study of one batch needs none: only labelled.) */
-const useOlderReason = (text) => batchSituation()?.kind !== "one" && useReason(text);
+/** A design by row from before the page checked batches: every row equal, as it was then, for as long as this very design is in use (batchRequest). */
+const useOlderUnit = () => Object.assign(state, { batchUnit: "row", batchUnitOf: designSignature() });
+/** ... and the page's own reason for it. (A study of one batch needs none: only labelled.) */
+const useOlderReason = (text) => {
+  useOlderUnit();
+  if (batchSituation()?.kind !== "one") useReason(text);
+};
 
 /**
  * The batches as the fit about to run uses them (result.request.batch), with
@@ -2761,6 +2767,8 @@ function batchRequest() {
   const situation = batchSituation();
   if (!situation) return null;
   const { kind, labels, count } = situation;
+  // The unit of an older design is not a person's choice: another design (batches kept whole, a new split) has the default.
+  if (state.batchUnitOf) state.batchUnit = state.batchUnitOf === designSignature() ? "row" : BATCH_DEFAULTS.batchUnit;
   const whole = kind === "batches" && state.batchWhole;
   if (whole && state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, MAX_FOLDS, count));
   // The van der Voet rule has no form for the mean of the batches' errors: the lowest RMSECV, which the page says.
@@ -2860,6 +2868,7 @@ function carryReason(text) {
   const kept = keptDesign(designSignature())?.reason;
   const reason = typedReason(kept) ?? text ?? kept;
   if (reason) useReason(reason);
+  if (reason && !typedReason(reason)) useOlderUnit();
 }
 
 /** What analyze() needs of the batches: the folds of a whole design, the codes of every row (one coding for both sets), the unit. */
@@ -3012,7 +3021,7 @@ function settingsOfKey(key) {
 // checks batches first fitted it (what its logs hold from before then has the row-wise design of that
 // time); `whole`, whether its batches were ever kept whole; and `rows`, the designs by row it was fitted
 // with (the latest last), which a model's key does not tell apart: { for: designSignature(), source, unit,
-// reason }. Every split of the file is in the same list (a signature names its study).
+// reason, and unitOlder: its unit came with an older design, no one chose it }. Every split of the file is in the same list (a signature names its study).
 const designsKey = (baseKey) => `patworks-online:${baseKey}:batch-designs:v1`;
 const MAX_KEPT_DESIGNS = 50;
 const heldDesigns = new Map(); // base study key -> what could not be stored (storage full or missing)
@@ -3021,7 +3030,7 @@ function readDesigns() {
   const raw = heldDesigns.get(baseKey) ?? readJson(designsKey(baseKey));
   const rows = (Array.isArray(raw?.rows) ? raw.rows : [])
     .filter((d) => d && typeof d.for === "string" && d.for.length <= 1000 && ["column", "none"].includes(d.source) && BATCH_UNITS.includes(d.unit))
-    .map((d) => ({ for: d.for, source: d.source, unit: d.unit, reason: cleanReason(d.reason) || null }));
+    .map((d) => ({ for: d.for, source: d.source, unit: d.unit, reason: cleanReason(d.reason) || null, ...(d.unitOlder === true ? { unitOlder: true } : {}) }));
   return { since: cleanTime(raw?.since), whole: raw?.whole === true, rows };
 }
 /** The design by row last fitted here for one of these signatures, or null. */
@@ -3036,7 +3045,7 @@ function keepDesign({ kind, whole, reason, settings }) {
   const baseKey = splitBase().info.key;
   const held = readDesigns();
   if (reason && !typedReason(reason) && held.rows.some((d) => d.for === designSignature() && typedReason(d.reason))) return;
-  const mine = { for: designSignature(), source: settings.batchSource, unit: settings.batchUnit, reason };
+  const mine = { for: designSignature(), source: settings.batchSource, unit: settings.batchUnit, reason, ...(settings.batchUnitOf === designSignature() ? { unitOlder: true } : {}) };
   const next = { since: held.since ?? new Date().toISOString(), whole: held.whole || whole, rows: whole ? held.rows : [...held.rows.filter((d) => d.for !== mine.for), mine].slice(-MAX_KEPT_DESIGNS) };
   if (JSON.stringify(next) === JSON.stringify(held)) return;
   try {
@@ -3084,6 +3093,7 @@ function openBatchDesign() {
   if (kept) {
     Object.assign(state, { batchSource: kept.source, batchUnit: kept.unit });
     if (kept.reason) useReason(kept.reason);
+    if (kept.unitOlder) useOlderUnit();
     // (Back from No batches, the column's batches are kept whole.)
     if (kept.source === "none") state.batchWhole = true;
   } else if (at && designs.since && at >= designs.since) state.batchUnit = "batch";
@@ -3201,7 +3211,7 @@ function bindBatchControls() {
   });
   $("batch-unit").addEventListener("change", (event) => {
     if (!BATCH_UNITS.includes(event.target.value)) return;
-    state.batchUnit = event.target.value;
+    Object.assign(state, { batchUnit: event.target.value, batchUnitOf: null });
     compute();
   });
   const anyway = () => {
@@ -4401,7 +4411,7 @@ async function openAnalysis(file) {
       undoBatches = setBatches(fileBatches);
       if (read) batchNote = `Its batches are not those of the column "${info().batches.read.batches.name}" in the file opened here; the saved ones are used.`;
     }
-    Object.assign(state, { batchSource: fileBatches.set ? "column" : "none", batchWhole: fileBatches.whole, batchUnit: fileBatches.unit, batchReason: null });
+    Object.assign(state, { batchSource: fileBatches.set ? "column" : "none", batchWhole: fileBatches.whole, batchUnit: fileBatches.unit, batchReason: null, batchUnitOf: null });
   } else {
     if (info().batches?.byId) undoBatches = setBatches(null);
     Object.assign(state, BATCH_DEFAULTS, { batchWhole: false, batchUnit: "row" });
@@ -4427,7 +4437,11 @@ async function openAnalysis(file) {
   if (offAxis.length) ignored.push(`excludedRanges (${offAxis.slice(0, 3).map(([a, c]) => `${a}–${c}`).join(", ")}: outside the spectra)`);
   const excludedAfter = excludedIdsOf(state.excluded);
   // The reason belongs to the design just set. (A file with batches whose design splits some and gives no reason is refused by the fit.)
-  if (fileBatches?.reason) useReason(fileBatches.reason);
+  // (Saved again with the page's own reason, an older design still has the unit it came with, if that is its unit.)
+  if (fileBatches?.reason) {
+    if (fileBatches.unit === "row" && !typedReason(fileBatches.reason)) useOlderUnit();
+    useReason(fileBatches.reason);
+  }
   else if (info().batches && !fileBatches) useOlderReason(OLDER_FILE);
 
   // Blind state. While the test set is hidden here, opening a file keeps it

@@ -4755,7 +4755,9 @@ has the field `b:` and a digest of which rows share a batch at the end of its
 key. The unit and the reason are not in the key; they change no fitted
 number. A saved analysis lists `"batches"` in `requires`. A file from before
 opens with its own design by row, labelled, and so does a study this browser
-has logs of. The settings such a study brings with it are its own: the study
+has logs of. Such a design has every row equal, as it had then; with any
+other design (batches kept whole, a new split) the unit is every batch equal
+again, unless you chose one. The settings such a study brings with it are its own: the study
 opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
 the model fitted at opening is not one whose test results were
 seen here, the test set is hidden again. The Monitoring view fits a file with

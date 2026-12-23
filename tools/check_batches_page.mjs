@@ -912,6 +912,72 @@ section("The page's own reason is for the old design only");
     check("... opened again: the typed reason, batches, unit and test result", [locked[0], await says()], [`typed for ${source}`, locked]);
     await typed.close();
   }
+
+  // The unit an old file or study comes with, every row equal, is for its own design: no one chose it for another.
+  /** [whole batches, the unit of the model on screen, the unit under Batches, test rows of a split chosen here]. */
+  const units = async (p) => {
+    const { batch } = await numbers(p);
+    return [batch.whole, batch.unit, await p.$eval("#batch-unit", (e) => e.value), await p.evaluate(() => globalThis.patworksPage.split().split?.testIds.length ?? null)];
+  };
+  const older = await browser.newContext(options);
+  const oldAgain = async () => {
+    const page = await reopen(older);
+    await openSaved(page, oldFile);
+    return page;
+  };
+  p = await oldAgain();
+  check("unit: an old file has every row equal, as then", await units(p), [false, "row", "row", null]);
+  await tick(p, "batch-whole", true);
+  check("unit: ... batches kept whole for the first time: every batch equal", await units(p), [true, "batch", "batch", null]);
+  await tick(p, "batch-whole", false);
+  check("unit: ... back to its own design: its own unit", await units(p), [false, "row", "row", null]);
+  await choose(p, "batch-unit", "batch");
+  await choose(p, "batch-unit", "row");
+  await tick(p, "batch-whole", true);
+  check("unit: ... every row equal, chosen by the person, stays", await units(p), [true, "row", "row", null]);
+  await p.close();
+  await older.close();
+  // Its unit is still no one's choice once a reason was typed for its design and the study is opened again; a new split has the default.
+  const later = await browser.newContext(options);
+  p = await reopen(later);
+  await openSaved(p, oldFile);
+  await p.evaluate(() => (document.getElementById("batch-reason").value = ""));
+  await apply(p); // (refused: the page asks for a reason)
+  await giveReason(p, "one tank");
+  check("unit: a reason typed for an old file's design: its unit stays", await units(p), [false, "row", "row", null]);
+  await lock(p);
+  await p.close();
+  p = await reopen(later);
+  check("unit: ... opened again: the same", [await units(p), (await numbers(p)).batch.reason], [[false, "row", "row", null], "one tank"]);
+  check("unit: ... then a new split, for that reason: every batch equal", [/^Split applied/.test(await apply(p)), await units(p), (await numbers(p)).batch.reason], [true, [false, "batch", "batch", 12], "one tank"]);
+  await later.close();
+  const studyUnit = await madeBefore((p) => openCsv(p, FILE));
+  p = await reopen(studyUnit.context);
+  check("unit: an older study: every row equal", await units(p), [false, "row", "row", null]);
+  await p.click("#split-toggle");
+  await tick(p, "batch-whole", true);
+  check("unit: ... and every batch equal with whole batches and in a new split", [await units(p), /^Split applied/.test(await apply(p)), await units(p)], [[true, "batch", "batch", null], true, [true, "batch", "batch", 12]]);
+  await studyUnit.context.close();
+
+  // Calibration rows of one batch: no fold divides it, so nothing is asked, and the page's own words must not stand as a typed reason.
+  // A split that would leave one batch is refused before that; giving back the file's roles after an older split can.
+  const plain = await openPage();
+  await openCsv(plain, csv({}), "plain.csv");
+  await apply(plain);
+  const tested = new Set(await plain.evaluate(() => globalThis.patworksPage.split().split.testIds));
+  await plain.context().close();
+  const ALONE = csv({ batch: (i, role) => (tested.has(`${role === "calibration" ? "C" : "T"}${i + 1}`) ? `B${i % 2}` : "A") });
+  const alone = await madeBefore((p) => openCsv(p, ALONE, "alone.csv").then(() => save(p)));
+  p = await reopen(alone.context, ALONE, "alone.csv");
+  await openSaved(p, alone.made);
+  check("an old file, then a split whose calibration rows are one batch: refused", [/^Not applied: 1 batch would be left, and a study with batches needs at least 2/.test(await apply(p)), await design(p)], [true, [null, false, true, PAGE_FILE, false]]);
+  await alone.context.close();
+  const back = await madeBefore((p) => openCsv(p, ONE, "one.csv").then(() => apply(p)));
+  p = await reopen(back.context, ONE, "one.csv");
+  check("an older split of a file whose calibration rows are one batch", await design(p), [12, false, true, PAGE_STUDY, false]);
+  await openCard(p);
+  check("... the file's roles are back: without a reason, and with the default unit", [/^The file's roles are back/.test(await chosen(p, "#split-restore")), await design(p), await p.evaluate(() => globalThis.patworksPage.state().batchUnit)], [true, [null, false, false, null, false], "batch"]);
+  await back.context.close();
   await context.close();
 }
 
