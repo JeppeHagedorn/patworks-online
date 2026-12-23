@@ -9322,24 +9322,17 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
   const foldScores = [];
   const pooledRows = [];
   const pooledValues = [];
-  for (let k = 0; k < design.splits.length; k++) {
-    const { trainIndices, testIndices } = design.splits[k];
-    let fitted;
-    let values;
-    try {
-      fitted = await template.fit(dataset.take(trainIndices));
-      values = Float64Array.from((await fitted.predict(dataset.take(testIndices))).values);
-    } catch (error) {
-      const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
-      throw new PatworksError(e.code === "FIT_FAILED" || e.code === "PREDICT_FAILED" ? "CV_FAILED" : e.code, `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
-    } finally {
-      fitted?.dispose?.();
-    }
+  const onSplit = async (p, testIndices) => {
+    const values = Float64Array.from(p.values);
     splitPredictions.push(new Predictions(testIndices.map((i) => dataset.ids[i]), values, dataset.responseName, dataset.responseUnit));
     foldScores.push(await score(testIndices, values, aggregation === "pooled"));
     pooledRows.push(...testIndices);
     pooledValues.push(...values);
-  }
+  };
+  await refitFolds(template, dataset, design.splits, onSplit, (error, _, k) => {
+    const e = error instanceof PatworksError ? error : new PatworksError("CV_FAILED", error?.message ?? String(error));
+    throw new PatworksError(cvCode(e.code), `Split ${k + 1} of ${design.splits.length}: ${e.message}`, { ...(e.details ?? {}), split: k });
+  });
   const scores = await finish(foldScores, pooledRows, Float64Array.from(pooledValues));
   // assembleCVResult: out-of-fold predictions whenever every row is tested once.
   let predictions = null;
