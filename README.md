@@ -4686,7 +4686,7 @@ before, and one button, *Set batches…*.
   reference table) and a batch column. Every calibration and test sample must
   be in it once; samples that are not are listed (up to 20), rows of the table
   for no sample here are ignored and counted. With several batch columns the
-  page asks.
+  page asks; two with the same name are refused.
 - *Pattern in the sample ids*: `{batch}` marks the batch (letters, digits and
   full stops, so it stops at a separator), `*` any text, `#` digits, anything
   else itself: `{batch}-*`, `Run#_{batch}_*`. At most three wildcards, and the
@@ -4724,7 +4724,10 @@ refuses it until a reason is typed. The reason is kept with that design: it is
 in the saved file, the recipe, the code and the model statistics, and the tile
 says "batches split across folds". Another design asks again. The browser keeps
 the reason beside the file's logs, so a study that opens with that design again
-shows the typed reason; one that was not kept is asked for again. A typed reason
+shows the typed reason; one that was not kept is asked for again, for the design
+that the controls and the message then name. A design by row that was used with
+batches given in the page is not one for the file's own column: such a file opens
+with the column's batches kept whole, and says so. A typed reason
 also goes along when another split is applied or the file's roles restored. An
 old file or study opens with its design by row and the page's own label for it;
 that label is not a reason, so other rows chosen under that design are refused
@@ -4781,7 +4784,8 @@ has logs of. The settings such a study brings with it are its own: the study
 opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
 the model fitted at opening is not one whose test results were
 seen here, the test set is hidden again; so it is when a file without a batch
-column was locked with batches given in the page, as it opens without them. The Monitoring view fits a file with
+column was locked with batches given in the page, as it opens without them. Setting
+the same batches again does not show its results; locking does. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses
 one without its reason); its charts give every row the same weight.
 

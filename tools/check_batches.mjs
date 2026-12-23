@@ -231,6 +231,8 @@ console.log("\nBatches from a table");
   const errors = [
     ["id,batch,run\nS1,a,b", undefined, ["AMBIGUOUS_GROUP", ["batch", "run"]]],
     ["id,BatchID,moisture\nS1,a,1", undefined, ["AMBIGUOUS_GROUP", ["BatchID", "moisture"]]],
+    ["id,batch,batch\nS1,a,b", undefined, ["AMBIGUOUS_GROUP", ["batch", "batch"]]],
+    ["id,batch,batch,run\nS1,a,b,c", { group: "batch" }, ["AMBIGUOUS_GROUP", ["batch", "batch"]]],
     ["id,batch\nS1,a", { group: "lot" }, ["UNKNOWN_COLUMN", ["batch"]]],
     ["id,role\nS1,test", undefined, ["NO_BATCH_COLUMN", null]],
     ["batch,run\na,b", undefined, ["NO_ID_COLUMN", null]],

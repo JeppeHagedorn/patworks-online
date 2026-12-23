@@ -467,7 +467,8 @@ export function attachBatchPanel(host) {
     } else {
       const input = element("input", { type: "text", id: "batch-given", "aria-label": label, "aria-describedby": "batch-panel-help", placeholder, autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", maxlength: kind === "pattern" ? "200" : "20000" });
       input.addEventListener("input", () => {
-        forget(); // what is shown is of the text before
+        forget(); // what is shown is of the text before, and so is the status (a suggestion, why it was not used)
+        status("");
         timer = setTimeout(typed, 200);
       });
       input.addEventListener("keydown", (event) => {

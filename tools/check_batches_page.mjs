@@ -266,7 +266,7 @@ await choose(page, "cv-method", "loo");
 section("A split that divides batches");
 const whole = await numbers(page);
 await tick(page, "batch-whole", false);
-check("refused, with how many batches", [await visible(page, "batch-refusal"), await text(page, "batch-refusal-text")], [true, "This split puts 5 of 5 batches in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right."]);
+check("refused, with how many batches", [await visible(page, "batch-refusal"), await text(page, "batch-refusal-text")], [true, "This split (leave-one-out) puts 5 of 5 batches in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right."]);
 check("the model on screen stays", (await numbers(page)).batch.key, whole.batch.key);
 await page.click("#batch-anyway");
 check("no reason, no fit", [await page.getAttribute("#batch-reason", "aria-invalid"), (await numbers(page)).batch.key], ["true", whole.batch.key]);
@@ -836,6 +836,7 @@ section("A typed reason is kept with the study");
   };
   await forgotten();
   check("a reason that was not kept: asked again; no test result meanwhile", [await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /not fitted yet: its cross-validation splits batches/.test(await p.$eval("#script", (e) => e.value))], [true, "–", true]);
+  check("... the controls and the message name the design asked about", await p.evaluate(() => [...["cv-method", "lv"].map((id) => document.getElementById(id).value), document.getElementById("cv-folds").disabled, document.getElementById("batch-whole").checked, /^This split \(leave-one-out\) puts 5 of 5 batches/.test(document.getElementById("batch-refusal-text").textContent)]), ["loo", rows[0].split("|")[6], true, false, true]);
   check("... the blind box follows the study", [await p.isChecked("#blind"), await p.evaluate(() => globalThis.patworksPage.state().blind)], [true, true]);
   await giveReason(p, "one tank");
   check("... answered: the locked model, with the result it was locked for", await design(), rows);
@@ -1039,6 +1040,13 @@ const fitted = async (p) => {
   check("... which shows the choices, the other batch controls still away", [await p.$$eval("#batch-source option", (list) => list.map((o) => o.text)), await p.isVisible("#batch-whole"), await p.isVisible("#batch-unit"), await p.evaluate(() => document.activeElement.id)], [["No batches", "Table of ids and batches…", "Pattern in the sample ids…", "Runs of rows…"], false, false, "batch-source"]);
   await p.selectOption("#batch-source", "pattern");
   await p.waitForSelector("#batch-given");
+  const suggested = await text(p, "batch-panel-status");
+  await p.fill("#batch-given", "T{batch}-*");
+  check("a suggestion is called one only until the text is changed", [suggested, await text(p, "batch-panel-status")], ["A suggestion from the ids: check that it means the batch.", ""]);
+  await p.click("#batch-cancel");
+  await p.click("#batch-offer");
+  await p.selectOption("#batch-source", "pattern");
+  await p.waitForSelector("#batch-given");
   check("a pattern is suggested from the ids and shown, not applied", [await p.inputValue("#batch-given"), await text(p, "batch-preview"), await fitted(p) === plain], ["{batch}-*", "8 batches in the 60 samples, 2–20 each: B1 (2), B2 (3), B3 (5), B4 (10), B5 (20), T1 (2) and 2 more.", true]);
   await p.click("#batch-cancel");
   check("Cancel: as before", [await visible(p, "batch-offer"), await visible(p, "batch-controls"), await fitted(p) === plain], [true, false, true]);
@@ -1056,6 +1064,7 @@ const fitted = async (p) => {
     ["runs", "39, 1, 20", /^Without batch B1, 1 row of the calibration would be left to train on, and a model needs at least 2\.$/],
     ["table", "id,batch\nB1-1,x\nB1-1,y\n", /^59 of the 60 samples are not in batches-by-id\.csv: .* and 39 more\. 1 sample is in it more than once: B1-1\.$/],
     ["table", "sample no,batch\n1,x\n", /cannot be used: A table of batches needs an id column/],
+    ["table", "id,batch,batch\nB1-1,x,y\n", /^batches-by-id\.csv cannot be used: 2 columns are headed "batch": keep one of them, or give them different names\.$/],
     ["table", PLAIN, /cannot be used: This is a spectra file, not a table of batches/],
   ]) {
     const said = await give(p, kind, given);
@@ -1192,6 +1201,19 @@ const fitted = async (p) => {
     check(`${kind}: Monitoring fits it on the saved folds`, [/one batch at a time, 5 folds, as saved; every row equal/.test(said), /Reproduces saved\.json/.test(said)], [true, true]);
   }
   await monitor.close();
+  // An analysis without batches has every row equal, and may leave rows out: batches given after it.
+  await openCsv(q, PLAIN, "plain.csv");
+  await openSaved(q, plainSaved);
+  await give(q, "pattern", "{batch}-*");
+  await apply(q);
+  check("batches given after an analysis without them: every batch equal", [(await numbers(q)).batch.unit, await q.inputValue("#batch-unit"), await fitted(q) === column], ["batch", "batch", true]);
+  await choose(q, "batch-source", "read");
+  const curated = structuredClone(plainSaved);
+  curated.settings.excluded = ["B1-1", "B1-2", "B2-1"].map((id) => ({ id, reason: "one tank" }));
+  await openSaved(q, curated);
+  const enough = [await give(q, "runs", "5, 35, 20"), await applicable(q)];
+  const few = [await give(q, "runs", "4, 36, 20"), await applicable(q)];
+  check("rows left out do not count as rows to train on", [await q.evaluate(() => globalThis.patworksPage.state().excluded.length), /^3 batches in the 60 samples/.test(enough[0]) || enough[0], enough[1], ...few], [3, true, true, "Without batch B2, 1 row of the calibration would be left to train on, and a model needs at least 2.", false]);
   await fresh.close();
   const old = await openPage({}, null, before9.origin);
   await choose(old, "cv-method", "contiguous");
@@ -1304,6 +1326,13 @@ const fitted = async (p) => {
   const [lockedKey, seen] = [(await numbers(p)).batch.key, await text(p, "tile-rmsep")];
   const said = await again();
   check("locked with given batches, opened again without them: hidden, and why; nothing new in the log", [await text(p, "tile-rmsep"), /The test set is blind again: the model whose test results were seen here had batches that were given in the page\./.test(said) || said, await exposures(p)], ["hidden", true, [`locked ${lockedKey}`]]);
+  check("... and that only locking shows results again", /set the same batches and lock that model; locking the model on screen shows its own\./.test(said) || said);
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  check("... the same batches again: still hidden, said of the very model that was locked", [(await numbers(p)).batch.key, await text(p, "tile-rmsep"), / Test results of the model on screen were seen here before: lock it to see them again\.$/.test(await text(p, "batch-line")), /not a model whose/.test(await text(p, "batch-line"))], [lockedKey, "hidden", true, false]);
+  await give(p, "runs", "4");
+  await apply(p);
+  check("... other batches: not a model whose results were seen", [await text(p, "tile-rmsep"), /this is not a model whose test results were seen here\. Lock it to see them\.$/.test(await text(p, "batch-line"))], ["hidden", true]);
   await give(p, "pattern", "{batch}-*");
   await apply(p);
   await p.click("#reveal");
@@ -1314,6 +1343,51 @@ const fitted = async (p) => {
   await giveReason(p, "one tank");
   await again();
   check("... also when the last design was by row", await text(p, "tile-rmsep"), "hidden");
+  await context.close();
+}
+{
+  // Batches given once and taken away, then a design by row locked: that model had none.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, PLAIN, "plain.csv");
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await choose(p, "batch-source", "read");
+  await choose(p, "cv-method", "contiguous");
+  await lock(p);
+  await p.close();
+  p = await openPage({}, context);
+  const said = await openCsv(p, PLAIN, "plain.csv");
+  check("locked without batches after some were given: hidden, and not said to have had them", [await text(p, "tile-rmsep"), /The test set is blind again: this is not a model whose test results were seen here\./.test(said) || said, /given in the page/.test(said)], ["hidden", true, false]);
+  await context.close();
+}
+{
+  // Locked by row with batches given in place of the file's column: the file opens with a model, of its own batches.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, named(FILE), "own.csv");
+  await give(p, "runs", "4");
+  await apply(p);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "contiguous");
+  await giveReason(p, "the week");
+  await lock(p);
+  const log = await exposures(p);
+  for (const time of ["opened again", "and again"]) {
+    await p.close();
+    p = await openPage({}, context);
+    const said = await openCsv(p, named(FILE), "own.csv");
+    const n = await numbers(p);
+    check(`locked by row with batches given beside the column, ${time}: the column's kept whole, said, the test set hidden, no new entry`, [n?.batch.whole, n?.batch.leaked, n?.batch.unit, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), / keeps batches whole: one batch at a time\. The last model shown here was cross-validated by row, with batches that were given in the page and are not in the file\./.test(said) || said, await exposures(p)], [true, null, "batch", false, "hidden", true, log]);
+    check("... and the controls are that model's", [await p.inputValue("#cv-method"), await p.isChecked("#batch-whole"), await p.inputValue("#lv"), await chosen(p)], ["loo", true, String(n?.lv), ["column", 'Column "batch"']]);
+  }
+  // The same batches and design again: its reason was kept for them, and locking shows the result it was locked for.
+  await give(p, "runs", "4");
+  await apply(p);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "contiguous");
+  await giveReason(p, "the week");
+  check("... the same batches and design again: that model, hidden until it is locked", [`locked ${(await numbers(p)).batch.key}`, await text(p, "tile-rmsep")], [log[0], "hidden"]);
   await context.close();
 }
 {

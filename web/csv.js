@@ -777,6 +777,8 @@ export function readBatchTable(text, options = {}) {
     if (options.group !== undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.group}".`, { columns: names(free) });
     throw new CsvError("NO_BATCH_COLUMN", 'The table has no batch column: besides the id it needs one column of batch names, headed for example "batch".');
   }
+  // (No choice of a name tells these apart.)
+  if (candidates.length > 1 && new Set(names(candidates)).size === 1) throw new CsvError("AMBIGUOUS_GROUP", `${candidates.length} columns are headed "${header[candidates[0]]}": keep one of them, or give them different names.`, { columns: names(candidates) });
   if (candidates.length > 1) throw new CsvError("AMBIGUOUS_GROUP", `Several columns could hold the batches (${quoteList(candidates)}); keep one, or name it with { group: "..." }.`, { columns: names(candidates) });
   const [batchColumn] = candidates;
   const cell = ({ cells, line }, j) => {
