@@ -5054,11 +5054,13 @@ await pw.gridSearch(factory, pw.parameterGrid({ strategy: ["mean", "median"], co
   "MATLAB:validators:mustBeFinite"`), and when all fail the search is
   `NoSuccessfulCandidates` naming that id. Infinite spectra and missing
   references are refused before the first fit. `innerSplits` sees the gaps.
-  `plsPathSearch` still takes complete spectra only, as PATworks'.
-- `allowNonconvergedEM` (gridSearch, randomSearch) must be true or false
-  and changes nothing: no model of the port's pipelines imputes by EM yet.
+  `plsPathSearch` takes them too since wave 10, an extension (PATworks'
+  takes complete spectra only).
+- `allowNonconvergedEM` (gridSearch, randomSearch) ranks a candidate with
+  `missingX: "em"` even when the imputation of a fold did not converge, with
+  a warning; without it such a candidate fails (`EM_NOT_CONVERGED`).
 
-Checked by `tools/check_cv.mjs` (252 checks) against the cases of
+Checked by `tools/check_cv.mjs` (256 checks) against the cases of
 PATworks' tests (`tools/extract_cv_fixtures.py`: IntervalImputedAggregation,
 CrossValidation, ChemometricCV, ModelSelectionCompatibility, PipelineSearch,
 MissingDataFit and RPDStages, at their own tolerances) and a NumPy / ikpls /
@@ -5942,7 +5944,7 @@ fails when a number differs by more than `absTol` + `relTol` x |expected|
 | `modelID` (exportBundle) | text for the manifest |
 | `absTol`, `relTol` (exportBundle) | the tolerance written into `verify.py` |
 | `allowTrainingData` | PATworks' disclosure guard: without it a model that must carry training spectra (nonlinear LS-SVM) is refused as `TRAINING_DATA_EXPORT`. The port exports no such model yet, so with it the answer is `UNSUPPORTED_EXPORT` |
-| `allowNonconvergedEM` | accepted for PATworks' sake; the exportable models of the port have no EM fit, so it changes nothing |
+| `allowNonconvergedEM` | export a `pls()` whose `missingX: "em"` imputation did not converge; without it that is refused as `NONCONVERGED_EM` |
 
 **After an imputation.** A `pls()` fitted with `missingX: "em"` is exported as
 the model it is, and its code refuses NaN. If the imputation did not
@@ -6152,6 +6154,7 @@ node tools/check_augment.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
+node tools/check_missing.mjs
 ```
 
 ```bash
@@ -6183,7 +6186,7 @@ node tools/check_glucose.mjs
   NumPy/SciPy reference, then `augment()` on beer and timings at the
   glucose study's size.
 - `tools/check_contract.mjs` runs every pipeline step before every model on
-  every route of the public API (about 17,000 cells, on small synthetic
+  every route of the public API (about 19,000 cells, on small synthetic
   spectra): where `crossValidate` runs, it equals refitting the pipeline by
   hand on every fold, bit for bit (to 1e-12 for `pls({ algorithm })` with
   "simpls" or "dspls"); and each cell gives the result (of a cross-validation
@@ -6392,6 +6395,10 @@ node tools/check_glucose.mjs
   through the API against `models_patworks.json` and
   `models_reference.json`, with their typed errors, and times PCA and PLS
   at the glucose study's shape (synthetic).
+- `tools/check_missing.mjs` runs `pls()` and `plsda()` with
+  `missingX: "em"`, and the imputer step on every route that takes gaps,
+  against `missing_reference.json` and `missing_patworks.json`, adds gaps to
+  held-out rows to look for leaks between folds, and exports imputed models.
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -7416,30 +7423,26 @@ identifiers. Indices and fold numbers are 0-based.
     dataset's (`dataset.groups`, PATworks' `SampleMetadata.GroupLabels`),
     sliced per fold; the engine codes them by first appearance, and the
     fitted pipeline's `prepSteps` lists them sorted as MATLAB's `unique`.
-    Mode "within" predicts with the rows' groups in `pls()`, `pcr()` and
-    `mlr()` pipelines (and so do their `transform`, `score`,
+    Both steps go before every model (since wave 10), refitted per fold.
+    Mode "within" predicts with the rows' groups (and so do the `transform`, `score`,
     `predictionDiagnostics`, `sampleDiagnostics`, `latentDiagnostics`,
-    `limitOfDetection` and summarizeWorkflow's triage); NaN spectra (FittedImputer first) fit, predict and
-    cross-validate there, and pass `transform`, `score`,
+    `limitOfDetection` and summarizeWorkflow's triage of `pls()`, `pcr()` and
+    `mlr()` pipelines); NaN spectra (FittedImputer first) fit, predict and
+    cross-validate, and pass `transform`, `score`,
     `predictionDiagnostics` and `latentDiagnostics` (the other diagnostics
     functions refuse them, as in PATworks, whose sampleDiagnostics,
-    StudentizedResiduals and the like take finite matrices). The other pipeline kinds pass neither the groups
-    nor missing values through their steps (a port limitation), so
-    `pw.pipeline(...)` refuses FittedImputer before any of their models,
-    and GroupCenter before `plsda()` and in mode "within" before the others
-    (`UNSUPPORTED_PIPELINE`); GroupCenter in mode "centroid" fits, predicts
-    and cross-validates, refitted per fold, before `knn()`, `simca()`,
-    `discriminantAnalysis()`, `knnRegression()` and the wave-7 regressors.
+    StudentizedResiduals and the like take finite matrices).
     `gridSearch`, `randomSearch` and `nestedValidate` take NaN spectra too
-    (wave 9); other workflows refuse NaN as before. `gridSearch`'s chain route and
+    (wave 9), and the routes listed under *Missing values* above (wave 10);
+    other workflows refuse NaN. `gridSearch`'s chain route and
     `screenPLS` pass the groups (sliced per fold; screenPLS passes the
     dataset's groups to every stage option). `bootstrapPLS` and `bootstrapPCA` refuse both steps
     (`UNSUPPORTED_PIPELINE`; PATworks refits the whole pipeline in every
-    replicate), and `plsdaPathSearch` refuses them as `plsda()` pipelines do.
+    replicate).
   - `imputedCrossValidate` is crossValidate of the template with the imputer
     as its first step (PATworks fits the imputer and the template per fold:
-    the same computation); `pls()`, `pcr()` and `mlr()` templates only, with
-    crossValidate's options (no Groups, ReturnModels or classifiers;
+    the same computation), for every model of crossValidate, with its
+    options (no Groups or ReturnModels;
     Scoring, Aggregation and SampleWeights on every design; `splits` takes any
     makeSplits design as `crossValidate({ splits })` does, the imputer
     refitted on each split's training rows); the result adds `imputer`.
@@ -7861,6 +7864,11 @@ identifiers. Indices and fold numbers are 0-based.
   `export_reference.json` beside it is written by
   `tools/make_export_reference.py` (NumPy, SciPy, from the definitions).
   Both are read by `tools/check_export.mjs`.
+- `crates/patworks-core/tests/fixtures/missing_reference.json` is written by
+  `tools/make_missing_reference.py` (NumPy, from the definitions) and
+  `missing_patworks.json` beside it is transcribed from PATworks 432f9a3 by
+  `tools/extract_missing_fixtures.py`. Both are read by the engine's tests and by
+  `tools/check_missing.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
   beer and from `made-up.csv`, spectra made by a fixed-seed generator
   (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.

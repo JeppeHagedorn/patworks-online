@@ -8135,10 +8135,10 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  *                or "mean-fold" (the mean of the fold scores)
  *   weights      one nonnegative weight per row, used in scoring (also
  *                accepted as sampleWeights)
- *   allowNonconvergedEM  true or false (default): PATworks' option for
- *                candidates with an EM imputation (missingX "em") that did
- *                not converge. No step or model a pipeline of this port can
- *                hold has one yet, so it is checked and changes nothing
+ *   allowNonconvergedEM  true or false (default): a candidate with
+ *                missingX: "em" whose imputation did not converge in a fold
+ *                is failed (EM_NOT_CONVERGED); with true it is ranked, with
+ *                a warning
  *   refit        refit the best on all rows (default true): bestEstimator
  *   errorAction  "record" (default: a failing candidate is marked failed)
  *                or "error" (the first failing candidate's error is thrown)
