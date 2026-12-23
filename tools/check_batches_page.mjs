@@ -770,6 +770,15 @@ section("Studies this browser has seen before");
   });
   await again();
   check("a record of another model: the test set is blind again, and why", [await text(p, "tile-rmsep"), /The test set is blind again/.test(await text(p, "batch-line"))], ["hidden", true]);
+  const hiddenOnOpening = (target) => target.evaluate(() => [Object.keys(localStorage).filter((key) => key.endsWith(":hidden-on-opening:v1")).map((key) => JSON.parse(localStorage.getItem(key)).seq), globalThis.patworksPage.state().exposures.at(-1).seq]);
+  const [marks, newest] = await hiddenOnOpening(p);
+  check("... kept beside the record as hidden by the opening, with the newest entry of that moment", [marks, Number.isInteger(newest)], [[newest], true]);
+  await p.click("#reveal");
+  await idle(p);
+  await p.click("#reblind");
+  await idle(p);
+  const [after, later] = await hiddenOnOpening(p);
+  check("... Lock and Blind again after it: an entry newer than that one, so it is the person's own", [after, later > newest], [[newest], true]);
   await context.close();
 }
 

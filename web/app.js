@@ -3344,6 +3344,13 @@ function checkOpening() {
   blindAgain = true;
   if (state.selected?.set === "test") state.selected = null;
   saveExposures({ blindChanged: true });
+  // The record says only that the test set is hidden. That opening did it, and no person (Blind again), is kept
+  // beside it, with the newest own entry of that moment: an entry that shows test results after it (a lock) ends it.
+  try {
+    localStorage.setItem(`patworks-online:${info().key}:hidden-on-opening:v1`, JSON.stringify({ seq: ownExposures().at(-1)?.seq ?? null }));
+  } catch {
+    // no room: it counts as hidden by the person
+  }
   concealOutputs();
 }
 
