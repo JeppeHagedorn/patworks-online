@@ -1,0 +1,68 @@
+// The browser the page checks run in, and the server they load the page from.
+//
+//   node tools/check_page_core.mjs --browser=webkit
+//   PAGE_BROWSER=webkit node tools/check_page_core.mjs
+//
+// chromium (the default), webkit or firefox, each as Playwright builds it.
+// Playwright's WebKit on Linux is an engine build of its own: it is not
+// Safari, and says nothing about an iPad's fonts, keyboard, downloads,
+// Files app or memory. What passes there still has to be tried on an iPad.
+
+import { execFileSync } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { extname, join, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const root = fileURLToPath(new URL("..", import.meta.url));
+export const web = join(root, "web");
+const BROWSERS = ["chromium", "webkit", "firefox"];
+const asked = process.argv.find((arg) => arg.startsWith("--browser="))?.slice("--browser=".length) ?? process.env.PAGE_BROWSER ?? "";
+export const browserName = asked || "chromium";
+if (!BROWSERS.includes(browserName)) {
+  console.error(`Unknown browser ${JSON.stringify(browserName)}: choose ${BROWSERS.join(", ")}.`);
+  process.exit(2);
+}
+
+/** Start the browser asked for. */
+export async function launchBrowser() {
+  const playwright = createRequire(import.meta.url)("playwright");
+  const browser = await playwright[browserName].launch();
+  if (browserName !== "chromium") console.log(`     (${browserName} ${browser.version()}, as Playwright builds it for ${process.platform}${browserName === "webkit" ? "; not Safari" : ""})`);
+  return browser;
+}
+
+const types = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".wasm": "application/wasm",
+  ".png": "image/png",
+  ".webmanifest": "application/manifest+json",
+};
+
+/** Serve web/ (or, with `commit`, web/ as that commit has it, from git) on a free local port: { origin, close }. */
+export async function servePage({ commit = null } = {}) {
+  const read = commit
+    ? (path) => execFileSync("git", ["show", `${commit}:web/${path}`], { cwd: root, maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] })
+    : (path) => readFile(join(web, path));
+  const server = createServer(async (request, response) => {
+    const path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname)).replace(/^\/+/, "") || "index.html";
+    try {
+      const body = await read(path);
+      response.writeHead(200, { "content-type": types[extname(path)] ?? "text/plain" }).end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}

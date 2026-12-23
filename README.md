@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 681 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2603 kB (902 kB gzipped) and 531 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`). Both are downloaded once and kept for offline use: installing the offline copy downloads 1152 kB of gzipped WebAssembly and 58 kB of gzipped bindings (sizes of 2026-12-22). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.6-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped). |
+| How big is it? | The page starts with 701 kB of WebAssembly (257 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2656 kB (922 kB gzipped) and 531 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`). Both are downloaded once and kept for offline use: installing the offline copy downloads 1152 kB of gzipped WebAssembly and 58 kB of gzipped bindings (sizes of 2026-12-22). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.6-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped). |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -48,7 +48,12 @@ to `main` that touches the page, the crates, the tools or the examples, runs
 the native tests, `check_wasm`, the example and `check_page` on that build,
 and only then publishes it; pull requests run the same checks without
 publishing. A separate job runs the glucose check on the same build, with the
-data from the public PATworks repository. `tools/build.sh` maps machine paths
+data from the public PATworks repository. Another runs the core of the page
+(start, beer numbers, save and open, blind mode, layout at 768 and 1024 px)
+in Playwright's WebKit. It is new and has not been seen to run, so publishing
+does not wait for it (a failure marks the run red, and a later push waits up
+to 10 minutes for the job to end); and WebKit on a Linux runner is not Safari on an iPad,
+so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
 warns when it does not. A link can set the analysis:
@@ -3424,7 +3429,7 @@ blind-mode or curation logs.
 
 The worker keeps the last few files read and the last two calibrations
 fitted (older models are freed), and frees every chart and monitor when a
-job ends or fails. The view is in the offline copy (protocol 6), registers
+job ends or fails. The view is in the offline copy (since protocol 7), registers
 the service worker itself, and works offline after one visit. The Kalman
 filter and the alignment of offline samples to scans are not in the view
 (their inputs are process tables rather than spectra); they stay in the
@@ -6027,6 +6032,12 @@ node tools/check_wasm.mjs
 ```
 
 ```bash
+node tools/check_offline.mjs
+NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
+NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
+```
+
+```bash
 NODE_PATH=$(npm root -g) node tools/check_page.mjs
 ```
 
@@ -6103,7 +6114,7 @@ node tools/check_glucose.mjs
   refused.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
   and class of PATworks has one row and every row names one that exists, no
-  line of a table is one it cannot read, its Summary line counts the table's
+  line of a table is one it cannot read or hides a name in parentheses, its Summary line counts the table's
   statuses, every row that is not ported has a note, no row is planned
   without a wave, a ported row can be found in the API or on the page,
   every `pw.` name in a note is an export of `web/patworks.js` and every
@@ -6133,6 +6144,28 @@ node tools/check_glucose.mjs
   of the readers) and compares every value, block choice, timestamp,
   coordinate and sample column and every error code; then the limits, every
   truncated prefix of several files and thousands of mutated copies.
+- `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
+  `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
+  and style sheets name, and to the list recorded for its `PROTOCOL` in
+  `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
+  them fails by name. A name is found in any quotes, but one put
+  together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
+- `tools/check_page_core.mjs` checks the core of the page in a few seconds:
+  start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
+  mode, and at 768 and 1024 px that nothing scrolls sideways and no number
+  field cuts off its value (also with large values, and with the text at
+  twice its size). `--browser=webkit` or `--browser=firefox` (or
+  `PAGE_BROWSER`) runs it in another of Playwright's browsers;
+  `check_page`, `check_monitor_page`, `check_recipes` and
+  `check_saved_analyses` take the same choice, but have been run in Chromium
+  only.
+- `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
+  `tools/fixtures/saved` (39 files of versions 1 to 4, blind and not, each
+  written by the page of the commit that its `index.json` names) and finds
+  every saved number again within 1e-9. A page that cannot open one of them
+  is at fault, not the file: the files are never rewritten or removed (their
+  SHA-256 are checked, and the size and a checksum of the whole set). A new name in `requires` needs its files, blind and not blind,
+  added with `tools/make_saved_analyses.mjs`.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the
@@ -7697,6 +7730,9 @@ identifiers. Indices and fold numbers are 0-based.
   `export_reference.json` beside it is written by
   `tools/make_export_reference.py` (NumPy, SciPy, from the definitions).
   Both are read by `tools/check_export.mjs`.
+- `tools/fixtures/saved` holds saved analyses written by earlier pages from
+  beer and from `made-up.csv`, spectra made by a fixed-seed generator
+  (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.
 - `tools/fixtures/contract_data.json` holds the synthetic spectra of
   `tools/check_contract.mjs` as numbers, and
   `tools/fixtures/contract_golden.json` what every cell gave when it was last

@@ -1,0 +1,115 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "classes"
+ ],
+ "savedAt": "2026-12-22T22:22:17.067Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "made-up.csv",
+  "sha256": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa"
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "plsda",
+  "classes": "column",
+  "from": 1100,
+  "to": 1490,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 3,
+  "numComponents": 3,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1490, venetian blinds cross-validation.\n// Needs made-up.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = pw.datasets.fromCSV(files[\"made-up.csv\"]).window(1100, 1490);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 4 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": false,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "balancedAccuracyCv": 1,
+  "accuracyCv": 1,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3
+  ],
+  "outOfFoldClasses": [
+   "low",
+   "low",
+   "high",
+   "high",
+   "low",
+   "high",
+   "high",
+   "high",
+   "low",
+   "low",
+   "high",
+   "high",
+   "high",
+   "high",
+   "low",
+   "low",
+   "high",
+   "high",
+   "high",
+   "high",
+   "low",
+   "low",
+   "high",
+   "high"
+  ],
+  "testClasses": [
+   "low",
+   "low",
+   "low",
+   "high",
+   "low",
+   "high",
+   "low",
+   "low"
+  ],
+  "testAccuracy": 0.875,
+  "testBalancedAccuracy": 0.8333333333333333,
+  "testMcc": 0.74535599249993
+ }
+}

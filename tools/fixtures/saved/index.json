@@ -1,0 +1,411 @@
+{
+ "_": "Saved analyses written by the page of the commit named (tools/make_saved_analyses.mjs), opened by tools/check_saved_analyses.mjs. Never edit or rewrite one.",
+ "files": [
+  {
+   "file": "v1.json",
+   "writtenBy": "bda7d931d3d3b3c10d19720adf85856a62d0df68",
+   "sha256": "8eae8a79a05e7e71fbd1285873a34abac4bfe556489b7c46443bc22f06259e58",
+   "study": "beer",
+   "version": 1,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v1-blind.json",
+   "writtenBy": "bda7d931d3d3b3c10d19720adf85856a62d0df68",
+   "sha256": "2c0c939172fcf3c7d4fc6799d3ce8cb6f3d617b0dcddaa7ec3fd0cd95f738af0",
+   "study": "beer",
+   "version": 1,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v2.json",
+   "writtenBy": "45f46c7d202b211ff6df430a02dd92eca9a5a498",
+   "sha256": "e14ce40f83531f2aab6f86acc51a42547e42e70ab56571b94c074f3ceb0a9f82",
+   "study": "beer",
+   "version": 2,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v2-blind.json",
+   "writtenBy": "45f46c7d202b211ff6df430a02dd92eca9a5a498",
+   "sha256": "06d6d99e4fa684f7f568035c4c6584d5ee197de5efac73cdac31132523d9f701",
+   "study": "beer",
+   "version": 2,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v3.json",
+   "writtenBy": "f161d4a98303005757e7670e7b647af7984d2b18",
+   "sha256": "60df7f761c6346807d86b96b98dcc59f30a3cea394ce134fad30c119e4223927",
+   "study": "beer",
+   "version": 3,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v3-blind.json",
+   "writtenBy": "f161d4a98303005757e7670e7b647af7984d2b18",
+   "sha256": "a40fa4cb5673ae254ae17495cb9f365bd691de73204fe04f656b7e78d5a64f42",
+   "study": "beer",
+   "version": 3,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-later.json",
+   "writtenBy": "e3bfe8e1de9ed8ff9e7f21b6749e127c14fbb20e",
+   "sha256": "8c8d6adf5ca1cb4999c03c86264a8b0be2f0c0410f84de65fcf2c12d6219a128",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "later-preprocessing"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-later-blind.json",
+   "writtenBy": "e3bfe8e1de9ed8ff9e7f21b6749e127c14fbb20e",
+   "sha256": "f221daa0597bc02a3861509d80421bf5a5ad4eb6bed8f029b6e686fcc51cf3f7",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "later-preprocessing"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-split.json",
+   "writtenBy": "0449de57072b8371131b61762902af4ea8704508",
+   "sha256": "a13cc1dc8b1fe4b9fada3c9c5c937f13b9fd058d84b99b8fe11fc449dafe8db3",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "split"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-split-blind.json",
+   "writtenBy": "0449de57072b8371131b61762902af4ea8704508",
+   "sha256": "6c7f6dbfdcfc58c15a6a5e3bdb8df70bf6ba7c49914b6dcd61d13c780a6e1a91",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "split"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-classes.json",
+   "writtenBy": "1b1f9f131dc6cfe1c42ed7c685ad37c8c6928230",
+   "sha256": "749c90fbf0cf92828a6a45d543374aa5ac7e4aef40b1c8c4beea19b452b5b87c",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "classes"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-classes-blind.json",
+   "writtenBy": "1b1f9f131dc6cfe1c42ed7c685ad37c8c6928230",
+   "sha256": "96420ffb0d5e56b824ead9b640735106e4ad26dc5c7f2499e1e1e2bfae1729bc",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "classes"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-vdv.json",
+   "writtenBy": "a94f57058f1b9253563da24de74bf64a7cc41be6",
+   "sha256": "dfbc7e23380a73147b6e8a9e159baa3d04628b98293e867d30d4d8ff7f967aad",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "van-der-voet"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-vdv-blind.json",
+   "writtenBy": "a94f57058f1b9253563da24de74bf64a7cc41be6",
+   "sha256": "42b4bc6f7430715552c194ee823da7271e1e8690cae713b51a57d8d323b9b700",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "van-der-voet"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v1-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "e08501ce16c4c25837c0e0abb16247c9bd6732321d4c5551bbaef7c662b9d588",
+   "study": "beer",
+   "version": 1,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v1-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "efb443a766bbc88af84f8449624596b75d9528e2c3a2beca8d63dcdb1927594b",
+   "study": "beer",
+   "version": 1,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v2-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "dade4eedd7049de9de6874a2557238a5904643af05655a55d4095b02abb81ce2",
+   "study": "beer",
+   "version": 2,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v2-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "22aef3cfe5901259bf9d4f84b69dc81c625cd014a1302eabc5990fafe1d93fd2",
+   "study": "beer",
+   "version": 2,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v3-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "56ac7d11401d3ef28c2da91acbccb00ec14b22c3f719db212965d111c1c2530b",
+   "study": "beer",
+   "version": 3,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v3-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "cdf531769fc60f2b2de19cd33b331a77082f920cfab91af3f9c9df3259c3fc97",
+   "study": "beer",
+   "version": 3,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-later-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "b8874d4c49309cf0108f9e6d5884f8be48f916c7c14afdc15ea264e63763b668",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "later-preprocessing"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-later-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "f330135657daf52025db39eba0528db8eab081f0c05fb8f79edf0ba39c30473f",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "later-preprocessing"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-split-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "f6ec8f0003857218dcde2c9dd2ee393536d014988828126f28d58de854157597",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "split"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-split-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "e409b69aa97d4bc35b3d346067280925875ce681cec4d686a2a399f3f2c1c605",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "split"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-classes-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "7dc9518542f46155e1a9cb790577e7de9b1c615ddbcdb55d7cc3d3b89f81c583",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "classes"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-classes-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "706ccbf569f9231464b08d2ba6ef5c598f2751cd590025f3d9eb389f452530b5",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "classes"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-vdv-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "895b3587bfbb8055552183632d9377c5fc0148bf9ceb78d4aea5c2274b684f79",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "van-der-voet"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-vdv-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "e55555668639a9108cc140960999b0d29715cb1ce090d6a083fa757761681dd0",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "van-der-voet"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v1-beer-wave9-locked.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "89012a07b56650139bd5e8c8cd9cd8cef7a1f7b9f49520fc42f38be17d563a57",
+   "study": "beer",
+   "version": 1,
+   "requires": [],
+   "testSet": "locked and shown"
+  },
+  {
+   "file": "v2-ranges-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "04f56c6133c418364f9c02704b5d567f48d4b9ff459bd95e9e5ac9b3012581e6",
+   "study": "beer",
+   "version": 2,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v2-ranges-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "4a92ac3a320be8582af978a4bb3c6e5423ec03049f3bb7f2e253dd2b4a685cf4",
+   "study": "beer",
+   "version": 2,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v3-chain-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "f4aa4603f4cf3f85d18af184c06f5ec7aea1c5c61f0adc0ef4ffb09c7cb43c10",
+   "study": "beer",
+   "version": 3,
+   "requires": [],
+   "testSet": "shown"
+  },
+  {
+   "file": "v3-chain-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "c9ac54ea3564f42fc35cf6f1e462f7e3c696e2de86e6f09156473c1f79965db2",
+   "study": "beer",
+   "version": 3,
+   "requires": [],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-own-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "e2dda603e18f8a4a54327439c48752d366b0706aeb932256764a309c78ea31e7",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "classes"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-own-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "8e48edd686966156841ee6df03a4a9f95d90929348f5d9f49d0d41613c53d193",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "classes"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-all-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "bcbd5f695e99980440e450f6b4d164ff2576750ff1cafbd2dde36cd775a2aedf",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "later-preprocessing",
+    "split",
+    "classes"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-all-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "2330fca5730fa9acb4f89561dd9de2f4199e6d7023cce4bc124f99ea51371fda",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "later-preprocessing",
+    "split",
+    "classes"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-vdv-own-split-wave9.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "16a136d36ef5408285fbd0921e9e6fe6d424fc359af0aa858ae5937393634416",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "later-preprocessing",
+    "split",
+    "van-der-voet"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-vdv-own-split-wave9-blind.json",
+   "writtenBy": "3d2b8f1245d1edec95d2113f29488e17226e54c7",
+   "sha256": "317dfd16e7e9f8d7da24087f2e67c8e85f1f556683bec818684fde2f62564627",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "later-preprocessing",
+    "split",
+    "van-der-voet"
+   ],
+   "testSet": "blind"
+  }
+ ],
+ "studies": {
+  "made-up.csv": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa"
+ }
+}

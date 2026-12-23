@@ -1,0 +1,222 @@
+{
+ "schema": "patworks.analysis",
+ "version": 2,
+ "savedAt": "2026-12-22T22:22:14.561Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "beer",
+  "sha256": "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f"
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "pls",
+  "from": 400,
+  "to": 2250,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 4,
+  "numComponents": 4,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [
+   {
+    "id": "C7",
+    "reason": "",
+    "at": "2026-12-22T22:22:13.944Z"
+   },
+   {
+    "id": "C12",
+    "reason": "made up",
+    "at": "2026-12-22T22:22:14.294Z"
+   }
+  ],
+  "excludedRanges": [
+   [
+    1400,
+    1500
+   ]
+  ]
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 400–2250 nm, venetian blinds cross-validation.\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = (await pw.datasets.load(\"beer\")).window(400, 2250);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 4 latent variables, chosen by hand.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": true,
+  "revealed": false,
+  "audit": true,
+  "exposures": []
+ },
+ "curation": {
+  "log": [
+   {
+    "at": "2026-12-22T22:22:13.944Z",
+    "action": "excluded",
+    "reason": "",
+    "testSeen": true,
+    "id": "C7",
+    "seq": 1797978133945,
+    "mac": "8a664bf5b9d1a561763848c4d251c305e9f771b50bfa4c4c1d9fdf607a0d2baf"
+   },
+   {
+    "at": "2026-12-22T22:22:14.294Z",
+    "action": "excluded",
+    "reason": "made up",
+    "testSeen": true,
+    "id": "C12",
+    "seq": 1797978134295,
+    "mac": "2acded14176b68fb1bb259020a674857f4703562593d8ee7709eb479846f35ae"
+   },
+   {
+    "at": "2026-12-22T22:22:14.410Z",
+    "action": "variables excluded",
+    "reason": "",
+    "testSeen": true,
+    "range": [
+     1400,
+     1500
+    ],
+    "seq": 1797978134410,
+    "mac": "91b7b8a1d138bdf4c383ab49b4fe191b2eea08ed528328b4382c6302fa8d6f37"
+   }
+  ]
+ },
+ "results": {
+  "rmsecv": 0.9787658822315417,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2
+  ],
+  "outOfFoldPredictions": [
+   6.6573912058802565,
+   7.437389642973452,
+   7.968043939200107,
+   9.131481153031917,
+   9.434805389369513,
+   10.526484961018804,
+   10.281539534687168,
+   10.246093207360412,
+   10.708533846646743,
+   11.73623994275242,
+   10.52824199114043,
+   11.043534532187014,
+   10.71798086504987,
+   10.601006880700677,
+   10.544455585216133,
+   11.370976850780005,
+   10.54660210699554,
+   11.111375661604361,
+   12.40702811885116,
+   11.077201900207186,
+   11.112159916043982,
+   10.399423510588392,
+   11.316437773732398,
+   11.289708920453794,
+   11.495456596863779,
+   11.667567449192282,
+   11.825357976317175,
+   11.77185824616955,
+   10.575119993137193,
+   8.954945922472014,
+   12.155758769611644,
+   12.113879363689287,
+   13.44009851220976,
+   12.473822003855188,
+   13.83979111965128,
+   14.22175733016706,
+   14.528005817757485,
+   17.717374959790277
+  ],
+  "excludedIds": [
+   "C7",
+   "C12"
+  ],
+  "excludedPredictions": [
+   9.120492903790245,
+   10.386231815263388
+  ],
+  "testPredictions": [
+   6.278319558528595,
+   9.1786147097092,
+   9.999889084270439,
+   10.757087662662185,
+   9.624147895045668,
+   9.688613419717935,
+   11.007867680875641,
+   10.27288480005754,
+   10.672601168064837,
+   10.721798195519478,
+   10.913144552076158,
+   11.298374871881185,
+   10.876049932388536,
+   10.982955168310083,
+   11.506529829869137,
+   11.398405203332503,
+   12.39542673018794,
+   12.992848697906572,
+   14.710911623887025,
+   15.354022318550133
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 38,
+    "rmse": 0.1391260873187989,
+    "bias": -5.142085587737567e-16,
+    "sep": 0.14099363514101237,
+    "r2": 0.9968149190977628,
+    "referenceSD": 2.4982694299791266,
+    "rpd": 17.956872633487457
+   },
+   "crossValidation": {
+    "n": 38,
+    "rmse": 0.9787658822315417,
+    "bias": 0.024603489404097623,
+    "sep": 0.9915908345918935,
+    "r2": 0.8423619805919397,
+    "referenceSD": 2.4982694299791266,
+    "rpd": 2.5524688542301717
+   }
+  }
+ }
+}

@@ -6,7 +6,10 @@
 //
 //   NODE_PATH=$(npm root -g) node tools/check_page.mjs
 //
-// Serves web/ itself on a free local port.
+// Serves web/ itself on a free local port. Written for Chromium: another
+// browser can be asked for (--browser=webkit, see page_browser.mjs), but
+// this whole script has not been tried in one; tools/check_page_core.mjs is
+// the part meant for every browser.
 
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -15,8 +18,7 @@ import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-
-const { chromium } = createRequire(import.meta.url)("playwright");
+import { launchBrowser } from "./page_browser.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const web = join(root, "web");
@@ -100,7 +102,46 @@ const check = (what, actual, wanted) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}: ${JSON.stringify(actual)}${ok ? "" : ` (expected ${JSON.stringify(wanted)})`}`);
 };
 
-const browser = await chromium.launch();
+/**
+ * Where a sample is drawn, for a tap. The chart is in view and has stood still
+ * for two frames (cards above it can still grow after the numbers appear), and
+ * no other sample is drawn within `apart` pixels: a tap selects the nearest
+ * one, so with two samples on top of each other a third of a pixel decides.
+ * T1 and C1, and C12 and C13, are such pairs in the residual plot and in
+ * predicted vs measured. In the spectra all samples lie close together;
+ * `apart` is 0 there.
+ */
+const targetOf = async (target, chart, set, index, apart = 4) => {
+  await target.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
+  const found = await target.evaluate(async ([c, s, i, apart]) => {
+    const page = globalThis.patworksPage;
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    let at = page.point(c, s, i);
+    for (let still = 0, tries = 0; still < 2 && tries < 300; tries++) {
+      await frame();
+      const next = page.point(c, s, i);
+      still = Math.hypot(next.x - at.x, next.y - at.y) < 0.01 ? still + 1 : 0;
+      at = next;
+    }
+    const numbers = page.numbers();
+    let rival = null;
+    if (apart > 0) {
+      for (const [other, count] of [["cal", numbers.ids.length - numbers.testPredictions.length], ["test", numbers.testPredictions.length]]) {
+        for (let k = 0; k < count; k++) {
+          if (other === s && k === i) continue;
+          const q = page.point(c, other, k);
+          const distance = Math.hypot(q.x - at.x, q.y - at.y);
+          if (distance < apart && !(distance >= rival?.distance)) rival = { set: other, index: k, distance };
+        }
+      }
+    }
+    return { x: at.x, y: at.y, rival };
+  }, [chart, set, index, apart]);
+  if (found.rival) throw new Error(`check_page: ${set} ${index} is drawn ${found.rival.distance.toFixed(2)} px from ${found.rival.set} ${found.rival.index} in ${chart}: a tap there can select either; choose a sample that stands alone`);
+  return found;
+};
+
+const browser = await launchBrowser();
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 
 // The page computes in a worker, so a result arrives a little after the
@@ -277,17 +318,16 @@ check("iPad: tapping T2 in the ranking selects it", /Test beer T2.*36\.0 % of th
 check("iPad: the selected beer is marked in the ranking", await ipad.getAttribute("#share-list button >> nth=0", "aria-pressed"), "true");
 
 const tapAt = async (chart, set, index) => {
-  await ipad.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
-  const point = await ipad.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  const point = await targetOf(ipad, chart, set, index, chart === "spectra" ? 0 : 4);
   await ipad.touchscreen.tap(point.x, point.y);
   return ipad.evaluate(() => globalThis.patworksPage.state().selected);
 };
-check("iPad: tapping T1 in the residual plot selects it", await tapAt("residuals", "test", 0), { set: "test", index: 0 });
-check("iPad: the selection names T1's source row", /Test beer T1 \(test source row 1\)/.test(await ipad.textContent("#selection-text")), true);
-check("iPad: tapping T1 again clears the selection", await tapAt("residuals", "test", 0), null);
+check("iPad: tapping T20 in the residual plot selects it", await tapAt("residuals", "test", 19), { set: "test", index: 19 });
+check("iPad: the selection names T20's source row", /Test beer T20 \(test source row 20\)/.test(await ipad.textContent("#selection-text")), true);
+check("iPad: tapping T20 again clears the selection", await tapAt("residuals", "test", 19), null);
 check("iPad: tapping calibration beer C7 in predicted vs measured", await tapAt("predicted", "cal", 6), { set: "cal", index: 6 });
 check("iPad: tapping a spectrum selects that beer", await tapAt("spectra", "test", 4), { set: "test", index: 4 });
-check("iPad: tapping a PCA score selects that beer", await tapAt("scores", "cal", 11), { set: "cal", index: 11 });
+check("iPad: tapping a PCA score selects that beer", await tapAt("scores", "test", 2), { set: "test", index: 2 });
 // The outlier panel: tapping the calibration beer with the largest T² selects it.
 const farthest = await ipad.evaluate(() => {
   const o = globalThis.patworksPage.outliers();
@@ -384,12 +424,11 @@ check("blind: RMSECV shown, test outcomes hidden", await shown(), { rmsecv: "1.1
 const blindBody = await blind.textContent("body");
 check("blind: no test outcome (RMSEP 0.792, T2's 36.0 %) anywhere in the page text", /0\.792|36\.0 %/.test(blindBody), false);
 const tapBlind = async (chart, set, index) => {
-  await blind.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
-  const point = await blind.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  const point = await targetOf(blind, chart, set, index);
   await blind.touchscreen.tap(point.x, point.y);
   return blind.evaluate(() => globalThis.patworksPage.state().selected?.set ?? null);
 };
-check("blind: tapping where T1's residual would be does not select a test beer", (await tapBlind("residuals", "test", 0)) === "test", false);
+check("blind: tapping where T2's residual would be does not select a test beer", (await tapBlind("residuals", "test", 1)) === "test", false);
 await blind.locator("#reveal").tap();
 check("blind: Lock and show test results reveals RMSEP", await blind.textContent("#tile-rmsep"), "0.792");
 check("blind: the lock is logged with its model", /SNV, 400–2250 nm, 4 LV, venetian blinds \(5 folds\): locked/.test(await blind.textContent("#blind-status")), true);
@@ -622,13 +661,13 @@ cur.on("request", (request) => request.url().startsWith(origin) || foreign.push(
 await cur.goto(`${origin}/?lv=4`);
 await cur.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–");
 const curTap = async (chart, set, index) => {
-  await cur.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
-  const point = await cur.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  const point = await targetOf(cur, chart, set, index);
   await cur.touchscreen.tap(point.x, point.y);
   return cur.evaluate(() => globalThis.patworksPage.state().selected);
 };
-check("curation: a test beer offers no Exclude", [await curTap("residuals", "test", 0).then((s) => s?.set), await cur.isVisible("#exclude-sample")], ["test", false]);
-check("curation: tapping C12 in predicted vs measured offers Exclude", [await curTap("predicted", "cal", 11), await cur.isVisible("#exclude-sample")], [{ set: "cal", index: 11 }, true]);
+check("curation: a test beer offers no Exclude", [await curTap("residuals", "test", 1).then((s) => s?.set), await cur.isVisible("#exclude-sample")], ["test", false]);
+check("curation: tapping C7 in predicted vs measured offers Exclude", [await curTap("predicted", "cal", 6), await cur.isVisible("#exclude-sample")], [{ set: "cal", index: 6 }, true]);
+check("curation: tapping C12 in the outlier panel offers Exclude", [await curTap("outliers", "cal", 11), await cur.isVisible("#exclude-sample")], [{ set: "cal", index: 11 }, true]);
 const reason = 'odd spectrum, "drift"';
 await cur.locator("#exclude-reason").fill(reason);
 await cur.locator("#exclude-sample").tap();
@@ -900,8 +939,7 @@ bc.on("pageerror", (error) => errors.push(`blind curation: ${error.message}`));
 await bc.goto(`${origin}/?blind=1&lv=4`);
 await bc.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–");
 const bcSelect = async (index) => {
-  await bc.locator("#chart-predicted").scrollIntoViewIfNeeded();
-  const point = await bc.evaluate((i) => globalThis.patworksPage.point("predicted", "cal", i), index);
+  const point = await targetOf(bc, "predicted", "cal", index);
   await bc.touchscreen.tap(point.x, point.y);
 };
 await bcSelect(4);
@@ -956,8 +994,7 @@ const ready = async (target, url) => {
   await idle(target);
 };
 const tapIn = async (target, chart, set, index) => {
-  await target.locator(`#chart-${chart}`).scrollIntoViewIfNeeded();
-  const point = await target.evaluate(([c, s, i]) => globalThis.patworksPage.point(c, s, i), [chart, set, index]);
+  const point = await targetOf(target, chart, set, index);
   await target.touchscreen.tap(point.x, point.y);
 };
 // Every entry of a log: long logs show a page of their entries at a time.
@@ -1222,8 +1259,7 @@ const kb = await keyContext.newPage();
 kb.on("pageerror", (error) => errors.push(`keyboard: ${error.message}`));
 await ready(kb, `${origin}/?lv=4`);
 const active = () => kb.evaluate(() => document.activeElement?.id || document.activeElement?.getAttribute("aria-label") || document.activeElement?.tagName);
-await kb.locator("#chart-predicted").scrollIntoViewIfNeeded();
-const c12at = await kb.evaluate(() => globalThis.patworksPage.point("predicted", "cal", 11));
+const c12at = await targetOf(kb, "outliers", "cal", 11);
 await kb.mouse.click(c12at.x, c12at.y);
 await idle(kb);
 await kb.focus("#exclude-reason");

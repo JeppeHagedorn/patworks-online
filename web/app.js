@@ -69,6 +69,8 @@ let diagnosticsCard = null; // the Sample diagnostics card (diagnostics-card.js)
 // ---------------------------------------------------------------- helpers
 
 const fixed = (value, digits = 3) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
+/** The same for a number that can be negative (R²), with a true minus sign. */
+const minusFixed = (value, digits = 3) => fixed(value, digits).replace(/^-/, "−");
 /** An RPD for the page: two decimals, ∞ for a zero error. */
 const rpdText = (value) => (value === Infinity ? "∞" : fixed(value, 2));
 const signed = (value, digits = 3) => (value >= 0 ? "+" : "−") + Math.abs(value).toFixed(digits);
@@ -4189,7 +4191,7 @@ function update() {
   const hidden = testHidden();
   const test = hasTest();
   $("tile-rmsep").textContent = !test ? "–" : hidden ? "hidden" : fixed(pls.rmsep[lv - 1]);
-  $("tile-r2").textContent = !test ? "–" : hidden ? "hidden" : fixed(pls.r2Test[lv - 1]);
+  $("tile-r2").textContent = !test ? "–" : hidden ? "hidden" : minusFixed(pls.r2Test[lv - 1]);
   $("tile-bias").textContent = !test ? "no test set" : hidden ? "blind: lock the model to see" : `bias ${withUnit(signed(pls.biasTest[lv - 1]))}`;
   // SEP and RPDP are computed from the test references: hidden with them.
   $("tile-sep").textContent = !test || hidden ? "" : `SEP ${withUnit(fixed(pls.stats.test.sep))}`;
@@ -4563,7 +4565,7 @@ function updateTables() {
       String(a + 1),
       fixed(cv.rmsec[a], 4),
       fixed(cv.rmsecv[a], 4),
-      fixed(cv.r2cv[a], 4),
+      minusFixed(cv.r2cv[a], 4),
       signed(cv.biasCv[a], 4),
       (100 * cumulativeX).toFixed(2),
       (100 * cumulativeY).toFixed(2),

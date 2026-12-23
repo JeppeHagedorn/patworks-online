@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 147 ported, 52 partly ported, 0 in progress, 36 planned, 18 waiting for a real need, 21 excluded, 25 page view, 35 page view in part, 45 no page view yet (of 379).
+Summary: 147 ported, 52 partly ported, 0 in progress, 36 planned, 18 waiting for a real need, 21 excluded, 24 page view, 36 page view in part, 45 no page view yet (of 379).
 
 The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -480,7 +480,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `LatentDiagnosticsPlot` | page view in part | – | – | `index.html#chart-outliers` at the component count chosen with `index.html#lv`; no T² and Q over the counts (`fitted.latentDiagnostics()`) |
 | `linkSelections` | page view | – | – | a sample selected in one chart is selected in all: `index.html#selection-text` |
 | `LoadingsPlot` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
-| `OutlierTriagePlot` | page view | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage, sortable |
+| `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
 | `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
 | `plotCVSplits` | no page view yet | – | – | the designs: `pw.makeSplits` |
 | `plotDesignSpace` | no page view yet | – | – | its numbers, `designSpaceMC`, come in wave 11 |

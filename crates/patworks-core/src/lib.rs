@@ -87,6 +87,8 @@
 //! | [`kernel_two_sample`] | `monitoring.kernelTwoSampleTest`                  |
 //! | [`net_analyte`] | `detection.{fitNetAnalyteSignal,applyNetAnalyteSignal}`   |
 //! | [`reference_run`] | `monitoring.replayReferenceRun`, `monitoring.internal.referenceScores` |
+//! | [`compose`], [`layout`] | `+patworks/+compose/{ColumnTransformer,FeatureUnion}.m` as chain steps |
+//! | [`pca_step`] | `+patworks/+decomposition/PCA.m` as a chain step |
 //! | [`prep_completions`] | `inverseTransform` of the scalers; GroupCenter, FittedImputer, VIPSelector, SRSelector as chain steps |
 
 pub mod acquisition;
@@ -101,6 +103,7 @@ pub mod bootstrap;
 pub mod challenge;
 pub mod class_metrics;
 pub mod classifier_comparison;
+pub mod compose;
 pub mod conformal;
 pub mod contributions;
 pub mod control_chart;
@@ -127,6 +130,7 @@ pub mod kernel_two_sample;
 pub mod knn;
 pub mod krylov;
 pub mod latent_diagnostics;
+pub mod layout;
 pub mod linear;
 pub mod lod;
 pub mod lss;
@@ -147,6 +151,7 @@ pub mod outliers;
 pub mod paired_comparison;
 pub mod pca;
 pub mod pca_model;
+pub mod pca_step;
 pub mod pcr;
 pub mod permutation;
 pub mod pipeline;

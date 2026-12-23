@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+// Write the frozen saved analyses, tools/fixtures/saved/: each is made in a
+// browser by the page of a named commit (served from git), with its own
+// controls and its own Save analysis button, and stored exactly as that
+// page wrote it. tools/check_saved_analyses.mjs opens every one in today's
+// page and compares the numbers.
+//
+//   NODE_PATH=$(npm root -g) node tools/make_saved_analyses.mjs
+//
+// The set only grows. A file that exists is never written again: it stands
+// for the files people hold, so a page that cannot open it is what has to
+// change. To add one (for a new name in `requires`, say), add it to FILES
+// with the commit whose page writes it, and run this. index.json records
+// each file's commit, SHA-256 and content; the checker holds the size and a
+// checksum of the whole set (SET), which this prints after adding to it.
+//
+// The data are the public beer study in the page and made-up.csv, which is
+// made here by a fixed-seed generator: no measurement is in it.
+
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { launchBrowser, root, servePage } from "./page_browser.mjs";
+import { synthetic } from "./page_fixtures.mjs";
+import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } from "./saved_analyses.mjs";
+
+const dir = join(root, "tools/fixtures/saved");
+
+// The pages that wrote the files: the last one of the main line before each
+// step of the format, or the first one with it, and the one this set was
+// started on.
+const PAGES = {
+  v1: "bda7d931d3d3b3c10d19720adf85856a62d0df68", // before curation: writes version 1 only
+  v2: "45f46c7d202b211ff6df430a02dd92eca9a5a498", // curation: version 2
+  v3: "f161d4a98303005757e7670e7b647af7984d2b18", // preprocessing card and PCR: version 3
+  "v4-later": "e3bfe8e1de9ed8ff9e7f21b6749e127c14fbb20e", // version 4 with `requires`
+  "v4-split": "0449de57072b8371131b61762902af4ea8704508",
+  "v4-classes": "1b1f9f131dc6cfe1c42ed7c685ad37c8c6928230",
+  "v4-vdv": "a94f57058f1b9253563da24de74bf64a7cc41be6",
+  wave9: "3d2b8f1245d1edec95d2113f29488e17226e54c7", // writes every version and feature
+};
+
+const exclude = (id, reason) => async (page) => {
+  if (!(await page.isVisible("#exclude-id"))) await page.click("#curation-form-panel summary");
+  await page.selectOption("#exclude-id", id);
+  await page.fill("#exclude-id-reason", reason);
+  await page.click("#exclude-id-button");
+  await idle(page);
+};
+const excludeRange = (from, to) => async (page) => {
+  if (!(await page.isVisible("#range-from"))) await page.click("#curation-form-panel summary");
+  await page.fill("#range-from", String(from));
+  await page.fill("#range-to", String(to));
+  await page.click("#exclude-range-button");
+  await idle(page);
+};
+const choose = (id, value) => async (page) => {
+  await page.selectOption(`#${id}`, value);
+  await idle(page);
+};
+const cutAt = (cuts) => async (page) => {
+  await choose("class-source", "cut")(page);
+  await page.fill("#class-cuts", cuts);
+  await page.press("#class-cuts", "Enter");
+  await idle(page);
+  await choose("model", "plsda")(page);
+};
+
+/** The files: `query` (settings in the address), `steps` (the page's controls), `split` ({ method, space, test }), `study` (null: beer). */
+const recipes = {
+  v1: { query: "pre=msc&from=1100&to=1600&lv=5" },
+  v2: { query: "pre=snv&lv=4", steps: [exclude("C7", "made up: a spilled cuvette")] },
+  v3: { query: "pre=msc&from=1100&to=1600&lv=4", steps: [choose("model", "pcr")] },
+  "v4-later": { query: `pre=${encodeURIComponent("snv>whittaker(gcv)")}&lv=4` },
+  "v4-split": { query: "pre=snv&lv=4", split: { method: "duplex", space: "model", test: 20 } },
+  "v4-classes": { query: "pre=snv&lv=4", steps: [cutAt("10.6, 11.5")] },
+  "v4-vdv": { query: "pre=snv", steps: [choose("lv", "vandervoet")] },
+};
+const FILES = [];
+const add = (page, name, recipe, blinds = [false, true]) => {
+  for (const blind of blinds) FILES.push({ page, name: `${name}-${page}${blind === true ? "-blind" : blind ? "-locked" : ""}.json`, ...recipe, blind });
+};
+for (const [name, recipe] of Object.entries(recipes)) {
+  // The page that wrote this kind of file first (or last), and the page of wave 9.
+  add(name, name, recipe);
+  add("wave9", name, recipe);
+}
+for (const file of FILES) file.name = file.name.replace(/^(.+)-\1(?=[-.])/, "$1");
+// More of what one file can hold, by the page of wave 9.
+add("wave9", "v1-beer", recipes.v1, ["locked"]);
+add("wave9", "v2-ranges", { query: "pre=snv&lv=4", steps: [exclude("C7", ""), exclude("C12", "made up"), excludeRange(1400, 1500)] });
+add("wave9", "v3-chain", { query: `pre=${encodeURIComponent("airpls(1e5)>emsc(2)>sg(15,3,1)>pareto")}&lv=5` });
+add("wave9", "v4-own", { study: "made-up.csv", steps: [choose("class-source", "column"), choose("model", "plsda"), choose("lv", "3")] });
+add("wave9", "v4-all", { study: "made-up.csv", split: { method: "kennard-stone", space: "file", test: 8 }, steps: [exclude("M5", "made up"), choose("pre-spikes", "median"), choose("class-source", "column"), choose("model", "plsda")] });
+add("wave9", "v4-vdv-own-split", { study: "made-up.csv", split: { method: "duplex", space: "scores", test: 8 }, steps: [choose("pre-filter", "whittaker"), choose("lv", "vandervoet")] });
+
+/** 32 made-up spectra of 40 points with a response and a class, 8 of them test rows. */
+function madeUp() {
+  const axis = Array.from({ length: 40 }, (_, k) => 1100 + 10 * k);
+  const { y, rows } = synthetic({ count: 32, axis, seed: 20261222 });
+  const lines = rows.map((row, i) => [`M${i + 1}`, i % 4 === 3 ? "test" : "calibration", y[i], y[i] < 10 ? "low" : "high", ...row.map((v) => v.toFixed(5))].join(","));
+  return `${["id", "role", "made-up content (%)", "class", ...axis].join(",")}\n${lines.join("\n")}\n`;
+}
+
+async function write(browser, origin, file, errors) {
+  const page = await openPage(browser, `${origin}/${file.query && !file.study ? `?${file.query}` : ""}`, errors);
+  try {
+    if (file.study) await openSpectra(page, join(dir, file.study), file.study);
+    for (const step of file.split ? [] : file.steps ?? []) await step(page);
+    if (file.split) {
+      await page.click("#split-toggle");
+      await page.waitForFunction(() => globalThis.patworksPage.split().card);
+      if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+      await page.selectOption("#split-method", file.split.method);
+      await page.selectOption("#split-space", file.split.space);
+      await page.fill("#split-test", String(file.split.test));
+      await page.click("#split-preview");
+      await applySplitCard(page, { blind: Boolean(file.blind) });
+      for (const step of file.steps ?? []) await step(page);
+    } else if (file.blind) {
+      await page.check("#blind");
+      await idle(page);
+    }
+    if (file.blind === "locked") {
+      await page.click("#reveal");
+      await idle(page);
+    }
+    return await saveAnalysis(page);
+  } finally {
+    await page.context().close();
+  }
+}
+
+mkdirSync(dir, { recursive: true });
+const csv = join(dir, "made-up.csv");
+if (!existsSync(csv)) writeFileSync(csv, madeUp());
+const indexPath = join(dir, "index.json");
+const index = existsSync(indexPath)
+  ? JSON.parse(readFileSync(indexPath, "utf8"))
+  : { _: "Saved analyses written by the page of the commit named (tools/make_saved_analyses.mjs), opened by tools/check_saved_analyses.mjs. Never edit or rewrite one.", files: [] };
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+if (!index.studies) index.studies = { "made-up.csv": sha256(readFileSync(csv, "utf8")) };
+
+const browser = await launchBrowser();
+const errors = [];
+for (const [page, commit] of Object.entries(PAGES)) {
+  const wanted = FILES.filter((file) => file.page === page && !existsSync(join(dir, file.name)));
+  if (!wanted.length) continue;
+  const server = await servePage({ commit });
+  for (const file of wanted) {
+    const text = await write(browser, server.origin, file, errors).catch((error) => {
+      throw new Error(`${file.name}: ${error.message}`);
+    });
+    const saved = JSON.parse(text);
+    index.files.push({
+      file: file.name,
+      writtenBy: commit,
+      sha256: sha256(text),
+      study: file.study ?? "beer",
+      version: saved.version,
+      requires: saved.requires ?? [],
+      testSet: file.blind === true ? "blind" : file.blind ? "locked and shown" : "shown",
+    });
+    writeFileSync(join(dir, file.name), text);
+    writeFileSync(indexPath, `${JSON.stringify(index, null, 1)}\n`);
+    console.log(`${file.name}: version ${saved.version}${saved.requires ? ` (${saved.requires.join(", ")})` : ""}, ${saved.settings.model ?? "pls"}, ${saved.settings.numComponents} LV, ${text.length} bytes`);
+  }
+  server.close();
+}
+await browser.close();
+console.log(`For tools/check_saved_analyses.mjs: const SET = { files: ${index.files.length}, digest: "${setDigest(index)}" };`);
+if (errors.length) {
+  console.error(`The pages logged errors: ${errors.join(" | ")}`);
+  process.exit(1);
+}
