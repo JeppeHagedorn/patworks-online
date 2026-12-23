@@ -358,8 +358,15 @@ button that moves under the finger gets no click. What a result writes above
 the settings and above the buttons that exclude keeps its height therefore:
 the lines with the times of the fit and with the date of the offline copy,
 the notes in the tiles, and the blind-mode log, which is about five lines
-tall from its first entry on and scrolls, the latest entry in view. (The
-notes are longer, and can still change the height, in a study with batches.)
+tall from its first entry on and scrolls, the latest entry in view. The notes
+of a tile, and the line about the batches, have the room of the longest texts
+they can have with the settings asked for and those of the model on screen
+(`reserveRoom` in `web/app.js`), in every kind of study; so there can be empty
+lines at the foot of a tile. That room, and the fields a cross-validation needs, are set when the
+fit is asked for, not when its result comes. What can still move the buttons
+is another kind of view or a message: a switch to or from PLS-DA, batches
+divided for a reason you gave, a fit that failed, and a note that the rows
+left allow fewer components.
 
 ## Curation
 
@@ -585,7 +592,9 @@ and opening that file later adds nothing the summary covers (own entries up
 to its sequence number are not taken again). Another study's logs are
 summarised the same way after their full history is downloaded (a JSON file
 to keep; the page does not open it), its blind-mode summary saying "kept in
-full in a downloaded log file"; its exclusions and blind state stay.
+full in a downloaded log file"; its exclusions and blind state stay, and so
+does "test results had been seen", if an entry it replaces said so or the
+file's test results were on screen in this browser at any time.
 
 When a write fails (storage full or unavailable), a warning under the tiles
 says so; how much the site's storage holds, of it this study's logs (and the
@@ -642,6 +651,11 @@ extract colouring of the test spectra and scores are hidden; the axes and the
 colour scale are computed from the calibration beers alone. Cross-validation
 results stay visible, so the number of latent variables, the window and the
 preprocessing can be chosen as usual.
+
+The blind-mode log runs from the first tick on. That holds also when the tick
+is all that a reload left (another tab held the study's lock, or storage was
+full), and for a study whose record an earlier build wrote so without the mark
+that its log runs.
 
 *Lock and show test results* records the model it was locked for and reveals
 the test results. From then on every further model whose test results are
@@ -950,7 +964,8 @@ sequence number), so a reload, opening the file again and *Back to beer*
 come back to it. The page then refits with the new roles and keeps the model
 settings. Applied again, a split keeps its own blind state and lock. Before
 leaving a split the page reads the logs afresh, in the lock: a tab whose
-split was changed in another tab refuses (reload to continue).
+split was changed in another tab refuses (reload to continue), also when both
+were asked at the same moment: one tab at a time changes the split of a file.
 
 Excluded calibration rows are not candidates (`included` leaves them out):
 they stay calibration rows, and excluded, in the new split; so a sample left
@@ -6304,7 +6319,7 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
-- `tools/check_page_core.mjs` checks the core of the page in a minute or two:
+- `tools/check_page_core.mjs` checks the core of the page in two or three minutes:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number
   field cuts off its value (also with large values, with letters 10 % wider,
@@ -6317,7 +6332,9 @@ node tools/check_glucose.mjs
   button beside a field just typed in must reach that button, and a field typed
   in right after its neighbour must stay where it is. A long value typed into
   every number field of both views, at 744, 768, 820 and 1024 px, also with
-  letters 10 % wider, must move nothing: no field, select or button.
+  letters 10 % wider, must move nothing: no field, select or button. In beer,
+  in a study with batches and in one of class labels, a result must not move
+  the buttons that exclude, from 375 to 1366 px and also with wider letters.
   `--without-field-sizing` runs the same with style sheets
   whose `field-sizing` the browser does not know, as Safari before 26.2; CI
   runs both. `--browser=webkit` or `--browser=firefox` (or

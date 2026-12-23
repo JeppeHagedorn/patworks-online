@@ -131,6 +131,9 @@ input[type="number"] { --digits: 5; --chrome: 36px; --fit: 0; --room: calc(max(v
    as part of the page, which then scrolls sideways (and lets no select have
    another overflow than visible). Containment keeps it inside. */
 select { contain: layout; }
+/* As wide with a count of one digit as with two, whatever its list says that cannot be chosen: its row must not wrap when a result comes. */
+#lv { width: 14.5em; max-width: 100%; }
+#app.class-mode #lv { width: 17.5em; }
 #cv-folds { --digits: 2; }
 #window-from, #window-to { --digits: 4; }
 #cv-seed { --digits: 6; }
@@ -163,9 +166,12 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .tile-label { font-size: 12px; color: var(--ink-2); display: flex; align-items: center; gap: 6px; }
 .tile-value { font-size: 26px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; }
 .tile-note { font-size: 12px; color: var(--ink-2); min-height: 1.45em; }
-/* The same for the tiles, whose notes wrap or not by the design's name and by the digits of an error. */
-#tile-rmsecv-note { min-height: 2.9em; }
-@media (min-width: 345px) and (max-width: 810px) { #tile-rpdc, #tile-rpdcv { min-height: 2.9em; } }
+/* The same for the notes in the tiles, which wrap or not by the design's name, what is excluded and the digits of an error:
+   those of a tile lie over the longest texts they can have (data-room, reserveRoom in app.js), which are not seen but give the height. */
+.tile-notes { display: flex; flex-direction: column; gap: 2px; }
+.room { display: grid; font-size: 12px; }
+.room > *, .room::before { grid-area: 1 / 1; min-width: 0; }
+.room::before { content: attr(data-room); white-space: pre-line; padding-bottom: 2px; visibility: hidden; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 6px 16px; }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The core of the page in the browser of your choice, in a minute or two: it
+// The core of the page in the browser of your choice, in two or three minutes: it
 // starts, beer gives the reference numbers, an analysis saves and opens
 // again, blind mode hides the test results, and the layout fits 768 and
 // 1024 px, with no number field cutting off its value. tools/check_page.mjs
@@ -242,6 +242,71 @@ await blind.context().close();
   await idle(split);
   check("blind: a file without a test set, after the test results of a split of it were seen: an exclusion is logged as decided after that, in both logs", await entries(split), [1, 1]);
   await split.context().close();
+  // Blind mode is on for an opened file, but all that is left of the tick is the hide a reload kept, or a record an earlier
+  // build then wrote, without the mark that the log runs: it runs all the same.
+  for (const [how, reload] of [
+    ["reloaded before the tick was stored (another tab held the study's lock)", () => (document.getElementById("blind").click(), location.reload())],
+    ["with the record of an earlier build", () => {
+      const key = Object.keys(localStorage).find((name) => /^patworks-online:data-.*:logs:v4$/.test(name)) ?? `patworks-online:${globalThis.patworksPage.split().key}:logs:v4`;
+      localStorage.setItem(key, JSON.stringify({ v: 4, schema: 4, generation: 0, version: 1, resetAt: null, audit: false, blind: true, revealed: false, blindGen: 1, exposures: [], curation: [], ...JSON.parse(localStorage.getItem(key) ?? "{}"), audit: false, blind: true, revealed: false }));
+      location.reload();
+    }],
+  ]) {
+    const left = await openPage(browser, origin, errors);
+    await openOther(left);
+    const holder = await left.context().newPage();
+    await holder.goto(`${origin}/sw.js`);
+    await holder.evaluate((name) => new Promise((held) => void navigator.locks.request(name, () => (held(), new Promise((release) => (globalThis.release = release))))), `patworks-online:${await left.evaluate(() => globalThis.patworksPage.split().key)}`);
+    await Promise.all([left.waitForEvent("load"), left.evaluate(reload)]);
+    await holder.evaluate(() => globalThis.release());
+    await left.waitForFunction(() => globalThis.patworksPage?.numbers());
+    await idle(left);
+    await openOther(left);
+    const hidden = await texts(left, outcomes);
+    await left.click("#reveal");
+    await idle(left);
+    await left.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    await left.selectOption("#exclude-id", "S2");
+    await left.click("#exclude-id-button");
+    await idle(left);
+    const log = await left.evaluate(() => globalThis.patworksPage.logLines("blind").map((line) => /: (locked|sample excluded after test results were seen|seen after locking),/.exec(line)?.[1] ?? line));
+    check(`blind: an opened file, ${how}: hidden, and once locked every decision and model is logged`, [hidden, await left.isVisible("#blind-status"), log], [["hidden", "hidden"], true, ["locked", "sample excluded after test results were seen", "seen after locking"]]);
+    await left.context().close();
+  }
+  // Two tabs apply a split at the same moment: one does, once, and the other is told.
+  for (const [what, sizes] of [["the same split", [8, 8]], ["two splits", [8, 9]]]) {
+    const first = await openPage(browser, `${origin}/?lv=4`, errors);
+    const second = await first.context().newPage();
+    await second.goto(`${origin}/?lv=4`);
+    await second.waitForFunction(() => globalThis.patworksPage?.numbers());
+    await idle(second);
+    const tabs = [first, second];
+    for (const [i, target] of tabs.entries()) {
+      await target.click("#split-toggle");
+      await target.waitForSelector("#split-test");
+      await target.check("#split-replace");
+      await target.fill("#split-test", String(sizes[i]));
+      await target.dispatchEvent("#split-test", "change");
+      await target.click("#split-preview");
+      await target.waitForSelector("#split-apply:not([hidden])");
+      await target.check("#split-confirm");
+    }
+    const holder = await first.context().newPage();
+    await holder.goto(`${origin}/sw.js`);
+    // (Held up, as by another tab's write, so that both have asked before either is done.)
+    await holder.evaluate((names) => Promise.all(names.map((name) => new Promise((held) => void navigator.locks.request(name, () => (held(), new Promise((release) => (globalThis.release ??= []).push(release))))))), ["patworks-online:beer:split"]);
+    for (const target of tabs) await target.evaluate(() => document.getElementById("split-apply").click());
+    await first.waitForTimeout(300);
+    await holder.evaluate(() => globalThis.release.forEach((release) => release()));
+    for (const target of tabs) {
+      await target.waitForFunction(() => /^(Split|Not) applied/.test(document.getElementById("split-status").textContent), null, { timeout: 60000 });
+      await idle(target);
+    }
+    const said = await Promise.all(tabs.map((target) => target.textContent("#split-status")));
+    const stored = await first.evaluate(() => Object.entries(localStorage).filter(([key]) => /~split-.*:logs:v4$/.test(key)).map(([, raw]) => JSON.parse(raw)).map(({ curation, exposures }) => [curation.length, exposures.length]));
+    check(`split: ${what} applied in two tabs at once: one is, logged once, and the other tab says why not`, [said.filter((text) => text.startsWith("Split applied")).length, said.filter((text) => /changed in another tab/.test(text)).length, stored], [1, 1, [[1, 1]]]);
+    await first.context().close();
+  }
 }
 await page.context().close();
 
@@ -574,6 +639,79 @@ for (const path of ["", "monitor.html"]) {
     await target.waitForTimeout(100);
     await idle(target);
     check(`layout: at ${width} px, once locked: Exclude sample pressed while a result comes gets its click`, [during, await target.evaluate((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), id)], [true, true]);
+  }
+  await target.context().close();
+}
+{
+  // The same in a study with batches (three of them, for the longest note of the van der Voet rule) and in one of class labels,
+  // whose tiles say more: the buttons that exclude stay where they are once a fit is asked for, whatever its result says.
+  const target = await openPage(browser, `${origin}/?lv=4`, errors);
+  await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  const beer = await target.evaluate(async () => {
+    const { ids, roles, y, X, axis, cols } = await (await import("./patworks.js")).datasets.load("beer");
+    return { ids, roles, y: [...y], rows: ids.map((_, i) => [...X.slice(i * cols, (i + 1) * cols)].filter((_, j) => j % 6 === 0)), axis: [...axis].filter((_, j) => j % 6 === 0) };
+  });
+  const table = (names, columns) => [["id", "role", ...names, ...beer.axis].join(","), ...beer.ids.map((id, i) => [id, beer.roles[i], ...columns(i), ...beer.rows[i]].join(","))].join("\n");
+  const studies = {
+    batches: table(["batch", "extract"], (i) => [beer.roles[i] === "test" ? `F${i % 2}` : "ABC"[i % 3], beer.y[i]]),
+    classes: table(["class"], (i) => [beer.y[i] > 12 ? "strong" : beer.y[i] > 9 ? "medium" : "light"]),
+  };
+  const steps = {
+    batches: [["#lv", "auto"], ["#lv", "1"], ["#lv", "vandervoet"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#batch-unit", "mean"], ["#batch-unit", "row"], ["#model", "pcr"], ["#exclude-id", "C12"]],
+    classes: [["#lv", "1"], ["#lv", "auto"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#exclude-id", "C12"]],
+  };
+  const WIDTHS = [375, 507, 639, 694, 744, 768, 820, 834, 1024, 1112, 1194, 1366];
+  for (const [kind, text] of Object.entries(studies)) {
+    await target.setInputFiles("#spectra-open", { name: `${kind}.csv`, mimeType: "text/csv", buffer: Buffer.from(text) });
+    await target.waitForFunction((name) => document.getElementById("file-status").textContent.startsWith(`Opened ${name}`), kind, { timeout: 60000 });
+    await idle(target);
+    await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    for (const [width, first, then] of [[744, "C7", "C8"], [1112, "C9", "C10"]]) {
+      // Two samples one after the other: the first one's result comes while the button is pressed for the second.
+      await target.setViewportSize({ width, height: 1000 });
+      await target.evaluate(() => (globalThis.patworksPage.slowWorker({ delay: 900 }), document.getElementById("exclude-id-button").scrollIntoView({ block: "center" })));
+      await target.selectOption("#exclude-id", first);
+      await target.click("#exclude-id-button");
+      await target.waitForFunction((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), first);
+      await target.selectOption("#exclude-id", then);
+      const box = await target.locator("#exclude-id-button").boundingBox();
+      await target.mouse.move(box.x + 15, box.y + 9);
+      await target.mouse.down();
+      await target.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 60000 });
+      await target.mouse.up();
+      await target.evaluate(() => globalThis.patworksPage.slowWorker());
+      await target.waitForTimeout(100);
+      await idle(target);
+      check(`layout: a study of ${kind} at ${width} px: a sample excluded while the result without another one comes`, await target.evaluate((ids) => ids.map((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id)), [first, then]), [true, true]);
+    }
+    const places = async (wider) => {
+      const style = wider ? await target.addStyleTag({ content: WIDE_LETTERS }) : null;
+      const at = [];
+      for (const width of WIDTHS) {
+        await target.setViewportSize({ width, height: 1000 });
+        at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y)));
+      }
+      await style?.evaluate((node) => node.remove());
+      return at;
+    };
+    const moved = [];
+    for (const [select, value] of steps[kind]) {
+      // The place once the fit is asked for (its result is held back), then with its result.
+      await target.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 2500 }));
+      await target.selectOption(select, value);
+      if (select === "#exclude-id") {
+        await target.click("#exclude-id-button");
+        await target.waitForFunction((id) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === id), value);
+      }
+      const asked = [await places(false), await places(true)];
+      const waiting = await target.evaluate(() => Boolean(document.body.dataset.busy));
+      await idle(target);
+      await target.evaluate(() => globalThis.patworksPage.slowWorker());
+      const come = [await places(false), await places(true)];
+      if (!waiting) moved.push([select, value, "its result came too soon to tell"]);
+      come.forEach((list, wide) => list.forEach((y, i) => y !== asked[wide][i] && moved.push([`${select} ${value}`, `${WIDTHS[i]} px${wide ? ", wide letters" : ""}`, asked[wide][i], y])));
+    }
+    check(`layout: a study of ${kind}: no result moves the buttons that exclude, from ${WIDTHS[0]} to ${WIDTHS.at(-1)} px, also with letters 10 % wider`, moved, []);
   }
   await target.context().close();
 }

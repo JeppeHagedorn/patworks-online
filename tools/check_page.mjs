@@ -2328,6 +2328,11 @@ const signedLogs = (secretHex, count, studyKey = "beer") => {
     [offered, removal, other6.curation.filter((e) => !e.imported).map((e) => e.action), await excludedNow(tab)],
     [1, 0, ["summary"], ["C10", "C12"]],
   );
+  check(
+    "review6 4: ... and the summary says that test results had been seen, as every entry it replaces did (this study never had blind mode on)",
+    [other6.exposures.length, other6.curation.find((e) => e.action === "summary").testSeen, /Summary of 8 earlier entries.*; test results had been seen/.test((await tab.evaluate(() => globalThis.patworksPage.logLines("curation"))).join("\n"))],
+    [0, true, true],
+  );
   await context.close();
 }
 // 5: the warning tells the real situation; it clears once a remedy freed room; a file that can never fit is refused at once.
