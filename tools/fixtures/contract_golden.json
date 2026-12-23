@@ -1854,7 +1854,7 @@
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !fe9c3d1b !65d15034 !34e53f35 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !0fc25751 !65d15034 !0143f213 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
     "CARSSelector": "37c47be2 !7c185eac 14a2cefc !a333da67 !a333da67 !a333da67 58eb09a5 !832fd4c6 !65d15034 !0694bbc2 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff 3cea6e1a",
-    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !a333da67 !a333da67 !a333da67 !8b4d377a !832fd4c6 !65d15034 !0694bbc2 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff !784c0437",
+    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !a333da67 !a333da67 !a333da67 23437f1a !832fd4c6 !65d15034 !0694bbc2 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff !784c0437",
     "MCUVESelector": "f9637c8a !c628652f 40b42d32 !f7aff41c !f7aff41c !f7aff41c d185f221 !4d0a39ed !65d15034 !1f7049f7 !e5457bf6 !eeda6520 !ec57ac2f !96b93ddd !f298b8c2 d1469b80",
     "SPASelector": "b4a032ea !83424b6f ec4741b0 5d4e4339 5d4e4339 73997743 1cece833 20280a2b !65d15034 !831b6b1f !7cf35d2e !0ac1af28 3c48b2f1 !cc49695c !cc530be6 d245f95d",
     "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !852f836a !852f836a !852f836a 5fb5fb2f !bc31c91f !65d15034 !0e2e6461 !97eb7b58 !e391b282 !749f5cc9 !96b93ddd !d3da60ea d5908fec",
@@ -1864,9 +1864,9 @@
     "OSC": "addbb2f4 ef0da74f 11684c83 !eaa46f59 !eaa46f59 !eaa46f59 52182350 !17ec116e !65d15034 !abc8d38f !0ccbf47b !9ec566b5 !97e859e7 !ab10f6e3 !35458e86 80fd661a",
     "OPLSFilter": "1b1b632c 4ad2441e d0671d92 !e9ab7078 !e9ab7078 !e9ab7078 d05b894a !31cb810f !65d15034 !38ebb028 !d769a294 !907aaed6 !d62675f8 !ab10f6e3 !25fb11f5 41883252",
     "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !d94d709e !d94d709e !d94d709e ef0cf897 !59321f81 !65d15034 !9b1a1cb2 !5e00239e !cc7398a8 !00bf5f8a !ab10f6e3 !072972a1 edc6c3f0",
-    "EPO": "76c47834 bc347038 d4ba318b 2900beb3 2900beb3 900222c3 !571bb3bc !81eb6acb !65d15034 !1bb21b0a !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 !ed0d86e5 4e9e4a43",
-    "GLSW": "9336dbb4 4a1059cb 9086c727 2900beb3 2900beb3 900222c3 !4c265abb !a2ef51ec !65d15034 !e26c5acd !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 !7f4cb522 9db2f97c",
-    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f !4c265abb !a2ef51ec !65d15034 !e26c5acd !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 !7f4cb522 !b7c8aace",
+    "EPO": "76c47834 bc347038 d4ba318b 2900beb3 2900beb3 900222c3 764c2313 ff00e495 !65d15034 !1bb21b0a !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 !ed0d86e5 4e9e4a43",
+    "GLSW": "9336dbb4 4a1059cb 9086c727 2900beb3 2900beb3 900222c3 ea3aad03 343c61d6 !65d15034 !e26c5acd !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 !7f4cb522 9db2f97c",
+    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f b41e007f 95aef850 !65d15034 !e26c5acd !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 !7f4cb522 !b7c8aace",
     "GroupCenter(within)": "!0921b59a !0bcb13ce !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !65d15034 !aeb6390a !b1cc7419 !b4134cef d66ebf10 0d856b0c !cc038cdd !cc644392",
     "GroupCenter(centroid)": "e6395af5 !0bcb13ce bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 !65d15034 !aeb6390a !b1cc7419 !b4134cef 3c48b2f1 f9dd7d2e !cc038cdd !cc644392",
     "FittedImputer": "eaac19a1 !e44b878e 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 !65d15034 !72ff0df4 !caf7b719 !5916499f 3c48b2f1 2f8b5ab1 !ac6582d7 372286e1",
@@ -3105,11 +3105,6 @@
    "id": null,
    "message": "SIMCADerivative is not available in batchMonitor(), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
   },
-  "4c265abb": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in screenPLS, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate."
-  },
   "4c2cdf57": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FeatureIdentity",
@@ -3254,11 +3249,6 @@
    "code": "TRANSFORM_FAILED",
    "id": "patworks:preprocessing:BandPeak",
    "message": "Row r0, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
-  },
-  "571bb3bc": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in screenPLS, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate."
   },
   "583263ad": {
    "code": "NON_FINITE_OUTPUT",
@@ -3650,11 +3640,6 @@
    "id": "patworks:decomposition:TooManyComponents",
    "message": "NumComponents must not exceed min(samples,features). (patworks:decomposition:TooManyComponents)"
   },
-  "81eb6acb": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in screenPLSDA, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate."
-  },
   "831b6b1f": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3779,11 +3764,6 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": null,
    "message": "With these folds the smallest training set has 5 samples; choose at most 5 components. (patworks:regression:TooManyComponents) null"
-  },
-  "8b4d377a": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "CARSSelector with groupField is not available in screenPLS, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch."
   },
   "8b593fa4": {
    "code": "CV_FAILED",
@@ -3989,11 +3969,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: RecursivePLSSelector is not available in plsda(), where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "a2ef51ec": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in screenPLSDA, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate."
   },
   "a333da67": {
    "code": "UNSUPPORTED_PIPELINE",

@@ -28,6 +28,9 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
             every fold: the pooled balanced accuracy, and the RMSE of the class
             indicators (predicted by least squares on the scores), averaged
             over the classes.
+  screens   PLS with one and two components behind EPO, GLSW, GLSW grouped,
+            SPASelector, and CARSSelector and MCUVESelector that draw whole
+            groups of the rows they are fitted on: RMSEC and pooled RMSECV.
 """
 import json
 import pathlib
@@ -144,6 +147,25 @@ def search(step, counts=(1, 2, 3)):
     return out
 
 
+SCREENED = {
+    **UNSUPERVISED,
+    "CARSSelector(groups)": lambda a, y, rows: columns(selectors.cars(a, y, N=8, A=2, groups=GROUPS[rows].tolist())["selected"]),
+    "MCUVESelector(groups)": lambda a, y, rows: columns(selectors.mcuve(a, y, top_k=9, A=2, R=20, groups=GROUPS[rows].tolist())["selected"]),
+}
+
+
+def screen(step, counts=(1, 2)):
+    """What screenPLS says of one pipeline: [RMSEC, RMSECV] per count."""
+    everything = np.arange(N)
+    calibration, held = np.zeros((len(counts), N)), np.zeros((len(counts), N))
+    for train, test, out in [(everything, everything, calibration)] + [(a, b, held) for a, b in FOLDS]:
+        apply = step(X[train], Y[train], train)
+        model = selectors.Nipals(apply(X[train]), Y[train], max(counts))
+        for k, count in enumerate(counts):
+            out[k, test] = model.predict(apply(X[test]), count)
+    return [[float(np.sqrt(((v[k] - Y) ** 2).mean())) for v in (calibration, held)] for k in range(len(counts))]
+
+
 def held_selectors():
     """VIP > 0.9 and selectivity ratio > 2 of a two-component PLS model of folds 2 and 3."""
     train, _ = FOLDS[0]
@@ -172,6 +194,7 @@ def main():
         "filters": {f"{step} | {name}": out_of_fold(FILTERS[step], model) for step in FILTERS for name, model in REGRESSORS.items()},
         "classes": {step: classes_out_of_fold(make) for step, make in UNSUPERVISED.items()},
         "searches": {step: search(make) for step, make in UNSUPERVISED.items()},
+        "screens": {step: screen(make) for step, make in SCREENED.items()},
         "held": {step: held_classifiers(kept) for step, kept in held_selectors().items()},
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"

@@ -3660,8 +3660,10 @@ export class ClassScreenRun {
      * @param {number} algorithm
      * @param {Float64Array} weights
      * @param {Uint32Array} groups
+     * @param {Float64Array} nuisance
+     * @param {Uint32Array} shapes
      */
-    constructor(pipelines_json, labels_json, x, rows, cols, axis, fold_ids, components, scale, algorithm, weights, groups) {
+    constructor(pipelines_json, labels_json, x, rows, cols, axis, fold_ids, components, scale, algorithm, weights, groups, nuisance, shapes) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(pipelines_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -3680,7 +3682,11 @@ export class ClassScreenRun {
             const len6 = WASM_VECTOR_LEN;
             const ptr7 = passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
             const len7 = WASM_VECTOR_LEN;
-            wasm.classscreenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, algorithm, ptr6, len6, ptr7, len7);
+            const ptr8 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_0);
+            const len8 = WASM_VECTOR_LEN;
+            const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
+            const len9 = WASM_VECTOR_LEN;
+            wasm.classscreenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, algorithm, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -13095,6 +13101,8 @@ const ScreenRunFinalization = (typeof FinalizationRegistry === 'undefined')
 /**
  * The screening of a list of pipelines (each a JSON list of steps,
  * selectors included) followed by PLS with every count of `components`.
+ * `groups` are the rows' group codes (or none), sliced for every fold;
+ * `nuisance` and `shapes` the filters' matrices (`{"$matrix": k}`).
  */
 export class ScreenRun {
 
@@ -13155,8 +13163,10 @@ export class ScreenRun {
      * @param {boolean} scale
      * @param {Float64Array} weights
      * @param {Uint32Array} groups
+     * @param {Float64Array} nuisance
+     * @param {Uint32Array} shapes
      */
-    constructor(pipelines_json, x, y, rows, cols, axis, fold_ids, components, scale, weights, groups) {
+    constructor(pipelines_json, x, y, rows, cols, axis, fold_ids, components, scale, weights, groups, nuisance, shapes) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(pipelines_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -13175,7 +13185,11 @@ export class ScreenRun {
             const len6 = WASM_VECTOR_LEN;
             const ptr7 = passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
             const len7 = WASM_VECTOR_LEN;
-            wasm.screenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, ptr6, len6, ptr7, len7);
+            const ptr8 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_0);
+            const len8 = WASM_VECTOR_LEN;
+            const ptr9 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
+            const len9 = WASM_VECTOR_LEN;
+            wasm.screenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, ptr6, len6, ptr7, len7, ptr8, len8, ptr9, len9);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

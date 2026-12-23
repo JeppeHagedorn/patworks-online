@@ -17232,17 +17232,24 @@ const isNuisanceKey = (key) => /^x(external|reference)$/i.test(key);
 /**
  * The steps as the engine's chain reads them, with the filters' nuisance
  * matrices passed beside the JSON: { json, data, shapes }. A matrix that
- * came from a dataset must be on `dataset`'s axis (AXIS_MISMATCH).
+ * came from a dataset must be on `dataset`'s axis (AXIS_MISMATCH). With
+ * `many`, `steps` is a list of such chains; a matrix that several steps hold
+ * is passed once.
  */
-function chainPayload(steps, dataset) {
+function chainPayload(steps, dataset, many = false) {
   const blocks = [];
-  const json = JSON.stringify(
-    mapSteps(steps, (step) => {
+  const places = new Map();
+  const read = (list) =>
+    mapSteps(list, (step) => {
       const { op } = step;
       if (declared(step).item !== "filter") return engineStep(step);
       const out = engineStep(step);
       for (const [key, value] of Object.entries(out)) {
         if (!isNuisanceKey(key) || value === null || value === undefined) continue;
+        if (places.has(value)) {
+          out[key] = { $matrix: places.get(value) };
+          continue;
+        }
         const m = asNuisance(op, key, value);
         if (m.axis && !(m.cols === dataset.cols && sameAxis(m.axis, dataset.axis))) {
           throw new PatworksError(
@@ -17251,11 +17258,12 @@ function chainPayload(steps, dataset) {
           );
         }
         out[key] = { $matrix: blocks.length };
+        places.set(value, blocks.length);
         blocks.push(m);
       }
       return out;
-    }),
-  );
+    });
+  const json = JSON.stringify(many ? steps.map(read) : read(steps));
   let data;
   if (blocks.length === 1) {
     data = nuisanceValues.get(blocks[0]);
@@ -19624,6 +19632,8 @@ const SELECTION_WORKFLOW_CODES = {
   "patworks:modelSelection:InvalidDistribution": "INVALID_OPTION",
   "patworks:modelSelection:InvalidCandidateCount": "INVALID_OPTION",
   "patworks:modelSelection:StabilityRows": "INVALID_OPTION",
+  "patworks:featureSelection:CARSGroups": "NO_GROUPS",
+  "patworks:featureSelection:MonteCarloGroups": "NO_GROUPS",
   "patworks:modelSelection:StabilityGroups": "INVALID_LABELS",
   "patworks:modelSelection:StabilitySupport": "INVALID_SELECTION",
   "patworks:modelSelection:StabilityAxis": "AXIS_MISMATCH",
@@ -20715,8 +20725,9 @@ async function runScreen(task, stages, components, dataset, options = {}) {
       const label = row[name] === undefined ? null : String(row[name]);
       if (label === null) throw selectionError("patworks:modelSelection:InvalidPlan", `Row ${p} of the plan has no label for stage ${name}.`);
       const step = row.steps[name] ?? null;
+      if (seen.get(label)?.step === step) return;
       const key = step === null ? "null" : JSON.stringify(resolveSteps(step instanceof StepChain ? step.steps : [step]));
-      if (!seen.has(label)) seen.set(label, { key, row: p });
+      if (!seen.has(label)) seen.set(label, { key, row: p, step });
       else if (seen.get(label).key !== key) {
         throw selectionError("patworks:modelSelection:AmbiguousPlanLabel", `Stage ${name} uses the label "${label}" for two different steps (rows ${seen.get(label).row} and ${p}). Give them distinct labels in screeningPlan.`);
       }
@@ -20731,6 +20742,7 @@ async function runScreen(task, stages, components, dataset, options = {}) {
 
   // Each row's active steps in its stage order, recipe, family, selection.
   const checked = new Set();
+  const kinds = new Map(); // of each step once: a filter's description reads its nuisance spectra
   const pipes = plan.map((row, p) => {
     const active = [];
     const tokens = [];
@@ -20739,7 +20751,8 @@ async function runScreen(task, stages, components, dataset, options = {}) {
     for (const name of order[p]) {
       const step = row.steps[name] ?? null;
       if (step === null) continue;
-      const { kind } = describeScreeningStep(step, axis);
+      if (!kinds.has(step)) kinds.set(step, describeScreeningStep(step, axis).kind);
+      const kind = kinds.get(step);
       if (step instanceof StepChain) active.push(...step.steps);
       else active.push(step);
       tokens.push(String(row[name]));
@@ -20763,17 +20776,21 @@ async function runScreen(task, stages, components, dataset, options = {}) {
   // Groups (model-selection completions section): venetian folds on them by default, else checked.
   const folds = await task.folds(dataset, splitOptions, o.groups);
   const nComp = counts.length;
+  // A groupField that names other groups is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
+  if (dataset.groups) selectorGroupCodes([...checked], dataset);
+  const { json, data: nuisance, shapes } = chainPayload(pipes.map((pipe) => pipe.steps), dataset, true);
   let screen;
   try {
-    screen = task.engine(`[${pipes.map((pipe) => engineSteps(pipe.steps)).join(",")}]`, {
+    screen = task.engine(json, {
       dataset,
       axis: Float64Array.from(dataset.axis),
       foldIds: folds.foldIds,
       counts: Float64Array.from(counts),
       model,
       weights: weights ?? new Float64Array(0),
-      // GroupCenter reads the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
+      // GroupCenter, GLSW and the selectors with a groupField read the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
       groups: pipes.some((pipe) => pipe.steps.some((s) => declared(s).rows.length)) ? groupCodes(dataset) : new Uint32Array(0),
+      nuisance: [nuisance, shapes],
     });
   } catch (error) {
     throw selectionEngineError(error, "SCREEN_FAILED", dataset);
@@ -20948,7 +20965,7 @@ const REGRESSION_SCREEN = {
   },
   input: (dataset) => ({ gapped: searchInput(dataset) }),
   folds: (dataset, options, groups) => screenFolds(dataset, options, groups),
-  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups),
+  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ScreenRun)(pipelines, dataset.X, dataset.y, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, weights, groups, ...nuisance),
   predictions: (values) => values,
   rank: (models, ...rule) =>
     screenNumbers(
@@ -21017,7 +21034,7 @@ const CLASS_SCREEN = {
     const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, blockSize, seed, ...(grouped ? { groups } : {}) });
     return { ...workflowFolds(dataset, { foldIds: design.foldIds }), split: { method: "stratified", folds: numFolds, blockSize: 1, seed: design.seed } };
   },
-  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups),
+  engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups, nuisance }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups, ...nuisance),
   predictions: (positions, classes) => Array.from(positions, (k) => classes[k]),
   rank: (models, ...rule) =>
     screenNumbers(
@@ -21060,8 +21077,8 @@ const CLASS_SCREEN = {
  *                    error rate (default 0.02), or "1se"
  *   modelOptions     { scale, algorithm } of plsda()
  * A class must be in every training set, else that pipeline fails. A step
- * that learns from reference values (OSC, EISC, a selector, in a branch too)
- * is refused before the first fit: there are none.
+ * that learns from reference values (OSC, EISC, a selector other than
+ * spaSelector, in a branch too) is refused before the first fit: there are none.
  * Returns what screenPLS returns, with the columns errorRateCal, errorRateCV,
  * balancedErrorCV, accuracyCV, balancedAccuracyCV, rmsec, rmsecv, ratio;
  * minErrorModelId; classes; thresholds { maxRatio, errorTolerance, rule,

@@ -343,8 +343,7 @@ impl Branch {
 }
 
 /// How the steps of a branch are read: the chain's parser, which holds the
-/// nuisance matrices passed beside the JSON (in the order of the filters,
-/// branches depth first).
+/// nuisance matrices passed beside the JSON.
 type ParseChain<'a> = &'a mut dyn FnMut(&Value) -> Result<Chain>;
 
 impl Composite {

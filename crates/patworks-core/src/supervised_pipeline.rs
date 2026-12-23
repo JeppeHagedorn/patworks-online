@@ -45,6 +45,7 @@ use crate::preprocess::Step;
 use crate::variable_selection::{
     validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
 };
+use std::rc::Rc;
 
 /// A step that learns from the responses.
 #[derive(Clone, Debug, PartialEq)]
@@ -941,14 +942,13 @@ impl Chain {
     /// wavelength: a caller reads [`FittedChain::layout`], whose
     /// [`Layout::columns`] is `None` after one.
     pub fn from_json(value: &Value) -> Result<Chain> {
-        Chain::from_json_with(value, &mut Vec::new())
+        Chain::from_json_with(value, &[])
     }
 
     /// [`Chain::from_json`] with the filters' nuisance matrices passed beside
     /// the JSON (see `Filter::from_json_with`).
-    /// The matrices are taken in the order of the filters, branches depth
-    /// first.
-    pub fn from_json_with(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Chain> {
+    /// Filters, in branches and in other chains too, may share a matrix.
+    pub fn from_json_with(value: &Value, matrices: &[Rc<Mat>]) -> Result<Chain> {
         let items = value.as_array().ok_or_else(|| {
             Error::new(
                 "patworks:preprocessing:InvalidOption",

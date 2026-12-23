@@ -119,9 +119,38 @@ for (const [step, first] of Object.entries(UNSUPERVISED)) {
   const wanted = reference.searches[step];
   within("    ... plsdaPathSearch, balanced accuracies of 1 to 3 components, NumPy", apart(path.results.map((r) => r.selectionScore), wanted.map((r) => r.balancedAccuracy)), 1e-12);
   check("    ... and crossValidate's, with NumPy's labels for the best count", same(path.results.map((r) => r.selectionScore), Array.from(cv.scores)) && same(path.bestPredictions.labels, wanted[path.bestIndex].labels));
-  if (step !== "SPASelector") continue;
   const screen = await pw.screenPLSDA({ a: [first()] }, [1, 2, 3], classed, { foldIds, refit: false });
   within("    ... screenPLSDA, balanced errors and indicator RMSECV, NumPy", apart(screen.models.flatMap((m) => [m.balancedErrorCV, m.rmsecv]), wanted.flatMap((r) => [1 - r.balancedAccuracy, r.rmsecv])), 1e-9);
+}
+const SCREENED = {
+  ...UNSUPERVISED,
+  "CARSSelector(groups)": () => pw.carsSelector({ numIterations: 8, numComponents: 2, groupField: "GroupLabels" }),
+  "MCUVESelector(groups)": () => pw.mcuveSelector({ topK: 9, numResamples: 20, numComponents: 2, groupField: "GroupLabels" }),
+};
+{
+  // One screen of every step, in a branch too: they share the nuisance spectra the engine holds once.
+  const names = Object.keys(SCREENED);
+  const options = names.flatMap((name) => [SCREENED[name](), pw.featureUnion([["b", SCREENED[name]()]])]);
+  const screen = await pw.screenPLS({ a: options }, [1, 2], full, { foldIds, refit: false });
+  const says = (k) => screen.models.slice(2 * k, 2 * k + 2).map((m) => [m.rmsec, m.rmsecv]);
+  for (const [k, name] of names.entries()) {
+    within(`${name} in screenPLS, RMSEC and RMSECV of one and two components, NumPy`, apart(says(2 * k).flat(), reference.screens[name].flat()), 1e-9);
+    const cv = await pw.crossValidate(pw.pipeline(SCREENED[name](), pw.pls({ components: 2 })), full, { foldIds });
+    within("    ... and crossValidate", apart(says(2 * k).map((r) => r[1]), cv.rmsecv), 1e-12);
+    check("    ... the same in a branch, bit for bit", same(says(2 * k + 1), says(2 * k)));
+  }
+  const best = await pw.screenPLS({ a: [SCREENED.EPO()], b: [null, SCREENED["CARSSelector(groups)"]()] }, [2], full, { foldIds });
+  check("the pipeline chosen by a screen is refitted with its nuisance spectra", best.bestEstimator.filters[0].numRemoved === 2);
+  const none = await pw.screenPLS({ a: [null, SCREENED["GLSW(grouped)"](), SCREENED["CARSSelector(groups)"]()] }, [1], new pw.Dataset({ ...full, groups: undefined }), { foldIds, refit: false });
+  check("without groups the pipelines that read them fail alone, with PATworks' ids", same(none.models.map((m) => m.errorId), ["", "patworks:preprocessing:GroupIDsRequired", "patworks:featureSelection:CARSGroups"]), JSON.stringify(none.models.map((m) => m.errorId)));
+  for (const [what, step, code, id] of [
+    ["groups of another name", pw.mcuveSelector({ groupField: "lot" }), "INVALID_OPTION", "patworks:featureSelection:MonteCarloGroups"],
+    ["nuisance spectra on another axis", pw.epo({ xExternal: new pw.Dataset({ ...full, axis: full.axis.map((v) => v + 1) }) }), "AXIS_MISMATCH", undefined],
+  ]) {
+    let error = null;
+    await pw.screenPLS({ a: [null, step] }, [1], full, { foldIds }).catch((e) => (error = e));
+    check(`screenPLS refuses ${what} before anything is fitted: ${code}`, error?.code === code && error.details?.id === id, `${error?.code}: ${error?.message}`);
+  }
 }
 {
   const source = await pw.pipeline(pw.pls({ components: 2 })).fit(training);

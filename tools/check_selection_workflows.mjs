@@ -751,10 +751,19 @@ console.log("\nWith the main line's selectors, filters, smoothers, regressors an
   check("selectionStability of a plsSelectionWorkflow selector (the main line's chain binding)", !!stability.value, stability.error?.message);
   const screen = await tryRun(() => pw.screenPLS({ baseline: [null, pw.snipBaseline({ maxHalfWidth: 40 })], filter: [null, pw.osc({ numComponents: 1 })] }, [1, 2], cal, { method: "venetian", folds: 4 }));
   check("screenPLS with SNIPBaseline and OSC stages: every model passes", !!screen.value && screen.value.models.every((m) => Number.isFinite(m.rmsecv)), screen.error?.message);
+  for (const [what, step] of [
+    ["EPO", pw.epo({ xExternal: external })],
+    ["GLSW (grouped)", pw.glsw({ mode: "grouped" })],
+    ["CARSSelector (grouped)", pw.carsSelector({ numIterations: 10, groupField: "group" })],
+  ]) {
+    const design = { method: "venetian", folds: 4 };
+    const screened = await tryRun(() => pw.screenPLS({ a: [null, step] }, [1, 2], grouped, design));
+    const byCount = [];
+    for (const components of [1, 2]) byCount.push((await pw.crossValidate(P(step, pw.pls({ components })), grouped, design)).rmsecv.at(-1));
+    const apart = screened.value ? Math.max(...screened.value.models.slice(2).map((m, k) => Math.abs(m.rmsecv - byCount[k]))) : Infinity;
+    check(`screenPLS with ${what}: the RMSECV of crossValidate at each count`, apart <= 1e-12, screened.error?.message ?? `difference ${apart}`);
+  }
   for (const [what, run, code, names] of [
-    ["screenPLS with EPO", () => pw.screenPLS({ a: [null, pw.epo({ xExternal: external })] }, [1, 2], cal, { method: "venetian", folds: 4 }), "UNSUPPORTED_PIPELINE", ["EPO", "screenPLS"]],
-    ["screenPLS with GLSW", () => pw.screenPLS({ a: [null, pw.glsw({ mode: "grouped" })] }, [1, 2], grouped, { method: "venetian", folds: 4 }), "UNSUPPORTED_PIPELINE", ["GLSW", "screenPLS"]],
-    ["screenPLS with a grouped CARSSelector", () => pw.screenPLS({ a: [null, pw.carsSelector({ groupField: "group" })] }, [1, 2], grouped, { method: "venetian", folds: 4 }), "UNSUPPORTED_PIPELINE", ["CARSSelector", "screenPLS"]],
     ["a plsda() pipeline with covSelSelector", async () => P(pw.covSelSelector(), pw.plsda({ components: 2 })), "UNSUPPORTED_PIPELINE", ["CovSelSelector", "plsda()"]],
     ["bootstrapPLS with covSelSelector", () => pw.bootstrapPLS(P(pw.covSelSelector({ topK: 20 }), pw.pls({ components: 3 })), cal, { numBootstraps: 50 }), null, ["CovSelSelector"]],
     ["selectSamples with recursivePLSSelector", () => pw.selectSamples(cal, { count: 20, steps: [pw.recursivePLSSelector()] }), "INVALID_OPTION", ["RecursivePLSSelector", "learns from the reference values"]],

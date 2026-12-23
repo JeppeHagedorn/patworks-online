@@ -550,10 +550,6 @@ export const REFUSALS = {
     opens: null,
   },
 
-  // ---- screenPLS
-  nuisanceInScreen: { ...unsupported, reason: "chain", applies: (s) => s.nuisance.length > 0, message: (s, _, where) => `${bare(s)} is not available in ${where}, which passes no nuisance spectra (xExternal, xReference) to its pipelines: cross-validate a pipeline with it through pw.crossValidate.`, upstream: false, opens: "A2 step 7" },
-  groupsInScreen: { ...unsupported, reason: "rows", applies: (s) => s.item === "selector" && s.rows.length > 0, message: (s, _, where) => `${bare(s)} with groupField is not available in ${where}, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch.`, upstream: false, opens: "A2 step 7" },
-
   // ---- the interval searches
   /** The engine compares widths, which a composite can leave as they were. */
   featuresInIntervals: {
@@ -742,12 +738,12 @@ export const ROUTES = {
     where: "plsdaPathSearch",
     loop: crossValidateLoop,
   },
-  screenPLS: { refits: true, missing: "step", model: "pls1", refuse: ["fittedInScreen", "nuisanceInScreen", "groupsInScreen"], where: "screenPLS", loop: () => "engine-chain" },
+  screenPLS: { refits: true, missing: "step", model: "pls1", refuse: ["fittedInScreen"], where: "screenPLS", loop: () => "engine-chain" },
   screenPLSDA: {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels", "nuisanceInScreen"],
+    refuse: ["fittedInScreen", "filterOnLabels", "selectorInPlsdaSearch", "smootherOnLabels"],
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
