@@ -321,6 +321,13 @@ footer strong { color: var(--ink); font-weight: 600; }
 .batched .row { flex-wrap: wrap; }
 #batch-controls { flex-basis: 100%; }
 #batch-source { max-width: 280px; }
+#batch-offer { height: 44px; }
+.batch-panel { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--axis); padding: 2px 0 2px 10px; }
+.batch-panel[hidden] { display: none; }
+.batch-panel p { margin: 0; }
+.batch-panel input[type="text"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.batch-panel button, .batch-panel label.button { height: 44px; }
+.batch-panel .batch-problem { color: var(--critical); }
 #batch-unit { font-size: 14px; }
 .batch-refusal p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .batch-refusal .row { flex-wrap: wrap; }

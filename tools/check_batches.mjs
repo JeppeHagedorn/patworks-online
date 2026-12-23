@@ -30,7 +30,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { analyze, compareCandidate, curveVanDerVoet, candidateCurve, leaderboard, studyFromDataset } from "../web/analysis.js";
-import { BATCH_UNITS, batchCodes, batchDigest, batchScores, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, bestByUnit, digest32, equalBatchScales, errorsOf, leakedBatches, sharedBatches, wholeBatchFolds } from "../web/batches.js";
+import { BATCH_UNITS, batchCodes, batchDigest, batchScores, batchSummary, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, bestByUnit, digest32, equalBatchScales, errorsOf, leakedBatches, sharedBatches, suggestPattern, wholeBatchFolds } from "../web/batches.js";
 import { mapLayout } from "../web/batch-card.js";
 import { readBatchTable, readReferenceTable, readSpectraCsv } from "../web/csv.js";
 import { extra, start as wasm } from "./wasm_modules.mjs";
@@ -160,6 +160,7 @@ console.log("\nBatches from a pattern in the sample ids");
   ];
   const wrong = cases.filter(([id, pattern, want]) => label(id, pattern) !== want.normalize("NFC")).map(([id, pattern, want]) => [id, pattern, want, label(id, pattern)]);
   check(`${cases.length} ids and patterns: the batch, no match, or two ways`, !wrong.length, wrong);
+  check("in short: rows, batches, smallest, largest, sizes as met", same(batchSummary(["b", "a", "b"]), { rows: 3, count: 2, smallest: 1, largest: 2, sizes: [["b", 2], ["a", 1]] }));
   const mixed = batchesFromPattern(["B1-1", "x", "B2-1", "y"], "{batch}-#");
   check("ids that do not match are listed, and then there are no labels", mixed.labels === null && same(mixed.unmatched, ["x", "y"]) && same(mixed.ambiguous, []));
   refused("no {batch}", () => batchesFromPattern(["a"], "*-*"), /\{batch\} once.*0 times/);
@@ -167,6 +168,10 @@ console.log("\nBatches from a pattern in the sample ids");
   refused("other braces", () => batchesFromPattern(["a"], "{Batch}-{batch}"), /Only \{batch\}/);
   refused("four wildcards", () => batchesFromPattern(["a"], "*#*#{batch}"), /At most 3/);
   refused("a pattern of 201 characters", () => batchesFromPattern(["a"], `${"a".repeat(194)}{batch}`), /201 characters/);
+  const ids = (...parts) => ["B1", "B1", "B2", "B2"].map((batch, i) => parts.map((part) => (part === "batch" ? batch : part === "n" ? String(i) : part)).join(""));
+  const suggested = [ids("batch", "-", "n"), ids("n", "_", "batch"), ids("Run", "n", " ", "batch", " ", "n"), ids("batch", "-S0", "n", "-1"), ids("n"), ids("n", "-x"), ids("batch", "-", "n").concat("odd"), ["a-1", "a-2"], []].map(suggestPattern);
+  // (The fourth: the first token, the batch, comes before the last. "0-x", ...: "x" is one batch, "0" to "3" are four of one row.)
+  check("a pattern suggested only where it fits every id, with batches of two rows or more", same(suggested, ["{batch}-*", "*_{batch}", "* {batch} *", "{batch}-*", null, null, null, null, null]), suggested);
   // What makes a backtracking matcher hang: 200 000 characters, every wildcard, no match.
   const before = performance.now();
   const hostile = [`${"a1".repeat(100000)}!`, `${"1".repeat(200000)}!`, `${"-".repeat(200000)}`];

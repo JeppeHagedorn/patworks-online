@@ -172,7 +172,8 @@
       </div>
     </fieldset>
 
-    <!-- Batches: only for a study whose file has them. -->
+    <!-- Batches: only for a study whose file has them, or that is given some (from a table, the sample ids or runs of rows; batch-card.js fills the panel). -->
+    <button type="button" id="batch-offer" title="Rows that belong together: production batches, runs, days" hidden>Set batches…</button>
     <fieldset id="batch-controls" class="batched" aria-describedby="batch-line" hidden>
       <legend>Batches</legend>
       <div class="row">
@@ -189,6 +190,7 @@
           </select>
         </label>
       </div>
+      <div class="batch-panel" id="batch-panel" role="group" aria-label="Where the batches come from" hidden></div>
       <p class="hint" id="batch-line" aria-live="polite"></p>
     </fieldset>
 

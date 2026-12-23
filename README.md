@@ -4675,9 +4675,40 @@ stale and pending marking (also after a fit that fails), the window buttons' lab
 A file with a column headed `batch`, `lot`, `run` or `group` opens with the
 *Batches* controls. Where the reader cannot tell which column holds the
 batches (several such columns, or a `BatchID` beside the reference values),
-the page asks, and reads the file again with that column. Beer and other
-files without batches have none of this: their numbers, screen and saved
-files are unchanged.
+the page asks, and reads the file again with that column. Beer has none of
+this. An opened file without batches has the same numbers and saved file as
+before, and one button, *Set batches…*.
+
+**Where the batches come from.** Besides a column of the file, the list under
+*Batches* takes them from
+
+- *Table of ids and batches*: a CSV file with an id column (headed as in a
+  reference table) and a batch column. Every calibration and test sample must
+  be in it once; samples that are not are listed (up to 20), rows of the table
+  for no sample here are ignored and counted. With several batch columns the
+  page asks.
+- *Pattern in the sample ids*: `{batch}` marks the batch (letters, digits and
+  full stops, so it stops at a separator), `*` any text, `#` digits, anything
+  else itself: `{batch}-*`, `Run#_{batch}_*`. At most three wildcards, and the
+  whole id must match. An id that can be read in two ways with different
+  batches is refused. The page suggests a pattern where one fits every id. It is
+  not a regular expression: its work grows with the length of the id, whatever
+  is typed.
+- *Runs of rows*: `12` for every 12 rows of the file, or the lengths of all
+  runs, `12, 12, 9`, which must add up to the rows of the file. Calibration and
+  test rows are counted together, so a run may cross them. It is only correct
+  when the rows are in measurement order, and is offered for CSV files only:
+  instrument files are stacked by name.
+
+The page first shows what it would use: how many batches, the smallest and
+the largest, the first six, and what does not fit. Nothing is used before *Use
+these batches*. They are then kept whole and scored as below, with the same
+numbers as a column with those batches. They take the place of the file's own
+column, which still counts for the rule on batches on both sides. They last as
+long as the page or a saved analysis, which holds them by sample id and needs
+no table to open; the file itself opens with its own column again, or without
+batches. *No batches* in a file that has no column takes the given ones away and
+gives the design by row back.
 
 **Design.** *Keep batches whole* is on: a batch is either in training or held
 out, never both. The four designs then work on batches: one batch at a time
@@ -4749,7 +4780,8 @@ opens with its own design by row, labelled, and so does a study this browser
 has logs of. The settings such a study brings with it are its own: the study
 opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
 the model fitted at opening is not one whose test results were
-seen here, the test set is hidden again. The Monitoring view fits a file with
+seen here, the test set is hidden again; so it is when a file without a batch
+column was locked with batches given in the page, as it opens without them. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses
 one without its reason); its charts give every row the same weight.
 
@@ -4757,8 +4789,7 @@ one without its reason); its charts give every row the same weight.
 and *Export* offers *Batches*: a line per batch and set (columns under
 [Export](#export)).
 
-Not in the page yet: batches from a separate table, from the sample ids or
-from runs of rows. Batch names that differ in spaces or punctuation (`Lot A`,
+Batch names that differ in spaces or punctuation (`Lot A`,
 `lot-a`) count as different batches without a warning: `groupSpellingWarnings`
 compares only case and leading zeros.
 
@@ -6265,7 +6296,9 @@ node tools/check_glucose.mjs
   code run for each, what each unit chooses and how it is named, the refusal
   of a split that divides batches and its reason, shared test batches, saved
   files (edited ones refused, with nothing changed), studies this browser saw
-  before, a column of batches the reader cannot tell, a split chosen in the
+  before, a column of batches the reader cannot tell, batches given from a
+  table, a pattern or runs of rows (each with the numbers of the same batches in
+  a column, bit for bit), a split chosen in the
   page, exclusions, one batch, a batch per row, blind mode, offline use,
   the split map with its table and the batches in the exported files, PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in

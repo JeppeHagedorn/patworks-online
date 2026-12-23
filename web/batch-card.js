@@ -4,6 +4,10 @@
 // batch's error. Loaded only for a study with batches. The entries come from
 // the page (host.data, made with batches.js batchTable); nothing is computed
 // here. After PATworks' +plot/splits.m, by batch instead of by sample.
+//
+// And the panel under Batches where a person gives batches: a table of ids and
+// batches, a pattern in the sample ids, or runs of rows (attachBatchPanel).
+// Loaded with the first of the two that is needed.
 
 const $ = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -367,4 +371,138 @@ export function attachBatchCard(host) {
       },
     };
   return { update, inspect };
+}
+
+// ------------------------------------------------------------ where the batches come from
+
+const PANELS = {
+  table: {
+    help: 'A CSV file with a column of sample ids (headed id, sample, name or file) and one of batches. Every sample must be in it once.',
+  },
+  pattern: {
+    label: "Pattern",
+    placeholder: "{batch}-*",
+    help: "The whole id must match. {batch} is the batch (letters, digits and full stops), * any text, # digits, anything else itself: {batch}-*, Run#_{batch}_*.",
+  },
+  runs: {
+    label: "Rows",
+    placeholder: "12, or 12, 12, 9",
+    help: "The rows of every batch, or the length of every run, in the order of the file, calibration and test together. Only correct if the rows are in measurement order.",
+  },
+};
+
+/**
+ * host: { propose, apply, suggest, readTable, close }. propose(kind, given):
+ * what these batches would be, { text, notes, problem }; apply(kind, given):
+ * use them, a promise of "" or why not; suggest(): a pattern for the ids, or
+ * null; readTable(file): a promise of { table, file, note } or { problem }.
+ * Nothing is applied that was not shown first.
+ */
+export function attachBatchPanel(host) {
+  const panel = $("batch-panel");
+  let kind = null;
+  let given = null; // what the preview on screen is of; null when there is none that can be applied
+  let timer = null;
+  let turn = 0; // counts openings and files, so that a table read late is not taken for this one
+
+  const status = (text) => ($("batch-panel-status").textContent = text);
+  const forget = () => {
+    clearTimeout(timer);
+    given = null;
+    $("batch-apply").disabled = true;
+  };
+  function preview(next) {
+    forget();
+    const { text, notes, problem } = host.propose(kind, next);
+    $("batch-preview").textContent = problem ?? [text, ...notes].join(" ");
+    $("batch-preview").classList.toggle("batch-problem", Boolean(problem));
+    if (problem) return;
+    given = next;
+    $("batch-apply").disabled = false;
+  }
+  function clearPreview() {
+    forget();
+    $("batch-preview").textContent = "";
+  }
+  const typed = () => ($("batch-given").value.trim() ? preview($("batch-given").value) : clearPreview());
+
+  async function readTable(file) {
+    clearPreview();
+    const mine = ++turn;
+    status(`Reading ${file.name}…`);
+    const read = await host.readTable(file);
+    if (mine !== turn) return;
+    status("");
+    $("batch-table-name").textContent = file.name;
+    if (read.problem) {
+      $("batch-preview").textContent = read.problem;
+      $("batch-preview").classList.add("batch-problem");
+    } else preview(read);
+  }
+  async function apply() {
+    if (given === null) return;
+    const mine = turn;
+    $("batch-apply").disabled = true;
+    const why = await host.apply(kind, given);
+    if (mine !== turn || !why) return;
+    status(why);
+    $("batch-apply").disabled = given === null;
+  }
+
+  function open(next) {
+    turn++;
+    clearTimeout(timer);
+    kind = next;
+    given = null;
+    const { label, placeholder, help } = PANELS[kind];
+    const row = element("div", { class: "row" });
+    if (kind === "table") {
+      const input = element("input", { type: "file", id: "batch-table-open", class: "visually-hidden", accept: ".csv,.tsv,.txt,text/csv,text/plain,text/tab-separated-values" });
+      input.addEventListener("change", () => {
+        const [file] = input.files ?? [];
+        if (file) readTable(file);
+        input.value = "";
+      });
+      row.append(input, element("label", { class: "button", for: "batch-table-open", text: "Choose the table…" }), element("span", { class: "hint", id: "batch-table-name" }));
+    } else {
+      const input = element("input", { type: "text", id: "batch-given", "aria-label": label, "aria-describedby": "batch-panel-help", placeholder, autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", maxlength: kind === "pattern" ? "200" : "20000" });
+      input.addEventListener("input", () => {
+        forget(); // what is shown is of the text before
+        timer = setTimeout(typed, 200);
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        typed();
+      });
+      row.append(input);
+    }
+    const use = element("button", { type: "button", class: "primary", id: "batch-apply", text: "Use these batches", disabled: "" });
+    const cancel = element("button", { type: "button", id: "batch-cancel", text: "Cancel" });
+    use.addEventListener("click", apply);
+    cancel.addEventListener("click", () => host.close());
+    panel.replaceChildren(
+      row,
+      element("p", { class: "hint", id: "batch-panel-help", text: help }),
+      element("p", { class: "hint", id: "batch-preview", "aria-live": "polite" }),
+      element("div", { class: "row" }, [use, cancel, element("span", { class: "code-status", id: "batch-panel-status", "aria-live": "polite" })]),
+    );
+    panel.hidden = false;
+    const suggestion = kind === "pattern" ? host.suggest() : null;
+    if (suggestion) {
+      $("batch-given").value = suggestion;
+      typed();
+      status("A suggestion from the ids: check that it means the batch.");
+    }
+    (kind === "table" ? $("batch-table-open") : $("batch-given")).focus();
+  }
+  function close() {
+    turn++;
+    clearTimeout(timer);
+    kind = null;
+    given = null;
+    panel.hidden = true;
+    panel.replaceChildren();
+  }
+  return { open, close };
 }

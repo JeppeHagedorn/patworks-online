@@ -133,6 +133,26 @@ export function batchesFromPattern(ids, pattern) {
 }
 
 /**
+ * A pattern that gives these ids batches, or null: the first token of every
+ * id, the last, or the middle one of three, between "-", "_", "/" or spaces.
+ * Only one that matches every id one way, with two rows or more per batch on
+ * average and at least two batches. A suggestion: it knows nothing of what
+ * the tokens mean.
+ */
+export function suggestPattern(ids) {
+  for (const separator of ["-", "_", "/", " "]) {
+    if (!ids.length || !clean(ids[0]).includes(separator)) continue;
+    const few = Array.from(ids).slice(0, 50);
+    for (const pattern of [`{batch}${separator}*`, `*${separator}{batch}`, `*${separator}{batch}${separator}*`]) {
+      const { labels } = batchesFromPattern(few, pattern).labels ? batchesFromPattern(ids, pattern) : { labels: null };
+      const count = labels ? new Set(labels).size : 0;
+      if (count >= 2 && count * 2 <= ids.length) return pattern;
+    }
+  }
+  return null;
+}
+
+/**
  * Batches as runs of rows in file order. `sourceRows`: the row of the file
  * (0-based) each row came from, for every row of the file, calibration and
  * test together (a batch may cross the split). `runs`: a number (every so many
@@ -187,6 +207,14 @@ export function batchesFromTable(ids, table) {
     return clean(table.labels[rows[0]]);
   });
   return { labels: unmatched.length || repeated.length ? null : labels, unmatched, repeated, extra: table.ids.length - used.size };
+}
+
+/** { rows, count, smallest, largest, sizes: [[batch, rows]] in order of first appearance }. */
+export function batchSummary(labels) {
+  const sizes = [...sizesOf(labels)];
+  const rows = sizes.map(([, size]) => size);
+  const [smallest, largest] = rows.reduce(([low, high], size) => [Math.min(low, size), Math.max(high, size)], [Infinity, 0]);
+  return { rows: labels.length, count: sizes.length, smallest, largest, sizes };
 }
 
 // ------------------------------------------------------------ folds

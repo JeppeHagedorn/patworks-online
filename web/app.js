@@ -9,7 +9,8 @@ import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearest
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
 import { asciiMinus, acceptMinusSign } from "./analysis.js";
-import { BATCH_UNITS, batchCodes, batchDigest, batchTable, digest32, errorsOf, leakedBatches, sharedBatches, wholeBatchFolds } from "./batches.js";
+import { BATCH_UNITS, batchCodes, batchDigest, batchSummary, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, digest32, errorsOf, leakedBatches, sharedBatches, suggestPattern, wholeBatchFolds } from "./batches.js";
+import { readBatchTable } from "./csv.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
@@ -55,7 +56,7 @@ const state = {
   curationLog: [], // { at, action, id | range, reason, testSeen }
   dragMode: "window", // what a drag across the spectra does: "window" | "exclude"
   // A study with batches (see the batches section); unused by any other.
-  batchSource: "column", // the batches in use: "column" (the study's), or "none" (set aside: designs and scores by row)
+  batchSource: "column", // the batches in use: "column" (the study's: its file's column, or those given in their place), or "none" (set aside: designs and scores by row)
   batchWhole: true, // keep batches whole in the cross-validation
   batchUnit: "batch", // the error's unit: "batch", "row" or "mean" (batches.js BATCH_UNITS)
   batchReason: null, // { text, for }: why a design may split batches, and the design it was typed for
@@ -2623,7 +2624,9 @@ function runAnalysis(settings, mine) {
 
 // ---------------------------------------------------------------- batches
 //
-// A study whose file has a column of batches is cross-validated with whole
+// A study whose file has a column of batches, or that was given batches in
+// the page (setBatches: a table, a pattern in the sample ids, runs of rows),
+// is cross-validated with whole
 // batches held out unless the person chooses otherwise, and scored with every
 // batch equal. The design is one of the page's four (state.cvMethod) with
 // "Keep batches whole" (state.batchWhole). A design that puts a batch on both
@@ -2670,8 +2673,9 @@ const shownBatches = () => shownStudy().study.info.batches ?? null;
 
 /**
  * Give the study on screen other batches, on the file's roles and on the
- * split in use: `next` = { labels: Map of sample id to batch, source, name },
- * or null for those the file was read with. The worker gets the study again.
+ * split in use: `next` = { labels: Map of sample id to batch, source, name,
+ * saved (they come from a saved analysis) }, or null for those the file was
+ * read with (or none). The worker gets the study again.
  * Not a change of study: logs and settings stay. Returns the undo.
  */
 function setBatches(next) {
@@ -2682,7 +2686,7 @@ function setBatches(next) {
   const name = next ? next.name : (read.batches?.name ?? null);
   const relabel = (part, split = null) => {
     const dataset = new pw.Dataset({ ...part.dataset, groups: labels ? part.dataset.ids.map((id) => labels.get(id)) : null, groupName: labels ? name : null });
-    const batches = next ? { source: next.source, name, byId: true, spelling: spellingOf(dataset), read } : read.batches;
+    const batches = next ? { source: next.source, name, byId: true, saved: next.saved === true, spelling: spellingOf(dataset), read } : read.batches;
     const again = studyFromDataset(dataset);
     again.info = { ...part.info, batches, ...(split ? { split } : {}) };
     return { study: again, dataset, info: again.info };
@@ -2976,7 +2980,7 @@ function batchSource(source) {
   return [
     ...source.slice(0, -1),
     source[source.length - 1].replace(/^const data = /, "const asRead = "),
-    `// The batch of every sample, as set in the page (not the file's own column).`,
+    oneLine(`// The batch of every sample, as set in the page: ${sourceWords(batches)}.`),
     `const batchOf = new Map(${JSON.stringify([...labels])});`,
     `const data = new pw.Dataset({ ...asRead, groups: asRead.ids.map((id) => batchOf.get(id)), groupName: ${JSON.stringify(batches.name)} });`,
   ];
@@ -3041,6 +3045,9 @@ function keepDesign({ kind, whole, reason, settings }) {
   }
 }
 
+/** The whole-batch design of a study that has none yet: one batch at a time up to 20 batches, else every k-th. */
+const firstDesign = (count) => ({ cvMethod: count <= MAX_LOO_BATCHES ? "loo" : "venetian", folds: Math.max(2, Math.min(state.folds, MAX_FOLDS)) });
+
 /**
  * The design a study with batches opens with. New here: whole batches, every
  * batch equal. Seen before: the last model whose test results this browser
@@ -3071,7 +3078,7 @@ function openBatchDesign() {
     const { whole, ...settings } = earlier;
     Object.assign(state, settings, { batchWhole: whole, batchUnit: whole ? "batch" : "row" });
   } else if (older) Object.assign(state, { cvMethod: "venetian", folds: 5, batchWhole: false, batchUnit: "row" });
-  else Object.assign(state, { cvMethod: situation.count <= MAX_LOO_BATCHES ? "loo" : "venetian", folds: Math.max(2, Math.min(state.folds, MAX_FOLDS)) });
+  else Object.assign(state, firstDesign(situation.count));
   beforeBatches = { design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => state[key] !== others[key]).map((key) => [key, others[key], state[key]]) };
   if (state.batchWhole) return;
   const kept = keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" }));
@@ -3087,6 +3094,8 @@ function openBatchDesign() {
 /** What opening a file says of its batches. */
 function openedBatches() {
   const batch = result?.request?.batch;
+  // (A file without batches has no line under Batches to say this in.)
+  if (!batch && blindAgain && testHidden()) return " The test set is blind again: the model whose test results were seen here had batches that were given in the page. Set those batches again, or lock a model, to see test results.";
   if (!batch || batch.kind === "single") return "";
   if (batch.kind === "one") return " All calibration rows are of one batch, so no error here is one for a new batch.";
   if (batch.whole) return ` The cross-validation keeps batches whole: ${cvLabel()}.`;
@@ -3111,14 +3120,15 @@ function leaveBatchDesign() {
   beforeBatches = null;
 }
 
-// While a study with batches that is locked opens: the keys whose test results this browser has
+// While a locked study that has batches, or had some given in the page, opens: the keys whose test results this browser has
 // shown. The first model fitted is another one (other batches, another device's build)? Then the
 // test set is blind again, so that opening never shows a test result no one asked to see.
 let revealGuard = null;
 let blindAgain = false; // said under Batches until the next study or lock
 const guardOpening = () => {
   blindAgain = false;
-  revealGuard = info().batches && state.blind && state.revealed ? ownExposures().map((entry) => entry.key) : null;
+  // (Also a file without batches that was given some in the page: it opens without them.)
+  revealGuard = state.blind && state.revealed && (info().batches || readDesigns().since) ? ownExposures().map((entry) => entry.key) : null;
 };
 function checkOpening() {
   if (!revealGuard) return;
@@ -3148,7 +3158,7 @@ function batchLine() {
   if (batch.kind === "batches" && displayed().model !== "plsda") parts.push(batch.whole ? "New batches are harder than new rows of known ones, so this error is usually the larger." : "");
   if (batch.shared) parts.push(`${capital(sharedNote(batch))}.`);
   for (const { batches, classes } of batch.missing) parts.push(`Without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")}, no training row is of class ${listed(classes.map((name) => `"${name}"`))}: that fold cannot predict it.`);
-  if (shownBatches()?.byId) parts.push("These batches come from a saved analysis, not from the file: they last as long as this page or a saved analysis.");
+  if (shownBatches()?.byId) parts.push(`These batches come from ${shownBatches().saved ? "a saved analysis" : sourceWords(shownBatches())}, not from ${info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
   parts.push(...(shownBatches()?.spelling ?? []));
   if (blindAgain && testHidden()) parts.push("The test set is blind again: this is not a model whose test results were seen here. Lock it to see them.");
   return parts.filter(Boolean).join(" ");
@@ -3157,7 +3167,9 @@ function batchLine() {
 function syncBatchControls() {
   const box = $("batch-controls");
   const situation = batchSituation();
-  box.hidden = !situation;
+  box.hidden = !situation && batchPanelKind === null;
+  // A file without batches can be given some; beer has none.
+  $("batch-offer").hidden = Boolean(situation || info().bundled || batchPanelKind !== null);
   const cv = $("cv-method").closest("fieldset");
   cv.classList.toggle("batched", Boolean(situation));
   // Whole batches: the designs by their batch names. (Each option keeps its own text for the other studies.)
@@ -3168,12 +3180,9 @@ function syncBatchControls() {
     if (option.text !== text) option.text = text;
   }
   $("cv-folds").max = String(whole ? Math.min(MAX_FOLDS, situation.count) : MAX_FOLDS);
+  for (const id of ["batch-whole", "batch-unit"]) $(id).closest("label").hidden = !situation;
+  syncBatchSource();
   if (!situation) return;
-  const source = $("batch-source");
-  const { source: from, name, byId } = info().batches;
-  const texts = { column: byId ? `From the saved analysis (${name})` : `Column "${from.column ?? name}"`, none: "No batches" };
-  for (const option of source.options) if (option.text !== texts[option.value]) option.text = texts[option.value];
-  source.value = state.batchSource;
   $("batch-whole").checked = whole;
   $("batch-whole").disabled = situation.kind !== "batches";
   // PLS-DA is scored per row.
@@ -3186,8 +3195,22 @@ function syncBatchControls() {
 
 function bindBatchControls() {
   $("batch-source").addEventListener("change", (event) => {
-    state.batchSource = event.target.value === "none" ? "none" : "column";
+    const { value } = event.target;
+    if (GIVEN_BATCHES.has(value)) return void openBatchPanel(value);
+    closeBatchPanel();
+    // The file as it was read: with its own column, or without batches.
+    if ((value === "column" || value === "read") && info().batches?.byId) return void useBatches(null);
+    if (value === "read") {
+      syncBatchControls();
+      return focusLater("batch-offer");
+    }
+    state.batchSource = value === "none" ? "none" : "column";
     compute();
+  });
+  $("batch-offer").addEventListener("click", () => {
+    batchPanelKind = "choose";
+    syncBatchControls();
+    focusLater("batch-source");
   });
   $("batch-whole").addEventListener("change", (event) => {
     state.batchWhole = event.target.checked;
@@ -3223,6 +3246,200 @@ function bindBatchControls() {
     compute();
     focusLater("cv-method");
   });
+}
+
+// ------------------------------------------------------------ batches given in the page
+
+// Where a person can take batches from, beside a column of the file (batch-card.js attachBatchPanel).
+const GIVEN_BATCHES = new Map([
+  ["table", "Table of ids and batches…"],
+  ["pattern", "Pattern in the sample ids…"],
+  ["runs", "Runs of rows…"],
+]);
+let batchPanel = null; // the panel, once its module is loaded
+let batchPanelKind = null; // the source being set, or "choose" when a study without batches is asked for one
+
+const clipped = (text, most) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+/** Where batches that are not the file's own come from, in words. */
+function sourceWords({ source, name }) {
+  const { kind, pattern, file, every, lengths = [] } = source;
+  if (kind === "pattern") return `the pattern ${pattern} in the sample ids`;
+  if (kind === "table") return `the table ${file} (column "${name}")`;
+  if (kind === "runs") return `runs of ${every ?? `${lengths.slice(0, 5).join(", ")}${lengths.length > 5 ? ", …" : ""}`} rows`;
+  return "a saved analysis";
+}
+
+/** The choices under Batches: the file's column, the batches given in its place, none, and the ways to give others. */
+function syncBatchSource() {
+  const select = $("batch-source");
+  const batches = info().batches ?? null;
+  const own = batches?.byId ? batches.read.batches : batches;
+  const given = () => {
+    const words = clipped(batches.source.kind === "column" ? batches.name : sourceWords(batches).replace(/^the /, ""), 60);
+    return batches.saved ? `From the saved analysis (${words})` : capital(words);
+  };
+  const choices = [
+    ...(own ? [["column", `Column "${own.source.column ?? own.name}"`]] : []),
+    ...(batches?.byId ? [["given", given()]] : []),
+    // A file's own column is set aside and still counts; without one, the batches given are taken away.
+    ...(own || (batches && state.batchSource === "none") ? [["none", "No batches"]] : []),
+    ...(own ? [] : [["read", batches && state.batchSource === "none" ? "As in the file: none" : "No batches"]]),
+    ...[...GIVEN_BATCHES].filter(([kind]) => kind !== "runs" || !info().plan),
+  ];
+  if (JSON.stringify(choices) !== JSON.stringify([...select.options].map((option) => [option.value, option.text]))) select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
+  select.value = GIVEN_BATCHES.has(batchPanelKind) ? batchPanelKind : !batches ? "read" : state.batchSource === "none" ? "none" : batches.byId ? "given" : "column";
+}
+
+async function openBatchPanel(kind) {
+  batchPanelKind = kind;
+  const { key } = info();
+  syncBatchControls();
+  try {
+    batchPanel ??= (await import("./batch-card.js")).attachBatchPanel({ propose: proposedBatches, apply: applyBatches, suggest: () => suggestPattern(splitBase().dataset.ids), readTable: readBatchFile, close: cancelBatchPanel });
+  } catch (error) {
+    if (batchPanelKind !== kind || info().key !== key) return;
+    closeBatchPanel();
+    syncBatchControls();
+    $("file-status").textContent = `Batches cannot be given now: their controls could not load (${error?.message ?? error}). Reload the page while online.`;
+    return;
+  }
+  if (batchPanelKind === kind && info().key === key) batchPanel.open(kind);
+}
+function closeBatchPanel() {
+  batchPanelKind = null;
+  batchPanel?.close();
+}
+function cancelBatchPanel() {
+  closeBatchPanel();
+  syncBatchControls();
+  focusLater(info().batches ? "batch-source" : "batch-offer");
+}
+
+/** A table of ids and batches, from a file: { table, file, note }, or { problem }. Which column holds the batches is asked where the reader cannot tell. */
+async function readBatchFile(file) {
+  if (file.size > MAX_FILE_BYTES) return { problem: `${file.name} is ${(file.size / 1e6).toFixed(1)} MB; files may be up to ${MAX_FILE_BYTES / 1e6} MB.` };
+  try {
+    const { text, note } = await readText(file);
+    const read = (group) => readBatchTable(text, group === null ? {} : { group });
+    try {
+      return { table: read(null), file: file.name, note };
+    } catch (error) {
+      const columns = error.details?.columns ?? [];
+      if (error.code !== "AMBIGUOUS_GROUP" || new Set(columns).size < 2) throw error;
+      const chosen = await askColumn(`${file.name} has several columns that could hold the batches. Which one names the batches a new prediction will come from?`, columns, "Cancel");
+      return chosen === null ? { problem: "No column of batches was chosen." } : { table: read(chosen), file: file.name, note };
+    }
+  } catch (error) {
+    return { problem: `${file.name} cannot be used: ${error.message}` };
+  }
+}
+
+/**
+ * The batches that a table ({ table, file, note }), a pattern or runs (text)
+ * would give the study on screen, for every row of its file: { next (for
+ * setBatches), text, notes }, or { problem }.
+ */
+function proposedBatches(kind, given) {
+  const { ids, sourceRows } = splitBase().dataset;
+  const { noun, nouns } = info();
+  const some = (list) => `${list.slice(0, 20).join(", ")}${list.length > 20 ? ` and ${list.length - 20} more` : ""}`;
+  const notes = [];
+  let labels;
+  let source;
+  let name = "batch";
+  try {
+    if (kind === "pattern") {
+      const found = batchesFromPattern(ids, given);
+      const { unmatched, ambiguous } = found;
+      if (unmatched.length) notes.push(`${unmatched.length} of the ${ids.length} sample ids ${unmatched.length === 1 ? "does" : "do"} not match the pattern: ${some(unmatched)}.`);
+      if (ambiguous.length) notes.push(`${plural(ambiguous.length, "id")} can be read in more than one way, with different batches: ${some(ambiguous)}. Write more of the id in the pattern.`);
+      labels = found.labels;
+      source = { kind, pattern: given.trim() };
+    } else if (kind === "runs") {
+      labels = batchesFromRuns(sourceRows, given);
+      const lengths = given.trim().split(/[\s,;]+/).map(Number);
+      source = { kind, ...(lengths.length === 1 ? { every: lengths[0] } : { lengths }) };
+    } else {
+      const { table, file, note } = given;
+      const found = batchesFromTable(ids, table);
+      const { unmatched, repeated, extra } = found;
+      if (unmatched.length) notes.push(`${unmatched.length} of the ${ids.length} samples ${unmatched.length === 1 ? "is" : "are"} not in ${file}: ${some(unmatched)}.`);
+      if (repeated.length) notes.push(`${plural(repeated.length, "sample")} ${repeated.length === 1 ? "is" : "are"} in it more than once: ${some(repeated)}.`);
+      labels = found.labels;
+      name = table.groupName.slice(0, 200);
+      source = { kind, column: table.groupName, file };
+      if (labels && extra) notes.push(`${plural(extra, "row")} of the table ${extra === 1 ? "belongs" : "belong"} to no ${noun} here and ${extra === 1 ? "is" : "are"} ignored.`);
+      if (note) notes.push(note);
+    }
+  } catch (error) {
+    return { problem: error.message };
+  }
+  if (!labels) return { problem: notes.join(" ") };
+  const longest = labels.reduce((most, label) => Math.max(most, label.length), 0);
+  if (longest > 1000) return { problem: `A batch name has ${longest} characters; at most 1000 are kept.` };
+  const all = batchSummary(labels);
+  const byId = new Map(ids.map((id, i) => [id, labels[i]]));
+  const cal = study.cal.ids.filter(modelRow()).map((id) => byId.get(id));
+  const model = batchSummary(cal);
+  const left = model.rows - model.largest;
+  if (all.count < all.rows && model.count > 1 && left < 2) return { problem: `Without batch ${model.sizes.find(([, size]) => size === model.largest)[0]}, ${plural(left, "row")} of the calibration would be left to train on, and a model needs at least 2.` };
+  if (all.count === all.rows) notes.push(`Every ${noun} is its own batch: leaving rows out leaves batches out, so the designs and scores stay by row.`);
+  else if (model.count === 1) notes.push("All calibration rows in the model are of one batch: no cross-validation can hold a batch out.");
+  const test = study.test.ids.map((id) => byId.get(id));
+  const shared = sharedBatches(cal, test).length;
+  if (shared) notes.push(`${shared} of ${plural(new Set(test).size, "test batch", "test batches")} ${shared === 1 ? "is" : "are"} also in calibration.`);
+  notes.push(...pw.groupSpellingWarnings({ groupName: name }, all.sizes.map(([label]) => label)));
+  const own = info().batches?.byId ? info().batches.read.batches : info().batches;
+  if (own) notes.push(`They take the place of the column "${own.name}", which still counts: a design that splits its batches needs a reason.`);
+  const each = all.smallest === all.largest ? `${all.smallest} each` : `${all.smallest}–${all.largest} each`;
+  const first = all.sizes.slice(0, 6).map(([label, size]) => `${clipped(label, 40)} (${size})`).join(", ");
+  return {
+    next: { labels: byId, source, name },
+    text: `${kind === "table" ? `Column "${name}": ` : ""}${batchCount(all.count)} in the ${all.rows} ${nouns}, ${each}: ${first}${all.count > 6 ? ` and ${all.count - 6} more` : ""}.`,
+    notes,
+  };
+}
+
+/** Use them: "" when the study has them (whatever the fit then says), or why not. */
+async function applyBatches(kind, given) {
+  if (holdWrites || splitBusy) return "Not used yet: the page is opening a file; try again in a moment.";
+  const { next, problem } = proposedBatches(kind, given);
+  if (problem) return problem;
+  closeBatchPanel();
+  await useBatches(next);
+  focusLater("batch-source");
+  return "";
+}
+
+/**
+ * Give the study on screen these batches and fit it, or (null) take them away
+ * again. New batches are kept whole, one at a time or every k-th as for a
+ * file that has them; a whole design chosen before stays. A file without
+ * batches gets its design by row back when they are taken away.
+ */
+async function useBatches(next) {
+  const was = { study, beforeBatches: beforeBatches && { ...beforeBatches, replaced: beforeBatches.replaced.slice() } };
+  const first = !info().batches;
+  const { cvMethod, folds, seed } = state;
+  const chosen = batchSituation()?.kind === "batches" && state.batchWhole && cvMethod !== "loo";
+  setBatches(next);
+  if (next) {
+    if (first) {
+      beforeBatches = { design: { cvMethod, folds, seed }, replaced: [] };
+      state.batchUnit = "batch";
+    }
+    Object.assign(state, { batchSource: "column", batchWhole: true });
+    const { kind, count } = batchSituation();
+    if (kind === "batches" && !chosen) Object.assign(state, firstDesign(count));
+  } else if (info().batches) state.batchSource = "column";
+  else {
+    leaveBatchDesign();
+    Object.assign(state, BATCH_DEFAULTS);
+  }
+  const fitted = await compute();
+  // Too slow: the model on screen and its batches are back, and so is what they had replaced.
+  if (study === was.study) beforeBatches = was.beforeBatches;
+  return fitted;
 }
 
 // ------------------------------------------------------------ the split map and the errors by batch
@@ -4182,13 +4399,14 @@ function readSavedBatches(saved) {
   const labels = new Map(ids.map((id) => [id, Object.hasOwn(b.labels, id) && text(b.labels[id], 1000) ? b.labels[id].trim().normalize("NFC") : null]));
   const without = ids.filter((id) => labels.get(id) === null);
   if (without.length) return { problem: `it names no batch for ${without.length} of the ${ids.length} samples (${without.slice(0, 5).join(", ")}${without.length > 5 ? ", …" : ""})` };
-  const { column, pattern, file, lengths } = b.source;
+  const { column, pattern, file, every, lengths } = b.source;
   const source = {
     kind: kind === "none" ? "column" : kind,
     ...Object.fromEntries(Object.entries({ column, pattern, file }).filter(([, value]) => typeof value === "string").map(([key, value]) => [key, value.slice(0, 1000)])),
+    ...(Number.isSafeInteger(every) && every > 0 ? { every } : {}),
     ...(Array.isArray(lengths) && lengths.every(Number.isInteger) ? { lengths: lengths.slice(0, 10000) } : {}),
   };
-  return { batches: { source, set: kind !== "none", name: b.name.trim(), labels, whole: b.whole, unit: b.unit, reason: cleanReason(b.reason) || null } };
+  return { batches: { source, set: kind !== "none", name: b.name.trim(), labels, saved: true, whole: b.whole, unit: b.unit, reason: cleanReason(b.reason) || null } };
 }
 
 /** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
@@ -4489,6 +4707,8 @@ async function openAnalysis(file) {
   // Batches: the file's, or (a file from before the page checked them) the study's own with the file's design by row.
   let undoBatches = null;
   let batchNote = "";
+  const hadBatches = Boolean(info().batches);
+  const beforeOpening = beforeBatches;
   if (fileBatches) {
     const read = info().batches?.byId ? info().batches.read.labels : labelMap(splitBase().dataset);
     const agrees = (labels) => Boolean(labels) && JSON.stringify([...batchCodes(studyDataset.ids.map((id) => labels.get(id))).codes]) === JSON.stringify([...batchCodes(studyDataset.ids.map((id) => fileBatches.labels.get(id))).codes]);
@@ -4502,6 +4722,8 @@ async function openAnalysis(file) {
     if (info().batches?.byId) undoBatches = setBatches(null);
     Object.assign(state, BATCH_DEFAULTS, { batchWhole: false, batchUnit: "row" });
   }
+  // A file without batches of its own gets them, or loses them, with this analysis: the design by row that comes back later.
+  if (hadBatches !== Boolean(info().batches)) beforeBatches = hadBatches ? null : { design: { cvMethod: previous.cvMethod, folds: previous.folds, seed: previous.seed }, replaced: [] };
   // Curation: the file's exclusions become those on screen (a file without
   // any, such as one of version 1, had none). The starting point is the
   // replay of this browser's own entries together with the file's entries
@@ -4574,6 +4796,7 @@ async function openAnalysis(file) {
     const log = state.curationLog;
     // The batches as they were, in the study, the split in use and the worker.
     undoBatches?.();
+    beforeBatches = beforeOpening;
     showBatchRefusal(null);
     Object.assign(state, previous);
     // What was shown meanwhile is a true record of this browser: kept, and stored if it can be.
@@ -5136,6 +5359,7 @@ function setWindow(from, to) {
 function update() {
   const shown = displayed();
   if (!result) return;
+  if (textsWithBatches !== Boolean(shown.batch)) setStudyText();
   const { cv, pls, pca, timings } = result;
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
@@ -6746,6 +6970,8 @@ function clearDisplay() {
   $("table-lv").replaceChildren();
   $("table-test-note").hidden = true;
   $("batch-line").textContent = "";
+  closeBatchPanel();
+  syncBatchControls();
   $("tile-lv-note").textContent = "";
   $("tile-rmsecv-note").textContent = "";
   showBatchRefusal(null);
@@ -6777,9 +7003,11 @@ function beerInfo(dataset) {
   };
 }
 
-/** The page's fixed texts for the study on screen. */
+let textsWithBatches = false;
+/** The page's fixed texts for the study on screen (update() writes them again when its model has batches and the last had none, or the reverse). */
 function setStudyText() {
   const i = info();
+  const batches = (textsWithBatches = Boolean(shownBatches()));
   const n = study.cal.y.length + study.test.y.length;
   const nTest = study.test.y.length;
   const unitPrefix = i.unit ? `${i.unit}, ` : "";
@@ -6793,8 +7021,8 @@ function setStudyText() {
   $("tile-rmsep-note").textContent = nTest ? `${unitPrefix}${nTest} test ${i.nouns}` : "no test set";
   $("ramp-unit").textContent = i.unit;
   $("share-title").textContent = `Which test ${i.nouns} drive the error`;
-  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits${i.batches ? ", batch" : ""}, at full precision (as Export: Predictions).`;
-  $("export-batches").hidden = !i.batches;
+  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits${batches ? ", batch" : ""}, at full precision (as Export: Predictions).`;
+  $("export-batches").hidden = !batches;
   for (const button of document.querySelectorAll(".beer-only")) button.hidden = !i.bundled;
   const full = $("preset-full");
   full.dataset.from = String(study.axis[0]);
