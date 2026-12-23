@@ -25,12 +25,17 @@
 //! not proven, to equal PATworks' for a seed; D-optimal plans and the run
 //! orders after them are not.
 //!
-//! Settings are compared exactly after coding, with PATworks' arithmetic: for
-//! some bounds the middle level of the default D-optimal grid and a centre
-//! run differ by one rounding step ([3.6, 29.9]: 16.750000000000004 and
-//! 16.75). They then count as two settings, for `avoid_duplicates` and for
-//! `replicate_group`. The centre given in `forced_runs` instead of
-//! `center_points` equals the middle level.
+//! Settings are compared exactly after coding, with PATworks' arithmetic.
+//! The middle of a factor's range is reached by three routes: the default
+//! D-optimal grid, `center_points`, and a number typed in `forced_runs`. For
+//! bounds with decimals they can differ by a rounding step and then count as
+//! different settings, for `avoid_duplicates` and for `replicate_group`. A
+//! centre run misses the grid's middle for about 1 in 100 such bounds
+//! ([3.6, 29.9]: 16.75 and 16.750000000000004), a forced run for about 1 in 4
+//! ([4.67, 7.89]: 6.28 and 6.279999999999999). What always agrees is the same
+//! number typed twice: declare the factor's levels as low, middle, high and
+//! give the centre in `forced_runs` with the same middle. Declared levels
+//! with `center_points` do not help.
 //!
 //! Settings travel as matrices with one column per factor: physical values,
 //! and for a categorical factor the 1-based index of its level.

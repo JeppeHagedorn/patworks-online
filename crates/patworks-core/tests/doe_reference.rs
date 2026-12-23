@@ -308,6 +308,17 @@ fn mixture_lattices_by_hand() {
         0.0, 0.0, 1.0, 80.0,  0.0, 1.0, 0.0, 80.0,  1.0, 0.0, 0.0, 80.0,
     ];
     assert_eq!(crossed.data, hand);
+    // A lattice value may miss a bound by 1e-12, as 3/10 does the bound
+    // 0.1 + 0.2: eight of eleven settings, seven when it misses by more.
+    let ends = |low: f64, high: f64| {
+        let factors = vec![part("A", [low, 1.0]), part("B", [0.0, high])];
+        run(factors, 10, 0).rows
+    };
+    assert!(0.1 + 0.2 > 3.0 / 10.0);
+    assert_eq!(ends(0.1 + 0.2, 0.7), 8);
+    assert_eq!(ends(0.3, 0.7 - 5e-13), 8);
+    assert_eq!(ends(0.3 + 2e-12, 1.0), 7);
+    assert_eq!(ends(0.0, 0.7 - 2e-12), 7);
 }
 
 #[test]
@@ -771,6 +782,16 @@ fn d_optimal_special_cases() {
         ..o(4.0)
     };
     assert_eq!(id(design(unit(2), two, None)), "patworks:doe:RankDeficient");
+    // Fixed runs alone that cannot estimate the model, though the
+    // candidates could.
+    let same = DesignOptions {
+        forced_runs: Some(corners.select_rows(&[0, 0, 1, 1])),
+        ..o(4.0)
+    };
+    assert_eq!(
+        id(design(unit(2), same, None)),
+        "patworks:doe:RankDeficient"
+    );
     // Explicit terms: intercept, x1, x1 x2; and none given is the default.
     for (terms, count) in [
         (vec![vec![0., 0.], vec![1., 0.], vec![1., 1.]], 3),
@@ -850,31 +871,87 @@ fn selected_candidates_count_in_the_list_as_given() {
     assert_eq!(forced.candidate_count, 3);
 }
 
-#[test]
-fn a_centre_run_can_miss_the_middle_level_by_rounding() {
-    // Documented in design.rs: PATworks' arithmetic, not a wish.
-    let plan = |centers, forced: Option<f64>| {
-        let o = DesignOptions {
-            family: Family::DOptimal,
-            num_runs: Some(4.0),
-            center_points: centers,
-            forced_runs: forced.map(|v| Mat::new(1, 1, vec![v]).unwrap()),
-            model: Model::Quadratic,
-            randomize: false,
-            ..DesignOptions::default()
-        };
-        design(
-            Schema::new(vec![numeric("x", [3.6, 29.9])]).unwrap(),
-            o,
-            None,
-        )
+/// One continuous factor, quadratic, D-optimal, in standard order.
+fn middle_plan(
+    bounds: [f64; 2],
+    levels: &[f64],
+    centers: usize,
+    forced: Option<f64>,
+    runs: f64,
+) -> Result<Plan, Error> {
+    let o = DesignOptions {
+        num_runs: Some(runs),
+        center_points: centers,
+        forced_runs: forced.map(|v| Mat::new(1, 1, vec![v]).unwrap()),
+        model: Model::Quadratic,
+        ..family(Family::DOptimal)
     };
-    let p = plan(1, None).unwrap();
+    let factor = SchemaFactor {
+        levels: levels.to_vec(),
+        ..numeric("x", bounds)
+    };
+    design(Schema::new(vec![factor]).unwrap(), o, None)
+}
+
+#[test]
+fn centre_and_forced_runs_can_miss_the_middle_level_by_rounding() {
+    // Documented in design.rs: PATworks' arithmetic, not a wish.
+    let budget = "patworks:doe:RunBudget"; // two candidates left for three runs
+    let bounds = [3.6, 29.9];
+    let p = middle_plan(bounds, &[], 1, None, 4.0).unwrap();
     assert_eq!(p.physical.data, [3.6, 16.750000000000004, 29.9, 16.75]);
     assert_eq!((p.candidate_count, p.replicate_group[3]), (3, 1));
     assert_eq!(p.replicate_group[1], 2);
-    // As a forced run it is the middle level: two candidates left for three.
-    assert_eq!(id(plan(0, Some(16.75))), "patworks:doe:RunBudget");
+    assert_eq!(id(middle_plan(bounds, &[], 0, Some(16.75), 4.0)), budget);
+    // The other way round: here the forced run misses it.
+    let bounds = [4.67, 7.89];
+    assert_eq!(id(middle_plan(bounds, &[], 1, None, 4.0)), budget);
+    let p = middle_plan(bounds, &[], 0, Some(6.28), 4.0).unwrap();
+    assert_eq!(p.physical.data, [6.28, 4.67, 6.279999999999999, 7.89]);
+    assert_eq!(
+        (p.candidate_count, &p.replicate_group[..]),
+        (3, &[2, 0, 1, 3][..])
+    );
+    // The same number as declared level and as forced run is one setting.
+    let levels = [4.67, 6.28, 7.89];
+    assert_eq!(id(middle_plan(bounds, &levels, 0, Some(6.28), 4.0)), budget);
+    let p = middle_plan(bounds, &levels, 0, Some(6.28), 3.0).unwrap();
+    assert_eq!(p.physical.data, [6.28, 4.67, 7.89]);
+    assert_eq!(
+        (p.candidate_count, &p.replicate_group[..]),
+        (2, &[1, 0, 2][..])
+    );
+    // Declared levels with a centre run are not.
+    let p = middle_plan(bounds, &levels, 1, None, 4.0).unwrap();
+    assert_eq!(p.candidate_count, 3);
+}
+
+#[test]
+fn only_the_middle_typed_twice_is_always_one_setting() {
+    // The rates in design.rs, over 1,000 bounds with two decimals.
+    let mut missed = [0; 4];
+    for i in 0..1000u32 {
+        let (low, width) = (i * 37 % 5000, 1 + i * 61 % 4999);
+        let at = |hundredths: u32| f64::from(hundredths) / 100.0;
+        let bounds = [at(low), at(low + width)];
+        // As typed: the decimal number nearest to the middle.
+        let middle = f64::from(2 * low + width) / 200.0;
+        let levels = [bounds[0], middle, bounds[1]];
+        for (count, (levels, centers, forced)) in missed.iter_mut().zip([
+            (&levels[..], 0, Some(middle)),
+            (&[], 1, None),
+            (&[], 0, Some(middle)),
+            (&levels, 1, None),
+        ]) {
+            let plan = middle_plan(bounds, levels, centers, forced, 3.0).unwrap();
+            *count += usize::from(plan.candidate_count != 2);
+        }
+    }
+    println!("not the middle level: {missed:?} of 1000");
+    let [typed_twice, center, forced, levels_and_center] = missed;
+    assert_eq!(typed_twice, 0);
+    assert!((1..=30).contains(&center));
+    assert!((150..=350).contains(&forced) && (150..=350).contains(&levels_and_center));
 }
 
 // ------------------------------------------------------------ rules by hand
@@ -1457,6 +1534,59 @@ fn open_mixture_parts_share_by_the_middle_of_their_bounds() {
 }
 
 #[test]
+fn a_mixture_part_may_miss_its_bound_by_rounding() {
+    // At A = 0.8 B is 0.2, which misses its lower bound by `miss`.
+    let feasible = |miss: f64| {
+        let low = 0.2 + miss;
+        let s = Schema::new(vec![part("A", [0.0, 0.8]), part("B", [low, 1.0])]).unwrap();
+        let rows = [0.0, 0.2, 0.4, 0.6].map(|a| vec![a, 1.0 - a]).to_vec();
+        let y = [1.0, 2.0, 1.5, 2.5].map(|v| vec![v]).to_vec();
+        let o = DesignSpaceOptions {
+            plot_factors: Some(vec![FactorRef::Name("A".into())]),
+            ..small(5)
+        };
+        design_space(&[fitted(s, rows, y, None)], &[OPEN], o).map(|ds| ds.feasible)
+    };
+    assert_eq!(feasible(5e-13).unwrap(), [true; 5]);
+    // The grid allows 1e-10, the coding of its points only 1e-12: as
+    // PATworks, an error between the two.
+    assert_eq!(id(feasible(8e-11)), "patworks:doe:FactorBounds");
+    assert_eq!(feasible(1.2e-10).unwrap(), [true, true, true, true, false]);
+}
+
+#[test]
+fn the_spread_warning_counts_the_degrees_the_joint_draw_loses() {
+    // DFE 3, straight line through five points: q responses leave 4 - q.
+    let y = [
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [2.0, 0.0, 1.0],
+        [0.0, 3.0, 1.0],
+    ];
+    for (q, what) in [
+        (1, None),
+        (2, Some("2 degrees of freedom, whose SD")),
+        (3, Some("1 degrees of freedom, whose mean and SD")),
+    ] {
+        let model = fitted(
+            Schema::new(vec![numeric("x", [-2.0, 2.0])]).unwrap(),
+            (-2..=2).map(|v| vec![f64::from(v)]).collect(),
+            y.map(|r| r[..q].to_vec()).to_vec(),
+            None,
+        );
+        assert_eq!(model.surface.dfe, 3);
+        let ds = design_space(&[model], &vec![OPEN; q], small(5)).unwrap();
+        // One warning at most: the responses are drawn together.
+        assert_eq!(ds.warnings.len(), usize::from(what.is_some()), "{q}");
+        if let Some(what) = what {
+            assert_eq!(ds.warnings[0].0, "patworks:doe:UndefinedSpread");
+            assert!(ds.warnings[0].1.contains(what), "{}", ds.warnings[0].1);
+        }
+    }
+}
+
+#[test]
 fn an_unplotted_category_is_its_first_label_and_terms_are_the_fits() {
     // y = 3 + x^2 for P and 10 more for Q, x coded; noise of 0.001.
     let s = Schema::new(vec![
@@ -1608,6 +1738,14 @@ fn design_space_steps_and_refusals() {
             "patworks:doe:InvalidPlotFactors"
         );
     }
+    // A name given twice, even with one value.
+    assert_eq!(
+        refused(&models, &limits, &|o| {
+            o.plot_factors = index(&[1.0]);
+            o.fixed_values = vec![("Speed".into(), Setting::Number(200.0)); 2];
+        }),
+        "patworks:doe:FixedValues"
+    );
     // A misspelled name, a plotted factor, a label for a number.
     for (name, setting) in [
         ("Sped", Setting::Number(200.0)),

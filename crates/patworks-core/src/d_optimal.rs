@@ -383,3 +383,28 @@ impl ExchangeSearch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_start_stopped_while_improving_is_counted() {
+        // No known case needs MAX_PASSES passes, so the state is set by hand.
+        for (pass, changed, unfinished) in [
+            (MAX_PASSES, true, 1),
+            (MAX_PASSES, false, 0),
+            (MAX_PASSES - 1, true, 0),
+        ] {
+            let candidates = Mat::new(3, 2, vec![1.0, -1.0, 1.0, 0.0, 1.0, 1.0]).unwrap();
+            let r = r_factor(&[&[1.0, -1.0], &[1.0, 0.0], &[1.0, 1.0]], 2);
+            let mut search = ExchangeSearch::new(candidates, Mat::zeros(0, 2), &r, 2, 1, true);
+            let mut stream = Mt19937::matlab(1);
+            assert!(!search.step(&mut stream, 0.0).unwrap());
+            let c = search.current.as_mut().unwrap();
+            (c.pass, c.slot, c.changed) = (pass, 2, changed);
+            while !search.step(&mut stream, 0.0).unwrap() {}
+            assert_eq!(search.finish().unwrap().unfinished_starts, unfinished);
+        }
+    }
+}
