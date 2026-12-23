@@ -241,12 +241,12 @@ jobs:
   # push from being published. It does mark the run, and a pull request, red:
   # that is meant, so that it is seen. And the run lasts until this job ends,
   # so the next push of the same branch (`concurrency` above) waits for it;
-  # hence the short timeout (the two checks take about three minutes in Chromium).
+  # hence a short limit for each check (in Chromium the two take about three minutes).
   # Once it is known to be steady, add `webkit` to the `needs` of `deploy`.
   webkit:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40 # (the install alone has taken 11; the checks have their own limits)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -261,16 +261,18 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: Start, beer numbers, save and open, blind mode, layout at 768 and 1024 px
+        timeout-minutes: 12
         run: node tools/check_page_core.mjs --browser=webkit
       - name: Saved analyses written by earlier pages
         if: ${{ !cancelled() }}
+        timeout-minutes: 5
         run: node tools/check_saved_analyses.mjs --browser=webkit
 
   # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
   webkit-turns:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -287,9 +289,11 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: Presses, locks, splits and files that cross
+        timeout-minutes: 10
         run: node tools/check_page_turns.mjs --browser=webkit
       - name: Locked studies opened again
         if: ${{ !cancelled() }}
+        timeout-minutes: 10
         run: node tools/check_page_reopen.mjs --browser=webkit
 
   deploy:
