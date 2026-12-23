@@ -21,6 +21,10 @@ pub struct Fault {
     pub row: Option<usize>,
 }
 
+/// How a message numbers a row: "row 3 (0-based)".
+const ROW: &str = "row ";
+const MARK: &str = " (0-based)";
+
 impl Error {
     pub fn new(id: &'static str, message: impl Into<String>) -> Self {
         Self(Box::new(Fault {
@@ -39,38 +43,40 @@ impl Error {
     /// An error raised on the rows `rows` of some data, about the row of the
     /// whole data: in `row` and in the message ("row 3 (0-based)", or
     /// PATworks' 1-based "sample 4" and "Row 4"). An error without `row` is
-    /// read from its message ("row 3 (0-based)"), and gets it.
+    /// read from its message ("row 3 (0-based)", "Row 3 (0-based)"), and gets it.
     pub fn remap_rows(mut self, rows: &[usize]) -> Self {
-        const MARK: &str = " (0-based)";
-        let (local, texts) = match self.row {
-            Some(local) => (
-                local,
-                vec![
-                    (format!("row {local}{MARK}"), 4, 0),
-                    (format!("sample {} ", local + 1), 7, 1),
-                    (format!("Row {} ", local + 1), 4, 1),
-                ],
-            ),
-            None => {
-                let found = self.message.find(MARK).and_then(|end| {
-                    let start = self.message[..end].rfind("row ")? + 4;
-                    self.message[start..end].parse::<usize>().ok()
-                });
-                let Some(local) = found else { return self };
-                (local, vec![(format!("row {local}{MARK}"), 4, 0)])
-            }
+        let marked = self.marked_row();
+        let Some(local) = self.row.or(marked.as_ref().map(|m| m.0)) else {
+            return self;
         };
         let Some(&global) = rows.get(local) else { return self };
-        for (text, prefix, base) in texts {
-            if let Some(at) = self.message.find(&text) {
-                let start = at + prefix;
-                let end = start + (local + base).to_string().len();
-                self.message.replace_range(start..end, &(global + base).to_string());
-                break;
-            }
+        // The digits of the row in the message, and the number of its first row.
+        let place = marked
+            .filter(|m| m.0 == local)
+            .map(|(_, digits)| (digits, 0))
+            .or_else(|| {
+                let one_based = (local + 1).to_string();
+                ["sample ", "Row "].into_iter().find_map(|word| {
+                    let start = self.message.find(&format!("{word}{one_based} "))? + word.len();
+                    Some((start..start + one_based.len(), 1))
+                })
+            });
+        if let Some((digits, base)) = place {
+            self.message.replace_range(digits, &(global + base).to_string());
         }
         self.row = Some(global);
         self
+    }
+
+    /// The first "row 3 (0-based)" of the message, in either case of its first
+    /// letter: the number and where its digits stand. "fold 3 (0-based)" is none.
+    fn marked_row(&self) -> Option<(usize, std::ops::Range<usize>)> {
+        self.message.match_indices(MARK).find_map(|(end, _)| {
+            let start = self.message[..end].trim_end_matches(|c: char| c.is_ascii_digit()).len();
+            let word = self.message.get(start.checked_sub(ROW.len())?..start)?;
+            let row = self.message[start..end].parse().ok()?;
+            word.eq_ignore_ascii_case(ROW).then_some((row, start..end))
+        })
     }
 
     /// An error raised on the query spectra of a method that also has
@@ -78,17 +84,10 @@ impl Error {
     /// caller, so the message says "query row 3 (counted from 0)", or that it
     /// is about the query spectra, and `row` is empty.
     pub fn in_query(mut self) -> Self {
-        const MARK: &str = " (0-based)";
-        let start = self.message.find(MARK).and_then(|end| {
-            let digits = self.message[..end].trim_end_matches(|c: char| c.is_ascii_digit());
-            let start = digits.len().checked_sub("row ".len())?;
-            let named = digits.get(start..)?.eq_ignore_ascii_case("row ") && digits.len() < end;
-            named.then_some((start, digits.len(), end))
-        });
-        match start {
-            Some((start, number, end)) => {
-                let text = format!("query row {} (counted from 0)", &self.message[number..end]);
-                self.message.replace_range(start..end + MARK.len(), &text);
+        match self.marked_row() {
+            Some((row, digits)) => {
+                let whole = digits.start - ROW.len()..digits.end + MARK.len();
+                self.message.replace_range(whole, &format!("query row {row} (counted from 0)"));
             }
             None => self.message.insert_str(0, "In the query spectra: "),
         }
@@ -137,6 +136,9 @@ mod tests {
         for (error, text) in [
             (Error::new("a", "SNV is undefined: row 2 (0-based).").at_row(2), "SNV is undefined: row 11 (0-based)."),
             (Error::new("a", "SNV is undefined: row 2 (0-based)."), "SNV is undefined: row 11 (0-based)."),
+            (Error::new("a", "Row 2 (0-based) has no value."), "Row 11 (0-based) has no value."),
+            (Error::new("a", "Row 2 (0-based) has no value.").at_row(2), "Row 11 (0-based) has no value."),
+            (Error::new("a", "Fold 1 (0-based): row 2 (0-based)."), "Fold 1 (0-based): row 11 (0-based)."),
             (Error::new("a", "Calibration sample 3 has no value.").at_row(2), "Calibration sample 12 has no value."),
             (Error::new("a", "Row 3 has no value.").at_row(2), "Row 12 has no value."),
         ] {

@@ -2049,7 +2049,7 @@ function preprocessError(error, dataset, query) {
   }
   if (/patworks:preprocessing:(NonFiniteOutput|NonPositivePathLength)/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   // An orthogonal filter's error: its typed code, the PATworks id in details.id.
-  return filterError(text) ?? new PatworksError("INVALID_STEP", text);
+  return filterError(text) ?? new PatworksError("INVALID_STEP", text, ids && { ids });
 }
 
 /** A feature-selection threshold: a number of at least 0. */
@@ -16903,11 +16903,15 @@ const REGRESSOR_CODES = {
   "patworks:regression:EnsemblePrediction": "PREDICT_FAILED",
 };
 
-/** An engine (or API) error of these regressors, typed by its PATworks id (kept in details.id). */
-function regressorError(error, fallback) {
+/**
+ * An engine (or API) error of these regressors, typed by its PATworks id (kept
+ * in details.id). `dataset` holds the ids of the rows the engine was given: a
+ * step in a view or a block numbers them, and preprocessError names them.
+ */
+function regressorError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
-  if (/patworks:preprocessing:/.test(message)) return new PatworksError("INVALID_STEP", message);
+  if (/patworks:preprocessing:/.test(message)) return dataset ? preprocessError(error, dataset) : new PatworksError("INVALID_STEP", message);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
   if (!id) {
     const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
@@ -17145,16 +17149,19 @@ class FittedRegressor {
     this.preprocessor = prepared.handle;
   }
 
+  /** What `run` gives of the rows of `dataset`; the steps of sport()'s views run in the engine's model and fail there. */
+  #viewed(dataset, run) {
+    try {
+      return run();
+    } catch (error) {
+      throw regressorError(error, "PREDICT_FAILED", dataset);
+    }
+  }
+
   /** Predict every row of `dataset` (on the training axis). */
   async predict(dataset) {
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => {
-      try {
-        return this.model.predict(X, dataset.rows);
-      } catch (error) {
-        throw regressorError(error, "PREDICT_FAILED");
-      }
-    }));
+    const values = Float64Array.from(this.#viewed(dataset, () => this.model.predict(X, dataset.rows)));
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
   }
 
@@ -17191,7 +17198,7 @@ class FittedRegressor {
   async contributions(dataset) {
     if (this.modelType !== "SPORT") throw new PatworksError("UNSUPPORTED_MODEL", "contributions() is for a pipeline ending with sport().");
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.contributions(X, dataset.rows)));
+    const values = Float64Array.from(this.#viewed(dataset, () => this.model.contributions(X, dataset.rows)));
     return { ids: dataset.ids.slice(), values, views: this.steps[this.steps.length - 1].views.length, intercept: this.details.yMean };
   }
 
@@ -17228,7 +17235,7 @@ class RegressorPipeline {
         model = fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis);
       } catch (error) {
         prepared.handle?.free();
-        throw regressorError(error, "FIT_FAILED");
+        throw regressorError(error, "FIT_FAILED", dataset);
       }
       return new FittedRegressor(this.steps, model, dataset, prepared);
     };
@@ -17667,7 +17674,7 @@ class FittedMultiBlock {
           X = Float64Array.from(chainRows(b.handle, X, { rows: retained.length, groups: null }));
         } catch (error) {
           // The engine numbers the aligned rows, which are the retained ids.
-          throw /patworks:preprocessing:/.test(error?.message) ? preprocessError(error, { ids: retained }) : regressorError(error, "PREDICT_FAILED");
+          throw regressorError(error, "PREDICT_FAILED", { ids: retained });
         }
       }
       return Float64Array.from(X, (v) => v / b.scale);

@@ -480,6 +480,37 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     const failed = kept.value?.results.filter((r) => r.status === "failed") ?? [];
     check(`plsdaPathSearch, ${how}: the failed rows record patworks:preprocessing:FlatSpectrum`, failed.length === 2 && failed.every((r) => r.errorId === "patworks:preprocessing:FlatSpectrum" && !/row 0\b/.test(r.errorMessage)), kept.error ? shown(kept) : JSON.stringify(failed));
   }
+  // The row that fails is cal-6, in training and held out: neither its place among
+  // the training rows (4) nor among the held-out rows (0) is its place in the data.
+  const at = 6;
+  const smooth = pw.savgol({ window: 3, polyOrder: 1 });
+  const views = pw.pipeline(pw.sport({ views: [[smooth, pw.msc()], [smooth]], components: [1, 1] }));
+  const gone = spectra("cal-", n, { row: at, of: () => NaN });
+  const even = spectra("cal-", n, { row: at, of: () => 2 });
+  const interpolate = { strategy: "interpolate" };
+  const plain = pw.pipeline(pw.pls({ components: 1 }));
+  const filled = pw.pipeline(pw.fittedImputerStep(interpolate), pw.pls({ components: 1 }));
+  for (const [how, ids, stage] of [
+    ["in training", gone.ids.map((_, i) => (i === at ? 1 : i % 3)), "Fitting without fold 1 of 3 \\(.*\\)"],
+    ["held out", gone.ids.map((_, i) => (i === at || i === 9 ? 0 : 1 + (i % 2))), "Predicting fold 1 of 3 \\(cal-6, cal-9\\) from the other rows"],
+  ]) {
+    const empty = /^No observed values to interpolate from in row cal-6; .*\(patworks:preprocessing:AllMissingRow\)$/;
+    for (const [what, run] of [
+      ["crossValidate", () => pw.crossValidate(filled, gone, { foldIds: ids })],
+      ["imputedCrossValidate", () => pw.imputedCrossValidate(plain, gone, { foldIds: ids, imputer: pw.fittedImputer(interpolate) })],
+    ]) {
+      const cv = await outcome(run);
+      check(`${what}, a row without values to interpolate from ${how}: INVALID_STEP names it`, named(cv, "INVALID_STEP", "cal-6", empty), shown(cv));
+    }
+    const cv = await outcome(() => pw.crossValidate(views, even, { foldIds: ids }));
+    check(`crossValidate of sport(), a view cannot transform a row ${how}: FLAT_SPECTRUM names it`, named(cv, "FLAT_SPECTRUM", "cal-6", new RegExp(`^${stage}: MSC is undefined for flat spectra: cal-6\\.$`)) && cv.error.details.fold === 0, shown(cv));
+  }
+  const viewed = await views.fit(paths);
+  for (const what of ["predict", "contributions"]) {
+    const lostRow = await outcome(() => viewed[what](even));
+    check(`sport() ${what}: FLAT_SPECTRUM names the row a view cannot transform`, named(lostRow, "FLAT_SPECTRUM", "cal-6", /^MSC is undefined for flat spectra: cal-6\.$/), shown(lostRow));
+  }
+  viewed.dispose();
   // An id is text: "$&", "$1", "$$" and "$`" mean something to String.replace.
   const odd = ["$& a", "$1 b", "$$ c", "$` d", "$' e"];
   const priced = await template.fit(paths);

@@ -615,8 +615,9 @@ impl FittedImputer {
                     if !self.options.all_missing_constant {
                         return Err(Error::new(
                             "patworks:preprocessing:AllMissingRow",
-                            format!("Row {i} (0-based) has no observed values to interpolate from; use allMissing: \"constant\" to fill it with fillValue."),
-                        ));
+                            format!("No observed values to interpolate from in row {i} (0-based); use allMissing: \"constant\" to fill it with fillValue."),
+                        )
+                        .at_row(i));
                     }
                     row.fill(self.options.fill_value);
                 }
