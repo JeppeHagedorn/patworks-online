@@ -12,7 +12,7 @@
 
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
 import { leakedBatches } from "./batches.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
@@ -659,7 +659,7 @@ function analysisSettings(saved, fileName) {
   const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
-    const words = { split: "a calibration/test split chosen in the workbench", classes: "PLS-DA" };
+    const words = { split: "a calibration/test split chosen in the workbench", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
     const why = lacking.length ? `: it needs ${lacking.slice(0, 5).map((name) => (Object.hasOwn(words, name) ? words[name] : String(name).slice(0, 60))).join(", ")}` : "";
     throw fail(`${fileName} is not a saved analysis of a version this view reads${why}.`);
   }
@@ -714,6 +714,7 @@ function savedRecipe(s, fileName) {
     throw fail(`${fileName}: the steps of its recipe cannot be used here: ${String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "")}`);
   }
   const last = read.pop();
+  if (isRecipeModel(last.op) && last.op === s.model) throw fail(`${fileName}: its model is ${RECIPE_MODELS[last.op].name}. This view fits PLS and PCR models only; the main page can open the file.`);
   if ({ pls1: "pls", pcr: "pcr" }[last.op] !== s.model) throw fail(`${fileName}: its model is not that of its recipe; open it in the main page to see why.`);
   return { name: name.slice(0, 80), steps: read, model: last };
 }

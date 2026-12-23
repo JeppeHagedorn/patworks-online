@@ -672,7 +672,7 @@ export function attachDiagnosticsCard(host) {
 
   function exportCsv(statusElement) {
     if (!host.result()) {
-      statusElement.textContent = "Still computing; try again in a moment.";
+      statusElement.textContent = host.none?.() ?? "Still computing; try again in a moment.";
       return;
     }
     if (!fresh()) {

@@ -20,11 +20,15 @@
 //   - blind mode: no test result that no one asked to see, also after Undo;
 //   - calibration and test rows, batches, classes, a press while the result comes, texts of a file as
 //     text, and the card at 390 to 1194 px, light and dark;
+//   - models that the controls do not have (12 of them): the numbers and classes of the API bit for bit, a reason
+//     in every card that is empty, no test class to be seen while blind, locked, reopened, saved, exported, left;
+//   - a fit that takes long: Stop, with the result from before kept;
 //   - without a recipe: the module is not loaded and the card not shown.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs [--browser=webkit] [--only=<words of a section>,...] [--pictures=<folder>]
 //
-// Everything is exact, except the page against pw.crossValidate (1e-12 relative).
+// Everything is exact, except the page against pw.crossValidate (1e-12 relative), the logarithms of SIMCA's class
+// scores (1e-12), Sample diagnostics and the NumPy calculation (1e-9 relative).
 // Exits non-zero on any failure.
 
 import { readFileSync } from "node:fs";
@@ -105,7 +109,7 @@ section("controls", async () => {
     "PCA before PLS": [[pw.pca({ numComponents: 5 })], /^Step 1 \(\w+\) has no control on this page yet\.$/],
     "scaled PLS": [[pw.snv()], /^PLS: scale true has no control on this page \(here it is false\)\.$/, pw.pls({ components: 3, scale: true })],
     "eleven components": [[pw.snv()], /^It has 11 components, and the page goes to 10\.$/, modelOf.pls(11)],
-    "another model": [[pw.snv()], /^Its model is \w+\. The page opens recipes of PLS, PCR and PLS-DA so far\.$/, pw.mlr()],
+    "another model": [[pw.snv()], /^Its model is MLR, which has no control on this page\.$/, pw.mlr()],
   };
   for (const [name, [steps, wanted, model]] of Object.entries(cases)) check(`refused, with the reason: ${name}`, says(refusal(steps, model), wanted));
   check("the ways to write a unit", [["cm-1", "cm⁻¹", "cm^-1", "1/cm", "CM-1", "cm^{-1}"].map(unitKey), ["nm", "nanometers", "Nanometres"].map(unitKey), unitKey("µm") === unitKey("micrometer")].map((v) => (Array.isArray(v) ? new Set(v).size : v)), [1, 1, true]);
@@ -360,7 +364,7 @@ section("refused", async () => {
   await beside("a step that needs batches, where there are none", change((r) => steps(r, pw.step("GroupCenter"), modelOf.pls(3))), /^x\.json was not opened: step 1 \(GroupCenter\) needs the batch of every sample, and beer has no batches here\. They can be set under Cross-validation\./);
   await beside("a step across the samples", change((r) => steps(r, pw.savgol({ window: 15, polyOrder: 2, dimension: 1 }), modelOf.pls(3))), /^x\.json was not opened: step 1 \(SavGol\) works across the samples, so what it makes of one depends on the others\./);
   await beside("a band beside these spectra, in steps the controls cannot show", change((r) => steps(r, pw.bandNormalize({ start: 3000, end: 3100 }), pw.snv(), modelOf.pls(2))), /^x\.json was not opened: .*3000.*400.*2250.*Nothing changed\.$/);
-  await beside("another model", change((r) => steps(r, pw.snv(), pw.mlr())), /its model is \w+\. The page opens recipes of PLS, PCR and PLS-DA so far\./);
+  await beside("steps that leave one variable", change((r) => steps(r, pw.selectFeatures({ features: [30] }), pw.mlr())), /^x\.json was not opened: its steps leave one variable, and the charts here need at least 2\. Nothing changed\.$/);
   await beside("a seed beyond the control", change((r) => Object.assign(r.validation, { method: "kfold", seed: 2 ** 40 })), /^x\.json was not opened: .*Nothing changed\.$/);
   await beside("a fitted selector", change((r) => r.steps.splice(1, 0, selector)), /^x\.json was not opened: step 2 \(VIPSelector\) keeps the variables that a fitted PLS model chose\. (?!.*patworks:).*Nothing changed\.$/s);
   await beside("a peak outside its window", change((r) => { steps(r, pw.peakNormalize({ point: 700 }), modelOf.pls(3)); r.input.window = { from: 1100, to: 1900 }; delete r.input.channels; }), /^x\.json was not opened: .*700.*Nothing changed\.$/);
@@ -442,10 +446,11 @@ const derivative = pw.savgol({ window: 15, polyOrder: 2, derivative: 1 });
 const study = pw.datasets.fromJSON(beer);
 const lowHigh = (data) => pw.datasets.withClasses(data, (row) => (row.reference >= 11 ? "high" : "low"), { name: "original extract class" });
 const whole = [beer.axis[0], beer.axis.at(-1)];
+const CLASSIFIERS = ["plsda", "simca", "knn", "discriminantAnalysis"];
 /** pw.recipe() of these steps on beer, as a script writes it. */
 const scripted = (list, { window = whole, validation = { method: "venetian", folds: 5 }, excluded = [] } = {}) => {
   const template = pw.pipeline(...list);
-  const classes = list.at(-1).op === "plsda";
+  const classes = CLASSIFIERS.includes(list.at(-1).op);
   const data = study.window(...window);
   const out = plain(pw.recipe({ study: classes ? lowHigh(data) : data, window, template, validation }));
   if (excluded.length) out.selection.excluded = excluded.map((id) => ({ id, reason: "" }));
@@ -580,6 +585,298 @@ section("in the place of the controls", async () => {
   // Another study: the recipe goes.
   await openCsv(page, csv(), "extract.csv");
   check("another study opens with the controls", [await page.evaluate(() => globalThis.patworksPage.state().recipe), (await shown()).controls, (await shown()).model], [null, true, false]);
+  await context.close();
+});
+
+// ---------------------------------------------------------------- models that the controls do not have
+const snv = () => pw.snv();
+const OTHERS = {
+  "MLR": [pw.selectFeatures({ features: [10, 60, 150, 250] }), pw.mlr()],
+  "k-NN regression": [snv(), pw.knnRegression({ neighbors: 4 })],
+  "Huber PLS": [snv(), pw.huberPls({ components: 3 })],
+  "kernel PLS": [snv(), pw.kernelPls({ components: 3 })],
+  "locally weighted PLS": [snv(), pw.locallyWeightedPls({ components: 3 })],
+  "LS-SVM": [snv(), pw.lssvm({})],
+  "SPORT": [pw.sport({ views: [[pw.snv()], [derivative]], components: [2, 2] })],
+  "CLS": [pw.cls()],
+  "PACLS": [pw.msc(), pw.pacls()],
+  "SIMCA": [snv(), pw.simca({})],
+  "k-NN": [snv(), pw.knn({})],
+  "discriminant analysis": [snv(), pw.pca({ numComponents: 4 }), pw.discriminantAnalysis({})],
+};
+const NEAR = { window: [1100, 1800] };
+/** What the page shows of the cards: titles and hints; of each empty one, whether a drawing or a list is still in it. */
+const cards = (page) => page.evaluate(() => {
+  const seen = (e) => Boolean(e?.offsetParent);
+  const empty = [...document.querySelectorAll(".no-view")].filter(seen);
+  return {
+    empty: empty.map((card) => [card.querySelector(".no-view-why h2")?.textContent ?? card.querySelector("h2").textContent, card.querySelector(".no-view-why p")?.textContent ?? card.querySelector(".hint").textContent]),
+    rest: empty.flatMap((card) => [...card.querySelectorAll("canvas, .legend, details")].filter(seen).map((e) => e.id || e.className)),
+    odd: [...document.querySelectorAll("main .card, main .tile, #table-lv, #table-test")].map((e) => e.textContent).filter((words) => /NaN|undefined|\[object|null/.test(words)).map((words) => words.slice(0, 200)),
+    tile: ["tile-lv-label", "tile-lv", "tile-lv-note", "ctile-lv-label", "ctile-lv", "ctile-lv-note"].filter((id) => seen(document.getElementById(id))).map((id) => document.getElementById(id).textContent),
+    count: [document.getElementById("lv").disabled, document.getElementById("lv").selectedOptions[0].textContent, document.getElementById("model").selectedOptions[0].textContent.toLowerCase()],
+  };
+});
+
+section("other models", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  const plainCards = await cards(page);
+  for (const [name, list] of Object.entries(OTHERS)) {
+    const classifier = CLASSIFIERS.includes(list.at(-1).op);
+    const excluded = ["C3", "C17"];
+    const said = await openRecipe(page, scripted(list, { ...NEAR, excluded }), "other.json");
+    const all = (classifier ? lowHigh(study.window(1100, 1800)) : study.window(1100, 1800));
+    const calibration = all.role("calibration");
+    const cal = calibration.select(calibration.ids.filter((id) => !excluded.includes(id)));
+    const [test, template] = [all.role("test"), pw.pipeline(...list)];
+    const cv = await pw.crossValidate(template, cal, { method: "venetian", folds: 5 });
+    const fitted = await template.fit(cal);
+    const predicted = await fitted.predict(test);
+    const evaluation = await pw.evaluate(test, predicted);
+    const n = await numbers(page);
+    if (classifier) {
+      const label = (value) => value ?? "";
+      const own = calibration.ids.flatMap((id, i) => (excluded.includes(id) ? [] : [n.calibration[i]]));
+      const asNew = [];
+      for (const id of excluded) asNew.push(label((await fitted.predict(calibration.select([id]))).labels[0]));
+      check(`${name}: the classes and measures of the API, bit for bit, of the samples left out too`, [
+        says(said, /^Opened other\.json/), same(own, cv.predictions.labels.map(label)), same(n.test, predicted.labels.map(label)), same([n.cv.accuracy[0], n.cv.balancedAccuracy[0], n.cv.mcc[0]], [cv.metrics.accuracy, cv.metrics.balancedAccuracy, cv.metrics.mcc]),
+        same([n.testMetrics.accuracy, n.testMetrics.balancedAccuracy, n.testMetrics.mcc], [evaluation.accuracy, evaluation.balancedAccuracy, evaluation.mcc]), same(calibration.ids.flatMap((id, i) => (excluded.includes(id) ? [n.calibration[i]] : [])), asNew),
+      ], [true, true, true, true, true, true]);
+      // What the classes were decided from, of each sample for its own class: from a fit of every fold here.
+      const score = (p, truth) => truth.map((cls, i) => {
+        const [k, width] = [p.classes.indexOf(cls), p.classes.length];
+        const row = (values) => Array.from({ length: width }, (_, j) => values[i * width + j]);
+        return p.probabilities ? row(p.probabilities)[k] - Math.max(...row(p.probabilities).filter((_, j) => j !== k)) : Math.log10(Math.max(row(p.reducedQ)[k], row(p.reducedT2)[k]));
+      });
+      const folds = [];
+      for (let f = 0; f < 5; f++) {
+        const part = (inside) => cal.select(cal.ids.filter((_, i) => (cv.foldIds[i] === f) === inside));
+        const fold = await template.fit(part(false));
+        const held = part(true);
+        score(await fold.predict(held), held.classes).forEach((value, i) => folds.push([held.ids[i], value]));
+        fold.dispose();
+      }
+      const byId = new Map(folds);
+      // (SIMCA's are logarithms, whose last digit is the browser's own.)
+      const equal = predicted.probabilities ? same : (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-12);
+      check("... and the class scores: those of a fit of every fold, and of the model for test beers", [equal(calibration.ids.flatMap((id, i) => (excluded.includes(id) ? [] : [n.own.cal[i]])), cal.ids.map((id) => byId.get(id))), equal(n.own.test, score(predicted, test.classes))], [true, true]);
+    } else {
+      const asNew = [];
+      for (const id of excluded) asNew.push((await fitted.predict(calibration.select([id]))).values[0]);
+      check(`${name}: the numbers of the API, bit for bit, of the samples left out too`, [says(said, /^Opened other\.json/), same([n.rmsecv, n.rmsep], [cv.rmse, evaluation.rmse]), same(n.outOfFold, cv.predictions.values), same(n.testPredictions, predicted.values), same(n.excludedPredictions, asNew)], [true, true, true, true, true]);
+    }
+    fitted.dispose();
+    const seen = await cards(page);
+    const titles = classifier ? ["Choosing the number of components"] : ["Choosing the number of components", "Outliers: Q residual against Hotelling T²", ...(name === "MLR" ? [] : ["Regression coefficients"]), "Sample diagnostics: leverage, studentized residuals, Cook's distance", "Model checks", "Calibration transfer"];
+    check("... each card that is empty says why, and nothing else is in it", [seen.empty.map(([title]) => title), seen.empty.filter(([, why]) => !why.startsWith(`Empty with ${name}: `)), seen.rest, seen.odd, seen.tile[0], seen.count], [titles, [], [], [], "Model", [true, "as in the recipe", name.toLowerCase()]]);
+    check("... Run it here agrees, and the recipe is written again", [says(await ran(page), classifier ? /^Same results: .* 0 different; largest difference in the accuracy, balanced accuracy and MCC 0\.0e\+0/ : /^Same results: .* largest difference from the plots 0\.0e\+0/), (await recipeOf(page)).steps], [true, plain(template.describe())]);
+  }
+  await click(page, "recipe-leave");
+  const after = await cards(page);
+  check("the controls again: PLS-DA after a classifier, and every card as it is", [await page.evaluate(() => globalThis.patworksPage.state().model), after.empty, after.odd, after.tile[0], await text(page, "class-scores-title"), await text(page, "class-cv-title"), await text(page, "class-note-title"), says(await status(page), /with PLS-DA, which chooses its number of latent variables\.$/)], ["plsda", [], [], "Latent variables", "PLS-DA scores by class", "Choosing the latent variables", "Not shown for PLS-DA", true]);
+  await openRecipe(page, scripted(OTHERS["Huber PLS"], NEAR), "huber.json");
+  await click(page, "recipe-leave");
+  check("... PLS after a regression model, with the count it chooses", [await page.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.state().lv]), (await cards(page)).empty, (await cards(page)).tile[0], (await cards(page)).count[0], plainCards.empty], [["pls", "auto"], [], "Latent variables", false, []]);
+  await context.close();
+});
+
+section("other models in use", async () => {
+  const log = (page) => page.evaluate(() => globalThis.patworksPage.logLines("blind").length);
+  const drawn = (page) => page.evaluate(() => {
+    const { point } = globalThis.patworksPage.classes();
+    return Array.from({ length: 20 }, (_, i) => point("classScores", "test", i)).filter(({ x, y }) => Number.isFinite(x) || Number.isFinite(y)).length;
+  });
+  const huber = scripted(OTHERS["Huber PLS"], NEAR);
+  const simca = scripted(OTHERS.SIMCA, NEAR);
+  let context = await newContext();
+  let page = await go(context, "/?blind=1");
+  await openRecipe(page, simca, "simca.json");
+  const blind = await numbers(page);
+  check("the first classifier on a page has a class score for every calibration beer", blind.own.cal.filter(Number.isFinite).length, 40);
+  check("a classifier, blind: no class, measure or place of a test sample, and nothing logged", [blind.own.test, blind.testTruth, blind.testMetrics, blind.testConfusion, await drawn(page), /\d/.test(blind.tiles["ctile-test-ba"]), says(await text(page, "class-scores-hint"), /Test beers are not drawn while blind/), await log(page)], [null, null, null, null, 0, false, true, 0]);
+  await openRecipe(page, huber, "huber.json");
+  check("a regression model, blind: hidden", [(await numbers(page)).rmsep, /\d/.test(await text(page, "tile-rmsep")), await log(page)], [null, false, 0]);
+  await click(page, "reveal");
+  const locked = await numbers(page);
+  const key = await page.evaluate(() => globalThis.patworksPage.state().exposures[0].key);
+  check("locked: its key names the model and has no count", [locked.rmsep !== null, says(key, /^recipe\|1100\|1800\|venetian\|5\|\|\|(.*\|)?m:HuberPLS(\|[^|]*)*\|p:[0-9a-f]{16}$/), await log(page)], [true, true, 1]);
+  page = await go(page, "/");
+  check("opened again: the locked model and its numbers, nothing new logged", [await numbers(page), await log(page), says(await status(page), /^Beer opened with the model locked here .*Huber PLS with 3 latent variables.*opening it showed nothing new\.$/), (await cards(page)).tile[1]], [locked, 1, true, "Huber PLS"]);
+  check("... fitted in the worker, where it can be stopped, also as the first fit of the page", says(await text(page, "engine"), /^Computed in [\d.]+ ms in a worker: /));
+  await openRecipe(page, scripted([pw.snv(), pw.huberPls({ components: 4 })], NEAR), "four.json");
+  check("... the same model with another count is another model: held back", [(await numbers(page)).rmsep, await log(page)], [null, 1]);
+  await undo(page);
+  await openRecipe(page, simca, "simca.json");
+  check("... and a classifier: held back", [(await numbers(page)).testMetrics, await drawn(page), await log(page)], [null, 0, 1]);
+  await click(page, "reveal");
+  const classes = await numbers(page);
+  page = await go(page, "/");
+  check("a locked classifier opens again", [await numbers(page), await log(page), await drawn(page)], [classes, 2, 20]);
+  await context.close();
+
+  // Saved, opened elsewhere, exported.
+  context = await newContext();
+  page = await go(context);
+  const saved = {};
+  for (const [name, recipe] of [["huber", huber], ["simca", simca], ["mlr", scripted(OTHERS.MLR, NEAR)]]) {
+    await openRecipe(page, recipe, `${name}.json`);
+    saved[name] = [await saveAnalysis(page), await numbers(page)];
+  }
+  const files = Object.fromEntries(Object.entries(saved).map(([name, [file]]) => [name, JSON.parse(file)]));
+  check("saved: version 4, the features it needs, its model", Object.values(files).map(({ version, requires, settings }) => [version, requires.join(), settings.model]), [[4, "recipe", "HuberPLS"], [4, "classes,recipe", "simca"], [4, "recipe", "mlr"]]);
+  const other = await newContext();
+  const fresh = await go(other, "/?pre=msc");
+  const opened = async (content) => {
+    await fresh.evaluate((said) => (document.getElementById("file-status").textContent = said), START);
+    await fresh.setInputFiles("#analysis-open", { name: "saved.json", mimeType: "application/json", buffer: Buffer.from(typeof content === "string" ? content : JSON.stringify(content)) });
+    return settled(fresh);
+  };
+  for (const [name, [content, was]] of Object.entries(saved)) check(`${name}: opened in another browser, every number matches`, [says(await opened(content), /^Opened saved\.json: all \d+ saved (class )?predictions match/), await numbers(fresh)], [true, was]);
+  const wrong = plain(files.huber);
+  wrong.settings.model = "mlr";
+  check("another model than its steps have: refused", says(await opened(wrong), /^saved\.json was not opened: .*Nothing changed\.$/));
+  await other.close();
+  const exported = async (id) => {
+    await page.evaluate(() => (document.getElementById("export-status").textContent = ""));
+    const file = page.waitForEvent("download", { timeout: 3000 }).then(async (download) => [download.suggestedFilename(), readFileSync(await download.path(), "utf8").trim().split("\n")], () => null);
+    await page.evaluate((name) => document.querySelector(`button[data-export="${name}"]`).click(), id);
+    return (await Promise.race([file, page.waitForFunction(() => /^Not /.test(document.getElementById("export-status").textContent), null, { timeout: 3000 }).then(() => text(page, "export-status"), () => file)])) ?? text(page, "export-status");
+  };
+  const [mlrName, mlrLines] = await exported("coefficients");
+  check("exports of MLR: its four coefficients; no outlier statistics, and why", [/-mlr-1100-1800nm-/.test(mlrName), mlrLines.length, /NaN|undefined/.test(mlrLines.join()), says(await exported("outliers"), /^Not made: T² and Q are of the components of PLS and PCR models; the page has none of MLR\.$/)], [true, 5, false, true]);
+  await openRecipe(page, simca, "simca.json");
+  const [simcaName, simcaLines] = await exported("predictions");
+  check("exports of SIMCA: the predictions; no coefficients, and why", [/-simca-1100-1800nm-/.test(simcaName), simcaLines.length, /NaN|undefined/.test(simcaLines.join()), says(await exported("coefficients"), /^Not for SIMCA: /)], [true, 61, false, true]);
+
+  // Other rows, other classes, another study.
+  await choose(page, "class-source", "cut").catch(() => {});
+  await page.fill("#class-cuts", "10.5, 12");
+  await page.dispatchEvent("#class-cuts", "change");
+  await idle(page);
+  check("other cut points with a classifier of a recipe: fitted with three classes", [(await numbers(page)).order.filter(Boolean).length, await page.evaluate(() => globalThis.patworksPage.state().model), says(await ran(page), /^Same results/)], [3, "simca", true]);
+  await exclude(page, "C5", "a bubble");
+  check("... a sample left out: the recipe stays, and Run it here agrees", [await page.evaluate(() => globalThis.patworksPage.state().model), says(await ran(page), /^Same results/)], ["simca", true]);
+  await page.click("#split-toggle");
+  await page.waitForSelector("#split-test");
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await page.selectOption("#split-space", "file");
+  await page.click("#split-preview");
+  await applySplitCard(page, { blind: false });
+  check("... other calibration and test rows: the recipe and its classes stay", [await page.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.state().classes]), (await numbers(page)).order.filter(Boolean).length], [["simca", "cut:10.5,12"], 3]);
+  await openCsv(page, csv(), "extract.csv");
+  check("another study: the controls, with PLS", [await page.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.state().recipe]), (await cards(page)).empty], [["pls", null], []]);
+  await context.close();
+
+  // The same with a new page load that keeps the recipe.
+  const hot = await newContext();
+  await hot.addInitScript(() => {
+    const kept = sessionStorage.getItem("hot");
+    window.claude = { hot: { data: kept ? JSON.parse(kept) : undefined, snapshot: (take) => sessionStorage.setItem("hot", JSON.stringify(take())) } };
+  });
+  const tab = await go(hot);
+  await openRecipe(tab, simca, "simca.json");
+  const kept = await numbers(tab);
+  await go(tab, "/");
+  check("a hot reload keeps the model in use", [await numbers(tab), (await cards(tab)).tile[1]], [kept, "SIMCA"]);
+  await hot.close();
+
+  // Monitoring takes PLS and PCR only.
+  const watch = await newContext();
+  const monitor = await watch.newPage();
+  await monitor.goto(`${origin}/monitor.html`);
+  await monitor.waitForFunction(() => globalThis.patworksMonitor?.ready ?? globalThis.patworksMonitor, null, { timeout: 60000 });
+  await monitor.selectOption("#cal-source", "analysis");
+  for (const [name, wanted] of [["huber", /its model is Huber PLS\. This view fits PLS and PCR models only; the main page can open the file\./], ["simca", /it needs the classes of SIMCA/]]) {
+    await monitor.setInputFiles("#cal-analysis", { name: `${name}.json`, mimeType: "application/json", buffer: Buffer.from(saved[name][0]) });
+    await monitor.waitForFunction((words) => new RegExp(words).test(document.body.textContent), wanted.source, { timeout: 10000 }).catch(() => {});
+    check(`the monitoring view says that it does not fit ${name}`, wanted.test(await monitor.textContent("body")));
+  }
+  await watch.close();
+});
+
+section("the other cards", async () => {
+  // Sample diagnostics, Model checks and Calibration transfer with the steps of a recipe.
+  const context = await newContext();
+  const page = await go(context);
+  const list = [...DS2, pw.pls({ components: 4, scale: false })];
+  await openRecipe(page, scripted(list), "steps.json");
+  await page.evaluate(() => ["diagnostics-panel", "checks-panel", "transfer-panel"].forEach((id) => (document.getElementById(id).open = true)));
+  await page.waitForFunction(() => globalThis.patworksPage.diagnostics()?.rows?.length === 60, null, { timeout: 30000 });
+  const [cal, test] = ["calibration", "test"].map((role) => study.role(role));
+  const fitted = await pw.pipeline(...list).fit(cal);
+  const wanted = await fitted.sampleDiagnostics(study.select([...cal.ids, ...test.ids]), { trainingRows: cal.ids });
+  const shown = new Map((await page.evaluate(() => globalThis.patworksPage.diagnostics().rows)).map((row) => [row.id, row]));
+  check("Sample diagnostics: leverage, studentized residual, Cook's distance, T² and Q of the API (1e-9)", ["leverage", "studentizedResidual", "cooksDistance", "t2", "q"].filter((key) => !wanted.rows.every((row) => Number.isNaN(row[key]) ? !Number.isFinite(shown.get(row.id)[key]) : close9([shown.get(row.id)[key]], [row[key]]))), []);
+  fitted.dispose();
+  const run = async (id) => {
+    await page.evaluate((name) => ((document.getElementById(`${name}-status`).textContent = "(asked)"), document.getElementById(`${name}-run`).click()), id);
+    await page.waitForFunction((name) => /^(Done|The |Not )/.test(document.getElementById(`${name}-status`).textContent), id, { timeout: 60000 });
+    return text(page, `${id}-status`);
+  };
+  check("Model checks: the permutation test, interval PLS and the comparison run", [says(await run("perm"), /^Done/), says(await run("ipls"), /^Done/), says(await run("grid"), /^Done/)], [true, true, true]);
+  await page.waitForFunction(() => document.getElementById("transfer-example").offsetParent);
+  await page.click("#transfer-example");
+  await page.waitForFunction(() => !document.getElementById("transfer-run").disabled, null, { timeout: 30000 });
+  await page.click("#transfer-run");
+  await page.waitForFunction(() => /^Done/.test(document.getElementById("transfer-status").textContent), null, { timeout: 60000 });
+  check("Calibration transfer: of the recipe's model, with its RMSEP", says(await text(page, "transfer-table"), new RegExp(`the page's test set\\).*${(await numbers(page)).rmsep.toFixed(4)}`, "s")));
+  await openRecipe(page, scripted([pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500]], measures: ["area", "height"] }), pw.pls({ components: 2 })]), "bands.json");
+  check("interval PLS where the steps compute features: not possible, in words of the page", await run("ipls"), "Not for this model: interval PLS compares intervals of the spectra, and the steps of this recipe compute features from them.");
+  await openRecipe(page, scripted(OTHERS["Huber PLS"], NEAR), "huber.json");
+  check("another model: the three cards say why they are empty, and show nothing of the model before", [(await cards(page)).empty.slice(-3).map(([title]) => title), (await cards(page)).rest], [["Sample diagnostics: leverage, studentized residuals, Cook's distance", "Model checks", "Calibration transfer"], []]);
+  await page.evaluate(() => document.getElementById("export-sample-diagnostics").click());
+  check("... nor does the export of the diagnostics give those of the model before", await text(page, "export-status"), "Not made: these diagnostics are of PLS and PCR models; the page has none of Huber PLS.");
+  await click(page, "recipe-leave");
+  await page.waitForFunction(() => globalThis.patworksPage.diagnostics()?.rows?.length === 60, null, { timeout: 30000 });
+  check("... with the controls again they work", [(await cards(page)).empty, says(await run("ipls"), /^Done/)], [[], true]);
+  await context.close();
+});
+
+section("a long fit", async () => {
+  const context = await newContext({ viewport: { width: 390, height: 844 }, ...(option("browser") ? {} : { hasTouch: true }) });
+  const page = await go(context);
+  const slow = (values) => page.evaluate((v) => globalThis.patworksPage.slowWorker(v), values);
+  const offered = () => page.waitForSelector("#fit-stop", { timeout: 5000 }).then(() => true, () => false);
+  await slow({ delay: 1600 });
+  await choose(page, "lv", "4");
+  check("without a recipe: no Stop, as before", await page.evaluate(() => globalThis.patworksPage.stopOffered()), false);
+  await slow({});
+  await openRecipe(page, scripted(OTHERS["kernel PLS"], NEAR), "kernel.json");
+  const was = await numbers(page);
+  const place = () => page.evaluate(() => Math.round(document.getElementById("controls").getBoundingClientRect().top + scrollY));
+  const at = await place();
+  await slow({ delay: 60000 });
+  await page.fill("#cv-folds", "7");
+  await page.dispatchEvent("#cv-folds", "change");
+  check("after a second there is a Stop", await offered());
+  check("... at the bottom edge, 44 px, nothing moved", await page.evaluate(() => {
+    const [bar, button] = ["fit-bar", "fit-stop"].map((id) => document.getElementById(id).getBoundingClientRect());
+    return [bar.left >= 0 && bar.right <= innerWidth && bar.bottom <= innerHeight, button.height >= 44 && button.width >= 44, document.documentElement.scrollWidth > innerWidth];
+  }), [true, true, false]);
+  check("... (the page below stands where it was)", (await place()) - at, 0);
+  await slow({});
+  await page.click("#fit-stop");
+  await idle(page);
+  check("stopped: the result from before with its settings, and the page says so", [await numbers(page), await page.evaluate(() => globalThis.patworksPage.state().folds), await page.inputValue("#cv-folds"), says(await text(page, "error"), /Stopped\. The last change was not fitted\. The previous result stays, with its settings\./), await page.evaluate(() => globalThis.patworksPage.stopOffered()), (await card(page)).undo, await text(page, "recipe-state")], [was, 5, "5", true, false, true, "The settings are those of the recipe. Undo puts back the ones from before."]);
+  await page.fill("#cv-folds", "7");
+  await page.dispatchEvent("#cv-folds", "change");
+  await idle(page);
+  check("... the page works on", [await page.evaluate(() => globalThis.patworksPage.details() !== null), await page.inputValue("#cv-folds"), says(await ran(page), /^Same results/)], [true, "7", true]);
+  await slow({ delay: 1800 });
+  await page.fill("#cv-folds", "6");
+  await page.dispatchEvent("#cv-folds", "change");
+  const there = await offered();
+  await idle(page);
+  check("a fit that ends by itself takes the Stop away", [there, await page.evaluate(() => globalThis.patworksPage.stopOffered()), await page.inputValue("#cv-folds")], [true, false, "6"]);
+  await slow({ delay: 60000 });
+  await page.evaluate(() => ((document.getElementById("exclude-id").value = "C9"), document.getElementById("exclude-id-button").click()));
+  await offered();
+  await slow({});
+  await page.click("#fit-stop");
+  await page.waitForFunction(() => /was stopped/.test(document.getElementById("error").textContent));
+  check("stopped after a sample was left out: the log keeps it, and the page says that the model does not have it yet", says(await text(page, "error"), /^Stopped\. The curation change is logged, but the model on screen does not include it yet: its fit was stopped\./));
   await context.close();
 });
 
@@ -921,6 +1218,17 @@ section("layout", async () => {
       return [document.documentElement.scrollWidth > innerWidth, [...document.querySelectorAll("#recipe-steps, #recipe-steps *")].filter((e) => e.getBoundingClientRect().right > box.right + 0.5 || e.scrollWidth > e.clientWidth + 1).map((e) => e.id || e.tagName), document.getElementById("pre-scatter").offsetParent === null];
     }), await small(["#recipe-leave"])], [[false, [], true], []]);
     if (option("pictures")) await page.screenshot({ path: join(option("pictures"), `recipe-${width}.png`), fullPage: true });
+    // Models that the controls do not have.
+    for (const name of ["locally weighted PLS", "SIMCA"]) {
+      await openRecipe(page, scripted(OTHERS[name], NEAR), "other.json");
+      check(`... ${name}: no sideways scroll, no tile or reason cut off`, await page.evaluate(() => {
+        const cut = (e) => e.offsetParent && (e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > e.closest(".card, .tile").getBoundingClientRect().right + 0.5);
+        const oneLine = (e) => e.getBoundingClientRect().height < 1.6 * parseFloat(getComputedStyle(e).fontSize);
+        const tiles = [...document.querySelectorAll(".tile-value")].filter((e) => e.offsetParent);
+        return [document.documentElement.scrollWidth > innerWidth, [...document.querySelectorAll(".no-view h2, .no-view p, .tile-value, .tile-note")].filter(cut).map((e) => e.textContent), tiles.filter((e) => !oneLine(e)).map((e) => e.textContent)];
+      }), [false, [], []]);
+      if (option("pictures")) await page.screenshot({ path: join(option("pictures"), `${name.split(" ")[0]}-${width}.png`), fullPage: true });
+    }
     await openRecipe(page, recipe, "a-long-file-name-of-a-recipe-that-was-written-by-a-script-on-2026-11-03-at-noon.json");
     const place = () => page.evaluate(() => Math.round(document.getElementById("controls").getBoundingClientRect().top + scrollY));
     const at = await place();
@@ -936,7 +1244,7 @@ section("without a recipe", async () => {
   context.on("request", (request) => asked.push(new URL(request.url()).pathname));
   const page = await go(context);
   await choose(page, "lv", "4");
-  check("the module is not loaded and the card not shown", [asked.some((path) => /recipe-(card|fit)/.test(path)), await page.isVisible("#recipe-card"), await card(page), (await numbers(page)).rmsep.toFixed(10)], [false, false, null, "0.7921665930"]);
+  check("the module is not loaded and the card not shown", [asked.some((path) => /recipe-(card|fit|views)/.test(path)), await page.isVisible("#recipe-card"), await card(page), (await numbers(page)).rmsep.toFixed(10)], [false, false, null, "0.7921665930"]);
   await context.route(/recipe-card\.js/, (route) => route.abort());
   const before = await everything(page);
   const said = await openRecipe(page, await recipeOf(page), "offline.json");

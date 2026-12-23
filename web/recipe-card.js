@@ -9,16 +9,16 @@
 // back what was there. pw.openRecipe reads the file and refuses what is
 // damaged or would not run as it says; this file decides what of it the
 // page's controls can show (controlsOf), whether it goes with the study on
-// screen (planOf), and says so in words. A recipe of PLS, PCR or PLS-DA whose
-// steps or options the controls cannot show takes their place (recipeOf): its
-// steps are read, not set, and recipe-fit.js fits it. Nothing in a file is ever run, and
+// screen (planOf), and says so in words. A recipe whose steps, options or
+// model the controls cannot show takes their place (recipeOf): its steps are
+// read, not set, and recipe-fit.js fits it. Nothing in a file is ever run, and
 // its texts reach the page as text only.
 //
 // The first part has no DOM dependency: tools/check_recipe_page.mjs runs it
 // under Node.
 
 import { declared, planOf as contractOf } from "./contract.js";
-import { canonicalClasses, isPreprocessToken, keptRanges, nearestIndex, parseClasses, preprocessAxisProblem, preprocessToken } from "./analysis.js";
+import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, preprocessAxisProblem, preprocessToken } from "./analysis.js";
 
 /** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
@@ -119,7 +119,7 @@ export function controlsOf(steps, describe, { components = 10 } = {}) {
     chain[slot] = part;
   }
   const model = Object.hasOwn(MODELS, last.op) ? MODELS[last.op] : null;
-  if (!model) outside(`Its model is ${last.op}. The page opens recipes of PLS, PCR and PLS-DA so far.`);
+  if (!model) outside(`Its model is ${nameOf(last.op)}, which has no control on this page.`);
   if (!Number.isInteger(last.components) || last.components < 1 || last.components > components) outside(`It has ${brief(last.components)} components, and the page goes to ${components}.`);
   const controls = { token: preprocessToken(chain), ranges, model, components: last.components };
   if (!isPreprocessToken(controls.token)) outside("Its preprocessing is not one the controls can show.");
@@ -138,7 +138,10 @@ export function controlsOf(steps, describe, { components = 10 } = {}) {
 
 // ------------------------------------------------------------ steps the controls cannot show
 
-const MODEL_WORDS = { pls1: "PLS", pcr: "PCR", plsda: "PLS-DA" };
+/** The kind of a model step here: "pls", "pcr", "plsda", or the step's own name for a model that only a recipe brings; null for any other. */
+const kindOf = (op) => (Object.hasOwn(MODELS, op) ? MODELS[op] : isRecipeModel(op) ? op : null);
+/** The model's name in a sentence. */
+const nameOf = (op) => (isRecipeModel(op) ? RECIPE_MODELS[op].name : (MODEL_NAMES[MODELS[op]] ?? op));
 /** An option's value in a line of the step list; a long list by its length. */
 const valueWords = (value) => {
   if (Array.isArray(value) && value.length > 8) return `${value.length} values`;
@@ -147,20 +150,21 @@ const valueWords = (value) => {
     return value.map((item) => (range(item) ? item.join("–") : valueWords(item))).join("; ");
   }
   if (value && typeof value === "object" && Number.isInteger(value.rows)) return `${value.rows} rows of ${value.cols ?? value.columns ?? "?"}`;
-  return typeof value === "string" ? short(value, 40) : typeof value === "boolean" ? (value ? "yes" : "no") : brief(value, 80);
+  return typeof value === "string" && value !== "Infinity" ? short(value, 40) : typeof value === "boolean" ? (value ? "yes" : "no") : value === "Infinity" || value === Infinity ? "∞" : brief(value, 80);
 };
 /** "polyOrder" and "PolyOrder" as "poly order"; "XExternal" as it is. */
 const optionWords = (key) => (/^[A-Za-z][a-z]/.test(key) ? key.replace(/(?<=[a-z])(?=[A-Z])/g, " ").toLowerCase() : key);
 /** A step with every option that says something, as the list shows it. */
 function stepWords({ op, version: _, ...options }) {
-  const { branches, components, ...rest } = options;
+  const { branches, views, components, ...rest } = options;
   const said = Object.entries(rest).filter(([, value]) => value !== null && value !== "" && !(Array.isArray(value) && !value.length));
   const parts = [
-    ...(components === undefined ? [] : [`${components} ${op === "pcr" ? "principal component" : "latent variable"}${components === 1 ? "" : "s"}`]),
+    ...(components === undefined || isRecipeModel(op) ? [] : [`${components} ${op === "pcr" ? "principal component" : "latent variable"}${components === 1 ? "" : "s"}`]),
+    ...(Array.isArray(views) ? views.slice(0, 8).map((view, k) => `view ${k + 1} (${[view].flat().map((step) => opName(step.op)).join(", ") || "as it is"})`) : []),
     ...(Array.isArray(branches) ? branches.slice(0, 8).map((branch) => `${short(branch.name ?? "branch", 30)} (${(branch.steps ?? []).map((step) => step.op ?? step.step ?? step.kind).join(", ") || "as it is"})`) : []),
-    ...said.map(([key, value]) => `${optionWords(key)} ${valueWords(value)}`),
+    ...said.map(([key, value]) => `${optionWords(key)} ${key === "numNeighbors" && valueWords(value) === "∞" ? "all" : valueWords(value)}`),
   ];
-  const name = MODEL_WORDS[op] ?? opName(op);
+  const name = isRecipeModel(op) ? capital(recipeModelWords({ op, components })) : kindOf(op) ? nameOf(op) : opName(op);
   return parts.length ? `${name}: ${parts.join(", ")}` : name;
 }
 /** "SavGol + SNV + 2 more": the steps in a sentence. */
@@ -175,8 +179,8 @@ export function recipeOf(r, name, here, host) {
   const outside = (message) => refuse("RECIPE_FIT", message);
   const steps = plainOf(r.template.describe());
   const model = steps.pop();
-  const kind = Object.hasOwn(MODELS, model.op) ? MODELS[model.op] : null;
-  if (!kind) outside(`Its model is ${model.op}. The page opens recipes of PLS, PCR and PLS-DA so far.`);
+  const kind = kindOf(model.op);
+  if (!kind) outside(`Its model is ${model.op}, which this page cannot fit.`);
   const { refusal } = contractOf(r.template, "crossValidate");
   if (refusal) outside(plainWords(refusal));
   if (String(model.missingX ?? "error").toLowerCase() === "em") outside("Its model fills in missing values (missingX “em”), which the page does not fit yet.");
@@ -292,7 +296,7 @@ function designOf(r, same, here, { limits, batchDesign }) {
   return { settings: { ...settings, ...unit, batchWhole: true, batchSource: "column", batchReason: null }, reason: null, notes, unused, wanted: { folds: cvMethod === "loo" ? null : folds, foldIds: same && whole && Array.isArray(v.foldIds) ? v.foldIds : null } };
 }
 
-/** The classes of a PLS-DA recipe as the page's token. */
+/** The classes of a classifier's recipe as the page's token. */
 function classesOf(r, same, here, notes) {
   const no = (message) => refuse("RECIPE_CLASSES", message);
   const def = r.classes?.definition ?? {};
@@ -338,7 +342,7 @@ export function planOf(r, here, host, name = "a recipe") {
   } catch (error) {
     if (error.code !== "RECIPE_CONTROLS") throw error;
     recipe = recipeOf(r, name, here, host);
-    controls = { token: null, ranges: null, model: recipe.kind, components: recipe.model.components };
+    controls = { token: null, ranges: null, model: recipe.kind, components: recipeCounts(recipe) };
   }
 
   const notes = [];
@@ -375,7 +379,7 @@ export function planOf(r, here, host, name = "a recipe") {
   }
 
   let classes = {};
-  if (controls.model === "plsda") classes = { classes: classesOf(r, same, here, notes) };
+  if (isClassifier(controls.model)) classes = { classes: classesOf(r, same, here, notes) };
   else if (!here.response) refuse("RECIPE_CLASSES", `It predicts a number, and ${here.name} has no numeric reference values.`);
   else if (!same) {
     const was = { name: input.response ?? "", unit: input.responseUnit ?? "" };
@@ -527,7 +531,7 @@ export function attachRecipeCard(host) {
       return not(done.why);
     }
     const model = host.model();
-    const said = [...(plan.recipe ? ["The controls cannot show all of its steps. They are listed under Preprocessing, as the recipe has them."] : []), ...plan.notes, ...host.warnings()];
+    const said = [...(plan.recipe ? ["The controls cannot show all of its steps. They are listed under Preprocessing, as the recipe has them."] : []), ...(isRecipeModel(plan.recipe?.kind) ? [`Of ${nameOf(plan.recipe.kind)}, the page shows ${isClassifier(plan.recipe.kind) ? "the predicted classes, class scores and confusion matrices" : "the predictions and errors"}. A card that stays empty says why.`] : []), ...plan.notes, ...host.warnings()];
     if (plan.split && JSON.stringify(plan.split.testIds) !== JSON.stringify(host.here().testIds)) said.unshift(`It was made with other calibration and test rows (${host.splitWords(plan.split)}). Those on screen stay.`);
     if (done.changes.length) said.push(`Opening it changed what is left out, as logged: ${host.listed(done.changes.slice(0, 6))}${done.changes.length > 6 ? ` and ${done.changes.length - 6} more` : ""}.`);
     if (done.superseded) {

@@ -1010,12 +1010,12 @@ belongs to its spectra and brings its results; a recipe is a method, and may
 come from other spectra. Opening one sets the controls (preprocessing, window,
 excluded variables, folds, model and number of components) and fits the model.
 A *Recipe* card above the settings then says what to know, and has *Undo* and
-*Close*. The page opens the recipes of PLS, PCR and PLS-DA. Where the controls
-cannot show one (another order, two steps of a kind, an option without a
-control, more than 10 components), its steps are used as they are (below). Other
-models are refused for now, and so are fitted selectors (`VIPSelector`,
+*Close*. Where the controls cannot show a recipe (another order, two steps of a
+kind, an option without a control, more than 10 components, another model), its
+steps are used as they are (below). Refused are fitted selectors (`VIPSelector`,
 `SRSelector`), steps across the samples, missing values filled in by the model
-(`missingX: "em"`), and steps that need batches where there are none.
+(`missingX: "em"`), steps that need batches where there are none, and steps that
+leave a single variable.
 
 - **One change, or none.** Refused, stopped (*Stop* on the card), too slow, or
   without room for its log entries: settings, model, logs and the card of the
@@ -1035,12 +1035,32 @@ models are refused for now, and so are fitted selectors (`VIPSelector`,
   number of components (up to the recipe's) can still be changed; the model and
   the excluded variables cannot. *Use the controls instead* brings the controls back
   as they were. Where the steps compute features (PCA, bands), the coefficients, VIP and
-  the *As modelled* view are per feature, by name. The key of the model in the
+  the *As modelled* view are per feature, by name, and interval PLS is not possible. The key of the model in the
   blind-mode log ends in a digest of the steps and the model (`p:`), and the browser
   keeps the steps of logged models, so a locked one opens again with them. If
   they are gone, the page says so, holds the test results back, and takes them from
   the recipe file when that is opened again. Saved analyses hold the steps, and
   the monitoring view fits PLS and PCR with them.
+- **Models the page has no control for** open with less to see, and every card
+  that stays empty says why. MLR, k-NN regression, Huber PLS, kernel PLS, locally
+  weighted PLS, LS-SVM, SPORT, CLS and PACLS: predicted against measured,
+  residuals, RMSEC, RMSECV and RMSEP, the test samples that drive the error, and
+  for MLR the coefficients. SIMCA, k-NN and discriminant analysis: the measures of
+  the classification, both confusion matrices, and *Class scores*, where the
+  samples stand side by side by true class. For k-NN and discriminant analysis the
+  height is the share of the votes, or the probability, of the sample's own class
+  minus the highest other one (above 0 its own class wins). For SIMCA it is the
+  distance to its own class over that class's limit, as log₁₀ (at 0 or below its
+  class accepts it). A sample that SIMCA does not assign is *not assigned*, and
+  counts as wrong. Such a model has one setting, the recipe's: there is no curve
+  over a number of components and none to choose, and its key in the log leaves
+  the count empty. T² and Q, *Sample diagnostics*, *Model checks* and *Calibration
+  transfer* are of PLS and PCR. *Use the controls instead* gives PLS (or PLS-DA for
+  a classifier) with the number of components it chooses.
+- **A long fit** of a recipe in use, after a changed setting, shows a *Stop* at the
+  bottom edge after one second. Stopped, the result from before stays with its
+  settings. An excluded sample stays in the log, and the page then says that the
+  model on screen does not have it yet.
 - **The same spectra**: its excluded samples are used too, each change logged with
   the file's name. Calibration and test rows chosen in the page stay; where the
   recipe had others, the card offers to show them in *Calibration/test*.
@@ -1053,9 +1073,10 @@ models are refused for now, and so are fitted selectors (`VIPSelector`,
   (logged, not erased). It is off once a setting is another, and on again when
   that is put back.
 
-`web/recipe-card.js` does this, and `web/recipe-fit.js` fits the steps the controls
-cannot show, through `web/patworks.js`. Both are loaded with the first recipe that
-needs them.
+`web/recipe-card.js` does this, `web/recipe-fit.js` fits the steps the controls
+cannot show, through `web/patworks.js`, and `web/recipe-views.js` holds the reasons in
+empty cards, the class scores and the *Stop*. Each is loaded with the first recipe
+that needs it.
 
 ### The page and the API
 
@@ -3806,7 +3827,7 @@ blind-mode or curation logs.
   cross-validation, or none; calibration rows only), or a file from *Save
   analysis* (versions 1 to 3, and version 4 when it needs no more than the
   van der Voet rule, the later preprocessing steps and the steps of a recipe; a file that needs a
-  split chosen in the page or PLS-DA is refused, saying so):
+  split chosen in the page, PLS-DA or another model of a recipe is refused, saying so):
   its settings (window, preprocessing, model and components, folds,
   excluded samples and variable ranges; excluded ids not in the study are
   named as ignored) are fitted again on its study (beer, or the same spectra
@@ -6527,7 +6548,7 @@ The file (`"schema": "patworks.analysis"`):
 | Field | |
 | --- | --- |
 | `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`), or the steps are those of a recipe (`recipe`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. |
-| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; a file with one and not the other is refused), `"classes"` PLS-DA and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
+| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; `settings.model` is then `pls`, `pcr`, `plsda` or the step of the recipe's model, `simca` for one; a file with one and not the other is refused), `"classes"` PLS-DA or another classifier of a recipe, and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
 | `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `lvKept` (only as `true`: the number in `lv` came from the blind-mode log, not chosen by hand; older pages ignore it), `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
@@ -6995,7 +7016,12 @@ node tools/check_glucose.mjs
   `pw.evaluate` (1e-12 relative; beer's RMSEP is 0.7921665930). Recipes the
   controls cannot show give the numbers of `pw.crossValidate`, `fit`, `predict`
   and `vip` bit for bit, and two of them those of an independent NumPy calculation
-  (1e-9); their list, Undo, locked studies, saved analyses and tampered ones. Then other
+  (1e-9); their list, Undo, locked studies, saved analyses and tampered ones. So do
+  the 12 models without a control (MLR to discriminant analysis), with samples left
+  out, class scores against a fit of every fold, a reason in every empty card, blind
+  mode, a lock, saved analyses, exports, other cut points and another split; and the
+  *Stop* of a long fit. *Sample diagnostics* (1e-9), *Model checks* and *Calibration
+  transfer* are run with a recipe's steps. Then other
   spectra and the notes about them, every refusal, a stop, a fit that is too slow
   or has too few rows and a full storage (each compared with everything the page
   showed and stored before), Undo, blind mode, batches, classes, a press while the result
@@ -7210,7 +7236,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps the controls cannot show), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

@@ -853,9 +853,41 @@ export function preprocessAxisProblem(token, axis, unit = "") {
  */
 export const MODELS = Object.freeze(["pls", "pcr", "plsda"]);
 export const isModelKind = (value) => MODELS.includes(value);
-const modelKind = (value) => {
+/**
+ * The models that only a recipe brings (settings.recipe), by the name of their
+ * step, which is their kind here too. The page shows less of them: their
+ * predictions and errors, or their classes (recipe-views.js). They have one
+ * model where PLS has one per number of components: `pls.maxComponents` is 1.
+ */
+export const RECIPE_MODELS = Object.freeze({
+  mlr: { name: "MLR" },
+  knnRegression: { name: "k-NN regression", short: "k-NN" },
+  HuberPLS: { name: "Huber PLS" },
+  KernelPLS: { name: "kernel PLS", short: "Kernel PLS" },
+  LocallyWeightedPLS: { name: "locally weighted PLS", short: "LW-PLS" },
+  LSSVM: { name: "LS-SVM" },
+  SPORT: { name: "SPORT" },
+  cls: { name: "CLS" },
+  pacls: { name: "PACLS" },
+  simca: { name: "SIMCA", classes: true, unit: "principal component", per: " per class" },
+  knn: { name: "k-NN", classes: true },
+  discriminantAnalysis: { name: "discriminant analysis", short: "DA", classes: true },
+});
+export const isRecipeModel = (kind) => typeof kind === "string" && Object.hasOwn(RECIPE_MODELS, kind);
+/** A model that gives classes: PLS-DA, or one of a recipe. */
+export const isClassifier = (kind) => kind === "plsda" || (isRecipeModel(kind) && RECIPE_MODELS[kind].classes === true);
+/** The most components that can be chosen with a recipe: its own number, or 1 where there is nothing to choose. */
+export const recipeCounts = ({ kind, model }) => (isRecipeModel(kind) ? 1 : model.components);
+/** "Huber PLS with 3 latent variables", "k-NN with 5 neighbours", "MLR": the model step of a recipe in words. */
+export function recipeModelWords({ op, components, neighbors }) {
+  const { name, unit = "latent variable", per = "" } = RECIPE_MODELS[op];
+  const counts = [components ?? []].flat();
+  if (counts.length) return `${name} with ${counts.join(", ")} ${unit}${counts.length === 1 && counts[0] === 1 ? "" : "s"}${per}`;
+  return Number.isInteger(neighbors) ? `${name} with ${neighbors} neighbour${neighbors === 1 ? "" : "s"}` : name;
+}
+const modelKind = (value, made) => {
   if (value === undefined || value === null) return "pls";
-  if (!isModelKind(value)) throw new Error(`Unknown model "${value}".`);
+  if (!isModelKind(value) && !(made && isRecipeModel(value))) throw new Error(`Unknown model "${value}".`);
   return value;
 };
 /** The page's models as pls(), pcr() and plsda() of patworks.js make them: never scaled, always with an intercept. */
@@ -1228,8 +1260,8 @@ export function analyze(wasm, study, settings, extra = null, made = null) {
   // (Of a recipe: what these rows and the window allow other models, as Compare asks for it. Its own count is settled in recipe-fit.js.)
   const limit = componentLimit(foldIds, made ? width : p);
   let maxComponents = Math.min(settings.maxComponents, limit);
-  const kind = modelKind(settings.model);
-  if (kind === "plsda") {
+  const kind = modelKind(settings.model, made);
+  if (isClassifier(kind)) {
     lap("crossValidation");
     return classify(wasm, extra, study, settings, {
       made, features, timings, lap, start, X, XTest, XOut, n, nAll, nTest, nOk, p, axis, kept, included, excludedRows, outOk, outNotes, curated, out, yAll, yTest, foldIds, cvInput, maxComponents, limit, spread,
@@ -1294,12 +1326,15 @@ export function analyze(wasm, study, settings, extra = null, made = null) {
     return core.REGRESSIONS[step.op].fit(wasm, step, X, y, n, p);
   };
   const model = made ? made.full : fitModel(maxComponents);
-  const fitted = core.predictCounts(model, X, n, maxComponents);
+  // (A model without a number of components: recipe-fit.js has predicted every row with it.)
+  const values = made?.values;
+  const predictCounts = (part, rows, count) => (values ? [values[part]] : core.predictCounts(model, rows, count, maxComponents));
+  const fitted = predictCounts("cal", X, n);
   // Without test rows there is nothing to predict: empty rows, NaN metrics.
-  const predicted = nTest ? core.predictCounts(model, XTest, nTest, maxComponents) : core.perCount(new Float64Array(0), maxComponents, 0);
+  const predicted = nTest ? predictCounts("test", XTest, nTest) : core.perCount(new Float64Array(0), maxComponents, 0);
   const testMetrics = predicted.map((row) => (nTest ? wasm.regressionMetrics(yTest, row) : [NaN, NaN, NaN]));
   // Excluded rows: predicted as new samples by the model of the others.
-  const outPredicted = nOk ? core.predictCounts(model, XOut, nOk, maxComponents) : null;
+  const outPredicted = !nOk ? null : values ? [Float64Array.from(outOk, (k) => values.out[k])] : predictCounts("out", XOut, nOk);
   const excludedPredicted = Array.from({ length: maxComponents }, (_, a) => {
     const all = new Float64Array(nAll).fill(NaN);
     if (outPredicted) outOk.forEach((k, j) => (all[excludedRows[k]] = outPredicted[a][j]));
@@ -1340,11 +1375,11 @@ export function analyze(wasm, study, settings, extra = null, made = null) {
     rmsep: Float64Array.from(testMetrics, (m) => m[0]),
     r2Test: Float64Array.from(testMetrics, (m) => m[1]),
     biasTest: Float64Array.from(testMetrics, (m) => m[2]),
-    coef: model.coef(numComponents),
-    intercept: model.intercept(numComponents),
+    coef: values ? made.coef : model.coef(numComponents),
+    intercept: values ? made.intercept : model.intercept(numComponents),
     stats,
-    explainedX: kind === "pcr" ? Float64Array.from(model.explainedVarianceRatio) : model.explainedX,
-    explainedY: kind === "pcr" ? Float64Array.from(r2Cal, (r2, a) => r2 - (a ? r2Cal[a - 1] : 0)) : model.explainedY,
+    explainedX: values ? new Float64Array(1).fill(NaN) : kind === "pcr" ? Float64Array.from(model.explainedVarianceRatio) : model.explainedX,
+    explainedY: values ? new Float64Array(1).fill(NaN) : kind === "pcr" ? Float64Array.from(r2Cal, (r2, a) => r2 - (a ? r2Cal[a - 1] : 0)) : model.explainedY,
   };
   if (!made) model.free();
   lap("pls");
@@ -1353,7 +1388,7 @@ export function analyze(wasm, study, settings, extra = null, made = null) {
   // T², Q and DModX): calibration rows as the model's own rows, test rows
   // and excluded rows as new samples; limits at 95 %. A PCR's are those of
   // the PCA of the spectra it regresses on. VIP of the same model (PLS only).
-  const chosen = made ? made.chosen : fitModel(numComponents);
+  const chosen = values ? null : made ? made.chosen : fitModel(numComponents);
   const other = new Float64Array((nTest + nOk) * p);
   if (nTest) other.set(XTest);
   if (nOk) other.set(XOut, nTest * p);
@@ -1436,6 +1471,9 @@ function noOutliers(n, others) {
   return { limits: { t2: NaN, t2Calibration: NaN, q: NaN, qChiSquare: NaN, qPercentile: NaN, dmodx: NaN }, own: none(n), other: none(others) };
 }
 
+/** A text as the start of a sentence (k-NN stays as it is). */
+export const capitalised = (text) => (text.startsWith("k-NN") ? text : text.charAt(0).toUpperCase() + text.slice(1));
+
 function classDefinition(settings) {
   const def = parseClasses(settings.classes);
   if (!def) throw new Error(`Unknown class definition "${settings.classes}".`);
@@ -1449,10 +1487,13 @@ export function calibrationClasses(study, settings, included) {
   const labels = included.length === all.length ? all : included.map((i) => all[i]);
   const present = sortClasses(labels);
   if (present.length < 2) {
-    throw new Error(`PLS-DA needs at least two classes among the calibration rows of the model; ${present.length ? `they are all "${present[0]}"` : "there are none"}.${def.kind === "cut" ? " Move the cut points inside the range of the calibration references." : ""}`);
+    throw new Error(`${isRecipeModel(settings.model) ? capitalised(RECIPE_MODELS[settings.model].name) : "PLS-DA"} needs at least two classes among the calibration rows of the model; ${present.length ? `they are all "${present[0]}"` : "there are none"}.${def.kind === "cut" ? " Move the cut points inside the range of the calibration references." : ""}`);
   }
   return labels;
 }
+
+/** The class of a row that a SIMCA assigns to none: no class of a study is called "". (null: a row without a prediction.) */
+export const NOT_ASSIGNED = "";
 
 /**
  * The PLS-DA branch of analyze(): the classes of the rows, the engine's
@@ -1474,9 +1515,10 @@ function classify(wasm, extra, study, settings, c) {
   const calAll = classLabelsOf(def, study.cal.y, study.cal.classes);
   const cal = calibrationClasses(study, settings, included);
   const testTruth = nTest ? classLabelsOf(def, c.yTest, study.test.classes) : [];
-  // Display order: the thresholds from the lowest, or the engine's order.
+  // Display order: the thresholds from the lowest, or the engine's order. NOT_ASSIGNED (a SIMCA's) comes last.
   const named = def.kind === "cut" ? thresholdNames(def.cuts) : null;
-  const ordered = (labels) => (named ? named.filter((name) => labels.includes(name)) : sortClasses(labels));
+  const inOrder = (labels) => (named ? named.filter((name) => labels.includes(name)) : sortClasses(labels));
+  const ordered = (labels) => (labels.includes(NOT_ASSIGNED) ? [...inOrder(labels.filter((label) => label !== NOT_ASSIGNED)), NOT_ASSIGNED] : inOrder(labels));
   const cuts = def.kind === "cut" ? def.cuts : null;
 
   // Cross-validation: plsdaPathSearch over 1..maxComponents, one candidate (the steps after the row-wise ones).
@@ -1484,7 +1526,9 @@ function classify(wasm, extra, study, settings, c) {
   const step = MODEL_STEPS.plsda(maxComponents);
   const { summary, scores: cvScores, outOfFold } =
     c.made?.search ?? core.readClassSearch(core.searchClasses(extra, `[${cvInput.steps}]`, step, cvInput.data, cal, foldIds, components, { scoring: "balancedAccuracy", errorAction: "error" }), maxComponents);
-  const curve = (truth, path) => core.classCurves((...given) => core.classMetric(wasm, ...given), truth, path);
+  // Rows that are assigned to no class count as wrong: scored as pw.evaluate does it, every label as text and "" one more class.
+  const asScored = (truth, labels) => (labels.includes(NOT_ASSIGNED) ? [truth.map(String), labels.map(String)] : [truth, labels]);
+  const curve = (truth, path) => core.classCurves((t, labels, metric) => core.classMetric(wasm, ...asScored(t, labels), metric), truth, path);
   const cvCurve = curve(cal, outOfFold);
   const best = summary.bestNumComponents;
   lap("crossValidation");
@@ -1497,7 +1541,16 @@ function classify(wasm, extra, study, settings, c) {
   let centroids;
   let maxStable;
   let explainedX;
-  try {
+  const values = c.made?.values;
+  if (values) {
+    // A classifier without a number of components: recipe-fit.js has classified every row with it.
+    classes = values.classes;
+    path = { test: [values.test], out: [outOk.map((k) => values.out[k])] };
+    scores = { cal: new Float64Array(n).fill(NaN), test: new Float64Array(nTest).fill(NaN), out: new Float64Array(nOk).fill(NaN) };
+    centroids = new Float64Array(classes.length).fill(NaN);
+    maxStable = null;
+    explainedX = new Float64Array(1).fill(NaN);
+  } else try {
     classes = JSON.parse(model.classes);
     const classPath = (x, rows) => (rows ? core.labelCounts(model, classes, x, rows, maxComponents) : Array.from(components, () => []));
     path = { test: classPath(XTest, nTest), out: classPath(XOut, nOk) };
@@ -1511,7 +1564,8 @@ function classify(wasm, extra, study, settings, c) {
   }
   const testCurve = nTest ? curve(testTruth, path.test) : { accuracy: new Float64Array(maxComponents).fill(NaN), balancedAccuracy: new Float64Array(maxComponents).fill(NaN), mcc: new Float64Array(maxComponents).fill(NaN) };
   // The confusion matrix (true classes in rows) and the report of one count, over the classes present, in display order.
-  const scoreOf = (truth, predicted) => {
+  const scoreOf = (...labels) => {
+    const [truth, predicted] = asScored(...labels);
     const order = ordered([...truth, ...predicted]);
     const details = core.classMetric(wasm, truth, predicted, "accuracy", undefined, order);
     const report = JSON.parse(wasm.classificationReport(core.labelJSON(truth), core.labelJSON(predicted), core.labelJSON(order), new Uint8Array(0), 0));
@@ -1581,7 +1635,7 @@ function classify(wasm, extra, study, settings, c) {
     },
     // `pls` holds the model on screen (as for PLS and PCR): here the classifier.
     pls: {
-      model: "plsda",
+      model: settings.model,
       rankLimit: null,
       maxComponents,
       numComponents,
@@ -1607,6 +1661,8 @@ function classify(wasm, extra, study, settings, c) {
       // Scores of the model (rows x maxComponents): calibration rows of the model, test rows, excluded rows; and the class centroids.
       scores: { columns: width, cal: spread(scores.cal, scores.out, width), test: scores.test },
       centroids,
+      // How clearly each row is of its own class, for a classifier of a recipe: calibration rows in study order, test rows.
+      ...(values ? { own: { measure: values.measure, cal: spread(values.ownCal, Float64Array.from(outOk, (k) => values.ownOut[k])), test: values.ownTest } } : {}),
     },
     pca,
     outliers: null,

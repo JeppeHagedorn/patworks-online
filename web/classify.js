@@ -1,5 +1,7 @@
-// PATworks Online: the classification view (PLS-DA). app.js loads this
-// module the first time a PLS-DA model is fitted (a page that never
+// PATworks Online: the classification view: PLS-DA, and the classifiers of
+// recipes (analysis.js RECIPE_MODELS), which have one model where PLS-DA has
+// one per number of latent variables. app.js loads this
+// module the first time a classifier is fitted (a page that never
 // classifies never downloads it) and hands it the page's helpers. Every
 // number shown here comes from analysis.js's PLS-DA branch, which calls the
 // engine (plsdaPathSearch, PlsdaModel, the classification metrics and
@@ -7,7 +9,7 @@
 // code and the exports, and checks the page against the public API.
 
 import { Chart, marker, padded, readTheme } from "./plot.js";
-import { thresholdRanges, parseClasses, oneLine } from "./analysis.js";
+import { NOT_ASSIGNED, RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeModelWords, thresholdRanges, parseClasses, oneLine } from "./analysis.js";
 import { runShownCode } from "./script-cell.js";
 
 // The categorical slots of the page's palette, in fixed order (light, dark).
@@ -100,7 +102,12 @@ const same = (a, b) => a === b || (Number.isNaN(a) && Number.isNaN(b));
 export function attachClassView(host) {
   const { $ } = host;
   const R = () => host.result();
-  const active = () => R()?.pls?.model === "plsda";
+  const active = () => isClassifier(R()?.pls?.model);
+  /** A classifier of a recipe, which has no number of latent variables; its charts are those of recipe-views.js. */
+  const single = () => isRecipeModel(R()?.pls?.model);
+  const modelName = () => (single() ? RECIPE_MODELS[R().pls.model].name : "PLS-DA");
+  /** "4 LV", "4-LV", "4 latent variables", or the model's name where there is no number. */
+  const lvs = (k, text) => (single() ? modelName() : text ?? `${k} LV`);
   const C = () => R().classes;
   const lv = () => R().pls.numComponents;
   const hidden = () => host.testHidden();
@@ -111,6 +118,7 @@ export function attachClassView(host) {
 
   /** A class's name, with its range for threshold classes: "low (< 10.6 % Plato)". */
   function className(name, { range = true } = {}) {
+    if (name === NOT_ASSIGNED) return "not assigned";
     const cuts = C()?.cuts;
     if (!range || !cuts) return String(name);
     const entry = thresholdRanges(cuts).find((r) => r.name === name);
@@ -185,7 +193,7 @@ export function attachClassView(host) {
       if (host.hasTest()) items.push(key(shapeSvg("circle", theme.ink, true), hidden() ? "Test (hollow; grey diamond while blind)" : "Test (hollow)"));
       if (R().n > R().nIncluded) items.push(key(shapeSvg("circle", theme.ink2, true), "Excluded (grey, hollow)"));
       if (!hidden() && C().testTruth.some((t) => !C().order.some((c) => same(c, t)))) items.push(key(shapeSvg("plus", theme.ink2), "a class only test samples have"));
-      if (element.id === "class-legend") {
+      if (element.id === "class-legend" && !single()) {
         const cross = document.createElement("span");
         cross.textContent = "× class centroid";
         items.push(cross);
@@ -222,16 +230,16 @@ export function attachClassView(host) {
   // ------------------------------------------------------------ charts
 
   const cvChart = new Chart($("chart-class-cv"), {
-    xLabel: () => (active() ? "Latent variables" : ""),
-    yLabel: () => (active() ? "Cross-validated score" : ""),
+    xLabel: () => (active() && !single() ? "Latent variables" : ""),
+    yLabel: () => (active() && !single() ? "Cross-validated score" : ""),
     integerX: true,
     margin: { left: 58, right: 112, top: 12, bottom: 42 },
-    draw: (ctx, chart) => active() && drawCurve(ctx, chart),
-    overlay: (ctx, chart) => active() && overlayCurve(ctx, chart),
-    onMove: (position) => active() && hoverCurve(position, cvChart),
+    draw: (ctx, chart) => active() && !single() && drawCurve(ctx, chart),
+    overlay: (ctx, chart) => active() && !single() && overlayCurve(ctx, chart),
+    onMove: (position) => active() && !single() && hoverCurve(position, cvChart),
     onLeave: () => host.clearHover(),
     onClick: (position) => {
-      if (!active()) return;
+      if (!active() || single()) return;
       host.setLv(Math.max(1, Math.min(R().pls.maxComponents, Math.round(position.x))));
     },
   });
@@ -313,6 +321,7 @@ export function attachClassView(host) {
 
   /** Scores of the model on its first two latent variables (the second is zero with one). */
   function scorePoints() {
+    if (single()) return host.recipeViews().classPoints();
     const { scores } = C();
     const w = scores.columns;
     const pick = (flat, rows, a) => Float64Array.from({ length: rows }, (_, i) => (a < w ? flat[i * w + a] : 0));
@@ -322,15 +331,20 @@ export function attachClassView(host) {
     };
   }
   const scoresChart = new Chart($("chart-class-scores"), {
-    xLabel: () => (active() ? "PLS-DA score, LV1" : ""),
-    yLabel: () => (active() ? (C().scores.columns > 1 ? "PLS-DA score, LV2" : "(one latent variable)") : ""),
+    xLabel: () => (!active() ? "" : single() ? host.recipeViews().classLabels().x : "PLS-DA score, LV1"),
+    yLabel: () => (!active() ? "" : single() ? host.recipeViews().classLabels().y : C().scores.columns > 1 ? "PLS-DA score, LV2" : "(one latent variable)"),
     draw: (ctx, chart) => active() && drawScores(ctx, chart),
-    overlay: (ctx, chart) => active() && host.ringMarked(ctx, chart, scorePoints(), host.visibleSets()),
+    overlay: (ctx, chart) => {
+      if (!active()) return;
+      if (single()) host.recipeViews().nameClasses(ctx, chart, (name) => className(name, { range: false }));
+      host.ringMarked(ctx, chart, scorePoints(), host.visibleSets());
+    },
     onMove: (position) => active() && hoverScores(position, scoresChart),
     onLeave: () => host.clearHover(),
     onClick: (position) => active() && host.selectNearest(scorePoints(), host.visibleSets(), position, scoresChart),
   });
   function drawScores(ctx, chart) {
+    if (single()) return host.recipeViews().drawClasses(ctx, chart, { points: scorePoints(), draw: drawClassPoints });
     const theme = chart.theme;
     const p = chart.plot;
     ctx.strokeStyle = theme.axis;
@@ -369,9 +383,10 @@ export function attachClassView(host) {
     const how = best.set === "test" ? "Predicted" : host.isExcluded("cal", best.index) ? "Predicted as a new sample" : "Predicted in cross-validation";
     host.showTip(position, host.beerName(best.set, best.index), [
       ["True class", classText(best.set, best.index), truthOf(best.set, best.index) === null ? undefined : colour(best.set, best.index, chart.theme)],
-      [`${how} (${lv()} LV)`, predicted === null ? "none" : className(predicted)],
-      ["LV1", points[best.set].x[best.index].toPrecision(4)],
-      ...(C().scores.columns > 1 ? [["LV2", points[best.set].y[best.index].toPrecision(4)]] : []),
+      ...(single() ? [host.recipeViews().classRow(best)] : []),
+      [`${how} (${lvs(lv())})`, predicted === null ? "none" : className(predicted)],
+      ...(single() ? [] : [["LV1", points[best.set].x[best.index].toPrecision(4)]]),
+      ...(!single() && C().scores.columns > 1 ? [["LV2", points[best.set].y[best.index].toPrecision(4)]] : []),
       ...host.excludedRows(best),
     ]);
     host.setHover({ set: best.set, index: best.index });
@@ -396,15 +411,16 @@ export function attachClassView(host) {
     for (const name of score.classes) {
       const th = document.createElement("th");
       th.scope = "col";
-      th.textContent = className(name);
+      th.textContent = className(name, { range: !single() }); // (short where a column "not assigned" follows)
       head.append(th);
     }
     const body = table.createTBody();
     score.confusion.forEach((row, i) => {
+      if (score.classes[i] === NOT_ASSIGNED) return; // (a column only: no sample is truly of it)
       const tr = body.insertRow();
       const th = document.createElement("th");
       th.scope = "row";
-      th.textContent = className(score.classes[i]);
+      th.textContent = className(score.classes[i], { range: !single() });
       tr.append(th);
       row.forEach((count, j) => {
         const td = tr.insertCell();
@@ -432,6 +448,7 @@ export function attachClassView(host) {
     }
     const body = table.createTBody();
     for (const row of report.perClass) {
+      if (row.class === NOT_ASSIGNED) continue;
       const cells = [String(row.support), three(row.sensitivity ?? NaN), three(row.specificity ?? NaN), three(row.precision ?? NaN), three(row.f1 ?? NaN), three(row.mcc ?? NaN)];
       const tr = body.insertRow();
       const th = document.createElement("th");
@@ -453,7 +470,8 @@ export function attachClassView(host) {
     const { cv, pls } = R();
     const k = lv();
     let cumulative = 0;
-    host.fillTable(
+    if (single()) host.fillTable($("table-lv"), ["Model", "Balanced accuracy CV", "Accuracy CV", "MCC CV"], [[capitalised(modelName()), three(cv.balancedAccuracy[0]), three(cv.accuracy[0]), three(cv.mcc[0])]]);
+    else host.fillTable(
       $("table-lv"),
       ["Latent variables", "Balanced accuracy CV", "Accuracy CV", "MCC CV", "X variance, cumulative %"],
       Array.from({ length: pls.maxComponents }, (_, a) => {
@@ -462,7 +480,7 @@ export function attachClassView(host) {
       }),
       k - 1,
     );
-    $("table-lv-title").textContent = "Table: classification by number of latent variables";
+    $("table-lv-title").textContent = single() ? "Table: classification" : "Table: classification by number of latent variables";
     const idButton = (i) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -473,14 +491,14 @@ export function attachClassView(host) {
     };
     host.fillTable(
       $("table-test"),
-      [`Test ${info().noun}`, "True class", `Predicted class (${k} LV)`, "Correct"],
+      [`Test ${info().noun}`, "True class", `Predicted class (${lvs(k)})`, "Correct"],
       Array.from({ length: R().nTest }, (_, i) => {
         const truth = truthOf("test", i);
         const predicted = predictedOf("test", i);
         return [idButton(i), truth === null ? "hidden" : className(truth), className(predicted), truth === null ? "hidden" : truth === predicted ? "yes" : "no"];
       }),
     );
-    $("csv-hint").textContent = `All ${R().n + R().nTest} ${info().nouns}: id, role, source row, fold, the reference value, how each was predicted, whether excluded and why, then the true class, the predicted class and whether they agree (as Export: Predictions; the regression columns stay empty for PLS-DA).`;
+    $("csv-hint").textContent = `All ${R().n + R().nTest} ${info().nouns}: id, role, source row, fold, the reference value, how each was predicted, whether excluded and why, then the true class, the predicted class and whether they agree (as Export: Predictions; the regression columns stay empty for ${single() ? "a classifier" : "PLS-DA"}).`;
   }
 
   // ------------------------------------------------------------ update
@@ -495,9 +513,10 @@ export function attachClassView(host) {
     const blind = hidden();
     const excluded = r.n - r.nIncluded;
     const design = host.designTile(req);
-    $("ctile-lv").textContent = String(k);
+    $("ctile-lv-label").textContent = single() ? "Model" : "Latent variables";
+    $("ctile-lv").textContent = single() ? (RECIPE_MODELS[r.pls.model].short ?? modelName()) : String(k);
     $("ctile-lv-note").textContent =
-      req.lv === "auto"
+      single() ? host.recipeTileNote(req) : req.lv === "auto"
         ? `PLS-DA; highest CV balanced accuracy of 1–${r.pls.maxComponents} (fewest on ties)`
         : `PLS-DA, ${req.kept ? "kept from the log" : host.ofRecipe(req, k) ? "from the recipe" : "set by you"}; the best CV balanced accuracy is at ${r.cv.best}`;
     $("ctile-cv-ba").textContent = three(r.cv.balancedAccuracy[k - 1]);
@@ -513,12 +532,12 @@ export function attachClassView(host) {
       `Each calibration ${info().noun} is classified by a model that did not see it (balanced accuracy: the mean of the classes' recalls; accuracy: the share right). ` +
       `The library's rule chooses ${r.cv.best} (the highest balanced accuracy, the fewest latent variables on ties). Click a point to use that many latent variables.`;
     const stable = r.pls.maxStableComponents < r.pls.maxComponents ? ` Only ${r.pls.maxStableComponents} of ${r.pls.maxComponents} components are numerically stable.` : "";
-    $("class-scores-hint").textContent =
+    $("class-scores-hint").textContent = single() ? host.recipeViews().classHint() :
       `Scores of the PLS-DA model fitted on the ${nIn} calibration ${info().nouns} (test${excluded ? " and excluded" : ""} ${info().nouns} projected), coloured by true class${test && blind ? " (test hidden: grey)" : ""}; crosses are the class centroids. ` +
       `A ${info().noun} is assigned to the nearest centroid over the first ${k} score${k === 1 ? "" : "s"}.${stable}`;
-    confusionTable($("class-confusion-cv"), C().cvScore, `Cross-validation confusion matrix with ${k} latent variables`);
-    reportTable($("class-report-cv"), C().cvScore.report, `Classification report, cross-validation, ${k} latent variables`);
-    $("class-cv-matrix-hint").textContent = `Calibration ${info().nouns} of the model, out of fold, ${k} LV: true class in rows, predicted in columns (excluded ${info().nouns} are not counted).`;
+    confusionTable($("class-confusion-cv"), C().cvScore, `Cross-validation confusion matrix with ${lvs(k, `${k} latent variables`)}`);
+    reportTable($("class-report-cv"), C().cvScore.report, `Classification report, cross-validation, ${lvs(k, `${k} latent variables`)}`);
+    $("class-cv-matrix-hint").textContent = `Calibration ${info().nouns} of the model, out of fold, ${lvs(k)}: true class in rows, predicted in columns (excluded ${info().nouns} are not counted).`;
     const testHint = $("class-test-matrix-hint");
     if (!test) {
       testHint.textContent = "This study has no test set.";
@@ -529,14 +548,19 @@ export function attachClassView(host) {
       confusionTable($("class-confusion-test"), null);
       reportTable($("class-report-test"), null);
     } else {
-      testHint.textContent = `${r.nTest} test ${info().nouns}, ${k} LV: true class in rows, predicted in columns.`;
-      confusionTable($("class-confusion-test"), C().testScore, `Test confusion matrix with ${k} latent variables`);
-      reportTable($("class-report-test"), C().testScore.report, `Classification report, test set, ${k} latent variables`);
+      testHint.textContent = `${r.nTest} test ${info().nouns}, ${lvs(k)}: true class in rows, predicted in columns.`;
+      confusionTable($("class-confusion-test"), C().testScore, `Test confusion matrix with ${lvs(k, `${k} latent variables`)}`);
+      reportTable($("class-report-test"), C().testScore.report, `Classification report, test set, ${lvs(k, `${k} latent variables`)}`);
     }
     legend($("class-legend"), theme, true);
     legend($("class-legend-spectra"), theme);
     updateTables();
     // Domains: the curve from 0 to 1, the scores from the points and centroids shown.
+    scoresChart.options.integerX = single(); // (by class: x has no values)
+    if (single()) {
+      const [x, y] = host.recipeViews().classDomain();
+      return scoresChart.setDomain(x, y);
+    }
     cvChart.setDomain([0.5, r.pls.maxComponents + 0.5], [0, 1.05]);
     const points = scorePoints();
     const sets = host.visibleSets();
@@ -564,9 +588,9 @@ export function attachClassView(host) {
     const verdict = (truth, predicted) => (predicted === null ? "" : truth === predicted ? " (right)" : " (wrong)");
     if (item.set === "test") {
       const predicted = predictedOf("test", item.index);
-      if (hidden()) return ` (test source row ${item.index + 1}): predicted class ${className(predicted)} with ${k} LV; true class hidden (blind).`;
+      if (hidden()) return ` (test source row ${item.index + 1}): predicted class ${className(predicted)} with ${lvs(k)}; true class hidden (blind).`;
       const truth = truthOf("test", item.index);
-      return ` (test source row ${item.index + 1}): true class ${className(truth)}${ref("test", item.index)}; predicted ${className(predicted)} with ${k} LV${verdict(truth, predicted)}.`;
+      return ` (test source row ${item.index + 1}): true class ${className(truth)}${ref("test", item.index)}; predicted ${className(predicted)} with ${lvs(k)}${verdict(truth, predicted)}.`;
     }
     const truth = truthOf("cal", item.index);
     const predicted = predictedOf("cal", item.index);
@@ -576,12 +600,12 @@ export function attachClassView(host) {
         ` (calibration source row ${item.index + 1}, excluded from calibration${entry?.reason ? `: “${entry.reason}”` : ""}): true class ${className(truth)}${ref("cal", item.index)}; ` +
         (predicted === null
           ? `no prediction: ${R().excludedNotes.find((note) => note.id === host.idOf("cal", item.index))?.message ?? "its spectrum cannot be preprocessed"}.`
-          : `predicted ${className(predicted)} as a new sample by the ${k}-LV model of the other ${R().nIncluded}${verdict(truth, predicted)}.`)
+          : `predicted ${className(predicted)} as a new sample by the ${lvs(k, `${k}-LV`)} model of the other ${R().nIncluded}${verdict(truth, predicted)}.`)
       );
     }
     return (
       ` (calibration source row ${item.index + 1}, cross-validation fold ${R().cv.foldIds[item.index] + 1}): true class ${className(truth)}${ref("cal", item.index)}; ` +
-      `predicted ${className(predicted)} by the ${k}-LV model fitted without it${verdict(truth, predicted)}.`
+      `predicted ${className(predicted)} by the ${lvs(k, `${k}-LV`)} model fitted without it${verdict(truth, predicted)}.`
     );
   }
 
@@ -622,7 +646,7 @@ export function attachClassView(host) {
     const test = host.hasTest();
     const curated = excludedIds.length > 0;
     return [
-      `// ${oneLine(`PATworks: ${chain.raw && !chain.recipe ? "" : `${chain.text}, `}PLS-DA, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req)} cross-validation.`)}`,
+      `// ${oneLine(`PATworks: ${chain.raw && !chain.recipe ? "" : `${chain.text}, `}${modelName()}, ${host.axisRange(req.from, req.to)}${ranges ? ` without ${host.rangesText(req.excludedRanges ?? [], req.from, req.to)}` : ""}, ${host.cvLabel(req)} cross-validation.`)}`,
       ...needs,
       `const pw = await import(${JSON.stringify(base)});`,
       `await pw.load();`,
@@ -630,11 +654,18 @@ export function attachClassView(host) {
       ...calibration,
       ...(test ? [`const test = data.role("test");`] : []),
       ``,
+      ...(single() ? [
+        `// ${capitalised(recipeModelWords(req.recipe.model))}, as in the recipe.`,
+        ...design,
+        `const template = pw.pipeline(${[...pre, model(1)].join(", ")});`,
+        `const cv = await pw.crossValidate(template, cal, ${host.cvCode(req)});`,
+      ] : [
       `// Cross-validated over 1-${max} latent variables; bestComponents is the library's choice (highest balanced accuracy, fewest on ties): ${R().cv.best}.`,
       ...design,
       `const cv = await pw.crossValidate(pw.pipeline(${[...pre, model(max)].join(", ")}), cal, ${host.cvCode(req)});`,
       req.lv === "auto" ? `const k = ${k}; // cv.bestComponents, now fixed` : `const k = ${k}; // ${host.ofRecipe(req, k) ? "as in the recipe" : `chosen ${req.kept ? "as in the log" : "by hand"}`}`,
       `const template = pw.pipeline(${[...pre, model("k")].join(", ")});`,
+      ]),
       ...(test || curated
         ? [
             `const fitted = await template.fit(cal);`,
@@ -656,7 +687,7 @@ export function attachClassView(host) {
           ]
         : []),
       ``,
-      `console.log({ k, bestComponents: cv.bestComponents, balancedAccuracyCv: cv.curve.balancedAccuracy[k - 1], accuracyCv: cv.curve.accuracy[k - 1]${test ? ", accuracyTest: evaluation.accuracy, balancedAccuracyTest: evaluation.balancedAccuracy, mccTest: evaluation.mcc" : ""} });`,
+      `console.log({ ${single() ? "balancedAccuracyCv: cv.metrics.balancedAccuracy, accuracyCv: cv.metrics.accuracy" : "k, bestComponents: cv.bestComponents, balancedAccuracyCv: cv.curve.balancedAccuracy[k - 1], accuracyCv: cv.curve.accuracy[k - 1]"}${test ? ", accuracyTest: evaluation.accuracy, balancedAccuracyTest: evaluation.balancedAccuracy, mccTest: evaluation.mcc" : ""} });`,
       ...(test ? [`console.table(evaluation.rows);`] : []),
       ...(curated ? [`console.table(excludedPredictions);`] : []),
       `({ ${["cv", ...(test ? ["evaluation"] : []), ...(curated ? ["excludedPredictions"] : [])].join(", ")} });`,
@@ -671,7 +702,7 @@ export function attachClassView(host) {
       study: windowed,
       window: [req.from, req.to],
       template: host.templateFor(lv()),
-      validation: { ...host.cvOptions(), selection: req.lv === "auto" ? `highest balanced accuracy, 1-${R().pls.maxComponents} LV (fewest on ties)` : req.kept ? "kept from the blind-mode log" : host.ofRecipe(req, lv()) ? "as in the recipe it was made with" : "fixed by hand" },
+      validation: { ...host.cvOptions(), selection: single() ? "as in the recipe it was made with" : req.lv === "auto" ? `highest balanced accuracy, 1-${R().pls.maxComponents} LV (fewest on ties)` : req.kept ? "kept from the blind-mode log" : host.ofRecipe(req, lv()) ? "as in the recipe it was made with" : "fixed by hand" },
     });
     const def = parseClasses(req.classes);
     out.classDefinition = def?.kind === "cut"
@@ -707,7 +738,10 @@ export function attachClassView(host) {
       return;
     }
     const { cv, evaluation = null, excludedPredictions = null } = ran;
-    const excludedLabels = excludedPredictions ? excludedPredictions.map((entry) => entry.predicted) : null;
+    // (Of a classifier of a recipe: one cross-validation. The code says null where the page says "not assigned".)
+    const one = single();
+    const named = (labels) => (one ? labels.map((label) => label ?? NOT_ASSIGNED) : labels);
+    const excludedLabels = excludedPredictions ? excludedPredictions.map((entry) => (one && !entry.error ? entry.predicted ?? NOT_ASSIGNED : entry.predicted)) : null;
     const elapsed = performance.now() - startTime;
     if (shownResult !== R()) return; // the settings changed meanwhile
     const C2 = shownResult.classes;
@@ -721,19 +755,19 @@ export function attachClassView(host) {
     };
     // What the page has and the code does not give counts as different too.
     const missing = [];
-    const curves = Array.isArray(cv.outOfFold) ? cv.outOfFold : [];
+    const curves = one ? [named(cv.predictions?.labels ?? [])] : Array.isArray(cv.outOfFold) ? cv.outOfFold : [];
     if (curves.length !== max) missing.push(`cross-validation with ${curves.length} counts, the page ${max}`);
     for (let a = 0; a < max; a++) compareLabels(curves[a] ?? [], included(C2.calibration[a]));
     let worst = 0;
     const gap = (x, y) => (x === y || (Number.isNaN(x) && Number.isNaN(y)) ? 0 : Math.abs(x - y) || Infinity);
     for (const [name, page] of [["accuracy", shownResult.cv.accuracy], ["balancedAccuracy", shownResult.cv.balancedAccuracy], ["mcc", shownResult.cv.mcc]]) {
-      for (let a = 0; a < max; a++) worst = Math.max(worst, gap(page[a], cv.curve?.[name]?.[a]));
+      for (let a = 0; a < max; a++) worst = Math.max(worst, gap(page[a], one ? cv.metrics?.[name] : cv.curve?.[name]?.[a]));
     }
-    const bestSame = cv.bestComponents === shownResult.cv.best;
+    const bestSame = one || cv.bestComponents === shownResult.cv.best;
     if (excludedLabels) compareLabels(excludedLabels, C2.calibration[k - 1].filter((_, i) => shownResult.excluded[i]));
     else if (shownResult.excluded.some(Boolean)) missing.push("no predictions of the excluded rows");
     if (evaluation) {
-      compareLabels(evaluation.rows.map((row) => row.predicted), C2.test[k - 1]);
+      compareLabels(named(evaluation.rows.map((row) => row.predicted)), C2.test[k - 1]);
       for (const name of ["accuracy", "balancedAccuracy", "mcc"]) worst = Math.max(worst, gap(C2.testCurve[name][k - 1], evaluation[name]));
       if (JSON.stringify(evaluation.confusion) !== JSON.stringify(reorder(evaluation, C2.testScore))) differ++;
     } else if (host.hasTest()) missing.push("no test predictions");
@@ -744,10 +778,10 @@ export function attachClassView(host) {
     status.className = `code-status ${ok ? "ok" : "fail"}`;
     status.textContent =
       `${ok ? "Same results" : "Different results"}: ${split ? `${splitSame ? "the same" : "another"} split from selectSamples (${split.testIds.length} test), ` : ""}` +
-      `${compared} class predictions (cross-validation with 1–${max} LV` +
+      `${compared} class predictions (cross-validation${one ? "" : ` with 1–${max} LV`}` +
       `${excludedLabels ? `, ${excludedLabels.length} excluded` : ""}${evaluation ? `, ${evaluation.n} test` : ""}), ${differ} different${missing.length ? ` (the code gives ${missing.join("; ")})` : ""}; ` +
-      `largest difference in the accuracy, balanced accuracy and MCC ${worst.toExponential(1)}; the library chooses ${cv.bestComponents} LV${bestSame ? ", as the page" : `, the page ${shownResult.cv.best}`}. ` +
-      `Balanced accuracy CV ${three(cv.curve?.balancedAccuracy?.[k - 1])} with ${k} LV` +
+      `largest difference in the accuracy, balanced accuracy and MCC ${worst.toExponential(1)}${one ? "" : `; the library chooses ${cv.bestComponents} LV${bestSame ? ", as the page" : `, the page ${shownResult.cv.best}`}`}. ` +
+      `Balanced accuracy CV ${three(one ? cv.metrics?.balancedAccuracy : cv.curve?.balancedAccuracy?.[k - 1])} with ${lvs(k)}` +
       `${!evaluation ? "" : hidden() ? " (test results hidden: blind)" : `, test ${three(evaluation.balancedAccuracy)}`}. ${elapsed.toFixed(1)} ms.`;
   }
 
@@ -774,7 +808,7 @@ export function attachClassView(host) {
       "true_class", "predicted_class", "correct",
     ];
     const empty6 = ["", "", "", "", "", ""];
-    const classCells = (truth, predicted) => [truth === null ? "" : cell(String(truth)), predicted === null ? "" : cell(String(predicted)), truth === null || predicted === null ? "" : truth === predicted ? "1" : "0"];
+    const classCells = (truth, predicted) => [truth === null ? "" : cell(String(truth)), predicted === null ? "" : cell(predicted === NOT_ASSIGNED ? "not assigned" : String(predicted)), truth === null || predicted === null ? "" : truth === predicted ? "1" : "0"];
     const rows = host.allRows().map(([set, i]) => {
       const predicted = predictedOf(set, i, k);
       const truth = truthOf(set, i);
@@ -844,6 +878,8 @@ export function attachClassView(host) {
       excluded: Array.from(r.excluded),
       test: C().test[k - 1].slice(),
       cvConfusion: { classes: C().cvScore.classes.slice(), counts: C().cvScore.confusion.map((row) => row.slice()) },
+      // Of a classifier of a recipe: what "Class scores" shows of each sample.
+      ...(single() ? { own: { cal: Array.from(C().own.cal), test: blind ? null : Array.from(C().own.test) } } : {}),
       // What the page shows of the test set: nothing while blind.
       testTruth: blind ? null : C().testTruth.slice(),
       testMetrics: blind || !r.nTest ? null : { accuracy: C().testCurve.accuracy[k - 1], balancedAccuracy: C().testCurve.balancedAccuracy[k - 1], mcc: C().testCurve.mcc[k - 1] },

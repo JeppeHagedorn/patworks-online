@@ -537,6 +537,7 @@
   "split-card.js",
   "recipe-card.js",
   "recipe-fit.js",
+  "recipe-views.js",
   "transfer-card.js",
   "transfer-worker.js",
   "classify.js",

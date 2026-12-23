@@ -213,7 +213,7 @@
 
     <!-- Classification (PLS-DA): where the classes come from; the PLS-DA model appears once there are classes. -->
     <fieldset id="class-controls" aria-describedby="class-hint">
-      <legend>Classes (PLS-DA)</legend>
+      <legend id="class-legend-text">Classes (PLS-DA)</legend>
       <div class="row">
         <select id="class-source" aria-label="Classes for PLS-DA: none (regression), the study's class column, or thresholds on the reference values">
           <option value="none">None</option>
@@ -255,7 +255,7 @@
     <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-bias"></span><span class="tile-note" id="tile-sep"></span></span></span></div>
   </section>
   <section class="tiles" aria-label="Classification summary" data-classes>
-    <div class="tile"><span class="tile-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-lv-note"></span></span></span></div>
+    <div class="tile"><span class="tile-label" id="ctile-lv-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-lv-note"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-2"></i>Balanced accuracy CV</span><span class="tile-value" id="ctile-cv-ba">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-cv-ba-note"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-1"></i>Accuracy CV</span><span class="tile-value" id="ctile-cv-acc">–</span><span class="tile-note" id="ctile-cv-acc-note"></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-3"></i>Balanced accuracy test</span><span class="tile-value" id="ctile-test-ba">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-test-ba-note"></span></span></span></div>
@@ -335,7 +335,7 @@
   <div class="grid">
     <section class="card" data-classes>
       <div class="card-head">
-        <div><h2>Choosing the latent variables</h2><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div>
+        <div><h2 id="class-cv-title">Choosing the latent variables</h2><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div>
         <div class="legend"><span><i class="key key-2 line"></i>Balanced accuracy</span><span><i class="key key-1 line"></i>Accuracy</span></div>
       </div>
       <canvas id="chart-class-cv" class="chart" role="img" aria-label="Cross-validated balanced accuracy and accuracy of PLS-DA against the number of latent variables"></canvas>
@@ -343,7 +343,7 @@
 
     <section class="card" data-classes>
       <div class="card-head">
-        <div><h2>PLS-DA scores by class</h2><p class="hint" id="class-scores-hint"></p></div>
+        <div><h2 id="class-scores-title">PLS-DA scores by class</h2><p class="hint" id="class-scores-hint"></p></div>
         <div class="legend" id="class-legend"></div>
       </div>
       <canvas id="chart-class-scores" class="chart" role="img" aria-label="Scores of the PLS-DA model on its first two latent variables, coloured by class, with the class centroids"></canvas>
@@ -427,7 +427,7 @@
     </section>
 
     <section class="card" data-classes>
-      <div class="card-head"><div><h2>Not shown for PLS-DA</h2></div></div>
+      <div class="card-head"><div><h2 id="class-note-title">Not shown for PLS-DA</h2></div></div>
       <p class="hint" id="class-note">Outlier statistics (Hotelling T², Q residual), regression coefficients and VIP, the Sample diagnostics card and the Model checks card are for the regression models. The library does not port them for PLS-DA (<code>diagnostics()</code>, <code>vip()</code> of a <code>plsda()</code> pipeline are refused, and the permutation test, interval PLS and the preprocessing comparison score regression models), so the page hides them rather than show regression numbers computed on class codes. Choose PLS or PCR (Classes: None) to see them.</p>
     </section>
   </div>

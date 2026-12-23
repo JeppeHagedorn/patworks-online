@@ -427,6 +427,12 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   function runIntervals() {
     const model = (shown = current());
     if (!model) return;
+    if (model.computed) {
+      const { status } = blocks.intervals;
+      status.className = "code-status";
+      status.textContent = "Not for this model: interval PLS compares intervals of the spectra, and the steps of this recipe compute features from them.";
+      return;
+    }
     const count = Number($("ipls-count").value);
     const mode = $("ipls-mode").value;
     const width = Math.ceil(model.calibration.cols / count);
