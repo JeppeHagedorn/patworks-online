@@ -153,6 +153,8 @@ const idle = (target) =>
     // A closed page or a navigation is fine; a page that stays busy is a failure.
     if (/Timeout/.test(String(error))) idleTimeouts++;
   });
+/** The page has read its build and redrawn for it (the last redraw of a start). */
+const buildShown = (target) => target.waitForFunction(() => / · build \S/.test(document.getElementById("engine").textContent), null, { timeout: 30000 });
 const settleAfter = (proto, names, pageOf) => {
   for (const name of names) {
     const original = proto[name];
@@ -8112,7 +8114,8 @@ await broken.close();
   };
   const h = watch(await hk.newPage(), "run");
   // The code panel's text, edited as a person (or a test) could: Run it here must run what is shown.
-  const alter = (target, from, to) => target.evaluate(([a, b]) => {
+  // The page writes the code once more when it knows its build, which can be after the first fit: an edit before that would be lost.
+  const alter = async (target, from, to) => (await buildShown(target)) && target.evaluate(([a, b]) => {
     const code = document.getElementById("code");
     const before = code.textContent;
     code.textContent = before.replace(a, b);
@@ -8449,7 +8452,7 @@ await broken.close();
   // PLS-DA: what the code leaves out counts as different; a split it does not reproduce is said as such.
   const ctx = await browser.newContext({ ...devices["iPad (gen 7) landscape"], serviceWorkers: "block" });
   const p = watch(await ctx.newPage(), "plsda");
-  const alter = (from, to) => p.evaluate(([a, b]) => {
+  const alter = async (from, to) => (await buildShown(p)) && p.evaluate(([a, b]) => {
     const code = document.getElementById("code");
     const before = code.textContent;
     code.textContent = before.replace(a, b);
