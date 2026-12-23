@@ -7086,7 +7086,7 @@ function epsOf(x) {
 }
 
 function textVector(value, id, allowEmpty = false) {
-  const list = typeof value === "string" ? [value] : Array.isArray(value) ? value : null;
+  const list = typeof value === "string" ? [value] : Array.isArray(value) ? Array.from(value) : null; // a hole becomes undefined, which every() would pass over
   if (!list || !list.every((v) => typeof v === "string")) throw w7Fail(`patworks:doe:${id}`, "Supply a text vector.");
   if (!allowEmpty && list.some((v) => v === "")) throw w7Fail(`patworks:doe:${id}`, "Text values must be nonmissing and nonempty.");
   return list.slice();
@@ -8169,8 +8169,9 @@ async function planDesign(schema, options = {}) {
  * With B draws a probability P has the standard error sqrt(P (1 - P) / B),
  * 0.004 at 0.9 and 5000 draws; two seeds differ by 1.4 times as much.
  * Responses of one model are drawn with their residual covariance, which
- * leaves DFE - q + 1 degrees of freedom for q of them; those of different
- * models are drawn independently. Where a mixture cannot be closed within
+ * leaves DFE - q + 1 degrees of freedom for q of them; independently, with
+ * a warning, where DFE < q or that covariance is singular; and those of
+ * different models always independently, without one. Where a mixture cannot be closed within
  * its bounds the point is not feasible: probability 0, mean and SD NaN, its
  * gridTable row a copy of the first feasible one, and it counts in
  * designSpaceFraction. The grid covers the whole range of the plotted

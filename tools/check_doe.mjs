@@ -391,6 +391,8 @@ section("Refusals");
   const s = unit(2);
   const mixed = pw.doe.factorSchema(["x", "c"], { types: ["continuous", "categorical"], levels: [null, ["P", "Q"]] });
   const blend = pw.doe.factorSchema(["A", "B"], { types: ["mixture", "mixture"] });
+  const corners = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0], [0, 0]].map(([x1, x2]) => ({ x1, x2 }));
+  const twoResponses = await pw.doe.fitResponseSurface(s, corners, corners.map((r, i) => [r.x1 + (i % 2), r.x2 - (i % 3)]), { model: "linear" });
   await refused("a family that does not exist", () => design(s, { family: "factorial" }), "MATLAB:validators:mustBeMember");
   await refused("a mixture in a factorial", () => design(blend), "UnsupportedFamily");
   await refused("no mixture in a mixture design", () => design(s, { family: "mixture" }), "UnsupportedFamily");
@@ -405,6 +407,25 @@ section("Refusals");
   for (const generators of ["", "a b", "a b -ab", "a b aa"]) await refused(`generators "${generators}"`, () => design(unit(3), { family: "fractional-factorial", generators }), "Generators");
   for (const [what, blocks] of [["too few", [1, 1, 1]], ["one missing", [1, 1, 2, null]], ["NaN", [1, 1, 2, NaN]], ["an empty text", ["a", "a", "b", ""]], ["numbers and texts", [1, 1, "b", "b"]], ["objects", [{}, {}, {}, {}]]]) await refused(`blocks: ${what}`, () => design(s, { blocks }), "Blocks");
   for (const hardToChange of [["y"], ["x1", "x1"], [1]]) await refused(`hardToChange ${JSON.stringify(hardToChange)}`, () => design(s, { hardToChange }), "HardToChange");
+  // Why the responses of one model are drawn independently, with a warning: the reasons README gives.
+  const [first, second] = [0, 1].map((k) => corners.map((r, i) => 5 + r.x1 - k * r.x2 + Math.sin(12.9 * (i + 1) * (k + 1))));
+  for (const [why, independent, columns, runs = corners] of [
+    ["two responses with 3 degrees of freedom: drawn jointly", false, [first, second]],
+    ["fewer degrees of freedom than responses", true, [first, second], corners.slice(0, 4)],
+    ["a response that repeats another", true, [first, first]],
+    ["parts that add up to 100", true, [first, second, first.map((v, i) => 100 - v - second[i])]],
+    ["a response of 0 in every run", true, [first, first.map(() => 0)]],
+  ]) {
+    const model = await pw.doe.fitResponseSurface(s, runs, runs.map((_, i) => columns.map((y) => y[i])), { model: "linear" });
+    const { warnings } = await designSpaceMC(model, columns.map(() => [0, 100]), { gridSize: 5, numSimulations: 100 });
+    same(`${why}: ${independent ? "drawn independently, with a warning" : "no warning of independent draws"}`, warnings.some((w) => w.includes("patworks:doe:IndependentResponses")), independent);
+  }
+  // A list with a hole is a list with a missing text: refused by the name of its option, wherever the hole is.
+  for (const [where, hole] of [["first", [, "x1"]], ["last", Object.assign(["x1"], { length: 2 })], ["alone", Array(1)]]) {
+    await refused(`hardToChange with a hole, ${where}`, () => design(s, { hardToChange: hole }), "HardToChange");
+    await refused(`factor names with a hole, ${where}`, () => pw.doe.factorSchema(hole), "FactorNames");
+    await refused(`responseNames with a hole, ${where}`, () => designSpaceMC(twoResponses, [[0, 1], [0, 1]], { gridSize: 5, numSimulations: 100, responseNames: hole }), "ResponseNames");
+  }
   await refused("a forced run outside the bounds", () => design(s, { forcedRuns: [{ x1: 0, x2: 1.5 }] }), "FactorBounds");
   await refused("a forced run with another column", () => design(s, { forcedRuns: [{ x1: 0, X2: 0 }] }), "FactorNames");
   await refused("a forced run with an unknown label", () => design(mixed, { forcedRuns: [{ x: 0, c: "R" }] }), "FactorLevel");

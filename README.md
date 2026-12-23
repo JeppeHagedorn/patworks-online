@@ -4023,9 +4023,14 @@ expected response).
   at P = 0.9 with the default 5,000 draws. Two seeds then differ by about
   0.006.
 - Responses of one model are drawn jointly, with DFE − q + 1 degrees of
-  freedom for q responses. With too few for that they are drawn
-  independently, and `warnings` says so. `warnings` also says when a spread
-  or mean does not exist (2 or fewer degrees of freedom).
+  freedom for q responses. They are drawn independently, and `warnings` says
+  so (`patworks:doe:IndependentResponses`), in two cases: DFE is less than q,
+  or their residual covariance is singular. It is singular when one response
+  repeats another or follows from the others by a linear formula (parts that
+  add up to 100 %), and when a response has residuals of exactly zero (it is
+  0 in every run). The joint probability then ignores how the responses vary
+  together. `warnings` also says when a spread or mean does not exist (2 or
+  fewer degrees of freedom).
 - Responses of **separate models are always drawn independently, without a
   warning**, as in PATworks. When the results of the same runs are
   correlated, fit them as one model with several responses; otherwise the
