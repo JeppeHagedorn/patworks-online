@@ -1194,7 +1194,14 @@ const fitted = async (p) => {
   await monitor.close();
   await fresh.close();
   const old = await openPage({}, null, before9.origin);
+  await choose(old, "cv-method", "contiguous");
+  await type(old, "cv-folds", 7);
   await openCsv(old, PLAIN, "plain.csv");
+  {
+    // What a file without batches saves here is what that page saved, but for the time and the build.
+    const [ours, theirs] = [plainSaved, await save(old)].map(({ savedAt, app, ...rest }) => JSON.stringify(rest));
+    check("a file without batches: the page before batches saves the same analysis", ours === theirs);
+  }
   check("the page before batches refuses it", /needs a newer version of this page/.test(await openSaved(old, kept.pattern)));
   await old.context().close();
 }
