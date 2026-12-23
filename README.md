@@ -342,8 +342,11 @@ A number field is as wide as the value it holds (`fitNumberFields` in
 `field-sizing`), up to the width of its row. While you type, the field does
 not become narrower, and it grows only where the browser does that by itself;
 Enter makes it wide enough, leaving it gives it the width of its value. That
-takes 300 ms, and waits for the end of a press: the button pressed to leave
-the field must not move before it gets its click.
+takes 300 ms, and waits for the end of a press (the button pressed to leave
+the field must not move before it gets its click) and, when you go straight on
+to another number field, until you leave that one, which must not move while
+you type in it. Until then a value the page itself put in the field just left
+(a limit of the window) can be cut off.
 
 ## Curation
 
@@ -6169,7 +6172,8 @@ node tools/check_glucose.mjs
   narrow select hides counts as part of the page, which then scrolls sideways
   (so every select shows its choice whole at these widths, and has
   `contain: layout`). A tap, a click and a slow click on the left edge of the
-  button beside a field just typed in must reach that button. `--without-field-sizing` runs the same with style sheets
+  button beside a field just typed in must reach that button, and a field typed
+  in right after its neighbour must stay where it is. `--without-field-sizing` runs the same with style sheets
   whose `field-sizing` the browser does not know, as Safari before 26.2; CI
   runs both. `--browser=webkit` or `--browser=firefox` (or
   `PAGE_BROWSER`) runs it in another of Playwright's browsers;

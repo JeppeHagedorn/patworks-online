@@ -326,6 +326,39 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
     }
     check(`fields: a press on the left edge of ${button}, right after typing in ${field}, is its click`, got, Object.fromEntries(Object.keys(got).map((key) => [key, button])));
   }
+  // Going straight from one field to the next: the one typed in stays put, and the one just left takes its width when that is over.
+  // (Without field-sizing the window's fields have room for any ordinary value from the start.)
+  await target.selectOption("#cv-method", "kfold"); // shows the seed
+  const pairs = [["range-from", "range-to", "400", sizesItself ? "1300.5" : "-12500.125"], ["cv-folds", "cv-seed", "5", "12"], ...(sizesItself ? [["window-from", "window-to", "400", "1200.5"]] : [])];
+  for (const [left, next, short, value] of pairs) {
+    await target.fill(`#${left}`, short);
+    await target.evaluate(() => document.activeElement.blur());
+    await settled();
+    await idle(target);
+    const apart = () =>
+      target.evaluate(
+        (ids) => {
+          const [a, b] = ids.map((id) => document.getElementById(id).getBoundingClientRect());
+          return [b.x - a.x, b.y - a.y];
+        },
+        [left, next],
+      );
+    const same = (a, b) => a.every((x, i) => Math.abs(x - b[i]) < 1);
+    await target.focus(`#${left}`);
+    await target.keyboard.press("ControlOrMeta+A");
+    await target.keyboard.type(value);
+    await target.keyboard.press("Tab");
+    const before = await apart();
+    await target.keyboard.type("18");
+    await settled();
+    await target.keyboard.type("00");
+    const during = await apart();
+    const typedInto = await target.evaluate(() => document.activeElement.id);
+    await target.evaluate(() => document.activeElement.blur());
+    await settled();
+    await idle(target);
+    check(`fields: ${next} stays put while it is typed in, right after ${left}, which is fitted afterwards`, [typedInto, same(before, during), same(during, await apart()), (await fields(target)).cut], [next, true, false, []]);
+  }
   // Text that is no number: the field's value is then empty, but what was typed has to be seen to be corrected.
   await target.focus("#range-to");
   await target.keyboard.press("ControlOrMeta+A");
