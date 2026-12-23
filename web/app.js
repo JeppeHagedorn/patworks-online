@@ -7,8 +7,9 @@ import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
+import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
-import { asciiMinus, acceptMinusSign, fitNumberFields } from "./analysis.js";
+import { asciiMinus, acceptMinusSign } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";

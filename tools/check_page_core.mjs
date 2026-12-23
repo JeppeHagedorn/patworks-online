@@ -256,6 +256,86 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   await context.close();
 }
 {
+  // Pressing a button is what leaves the field typed in: the button gets its click, also at its left edge, and only then may the field's new width move it.
+  const context = await browser.newContext({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(origin);
+  await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
+  await target.click("#curation-form-panel summary");
+  await target.fill("#range-from", "1300");
+  // Which element gets the click is all that is asked: it does nothing.
+  await target.evaluate(() =>
+    document.addEventListener(
+      "click",
+      (event) => {
+        globalThis.clicked = event.target.id || event.target.tagName;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      true,
+    ),
+  );
+  const presses = {
+    tap: (x, y) => target.touchscreen.tap(x, y),
+    click: async (x, y) => {
+      await target.mouse.move(x, y);
+      await target.mouse.down();
+      await target.waitForTimeout(90);
+      await target.mouse.up();
+    },
+    "slow click": async (x, y) => {
+      await target.mouse.move(x, y);
+      await target.mouse.down();
+      await target.waitForTimeout(700); // longer than the 300 ms of fitNumberFields, twice
+      await target.mouse.up();
+    },
+  };
+  const sizesItself = await target.evaluate(() => getComputedStyle(document.getElementById("range-to")).fieldSizing === "content");
+  const settled = () => target.waitForTimeout(700); // fitNumberFields looks every 300 ms whether the press is over
+  for (const [field, button] of [["range-to", "exclude-range-button"], ["window-to", "preset-full"]]) {
+    const place = () =>
+      target.evaluate(
+        (ids) => {
+          const [a, b] = ids.map((id) => document.getElementById(id).getBoundingClientRect());
+          return { x: b.x, y: b.y + b.height / 2, apart: [b.x - a.x, b.y - a.y] };
+        },
+        [field, button],
+      );
+    const got = {};
+    for (const [how, press] of Object.entries(presses)) {
+      for (const value of sizesItself ? ["1350.5", "-12500.125"] : ["-12500.125"]) {
+        await target.fill(`#${field}`, "");
+        await target.evaluate(() => document.activeElement.blur());
+        await settled();
+        await idle(target);
+        await target.focus(`#${field}`);
+        await target.keyboard.type(value);
+        await target.locator(`#${button}`).scrollIntoViewIfNeeded();
+        await target.evaluate(() => (globalThis.clicked = "nothing"));
+        const before = await place();
+        await press(before.x + 4, before.y);
+        await target.waitForTimeout(50);
+        const clicked = await target.evaluate(() => globalThis.clicked);
+        // Afterwards the button has moved (the field is wider by the room to spare, or narrower as the page corrects
+        // the window's limit), so the press did test the wait. Without field-sizing the corrected limit needs no new width.
+        await settled();
+        const after = await place();
+        const moved = (field === "window-to" && !sizesItself) || Math.abs(after.apart[0] - before.apart[0]) > 5 || Math.abs(after.apart[1] - before.apart[1]) > 5;
+        got[`${how}, ${value}`] = moved ? clicked : `${clicked}, but the button had no cause to move`;
+      }
+    }
+    check(`fields: a press on the left edge of ${button}, right after typing in ${field}, is its click`, got, Object.fromEntries(Object.keys(got).map((key) => [key, button])));
+  }
+  // Text that is no number: the field's value is then empty, but what was typed has to be seen to be corrected.
+  await target.focus("#range-to");
+  await target.keyboard.press("ControlOrMeta+A");
+  await target.keyboard.type("-12500.12.5e");
+  await target.evaluate(() => document.activeElement.blur());
+  await settled();
+  check("fields: one left with text that is no number shows it whole", [await target.evaluate(() => document.getElementById("range-to").validity.badInput), (await fields(target)).cut], [true, []]);
+  await context.close();
+}
+{
   const context = await browser.newContext({ viewport: { width: 384, height: 512 }, hasTouch: true });
   const target = await context.newPage();
   await target.goto(origin);
