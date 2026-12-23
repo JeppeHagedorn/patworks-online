@@ -2653,6 +2653,56 @@ function* foldDesign(foldIds) {
 }
 
 /**
+ * One fold of refitFolds, prepared once: fit(count) gives a model whose
+ * predict() takes the held-out rows. A template is fitted whole. For
+ * `labelPath` (the labels of a plsda() pipeline with several component counts)
+ * the steps are fitted here and serve every count, as they do not depend on it.
+ */
+function prepareFold(template, trainSet, testSet, labelPath) {
+  if (!labelPath) {
+    return {
+      fit: async () => {
+        const fitted = await template.fit(trainSet);
+        return { predict: () => fitted.predict(testSet), dispose: () => fitted.dispose() };
+      },
+      dispose() {},
+    };
+  }
+  const { scale, algorithm } = template.steps[template.steps.length - 1];
+  const prepared = fitPreprocessing(template.steps.slice(0, -1), trainSet, labelPath.plan.response);
+  const dispose = () => prepared.handle?.free();
+  try {
+    const X = prepared.handle ? engineCall("PREDICT_FAILED", () => chainRows(prepared.handle, testSet.X, testSet)) : testSet.X;
+    const typed = (action) => {
+      try {
+        return action();
+      } catch (error) {
+        throw error instanceof PatworksError ? error : classError(error, "CV_FAILED");
+      }
+    };
+    return {
+      rows: trainSet.rows,
+      cols: prepared.cols,
+      fit(count) {
+        const model = typed(() => xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), count, scale, algorithm));
+        return {
+          predict: () =>
+            typed(() => {
+              const classes = JSON.parse(model.classes);
+              return Array.from(model.predict(X, testSet.rows), (code) => classes[code]);
+            }),
+          dispose: () => model.free(),
+        };
+      },
+      dispose,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
+
+/**
  * The one loop that refits in JavaScript: `template` fitted on the training
  * rows of every fold of `design` ({ trainIndices, testIndices } each), its
  * held-out rows predicted, and onFold(predictions, testIndices, k) called.
@@ -2662,23 +2712,45 @@ function* foldDesign(foldIds) {
  * stage: it throws what the route says of it (the default: the error as it
  * is), or returns to leave the fold out. An error of onFold is the route's own
  * and passes as it is.
+ *
+ * `labelPath` fits a plsda() pipeline with several component counts:
+ *   plan         the pipeline's plan
+ *   counts(k)    the counts to fit in fold k
+ *   tooMany({ rows, cols }, k, count)
+ *                throws when these training rows and variables are too few
+ * onFold and onError then get the count as their last argument (none when the
+ * steps fail, which leaves out every count), and the predictions are labels.
  */
-async function refitFolds(template, dataset, design, onFold, onError = rethrow) {
+async function refitFolds(template, dataset, design, onFold, onError = rethrow, labelPath = null) {
   let k = -1;
   for (const { trainIndices, testIndices } of design) {
     k++;
-    let fitted = null;
-    let predictions;
+    let fold;
     try {
-      fitted = await template.fit(dataset.take(trainIndices));
-      predictions = await fitted.predict(dataset.take(testIndices));
+      fold = prepareFold(template, dataset.take(trainIndices), dataset.take(testIndices), labelPath);
     } catch (error) {
-      onError(error, fitted ? "predict" : "fit", k);
+      onError(error, "fit", k);
       continue;
-    } finally {
-      fitted?.dispose();
     }
-    await onFold(predictions, testIndices, k);
+    try {
+      for (const count of labelPath ? labelPath.counts(k) : [undefined]) {
+        let fitted = null;
+        let predictions;
+        try {
+          labelPath?.tooMany(fold, k, count);
+          fitted = await fold.fit(count);
+          predictions = await fitted.predict();
+        } catch (error) {
+          onError(error, fitted ? "predict" : "fit", k, count);
+          continue;
+        } finally {
+          fitted?.dispose();
+        }
+        await onFold(predictions, testIndices, k, count);
+      }
+    } finally {
+      fold.dispose();
+    }
   }
 }
 const rethrow = (error) => {
@@ -11318,7 +11390,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
  * depend on how many follow) classifies the held-out rows. Same result
  * object, scored on all held-out rows together, as the engine's route.
  */
-function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan) {
+async function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan) {
   const last = template.steps[template.steps.length - 1];
   const pre = template.steps.slice(0, -1);
   const classes = classMetric(requireClasses(dataset, "PLS-DA cross-validation"), dataset.classes, "accuracy").classOrder;
@@ -11326,40 +11398,19 @@ function crossValidateClassesByRefit(template, dataset, split, foldIds, names, s
   checkFlat(pre, dataset);
   const numFolds = Math.max(...foldIds) + 1;
   const outOfFold = Array.from({ length: last.components }, () => new Array(dataset.rows).fill(null));
-  for (let k = 0; k < numFolds; k++) {
-    const train = [];
-    const test = [];
-    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
-    if (!test.length) continue;
-    const trainSet = dataset.take(train);
-    const testSet = dataset.take(test);
-    const prepared = fitPreprocessing(pre, trainSet, plan.response);
-    try {
-      const X = prepared.handle ? engineCall("PREDICT_FAILED", () => chainRows(prepared.handle, testSet.X, testSet)) : testSet.X;
-      const limit = Math.min(trainSet.rows, prepared.cols);
-      if (last.components > limit) {
-        throw new PatworksError(
-          "COMPONENTS_UNAVAILABLE",
-          `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${trainSet.rows}, ${prepared.cols}) = ${limit}.`,
-        );
-      }
-      for (let a = 1; a <= last.components; a++) {
-        let model;
-        try {
-          model = xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), a, last.scale, last.algorithm);
-          const fold = JSON.parse(model.classes);
-          const codes = model.predict(X, testSet.rows);
-          test.forEach((row, j) => (outOfFold[a - 1][row] = fold[codes[j]]));
-        } catch (error) {
-          throw error instanceof PatworksError ? error : classError(error, "CV_FAILED");
-        } finally {
-          model?.free();
-        }
-      }
-    } finally {
-      prepared.handle?.free();
-    }
-  }
+  await refitFolds(template, dataset, foldDesign(foldIds), (labels, test, _, a) => test.forEach((row, j) => (outOfFold[a - 1][row] = labels[j])), rethrow, {
+    plan,
+    counts: () => outOfFold.map((_, a) => a + 1),
+    // All counts are reported, so the largest decides before any is fitted.
+    tooMany({ rows, cols }, k) {
+      const limit = Math.min(rows, cols);
+      if (last.components <= limit) return;
+      throw new PatworksError(
+        "COMPONENTS_UNAVAILABLE",
+        `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${rows}, ${cols}) = ${limit}.`,
+      );
+    },
+  });
   const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
   const scores = curve[scoring];
   // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
