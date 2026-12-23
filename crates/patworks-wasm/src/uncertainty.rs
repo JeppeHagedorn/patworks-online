@@ -834,6 +834,11 @@ fn latent_bootstrap_with(
             Value::Array(r.quantities.iter().map(|q| text(q.name())).collect()),
         ),
         ("keptColumns", p.counts(&r.kept_columns)),
+        // Not null after a step that computes features: keptColumns is empty.
+        (
+            "featureNames",
+            crate::plsfam::names_or_null(&r.feature_names),
+        ),
         (
             "jackknife",
             obj(vec![

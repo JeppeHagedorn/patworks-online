@@ -9,7 +9,9 @@ use patworks_core as core;
 use patworks_core::acquisition::{self, AcquisitionMethod};
 use patworks_core::json::Value;
 use patworks_core::sampling::{self, Distribution};
-use patworks_core::screening::{self, Choose, RankInput, Screen, Tolerance};
+use patworks_core::screening::{
+    self, Choose, ClassChoose, ClassRankInput, ErrorTolerance, RankInput, Screen, Tolerance,
+};
 use patworks_core::supervised_pipeline::Chain;
 use patworks_core::{covsel, recursive_pls, stability};
 use wasm_bindgen::prelude::*;
@@ -358,6 +360,43 @@ pub fn stability_summary(
 
 // -------------------------------------------------------------- screening
 
+fn pipelines_of(json: &str) -> Result<Vec<Chain>, JsError> {
+    parse(json)?
+        .as_array()
+        .ok_or_else(|| invalid("Pipelines must be a list."))?
+        .iter()
+        .map(|steps| Chain::from_json(steps).map_err(js_error))
+        .collect()
+}
+
+fn failed_count(e: &core::Error) -> Value {
+    obj(vec![
+        ("status", Value::String("failed".into())),
+        ("errorId", Value::String(e.id.into())),
+        ("errorMessage", Value::String(e.message.clone())),
+    ])
+}
+
+fn pipeline_outcome(
+    variables: Option<usize>,
+    support: &Option<Vec<usize>>,
+    counts: Vec<Value>,
+) -> String {
+    obj(vec![
+        ("numVariables", variables.map_or(Value::Null, count)),
+        ("support", support.as_deref().map_or(Value::Null, indices)),
+        ("counts", Value::Array(counts)),
+    ])
+    .to_json()
+}
+
+fn component_counts(components: &[f64]) -> Result<Vec<usize>, JsError> {
+    components
+        .iter()
+        .map(|c| whole("components", *c, 1))
+        .collect()
+}
+
 /// The screening of a list of pipelines (each a JSON list of steps,
 /// selectors included) followed by PLS with every count of `components`.
 #[wasm_bindgen]
@@ -380,34 +419,17 @@ impl ScreenRun {
         weights: &[f64],
         groups: &[u32],
     ) -> Result<ScreenRun, JsError> {
-        let value = parse(pipelines_json)?;
-        let list = value
-            .as_array()
-            .ok_or_else(|| invalid("Pipelines must be a list."))?;
-        let pipelines = list
-            .iter()
-            .map(Chain::from_json)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(js_error)?;
-        let components = components
-            .iter()
-            .map(|c| whole("components", *c, 1))
-            .collect::<Result<Vec<_>, _>>()?;
         Screen::new(
             matrix_of(x, rows, cols)?,
             y.to_vec(),
             (!axis.is_empty()).then(|| axis.to_vec()),
             &fold_ids.iter().map(|f| *f as usize).collect::<Vec<_>>(),
-            pipelines,
-            components,
+            pipelines_of(pipelines_json)?,
+            component_counts(components)?,
             scale,
             (!weights.is_empty()).then(|| weights.to_vec()),
         )
-        .and_then(|s| {
-            s.with_groups(
-                (!groups.is_empty()).then(|| groups.iter().map(|&g| g as usize).collect()),
-            )
-        })
+        .and_then(|s| s.with_groups(crate::orthogonal::groups_of(groups)))
         .map(ScreenRun)
         .map_err(js_error)
     }
@@ -452,19 +474,10 @@ impl ScreenRun {
                     ("slopeCV", num(m.slope_cv)),
                     ("foldRmse", numbers(&c.fold_rmse)),
                 ]),
-                Err(e) => obj(vec![
-                    ("status", Value::String("failed".into())),
-                    ("errorId", Value::String(e.id.into())),
-                    ("errorMessage", Value::String(e.message.clone())),
-                ]),
+                Err(e) => failed_count(e),
             })
             .collect();
-        Ok(obj(vec![
-            ("numVariables", o.num_variables.map_or(Value::Null, count)),
-            ("support", o.support.as_deref().map_or(Value::Null, indices)),
-            ("counts", Value::Array(counts)),
-        ])
-        .to_json())
+        Ok(pipeline_outcome(o.num_variables, &o.support, counts))
     }
 
     /// Out-of-fold predictions of pipeline `k` with its `c`-th count
@@ -478,6 +491,47 @@ impl ScreenRun {
     }
 }
 
+/// One model of a screen as its ranking reads it.
+struct RankedModel {
+    score: f64,
+    ratio: f64,
+    components: usize,
+    passed: bool,
+    folds: Vec<f64>,
+}
+
+/// `score` and `folds`: the names of the score and of its fold values.
+fn ranked_models(json: &str, score: &str, folds: &str) -> Result<Vec<RankedModel>, JsError> {
+    let value = parse(json)?;
+    let list = value
+        .as_array()
+        .ok_or_else(|| invalid("Models must be a list."))?;
+    let models = list.iter().map(|m| {
+        let f = |k: &str| m.get_ci(k).and_then(Value::as_f64).unwrap_or(f64::NAN);
+        let flag = |k: &str| m.get_ci(k).and_then(Value::as_bool) == Some(true);
+        RankedModel {
+            score: f(score),
+            ratio: if flag("ratioInfinite") {
+                f64::INFINITY
+            } else {
+                f("ratio")
+            },
+            components: f("components") as usize,
+            passed: flag("passed"),
+            folds: m
+                .get_ci(folds)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect())
+                .unwrap_or_default(),
+        }
+    });
+    Ok(models.collect())
+}
+
+fn ranks(rank: &[Option<usize>]) -> Value {
+    Value::Array(rank.iter().map(|v| v.map_or(Value::Null, count)).collect())
+}
+
 /// runScreen's Pareto front, sweet spot and rank of `models_json` (one
 /// `{ rmsecv, ratio, ratioInfinite, components, passed, foldRmse }` per
 /// model). `tolerance` is the fraction, or NaN for "1se".
@@ -488,34 +542,16 @@ pub fn rank_screen(
     max_ratio: f64,
     choose: &str,
 ) -> Result<String, JsError> {
-    let value = parse(models_json)?;
-    let list = value
-        .as_array()
-        .ok_or_else(|| invalid("Models must be a list."))?;
-    let models: Vec<RankInput> = list
-        .iter()
-        .map(|m| {
-            let f = |k: &str| m.get_ci(k).and_then(Value::as_f64).unwrap_or(f64::NAN);
-            let ratio = if m.get_ci("ratioInfinite").and_then(Value::as_bool) == Some(true) {
-                f64::INFINITY
-            } else {
-                f("ratio")
-            };
-            RankInput {
-                rmsecv: f("rmsecv"),
-                ratio,
-                components: f("components") as usize,
-                status_passed: m.get_ci("passed").and_then(Value::as_bool) == Some(true),
-                fold_rmse: m
-                    .get_ci("foldRmse")
-                    .and_then(|v| {
-                        v.as_array()
-                            .map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect())
-                    })
-                    .unwrap_or_default(),
-            }
+    let models = ranked_models(models_json, "rmsecv", "foldRmse")?
+        .into_iter()
+        .map(|m| RankInput {
+            rmsecv: m.score,
+            ratio: m.ratio,
+            components: m.components,
+            status_passed: m.passed,
+            fold_rmse: m.folds,
         })
-        .collect();
+        .collect::<Vec<_>>();
     let tolerance = if tolerance.is_nan() {
         Tolerance::OneStandardError
     } else {
@@ -531,18 +567,160 @@ pub fn rank_screen(
     Ok(obj(vec![
         ("isPareto", flags(&r.is_pareto)),
         ("inSweetSpot", flags(&r.in_sweet_spot)),
-        (
-            "rank",
-            Value::Array(
-                r.rank
-                    .iter()
-                    .map(|v| v.map_or(Value::Null, count))
-                    .collect(),
-            ),
-        ),
+        ("rank", ranks(&r.rank)),
         ("best", count(r.best)),
         ("minRmsecvModel", count(r.min_rmsecv_model)),
         ("minRmsecv", num(r.min_rmsecv)),
+        ("tolerance", num(r.tolerance)),
+        ("standardError", num(r.standard_error)),
+        ("limit", num(r.limit)),
+    ])
+    .to_json())
+}
+
+/// The screening of a list of pipelines followed by PLS-DA (screenPLSDA):
+/// as [`ScreenRun`], with class labels (a JSON list) for responses.
+#[wasm_bindgen]
+pub struct ClassScreenRun(Screen);
+
+#[wasm_bindgen]
+impl ClassScreenRun {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        pipelines_json: &str,
+        labels_json: &str,
+        x: &[f64],
+        rows: f64,
+        cols: f64,
+        axis: &[f64],
+        fold_ids: &[u32],
+        components: &[f64],
+        scale: bool,
+        algorithm: f64,
+        weights: &[f64],
+        groups: &[u32],
+    ) -> Result<ClassScreenRun, JsError> {
+        let options = core::Pls2Options {
+            scale,
+            algorithm: crate::classification::algorithm(algorithm)?,
+            ..core::Pls2Options::default()
+        };
+        Screen::classes(
+            matrix_of(x, rows, cols)?,
+            crate::classification::labels(labels_json)?,
+            (!axis.is_empty()).then(|| axis.to_vec()),
+            &fold_ids.iter().map(|f| *f as usize).collect::<Vec<_>>(),
+            pipelines_of(pipelines_json)?,
+            component_counts(components)?,
+            options,
+            (!weights.is_empty()).then(|| weights.to_vec()),
+        )
+        .and_then(|s| s.with_groups(crate::orthogonal::groups_of(groups)))
+        .map(ClassScreenRun)
+        .map_err(js_error)
+    }
+
+    /// The sorted classes, as JSON.
+    #[wasm_bindgen(getter)]
+    pub fn classes(&self) -> String {
+        self.0
+            .class_labels()
+            .map_or(Value::Null, |l| l.to_json())
+            .to_json()
+    }
+
+    #[wasm_bindgen(getter, js_name = numEvaluated)]
+    pub fn num_evaluated(&self) -> usize {
+        self.0.num_evaluated()
+    }
+
+    /// Evaluate the next pipeline; false once all are done.
+    pub fn step(&mut self) -> bool {
+        self.0.step()
+    }
+
+    /// Pipeline `k`: numVariables, support and per count { status,
+    /// errorId, errorMessage, metrics..., foldErrors }.
+    pub fn outcome(&self, k: usize) -> Result<String, JsError> {
+        let o = self
+            .0
+            .class_outcome(k)
+            .ok_or_else(|| invalid("That pipeline has not been evaluated."))?;
+        let counts = o
+            .counts
+            .iter()
+            .map(|c| match &c.result {
+                Ok(m) => obj(vec![
+                    ("status", Value::String("passed".into())),
+                    ("errorRateCal", num(m.error_rate_cal)),
+                    ("errorRateCV", num(m.error_rate_cv)),
+                    ("balancedErrorCV", num(m.balanced_error_cv)),
+                    ("accuracyCV", num(m.accuracy_cv)),
+                    ("balancedAccuracyCV", num(m.balanced_accuracy_cv)),
+                    ("rmsec", num(m.rmsec)),
+                    ("rmsecv", num(m.rmsecv)),
+                    ("ratio", num(m.ratio)),
+                    ("ratioInfinite", Value::Bool(m.ratio == f64::INFINITY)),
+                    ("foldErrors", numbers(&c.fold_errors)),
+                ]),
+                Err(e) => failed_count(e),
+            })
+            .collect();
+        Ok(pipeline_outcome(o.num_variables, &o.support, counts))
+    }
+
+    /// Out-of-fold classes of pipeline `k` with its `c`-th count, as
+    /// positions in `classes` (empty when that count failed).
+    pub fn predictions(&self, k: usize, c: usize) -> Vec<u32> {
+        self.0
+            .class_outcome(k)
+            .and_then(|o| o.counts.get(c))
+            .and_then(|c| c.oof.as_ref())
+            .map(|v| v.iter().map(|g| *g as u32).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// `rankScreen` of a PLS-DA screen: `{ balancedErrorCV, ratio,
+/// ratioInfinite, components, passed, foldErrors }` per model, `tolerance`
+/// an error rate added to the lowest, or NaN for "1se".
+#[wasm_bindgen(js_name = rankClassScreen)]
+pub fn rank_class_screen(
+    models_json: &str,
+    tolerance: f64,
+    max_ratio: f64,
+    choose: &str,
+) -> Result<String, JsError> {
+    let models = ranked_models(models_json, "balancedErrorCV", "foldErrors")?
+        .into_iter()
+        .map(|m| ClassRankInput {
+            balanced_error: m.score,
+            ratio: m.ratio,
+            components: m.components,
+            status_passed: m.passed,
+            fold_errors: m.folds,
+        })
+        .collect::<Vec<_>>();
+    let tolerance = if tolerance.is_nan() {
+        ErrorTolerance::OneStandardError
+    } else {
+        ErrorTolerance::Absolute(tolerance)
+    };
+    let r = screening::rank_classes(
+        &models,
+        tolerance,
+        max_ratio,
+        ClassChoose::parse(choose).map_err(js_error)?,
+    )
+    .map_err(js_error)?;
+    Ok(obj(vec![
+        ("isPareto", flags(&r.is_pareto)),
+        ("inSweetSpot", flags(&r.in_sweet_spot)),
+        ("rank", ranks(&r.rank)),
+        ("best", count(r.best)),
+        ("minErrorModel", count(r.min_error_model)),
+        ("minError", num(r.min_error)),
         ("tolerance", num(r.tolerance)),
         ("standardError", num(r.standard_error)),
         ("limit", num(r.limit)),

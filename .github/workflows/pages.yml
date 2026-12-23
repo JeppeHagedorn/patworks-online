@@ -156,6 +156,11 @@ jobs:
       # wave 10: one contract for steps and models
       - name: Every step before every model on every route, against the manual refit and the recorded behaviour
         run: node tools/check_contract.mjs
+      # wave 10: composite steps, and the screen for classes
+      - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand
+        run: node tools/check_compose.mjs
+      - name: screenPLSDA against NumPy and crossValidate
+        run: node tools/check_screen_plsda.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API

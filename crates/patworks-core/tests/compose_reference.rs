@@ -454,7 +454,10 @@ fn values_that_are_not_finite_are_refused() {
         .fit_transform(&mixtures, &share, None)
         .unwrap();
     let own = alone.transform(&new).unwrap_err();
-    assert_eq!((own.id, own.row), ("patworks:preprocessing:NonPositivePathLength", Some(1)));
+    assert_eq!(
+        (own.id, own.row),
+        ("patworks:preprocessing:NonPositivePathLength", Some(1))
+    );
     assert_eq!((e.id, e.row), (own.id, own.row));
     assert!(e.message.contains("Branch \"a\"") && e.message.contains("row 1"));
     // At the fit: a step that refuses its own NaN is the branch's output
@@ -484,6 +487,7 @@ fn values_that_are_not_finite_are_refused() {
             .unwrap_err();
         println!("{e:?}");
         assert_eq!(e.id, "patworks:compose:InvalidOutput");
+        assert_eq!(e.row, Some(if own { 1 } else { 0 }), "{e:?}");
         assert!(e.message.contains("Branch \"a\""), "{}", e.message);
     }
     // No gaps, even with an imputer in the branch.
@@ -492,7 +496,7 @@ fn values_that_are_not_finite_are_refused() {
     let e = union(r#"{"step":"FittedImputer"}"#)
         .fit_transform(&gaps, &b.y, None)
         .unwrap_err();
-    assert_eq!(e.id, "MATLAB:validators:mustBeFinite");
+    assert_eq!((e.id, e.row), ("MATLAB:validators:mustBeFinite", Some(3)));
     let (fitted, _) = union(r#"{"step":"SNV"}"#)
         .fit_transform(&b.x, &b.y, None)
         .unwrap();
@@ -555,6 +559,67 @@ fn components_are_bounded_by_the_widest_output() {
         .0
         .portable_stages();
     assert!(portable.is_err());
+}
+
+/// A branch whose own steps widen its columns: the bound of the component
+/// count follows the branch inside, and every fold is the parts by hand.
+#[test]
+fn a_branch_can_widen_its_own_columns() {
+    let b = beer();
+    let inner = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"p","steps":[{"step":"SNV"}]},
+        {"name":"q","steps":[{"step":"VectorNormalizer"}]},
+        {"name":"r","steps":"passthrough"}]}"#;
+    let picked = [0, 150, 300, 450];
+    let four = columns(&b.x, &picked);
+    let union = chain(&format!("[{inner}]"));
+    assert_eq!(union.widest_output(4), 12);
+    // One branch: 3 columns become 9, and a fourth is passed on.
+    let nested = chain(&format!(
+        r#"[{{"step":"ColumnTransformer","Remainder":"passthrough","Branches":[
+            {{"name":"wide","columns":[0,1,2],"steps":[{inner}]}}]}}]"#
+    ));
+    assert_eq!(nested.widest_output(4), 10);
+    // More components than the four columns; 11 are beyond the bound.
+    let count = 6;
+    let r = cross_validate_chain(&four, &b.y, None, &nested, &b.folds, &PLS, count).unwrap();
+    let e = cross_validate_chain(&four, &b.y, None, &nested, &b.folds, &PLS, 11).unwrap_err();
+    assert_eq!(e.id, "patworks:regression:TooManyComponents", "{e:?}");
+    // By hand: each part fitted on the training rows, joined, PLS on them.
+    let three = columns(&four, &[0, 1, 2]);
+    let fourth = columns(&four, &[3]);
+    let snv = chain(r#"[{"step":"SNV"}]"#);
+    let unit = chain(r#"[{"step":"VectorNormalizer"}]"#);
+    for fold in 0..5 {
+        let (test, train): (Vec<usize>, Vec<usize>) =
+            (0..b.x.rows).partition(|&i| b.folds[i] == fold);
+        let y: Vec<f64> = train.iter().map(|&i| b.y[i]).collect();
+        let (s, zs) = snv
+            .fit_transform(&three.select_rows(&train), &y, None)
+            .unwrap();
+        let (g, zg) = unit
+            .fit_transform(&three.select_rows(&train), &y, None)
+            .unwrap();
+        let joined = |s: Mat, g: Mat, rows: &[usize]| {
+            beside(
+                &beside(&beside(&s, &g), &three.select_rows(rows)),
+                &fourth.select_rows(rows),
+            )
+        };
+        let z = joined(zs, zg, &train);
+        let new = three.select_rows(&test);
+        let z_test = joined(
+            s.transform(&new).unwrap(),
+            g.transform(&new).unwrap(),
+            &test,
+        );
+        let model = Pls::fit(&z, &y, count, false).unwrap();
+        let hand = model.predict(&z_test).unwrap();
+        for (k, &i) in test.iter().enumerate() {
+            let got = r.out_of_fold_predictions.row(count - 1)[i];
+            assert_eq!(got.to_bits(), hand[k].to_bits(), "fold {fold}, row {i}");
+        }
+    }
 }
 
 /// Class labels are no responses: refused before anything is fitted, at the

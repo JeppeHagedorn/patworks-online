@@ -139,8 +139,9 @@ impl SupervisedPreprocessor {
         .to_json()
     }
 
-    /// What every orthogonal filter learned, as JSON: inputColumns and the
-    /// fitted properties (`FittedFilter::to_json`).
+    /// What every orthogonal filter learned, as JSON: branch, inputColumns
+    /// and inputNames (as in `selectors`) and the fitted properties
+    /// (`FittedFilter::to_json`).
     #[wasm_bindgen(getter)]
     pub fn filters(&self) -> String {
         Value::Array(
@@ -148,15 +149,16 @@ impl SupervisedPreprocessor {
                 .filters
                 .iter()
                 .map(|f| {
-                    let mut members = vec![(
-                        "inputColumns".to_string(),
-                        Value::Array(
-                            f.input_columns
-                                .iter()
-                                .map(|c| Value::Number(*c as f64))
-                                .collect(),
+                    let columns = f.input_columns.iter().map(|c| Value::Number(*c as f64));
+                    let branch = f.branch.clone().map_or(Value::Null, Value::String);
+                    let mut members = vec![
+                        ("branch".to_string(), branch),
+                        ("inputColumns".to_string(), Value::Array(columns.collect())),
+                        (
+                            "inputNames".to_string(),
+                            crate::plsfam::names_or_null(&f.input_names),
                         ),
-                    )];
+                    ];
                     members.extend(f.fitted.to_json(false).members().iter().cloned());
                     Value::Object(members)
                 })

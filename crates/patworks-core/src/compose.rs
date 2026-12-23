@@ -681,7 +681,8 @@ fn check_output(name: &str, x: &Mat) -> Result<()> {
         Some(i) => Err(Error::new(
             INVALID_OUTPUT,
             format!("Branch \"{name}\": NaN or infinite values in row {i} (0-based)."),
-        )),
+        )
+        .at_row(i)),
         None => Ok(()),
     }
 }
@@ -696,7 +697,8 @@ pub(crate) fn require_finite(what: &str, x: &Mat) -> Result<()> {
             format!(
                 "{what} takes no missing or infinite values: row {i} (0-based). Fill gaps in a step before it."
             ),
-        )),
+        )
+        .at_row(i)),
         None => Ok(()),
     }
 }

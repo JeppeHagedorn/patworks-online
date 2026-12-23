@@ -351,8 +351,14 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   check("a described pipeline refits to the same predictions bit for bit", pa.values.every((v, i) => v === pb.values[i]));
   a.dispose();
   b.dispose();
-  const bands = await outcome(() => pw.pipeline(pw.spectralBandFeatures({ bands: [[1150, 1250]] }), pw.mlr()).fit(cal));
-  check("SpectralBandFeatures is refused as a pipeline step (fit it with pw.fitStep)", bands.error?.code === "INVALID_STEP");
+  const bandStep = () => pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]], measures: ["area", "height"] });
+  const bands = await pw.pipeline(bandStep(), pw.mlr()).fit(cal);
+  const alone = await pw.fitStep(bandStep(), cal);
+  const onBands = await pw.pipeline(pw.mlr()).fit(await alone.transform(cal));
+  const [together, byHand] = [(await bands.predict(testSet)).values, (await onBands.predict(await alone.transform(testSet))).values];
+  check("SpectralBandFeatures as a pipeline step: the predictions of MLR on pw.fitStep's features, bit for bit", together.length === 20 && together.every((v, i) => v === byHand[i]));
+  check("... and the model's features are named as fitStep names them", bands.features.map((f) => f.name).join() === alone.featureNames.join() && bands.keptColumns === null);
+  for (const f of [bands, alone, onBands]) f.dispose();
   const pre = await outcome(() => pw.preprocess(cal, [pw.snipBaseline()]));
   check("preprocess() refuses the extras steps with INVALID_OPTION", pre.error?.code === "INVALID_OPTION");
   const typo = await outcome(() => pw.snipBaseline({ maxHalfwidht: 3 }));
@@ -644,8 +650,25 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     interval.error?.code === "INVALID_OPTION" && /do not take SNIPBaseline yet/.test(interval.error.message),
     interval.error?.message,
   );
-  const bands = await outcome(() => pw.pipeline(pw.spectralBandFeatures({ bands: [[1150, 1250]] }), pw.mlr()).describe());
-  check("SpectralBandFeatures in a pipeline: the refusal points to pw.fitStep", bands.error?.code === "INVALID_STEP" && bands.error.message.includes("pw.fitStep("), bands.error?.message);
+  // Band features in a cross-validation: every fold by hand.
+  {
+    const bandStep = () => pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]] });
+    const template = pw.pipeline(pw.snv(), bandStep(), pw.pls({ components: 2 }));
+    const described = template.describe();
+    check("SpectralBandFeatures in a pipeline: describe() resolves its options", described[1].op === "SpectralBandFeatures" && described[1].BaselineCorrection === true && described[1].BandNames.join() === "Band1,Band2", JSON.stringify(described[1]));
+    const cv = await pw.crossValidate(template, cal, { folds: 5 });
+    let worst = 0;
+    for (let k = 0; k < 5; k++) {
+      const rows = (test) => cal.take(cal.ids.flatMap((_, i) => ((i % 5 === k) === test ? [i] : [])));
+      const snv = await pw.fitSteps([pw.snv()], rows(false));
+      const step = await pw.fitStep(bandStep(), snv.transformed);
+      const model = await pw.pipeline(pw.pls({ components: 2 })).fit(await step.transform(snv.transformed));
+      const values = (await model.predict(await step.transform(await snv.transform(rows(true))))).values;
+      values.forEach((v, j) => (worst = Math.max(worst, Math.abs(v - cv.predictions.values[k + 5 * j]))));
+      for (const f of [snv, step, model]) f.dispose();
+    }
+    check("SpectralBandFeatures in crossValidate: every fold as SNV, the bands and PLS fitted by hand on its training rows (difference 0)", worst === 0, String(worst));
+  }
   for (const make of [() => pw.gaussianSmoother({ positionUnits: "index" }), () => pw.lowessSmoother({ positionUnits: "index" }), () => pw.psplineSmoother({ numKnots: 30, positionUnits: "index" })]) {
     const fitted = await pw.fitStep(make(), cal);
     const axis = fitted.properties.FittedAxis;

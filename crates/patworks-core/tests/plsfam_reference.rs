@@ -519,7 +519,7 @@ fn fold_pls_selector_against_numpy() {
         1e-10,
     );
     let (fitted, xs) = chain.fit_transform(&b.x, &b.y, Some(&b.axis)).unwrap();
-    assert_eq!(fitted.kept, usizes(get(p, "kept")));
+    assert_eq!(fitted.layout.columns, Some(usizes(get(p, "kept"))));
     let model = Pls::fit(&xs, &b.y, 3, false).unwrap();
     let test = model
         .predict(&fitted.transform(&b.x_test).unwrap())
@@ -999,6 +999,6 @@ fn selection_narrower_on_all_rows_than_in_every_fold_still_cross_validates() {
         "RMSEC with 3 LV on a 2-variable selection"
     );
     let (fitted, _) = chain.fit_transform(&x, &y, None).unwrap();
-    assert_eq!(fitted.kept, usizes(get(c, "allRowsKept")));
+    assert_eq!(fitted.layout.columns, Some(usizes(get(c, "allRowsKept"))));
     println!("selection narrower on all rows: worst {:e}", worst.0);
 }

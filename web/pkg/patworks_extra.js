@@ -1734,6 +1734,45 @@ export function rankScreen(models_json, tolerance, max_ratio, choose) {
     }
 }
 
+/**
+ * `rankScreen` of a PLS-DA screen: `{ balancedErrorCV, ratio,
+ * ratioInfinite, components, passed, foldErrors }` per model, `tolerance`
+ * an error rate added to the lowest, or NaN for "1se".
+ * @param {string} models_json
+ * @param {number} tolerance
+ * @param {number} max_ratio
+ * @param {string} choose
+ * @returns {string}
+ */
+export function rankClassScreen(models_json, tolerance, max_ratio, choose) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(models_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(choose, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.rankClassScreen(retptr, ptr0, len0, tolerance, max_ratio, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr3 = r0;
+        var len3 = r1;
+        if (r3) {
+            ptr3 = 0; len3 = 0;
+            throw takeObject(r2);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export_0(deferred4_0, deferred4_1, 1);
+    }
+}
+
 function _assertClass(instance, klass) {
     if (!(instance instanceof klass)) {
         throw new Error(`expected instance of ${klass.name}`);
@@ -3555,6 +3594,160 @@ export class ClassOutput {
             return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
+const ClassScreenRunFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_classscreenrun_free(ptr >>> 0, 1));
+/**
+ * The screening of a list of pipelines followed by PLS-DA (screenPLSDA):
+ * as [`ScreenRun`], with class labels (a JSON list) for responses.
+ */
+export class ClassScreenRun {
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        ClassScreenRunFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_classscreenrun_free(ptr, 0);
+    }
+    /**
+     * Out-of-fold classes of pipeline `k` with its `c`-th count, as
+     * positions in `classes` (empty when that count failed).
+     * @param {number} k
+     * @param {number} c
+     * @returns {Uint32Array}
+     */
+    predictions(k, c) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.classscreenrun_predictions(retptr, this.__wbg_ptr, k, c);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU32FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @returns {number}
+     */
+    get numEvaluated() {
+        const ret = wasm.classscreenrun_numEvaluated(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @param {string} pipelines_json
+     * @param {string} labels_json
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} axis
+     * @param {Uint32Array} fold_ids
+     * @param {Float64Array} components
+     * @param {boolean} scale
+     * @param {number} algorithm
+     * @param {Float64Array} weights
+     * @param {Uint32Array} groups
+     */
+    constructor(pipelines_json, labels_json, x, rows, cols, axis, fold_ids, components, scale, algorithm, weights, groups) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(pipelines_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(labels_json, wasm.__wbindgen_export_1, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_1);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_1);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_1);
+            const len4 = WASM_VECTOR_LEN;
+            const ptr5 = passArrayF64ToWasm0(components, wasm.__wbindgen_export_1);
+            const len5 = WASM_VECTOR_LEN;
+            const ptr6 = passArrayF64ToWasm0(weights, wasm.__wbindgen_export_1);
+            const len6 = WASM_VECTOR_LEN;
+            const ptr7 = passArray32ToWasm0(groups, wasm.__wbindgen_export_1);
+            const len7 = WASM_VECTOR_LEN;
+            wasm.classscreenrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, scale, algorithm, ptr6, len6, ptr7, len7);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            ClassScreenRunFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Evaluate the next pipeline; false once all are done.
+     * @returns {boolean}
+     */
+    step() {
+        const ret = wasm.classscreenrun_step(this.__wbg_ptr);
+        return ret !== 0;
+    }
+    /**
+     * The sorted classes, as JSON.
+     * @returns {string}
+     */
+    get classes() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.classscreenrun_classes(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Pipeline `k`: numVariables, support and per count { status,
+     * errorId, errorMessage, metrics..., foldErrors }.
+     * @param {number} k
+     * @returns {string}
+     */
+    outcome(k) {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.classscreenrun_outcome(retptr, this.__wbg_ptr, k);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr1 = r0;
+            var len1 = r1;
+            if (r3) {
+                ptr1 = 0; len1 = 0;
+                throw takeObject(r2);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_0(deferred2_0, deferred2_1, 1);
         }
     }
 }
@@ -12690,7 +12883,7 @@ export class ScreenRun {
      * @returns {number}
      */
     get numEvaluated() {
-        const ret = wasm.screenrun_numEvaluated(this.__wbg_ptr);
+        const ret = wasm.classscreenrun_numEvaluated(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
@@ -12751,7 +12944,7 @@ export class ScreenRun {
      * @returns {boolean}
      */
     step() {
-        const ret = wasm.screenrun_step(this.__wbg_ptr);
+        const ret = wasm.classscreenrun_step(this.__wbg_ptr);
         return ret !== 0;
     }
     /**
@@ -13582,8 +13775,9 @@ export class SupervisedPreprocessor {
         }
     }
     /**
-     * What every orthogonal filter learned, as JSON: inputColumns and the
-     * fitted properties (`FittedFilter::to_json`).
+     * What every orthogonal filter learned, as JSON: branch, inputColumns
+     * and inputNames (as in `selectors`) and the fitted properties
+     * (`FittedFilter::to_json`).
      * @returns {string}
      */
     get filters() {
@@ -13791,7 +13985,9 @@ export class SupervisedPreprocessor {
         return ret >>> 0;
     }
     /**
-     * @returns {Float64Array}
+     * The axis of the outputs; undefined for a chain fitted without one and
+     * where not every output has a value.
+     * @returns {Float64Array | undefined}
      */
     get axis() {
         try {
@@ -13799,15 +13995,20 @@ export class SupervisedPreprocessor {
             wasm.supervisedpreprocessor_axis(retptr, this.__wbg_ptr);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var v1 = getArrayF64FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            let v1;
+            if (r0 !== 0) {
+                v1 = getArrayF64FromWasm0(r0, r1).slice();
+                wasm.__wbindgen_export_0(r0, r1 * 8, 8);
+            }
             return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
     /**
-     * @returns {Uint32Array}
+     * The input column of every output; undefined after a step that
+     * computes features (see `features`).
+     * @returns {Uint32Array | undefined}
      */
     get kept() {
         try {
@@ -13815,8 +14016,33 @@ export class SupervisedPreprocessor {
             wasm.supervisedpreprocessor_kept(retptr, this.__wbg_ptr);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
-            var v1 = getArrayU32FromWasm0(r0, r1).slice();
-            wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+            let v1;
+            if (r0 !== 0) {
+                v1 = getArrayU32FromWasm0(r0, r1).slice();
+                wasm.__wbindgen_export_0(r0, r1 * 4, 4);
+            }
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * After a step that computes features, the outputs as JSON: name,
+     * branch, column and axis (null where an output has none). Undefined
+     * otherwise: `kept` says it all.
+     * @returns {string | undefined}
+     */
+    get features() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.supervisedpreprocessor_features(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            let v1;
+            if (r0 !== 0) {
+                v1 = getStringFromWasm0(r0, r1).slice();
+                wasm.__wbindgen_export_0(r0, r1 * 1, 1);
+            }
             return v1;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
@@ -13845,7 +14071,9 @@ export class SupervisedPreprocessor {
         }
     }
     /**
-     * What every selector chose, as JSON: kind, inputColumns, support,
+     * What every selector chose, those of branches at their place, as JSON:
+     * kind, branch (null outside one), inputColumns (empty after a step that
+     * computes features, where inputNames has the names; else null), support,
      * scores, selectedIntervals, bestComponents, details (CARS, MC-UVE and
      * SPA: their fitted properties; non-finite numbers as null, "Infinity"
      * or "-Infinity").
