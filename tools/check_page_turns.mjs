@@ -10,7 +10,8 @@
 //     entry is there afterwards. Either during a fit: refused, as it would name
 //     the model just left;
 //   - a control pressed (web/press.js) while a result, another tab's change, a
-//     decision whose log came free or a card's own worker writes to the page:
+//     decision or a split whose log came free, another file that is opened, or a
+//     card's own worker writes to the page:
 //     nothing is written until the press is over, the press counts, and what
 //     waited is on screen when it does. A press that never ends holds nothing up
 //     for longer than five seconds.
@@ -915,6 +916,202 @@ section("a control pressed while something else writes to the page", async () =>
     const free = await until(page, comes);
     await page.mouse.up();
     check("the mouse down on plain text holds no result back", free < 1500 || free);
+    await page.context().close();
+  }
+});
+
+section("a control pressed while the calibration and test rows change, or another file is opened", async () => {
+  /** What the change writes, as far as it is there (the card's own parts are, once it was opened). */
+  const seen = (page) => page.evaluate(() => {
+    const [banner, proposal, blind] = ["split-banner", "split-proposal", "blind"].map((id) => document.getElementById(id));
+    return JSON.stringify(["split-line", "split-status", "split-banner-text", "blind-status", "script-files", "lede", "tile-rmsecv"].map((id) => document.getElementById(id)?.textContent ?? null).concat(banner.hidden, proposal?.hidden ?? null, blind.checked));
+  });
+  const ticked = (page, id) => page.isChecked(`#${id}`);
+  const open = async (width, how) => {
+    const context = await newContext({ viewport: { width, height: 900 }, hasTouch: how === "touch" });
+    const page = await openPage(context);
+    await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" }); // (which Safari lacks)
+    return page;
+  };
+  const apply = async (page, size) => {
+    await propose(page, size);
+    await page.click("#split-apply");
+    await splitSaid(page);
+    await idle(page);
+  };
+  /** `ask` for the change while the logs `names` are held; `first` happens, they come free, and `then` happens, while the label of `box` is down. */
+  const pressed = async (page, names, ask, box, { how = "mouse", first, then } = {}) => {
+    const log = names.length ? await holder(page.context(), ...names) : null;
+    await page.bringToFront();
+    await ask();
+    await page.waitForTimeout(150);
+    const before = await seen(page);
+    let during;
+    const [still, drawn, atClick] = await pressWhile(page, `label[for="${box}"]`, async () => {
+      await first?.();
+      await log?.release();
+      await page.waitForTimeout(400);
+      await then?.();
+      during = await seen(page);
+    }, { x: 30, how });
+    return { press: [still, drawn, atClick !== null], calm: during === before };
+  };
+  const counts = { press: [true, 0, true], calm: true };
+  const freed = (page) => page.evaluate(async () => (await navigator.locks.query()).held.filter(({ name }) => name.startsWith("patworks-online:")).length);
+
+  for (const width of [820, 1024]) for (const how of ["mouse", "touch"]) for (const what of ["applied", "left"]) {
+    const page = await open(width, how);
+    if (what === "applied") await propose(page, 7);
+    else {
+      await apply(page, 7);
+      await page.check("#split-confirm");
+    }
+    const from = await inUse(page);
+    const shows = await ticked(page, "show-test");
+    let locks;
+    const outcome = await pressed(page, ["beer:split"], () => page.click(what === "applied" ? "#split-apply" : "#split-restore"), "show-test", { how, then: async () => (locks = await freed(page)) });
+    const status = await splitSaid(page);
+    await idle(page);
+    check(`at ${width} px, a split ${what} whose log comes free while Show test is pressed by ${how}: nothing moves or is said until the click, no log is held for it, the click counts, and the roles change`, [outcome, locks, (await ticked(page, "show-test")) !== shows, /^(Split applied|The file's roles are back)/.test(status) || status, (await inUse(page)) !== from], [counts, 0, true, true, true]);
+    await page.context().close();
+  }
+  {
+    // Beer is locked, its results on screen; the split comes with a blind test set of its own, which this click was not for.
+    const page = await open(1024);
+    await page.check("#blind");
+    await click(page, "reveal");
+    await idle(page);
+    await propose(page, 7);
+    const outcome = await pressed(page, ["beer:split"], () => page.click("#split-apply"), "blind");
+    await splitSaid(page);
+    await idle(page);
+    check("the word Blind pressed to switch blind mode off as a blind split is stored: the test set of the split stays hidden", [outcome, await ticked(page, "blind"), await text(page, "tile-rmsep"), /~/.test(await inUse(page)) || (await inUse(page))], [counts, true, "hidden", true]);
+    await page.context().close();
+  }
+  {
+    // Refused once its log is free.
+    const page = await open(1024);
+    await apply(page, 6);
+    await propose(page, 7);
+    const from = await inUse(page);
+    const outcome = await pressed(page, [from], async () => {
+      await page.click("#split-apply");
+      await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+          throw new DOMException("full", "QuotaExceededError");
+        };
+      });
+    }, "show-test");
+    const status = await splitSaid(page);
+    check("a split that turns out not to fit in the storage while Show test is pressed: said after the click, which counts", [outcome, /^Not applied: this browser's storage is full/.test(status) || status, await inUse(page)], [counts, true, from]);
+    await page.context().close();
+  }
+  const csv = { name: "other.csv", mimeType: "text/csv", buffer: SPECTRA };
+  /** The same rows as instrument files with their table of references. */
+  const instrument = () => {
+    const rows = SPECTRA.toString().split("\n").slice(1).map((line) => line.split(","));
+    const lines = (y) => ["##JCAMP-DX=4.24", "##DATA TYPE=NEAR INFRARED SPECTRUM", "##XUNITS=NANOMETERS", "##YUNITS=ABSORBANCE", "##NPOINTS=12", "##FIRSTX=1000", "##LASTX=1110", "##XFACTOR=1", "##YFACTOR=1", "##XYPOINTS=(XY..XY)", ...y.map((v, j) => `${1000 + 10 * j}, ${Number(v).toFixed(6)}`), "##END=", ""];
+    return [
+      ...rows.map(([id, , , ...y]) => ({ name: `${id}.jdx`, mimeType: "text/plain", buffer: Buffer.from([`##TITLE=${id}`, ...lines(y)].join("\n")) })),
+      { name: "table.csv", mimeType: "text/csv", buffer: Buffer.from(["id,role,y", ...rows.map(([id, role, y]) => `${id},${role},${y}`)].join("\n")) },
+    ];
+  };
+  /** Choose other spectra, which are not read to the end before read() (their key, a digest, is the last thing asked for). */
+  const choose = async (page, files) => {
+    await page.evaluate(() => {
+      const digest = crypto.subtle.digest;
+      const go = new Promise((resolve) => (globalThis.readOn = resolve));
+      crypto.subtle.digest = async function (...args) {
+        await go;
+        return digest.apply(this, args);
+      };
+    });
+    await page.setInputFiles("#spectra-open", files);
+    await page.waitForTimeout(500);
+  };
+  const openSpectraLater = async (page) => {
+    await choose(page, csv);
+    await read(page);
+  };
+  const read = async (page) => {
+    await page.evaluate(() => globalThis.readOn());
+    await page.waitForTimeout(300);
+  };
+  for (const what of ["applied", "left"]) {
+    // A file opened meanwhile stays: the split, which is stored, does not take the page away from it.
+    const page = await open(1024);
+    if (what === "applied") await propose(page, 7);
+    else {
+      await apply(page, 7);
+      await page.check("#split-confirm");
+    }
+    await pressed(page, ["beer:split"], async () => {
+      await page.click(what === "applied" ? "#split-apply" : "#split-restore");
+      await choose(page, csv);
+    }, "show-test", { first: () => read(page) });
+    const status = await splitSaid(page);
+    await idle(page);
+    const file = (await inUse(page)).split("-")[0];
+    await click(page, "study-beer");
+    await idle(page);
+    check(`a file opened, then a split ${what}, while Show test is pressed: the file stays on screen, the card says so, and beer then opens ${what === "applied" ? "with the split" : "with its own roles"}`, [file, /Another study was opened meanwhile and stays on screen; .* opens this way from now on\.$/.test(status) || status, (await inUse(page)).includes("~")], ["csv", true, what === "applied"]);
+    await page.context().close();
+  }
+  for (const [what, prepare] of [["beer blind", (page) => page.check("#blind")], ["a split of beer in use", (page) => apply(page, 7)]]) {
+    for (const [width, box, files, key] of [[820, "show-test", csv, "csv"], [820, "blind", csv, "csv"], [1024, "show-test", instrument(), "spectra"], [1024, "blind", csv, "csv"]]) {
+      const page = await open(width);
+      await prepare(page);
+      await idle(page);
+      const outcome = await pressed(page, [], () => choose(page, files), box, { first: () => read(page) });
+      await page.waitForFunction(() => /^Opened /.test(document.getElementById("file-status").textContent), null, { timeout: 15000 });
+      await idle(page);
+      check(`at ${width} px, ${what}, ${files.length ? "instrument files" : "another file"} opened while the word of #${box} is pressed: nothing of it is written until the click, which counts`, [outcome, (await inUse(page)).split("-")[0]], [counts, key]);
+      await page.context().close();
+    }
+  }
+  {
+    // It waits for a saved analysis that is being read; that one is refused while the control is pressed.
+    const page = await open(1024);
+    await page.check("#blind");
+    await idle(page);
+    const broken = () => page.setInputFiles("#analysis-open", analysis(Buffer.from("no JSON"), "broken.json"));
+    await broken(); // (the status line, which does not wait, then says the same twice and moves nothing)
+    await settled(page, "broken.json");
+    const outcome = await pressed(page, [], async () => {
+      await page.evaluate(() => {
+        const text = File.prototype.text;
+        const go = new Promise((resolve) => (globalThis.analysisOn = resolve));
+        File.prototype.text = async function (...args) {
+          if (this.name.endsWith(".json")) await go;
+          return text.apply(this, args);
+        };
+      });
+      await broken();
+      await openSpectraLater(page);
+    }, "show-test", { first: () => page.evaluate(() => globalThis.analysisOn()) });
+    await idle(page);
+    check("another file that waited for a saved analysis, which is refused while Show test is pressed: it comes after the click, which counts", [outcome, (await inUse(page)).split("-")[0]], [counts, "csv"]);
+    await page.context().close();
+  }
+  for (const file of [false, true]) {
+    // A split that waited for the file's own roles to be unblinded comes back when Lock is stored; not over a file opened meanwhile.
+    const page = await open(1024);
+    const other = await openPage(page.context());
+    await apply(other, 7);
+    await page.check("#blind");
+    await idle(page);
+    await page.reload();
+    await ready(page);
+    const from = await inUse(page);
+    const outcome = await pressed(page, ["beer"], async () => {
+      await click(page, "reveal");
+      if (file) await choose(page, csv);
+    }, "show-test", { first: () => file && read(page) });
+    if (file) await page.waitForTimeout(500);
+    else await page.waitForFunction(() => globalThis.patworksPage.split().key.includes("~"), null, { timeout: 5000 }).catch(() => {});
+    await idle(page);
+    if (file) check("the same with another file opened just before: that file stays on screen", [from, outcome, (await inUse(page)).split("-")[0]], ["beer", counts, "csv"]);
+    else check("the file's roles locked, whose log comes free while Show test is pressed: the split chosen for it comes back after the click, which counts", [from, outcome, (await inUse(page)).includes("~")], ["beer", counts, true]);
     await page.context().close();
   }
 });

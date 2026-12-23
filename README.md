@@ -374,7 +374,8 @@ its result comes.
 
 While a button, a link, a checkbox or a chart is pressed (with a finger also a
 field or a list), nothing else is written into the page: the result of a fit, what
-another tab decided, a decision whose log came free, the storage warning and the
+another tab decided, a decision whose log came free, a split applied or left (also
+one refused at the last moment), another file or beer opened, the storage warning and the
 answers of the cards and of scripts wait until the press is over (`web/press.js`).
 They are written in the click itself, before the button does its work, so *Lock*
 locks the model you then see; a checkbox gets the state you chose, whether you
@@ -384,7 +385,8 @@ five seconds in any case.
 
 A result can still move the buttons after you have aimed and before the finger
 lands: the press then misses its button and is lost without a message. So wait for the result of one change before you press
-*Exclude sample* or *Exclude range* for the next. Splits, opened files, the line
+*Exclude sample* or *Exclude range* for the next. The proposal of a split, what the
+status line says of a file that is read or refused, the line
 about the offline copy and the bar of an outdated page do not wait for a press,
 nor does the monitoring page. The rule is checked in Chromium, with a mouse, the
 space bar and an emulated touch; it has not been tried on a real iPad or in
@@ -6854,7 +6856,8 @@ node tools/check_glucose.mjs
   an exclusion, a restore or a saved analysis that cross, one is refused with the
   reason and none is lost; Lock and blind mode off leave their entry also when
   the page is left before the log is free, and wait for a fit under way; and a
-  control pressed while a result, another tab's change, a log that comes free or a
+  control pressed while a result, another tab's change, a log that comes free (for a
+  decision or a split), another file or a
   card's worker would write to the page stays where it is and gets its click.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
