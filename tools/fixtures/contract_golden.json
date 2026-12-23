@@ -1756,12 +1756,12 @@
     "cv, pcr": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
     "cv, mlr": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d 7c3713c2",
     "cv, plsda": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !f7215ce8",
-    "cv, simca": "!bb28c18d !5c86cb5e !05d19e21 !e2560b15 !89e13b7a !9512d5c9 !13ed1146",
-    "cv, knn": "!bb28c18d !5c86cb5e !05d19e21 !e2560b15 !89e13b7a !9512d5c9 e3d0391d",
-    "cv, discriminantAnalysis": "!bb28c18d !5c86cb5e !05d19e21 !e2560b15 !89e13b7a !9512d5c9 cc9054a8",
-    "cv, knnRegression": "!bb28c18d !5c86cb5e !05d19e21 !e2560b15 !89e13b7a !9512d5c9 917c0614",
-    "cv, cls": "!bb28c18d !4f06536a !b1c1495d !e2560b15 !1b5a56b6 !751652a5 5afd0d4b",
-    "cv, pacls": "!bb28c18d !4f06536a !b1c1495d !e2560b15 !1b5a56b6 !751652a5 5afd0d4b",
+    "cv, simca": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 !13ed1146",
+    "cv, knn": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 e3d0391d",
+    "cv, discriminantAnalysis": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 cc9054a8",
+    "cv, knnRegression": "!bb28c18d !5c86cb5e !05d19e21 !92d5af51 !4f44051e !900bae46 917c0614",
+    "cv, cls": "!bb28c18d !4f06536a !b1c1495d !92d5af51 !e7f1f0fa !aec323e6 5afd0d4b",
+    "cv, pacls": "!bb28c18d !4f06536a !b1c1495d !92d5af51 !e7f1f0fa !aec323e6 5afd0d4b",
     "cv, cls(library)": "!bb28c18d !4f06536a !b1c1495d !d39c11fc !4f9bc201 !daa18090 !da6c070d",
     "cv, pacls(library)": "!bb28c18d !4f06536a !b1c1495d !d39c11fc !4f9bc201 !daa18090 !da6c070d",
     "cv, huberPls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !3d5327c8",
@@ -2175,11 +2175,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "selectSamples measures the spectra alone, but RecursivePLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
-  },
-  "1b5a56b6": {
-   "code": "FLAT_SPECTRUM",
-   "id": null,
-   "message": "Training rows without r 0: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "1bb21b0a": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2771,6 +2766,11 @@
    "id": "patworks:regression:ConformalEstimator",
    "message": "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier. (patworks:regression:ConformalEstimator)"
   },
+  "4f44051e": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting \"r 0\" from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
+  },
   "4f9bc201": {
    "code": "AXIS_MISMATCH",
    "id": "patworks:estimator:FeatureMismatch",
@@ -3131,11 +3131,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [NON_FINITE_OUTPUT]: Fitting without GroupLabels \"g2\": OPLEC gave NaN or infinite values in row r8: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "751652a5": {
-   "code": "FLAT_SPECTRUM",
-   "id": null,
-   "message": "Training rows of fold 1 of 4 (without r 0, r 4, r 8, … 9 rows): SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
-  },
   "753c99c8": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3386,11 +3381,6 @@
    "id": null,
    "message": "SRSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
-  "89e13b7a": {
-   "code": "FLAT_SPECTRUM",
-   "id": null,
-   "message": "Training rows without \"r 0\": SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
-  },
   "89f00791": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3421,6 +3411,11 @@
    "id": null,
    "message": "patworks.featureSelection.SRSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
+  "900bae46": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting fold 1 of 4 (\"r 0\", \"r 4\", \"r 8\", … 9 rows) from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
+  },
   "907aaed6": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3436,15 +3431,15 @@
    "id": null,
    "message": "IntervalPLSSelector is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
   },
+  "92d5af51": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting GroupLabels \"g0\" from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
+  },
   "9405dc85": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "VIPSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "9512d5c9": {
-   "code": "FLAT_SPECTRUM",
-   "id": null,
-   "message": "Training rows of fold 1 of 4 (without \"r 0\", \"r 4\", \"r 8\", … 9 rows): SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "9557e29f": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3670,6 +3665,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "glsw is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
+  },
+  "aec323e6": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting fold 1 of 4 (r 0, r 4, r 8, … 9 rows) from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "af89fbe3": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4241,11 +4241,6 @@
    "id": null,
    "message": "AddNoise is an augmenter, not a step of fitSteps(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
   },
-  "e2560b15": {
-   "code": "FLAT_SPECTRUM",
-   "id": null,
-   "message": "Training rows without GroupLabels \"g0\": SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
-  },
   "e26c5acd": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4335,6 +4330,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FittedImputer is not available before the HuberPLS model here: only pls(), pcr() and mlr() pipelines pass the rows' missing values through their steps (a port limitation; PATworks' Pipeline takes it before any model). Otherwise fit pw.fittedImputer() on its own and transform the data first. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "e7f1f0fa": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Predicting r 0 from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
   "e82f6ba1": {
    "code": "UNSUPPORTED_PIPELINE",

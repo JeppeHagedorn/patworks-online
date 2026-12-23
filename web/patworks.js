@@ -2615,6 +2615,10 @@ function foldName(dataset, { split, foldIds, names }, k, { training = false, quo
   return `${training ? "of " : ""}fold ${k + 1} of ${Math.max(...foldIds) + 1} (${without}${rows})`;
 }
 
+/** What failed in a fold, for the front of a message: its training rows, or predicting the rows it holds out. */
+const foldStage = (dataset, folds, k, stage, quote = false) =>
+  stage === "fit" ? `Training rows ${foldName(dataset, folds, k, { training: true, quote })}` : `Predicting ${foldName(dataset, folds, k, { quote })} from the other rows`;
+
 /** An engine message that numbers a fold (0-based), naming it. */
 const nameFolds = (message, dataset, folds) =>
   message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, k) => `${t}raining rows ${foldName(dataset, folds, Number(k), { training: true })}`);
@@ -12117,10 +12121,10 @@ function neighborsOf(fitted, dataset) {
   }
 }
 
-/** What crossValidate of a native classifier and of knnRegression() says of a failing fold: its training rows, then the error. */
-const trainingRowsFailure = (dataset, folds) => (error, _, k) => {
+/** What crossValidate of a native classifier and of knnRegression() says of a failing fold: the rows that failed, then the error. */
+const foldFailure = (dataset, folds) => (error, stage, k) => {
   if (!(error instanceof PatworksError)) throw error;
-  throw new PatworksError(error.code, `Training rows ${foldName(dataset, folds, k, { training: true, quote: true })}: ${error.message}`, error.details);
+  throw new PatworksError(error.code, `${foldStage(dataset, folds, k, stage, true)}: ${error.message}`, error.details);
 };
 
 /** One classification metric of labels that may be "not assigned" (NaN where undefined). */
@@ -12178,7 +12182,7 @@ async function crossValidateNative(template, dataset, options, plan) {
     });
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
   };
-  await refitFolds(template, dataset, foldDesign(foldIds), onFold, trainingRowsFailure(dataset, { split, foldIds, names }));
+  await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }));
   const metrics = nativeScores(truth, labels);
   const warnings = leakWarnings(dataset, { split, foldIds, names });
   let simcaCounts = {};
@@ -12314,7 +12318,7 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   const split = resolveSplit(dataset.rows, options, names.length);
   checkInput(plan, dataset);
   const foldIds = splitFoldIds(dataset, split, names);
-  const values = await outOfFold(template, dataset, foldIds, trainingRowsFailure(dataset, { split, foldIds, names }));
+  const values = await outOfFold(template, dataset, foldIds, foldFailure(dataset, { split, foldIds, names }));
   const rmse = Math.sqrt(values.reduce((s, v, i) => s + (dataset.y[i] - v) ** 2, 0) / dataset.rows);
   return {
     ...split,
@@ -16284,9 +16288,9 @@ async function crossValidateMixture(template, dataset, options, plan) {
   checkInput(plan, dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
   const foldIds = splitFoldIds(dataset, split, names);
-  const values = await outOfFold(template, dataset, foldIds, (error, _, k) => {
+  const values = await outOfFold(template, dataset, foldIds, (error, stage, k) => {
     const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
-    throw new PatworksError(cvCode(typed.code), `Training rows ${foldName(dataset, { split, foldIds, names }, k, { training: true })}: ${typed.message}`, typed.details);
+    throw new PatworksError(cvCode(typed.code), `${foldStage(dataset, { split, foldIds, names }, k, stage)}: ${typed.message}`, typed.details);
   });
   const rmseOf = (truth, predicted) => Math.sqrt(truth.reduce((t, v, i) => t + (v - predicted[i]) ** 2, 0) / truth.length);
   const full = await template.fit(dataset);
@@ -17243,8 +17247,7 @@ const isRefitFitted = (model) =>
 /** What the routes of this section say of a failing fold: what was done, for which rows; `details.fold` is its number (0-based). */
 const refitFailure = (dataset, folds) => (error, stage, k) => {
   const e = error instanceof PatworksError ? error : regressorError(error, stage === "fit" ? "CV_FAILED" : "PREDICT_FAILED");
-  const what = foldName(dataset, folds, k);
-  throw new PatworksError(e.code, stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`, { ...(e.details ?? {}), fold: k });
+  throw new PatworksError(e.code, stage === "fit" ? `Fitting without ${foldName(dataset, folds, k)}: ${e.message}` : `${foldStage(dataset, folds, k, stage)}: ${e.message}`, { ...(e.details ?? {}), fold: k });
 };
 
 /**

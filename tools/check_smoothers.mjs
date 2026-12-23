@@ -452,6 +452,21 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     check(`multiBlockRegressor predict, ${name}: the same`, asked.error?.message === joined.error?.message && asked.error?.code === code, shown(asked));
     blocks.dispose();
   }
+  // A held-out row the fitted steps cannot correct is no fault of the training rows.
+  const held = spectra("cal-", n, { row: 3, of: (v) => -v });
+  const flatRow = spectra("cal-", n, { row: 1, of: () => 2 });
+  const classed = new pw.Dataset({ ...flatRow, classes: flatRow.ids.map((_, i) => (i % 2 ? "a" : "b")), className: "class" });
+  for (const [name, model, step, data, id, code] of [
+    ["knnRegression", pw.knnRegression({ neighbors: 3 }), pw.oplec({ numComponents: 2 }), held, "cal-3", "NON_FINITE_OUTPUT"],
+    ["cls", pw.cls({ algorithm: "ls" }), pw.oplec({ numComponents: 2 }), held, "cal-3", "NON_FINITE_OUTPUT"],
+    ["knn", pw.knn({ neighbors: 3 }), pw.savgol({ window: 3, polyOrder: 1 }), classed, "cal-1", "FLAT_SPECTRUM"],
+  ]) {
+    // Fold 1 holds the row out, so its training rows are sound.
+    const foldIds = data.ids.map((v, i) => (v === id ? 1 : 2 + (i % 2)));
+    const steps = name === "knn" ? [step, pw.snv()] : [step];
+    const cv = await outcome(() => pw.crossValidate(pw.pipeline(...steps, model), data, { foldIds }));
+    check(`crossValidate of ${name}(): a held-out row that fails is a failing prediction`, named(cv, code, id, new RegExp(`^Predicting ${id} from the other rows: `)), shown(cv));
+  }
 }
 {
   // Review round 1: refusals outside the supported paths, and FittedAxis without an axis.
