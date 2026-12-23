@@ -9577,58 +9577,23 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
   const labelsOf = [];
   for (let g = 0; g < candidates.length; g++) {
     const steps = candidates[g];
-    // Per count: the labels of each split, or the failure.
-    const perCount = components.map(() => ({ labels: [], failed: null }));
-    for (let k = 0; k < splits.length; k++) {
-      const { trainIndices, testIndices } = splits[k];
-      const trainSet = dataset.take(trainIndices);
-      const testSet = dataset.take(testIndices);
-      let prepared;
-      try {
-        prepared = fitPreprocessing(steps, trainSet, plans[g].response);
-      } catch (error) {
-        if (!record) throw error;
-        perCount.forEach((p) => (p.failed ??= failure(error)));
-        continue;
-      }
-      try {
-        let X;
-        try {
-          X = prepared.handle ? engineCall("PREDICT_FAILED", () => chainRows(prepared.handle, testSet.X, testSet)) : testSet.X;
-        } catch (error) {
-          if (!record) throw error;
-          perCount.forEach((p) => (p.failed ??= failure(error)));
-          continue;
-        }
-        const limit = Math.min(trainSet.rows, prepared.cols);
-        components.forEach((a, c) => {
-          if (perCount[c].failed) return;
-          if (a > limit) {
-            const error = workflowError("patworks:regression:TooManyComponents", `NumComponents (${a}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
-            if (!record) throw error;
-            perCount[c].failed = failure(error);
-            return;
-          }
-          let fitted;
-          try {
-            fitted = xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), a, model.scale, model.algorithm);
-            const fold = JSON.parse(fitted.classes);
-            perCount[c].labels[k] = Array.from(fitted.predict(X, testSet.rows), (code) => fold[code]);
-          } catch (error) {
-            const typed = error instanceof PatworksError ? error : classError(error, "CV_FAILED");
-            if (!record) throw typed;
-            perCount[c].failed = failure(typed);
-          } finally {
-            fitted?.free();
-          }
-        });
-      } finally {
-        prepared.handle?.free();
-      }
-    }
+    // Per count: the labels of each split, or its first failure.
+    const perCount = new Map(components.map((a) => [a, { labels: [], failed: null }]));
+    const onError = (error, _stage, _k, count) => {
+      if (!record) throw error;
+      for (const p of count === undefined ? perCount.values() : [perCount.get(count)]) p.failed ??= failure(error);
+    };
+    await refitFolds({ steps: [...steps, model] }, dataset, splits, (labels, _, k, count) => (perCount.get(count).labels[k] = labels), onError, {
+      plan: plans[g],
+      counts: () => components.filter((a) => !perCount.get(a).failed),
+      tooMany({ rows, cols }, k, count) {
+        const limit = Math.min(rows, cols);
+        if (count > limit) throw workflowError("patworks:regression:TooManyComponents", `NumComponents (${count}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
+      },
+    });
     for (let c = 0; c < components.length; c++) {
       const row = { candidate: g, numComponents: components[c], passed: false, meanScore: NaN, pooledScore: NaN, selectionScore: NaN, rank: null, errorId: "", errorMessage: "", foldScores: [] };
-      const p = perCount[c];
+      const p = perCount.get(components[c]);
       if (p.failed) {
         Object.assign(row, p.failed);
       } else {
