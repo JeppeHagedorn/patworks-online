@@ -594,6 +594,16 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
+  /** PATworks' validateSpectralView: such a filter would make a prediction depend on the specimens predicted with it. */
+  samplesInView: {
+    ...invalid,
+    id: "patworks:regression:SpectralView",
+    reason: "rows",
+    applies: (s) => s.mixesRows,
+    message: (s, _, where) => `Filter wavelengths (dimension: 2) in ${where}, to predict each specimen independently: ${s.as} with dimension 1 filters along the samples. (patworks:regression:SpectralView)`,
+    upstream: true,
+    opens: null,
+  },
   chainInView: {
     ...invalid,
     id: "patworks:regression:SpectralView",
@@ -737,7 +747,7 @@ export const ROUTES = {
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
-  sportView: { model: null, refuse: ["chainInView"], where: "a sport() view" },
+  sportView: { model: null, refuse: ["samplesInView", "chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, refuse: ["groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
   domainInvariantPls: { model: null, refuse: ["groupsInTarget"], where: "domainInvariantPls()" },

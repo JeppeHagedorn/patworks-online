@@ -632,6 +632,8 @@ console.log("\nWith selectors, orthogonal filters, smoothers and the main line's
   truth("splitConformal of a kernelPls pipeline fits and predicts", !!conformal.value, conformal.error?.message);
   for (const [what, run, id] of [
     ["a SPORT view with OSC", async () => pw.sport({ views: [[pw.osc()]] }), "patworks:regression:SpectralView"],
+    ["a SPORT view with SavGol along the samples", async () => pw.sport({ views: [[], [pw.snv(), pw.savgol({ window: 5, polyOrder: 2, dimension: 1 })]] }), "patworks:regression:SpectralView"],
+    ["a SPORT view with SavGol along the samples, as a recipe spells it", async () => pw.sport({ views: [[{ op: "SG", Window: 5, PolyOrder: 2, Dimension: 1 }]] }), "patworks:regression:SpectralView"],
     ["a SPORT view with SNIPBaseline", async () => pw.sport({ views: [[pw.snipBaseline()]] }), "patworks:regression:SpectralView"],
     ["huberPls before cls()", async () => P(pw.huberPls(), pw.cls()), null],
     ["knnRegression() before huberPls", async () => P(pw.knnRegression(), pw.huberPls()), null],
