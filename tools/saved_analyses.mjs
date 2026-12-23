@@ -12,8 +12,14 @@ export const idle = (page) => page.waitForFunction(() => globalThis.patworksPage
 export async function openPage(browser, url, errors) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, acceptDownloads: true });
   const page = await context.newPage();
-  page.on("pageerror", (error) => errors.push(error.message));
-  page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
+  // Printed as they happen too, so that the output shows during which check; with every load of a file that failed or was
+  // broken off, and the navigations, which break off what a page is still loading.
+  const note = (text) => console.log(`note ${new Date().toISOString().slice(11, 23)} ${page.url()}: ${text}`);
+  const failed = (text) => (errors.push(text), note(text));
+  page.on("pageerror", (error) => failed(error.message));
+  page.on("console", (message) => message.type() === "error" && failed(message.text()));
+  page.on("requestfailed", (request) => note(`${request.url()} did not load (${request.resourceType()}): ${request.failure()?.errorText}`));
+  page.on("framenavigated", (frame) => frame === page.mainFrame() && note("navigated"));
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
   await idle(page);
