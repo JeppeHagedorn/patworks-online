@@ -1783,6 +1783,12 @@ const excludedNow = (target) => target.evaluate(() => globalThis.patworksPage.nu
     [/strip a leading apostrophe/.test(readme), /remove\nthe first character of a text cell only where it is an apostrophe followed by\n`=`, `\+`, `-`, `@`, a tab, a carriage return or another apostrophe/.test(readme), /`pw\.datasets\.fromCSV`\nreads spectra and cannot read them/.test(readme)],
     [false, true, true],
   );
+  const moves = /A result can still move the buttons[^]*?\n\n(- [^]*?)\n\n/.exec(readme) ?? ["", ""];
+  check(
+    "the README says that a result can still move the buttons that exclude, what to do, and names the selected sample, the preprocessing, the blind-mode log and a full storage among the cases, not as a complete list",
+    [/wait for the result/.test(moves[0]), /not a complete\s+list/.test(moves[0]), ...[/a sample is selected/, /preprocessing/, /number of entries/, /201st entry/, /storage is full/].map((named) => named.test(moves[1]))],
+    Array(7).fill(true),
+  );
 }
 
 // ------------------------------------------------------------------
