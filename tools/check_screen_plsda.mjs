@@ -7,7 +7,10 @@
 //   - the assertions of PATworks' ScreenPLSDATest (its spectra come from
 //     MATLAB's randn, so on spectra made here in the same way): every model is
 //     its pipeline cross-validated, "1se", default folds, refused inputs;
-//   - what is refused, and that no step ever sees the numeric references.
+//   - modelOptions against the pipelines with these options, and the choice of
+//     folds;
+//   - what is refused, and that no step ever sees the numeric references;
+//   - in screenPLS too, a model without a finite ratio has no rank.
 //
 //   node tools/check_screen_plsda.mjs
 //
@@ -179,6 +182,87 @@ const rebuilt = (s, id) => pw.pipeline(...Object.values(s.plan[s.models[id].pipe
   const other = new pw.Dataset({ ...d, y: Float64Array.from(d.y, () => NaN) });
   const blind = await pw.screenPLSDA({ scatter: [null, pw.snv()] }, [1, 2, 3], other, { refit: false });
   check("the numeric references are not read: without any, the same table", same(blind.models, s.models));
+}
+
+// ------------------------------------------------------------ options
+
+section("modelOptions and folds");
+{
+  const stages = { a: [null, pw.savgol({ window: 11, polyOrder: 2, derivative: 1 })] };
+  const split = { method: "venetian", folds: 5 };
+  const run = (modelOptions) => pw.screenPLSDA(stages, [1, 2, 3], beerClasses, { ...split, modelOptions });
+  const plain = await run({});
+  const scaled = await run({ scale: true, algorithm: 2 });
+  const template = (s, m, options) => pw.pipeline(...[s.plan[m.pipelineId].steps.a].filter(Boolean), pw.plsda({ components: m.numComponents, ...options }));
+  /** For how many of the six models crossValidate of the pipeline with `options` gives the screen's held-out classes. */
+  const agreeing = async (s, options) => {
+    let count = 0;
+    for (const m of s.models) count += same((await pw.crossValidate(template(s, m, options), beerClasses, split)).predictions.labels, s.elitePool.outOfFoldPredictions[s.elitePool.modelIds.indexOf(m.modelId)]);
+    return count;
+  };
+  const [own, without] = [await agreeing(scaled, { scale: true, algorithm: 2 }), await agreeing(scaled, {})];
+  check(`scale: the held-out classes are those of plsda({ scale: true }) in ${own} of 6 models; the unscaled pipelines agree in ${without} only`, own === 6 && without < 6 && (await agreeing(plain, {})) === 6);
+  // IKPLS 1 and 2 are one model by two ways of computing it: equal to rounding, not in every bit.
+  const first = await run({ scale: true, algorithm: 1 });
+  const numbers = (s) => s.models.flatMap((m) => [m.rmsec, m.rmsecv]);
+  const apart = Math.max(...numbers(scaled).map((v, k) => Math.abs(v - numbers(first)[k])));
+  check(`algorithm: 1 and 2 differ in the last bits (${apart.toExponential(1)}), 1 is the default`, apart > 0 && apart <= 1e-12 && same(numbers(first), numbers(await run({ scale: true }))));
+  const best = scaled.models[scaled.bestModelId];
+  const refit = await template(scaled, best, { scale: true, algorithm: 2 }).fit(beerClasses);
+  const model = scaled.bestEstimator.steps.at(-1);
+  check("bestEstimator is fitted with the options", model.scale === true && model.algorithm === 2 && model.components === best.numComponents && same(scaled.bestEstimator.scores, refit.scores) && !same(scaled.bestEstimator.scores, plain.bestEstimator.scores), JSON.stringify(model));
+  for (const f of [refit, plain.bestEstimator, scaled.bestEstimator, first.bestEstimator]) f.dispose();
+}
+{
+  // The rare class in every third row: three venetian folds leave it out of a training set, three stratified ones do not.
+  const base = spectra(30, 20, 21);
+  const d = new pw.Dataset({ ...base, classes: base.ids.map((_, i) => (i % 3 ? "a" : "b")), groups: base.ids.map((_, i) => `g${i}`), groupName: "batch" });
+  const run = (options, data = d) => pw.screenPLSDA({ a: [null] }, [1], data, { refit: false, ...options });
+  const design = async (options, data = d) => (await pw.makeSplits(data, { method: "stratified", labels: true, ...options })).foldIds;
+  for (const [options, wanted] of [
+    [{}, { numFolds: 5 }],
+    [{ folds: 3 }, { numFolds: 3 }],
+    [{ splitSeed: 9 }, { numFolds: 5, seed: 9 }],
+    [{ method: "stratified", folds: 4, splitSeed: 9 }, { numFolds: 4, seed: 9 }],
+  ]) check(`${JSON.stringify(options)}: stratified folds, those of makeSplits(${JSON.stringify(wanted)})`, same((await run(options)).foldIds, await design(wanted)));
+  check("folds and splitSeed change the folds", !same(await design({ numFolds: 5 }), await design({ numFolds: 5, seed: 9 })));
+  check("another design by its name or blockSize", same((await run({ method: "venetian" })).foldIds, d.ids.map((_, i) => i % 5)) && same((await run({ blockSize: 2 })).foldIds, d.ids.map((_, i) => Math.floor(i / 2) % 5)));
+  await refused('... with { method: "venetian", folds: 3 } a class is missing', () => run({ method: "venetian", folds: 3 }), "NO_SUCCESSFUL_CANDIDATES", null, /MissingTrainingClass/);
+  // Groups of three rows, a class each: 4 groups of the rarer class.
+  const third = (i) => Math.floor(i / 3);
+  const grouped = new pw.Dataset({ ...d, classes: d.ids.map((_, i) => (third(i) % 3 ? "a" : "b")), groups: d.ids.map((_, i) => `g${third(i)}`) });
+  const g = await run({ method: "stratified", groups: true }, grouped);
+  check('groups with method "stratified": whole groups, no more folds than a class has groups (4)', g.numFolds === 4 && same(g.foldIds, await design({ numFolds: 4, groups: true }, grouped)) && d.ids.every((_, i) => g.foldIds[i] === g.foldIds[3 * third(i)]));
+  await refused("more stratified folds than the smallest class has rows", () => run({ folds: 11 }), "INVALID_SPLIT", "patworks:modelSelection:InsufficientClasses");
+  await refused("a number of folds that is none", () => run({ folds: 2.5 }), "INVALID_SPLIT", null, /folds must be a whole number/);
+  await refused("foldIds and a method", () => run({ method: "stratified", foldIds: d.ids.map((_, i) => i % 5) }), "INVALID_SPLIT", null, /not both/);
+}
+
+// ------------------------------------------------------------ no finite ratio
+
+section("A model that fits the calibration rows exactly (RMSEC 0)");
+{
+  // Rows of whole numbers, the last the response, the class whether it is above 1.
+  const tiny = (rows) =>
+    new pw.Dataset({
+      name: "tiny", X: Float64Array.from(rows.flatMap((r) => r.slice(0, 3))), y: Float64Array.from(rows, (r) => r[3]), axis: Float64Array.of(1, 2, 3), axisName: "x", axisUnit: "nm", responseName: "y", responseUnit: "",
+      ids: rows.map((_, i) => `s${i}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, i) => i), classes: rows.map((r) => (r[3] > 1 ? "A" : "B")), className: "Class",
+    });
+  const stages = { a: [null, pw.meanCenter()] };
+  // Pipelines: raw, centred. In every case the ratio of two models is infinite.
+  const CASES = {
+    screenPLS: [[[0, 3, 0, 2], [0, 3, 2, 0], [0, 3, 2, 0], [2, 2, 1, 2], [0, 1, 2, 2], [2, 3, 2, 0]], [2, 3]],
+    screenPLSDA: [[[3, 0, 0, 1], [3, 0, 3, 3], [2, 2, 0, 0], [2, 2, 0, 1], [3, 0, 3, 3], [2, 2, 3, 2]], [1, 3]],
+  };
+  for (const [name, [rows, exact]] of Object.entries(CASES)) {
+    const s = await pw[name](stages, [1, 2], tiny(rows), { refit: false });
+    const finite = [0, 1, 2, 3].filter((i) => !exact.includes(i));
+    check(`${name}: models ${exact.join(" and ")} have ratio Infinity and rank null, the others ranks 1 and 2`, s.models.every((m) => m.status === "passed") && same(where(s.models.map((m) => ({ infinite: m.ratio === Infinity })), "infinite"), exact) && exact.every((i) => s.models[i].rank === null) && same(finite.map((i) => s.models[i].rank).sort(), [1, 2]), JSON.stringify(s.models.map((m) => [m.ratio, String(m.rank)])));
+    check("... and no place in the elite pool", same([...s.elitePool.modelIds].sort(), finite) && finite.includes(s.bestModelId), JSON.stringify(s.elitePool.modelIds));
+  }
+  const none = tiny([[2, 1, 2, 3], [1, 1, 3, 3], [2, 3, 3, 1], [0, 3, 2, 1], [2, 3, 3, 1], [1, 1, 3, 3]]);
+  await refused("a screen in which every ratio is infinite, saying that and not that the models failed", () => pw.screenPLS(stages, [1, 2], none), "NO_SUCCESSFUL_CANDIDATES", "patworks:modelSelection:NoSuccessfulCandidates", /^None of the 4 screened models can be ranked\. 4 ran but fit the calibration rows exactly \(RMSEC 0\)/);
+  await refused("... with a pipeline that fails beside them", () => pw.screenPLS({ a: [null, pw.pca({ numComponents: 1 })] }, [2], none), "NO_SUCCESSFUL_CANDIDATES", null, /None of the 2 .* 1 ran but .* 1 failed\. First failure \[patworks:regression:TooManyComponents\]/);
 }
 
 // ------------------------------------------------------------ refusals

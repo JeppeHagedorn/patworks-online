@@ -2097,6 +2097,14 @@ export function resolveSteps(steps) {
 /** An engine message about a step or about one in a branch. */
 const STEP_ERROR = /patworks:(?:(?:preprocessing|compose|decomposition):|data:SpectralAxis)/;
 
+/** An engine message with the id of the row it counts ("row 3 (0-based)" or "Row 3 (0-based)"), and `ids`, that id in a list (undefined for no row). */
+function withRowId(message, dataset) {
+  const row = /\b(row) (\d+) \(0-based\)/i.exec(message);
+  const id = dataset?.ids[Number(row?.[2])];
+  // A function, as an id may hold "$&", which a replacement string expands.
+  return id === undefined ? { text: message, ids: undefined } : { text: message.replace(row[0], () => `${row[1]} ${id}`), ids: [id] };
+}
+
 /**
  * A preprocessing error from the engine, with the offending rows' ids. `failed`
  * is the code of a branch whose output is not finite: what the call was doing.
@@ -2106,26 +2114,24 @@ function preprocessError(error, dataset, query, failed = "CV_FAILED") {
   // A row of the query spectra (a bootstrap's queryX) has a form of its own, so
   // that it is not taken for a calibration row (Error::in_query in the engine).
   const asked = query && /query row (\d+) \(counted from 0\)/.exec(message);
-  const row = asked || /row (\d+) \(0-based\)/.exec(message);
-  const ids = row ? [(asked ? query : dataset).ids[Number(row[1])]] : undefined;
-  // A function, as an id may hold "$&", which a replacement string expands.
-  const text = row ? message.replace(row[0], () => `${asked ? "query " : ""}row ${ids[0]}`) : message;
+  const { text, ids } = asked ? { text: message.replace(asked[0], () => `query row ${query.ids[Number(asked[1])]}`), ids: [query.ids[Number(asked[1])]] } : withRowId(message, dataset);
   if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
-    const step = /(\w+) is undefined for a flat/.exec(message)?.[1] ?? "SNV";
-    return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat ${asked ? "query " : ""}spectra: ${ids?.join(", ")}.`, { ids });
+    const [, branches, step] = /((?:Branch "\w+": )*)(\w+) is undefined for a flat/.exec(message) ?? [null, "", "SNV"];
+    return new PatworksError("FLAT_SPECTRUM", `${branches}${step} is undefined for flat ${asked ? "query " : ""}spectra: ${ids?.join(", ")}.`, { ids });
   }
   if (/patworks:preprocessing:(NonFiniteOutput|NonPositivePathLength)/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   const unseen = "patworks:preprocessing:UnseenGroup";
   if (message.includes(unseen)) {
     return new PatworksError("INVALID_STEP", `${text.replace(` (${unseen})`, "")} groupCenterStep({ unseenGroup: "centroid" }) centres such rows by the mean of the group centres, and mode: "centroid" all rows. (${unseen})`, { ids, id: unseen });
   }
-  const noAxis = "patworks:data:SpectralAxis";
-  if (message.includes(noAxis)) {
+  const noAxis = ["patworks:data:SpectralAxis", "patworks:preprocessing:NoAxis"].find((id) => message.includes(id));
+  if (noAxis) {
     // The data have an axis, so a step has computed features before the one that needs it.
     const { axis } = dataset;
     const rising = axis[1] > axis[0];
-    const monotone = axis.every((v, j) => j === 0 || (rising ? v > axis[j - 1] : v < axis[j - 1]));
-    return new PatworksError("INVALID_STEP", monotone ? `${text.replace(` (${noAxis})`, "")} The features of pca(), spectralBandFeatures(), columnTransformer() or featureUnion() may stand at no wavelength; put the step before them or in a branch. (${noAxis})` : text, { ids, id: noAxis });
+    const usable = noAxis.endsWith("NoAxis") ? axis.every(Number.isFinite) : axis.every((v, j) => j === 0 || (rising ? v > axis[j - 1] : v < axis[j - 1]));
+    const what = text.replace(` (${noAxis})`, "").replace("the data has no axis", "the columns that reach the step have none");
+    return new PatworksError("INVALID_STEP", usable ? `${what} The features of pca(), spectralBandFeatures(), columnTransformer() or featureUnion() may stand at no wavelength; put the step before them or in a branch. (${noAxis})` : text, { ids, id: noAxis });
   }
   // An orthogonal filter's or a composite's error: its typed code, the PATworks id in details.id.
   return filterError(text) ?? composedError(text, failed, ids) ?? new PatworksError("INVALID_STEP", text, ids && { ids });
@@ -4187,7 +4193,8 @@ export const oplec = (options) => smootherStep("OPLEC", options);
 /** Area, height and peak position of bands: { bands: [[low, high], ...] (axis units), bandNames, measures: ["area", "height", "position"], baselineCorrection = true }. A step before a model, or fitted on its own with pw.fitStep. */
 export const spectralBandFeatures = (options) => smootherStep("SpectralBandFeatures", options);
 
-function smootherError(error, fallback) {
+/** An engine error of fitStep or of a step it fitted, typed by its PATworks id (kept in details.id), with the row of `dataset` at fault. */
+function smootherError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
@@ -4195,9 +4202,10 @@ function smootherError(error, fallback) {
     const trapped = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
     return new PatworksError(trapped ? "ENGINE_FAILED" : fallback, trapped ? `The WebAssembly engine failed (${message}); reload to start it afresh.` : message);
   }
+  const { text, ids } = withRowId(message, dataset);
   const option =
     /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
-  return new PatworksError(option ? "INVALID_OPTION" : id === "patworks:preprocessing:MissingResponse" ? "MISSING_RESPONSE" : fallback, message, { id });
+  return new PatworksError(option ? "INVALID_OPTION" : id === "patworks:preprocessing:MissingResponse" ? "MISSING_RESPONSE" : fallback, text, { id, ...(ids ? { ids } : {}) });
 }
 
 /** Details JSON as JS values: per-row matrices as arrays of Float64Array, per-row numbers as a Float64Array. */
@@ -4267,7 +4275,7 @@ class FittedStep {
     try {
       X = Float64Array.from(handle.transform(dataset.X, dataset.rows));
     } catch (error) {
-      throw smootherError(error, "TRANSFORM_FAILED");
+      throw smootherError(error, "TRANSFORM_FAILED", dataset);
     }
     this.warnings = JSON.parse(handle.warnings);
     const bands = this.op === "SpectralBandFeatures";
@@ -4294,7 +4302,7 @@ class FittedStep {
     try {
       return { ids: dataset.ids.slice(), ...smootherDetails(handle.details(dataset.X, dataset.rows)) };
     } catch (error) {
-      throw smootherError(error, "TRANSFORM_FAILED");
+      throw smootherError(error, "TRANSFORM_FAILED", dataset);
     }
   }
 
@@ -4326,7 +4334,7 @@ export function fitStep(...args) {
     if (item !== "smoother") {
       throw new PatworksError(
         "INVALID_OPTION",
-        `fitStep takes a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; for the other preprocessing steps use pw.preprocess.`,
+        `fitStep takes a step of ${Object.values(SMOOTHER_STEPS).map((s) => `${s.factory}()`).join(", ")}; fit other preprocessing steps with pw.fitSteps([step], dataset).`,
       );
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fitStep needs a dataset.");
@@ -4349,7 +4357,7 @@ export function fitStep(...args) {
         Float64Array.from(dataset.axis),
       );
     } catch (error) {
-      throw smootherError(error, "FIT_FAILED");
+      throw smootherError(error, "FIT_FAILED", dataset);
     }
     return new FittedStep(handle, op, dataset);
   };
@@ -20171,7 +20179,8 @@ const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.
  * Returns models (one row per pipeline and count: modelId, pipelineId, the
  * stage labels, plan columns, recipe, family, varSelection, numComponents,
  * numVariables, rmsec, rmsecv, ratio, r2Cal, r2CV, biasCV, sepCV, syxCV,
- * slopeCV, isPareto, inSweetSpot, rank, status, errorId, errorMessage),
+ * slopeCV, isPareto, inSweetSpot, rank (null for a model that failed or
+ * whose ratio is not finite), status, errorId, errorMessage),
  * bestModelId, minRmsecvModelId, bestEstimator, elitePool, thresholds,
  * plan, stageNames, stageLabels, summary, bestScore, bestNumComponents and
  * the split. Steps that learn from the data (MSC, scaling, selectors) are
@@ -20388,17 +20397,15 @@ async function runScreen(task, stages, components, dataset, options = {}) {
       choose,
     );
   } catch (error) {
-    const failure = models[0];
     const e = selectionEngineError(error, "SCREEN_FAILED");
-    if (e.details?.id === "patworks:modelSelection:NoSuccessfulCandidates") {
-      throw selectionError(e.details.id, `All ${models.length} screened models failed. First failure [${failure.errorId}]: ${failure.errorMessage}`);
-    }
+    if (e.details?.id === "patworks:modelSelection:NoSuccessfulCandidates") throw selectionError(e.details.id, whyUnranked(task, models));
     throw e;
   }
   models.forEach((m, i) => {
     m.isPareto = ranking.isPareto[i];
     m.inSweetSpot = ranking.inSweetSpot[i];
-    m.rank = m.status === "passed" ? ranking.rank[i] : null; // a failed model has none, and no place in the elite pool
+    // None for a failed model, and for one without a finite score and ratio (RMSEC 0): no place in the elite pool.
+    m.rank = Number.isFinite(ranking.rank[i]) ? ranking.rank[i] : null;
   });
   const best = ranking.best;
   // Elite pool: the topK ranked models, then the Pareto models.
@@ -20459,6 +20466,21 @@ async function runScreen(task, stages, components, dataset, options = {}) {
     warnings: folds.warnings,
     ...task.more?.(classes),
   };
+}
+
+/** Why no model of a screen has a rank: they failed, or ran without a finite score or ratio. */
+function whyUnranked(task, models) {
+  const failed = models.filter((m) => m.status !== "passed");
+  const first = failed.length ? ` First failure [${failed[0].errorId}]: ${failed[0].errorMessage}` : "";
+  if (failed.length === models.length) return `All ${models.length} screened models failed.${first}`;
+  const exact = models.filter((m) => m.status === "passed" && Number.isFinite(m[task.score])).length;
+  const unscored = models.length - failed.length - exact;
+  return (
+    `None of the ${models.length} screened models can be ranked.` +
+    (exact ? ` ${exact} ran but fit the calibration rows exactly (RMSEC 0), so RMSECV / RMSEC is not finite: use fewer components or more rows, or compare them with crossValidate.` : "") +
+    (unscored ? ` ${unscored} ran without a finite ${task.score}.` : "") +
+    (failed.length ? ` ${failed.length} failed.${first}` : "")
+  );
 }
 
 /** What runScreen does for screenPLS. */
@@ -20525,12 +20547,24 @@ const CLASS_SCREEN = {
     requireFinite(dataset, { missing: gapped });
     return { gapped, classes };
   },
-  /** The folds of runScreen: stratified on the classes, min(5, the smallest class) of them; over whole groups when given. */
+  /**
+   * The folds of runScreen: stratified on the classes, min(5, the smallest
+   * class) of them; with groups venetian over whole groups. `folds` and
+   * `splitSeed` keep them stratified; another design is asked for by its
+   * method, blockSize or foldIds.
+   */
   async folds(dataset, options, groups) {
-    if ((groups ?? false) !== false || Object.values(options).some((v) => v !== undefined)) return screenFolds(dataset, options, groups);
-    const sizes = new Map();
-    for (const label of dataset.classes) sizes.set(label, (sizes.get(label) ?? 0) + 1);
-    const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds: Math.max(2, Math.min(5, ...sizes.values())) });
+    const { method, folds, blockSize, seed, foldIds } = options;
+    const grouped = (groups ?? false) !== false;
+    const stratified = method === "stratified" ? foldIds === undefined : !grouped && [method, blockSize, foldIds].every((v) => v === undefined);
+    if (!stratified) return screenFolds(dataset, options, groups);
+    // What a fold holds out whole: a group, else a row.
+    const units = grouped ? splitCodes(groups === true ? dataset.groups : groups, dataset.rows, "Groups") : null;
+    const members = new Map();
+    dataset.classes.forEach((label, i) => members.set(label, (members.get(label) ?? new Set()).add(units ? units[i] : i)));
+    const smallest = Math.min(...Array.from(members.values(), (rows) => rows.size));
+    const numFolds = folds === undefined ? Math.max(2, Math.min(5, smallest)) : resolveSplit(dataset.rows, { folds }).folds;
+    const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, seed, ...(grouped ? { groups } : {}) });
     return workflowFolds(dataset, { foldIds: design.foldIds });
   },
   engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups),
@@ -20568,8 +20602,9 @@ const CLASS_SCREEN = {
  * out) and the overfit ratio (RMSECV / RMSEC of the 0/1 class indicators).
  *   const screen = await pw.screenPLSDA({ scatter: [null, pw.snv(), pw.msc()] }, [1, 2, 3, 4], cal);
  * It reads dataset.classes. Options as screenPLS, but:
- *   folds            default: stratified on the classes, min(5, the smallest
- *                    class) of them; with groups venetian over whole groups
+ *   method, folds    default "stratified" on the classes (this screen only),
+ *                    min(5, the smallest class) folds, drawn with splitSeed
+ *                    (2300); with groups venetian over whole groups
  *   choose           "fewest-components" (default) or "lowest-error"
  *   errorTolerance   sweet spot: balanced error at most the lowest plus T, an
  *                    error rate (default 0.02), or "1se"

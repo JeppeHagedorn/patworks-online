@@ -3112,8 +3112,9 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
   fitted on its own columns of the rows the composite is fitted on, so
   everything in it that learns (a mean spectrum, scores, a selection, a
   filter) is learned again in every training fold. The outputs stand side by
-  side in the order of the branches; two branches may share columns. Names are
-  letters, digits and `_`, a letter first.
+  side in the order of the branches; two branches may share columns. A name is
+  a letter, then letters, digits or `_`, at most 63 in all; MATLAB's keywords
+  (`end`, `for`, …) and `remainder` are refused.
 - **Columns** of `columnTransformer`: 0-based indices, a mask, `"all"`,
   `{ start, end }` on the axis or a list of ranges and, behind a step that
   computes features, their names. The columns are those that reach the step,
@@ -3161,9 +3162,13 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
   `"1se"`) in place of `rmsecvTolerance`, and `choose` "fewest-components" or
   "lowest-error". Each model has the error, balanced error and accuracy on all
   rows and out of fold; rank, Pareto front and sweet spot use the balanced
-  error, in which every class counts alike, and its ratio to calibration. The
-  default folds are stratified on the classes: five, or as many as the
-  smallest class has rows. The lowest of many errors is partly luck, so score
+  error, in which every class counts alike, and the ratio RMSECV / RMSEC. The
+  folds are stratified on the classes: five, or as many as the smallest class
+  has rows; `folds` and `splitSeed` change their number and the draw.
+  `method: "venetian"` or another, `blockSize` or `foldIds` gives other folds
+  (a class that is then missing from a training set fails the model); `groups`
+  gives venetian folds of whole groups, stratified ones with
+  `method: "stratified"`. The lowest of many errors is partly luck, so score
   the chosen model on samples the screen has not seen.
 
 `tools/check_compose.mjs` compares the steps with the scikit-learn values of
@@ -3174,8 +3179,8 @@ shows that a held-out row moves no other prediction of its fold.
 `tools/check_contract.mjs` puts every step in a branch before `pls()` and
 `plsda()`: where it runs, the cross-validation equals the refit by hand and
 the same step without the branch, bit for bit. `tools/check_screen_plsda.mjs`
-compares a screen of 48 models with NumPy and each model with
-`crossValidate`.
+compares three screens of 25 models with NumPy (a fourth has no model to rank,
+in both), and each of the 48 models of another screen with `crossValidate`.
 
 What it costs on beer (40 × 926, 5 folds, Node on a shared 4-core machine
 under load, so rough): MSC and a derivative on two regions 14 ms, against
@@ -5516,7 +5521,9 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
   rmsecvTolerance)` times the lowest, 0.05, or `"1se"`: one standard error of
   the lowest model's fold RMSEs; and ratio at most `maxRatio`, 1.25; the
   Pareto models within the limit when none qualifies), then `choose`
-  ("fewest-components" or "lowest-rmsecv"). `bestEstimator` is the rank-1
+  ("fewest-components" or "lowest-rmsecv"). A model that failed, or fits the
+  calibration rows exactly (RMSEC 0, so an infinite ratio), has `rank` null
+  and no place in the elite pool. `bestEstimator` is the rank-1
   pipeline refitted on all rows; `elitePool` keeps the `topK` (25) ranked
   and the Pareto models with their out-of-fold predictions and the variables
   each kept. A selector that keeps nothing fails its pipelines
@@ -6331,8 +6338,9 @@ node tools/check_glucose.mjs
   leakage from held-out rows (with a control that must fail), the names of the
   features and what is refused.
 - `tools/check_screen_plsda.mjs` runs `screenPLSDA` against NumPy (scores,
-  labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and each of
-  its models against `crossValidate`, with its refusals.
+  labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
+  models of another screen against `crossValidate`, `modelOptions` and the
+  choice of folds included, with its refusals.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),
@@ -7690,8 +7698,8 @@ identifiers. Indices and fold numbers are 0-based.
   - `pca()` with `missingX: "em"` or solver "randomized" is no step yet, and
     composites are refused in the views of `sport()`, in `mccvOutlierMap`,
     `regressionInfluence` with `method: "refit"` and `batchMonitor`.
-- **screenPLSDA** takes the same folds as `screenPLS` (every row held out once:
-  no repeated designs) and no `Metadata`, `NJobs`, inspector or plots. A step
+- **screenPLSDA** takes the folds of `screenPLS` and stratified ones (every row
+  held out once: no repeated designs) and no `Metadata`, `NJobs`, inspector or plots. A step
   that learns from a numeric response stops the screen before the first fit, also
   with numeric labels; PATworks records those pipelines as failed, or fits the
   steps on the class codes. Its summary advises a separate test set, since

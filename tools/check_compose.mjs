@@ -266,6 +266,11 @@ section("What must be equal without a reference");
   const grouped = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `g${i % 4}`), groupName: "GroupLabels" });
   const g = async (...steps) => (await pw.crossValidate(P(...steps, pls(3)), grouped, { method: "contiguous", folds: 5 })).outOfFold;
   check("groupCenterStep() in a branch is that step before the model, bit for bit", worst(await g(pw.featureUnion([["a", pw.groupCenterStep()]])), await g(pw.groupCenterStep())) === 0);
+  const screened = async (step) => (await pw.screenPLS({ a: [step] }, [1, 2, 3], grouped, { method: "contiguous", folds: 5, refit: false, errorAction: "error" })).models.map((m) => [m.rmsec, m.rmsecv]);
+  check("... in screenPLS too", same(await screened(pw.featureUnion([["a", pw.groupCenterStep()]])), await screened(pw.groupCenterStep())));
+  const cars = (groupField) => () => pw.crossValidate(P(pw.featureUnion([["a", pw.carsSelector({ numComponents: 2, numIterations: 5, groupField })]]), pls(1)), grouped, venetian);
+  await cars("GroupLabels")();
+  await refused("a groupField in a branch that is not the name of the data's groups", cars("batch"), "INVALID_OPTION", "patworks:featureSelection:CARSGroups", /"batch"/);
   // Nuisance spectra are cut to the branch's columns.
   const external = test.take([0, 1, 2, 3, 4, 5]);
   const epo = () => pw.epo({ xExternal: external, numComponents: 2 });
@@ -388,7 +393,12 @@ section("What is refused");
   await refused("remainder of featureUnion()", () => pw.featureUnion([["a", pw.snv()]], { remainder: "drop" }), "INVALID_OPTION");
   await refused("a misspelt option", () => pw.columnTransformer([["a", pw.snv(), "all"]], { remainders: "drop" }), "INVALID_OPTION");
   await refused("an augmenter in a branch, in crossValidate", () => pw.crossValidate(P(pw.featureUnion([["a", pw.augmentation.addNoise()]]), pls(1)), S), "UNSUPPORTED_PIPELINE", null, /Branch "a"/);
-  await refused("bands after a step without wavelengths", () => P(pw.pca({ numComponents: 3 }), bands(), pls(1)).fit(cal), "INVALID_STEP", "patworks:data:SpectralAxis");
+  await refused("bands after a step without wavelengths", () => P(pw.pca({ numComponents: 3 }), bands(), pls(1)).fit(cal), "INVALID_STEP", "patworks:data:SpectralAxis", /put the step before them/);
+  await refused("selectRange after one: that step left no axis, the data have one", () => P(pw.pca({ numComponents: 3 }), pw.selectRange({ start: 1200, end: 1500 }), pls(1)).fit(cal), "INVALID_STEP", "patworks:preprocessing:NoAxis", /^(?!.*the data has no axis).*put the step before them/);
+  for (const [name, step] of Object.entries({ "columnTransformer()": ct("all"), "pca()": pw.pca({ numComponents: 2 }), "snv()": pw.snv() })) {
+    await refused(`fitStep(${name}), advising fitSteps`, () => pw.fitStep(step, S), "INVALID_OPTION", null, /with pw\.fitSteps\(\[step\], dataset\)/);
+    (await pw.fitSteps([step], S)).dispose();
+  }
 
   // As many columns as the data, in another order: what is tied to wavelengths must not be used behind it.
   const swap = () => pw.columnTransformer([["b", "passthrough", cut(463, 926)], ["a", "passthrough", cut(0, 463)]]);
@@ -412,6 +422,25 @@ section("What is refused");
   const exported = await P(PIPELINES.FeatureUnion()[0], pls(1)).fit(cal);
   await refused("exportModel of a union", () => pw.exportModel(exported), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
   exported.dispose();
+
+  // A spectrum a step cannot take is named by its id, also where a model is fitted on the rows of a fold; in a branch with the branch.
+  const row = 13;
+  const altered = (value) => new pw.Dataset({ ...cal, X: cal.X.map((v, k) => (Math.floor(k / cal.cols) === row ? value(cal.axis[k % cal.cols], v) : v)) });
+  const peakless = altered((x, v) => (x >= 1120 && x <= 1260 ? 1 : v));
+  const constant = altered(() => 1);
+  const position = () => pw.spectralBandFeatures({ bands: [[1130, 1250], [1350, 1500]], measures: ["position"] });
+  const nested = () => pw.featureUnion([["a", pw.featureUnion([["inner", pw.snv()]])], ["b", pw.meanCenter()]]);
+  const named = async (what, run, code, words) => {
+    const e = await run().then(() => null, (error) => error);
+    check(`${what}: ${code} names ${cal.ids[row]}`, e?.code === code && same(e.details?.ids, [cal.ids[row]]) && words.test(e.message) && !/\(0-based\)/.test(e.message), `${e?.code} ${JSON.stringify(e?.details)}: ${e?.message}`);
+  };
+  for (const [m, model] of Object.entries({ "pls()": pls, "lssvm()": () => pw.lssvm(), "knnRegression()": () => pw.knnRegression({ neighbors: 3 }) })) {
+    await named(`a band without a peak before ${m}, in crossValidate`, () => pw.crossValidate(P(position(), model()), peakless, venetian), "TRANSFORM_FAILED", /Row C14, band "Band1" has no unique peak/);
+    await named(`a flat spectrum before snv() in a nested branch and ${m}, in crossValidate`, () => pw.crossValidate(P(nested(), model()), constant, venetian), "FLAT_SPECTRUM", /Branch "a": Branch "inner": SNV is undefined for flat spectra: C14\.$/);
+  }
+  const bandsAlone = await pw.fitStep(position(), cal);
+  await named("a band without a peak, in transform() of fitStep", () => bandsAlone.transform(peakless), "TRANSFORM_FAILED", /^Row C14, band/);
+  bandsAlone.dispose();
 
   // A value that is not finite stops the prediction: no silent NaN.
   const X = cal.X.slice();

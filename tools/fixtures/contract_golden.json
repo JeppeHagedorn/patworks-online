@@ -1850,7 +1850,7 @@
     "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 !5da134c2 !5da134c2 6901caca !5da134c2 !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
     "EISC(constituents)": "78557b61 eeab1d84 a721a769 d24eb865 d24eb865 0a745699 eff0e9cd b4d2791b !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 89070915 !391eb51b !cb57db01 e59cecb9",
     "OPLEC": "!d5e60c72 e354ebda !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !84ed1787 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
-    "SpectralBandFeatures": "!37902315 1251d899 4683e968 5d4e4339 5d4e4339 73997743 d19663ea a309aa8f !2d1fe59f !244f32a0 !e5d72971 !4c96ab1b 5dd03711 !391eb51b 8dc63620 26d291ae",
+    "SpectralBandFeatures": "!56d1bc32 1251d899 4683e968 5d4e4339 5d4e4339 73997743 d19663ea a309aa8f !2d1fe59f !244f32a0 !e5d72971 !4c96ab1b 5dd03711 !391eb51b 8dc63620 26d291ae",
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !fe9c3d1b !65d15034 !34e53f35 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !0fc25751 !65d15034 !0143f213 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
     "CARSSelector": "37c47be2 !7c185eac 14a2cefc !a333da67 !a333da67 !a333da67 58eb09a5 !832fd4c6 !65d15034 !0694bbc2 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff 3cea6e1a",
@@ -2154,26 +2154,26 @@
    "rows": {
     "SNV": "69a9d736 efe559ae 7312e823 0711c19c 76ce36c7 721c7fcf 208400d6 e814932b !f4617059 a8635f51 !b168af21 0fcf68ab ce56a3cd 004a5088 a5783936 3a5dbea7 afd7fd27 24563c96 2bd914f3 7c326aff cd24938a dc125062 ca46af17",
     "MSC": "e0ebf664 c587f018 5843abbf c65ede7a 83d5b1ee ef8a7ca9 404370cc c029d563 !2c197ea5 e38687ee 44f53c57 cbefd1f5 f904f64c d0011ec4 64e30055 c2968d2e 74efe4c0 bc29c0f6 bb5b1ec3 52c9d5e0 a924a7e6 f168cd13 31268b91",
-    "SavGol(samples)": "24681ee1 5dffc4e8 1f2b816c 18e523ec 391884f0 8ca2e7fc de96c0d8 5e9be4ce !583263ad bfc93eb8 92760e21 fe7272b6 7d1f8108 e1161034 1f5651a3 89efa234 1ad419ca 7aa9b8f8 !37902315 41a5be53 85cda31f 5853e223 1bb9cf3d",
+    "SavGol(samples)": "24681ee1 5dffc4e8 1f2b816c 18e523ec 391884f0 8ca2e7fc de96c0d8 5e9be4ce !583263ad bfc93eb8 92760e21 fe7272b6 7d1f8108 e1161034 1f5651a3 89efa234 1ad419ca 7aa9b8f8 !56d1bc32 41a5be53 85cda31f 5853e223 1bb9cf3d",
     "RangeSelector": "ce54c63c f41effdb 18e523ec da1fd8e7 612b1cb4 82875e66 050b76df !b9dd4501 !06226291 bccfc3f2 7fbeb5d3 0af742d1 a0b5b765 763a6677 a157ba11 78f49e82 fa85971c da1fd8e7 7e90c8c0 ac3c05de dbe3eff3 021f3aea 1fb309ce",
     "PQN": "fbf506f5 e5c6988f 30b63fe1 80748bb0 31e6359a a8ad1c43 d107231d 5504d3a4 a12b9ba0 c47ce288 8bcc555e 6f04deed b2f6eb89 ad7a31d6 a14af80d b0d902b3 4d6b442b 3b90662f 56f3e9a7 d93b1c2c baaca550 e17a7fd4 f6dc5bfc",
     "SNIPBaseline": "8c6894d9 7ea90007 699cc6d9 f389e701 45817f72 58c5a49f f0fc304c 5cfb321d !2a6ebef0 de488acd 0fd7ce89 4aef6e9e bbc14227 3703570d 441303aa a8769933 eafa6d1d 1c3ab4d4 31327be9 b11d0d33 6678bd48 62167417 3ac4357c",
-    "EISC": "7c365e3b c73a0000 b9f54fe7 0856b84c df0878ae 41ce3173 070eebca 6575cd73 !cdc6dccd 1f8c5394 ce82a72c 7ce8ec53 d4d61b51 e2238b09 6f32b391 2d416ea0 5aa6381c fc692119 !6d864da1 18598622 52fb1cc4 23f7d96b 65a51f7d",
-    "EISC(constituents)": "830a9cf0 ef529dc4 d91ed33f 8915cb0a 16649e18 028b4857 5401512f 9f2994c8 !d2f4fa02 9fdc17f6 21c30647 43ffc215 a2bb2f0b 785cef2d 85129c6b ab620d40 6d33f28d 02035f7c !d7221335 b1c20789 0ed2a886 c769c02a 2ea24e68",
+    "EISC": "7c365e3b c73a0000 b9f54fe7 0856b84c df0878ae 41ce3173 070eebca 6575cd73 !cdc6dccd 1f8c5394 ce82a72c 7ce8ec53 d4d61b51 e2238b09 6f32b391 2d416ea0 5aa6381c fc692119 !515af68e 18598622 52fb1cc4 23f7d96b 65a51f7d",
+    "EISC(constituents)": "830a9cf0 ef529dc4 d91ed33f 8915cb0a 16649e18 028b4857 5401512f 9f2994c8 !d2f4fa02 9fdc17f6 21c30647 43ffc215 a2bb2f0b 785cef2d 85129c6b ab620d40 6d33f28d 02035f7c !be48dd82 b1c20789 0ed2a886 c769c02a 2ea24e68",
     "OPLEC": "3d9bd8f2 b76ab46d b4bfc763 2ee7c8cb 03a0a661 5e4df9a1 40fa5a14 12bb2fa0 07efef0f 411186b9 fe7cb11e 9ace48e7 26e2b29a f58cd1ae 5b1ad0a8 04d97752 6470156e 57835349 65666e2b 2779ac94 44266dd3 d829bf49 138e4dfa",
     "CARSSelector": "18c4de7d 4aa18803 50b91f45 !e4c0b70d a53ab6b5 858af60b 321f32a8 !b9dd4501 !117664aa !b168af21 !42ddf5bf !67d60637 !fb9093e0 !7df896ee d3c2b8f1 b368b4aa 1294beeb d5483d66 !f99bab98 !81cfc9e7 !e79cfef3 !ab025806 e1529e62",
     "CARSSelector(groups)": "b229fb67 71c117a5 daaaf07a !6c70a548 eedf8358 115a2f5e 866bf136 !b9dd4501 !117664aa !b168af21 66f0c894 !67d60637 !fb9093e0 !9982eb45 bf21fc0a 02f825b9 6c300bd8 5429a914 !f99bab98 !81cfc9e7 !e79cfef3 !ab025806 9830b1b2",
-    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !e38ca5cb !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac !eec6058b f80bc28e !78ac9faa 18115921 dc825f59",
-    "OSC": "2e0e6ff5 31aaff01 1f4d64b9 56324b4d 49ed59dd 39becdb4 df410432 ba491858 3eb6a736 f8f25663 c637caa7 1641e9d0 !fb9093e0 b73498ed b0fbc193 c50027dd acbb5e3e 856cb5fd !f4483593 66e20311 e141781a b734d51f 41157747",
+    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !e38ca5cb !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac !eec6058b f80bc28e !a107518e 18115921 dc825f59",
+    "OSC": "2e0e6ff5 31aaff01 1f4d64b9 56324b4d 49ed59dd 39becdb4 df410432 ba491858 3eb6a736 f8f25663 c637caa7 1641e9d0 !fb9093e0 b73498ed b0fbc193 c50027dd acbb5e3e 856cb5fd !e65e0b44 66e20311 e141781a b734d51f 41157747",
     "EPO": "77fb0813 127949ee 3ef9bb5a b7261e83 75472cce ea466ad7 52729b50 e3d3fb14 81c15d6e 05cb505c 2a873a7a 4ad50e4a cd4eed38 5d436ba2 d4f95b4f 6678fba7 d52618c0 259ffdeb f4a9341a 367a874b b40370d7 6608c292 98826602",
-    "GLSW(grouped)": "3a5e45e2 ed1c0362 5df7ad93 6aa234e4 a7ae5ac9 a1da4ea6 b3bb060a 0c1668be 7443ca63 3692a664 f5e56c77 b3b9f174 65d86f6f e66f2525 9695c18e 11e6403c 1be60e89 7833b080 !0e0279ca 759d44f9 573dffa1 246c002a 1f76c659",
-    "GroupCenter(within)": "f0dc6453 !b0dc22fc 7438c915 78f49e82 !818b9b87 4f5e9c25 bac5fdff 2f9be02c !b35c1c4c 2bba8dd2 fdd53cd5 cf2f5b49 777ab427 875bd572 935e7d6d 9f843620 1fba13d6 d8e8f191 !1643a28b ea2cd643 b13c9cb9 d2792160 542d74a6",
-    "GroupCenter(centroid)": "2ced1bf5 !b0dc22fc 09bc980d fa85971c !d153a750 8c3adc35 bc7ea455 fd3bece0 !06226291 1294beeb 6c300bd8 9aa99190 bd05255d b33217c9 3478c9e9 9f843620 0d3e1526 46179ef7 !1643a28b b7d37e36 13fa2510 dc9a6648 69674737",
+    "GLSW(grouped)": "3a5e45e2 ed1c0362 5df7ad93 6aa234e4 a7ae5ac9 a1da4ea6 b3bb060a 0c1668be 7443ca63 3692a664 f5e56c77 b3b9f174 65d86f6f e66f2525 9695c18e 11e6403c 1be60e89 7833b080 !e5c62159 759d44f9 573dffa1 246c002a 1f76c659",
+    "GroupCenter(within)": "f0dc6453 !b0dc22fc 7438c915 78f49e82 !818b9b87 4f5e9c25 bac5fdff 2f9be02c !b35c1c4c 2bba8dd2 fdd53cd5 cf2f5b49 777ab427 875bd572 935e7d6d 9f843620 1fba13d6 d8e8f191 !2f43248c ea2cd643 b13c9cb9 d2792160 542d74a6",
+    "GroupCenter(centroid)": "2ced1bf5 !b0dc22fc 09bc980d fa85971c !d153a750 8c3adc35 bc7ea455 fd3bece0 !06226291 1294beeb 6c300bd8 9aa99190 bd05255d b33217c9 3478c9e9 9f843620 0d3e1526 46179ef7 !2f43248c b7d37e36 13fa2510 dc9a6648 69674737",
     "FittedImputer": "24563c96 bc29c0f6 7aa9b8f8 da1fd8e7 3b90662f 1c3ab4d4 fc692119 02035f7c 57835349 d5483d66 5429a914 17bf93ac 856cb5fd 259ffdeb 7833b080 d8e8f191 46179ef7 9d179242 7e90c8c0 70bfd0c7 dbe3eff3 ce5bc097 f60a452d",
-    "SpectralBandFeatures": "45fedc93 5c99ca8d 8f51e680 !f2ed4ddf 52ae4195 011dd302 590e9b11 !b9dd4501 534dfbdd !b168af21 !b168af21 7e90c8c0 fd7dd1f1 !1364c068 211d5664 2802a858 f42291a5 7e90c8c0 !0d6914ee f10c6de6 !b197939f 96bd195f eb8832fd",
-    "PCA": "8a8bccaf !b0dc22fc 027b2c13 !f2ed4ddf !a12f0aed a08f825c 7df11f6d !b9dd4501 !06226291 !b168af21 !b168af21 !67d60637 d7f2be96 !1364c068 935c24b4 bc4717e3 70bfd0c7 70bfd0c7 !0d6914ee 9200d571 !b197939f 5800c9d4 9dbe8ce0",
+    "SpectralBandFeatures": "45fedc93 5c99ca8d 8f51e680 !3cb96820 52ae4195 011dd302 590e9b11 !b9dd4501 534dfbdd !b168af21 !b168af21 7e90c8c0 fd7dd1f1 !1364c068 211d5664 2802a858 f42291a5 7e90c8c0 !0d6914ee f10c6de6 !b197939f 96bd195f eb8832fd",
+    "PCA": "8a8bccaf !b0dc22fc 027b2c13 !3cb96820 !a12f0aed a08f825c 7df11f6d !b9dd4501 !06226291 !b168af21 !b168af21 !67d60637 d7f2be96 !1364c068 935c24b4 bc4717e3 70bfd0c7 70bfd0c7 !0d6914ee 9200d571 !b197939f 5800c9d4 9dbe8ce0",
     "ColumnTransformer": "e94f2622 f396ab89 51d34979 dbe3eff3 !b1d0ac2c ebdc1231 6e6bb591 !b9dd4501 !f2cdc74c 54390898 !666b1b4d 56345d56 fc212552 !1364c068 634e0d9e 2a183847 f7a8fbb3 dbe3eff3 38219197 72bb7b51 bdc24855 443819ea d34e0800",
-    "FeatureUnion": "15f6fc03 18c95c83 f8cd559e !f2ed4ddf d16e3633 a5a66b4d 7e676f92 !b9dd4501 !e38ca5cb 232a6cb3 !b168af21 e157ffbe 2253706a !1364c068 1f208d32 db83b0a3 8028bc5a ce5bc097 !0d6914ee 3d08ea5b !b197939f 88fe81ab 690152eb",
+    "FeatureUnion": "15f6fc03 18c95c83 f8cd559e !3cb96820 d16e3633 a5a66b4d 7e676f92 !b9dd4501 !e38ca5cb 232a6cb3 !b168af21 e157ffbe 2253706a !1364c068 1f208d32 db83b0a3 8028bc5a ce5bc097 !0d6914ee 3d08ea5b !b197939f 88fe81ab 690152eb",
     "FeatureUnion(y)": "8eb96621 650e75a8 5ed84ccf 35fc0143 b3cd1cf7 5fba5047 fff66b96 !b9dd4501 97ac3805 6579bb41 f6d18ba2 17bf93ac 6f64fb29 !1364c068 71a93598 790a8dc2 69674737 f60a452d !0d6914ee 24e73b7b ae55c849 d6f0c691 0678ebdf"
    }
   },
@@ -2274,11 +2274,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "CARSSelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "37902315": {
-   "code": "TRANSFORM_FAILED",
-   "id": "patworks:preprocessing:BandPeak",
-   "message": "Row 0 (0-based), band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
   "46962138": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2480,11 +2475,6 @@
    "id": null,
    "message": "PCA is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
-  "0e0279ca": {
-   "code": "TRANSFORM_FAILED",
-   "id": "patworks:preprocessing:BandPeak",
-   "message": "Row 1 (0-based), band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
-  },
   "0e2e6461": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2589,11 +2579,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "FoldPLSSelector is not available in plsda(), where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
-  },
-  "1643a28b": {
-   "code": "TRANSFORM_FAILED",
-   "id": "patworks:preprocessing:BandPeak",
-   "message": "Row 2 (0-based), band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
   "1660773d": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2875,6 +2860,11 @@
    "id": "patworks:estimator:FeatureMismatch",
    "message": "Split 1 of 7: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\",\"split\":0}"
   },
+  "2f43248c": {
+   "code": "TRANSFORM_FAILED",
+   "id": "patworks:preprocessing:BandPeak",
+   "message": "Row r2, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
+  },
   "2f81d914": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -3049,6 +3039,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "vipselector is not available in plsdaPathSearch, where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
+  },
+  "3cb96820": {
+   "code": "INVALID_STEP",
+   "id": "patworks:preprocessing:NoAxis",
+   "message": "A position exceeds the variables, so it looks like an axis value, but the columns that reach the step have none. The features of pca(), spectralBandFeatures(), columnTransformer() or featureUnion() may stand at no wavelength; put the step before them or in a branch. (patworks:preprocessing:NoAxis)"
   },
   "3d5327c8": {
    "code": "COMPONENTS_UNAVAILABLE",
@@ -3320,6 +3315,11 @@
    "id": "patworks:modelSelection:FeatureIdentity",
    "message": "VIPSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
+  "515af68e": {
+   "code": "TRANSFORM_FAILED",
+   "id": "patworks:preprocessing:BandPeak",
+   "message": "Row r3, band \"Band2\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
+  },
   "5224d892": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -3374,6 +3374,11 @@
    "code": "INVALID_ESTIMATOR",
    "id": null,
    "message": "The factory must return a regression pipeline template (pw.pipeline(...) ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls()) or pw.predictionEnsemble(...); for candidate 0 it returned a classification pipeline (plsda())."
+  },
+  "56d1bc32": {
+   "code": "TRANSFORM_FAILED",
+   "id": "patworks:preprocessing:BandPeak",
+   "message": "Row r0, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
   "56f7bb8a": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3585,11 +3590,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [INVALID_ESTIMATOR]: The factory must return a regression pipeline template (pw.pipeline(...) ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls()) or pw.predictionEnsemble(...); for candidate 0 it returned a classification pipeline (discriminantAnalysis()). (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "6d864da1": {
-   "code": "TRANSFORM_FAILED",
-   "id": "patworks:preprocessing:BandPeak",
-   "message": "Row 3 (0-based), band \"Band2\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
-  },
   "6e497a4d": {
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:regression:TooManyComponents",
@@ -3719,11 +3719,6 @@
    "code": "NO_GROUPS",
    "id": "patworks:featureSelection:CARSGroups",
    "message": "Supply row-aligned training group labels (GroupLabels): this dataset has no groups. (patworks:featureSelection:CARSGroups)"
-  },
-  "78ac9faa": {
-   "code": "FLAT_SPECTRUM",
-   "id": null,
-   "message": "SNV is undefined for flat spectra: r1."
   },
   "78f16eb8": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4200,6 +4195,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: pacls() with pureSpectra cannot follow pca(): the pure spectra stand at the wavelengths of the data, and pca() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "a107518e": {
+   "code": "FLAT_SPECTRUM",
+   "id": null,
+   "message": "Branch \"low\": SNV is undefined for flat spectra: r1."
+  },
   "a12f0aed": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4535,6 +4535,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: CARSSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "be48dd82": {
+   "code": "TRANSFORM_FAILED",
+   "id": "patworks:preprocessing:BandPeak",
+   "message": "Row r13, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
+  },
   "be4a86e4": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4805,11 +4810,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: cls() with pureSpectra cannot follow columnTransformer(): the pure spectra stand at the wavelengths of the data, and columnTransformer() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "d7221335": {
-   "code": "TRANSFORM_FAILED",
-   "id": "patworks:preprocessing:BandPeak",
-   "message": "Row 13 (0-based), band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
-  },
   "d769a294": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -5050,6 +5050,11 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: MCUVESelector is not available in plsda(), where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
+  "e5c62159": {
+   "code": "TRANSFORM_FAILED",
+   "id": "patworks:preprocessing:BandPeak",
+   "message": "Row r1, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
+  },
   "e5d72971": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -5059,6 +5064,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "patworks.preprocessing.OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
+  },
+  "e65e0b44": {
+   "code": "TRANSFORM_FAILED",
+   "id": "patworks:preprocessing:BandPeak",
+   "message": "Row r5, band \"Band2\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
   "e75d8de1": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -5210,20 +5220,10 @@
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r5: 3 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
-  "f2ed4ddf": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "A position exceeds the variables, so it looks like an axis value, but the data has no axis. (patworks:preprocessing:NoAxis)"
-  },
   "f43a1f3d": {
    "code": "FLAT_SPECTRUM",
    "id": null,
    "message": "Predicting fold 1 of 4 (r 0, r 4, r 8, … 9 rows) from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"],\"fold\":0}"
-  },
-  "f4483593": {
-   "code": "TRANSFORM_FAILED",
-   "id": "patworks:preprocessing:BandPeak",
-   "message": "Row 5 (0-based), band \"Band2\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
   "f4617059": {
    "code": "NON_FINITE_OUTPUT",
