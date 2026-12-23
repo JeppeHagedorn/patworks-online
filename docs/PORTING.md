@@ -531,3 +531,62 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `Workbench` | page view in part | – | – | the whole page is one workflow with its script (`index.html#code-panel`); no stages, status, hand-offs or undo |
 | `WorkflowState` | page view in part | – | – | `index.html#analysis-save`, `index.html#analysis-open` keep the settings, exclusions and results in a file and refit it; no stages marked out of date |
 | `replayStudy` | excluded | – | – | runs the MATLAB script of an exported study again; the page checks its own files the same way when it opens one (`index.html#analysis-open` refits and compares every prediction) |
+
+## Steps a route refuses, and why
+
+<!-- refusals: written by tools/check_contract.mjs --write -->
+
+Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipeline(...)`; a pair it refuses is not listed again for the routes behind it. A name in brackets is an option of the step.
+
+- augmenter: an augmenter is applied to the calibration data first, with pw.augmentation.augment
+- fitted-model: the step holds a model fitted on all its rows, so held-out rows would have been seen
+- labels: the step learns from a numeric response, and a classifier is fitted on class labels (or, for a selector, none is refitted there)
+- no-response: the step learns from reference values, which the route does not have
+- columns: the step changes the number of variables, or chooses them anew in every refit
+- rows: the step reads the rows' groups or missing values, which do not reach it there
+- features: the step's output is a table of features, not spectra
+- chain: the route runs the start module's plain steps, and this one is fitted in the engine's chain
+
+| Where | Steps | Before | Reason | In PATworks | Opens with |
+|---|---|---|---|---|---|
+| build | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization | plsda, simca, knn, discriminantAnalysis | labels | refused too | stays refused |
+| build | SPASelector | plsda | labels | runs | A2 step 7 |
+| build | VIPSelector, SRSelector | plsda, simca, knn, discriminantAnalysis | labels | runs | A2 step 7 |
+| build | OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped) | knnRegression, cls, pacls, cls(library), pacls(library) | chain | runs | A2 step 7 |
+| build | GroupCenter(within), FittedImputer | plsda, simca, knn, discriminantAnalysis, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport | rows | runs | A3 |
+| build | GroupCenter(centroid) | plsda | rows | runs | A3 |
+| fit | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector | cls(library), pacls(library) | columns | refused too | stays refused |
+| fit, crossValidate, crossValidate(splits) | SpectralBandFeatures | any model it reaches | features | runs | A4 |
+| crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | cls(library), pacls(library) | columns | refused too | stays refused |
+| crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | VIPSelector, SRSelector | pls, pcr, mlr, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport | fitted-model | refused too | stays refused |
+| gridSearch, permutationTest, splitConformal, predictionEnsemble | SpectralBandFeatures | pls, pcr, mlr, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport | features | runs | A4 |
+| bootstrapPLS | SpectralBandFeatures | pls | features | runs | A4 |
+| bootstrapPLS | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | pls | columns | refused too | stays refused |
+| bootstrapPLS | VIPSelector, SRSelector | pls | fitted-model | runs | stays refused |
+| bootstrapPLS | GroupCenter(within), GroupCenter(centroid), FittedImputer | pls | rows | runs | A3 |
+| bootstrapPCA | EISC, OPLEC, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | no-response | refused too | stays refused |
+| bootstrapPCA, plsdaPathSearch, screenPLS, batchMonitor, selectSamples, fitSteps, multiBlockRegressor, domainInvariantPls | SpectralBandFeatures | its own model or none | features | runs | A4 |
+| bootstrapPCA | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | its own model or none | columns | refused too | stays refused |
+| bootstrapPCA, screenPLS, batchMonitor | VIPSelector, SRSelector | its own model or none | fitted-model | runs | stays refused |
+| bootstrapPCA, plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, fitSteps | GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | rows | runs | A3 |
+| plsdaPathSearch | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | labels | refused too | stays refused |
+| plsdaPathSearch | SPASelector | its own model or none | labels | runs | A2 step 7 |
+| plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, sportView | VIPSelector, SRSelector | its own model or none | fitted-model | refused too | stays refused |
+| plsdaPathSearch, screenPLS | EPO, GLSW, GLSW(grouped) | its own model or none | chain | runs | A2 step 7 |
+| screenPLS | CARSSelector(groups) | its own model or none | rows | runs | A2 step 7 |
+| intervalPLSSearch, multiIntervalPLSSearch | RangeSelector, IndexSelector, SIMCADerivative, SpectralBandFeatures, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | its own model or none | columns | refused too | stays refused |
+| intervalPLSSearch, multiIntervalPLSSearch | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, EISC, EISC(constituents), OPLEC, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped) | its own model or none | chain | runs | A2 step 8 |
+| mccvOutlierMap, deletionRefit | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped) | pls, pcr, mlr | chain | runs | A2 step 8 |
+| mccvOutlierMap, deletionRefit | SpectralBandFeatures | pls, pcr, mlr | features | runs | A4 |
+| mccvOutlierMap, deletionRefit | VIPSelector, SRSelector | pls, pcr, mlr | fitted-model | refused too | stays refused |
+| mccvOutlierMap, deletionRefit | GroupCenter(within), GroupCenter(centroid), FittedImputer | pls, pcr, mlr | rows | runs | A3 |
+| batchMonitor | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SPASelector, EPO, GLSW, GLSW(grouped) | its own model or none | chain | runs | A2 step 8 |
+| batchMonitor, selectSamples, preprocess, fitSteps | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | no-response | refused too | stays refused |
+| preprocess | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SpectralBandFeatures, SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped) | its own model or none | chain | runs | stays refused |
+| fitSteps | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped) | its own model or none | chain | runs | A2 step 7 |
+| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | chain | runs | stays refused |
+| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | chain | runs | stays refused |
+| multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
+| domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |
+
+<!-- end of refusals -->

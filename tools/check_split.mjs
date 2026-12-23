@@ -11,6 +11,9 @@
 //    module is still loading.
 // 3. Extras from another build are refused with a message that says what
 //    to do.
+// 4. What the start module computes needs no extras: crossValidate of pls()
+//    with any algorithm (the engine's loop fits IKPLS 1), pcr() and mlr() runs
+//    where the extras cannot load.
 //
 // Every case runs on a fresh copy of patworks.js (its own extras state), so
 // the first call of each finds the extras module not yet loaded.
@@ -256,6 +259,42 @@ console.log(pw.metricDefinition("rmse").direction);`;
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" }).trim().split("\n");
   check("an extras module of another build is refused, saying it is another build and to reload while online", /^ENGINE_FAILED .*another build.*Reload the page while online/.test(out[0]), out[0]);
   check("…and the start module keeps working", out[1] === "minimize", out[1]);
+}
+
+// ---------------------------------------------------------------- 4
+console.log("\nWithout the extras module:");
+{
+  // In a child process of its own: here, the extras' bindings are loaded.
+  const { execFileSync } = await import("node:child_process");
+  const probe = `const pw = await import(${JSON.stringify(new URL("web/patworks.js", root).href)});
+const { readFileSync } = await import("node:fs");
+await pw.load({ module: readFileSync(${JSON.stringify(new URL("web/pkg/patworks_wasm_bg.wasm", root).pathname)}), extra: Uint8Array.of(0, 1, 2) });
+const cal = pw.datasets.fromJSON(JSON.parse(readFileSync(${JSON.stringify(new URL("web/data/beer.json", root).pathname)}, "utf8"))).role("calibration");
+const foldIds = cal.ids.map((_, i) => 1 + (i % 5));
+const rows = (test) => [...foldIds.keys()].filter(test);
+const splits = [1, 2, 3, 4, 5].map((k) => ({ trainIndices: rows((i) => foldIds[i] !== k), testIndices: rows((i) => foldIds[i] === k) }));
+const out = {};
+const cross = async (name, options, ...steps) => {
+  try {
+    const r = await pw.crossValidate(pw.pipeline(...steps), cal, options);
+    out[name] = [r.rmse, ...r.rmsecv, ...r.predictions.values].join();
+  } catch (error) {
+    out[name] = error.code + ": " + error.message;
+  }
+};
+for (const [design, options] of [["foldIds", { foldIds }], ["a partition as splits", { splits }]]) {
+  for (const algorithm of [undefined, "ikpls1", "ikpls2", "simpls", "dspls"]) await cross("pls(" + (algorithm ?? "") + "), " + design, options, pw.snv(), pw.msc(), pw.pls({ components: 4, ...(algorithm ? { algorithm } : {}) }));
+}
+for (const model of [pw.pcr({ components: 4 }), pw.mlr()]) await cross(model.op, { foldIds }, pw.selectFeatures({ features: [10, 100, 200, 300] }), model);
+await cross("a scaler step", { foldIds }, pw.minMaxScale(), pw.pls({ components: 4 }));
+console.log(JSON.stringify(out));`;
+  const out = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" }));
+  const { "a scaler step": refused, ...ran } = out;
+  check("a scaler step needs the extras, which did not load", refused.startsWith("ENGINE_FAILED: The engine's extras module did not load"), refused);
+  for (const [name, got] of Object.entries(ran)) {
+    const same = name.startsWith("pls(") ? got === ran["pls(), foldIds"] : true;
+    check(`crossValidate of ${name} runs${name.startsWith("pls(") ? ", with the numbers of pls()" : ""}`, /^[\d.]+,/.test(got) && same, got.slice(0, 120));
+  }
 }
 
 console.log(failures ? `\n${failures} check(s) failed.` : "\nSplit checks passed.");

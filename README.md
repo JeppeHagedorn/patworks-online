@@ -647,7 +647,9 @@ without a visit to the site. Saved analysis files are the durable record.
 ## From code
 
 `web/patworks.js` is the public API the page's code panel writes against; it
-runs in a browser and under Node with the same engine:
+runs in a browser and under Node with the same engine. What each pipeline step
+and model needs, and which of them every fitting function takes, is declared in
+one table, `web/contract.js`; `docs/PORTING.md` lists what is refused and why.
 
 ```js
 const pw = await import("./patworks.js");
@@ -1216,9 +1218,12 @@ those rows as its reference, the scalers their means and SDs, so MSC of one
 row alone returns that row, and the same scan gives different numbers in
 different runs. To apply a calibration's fitted preprocessing to new
 spectra, use the fitted pipeline (`fitted.predict`, `fitted.diagnostics`),
-not `preprocess`. A model step, a selector that needs references or
-anything but a list of steps is refused (`INVALID_OPTION`), an unknown step
-is `INVALID_STEP`; the engine's preprocessor is freed after each call.
+not `preprocess`. With a step fitted in the extras module (the ten scaler
+steps such as `pw.pqn()`, `pw.groupCenterStep()`, `pw.fittedImputerStep()`)
+it returns a promise of the dataset, always: `await` it. A model step, a
+selector that needs references or anything but a list of steps is refused
+(`INVALID_OPTION`), an unknown step is `INVALID_STEP`; the engine's
+preprocessor is freed after each call.
 
 ## Calibration transfer: DS, PDS, SST
 
@@ -6103,11 +6108,19 @@ node tools/check_glucose.mjs
   every route of the public API (about 17,000 cells, on small synthetic
   spectra): where `crossValidate` runs, it equals refitting the pipeline by
   hand on every fold, bit for bit (to 1e-12 for `pls({ algorithm })` with
-  "simpls" or "dspls"); and each cell gives the result (of a
-  cross-validation also its warnings and the names of the held-out groups),
-  or the refusal, recorded in `tools/fixtures/contract_golden.json`. A change that
-  means to alter cells records them with `--write`, which prints each one;
-  `--pairs` tries every pair of steps, `--time` prints timings on beer.
+  "simpls" or "dspls"); and each cell gives the result (of a cross-validation
+  also its warnings and the names of the held-out groups), or the refusal,
+  recorded in `tools/fixtures/contract_golden.json`. A change that means to
+  alter cells records them with `--write`, which prints each one.
+  Independently of that record and of the table: a classifier's result does not
+  change when the numeric references are shuffled, each count of
+  `plsdaPathSearch` scores as the pipeline refitted by hand, and a view of
+  `sport()` equals its step before the model. Every refusal is the one
+  `web/contract.js` declares, whose facts about the steps are tested by
+  behaviour and against the engine
+  (`crates/patworks-core/tests/fixtures/step_facts.json`); `--write` also
+  writes the reasons into `docs/PORTING.md`. `--pairs` tries every pair of
+  steps, `--time` prints timings on beer.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
@@ -7345,8 +7358,9 @@ identifiers. Indices and fold numbers are 0-based.
     still means "to the end"); normalizationReport's `step` (PATworks' `Step`
     is the 1-based pipeline position) and its band-set `indices`.
     FeatureModeScaler's `mode` stays a 1-based dimension number.
-  - The ten steps' fitting code is in the extras module: `pw.preprocess`
-    with one of them returns a promise (other steps: a dataset).
+  - The ten steps' fitting code is in the extras module, as GroupCenter's and
+    FittedImputer's is: `pw.preprocess` with one of the twelve always returns
+    a promise, also once that module is loaded (with other steps: a dataset).
   - Not ported: the fitted properties of the scalers as JS values (they are
     in the Rust `Fit`), GroupCenter's `MetadataField` (groups are passed as
     `dataset.groups` or `{ groups }`), VSN in reports. The inverse
