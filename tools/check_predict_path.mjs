@@ -280,6 +280,50 @@ const broken = (() => {
       fitted.dispose();
     }
   }
+  // A spectrum 1e7 times stronger than the others makes EISC refuse every one
+  // of them beside it: each is predicted all the same, with the bits it has
+  // alone, the strong and a weak one too, and only a flat one fails.
+  for (const [name, ...steps] of [["eisc()", pw.eisc()], ["eisc() behind savgol()", pw.savgol({ window: 5, polyOrder: 2 }), pw.eisc()], ["eisc() in a branch", pw.featureUnion([["a", pw.eisc()], ["b", "passthrough"]])]]) {
+    const fitted = await pw.pipeline(...steps, pw.pls({ components: 2 })).fit(study);
+    const levels = new Map([[7, 1e7], [12, 1e-7], [21, 1e15]]);
+    const flat = [3, 30, 31];
+    const X = study.X.slice();
+    for (const [i, factor] of levels) for (let j = 0; j < study.cols; j++) X[i * study.cols + j] *= factor;
+    flat.forEach((i, k) => X.fill([0.5, 0.5e7, 3e-7][k], i * study.cols, (i + 1) * study.cols));
+    const mixed = new pw.Dataset({ ...study, X });
+    const good = [...study.ids.keys()].filter((i) => !flat.includes(i));
+    for (const call of ["predict", "predictPath"]) {
+      const r = await fitted[call](mixed, { onError: "row" });
+      const columns = (p) => (call === "predict" ? [p.values] : p.values);
+      const wrong = [];
+      for (const i of good) {
+        const alone = columns(await fitted[call](mixed.take([i])));
+        if (!columns(r).every((all, k) => Object.is(all[i], alone[k][0]))) wrong.push(study.ids[i]);
+      }
+      check(`${name}, ${call}: spectra 1e7, 1e15 and 1e-7 times as strong, and three flat ones: only the flat ones fail`, same(r.failed.map((f) => f.row), flat) && !wrong.length && columns(r).every((all) => flat.every((i) => Number.isNaN(all[i]))), `failed ${r.failed.map((f) => f.id)}; other values for ${wrong}`);
+    }
+    fitted.dispose();
+  }
+  {
+    // Hundreds of flat spectra: the predictions behind one call, counted (each was one more pass over all that were left).
+    const fitted = await pw.pipeline(pw.eisc(), pw.pls({ components: 2 })).fit(study);
+    const calls = [];
+    for (const count of [100, 400]) {
+      const rows = Array.from({ length: count + n }, (_, i) => i % n);
+      const X = new Float64Array(rows.length * study.cols);
+      rows.forEach((from, i) => (i < n ? X.set(study.X.subarray(from * study.cols, (from + 1) * study.cols), i * study.cols) : X.fill(0.5 + i / 1000, i * study.cols, (i + 1) * study.cols)));
+      const many = new pw.Dataset({ ...study, X, y: new Float64Array(rows.length), ids: rows.map((_, i) => `m${i}`), roles: rows.map(() => "test"), sourceRows: rows.map((_, i) => i), groups: null, classes: null });
+      let rowsSeen = 0;
+      const { predict } = Object.getPrototypeOf(fitted);
+      Object.defineProperty(fitted, "predict", { configurable: true, value(data, options) { rowsSeen += data.rows; return predict.call(this, data, options); } });
+      const r = await fitted.predict(many, { onError: "row" });
+      delete fitted.predict;
+      check(`eisc() and ${count} flat spectra: they fail, the other ${n} are predicted`, r.failed.length === count && r.failed.every((f) => f.row >= n) && bits(r.values.subarray(0, n), (await fitted.predict(study)).values));
+      calls.push(rowsSeen / rows.length);
+    }
+    check(`four times the flat spectra take about four times the work (${calls.map((v) => v.toFixed(1)).join(" and ")} passes over the rows)`, calls[1] < 1.2 * calls[0], calls.join());
+    fitted.dispose();
+  }
   const em = await pw.pipeline(pw.pls({ components: 2, missingX: "em" })).fit(study);
   const empty = new pw.Dataset({ ...study, X: (() => { const Z = study.X.slice(); Z.fill(NaN, 0, study.cols); Z[study.cols + 3] = NaN; return Z; })() });
   const filled = await em.predict(empty, { onError: "row", missingX: "tsr" });

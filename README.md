@@ -926,7 +926,9 @@ spectrum before SNV, a gap). With `onError: "row"`, in every fitted pipeline
 and in `predictPath`, the other rows are predicted as if the bad ones were not
 there; those have NaN (a label is null) and an entry in `failed`. EISC measures
 how flat a spectrum is against the strongest beside it, so it refuses a flat
-one among others and takes it alone, as PATworks does. Errors that are about no
+one among others and takes it alone, as PATworks does. With `onError: "row"`
+such a spectrum fails when it is flat beside one of its own height; one that is
+only much weaker than another (by 1e7 or so) is predicted without it. Errors that are about no
 row, such as another axis, are thrown as before, and so is the option itself
 behind `savgol({ dimension: 1 })`, which works across the rows.
 
@@ -6937,7 +6939,9 @@ node tools/check_glucose.mjs
   variance of `pls()` with PATworks' values and the Python references, with a
   fit of its own for every count (665 models, bit for bit) and with the page's
   fit, and `onError: "row"` in every model with the prediction of the good rows
-  alone, also behind EISC and arPLS, whose refusals name the spectrum.
+  alone, also behind EISC and arPLS, whose refusals name the spectrum: with
+  spectra 1e-7 to 1e15 times as strong as the others only the flat ones may
+  fail, and four times the flat spectra may take four times the work.
 - `tools/check_one_fit.mjs` compares the page's fit (`analyze()`) with the one
   before `web/fit-core.js` (kept in `tools/page_fit_reference.mjs`, which calls
   the engine itself), on 900 random studies and settings: every value bit for

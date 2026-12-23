@@ -2362,9 +2362,9 @@ const ROW_VALUES = {
  * `dataset` that can be predicted, bit for bit as without the others. The
  * others get NaN (null for a label or a list) and an entry in `failed`:
  * [{ id, row, code, message }], each with the error of that row alone, or, of a
- * row that is refused only beside others (EISC measures how flat a spectrum is
- * against the strongest), the error that names it among them. An error that is
- * about no row (another axis, an option) is thrown as ever.
+ * flat row that EISC refuses only beside others, the error that names it beside
+ * one of them (batchesOf). An error that is about no row (another axis, an
+ * option) is thrown as ever.
  */
 async function rowsApart(fitted, dataset, what, run) {
   const mixing = fitted.steps.flatMap((step) => [step, ...(step.views ?? []).flat()]).find((step) => declared(step).mixesRows);
@@ -2379,7 +2379,7 @@ async function rowsApart(fitted, dataset, what, run) {
   } catch (error) {
     if (!aboutRows(error)) throw error;
   }
-  let good = [];
+  const good = [];
   const failed = [];
   const fails = (row, error) => failed.push({ id: data.ids[row], row, code: error.code, message: error.message });
   for (const row of rows) {
@@ -2391,29 +2391,103 @@ async function rowsApart(fitted, dataset, what, run) {
       fails(row, error);
     }
   }
-  let result;
-  while (!result) {
-    try {
-      result = await run(data.take(good));
-    } catch (error) {
-      const named = new Set(aboutRows(error) ? error.details.ids : []);
-      const left = good.filter((row) => !named.has(data.ids[row]));
-      if (left.length === good.length) throw error;
-      good.filter((row) => named.has(data.ids[row])).forEach((row) => fails(row, error));
-      good = left;
-    }
-  }
+  const parts = await batchesOf(good, data, run, fails); // [{ rows, result }]
   failed.sort((a, b) => a.row - b.row);
-  const spread = (values, width) => {
-    const all = ArrayBuffer.isView(values) ? new values.constructor(rows.length * width).fill(NaN) : Array(rows.length * width).fill(null);
-    good.forEach((row, k) => {
-      for (let j = 0; j < width; j++) all[row * width + j] = values[k * width + j];
-    });
+  /** The values `of` each part, back at the rows of the dataset. */
+  const spread = (of, width) => {
+    const first = of(parts[0].result);
+    const all = ArrayBuffer.isView(first) ? new first.constructor(rows.length * width).fill(NaN) : Array(rows.length * width).fill(null);
+    for (const part of parts) {
+      const values = of(part.result);
+      part.rows.forEach((row, k) => {
+        for (let j = 0; j < width; j++) all[row * width + j] = values[k * width + j];
+      });
+    }
     return all;
   };
   const path = what === "predictPath()";
+  const { result } = parts[0];
   const wide = Object.entries(ROW_VALUES).filter(([field]) => field in result);
-  return done({ __proto__: Object.getPrototypeOf(result), ...result, ids: data.ids, ...Object.fromEntries(wide.map(([field, width]) => [field, path ? result[field].map((values) => spread(values, 1)) : spread(result[field], width(result))])) }, failed);
+  const warnings = [...new Set(parts.flatMap((part) => part.result.warnings ?? []))];
+  return done({ __proto__: Object.getPrototypeOf(result), ...result, ...(warnings.length ? { warnings } : {}), ids: data.ids, ...Object.fromEntries(wide.map(([field, width]) => [field, path ? result[field].map((_, k) => spread((r) => r[field][k], 1)) : spread((r) => r[field], width(result))])) }, failed);
+}
+
+/**
+ * The rows `good` of `data`, each of which can be predicted alone, in as few
+ * batches as can be predicted: [{ rows, result }]. One batch, unless a step
+ * refuses rows only beside others: EISC takes a spectrum for flat when it
+ * varies little against the strongest beside it. Such rows are told apart in
+ * pairs, in time proportional to the rows. A row then fails that is refused
+ * beside a spectrum of its own height; one that is only much weaker than
+ * another is predicted without it.
+ */
+async function batchesOf(good, data, run, fails) {
+  const batch = async (rows) => ({ rows, result: await run(data.take(rows)) });
+  /** The batch, or the error that is about its rows. */
+  const tried = (rows) => batch(rows).catch((error) => {
+    if (!(error instanceof PatworksError && error.details?.ids?.length > 0)) throw error;
+    return { error };
+  });
+  const whole = await tried(good);
+  if (!whole.error) return [whole];
+  /** The error that names `row` when it is predicted with `other`, scaled by `factor`; undefined without one. */
+  const refusedBeside = async (row, other, factor = 1) => {
+    const pair = data.take([row, other]);
+    if (factor !== 1) for (let j = pair.cols; j < 2 * pair.cols; j++) pair.X[j] *= factor;
+    try {
+      await run(pair);
+    } catch (error) {
+      if (!(error instanceof PatworksError && error.details?.ids?.length > 0)) throw error;
+      if (error.details.ids.includes(data.ids[row])) return error;
+    }
+    return undefined;
+  };
+  // Groups of rows that their strongest one bears, the strongest first.
+  const groups = [];
+  for (let left = good; left.length;) {
+    const all = left === good ? whole : await tried(left);
+    let strongest = left[0];
+    if (!all.error) {
+      groups.push({ strongest, rows: left });
+      break;
+    }
+    for (const row of left) if (row !== strongest && (await refusedBeside(strongest, row))) strongest = row;
+    const [rows, weaker] = [[], []];
+    for (const row of left) (row !== strongest && (await refusedBeside(row, strongest)) ? weaker : rows).push(row);
+    groups.push({ strongest, rows });
+    left = weaker;
+  }
+  const height = (row) => {
+    let top = 0;
+    for (let j = row * data.cols; j < (row + 1) * data.cols; j++) top = Math.max(top, Math.abs(data.X[j]));
+    return top;
+  };
+  const kept = [];
+  for (const { rows } of groups) {
+    const left = [];
+    for (const row of rows) {
+      let error;
+      for (const { strongest } of groups) {
+        if (error || strongest === row) continue;
+        const factor = height(row) / height(strongest);
+        if (Number.isFinite(factor)) error = await refusedBeside(row, strongest, factor);
+      }
+      if (error) fails(row, error);
+      else left.push(row);
+    }
+    if (left.length) kept.push(left);
+  }
+  const rows = kept.flat().sort((a, b) => a - b);
+  const together = await tried(rows);
+  if (!together.error) return [together];
+  const parts = [];
+  for (const group of kept) {
+    const part = await tried(group);
+    if (!part.error) parts.push(part);
+    // Rows as far apart as one batch just bears: each alone, as it was tried before.
+    else for (const row of group) parts.push(await batch([row]));
+  }
+  return parts;
 }
 
 // The diagnostics run in the extras module, on the fitted model rebuilt
