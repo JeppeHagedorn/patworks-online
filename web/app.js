@@ -3768,7 +3768,15 @@ function bindBatchControls() {
     if (GIVEN_BATCHES.has(value)) return void openBatchPanel(value);
     closeBatchPanel();
     // The file as it was read: with its own column, or without batches.
-    if ((value === "column" || value === "read") && info().batches?.byId) return void useBatches(null);
+    if ((value === "column" || value === "read") && info().batches?.byId) {
+      useBatches(null);
+      // Without batches the list goes, and the keyboard with it: to what gives them again, before the result comes.
+      if (!info().batches) {
+        syncBatchControls();
+        focusLater("batch-offer");
+      }
+      return;
+    }
     if (value === "read") {
       syncBatchControls();
       return focusLater("batch-offer");
