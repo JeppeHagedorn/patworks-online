@@ -1,0 +1,182 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "batches"
+ ],
+ "savedAt": "2026-12-23T08:57:30.396Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "675ead682a3d"
+ },
+ "study": {
+  "name": "made-up.csv",
+  "sha256": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa"
+ },
+ "batches": {
+  "source": {
+   "kind": "runs",
+   "every": 8
+  },
+  "readOptions": null,
+  "name": "batch",
+  "labels": {
+   "M1": "B1",
+   "M2": "B1",
+   "M3": "B1",
+   "M4": "B1",
+   "M5": "B1",
+   "M6": "B1",
+   "M7": "B1",
+   "M8": "B1",
+   "M9": "B2",
+   "M10": "B2",
+   "M11": "B2",
+   "M12": "B2",
+   "M13": "B2",
+   "M14": "B2",
+   "M15": "B2",
+   "M16": "B2",
+   "M17": "B3",
+   "M18": "B3",
+   "M19": "B3",
+   "M20": "B3",
+   "M21": "B3",
+   "M22": "B3",
+   "M23": "B3",
+   "M24": "B3",
+   "M25": "B4",
+   "M26": "B4",
+   "M27": "B4",
+   "M28": "B4",
+   "M29": "B4",
+   "M30": "B4",
+   "M31": "B4",
+   "M32": "B4"
+  },
+  "whole": true,
+  "unit": "batch",
+  "reason": null,
+  "scores": {
+   "rmsecv": {
+    "batch": 0.05149033490249265,
+    "row": 0.05149033490249264,
+    "mean": 0.05057551181190197
+   }
+  }
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "pls",
+  "from": 1100,
+  "to": 1490,
+  "cvMethod": "loo",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 3,
+  "numComponents": 3,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1490, venetian blinds cross-validation.\n// Needs made-up.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = pw.datasets.fromCSV(files[\"made-up.csv\"]).window(1100, 1490);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 4 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": true,
+  "revealed": false,
+  "audit": true,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "rmsecv": 0.05149033490249264,
+  "foldIds": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   1,
+   1,
+   1,
+   1,
+   1,
+   2,
+   2,
+   2,
+   2,
+   2,
+   2,
+   3,
+   3,
+   3,
+   3,
+   3,
+   3
+  ],
+  "outOfFoldPredictions": [
+   6.504259001072948,
+   5.0860988800275635,
+   13.890268723387328,
+   10.396353115077485,
+   7.27649594696274,
+   14.886317861965342,
+   12.097106370321029,
+   15.077051636134193,
+   7.897725568469459,
+   7.614856676182586,
+   12.923269102932114,
+   11.995773360298497,
+   14.341928283097424,
+   10.845038453743493,
+   8.062774381181121,
+   7.322967194105058,
+   12.903552827419732,
+   14.587194756545669,
+   12.73395856101366,
+   10.399287083686655,
+   9.551965356246967,
+   9.326055537836774,
+   14.032298612296433,
+   14.90113293832708
+  ],
+  "testPredictions": [
+   7.7026295563717655,
+   5.647989143619076,
+   10.854133190445534,
+   13.10429136551739,
+   7.840264428697771,
+   10.552097908159057,
+   7.101043536862228,
+   6.205318782130608
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 24,
+    "rmse": 0.04471236271264724,
+    "bias": -2.590520390792032e-16,
+    "sep": 0.0456740289177539,
+    "r2": 0.9997813290275596,
+    "referenceSD": 3.0886859630368493,
+    "rpd": 69.07901474334727
+   },
+   "crossValidation": {
+    "n": 24,
+    "rmse": 0.05149033490249264,
+    "bias": 0.0034887595138062646,
+    "sep": 0.05247690816805969,
+    "r2": 0.999710007123358,
+    "referenceSD": 3.0886859630368493,
+    "rpd": 59.98574235117912
+   }
+  }
+ }
+}
