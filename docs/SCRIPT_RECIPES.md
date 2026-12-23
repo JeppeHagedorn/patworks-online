@@ -930,7 +930,7 @@ print(`importSpectra JCAMP: excluded ${JSON.stringify(j.source.import.excludedVa
 
 ## Baselines, smoothers, EISC, OPLEC and band features
 
-The steps of the extras module's preprocessing section in front of a 4-LV PLS (SNIP, top-hat, I-ModPoly and spline baselines, wavelet, modified-sinc and LOWESS smoothing, SIMCA's derivative, EISC; also `pw.gaussianSmoother`, `pw.psplineSmoother` and `pw.oplec`), ranked by venetian RMSECV with test RMSEP; then one step fitted on its own with the baseline it removes (`details`, PATworks' `decompose`), and band areas and heights (`pw.spectralBandFeatures`) as the inputs of an MLR. Widths are in nm, the unit of beer's axis. EISC learns its reference and constituent spectrum from the calibration rows and their reference values, so `crossValidate` refits it in every training fold. None of these steps is in the page's *Preprocessing* card yet.
+The steps of the extras module's preprocessing section in front of a 4-LV PLS (SNIP, top-hat, I-ModPoly and spline baselines, wavelet, modified-sinc and LOWESS smoothing, SIMCA's derivative, EISC; also `pw.gaussianSmoother`, `pw.psplineSmoother` and `pw.oplec`), ranked by venetian RMSECV with test RMSEP; then one step fitted on its own with the baseline it removes (`details`, PATworks' `decompose`), and band areas and heights (`pw.spectralBandFeatures`) as the inputs of an MLR (the step fitted on its own, so its features can be looked at; as a step of the pipeline it is refitted in every fold, see *Different treatments side by side*). Widths are in nm, the unit of beer's axis. EISC learns its reference and constituent spectrum from the calibration rows and their reference values, so `crossValidate` refits it in every training fold. None of these steps is in the page's *Preprocessing* card yet.
 
 <!-- expect: SNV RMSEP 0\.7922 \(expect 0\.7922\) -->
 <!-- expect: EISC \(refitted per fold\) RMSECV 0\.9961 \(expect 0\.9961\) -->
@@ -1783,4 +1783,89 @@ print(`none, PLS: ${raw.components} LV by lowest RMSECV, ${raw["van der Voet"]} 
 const pairs = Array.from({ length: cal.rows }, (_, i) => `specimen ${i >> 1}`);
 const byPair = await vanDerVoet(curves["none, PLS"], cal.y, pairs);
 print(`In pairs of replicates: ${byPair.components} LV (${byPair.units} units, p = ${byPair.p.join(", ")})`);
+```
+
+## Different treatments side by side: two regions, scores beside bands
+
+One preprocessing chain treats every wavelength alike. `pw.columnTransformer` gives each region its own steps, `pw.featureUnion` puts several treatments of the same spectra side by side, and both can hold `pw.pca()` scores and band areas. Every branch that learns (MSC's reference, the scores, the scaling) is refitted in every training fold. The joined features no longer all stand at a wavelength, so the fitted model names them, and VIP is read per feature. A wide or strong branch outweighs a narrow one in PLS: scale behind the union, as the last pipeline does.
+
+<!-- expect: SNV, all wavelengths +RMSECV 1\.1864  RMSEP 0\.7922 -->
+<!-- expect: Two regions, two treatments +RMSECV 0\.1969  RMSEP 0\.1903 -->
+<!-- expect: Largest difference from fold 1 fitted by hand: 0\n -->
+<!-- expect: Highest VIP: bands__Band1_ -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const pls = (components) => pw.pls({ components });
+const bands = () => pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]], measures: ["area", "height"] });
+
+const pipelines = {
+  "SNV, all wavelengths": pw.pipeline(pw.snv(), pls(4)),
+  // Each region by its range in nm: MSC on the first, a derivative on the second; the rest is dropped.
+  "Two regions, two treatments": pw.pipeline(pw.columnTransformer([
+    ["short", pw.msc(), { start: 1100, end: 1500 }],
+    ["long", pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), { start: 1600, end: 1800 }],
+  ]), pw.standardScale(), pls(4)),
+  // Four band measures beside three principal component scores, on one scale.
+  "Bands beside scores": pw.pipeline(pw.featureUnion([
+    ["bands", bands()],
+    ["scores", [pw.snv(), pw.pca({ numComponents: 3 })]],
+  ]), pw.standardScale(), pls(4)),
+};
+const split = { method: "venetian", folds: 5 };
+for (const [name, template] of Object.entries(pipelines)) {
+  const cv = await pw.crossValidate(template, cal, split);
+  const fitted = await template.fit(cal);
+  const { rmse } = await pw.evaluate(test, await fitted.predict(test));
+  print(`${name.padEnd(28)} RMSECV ${cv.rmsecv[3].toFixed(4)}  RMSEP ${rmse.toFixed(4)}  ${fitted.features.length} features`);
+  fitted.dispose();
+}
+
+// What the cross-validation did in fold 1: everything fitted without those rows.
+const last = pipelines["Bands beside scores"];
+const cv = await pw.crossValidate(last, cal, split);
+const held = [...cal.ids.keys()].filter((i) => cv.foldIds[i] === cv.foldIds[0]);
+const fold = await last.fit(cal.take([...cal.ids.keys()].filter((i) => !held.includes(i))));
+const { values } = await fold.predict(cal.take(held));
+print(`Largest difference from fold 1 fitted by hand: ${Math.max(...held.map((row, k) => Math.abs(values[k] - cv.predictions.values[row])))}`);
+fold.dispose();
+
+// VIP per feature, by name: a score belongs to no wavelength.
+const model = await last.fit(cal);
+const vip = await model.vip();
+table(model.features.map((f, k) => ({ feature: f.name, branch: f.branch, VIP: +vip.scores[k].toFixed(2), coefficient: +model.coef[k].toFixed(3) })));
+print(`Highest VIP: ${vip.names[vip.scores.indexOf(Math.max(...vip.scores))]}`);
+```
+
+## A screen for classes
+
+`pw.screenPLSDA` tries every combination of preprocessing stages before PLS-DA, with each number of components, on the same stratified folds. It ranks them by the balanced error (each class counts alike, however few rows it has) and by the overfit ratio, and takes the fewest components in the sweet spot. The lowest error of 60 tries is partly luck, so the chosen model is judged on the test beers, which the screen never saw. The classes are made up from the extract.
+
+<!-- expect: Screened 12 pipelines x 5 LV counts = 60 PLS-DA models \(60 passed\), 3 classes\. -->
+<!-- expect: Folds: 5, .* in every training set -->
+<!-- expect: Chosen: .*; cross-validated balanced error 0\.[0-9]+, on the test beers 0\.[0-9]+ -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = pw.datasets.withClasses(await pw.datasets.load("beer"),
+  (row) => (row.reference < 10.6 ? "weak" : row.reference < 11.5 ? "middle" : "strong"), { name: "extract class" });
+const cal = beer.role("calibration"), test = beer.role("test");
+
+const stages = {
+  region: [null, pw.selectRange({ start: 1100, end: 1328 })],
+  scatter: [null, pw.snv(), pw.msc()],
+  // A composite is a stage option like any other step.
+  shape: [null, pw.featureUnion([["raw", "passthrough"], ["slope", pw.savgol({ window: 11, polyOrder: 2, derivative: 1 })]])],
+};
+const screen = await pw.screenPLSDA(stages, [1, 2, 3, 4, 5], cal);
+print(screen.summary);
+const best = screen.models[screen.bestModelId];
+const training = [...new Set(screen.foldIds)].map((f) => new Set(cal.classes.filter((_, i) => screen.foldIds[i] !== f)).size);
+print(`Folds: ${screen.numFolds}, ${Math.min(...training)} classes in every training set`);
+table(screen.models.filter((m) => m.rank !== null && m.rank <= 5).sort((a, b) => a.rank - b.rank)
+  .map((m) => ({ rank: m.rank, recipe: m.recipe, LV: m.numComponents, "balanced error": +m.balancedErrorCV.toFixed(3), ratio: +m.ratio.toFixed(2), sweetSpot: m.inSweetSpot })));
+const scored = await pw.evaluate(test, await screen.bestEstimator.predict(test));
+print(`Chosen: ${best.recipe}, ${best.numComponents} LV; cross-validated balanced error ${best.balancedErrorCV.toFixed(3)}, on the test beers ${(1 - scored.balancedAccuracy).toFixed(3)}`);
 ```
