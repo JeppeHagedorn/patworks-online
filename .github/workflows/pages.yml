@@ -175,6 +175,8 @@ jobs:
         run: node tools/check_one_fit.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
+      - name: What a caller changes after a call does not reach its result, for every function that waits
+        run: node tools/check_held_arguments.mjs
       - name: docs/PORTING.md agrees with itself and the public API
         run: node tools/check_porting.mjs
       # wave 10: the offline copy holds every file the page can ask for

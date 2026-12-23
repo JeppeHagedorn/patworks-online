@@ -6838,6 +6838,7 @@ node tools/check_predict_path.mjs
 node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 node tools/check_combinations.mjs
+node tools/check_held_arguments.mjs
 ```
 
 ```bash
@@ -6947,6 +6948,12 @@ node tools/check_glucose.mjs
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),
   extras of another build are refused.
+- `tools/check_held_arguments.mjs` calls every function of the API that waits
+  (a fit in each fold, a refit, a file read) twice: once left alone, once with
+  every array, number, text, option and function it was given changed right
+  after the call. Both results must be the same. It also reads the source: a
+  function whose body waits must run on copies, and each that does must have a
+  call in the list.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
   and class of PATworks has one row and every row names one that exists, no
   line of a table is one it cannot read or hides a name in parentheses, its Summary line counts the table's

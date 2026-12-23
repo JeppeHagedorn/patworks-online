@@ -1,0 +1,221 @@
+#!/usr/bin/env node
+// What a caller changes right after a call does not reach its result. Every
+// function of the API that waits (a fit in each fold, a refit, a file read)
+// is called twice with the same arguments: once left alone, and once with
+// every array, number, text, option and function of its arguments changed
+// before the first wait is over. Both results must be the same, bit for bit.
+//
+// The list below is complete by a rule about the source: a function whose
+// body waits runs on copies (viaCopies() or stable() of what it was given),
+// and every function that does so has a call here.
+//
+//   node tools/check_held_arguments.mjs
+//
+// Exits non-zero on any failure.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const json = (path) => JSON.parse(readFileSync(root + path, "utf8"));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
+await pw.loadExtras(); // the arguments are copied in any case until it is loaded
+
+let failures = 0;
+const check = (what, ok, detail = "") => {
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+
+// -------------------------------------------------- change and compare
+
+const isPlain = (v) => [Object.prototype, null].includes(Object.getPrototypeOf(v));
+/** Change everything a caller can change in `v`, in place: datasets, lists, options, predictions, pipelines' steps. */
+function change(v, seen = new Set()) {
+  if (v === null || typeof v !== "object" || seen.has(v)) return;
+  seen.add(v);
+  if (ArrayBuffer.isView(v)) {
+    const step = v instanceof Float64Array ? 1.7 : 1;
+    for (let i = 0; i < v.length; i++) v[i] = v[i] * step + 1 + (i % 3);
+    return;
+  }
+  const own = isPlain(v) || Array.isArray(v) || v instanceof pw.Dataset || Array.isArray(v.steps) || "values" in v || "labels" in v;
+  if (!own || /^Fitted/.test(v.constructor?.name)) return;
+  const fixed = Object.isFrozen(v);
+  for (const key of Object.keys(v)) {
+    const x = v[key];
+    if (x !== null && typeof x === "object") change(x, seen);
+    else if (fixed || !Object.getOwnPropertyDescriptor(v, key).writable) continue;
+    else if (typeof x === "number") v[key] = x + 1;
+    else if (typeof x === "string") v[key] = `changed ${key}`;
+    else if (typeof x === "boolean") v[key] = !x;
+    else if (typeof x === "function") v[key] = () => { throw new Error("the function given after the call"); };
+  }
+  if (!fixed && Array.isArray(v)) v.reverse();
+}
+
+/** `v` as text: every number exactly, every field; of an engine object also what it predicts for `probe`. */
+async function text(v, probe) {
+  const seen = new Set();
+  const say = (x) => {
+    if (typeof x === "number") return String(x);
+    if (x === undefined || x === null || typeof x !== "object") return typeof x === "function" ? "function" : JSON.stringify(x) ?? "undefined";
+    if (seen.has(x)) return "again";
+    seen.add(x);
+    if (x instanceof Error) return `error ${x.code} ${x.message}`;
+    if (ArrayBuffer.isView(x) || Array.isArray(x)) return `[${Array.from(x, say)}]`;
+    return `${x.constructor?.name}{${Object.keys(x).filter((key) => key !== "__wbg_ptr").map((key) => `${key}:${say(x[key])}`)}}`;
+  };
+  let out = say(v);
+  for (const model of [v, v?.bestEstimator, v?.model]) if (typeof model?.predict === "function" && probe) out += say(await model.predict(probe).catch((error) => error));
+  return out;
+}
+
+const called = new Set();
+/** `call(...build())` left alone and with its arguments changed at once; `names`: the functions in web/patworks.js it stands for. */
+async function held(names, what, build, call, { probe = null } = {}) {
+  for (const name of [names].flat()) called.add(name);
+  const settle = async (promise) => text(await promise.catch((error) => error), probe);
+  const run = async (args) => call(...args);
+  const plain = await settle(run(build()));
+  const args = build();
+  const promise = run(args);
+  promise.catch(() => {});
+  change(args);
+  const changed = await settle(promise);
+  let at = 0;
+  while (at < plain.length && plain[at] === changed[at]) at++;
+  const around = (t) => t.slice(Math.max(0, at - 60), at + 60);
+  check(what, plain === changed && !plain.startsWith("error"), plain.startsWith("error") ? plain.slice(0, 300) : `${around(plain)}\n      -> ${around(changed)}`);
+}
+
+// ----------------------------------------------------------------- data
+
+const source = json("tools/fixtures/contract_data.json");
+const n = source.y.length; // 36
+/** A new copy at every call: 36 rows, with groups and classes. */
+const study = (rows = null, more = {}) => {
+  const d = new pw.Dataset({
+    name: "contract", X: Float64Array.from(source.X.flat()), y: Float64Array.from(source.y), axis: Float64Array.from(source.axis), axisName: "wavelength", axisUnit: "nm", responseName: "y", responseUnit: "%",
+    ids: source.y.map((_, i) => `r${i}`), roles: source.y.map(() => "calibration"), sourceRows: source.y.map((_, i) => i), groups: source.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "batch", classes: source.y.map((_, i) => (i % 2 ? "b" : "a")), ...more,
+  });
+  return rows ? d.take(rows) : d;
+};
+const every = (k, r) => [...Array(n).keys()].filter((i) => i % k === r);
+const rest = (k, r) => [...Array(n).keys()].filter((i) => i % k !== r);
+const probe = study(every(4, 1));
+const folds = () => Array.from({ length: n }, (_, i) => i % 4);
+const pls = (components = 2, ...steps) => pw.pipeline(...steps, pw.pls({ components }));
+const weights = () => Array.from({ length: n }, (_, i) => 1 + (i % 3));
+/** A score of the caller's own: a function in the options. */
+const worst = (truth, predicted) => Array.from(truth).reduce((s, t, i) => Math.max(s, Math.abs(t - predicted[i])), 0);
+const model = await pls(2, pw.snv()).fit(study());
+const plain = await pls(2).fit(study());
+
+console.log("\nCross-validation and the searches\n");
+await held("crossValidate", "crossValidate()", () => [pls(3, pw.snv()), study(), { foldIds: folds() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() that refits here", () => [pls(2, pw.recursivePLSSelector({ numComponents: 2 }) ), study(), { foldIds: folds() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() with a scoring function and weights", () => [pls(3), study(), { foldIds: folds(), scoring: worst, weights: weights() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of plsda()", () => [pw.pipeline(pw.snv(), pw.plsda({ components: 2 })), study(), { foldIds: folds() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of knn()", () => [pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), study(), { foldIds: folds() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() of cls()", () => [pw.pipeline(pw.cls({ algorithm: "ls" })), study(), { foldIds: folds() }], pw.crossValidate);
+await held("crossValidate", "crossValidate() with splits", () => [pls(2), study(), { splits: [{ trainIndices: rest(4, 0), testIndices: every(4, 0) }, { trainIndices: rest(4, 1), testIndices: every(4, 1) }] }], pw.crossValidate);
+const factory = ({ k, step }) => pls(k, ...(step ? [pw[step]()] : []));
+await held("searchGrid", "gridSearch()", () => [factory, [{ k: 1 }, { k: 2, step: "snv" }], study(), { foldIds: folds(), scoring: worst, direction: "minimize", weights: weights() }], pw.gridSearch, { probe });
+await held(["randomSearch", "searchGrid"], "randomSearch()", () => [factory, { k: [1, 2, 3], step: [null, "snv"] }, study(), { numCandidates: 3, seed: 5, foldIds: folds() }], pw.randomSearch, { probe });
+await held("nestedValidate", "nestedValidate()", () => [(train, inner) => pw.gridSearch(factory, [{ k: 1 }, { k: 2 }], train, inner), study(), { foldIds: Array.from({ length: n }, (_, i) => Math.floor(i / 12)), weights: weights() }], pw.nestedValidate);
+await held("permutationTest", "permutationTest()", () => [pls(2, pw.snv()), study(), { numPermutations: 5, cv: { foldIds: folds() }, returnPermutations: true }], pw.permutationTest);
+await held("plsPathSearch", "plsPathSearch()", () => [[[pw.snv()], []], [1, 2], study(), { foldIds: folds(), weights: weights(), refit: true }], pw.plsPathSearch, { probe });
+await held("plsdaPathSearch", "plsdaPathSearch()", () => [[[pw.snv()], []], [1, 2], study(), { foldIds: folds(), refit: true }], pw.plsdaPathSearch, { probe });
+for (const [name, more] of [["intervalPLSSearch", {}], ["multiIntervalPLSSearch", { maxIntervals: 2 }]]) {
+  await held(name, `${name}() with scale and steps, and its refit`, () => [study(), { width: 10, components: [1, 2], scale: true, steps: [pw.snv()], foldIds: folds(), ...more }], pw[name], { probe });
+  await held(name, `${name}() with preprocessingCandidates`, () => [study(), { width: 10, components: [1, 2], preprocessingCandidates: [[], [pw.savgol({ window: 5, polyOrder: 2, derivative: 1 })]], foldIds: folds(), ...more }], pw[name], { probe });
+}
+await held("screenPLS", "screenPLS()", () => [{ scatter: [null, pw.snv()] }, [1, 2], study(), { foldIds: folds(), weights: weights() }], pw.screenPLS, { probe });
+await held("screenPLSDA", "screenPLSDA()", () => [{ scatter: [null, pw.snv()] }, [1, 2], study(), { foldIds: folds() }], pw.screenPLSDA, { probe });
+await held("selectionStability", "selectionStability()", () => [(train) => [train.rows % 7, Math.round(Math.abs(train.y[0])) % 5], study(), { numResamples: 5 }], pw.selectionStability);
+
+console.log("\nModels made of models, and what is said of one\n");
+await held("ConformalTemplate.fit", "splitConformal().fit()", () => [study()], (d) => pw.splitConformal(pls(2, pw.snv())).fit(d), { probe });
+await held("ConformalTemplate.fitCalibration", "splitConformal().fitCalibration()", () => [study(rest(4, 0)), study(every(4, 0)), { calibrationGroups: every(4, 0).map(String) }], (...args) => pw.splitConformal(pls(2, pw.snv())).fitCalibration(...args), { probe });
+const conformal = await pw.splitConformal(pls(2, pw.snv())).fit(study());
+await held("FittedConformal.score", "score() of a conformal model", () => [study(), { weights: weights() }], (...args) => conformal.score(...args));
+await held("EnsembleTemplate.fit", "predictionEnsemble().fit()", () => [study()], (d) => pw.predictionEnsemble([pls(1), pls(2, pw.snv())], { cvWeighting: true }).fit(d), { probe });
+const ensemble = await pw.predictionEnsemble([pls(1), pls(2, pw.snv())]).fit(study());
+await held("FittedEnsemble.predictMembers", "predict() of an ensemble", () => [study()], (d) => ensemble.predict(d));
+await held("biasCorrected", "biasCorrected().fit()", () => [study(), { input: "predictions", predictions: Float64Array.from(source.y, (v) => 2 * v + 1) }], (...args) => pw.biasCorrected(plain).fit(...args), { probe });
+await held("biasCorrected", "correctBias()", () => [plain, study(), { useSlope: true }], pw.correctBias, { probe });
+const corrected = await pw.biasCorrected(plain).fit(study());
+await held("FittedBiasCorrected.predict", "predict() of a bias correction", () => [study()], (d) => corrected.predict(d));
+await held("rowsApart", "predict() with onError \"row\"", () => [study(null, { X: Float64Array.from(source.X.flat(), (v, i) => (i === 3 ? NaN : v)) }), { onError: "row" }], (...args) => model.predict(...args));
+for (const [name, more] of [["fitCLS", {}], ["fitPACLS", { numResidualComponents: 1 }]]) {
+  const mixture = await pw[name](study(), undefined, more);
+  await held("FittedMixtureModel.diagnostics", `diagnostics() of ${mixture.method}`, () => [study()], (...args) => mixture.diagnostics(...args));
+  await held("FittedMixtureModel.score", `score() of ${mixture.method}`, () => [study(), undefined, { sampleWeights: weights() }], (...args) => mixture.score(...args));
+  await held("FittedMixtureModel.score", `score() of ${mixture.method} with a reference`, () => [study(), source.y.map((v) => [v + 0.1])], (...args) => mixture.score(...args));
+}
+const resolved = await pw.mcr(study(), { numComponents: 2 });
+await held("mcr", "score() of an mcr() result", () => [study(), source.y.map((v) => [v, v + 0.1]), { sampleWeights: weights() }], (...args) => resolved.score(...args));
+await held("summarizeWorkflow", "summarizeWorkflow()", () => [model, study(), { test: study(every(3, 0)) }], pw.summarizeWorkflow);
+await held("limitOfDetection", "limitOfDetection()", () => [model, study(), { test: study(every(3, 0)), cvPredictions: Float64Array.from(source.y, (v) => v + 0.1) }], pw.limitOfDetection);
+await held("pairedModelComparison", "pairedModelComparison()", () => [study(), ...[0.1, 0.2].map((e) => ({ ids: study().ids, values: Float64Array.from(source.y, (v, i) => v + e * (i % 3)) })), { weights: weights() }], pw.pairedModelComparison);
+const scaled = await pw.pipeline(pw.msc(), pw.snv(), pw.pls({ components: 2 })).fit(study());
+await held("normalizationReport", "normalizationReport()", () => [scaled, study(every(3, 0)), { fitOn: study(), step: 1 }], pw.normalizationReport);
+await held("challengeModel", "challengeModel()", () => [plain, study(), "offset", [0, 0.01], { limit: 1 }], pw.challengeModel);
+const nested = json("crates/patworks-core/tests/fixtures/precision_patworks.json").precision.nestedStudy;
+await held("assessSpectralPrecision", "assessSpectralPrecision()", () => [structuredClone(nested.X), structuredClone(nested.study), { scansPerResult: [4], numSimulations: 0, model: [2, -1] }], pw.assessSpectralPrecision);
+await held("propagateSpectralUncertainty", "propagateSpectralUncertainty()", () => [plain, study(every(4, 0)), { noiseSD: 0.01, numSimulations: 20 }], pw.propagateSpectralUncertainty);
+await held("exportModel", "exportModel()", () => [plain, { calibration: study() }], pw.exportModel);
+await held("exportBundle", "exportBundle()", () => [plain, study(every(4, 0)), { calibration: study() }], pw.exportBundle);
+
+console.log("\nNew rows, designs and files\n");
+const { augmentation: A } = pw;
+await held("augmentDataset", "augmentation.augment()", () => [study(), [A.addNoise({ scale: 0.01, seed: 1 }), A.baselineShift({ scale: 0.01, seed: 2 })], { copies: 2 }], A.augment);
+for (const [name, make] of [["addNoise", () => A.addNoise({ scale: 0.01, seed: 1 })], ["scatterShift", () => A.scatterShift({ multiplicativeScale: 0.02, additiveScale: 0.01, seed: 2 })]]) {
+  await held("AugmenterTemplate.fitTransform", `fitTransform() of ${name}()`, () => [study()], (d) => make().fitTransform(d));
+}
+const factors = () => pw.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 7]] });
+await held("doe.design", "doe.design()", () => [factors(), { family: "central-composite", seed: 3 }], (...args) => pw.doe.design(...args));
+const plan = await pw.doe.design(factors(), { family: "central-composite", seed: 3 });
+const planned = () => structuredClone({ ...plan, schema: null });
+await held("doe.exportPlan", "doe.exportPlan()", () => [{ ...planned(), schema: factors() }, "json"], (...args) => pw.doe.exportPlan(...args));
+const runs = plan.physicalRuns;
+const surface = await pw.doe.fitResponseSurface(factors(), runs, runs.map((r, i) => [r.T / 10 - (r.pH - 5) ** 2 + (i % 3) / 10]));
+await held("doe.optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
+await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]], { numSimulations: 100, seed: 3 }], (...args) => pw.doe.designSpaceMC(...args));
+await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
+const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
+await held("datasets.importSpectra", "datasets.importSpectra()", () => [{ name: "table.csv", bytes: new TextEncoder().encode(csv) }, { method: "table", metadata: { XAxis: [1, 2, 3], AxisLabel: "Shift" } }], (...args) => pw.datasets.importSpectra(...args));
+await held("datasets.importSpectra", "datasets.importSpectra() of a Node Buffer", () => [{ name: "table.csv", bytes: Buffer.from(csv) }], (...args) => pw.datasets.importSpectra(...args));
+
+// --------------------------------------------------------------- the rule
+
+console.log("\nThe source\n");
+{
+  const lines = readFileSync(root + "web/patworks.js", "utf8").split("\n");
+  const waits = (line) => /\bawait\b/.test(line.replace(/\/\/.*/, "").replace(/"[^"]*"/g, ""));
+  const live = [];
+  for (const [i, line] of lines.entries()) {
+    if (!/^\s+.*viaExtras\(run, /.test(line)) continue;
+    let from = i;
+    while (!/^\s*const run = /.test(lines[from])) from--;
+    if (lines.slice(from, i).some(waits)) live.push(i + 1);
+  }
+  check("a function whose body waits does not read the caller's own arguments: viaCopies(), not viaExtras()", !live.length, `lines ${live.join(", ")}`);
+  // The function, or the class and its method, around every copy.
+  const copying = new Set();
+  let owner = "";
+  for (const line of lines) {
+    const named = /^(?:export )?(?:async )?function (\w+)\(|^(?:export )?class (\w+)|^(?:export )?const (\w+) = .*\{$|^Object\.assign\((\w+), \{$/.exec(line);
+    if (named) owner = named.slice(1).find(Boolean);
+    const method = /^ {2}(?:async )?#?(\w+)\(.*\{$/.exec(line);
+    if (method && !["if", "for", "while", "switch", "catch"].includes(method[1])) owner = `${owner.split(".")[0]}.${method[1]}`;
+    if (/^\s+[^\s*/].*(viaCopies\(|= stable\((\[|\w+\);))/.test(line) && !["viaExtras", "viaCopies", "stable"].includes(owner)) copying.add(owner);
+  }
+  const without = [...copying].filter((name) => !called.has(name));
+  check(`each of the ${copying.size} functions that copy has a call above`, copying.size > 30 && !without.length, without.join(", "));
+}
+
+console.log(failures ? `\n${failures} check(s) FAILED.` : "\nWhat a caller changes after a call does not reach its result.");
+process.exit(failures ? 1 : 0);

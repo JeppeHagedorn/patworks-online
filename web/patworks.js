@@ -203,6 +203,22 @@ function viaExtras(run, self, args) {
 }
 
 /**
+ * As viaExtras, for a `run` that reads its arguments again after an await
+ * (a fit in every fold, a refit): on copies in every case, so that what the
+ * caller changes after the call is not half in the result. Every function of
+ * the API that awaits before it has read everything starts here, or with
+ * stable() of all it was given (tools/check_held_arguments.mjs).
+ */
+function viaCopies(run, self, args) {
+  const [owner, copies] = [stable(self), args.map((value) => stable(value))];
+  return extraModule ? run.apply(owner, copies) : extras().then(() => run.apply(owner, copies));
+}
+
+// The datasets stable() made: no caller holds one, so a function called
+// inside another does not copy it again.
+const heldCopies = new WeakSet();
+
+/**
  * A copy of an argument with everything a caller could still change copied:
  * datasets (their arrays), pipelines (their steps), predictions and transfer
  * templates, typed arrays, arrays, plain objects and dates. Functions,
@@ -211,8 +227,12 @@ function viaExtras(run, self, args) {
 function stable(value, seen = new Map()) {
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return seen.get(value);
+  if (heldCopies.has(value)) return value;
   let copy = value;
-  if (ArrayBuffer.isView(value)) copy = value.slice();
+  if (value instanceof ArrayBuffer) copy = value.slice(0);
+  else if (value instanceof DataView) copy = new DataView(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+  // Not value.slice(): that of a Node Buffer gives a view of the same bytes.
+  else if (ArrayBuffer.isView(value)) copy = Uint8Array.prototype.slice.call(value);
   else if (value instanceof Date) copy = new Date(value.getTime());
   else if (Array.isArray(value)) {
     copy = [];
@@ -224,6 +244,7 @@ function stable(value, seen = new Map()) {
     for (const key of Object.keys(value)) fields[key] = stable(value[key], seen);
     try {
       copy = new Dataset(fields);
+      heldCopies.add(copy);
     } catch {
       copy = value;
     }
@@ -1745,7 +1766,7 @@ export function normalizationReport(...args) {
       handle.free();
     }
   };
-  return viaExtras(run, null, args);
+  return viaCopies(run, null, args);
 }
 
 // ---- fitted preprocessing steps
@@ -2350,7 +2371,7 @@ async function rowsApart(fitted, dataset, what, run) {
   if (mixing) throw new PatworksError("INVALID_OPTION", `onError: "row" of ${what} needs steps that treat each spectrum on its own; ${mixing.op} works across the rows, so leaving one out would change the others.`);
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
   const rows = dataset.ids.map((_, i) => i);
-  const data = dataset.take(rows); // the caller may change its own while this waits
+  const data = stable(dataset); // the caller may change its own while this waits
   const done = (result, failed) => Object.freeze(Object.assign(Object.create(Object.getPrototypeOf(result)), result, { failed }));
   const aboutRows = (error) => error instanceof PatworksError && error.details?.ids?.length > 0;
   try {
@@ -3170,10 +3191,8 @@ export function crossValidate(...args) {
     // and weights are applied to whatever the route predicts (scoredCV).
     const o = crossValidateOptions(options);
     // Any makeSplits design (model-selection completions section).
-    if (o.splits !== undefined) return crossValidateSplits(template, stable(dataset), o, (copy, partition, rows) => run(template, copy, partition, rows));
+    if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (copy, partition, rows) => run(template, copy, partition, rows));
     const plan = resolvePlan(template, "crossValidate");
-    // What refits here, or scores the predictions, reads the rows again after an await.
-    if (plan.loop === "refit" || ["scoring", "aggregation", "weights"].some((key) => o[key] !== undefined)) dataset = stable(dataset);
     const scorer = cvScorer(template, dataset, o);
     if (scorer) scorer.folds = folds;
     options = Object.fromEntries(SPLIT_KEYS.filter((key) => o[key] !== undefined).map((key) => [key, o[key]]));
@@ -3247,7 +3266,7 @@ export function crossValidate(...args) {
     if (!scorer) return result;
     return await scoredCV(result, dataset, scorer, result.outOfFold);
   };
-  return planOf(args[0], "crossValidate").module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
+  return planOf(args[0], "crossValidate").module === "extra" ? viaCopies(run, this, args) : run.apply(this, args.map((value) => stable(value)));
 }
 
 // ------------------------------------------------------------------ metrics
@@ -7136,6 +7155,7 @@ class AugmenterTemplate {
 
   /** fit, then transform the same data. */
   async fitTransform(data) {
+    data = stable(data); // read again after an await: the rows as they are at the call
     const fitted = await this.fit(data);
     return fitted.transform(data);
   }
@@ -7204,6 +7224,7 @@ const augmenter = (op) => (options = {}) => new AugmenterTemplate(op, options);
  */
 async function augmentDataset(dataset, augmenters, options = {}) {
   checkDataset(dataset, "augment()");
+  [dataset, augmenters, options] = stable([dataset, augmenters, options]); // read again after an await
   const list = Array.isArray(augmenters) ? augmenters : [augmenters];
   if (!list.length || !list.every((a) => a instanceof AugmenterTemplate)) {
     throw new PatworksError("INVALID_OPTION", "augment() needs an augmenter or a list of them (pw.augmentation.addNoise(...), ...).");
@@ -8117,7 +8138,7 @@ export const doe = Object.freeze({
         scope: "Model predictions over the supplied feasible candidate set",
       };
     };
-    return viaExtras(run, this, args);
+    return viaCopies(run, this, args);
   },
 
   /**
@@ -8235,17 +8256,17 @@ export const doe = Object.freeze({
       if (kind === "csv") return planCSV(sheet);
       return planJSON(record, sheet);
     };
-    return viaExtras(run, this, args);
+    return viaCopies(run, this, args);
   },
 
   /** design(schema, options): a planned experiment; see planDesign below. */
   design(...args) {
-    return viaExtras(planDesign, this, args);
+    return viaCopies(planDesign, this, args);
   },
 
   /** designSpaceMC(models, specs, options): where every response meets its limits; see simulateDesignSpace below. */
   designSpaceMC(...args) {
-    return viaExtras(simulateDesignSpace, this, args);
+    return viaCopies(simulateDesignSpace, this, args);
   },
 });
 
@@ -9341,7 +9362,6 @@ function searchGrid(route, args) {
       throw workflowError("patworks:modelSelection:GridTooLarge", `${grid.length} candidates are more than the ${MAX_GRID_CANDIDATES} a grid search may hold.`);
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "gridSearch needs a dataset.");
-    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
     const refit = o.refit ?? true;
     if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
@@ -9499,7 +9519,7 @@ function searchGrid(route, args) {
       warnings,
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "sampleWeights", "onProgress"];
@@ -9541,12 +9561,12 @@ const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", 
  * warning, when its imputation stopped at the limit in the outer fit.
  */
 export async function nestedValidate(search, dataset, options = {}) {
+  [dataset, options] = stable([dataset, options]); // read again after an await
   const o = oneWeightsOption(workflowOptions("nestedValidate", options, NESTED_OPTIONS));
   if (typeof search !== "function") {
     throw new PatworksError("INVALID_OPTION", "nestedValidate needs a search: (train, inner, context) => pw.gridSearch(factory, grid, train, inner).");
   }
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "nestedValidate needs a dataset.");
-  dataset = stable(dataset); // read again after an await: the rows as they are at the call
   const numInnerFolds = wholeNumber(o.numInnerFolds ?? 3, "numInnerFolds", 2, 1e9);
   const innerSeed = wholeNumber(o.innerSeed ?? 2300, "innerSeed", 0, 4294967295);
   const aggregation = oneOf(o.aggregation ?? "pooled", "aggregation of nestedValidate", ["pooled", "mean-fold"]);
@@ -9708,7 +9728,6 @@ export function permutationTest(...args) {
   const run = async (workflow, dataset, options = {}) => {
     const o = workflowOptions("permutationTest", options, PERMUTATION_OPTIONS);
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "permutationTest needs a dataset.");
-    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const n = dataset.rows;
     const drawCount0 = wholeNumber(o.numPermutations ?? 199, "numPermutations", 1, MAX_PERMUTATIONS);
     const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
@@ -9889,7 +9908,7 @@ export function permutationTest(...args) {
       runner?.free();
     }
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 /**
@@ -11220,7 +11239,7 @@ export function summarizeWorkflow(...args) {
     const finite = (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v);
     return { summary, json: JSON.stringify(summary, finite, (o.prettyJSON ?? true) ? 2 : undefined) };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // plsPathSearch (several recipes, scoring, tolerance) on gridSearch.
@@ -11248,7 +11267,6 @@ const PLS_PATH_OPTIONS = [...SPLIT_KEYS, "scoring", "scoreTolerance", "direction
 export function plsPathSearch(...args) {
   const run = async (candidates, components, dataset, options = {}) => {
     const o = workflowOptions("plsPathSearch", options, PLS_PATH_OPTIONS);
-    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
       throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
     }
@@ -11328,7 +11346,7 @@ export function plsPathSearch(...args) {
       atUpperComponentLimit: chosen.components === Math.max(...components),
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ------------------------------------------------------------ split conformal
@@ -11386,12 +11404,11 @@ class ConformalTemplate {
 
   /** Split `dataset`, fit the template on the proper-training rows and calibrate on the rest. */
   fit(...args) {
-    return viaExtras(this.#fit, this, args);
+    return viaCopies(this.#fit, this, args);
   }
 
   async #fit(dataset) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fit needs a dataset.");
-    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     checkInput(planOf(this.template, "splitConformal"), dataset, { response: true });
     let codes = new Uint32Array(0);
     if (this.options.groups) {
@@ -11421,7 +11438,7 @@ class ConformalTemplate {
    * groups: true, both datasets' groups are used and must not overlap.
    */
   fitCalibration(...args) {
-    return viaExtras(this.#fitCalibration, this, args);
+    return viaCopies(this.#fitCalibration, this, args);
   }
 
   async #fitCalibration(training, calibration, options = {}) {
@@ -11560,6 +11577,7 @@ class FittedConformal {
    * nonnegative weight per row, as evaluate() weights them.
    */
   async score(dataset, options = {}) {
+    dataset = stable(dataset); // read again after an await
     const o = workflowOptions("score", options, ["weights", "sampleWeights"]);
     if (o.weights !== undefined && o.sampleWeights !== undefined) throw new PatworksError("INVALID_OPTION", "Give the weights once, not as weights and sampleWeights.");
     const given = o.weights ?? o.sampleWeights;
@@ -11719,7 +11737,7 @@ export function limitOfDetection(...args) {
       reference: "Allegrini and Olivieri (2014), DOI 10.1021/ac501786u",
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ------------------------------------------------------------ paired model comparison
@@ -11986,7 +12004,7 @@ export function pairedModelComparison(...args) {
       seed,
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ------------------------------------------------------------ bootstrapPLS and bootstrapPCA
@@ -12761,7 +12779,6 @@ export function plsdaPathSearch(...args) {
       throw workflowError("patworks:modelSelection:MissingDirection", "Callback scoring requires an explicit optimization Direction.");
     }
     const resolved = typeof scoring === "function" ? null : classScoring(scoring);
-    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const names = dataset.groupNames();
     const { split, foldIds, design } = plsdaPathSplits(dataset, options, names);
     requireClasses(dataset, "plsdaPathSearch");
@@ -12829,7 +12846,7 @@ export function plsdaPathSearch(...args) {
       bestEstimator,
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 /** Weights and class order of the metric functions, checked. */
@@ -15143,7 +15160,7 @@ export function challengeModel(...args) {
       plan.free();
     }
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // Whether two values are equal, NaN equal to NaN (MATLAB isequaln).
@@ -15576,7 +15593,7 @@ export function assessSpectralPrecision(...args) {
     if (dataset) result.observations.forEach((o) => (o.sampleId = dataset.ids[o.originalRow]));
     return result;
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ---- writeSpectralPrecisionReport (content, no files)
@@ -15832,7 +15849,7 @@ export function propagateSpectralUncertainty(...args) {
       plan.free();
     }
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ================================================== end of the validation group, part 2
@@ -16067,7 +16084,7 @@ export function biasCorrected(model, options = {}) {
       requireEngine();
       requireFittedModel(model);
       requireFinite(dataset, { response: true });
-      dataset = stable(dataset); // read again after an await: the rows as they are at the call
+      [dataset, predictions] = stable([dataset, predictions]); // read again after an await: as they are at the call
       const predicted = await referencePredictions(model, dataset, input, predictions);
       await extras();
       let handle;
@@ -16317,7 +16334,6 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  */
 export function intervalPLSSearch(...args) {
   const run = async (dataset, options = {}) => {
-    dataset = stable(dataset); // the refit reads it after an await: the rows as they are at the call
     const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
     const counts = common.components;
     const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
@@ -16334,7 +16350,7 @@ export function intervalPLSSearch(...args) {
       bestEstimator,
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 /**
@@ -16358,7 +16374,6 @@ export function intervalPLSSearch(...args) {
  */
 export function multiIntervalPLSSearch(...args) {
   const run = async (dataset, options = {}) => {
-    dataset = stable(dataset); // the refit reads it after an await: the rows as they are at the call
     const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
     const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
     const subsets = out.records.map((r) => ({
@@ -16386,7 +16401,7 @@ export function multiIntervalPLSSearch(...args) {
       bestEstimator: refit ? await pipelineOf(out.bestRecipe, out.selected, out.bestComponents).fit(dataset) : null,
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 /**
@@ -17206,6 +17221,7 @@ class FittedMixtureModel {
    * component: RMSE, MAE, Bias, SEP, Syx, R2, Slope, Intercept, NumSamples.
    */
   async diagnostics(data, reference, options = {}) {
+    [data, reference, options] = stable([data, reference, options]); // read again after an await
     onlyOptions(`diagnostics() of a ${this.method} model`, options, this.method === "PACLS" ? ["augmentation"] : []);
     const detail = await this.predict(data, options);
     const truth = reference ?? storedResponses(data);
@@ -17221,6 +17237,7 @@ class FittedMixtureModel {
    * component); options: { sampleWeights, augmentation (PACLS) }.
    */
   async score(data, reference, options = {}) {
+    [data, reference, options] = stable([data, reference, options]); // read again after an await
     onlyOptions(`score() of a ${this.method} model`, options, this.method === "PACLS" ? ["sampleWeights", "augmentation"] : ["sampleWeights"]);
     const { sampleWeights, ...rest } = options;
     const detail = await this.predict(data, rest);
@@ -17431,8 +17448,9 @@ export function mcr(...args) {
         /** R² of predict(newData)'s concentrations against `reference` (a dataset's reference values when left out; PATworks' MCR.score); options { sampleWeights }. */
         async score(newData, reference, options = {}) {
           onlyOptions("score() of an MCR result", options, ["sampleWeights"]);
+          [newData, reference, options] = stable([newData, reference, options]); // read again after the prediction
           // As PATworks' unwrapData: a dataset's reference values when no reference is given.
-          return mixtureScore(await this.predict(newData), reference ?? storedResponses(newData), options.sampleWeights, "score()");
+          return this.predict(newData).then((detail) => mixtureScore(detail, reference ?? storedResponses(newData), options.sampleWeights, "score()"));
         },
         /** The method and its resolved options. */
         describe() {
@@ -20691,7 +20709,7 @@ export function selectionStability(...args) {
       bandChanceAdjustedStability: bands ? s.bandChanceAdjusted : NaN,
     };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ---- sampleParameters and randomSearch
@@ -20793,7 +20811,7 @@ export function randomSearch(...args) {
     const result = await namingSplitSeed(() => gridSearch(factory, drawn.map((i) => list[i]), dataset, search), splitSeed);
     return { ...result, candidateIndices: drawn, bestOriginalIndex: drawn[result.bestIndex], seed };
   };
-  return viaExtras(run, this, args);
+  return viaCopies(run, this, args);
 }
 
 // ---- nextReferenceSample and selectAssayBatch
@@ -21239,7 +21257,7 @@ const isPlan = (stages) => Array.isArray(stages) && stages.length > 0 && stages.
  * fitted in each training fold; leading row-wise steps once.
  */
 export function screenPLS(...args) {
-  return viaExtras((...given) => runScreen(REGRESSION_SCREEN, ...given), this, args);
+  return viaCopies((...given) => runScreen(REGRESSION_SCREEN, ...given), this, args);
 }
 
 /** A screen's numbers from the engine's JSON, where null is NaN. */
@@ -21253,7 +21271,6 @@ async function runScreen(task, stages, components, dataset, options = {}) {
   const route = task.name;
   const o = workflowOptions(route, options, [...SCREEN_OPTIONS, task.tolerance]);
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${route} needs a dataset.`);
-  dataset = stable(dataset); // read again after an await: the rows as they are at the call
   const counts = countList(route, components);
   if (new Set(counts).size !== counts.length) throw selectionError("patworks:modelSelection:DuplicateComponents", "Component counts must be distinct.");
   const choose = oneOf(o.choose ?? "fewest-components", "choose", ["fewest-components", task.lowest]);
@@ -21683,7 +21700,7 @@ const CLASS_SCREEN = {
  * elitePool.outOfFoldPredictions as class labels.
  */
 export function screenPLSDA(...args) {
-  return viaExtras((...given) => runScreen(CLASS_SCREEN, ...given), this, args);
+  return viaCopies((...given) => runScreen(CLASS_SCREEN, ...given), this, args);
 }
 
 // ================================================= end of selection workflows
@@ -23337,6 +23354,7 @@ Object.assign(datasets, {
    */
   async fromXLSX(input, options = {}) {
     checkTableOptions("fromXLSX", options, XLSX_OPTIONS);
+    [input, options] = stable([input, options]); // read again after an await
     try {
       const { name, bytes } = workbookInput("fromXLSX", input, options);
       const { sheet, ...tableOptions } = options;
@@ -23394,6 +23412,8 @@ Object.assign(datasets, {
     if (options.singleChannel !== undefined && !["any", "sample", "reference"].includes(options.singleChannel)) throw new PatworksError("INVALID_OPTION", 'singleChannel must be "any", "sample" or "reference".');
     if (options.sortByTime !== undefined && typeof options.sortByTime !== "boolean") throw new PatworksError("INVALID_OPTION", "sortByTime must be true or false.");
     checkSheetOption(options.sheet);
+    if (isPlainObject(file)) file = stable(file); // it and the options are read again after an await
+    options = stable(options);
     const metadata = options.metadata ?? {};
     if (!isPlainObject(metadata)) throw new PatworksError("INVALID_OPTION", "metadata must be an object (PATworks' Metadata struct: XAxis, AxisLabel, XAxisUnits, FeatureNames, ...).");
 
@@ -23855,6 +23875,7 @@ function withExportProgram(fitted, stages, calibration, own, confidence, probes,
  */
 export async function exportModel(fitted, options = {}) {
   const what = "exportModel()";
+  options = stable(options); // read again after an await
   const { confidence, calibration, ...allowed } = exportOptions(what, options, ["filename"]);
   const filename = exportFilename(options.filename ?? "Calibration.py");
   const stages = exportStages(fitted, what, allowed);
@@ -23926,6 +23947,7 @@ function exportReadme(manifest) {
  */
 export async function exportBundle(fitted, probes, options = {}) {
   const what = "exportBundle()";
+  [probes, options] = stable([probes, options]); // read again after an await
   const { confidence, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
   const { modelID = "unassigned", absTol = 1e-10, relTol = 1e-10, metadata } = options;
   if (typeof modelID !== "string" || modelID === "" || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(modelID)) {
