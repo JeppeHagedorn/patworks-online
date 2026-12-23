@@ -855,7 +855,9 @@ section("Test rows of calibration batches, one batch, a batch per row");
   check("... while blind too, without the error", [await text(p, "tile-rmsep"), ...(await said()), /0\.7\d\d/.test(await text(p, "tile-rmsep-note"))], ["hidden", true, `${note}.`, false]);
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 5 ? "alpha" : "omega") : "N") }), "alpha.csv");
   check("a large batch limits the components: said under the count", /training without batch omega leaves 5 rows/.test(await text(p, "tile-lv-note")));
+  await choose(p, "cv-method", "contiguous");
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 1 ? "x" : "y") : "N") }), "unfit.csv");
+  check("a first fit that fails in the engine: said, and the controls show this study's design, not the last one's", [await visible(p, "batch-refusal"), (await visible(p, "error")) && /^The model could not be fitted\./.test(await text(p, "error")), await p.inputValue("#cv-method"), await p.isChecked("#batch-whole"), await p.isDisabled("#cv-folds")], [false, true, "loo", true, true]);
   check("... which has no map of batches either", [await visible(p, "batch-card"), await p.evaluate(() => globalThis.patworksPage.batches())], [false, null]);
   check("... and not under a study that cannot be fitted", [await text(p, "tile-lv"), await text(p, "tile-lv-note")], ["–", ""]);
   await openCsv(p, FILE);
@@ -1388,6 +1390,51 @@ const fitted = async (p) => {
   await choose(p, "cv-method", "contiguous");
   await giveReason(p, "the week");
   check("... the same batches and design again: that model, hidden until it is locked", [`locked ${(await numbers(p)).batch.key}`, await text(p, "tile-rmsep")], [log[0], "hidden"]);
+  await context.close();
+}
+for (const [what, batch, runs, kind] of [
+  ["a batch per row", (i, role) => `${role[0]}${i}`, "4", "single"],
+  ["one batch", () => "B1", "4", "one"],
+  ["batches that the design leaves whole", (i, role) => `${role[0]}${Math.floor(i / (role === "test" ? 10 : 8))}`, "5", "batches"], // (test batches of one size: RMSEP is the same in every unit)
+]) {
+  // A file's own column that a design by row does not divide needs no reason, whatever batches that design was used with here.
+  const file = named(csv({ batch }));
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, file, "own.csv");
+  await give(p, "runs", runs);
+  await apply(p);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "contiguous");
+  if (await visible(p, "batch-refusal")) await giveReason(p, "the week");
+  await lock(p);
+  const [log, { batch: locked, lv }, rmsep] = [await exposures(p), await numbers(p), await text(p, "tile-rmsep")];
+  await p.close();
+  p = await openPage({}, context);
+  const said = await openCsv(p, file, "own.csv");
+  const n = await numbers(p);
+  check(`the file's column has ${what}: locked by row with given batches, it opens with the locked model and its result`, [log, /^0\.\d{3}$/.test(rmsep), n?.batch.kind, n?.batch.key, n?.lv, n?.batch.reason, await text(p, "tile-rmsep"), await p.inputValue("#cv-method"), await visible(p, "batch-refusal"), /last model shown here/.test(said), await exposures(p)], [[`locked ${locked.key}`], true, kind, locked.key, lv, null, rmsep, "contiguous", false, false, log]);
+  await context.close();
+}
+{
+  // Every row its own batch, given in place of a column that the design divides: the reason typed is for the column.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, named(FILE), "own.csv");
+  await give(p, "runs", "1");
+  await apply(p);
+  await choose(p, "cv-method", "contiguous");
+  const asked = await visible(p, "batch-refusal");
+  await giveReason(p, "the week");
+  await lock(p);
+  const log = await exposures(p);
+  for (const time of ["opened again", "and again"]) {
+    await p.close();
+    p = await openPage({}, context);
+    const said = await openCsv(p, named(FILE), "own.csv");
+    const n = await numbers(p);
+    check(`locked with a batch per row given beside the column, ${time}: a model of the column's whole batches, said, the test set hidden`, [asked, n?.batch.whole, n?.batch.leaked, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /with batches that were given in the page and are not in the file\./.test(said) || said, await exposures(p)], [true, true, null, false, "hidden", true, log]);
+  }
   await context.close();
 }
 {

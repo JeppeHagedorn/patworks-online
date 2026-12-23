@@ -4726,8 +4726,9 @@ says "batches split across folds". Another design asks again. The browser keeps
 the reason beside the file's logs, so a study that opens with that design again
 shows the typed reason; one that was not kept is asked for again, for the design
 that the controls and the message then name. A design by row that was used with
-batches given in the page is not one for the file's own column: such a file opens
-with the column's batches kept whole, and says so. A typed reason
+batches given in the page is not one for the file's own column: where it divides
+the column's batches, the file opens with those kept whole, and says so; where it
+does not (one batch only, a batch per row), it opens as it was. A typed reason
 also goes along when another split is applied or the file's roles restored. An
 old file or study opens with its design by row and the page's own label for it;
 that label is not a reason, so other rows chosen under that design are refused

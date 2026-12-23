@@ -3050,9 +3050,20 @@ const keptForGiven = () => {
     return theirs !== null && theirs[0] === mine[0] && JSON.stringify(theirs.slice(3, 6)) === JSON.stringify(mine.slice(3, 6)) && JSON.stringify(theirs.slice(6)) !== JSON.stringify(mine.slice(6));
   });
 };
+/** Whether the design by row asked for divides the batches of the study that opens (its file's own column), so that it needs a reason. Not when there is one batch only, or one for every row. */
+function dividesOwnBatches() {
+  const labels = study.cal.groups.filter(modelRow());
+  if (new Set(labels).size < 2) return false;
+  try {
+    return leakedBatches(wasm.makeFoldIds(labels.length, state.cvMethod, state.folds, 1, state.seed), labels).length > 0;
+  } catch {
+    return false; // folds that cannot be made: the fit says why
+  }
+}
 /** Keep the design just fitted (before its test results are shown and logged). An old file with the same design does not replace a typed reason, nor the unit chosen with it. */
 function keepDesign({ kind, whole, reason, settings }) {
-  if (kind === "single") return;
+  // (Batches of one row each can still have a reason: for a design that divides the file's own column.)
+  if (kind === "single" && !reason) return;
   const baseKey = splitBase().info.key;
   const held = readDesigns();
   if (reason && !typedReason(reason) && held.rows.some((d) => d.for === designSignature() && typedReason(d.reason))) return;
@@ -3078,8 +3089,9 @@ let givenDesignLeft = false; // the study opened with another design than its la
  * time; both labelled where they split a batch. A design by row that this page
  * fitted comes back with its own reason, batches and unit; if they were not
  * kept, the page asks again. One that was for batches given in the page says
- * nothing about the file's own, which are kept whole then. (Only a model from
- * before this page checked batches gets a reason no one typed.)
+ * nothing about the file's own: where it divides those, they are kept whole;
+ * where it does not, no reason is needed and it comes back as it was. (Only a
+ * model from before this page checked batches gets a reason no one typed.)
  */
 function openBatchDesign() {
   Object.assign(state, BATCH_DEFAULTS);
@@ -3112,7 +3124,7 @@ function openBatchDesign() {
     if (kept.reason) useReason(kept.reason);
     // (Back from No batches, the column's batches are kept whole.)
     if (kept.source === "none") state.batchWhole = true;
-  } else if (keptForGiven()) {
+  } else if (keptForGiven() && dividesOwnBatches()) {
     Object.assign(state, firstDesign(situation.count), { batchWhole: true, batchUnit: "batch" });
     givenDesignLeft = true;
   } else if (at && designs.since && at >= designs.since) state.batchUnit = "batch";
