@@ -271,8 +271,11 @@ console.log("plsdaPathSearch");
   check("groups split by a fold: GROUP_LEAKAGE", leak?.code === "GROUP_LEAKAGE");
   const dir = await thrown(() => pw.plsdaPathSearch(cands, [1], cls, { method: "venetian", folds: 4, scoring: () => 1 }));
   check("a callback without direction: MISSING_DIRECTION", dir?.code === "MISSING_DIRECTION");
-  const sel = await thrown(() => pw.plsdaPathSearch([[pw.spaSelector({ numVariables: 5 })]], [1], cls, { method: "venetian", folds: 4 }));
-  check("selector candidates stay refused (PATworks' selectors refuse class labels): UNSUPPORTED_PIPELINE", sel?.code === "UNSUPPORTED_PIPELINE", sel?.message);
+  const sel = await thrown(() => pw.plsdaPathSearch([[pw.covSelSelector({ topK: 5 })]], [1], cls, { method: "venetian", folds: 4 }));
+  check("selector candidates that learn from a response stay refused (PATworks' selectors refuse class labels): UNSUPPORTED_PIPELINE", sel?.code === "UNSUPPORTED_PIPELINE", sel?.message);
+  const spa = await pw.plsdaPathSearch([[pw.spaSelector({ numVariables: 5 })]], [1, 2, 3], cls, { method: "venetian", folds: 4 });
+  const spaCV = await pw.crossValidate(pw.pipeline(pw.spaSelector({ numVariables: 5 }), pw.plsda({ components: 3 })), cls, { method: "venetian", folds: 4 });
+  check("spaSelector, which learns none, is a candidate: its scores are those of crossValidate", spa.results.every((r, a) => r.selectionScore === spaCV.scores[a]));
 }
 
 console.log("nestedValidate: innerSplits and inner labels");

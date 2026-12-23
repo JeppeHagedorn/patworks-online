@@ -19815,7 +19815,7 @@ Object.defineProperty(FittedPipeline.prototype, "features", FEATURES);
 // a fitted regression pipeline does (FittedPipeline's getters read only
 // model, preprocessor, axis and trainIds, which they all hold): an empty
 // list where the pipeline holds none (classifier pipelines may hold EPO and
-// GLSW but refuse OSC, OPLSFilter and DO; plsda() refuses the selectors).
+// GLSW but refuse OSC, OPLSFilter and DO).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
   for (const name of ["selectors", "filters", "features"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }

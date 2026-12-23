@@ -1751,11 +1751,13 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   (fit, predict, `crossValidate`, `gridSearch`, `nestedValidate`,
   `permutationTest`), and in the pipelines that refit every step per fold
   (`simca()`, `knn()`, `discriminantAnalysis()`, `knnRegression()`,
-  `cls()`, `pacls()`). Where only plain preprocessing chains run they are
+  `cls()`, `pacls()`, and `plsda()` for `spaSelector`). Where only plain preprocessing chains run they are
   refused with `UNSUPPORTED_PIPELINE`, naming the step and where, when the
-  pipeline or call is built: `plsda()` pipelines (PLS-DA's cross-validation
-  and `plsdaPathSearch` run the engine's plain chains, which refit no
-  selector), `plsdaPathSearch` candidates, the deletion refit
+  pipeline or call is built: all but `spaSelector` in `plsda()` pipelines,
+  `plsdaPathSearch` and `screenPLSDA` (as in the other classifiers'
+  pipelines, whose steps PATworks fits on the class labels, which they
+  refuse; `spaSelector` learns no response and is refitted in every fold),
+  the deletion refit
   (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
   `batchMonitor`'s `preprocessing`. `preprocess()` refuses them
   (`INVALID_OPTION`; for SPA, use `spaSelect`), and `selectSamples` refuses
@@ -3125,7 +3127,9 @@ items in `supervised_pipeline.rs`; all in the extras module):
   `prepSteps` give the choice and scores). The rows reaching the step must
   have the model's width (`FeatureMismatch`). Cross-validation is refused
   before every model (`patworks:modelSelection:FittedTemplate`), as PATworks
-  refuses it: the model saw every row.
+  refuses it: the model saw every row. `plsda()`, `simca()`, `knn()` and
+  `discriminantAnalysis()` pipelines take them as the regression pipelines
+  do, for a fit and its predictions.
 
 On beer (40 calibration rows, five venetian folds, 4 LV) GroupCenter with
 three made-up lots gives RMSECV 1.295 and RMSEP 0.713, the imputer with 1 %
@@ -6704,7 +6708,9 @@ node tools/check_glucose.mjs
   (`tools/make_combinations_reference.py`, which reuses the reference
   scripts of the filters, the classifiers and CLS) and against every fold
   refitted by hand (difference 0): the orthogonal filters before
-  `knnRegression()`, `cls()` and `pacls()`.
+  `knnRegression()`, `cls()` and `pacls()`; `spaSelector` before `plsda()`, in
+  `plsdaPathSearch` and `screenPLSDA`; `vipSelector` and `srSelector` before
+  the four classifiers (a fit and its predictions).
 - `tools/check_screen_plsda.mjs` runs `screenPLSDA` against NumPy (scores,
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
   models of another screen against `crossValidate`, `modelOptions` and the
@@ -8023,8 +8029,8 @@ identifiers. Indices and fold numbers are 0-based.
     crossValidate of every pipeline kind, `permutationTest` and `gridSearch`
     (code `CV_FAILED`; `gridSearch` records it as each candidate's failure),
     and `splitConformal(...)` and `predictionEnsemble([...])` when built
-    (code `FITTED_TEMPLATE`); `mccvOutlierMap`, `bootstrapPLS` and the
-    `plsda()` pipelines refuse selector steps altogether. This is so even
+    (code `FITTED_TEMPLATE`); `mccvOutlierMap`, `bootstrapPLS`,
+    `plsdaPathSearch` and the screens refuse them too. This is so even
     though the wave-8 plan asked for steps refitted per fold: that
     selection is `foldPLSSelector({ method: "vip" | "sr" })`, already
     ported. A selection that keeps no variable is an

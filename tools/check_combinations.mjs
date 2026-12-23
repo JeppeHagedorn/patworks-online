@@ -91,5 +91,61 @@ for (const [model, last] of Object.entries(REGRESSORS)) {
   }
 }
 
+// ------------------------------------------------------------ class labels
+
+section("Selectors that learn no reference, before class labels");
+const rank = y.map((_, i) => i).sort((a, b) => y[a] - y[b] || a - b);
+const classed = new pw.Dataset({ ...full, classes: y.map((_, i) => ["low", "middle", "top"][Math.floor((rank.indexOf(i) * 3) / n)]) });
+const [training, held] = [classed.take(foldIds.flatMap((v, i) => (v === 1 ? [] : [i]))), classed.take(foldIds.flatMap((v, i) => (v === 1 ? [i] : [])))];
+/** Steps that need no reference, before plsda() and in its searches. */
+const UNSUPERVISED = { SPASelector: () => pw.spaSelector({ numVariables: 6 }) };
+for (const [step, first] of Object.entries(UNSUPERVISED)) {
+  const make = (components = 2) => pw.pipeline(first(), pw.plsda({ components }));
+  const cv = await pw.crossValidate(make(3), classed, { foldIds });
+  const expected = reference.classes[step];
+  const decision = [];
+  const labels = [];
+  for (const f of [1, 2, 3]) {
+    const test = foldIds.flatMap((v, i) => (v === f ? [i] : []));
+    const fitted = await make().fit(classed.take(foldIds.flatMap((v, i) => (v === f ? [] : [i]))));
+    const r = await fitted.predict(classed.take(test));
+    test.forEach((i, j) => ([labels[i], decision[i]] = [r.labels[j], Array.from(r.decision.subarray(3 * j, 3 * j + 3))]));
+    fitted.dispose();
+  }
+  within(`${step} before plsda, held-out decision values, NumPy`, apart(decision.flat(), expected.decision.flat()), 1e-9);
+  const own = await pw.crossValidate(make(), classed, { foldIds });
+  check("    ... crossValidate gives NumPy's labels, those of every fold by hand", same(own.predictions.labels, expected.labels) && same(labels, expected.labels));
+  const path = await pw.plsdaPathSearch([[first()]], [1, 2, 3], classed, { foldIds });
+  const wanted = reference.searches[step];
+  within("    ... plsdaPathSearch, balanced accuracies of 1 to 3 components, NumPy", apart(path.results.map((r) => r.selectionScore), wanted.map((r) => r.balancedAccuracy)), 1e-12);
+  check("    ... and crossValidate's, with NumPy's labels for the best count", same(path.results.map((r) => r.selectionScore), Array.from(cv.scores)) && same(path.bestPredictions.labels, wanted[path.bestIndex].labels));
+  const screen = await pw.screenPLSDA({ a: [first()] }, [1, 2, 3], classed, { foldIds, refit: false });
+  within("    ... screenPLSDA, balanced errors and indicator RMSECV, NumPy", apart(screen.models.flatMap((m) => [m.balancedErrorCV, m.rmsecv]), wanted.flatMap((r) => [1 - r.balancedAccuracy, r.rmsecv])), 1e-9);
+}
+{
+  const source = await pw.pipeline(pw.pls({ components: 2 })).fit(training);
+  const HELD = { VIPSelector: () => pw.vipSelector(source, { threshold: 0.9 }), SRSelector: () => pw.srSelector(source, { threshold: 2 }) };
+  const CLASSIFIERS = {
+    plsda: [() => pw.plsda({ components: 2 }), "decision"], simca: [() => pw.simca({ components: 2 }), "q"],
+    knn: [() => pw.knn({ neighbors: 5, distanceWeight: "inverse" }), "probabilities"], discriminantAnalysis: [() => pw.discriminantAnalysis({ regularization: 0.5 }), "probabilities"],
+  };
+  for (const [step, first] of Object.entries(HELD)) {
+    const expected = reference.held[step];
+    for (const [model, [last, field]] of Object.entries(CLASSIFIERS)) {
+      const fitted = await pw.pipeline(first(), last()).fit(training);
+      const branch = await pw.pipeline(pw.featureUnion([["held", first()]]), last()).fit(training);
+      const [r, b] = [await fitted.predict(held), await branch.predict(held)];
+      within(`${step} before ${model}, ${field} of new rows, NumPy`, same(fitted.selectors[0].columns, expected.columns) ? apart(r[field], expected[model].flat()) : Infinity, 1e-9);
+      check("    ... the same in a branch, bit for bit", same(Array.from(b[field]), Array.from(r[field])));
+      let error = null;
+      await pw.crossValidate(pw.pipeline(first(), last()), classed, { foldIds }).catch((e) => (error = e));
+      check("    ... and no cross-validation: it holds a model fitted on rows a fold holds out", error?.code === "CV_FAILED" && error.details?.id === "patworks:modelSelection:FittedTemplate" && error.message.includes(step), error?.message);
+      fitted.dispose();
+      branch.dispose();
+    }
+  }
+  source.dispose();
+}
+
 console.log(failures ? `\n${failures} failure(s)\n` : "\nThe combinations hold.\n");
 process.exit(failures ? 1 : 0);

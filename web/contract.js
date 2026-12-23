@@ -369,6 +369,8 @@ const filterWords = (s, _, where) =>
 const selectorWords = (why) => (s, _, where) =>
   `${s.as} is not available in ${where}, ${why}: use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`;
 const NO_LABELS = selectorWords("where no selector is refitted (PATworks' selectors refuse class labels)");
+/** A selector that learns which variables to keep from the numeric references. */
+const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
 const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.groupCenter()");
 const learnsReferences = (rest) => (s) =>
   `selectSamples measures the spectra alone, but ${onlyPlain(s)} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${rest(s)}.`;
@@ -433,14 +435,14 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
-  selectorBeforePlsda: { ...unsupported, reason: "labels", applies: (s, m) => m.op === "plsda" && isSelector(s), message: (s, m) => NO_LABELS(s, m, "plsda()"), upstream: (s) => s.response === "numeric", opens: (s) => (s.response === "numeric" ? null : "A2 step 7") },
+  selectorBeforePlsda: { ...unsupported, reason: "labels", applies: (s, m) => m.op === "plsda" && learnsSelection(s), message: (s, m) => NO_LABELS(s, m, "plsda()"), upstream: true, opens: null },
   selectorOnLabels: {
     ...unsupported,
     reason: "labels",
-    applies: (s, m) => isClass(m) && m.op !== "plsda" && isSelector(s) && s.op !== "SPASelector",
+    applies: (s, m) => isClass(m) && m.op !== "plsda" && learnsSelection(s),
     message: (s, m) => `${s.as} is not available in a ${m.op}() pipeline: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`,
-    upstream: (s) => s.response === "numeric",
-    opens: (s) => (s.response === "numeric" ? null : "A2 step 7"),
+    upstream: true,
+    opens: null,
   },
   smootherOnLabels: {
     code: "INVALID_STEP",
@@ -488,7 +490,7 @@ export const REFUSALS = {
   // ---- lists of steps, and pipelines the engine refits as plain steps
   filterInPlain: { ...unsupported, ...inPlain, applies: isFilter, message: filterWords },
   filterInPlsdaSearch: { ...unsupported, reason: (s) => (s.response === "numeric" ? "labels" : "chain"), applies: isFilter, message: filterWords, upstream: (s) => s.response === "numeric", opens: (s) => (s.response === "numeric" ? null : "A2 step 7") },
-  selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: isSelector, message: NO_LABELS, upstream: (s) => s.response === "numeric" || s.holdsFittedModel, opens: (s) => (s.op === "SPASelector" ? "A2 step 7" : null) },
+  selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: (s) => learnsSelection(s) || s.holdsFittedModel, message: NO_LABELS, upstream: true, opens: null },
   selectorInPlain: { ...unsupported, ...inPlain, applies: isSelector, message: selectorWords("which runs plain preprocessing steps only (no selector is refitted there)") },
   smootherInPlain: {
     ...unsupported,

@@ -19,6 +19,15 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
             regression, CLS and PACLS, with the pure spectra estimated from
             the references and with a fixed library (which is given in the
             space of the filtered spectra, as PATworks takes it).
+  classes   three classes by the terciles of y (stable ranks):
+            SPASelector before PLS-DA, the labels and the decision values of
+            every held-out row; VIPSelector and SRSelector, made of a PLS
+            model of folds 2 and 3, before PLS-DA, SIMCA, k-NN and LDA
+            fitted on the same rows: what they say of fold 1.
+  searches  PLS-DA with 1 to 3 components behind SPASelector, on every
+            fold: the pooled balanced accuracy, and the RMSE of the class
+            indicators (predicted by least squares on the scores), averaged
+            over the classes.
 """
 import json
 import pathlib
@@ -31,12 +40,17 @@ sys.path.insert(0, str(TOOLS))
 import make_classifiers_reference as classifiers  # noqa: E402
 import make_mixture_reference as mixture  # noqa: E402
 import make_orthogonal_reference as orthogonal  # noqa: E402
+import make_plsda_reference as plsda  # noqa: E402
+import make_selection_reference as scores  # noqa: E402
+import make_selectors_reference as selectors  # noqa: E402
 
 DATA = json.loads((TOOLS / "fixtures/contract_data.json").read_text())
 X, Y = np.array(DATA["X"], dtype=float), np.array(DATA["y"], dtype=float)
 EXTERNAL, PURE = np.array(DATA["external"], dtype=float), np.array(DATA["pure"], dtype=float)
 N = len(Y)
 GROUPS = np.arange(N) // 6
+LABELS = np.array(["low", "middle", "top"])[np.argsort(np.argsort(Y, kind="stable"), kind="stable") * 3 // N].tolist()
+CLASSES = sorted(set(LABELS))
 FOLDS = [(np.flatnonzero(GROUPS % 3 != f), np.flatnonzero(GROUPS % 3 == f)) for f in range(3)]
 
 
@@ -87,10 +101,77 @@ def out_of_fold(step, model):
     return out.tolist()
 
 
+# ------------------------------------------------------------------ class labels
+
+# The steps that learn from the spectra (and the groups) alone.
+UNSUPERVISED = {
+    "SPASelector": lambda a, y, rows: columns(sorted(selectors.spa(a, 6)["projectionOrder"])),
+}
+
+
+def columns(kept):
+    return lambda b: b[:, kept]
+
+
+def classes_out_of_fold(step):
+    """PLS-DA with two components: labels and decision values of every held-out row."""
+    labels, decision = [""] * N, np.zeros((N, len(CLASSES)))
+    for train, test in FOLDS:
+        apply = step(X[train], None, train)
+        model = plsda.PLSDA(apply(X[train]), [LABELS[i] for i in train], 2, False)
+        decision[test] = model.decision(apply(X[test]))
+        for i, label in zip(test, model.predict(apply(X[test]))):
+            labels[i] = label
+    return {"labels": labels, "decision": decision.tolist()}
+
+
+def search(step, counts=(1, 2, 3)):
+    """One preprocessing candidate and three counts, refitted on every fold."""
+    truth = plsda.indicator(LABELS, CLASSES)
+    out = []
+    for count in counts:
+        labels, values = [""] * N, np.zeros((N, len(CLASSES)))
+        for train, test in FOLDS:
+            apply = step(X[train], None, train)
+            model = plsda.PLSDA(apply(X[train]), [LABELS[i] for i in train], count, False)
+            mean = truth[train].mean(0)
+            values[test] = mean + model.scores(apply(X[test])) @ (np.linalg.pinv(model.T) @ (truth[train] - mean))
+            for i, label in zip(test, model.predict(apply(X[test]))):
+                labels[i] = label
+        score = plsda.class_scores(LABELS, labels)["balancedAccuracy"]
+        out.append({"balancedAccuracy": score, "labels": labels, "rmsecv": float(np.sqrt(((values - truth) ** 2).mean(0)).mean())})
+    return out
+
+
+def held_selectors():
+    """VIP > 0.9 and selectivity ratio > 2 of a two-component PLS model of folds 2 and 3."""
+    train, _ = FOLDS[0]
+    w, t, q, b = scores.nipals_pls1(X[train], Y[train], 2)
+    return {"VIPSelector": np.flatnonzero(scores.vip(w, t, q) > 0.9).tolist(),
+            "SRSelector": np.flatnonzero(scores.selectivity_ratio(X[train], b, True) > 2).tolist()}
+
+
+def held_classifiers(kept):
+    train, test = FOLDS[0]
+    a, b, labels = X[np.ix_(train, kept)], X[np.ix_(test, kept)], [LABELS[i] for i in train]
+    _, models = classifiers.simca_fit(a, labels, 2, False, 0.95)
+    q, t2, *_ = classifiers.simca_apply(CLASSES, models, b, "both")
+    return {
+        "columns": kept,
+        "plsda": plsda.PLSDA(a, labels, 2, False).decision(b).tolist(),
+        "simca": q.tolist(),
+        "knn": classifiers.knn_case("", "", "", a, labels, b, neighbors=5, weight="inverse")["proba"],
+        "discriminantAnalysis": classifiers.da_apply(classifiers.da_fit(a, labels, regularization=0.5), b)[1].tolist(),
+    }
+
+
 def main():
     out = {
         "source": "tools/make_combinations_reference.py (NumPy, SciPy)",
         "filters": {f"{step} | {name}": out_of_fold(FILTERS[step], model) for step in FILTERS for name, model in REGRESSORS.items()},
+        "classes": {step: classes_out_of_fold(make) for step, make in UNSUPERVISED.items()},
+        "searches": {step: search(make) for step, make in UNSUPERVISED.items()},
+        "held": {step: held_classifiers(kept) for step, kept in held_selectors().items()},
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False) + "\n")
