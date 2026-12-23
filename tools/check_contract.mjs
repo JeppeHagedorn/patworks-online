@@ -150,6 +150,8 @@ const flatten = (v, out = []) => {
   else out.push(scalar(v));
   return out;
 };
+/** Whether a value holds a handle of the engine: its address in the memory differs from run to run. */
+const holdsHandle = (v) => v !== null && typeof v === "object" && !ArrayBuffer.isView(v) && (v.__wbg_ptr !== undefined || Object.values(v).some(holdsHandle));
 const digest = (v) => hashText(flatten(v).join(","));
 
 /** The refusals met, by the hash of their text. */
@@ -358,7 +360,10 @@ const FAILS = {
     [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.pcr)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
     [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
   ])),
-  "ensemble(cvWeighting)": (f) => pw.predictionEnsemble([failingTemplate("kernelPls", f), chain([], MODELS.pcr)], { cvWeighting: true, seed: 5 }).fit(f.data),
+  "ensemble(cvWeighting)": async (f) => {
+    const fitted = await pw.predictionEnsemble([failingTemplate("kernelPls", f), chain([], MODELS.pcr)], { cvWeighting: true, seed: 5 }).fit(f.data);
+    return [outputs(await fitted.predict(f.data)), fitted.cvErrors, fitted.memberWeights];
+  },
   ...Object.fromEntries([["", inRange()], [", SNIPBaseline", inRange(STEPS.SNIPBaseline)]].flatMap(([name, steps]) => ["record", "error"].map((errorAction) => [
     `plsdaPathSearch${name}, ${errorAction}`,
     async (f, part, of) => {
@@ -501,6 +506,7 @@ if (flags.includes("--pairs")) {
 /** The record: { section: { row: { column: token } } }. */
 const record = {};
 const put = (section, row, column, c) => {
+  if (c.ok && holdsHandle(c.value)) throw new Error(`${section}: ${row}, ${column} returns a fitted object; record what it predicts.`);
   ((record[section] ??= {})[row] ??= {})[column] = c.token;
   return c;
 };

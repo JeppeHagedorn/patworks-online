@@ -1796,7 +1796,7 @@
     "permutationTest, cls": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d 9962b104",
     "gridSearch, ensemble": "bee23710 9b90f847 9ecd36df dc17a738 0bc87d95 9ed2fdf9 51253e70",
     "permutationTest, ensemble": "!32ec651c !d11fc451 !5df4f2d9 !f8904ca0 !0b49ef41 !f43a1f3d !3ede50ba",
-    "ensemble(cvWeighting)": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d c6db6ea0",
+    "ensemble(cvWeighting)": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d b6f82812",
     "plsdaPathSearch, record": "06f2baa0 ae43075e 4b0880d5 16517bcf 7ea3f2bf f10c9d13 a2327a63",
     "plsdaPathSearch, error": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !415339c8",
     "plsdaPathSearch, SNIPBaseline, record": "0ecd13f4 935179e2 61e44ca9 9abb37f3 6e191f83 a3328197 c22ba83c",
