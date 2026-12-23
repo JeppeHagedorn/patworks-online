@@ -1205,6 +1205,7 @@ impl Chain {
                     current = Some(out);
                 }
                 ChainItem::Steps(p) => {
+                    state.check_positions(&p.steps)?;
                     let (fitted, out) = p.fit_transform(input, state.layout.axis.as_deref())?;
                     state = state.after_steps(&fitted);
                     items.push(FittedItem::Steps(fitted));
@@ -1222,7 +1223,7 @@ impl Chain {
                             state = state.selected(&positions);
                         }
                         Some(_) => {}
-                        None => state = State::computed(fitted.feature_names()),
+                        None => state = state.computed(fitted.feature_names()),
                     }
                     items.push(FittedItem::Smoother(fitted));
                     current = Some(out);
@@ -1284,7 +1285,7 @@ impl Chain {
                     crate::compose::require_finite("PCA", input)?;
                     let fitted = crate::pca_model::PcaModel::fit(input, options)?;
                     let (out, _) = fitted.transform(input, None)?;
-                    state = State::computed((0..out.cols).map(|a| format!("pca{a}")).collect());
+                    state = state.computed((0..out.cols).map(|a| format!("pca{a}")).collect());
                     items.push(FittedItem::Pca(Box::new(fitted)));
                     current = Some(out);
                 }

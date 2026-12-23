@@ -1279,7 +1279,13 @@ export const meanFilter = named("MeanFilter");
 export const medianFilter = named("MedianFilter");
 /** Unit conversion: { inputUnit, outputUnit } (absorbance, transmittance, reflectance, kubelka_munk, pseudoabsorbance). */
 export const convertIntensity = named("IntensityConverter");
-/** Keep a wavelength window: { start, end } in axis units, or { ranges: [[lo, hi], ...] }. */
+/**
+ * Keep a wavelength window: { start, end } in axis units, or { ranges: [[lo, hi], ...] }.
+ * On spectra without an axis of their own (0, 1, ...), or with positionUnits:
+ * "index", start and end count columns: from 0, end exclusive. Behind a step
+ * whose features stand at no wavelength (pca(), a featureUnion() with scores)
+ * they are refused (NoAxis) unless positionUnits is "index".
+ */
 export const selectRange = named("RangeSelector");
 /** Keep given variables: { features } (0-based indices, a mask, or axis values with { axis }). */
 export const selectFeatures = named("IndexSelector");
@@ -4193,7 +4199,7 @@ export const oplec = (options) => smootherStep("OPLEC", options);
 /** Area, height and peak position of bands: { bands: [[low, high], ...] (axis units), bandNames, measures: ["area", "height", "position"], baselineCorrection = true }. A step before a model, or fitted on its own with pw.fitStep. */
 export const spectralBandFeatures = (options) => smootherStep("SpectralBandFeatures", options);
 
-/** An engine error of fitStep or of a step it fitted, typed by its PATworks id (kept in details.id), with the row of `dataset` at fault. */
+/** An engine error of fitStep or of a step it fitted, typed by its PATworks id (kept in details.id), with the row of `dataset` at fault: only transform() can fail on one row. */
 function smootherError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
@@ -4302,7 +4308,7 @@ class FittedStep {
     try {
       return { ids: dataset.ids.slice(), ...smootherDetails(handle.details(dataset.X, dataset.rows)) };
     } catch (error) {
-      throw smootherError(error, "TRANSFORM_FAILED", dataset);
+      throw smootherError(error, "TRANSFORM_FAILED");
     }
   }
 
@@ -4357,7 +4363,7 @@ export function fitStep(...args) {
         Float64Array.from(dataset.axis),
       );
     } catch (error) {
-      throw smootherError(error, "FIT_FAILED", dataset);
+      throw smootherError(error, "FIT_FAILED");
     }
     return new FittedStep(handle, op, dataset);
   };
@@ -20551,7 +20557,8 @@ const CLASS_SCREEN = {
    * The folds of runScreen: stratified on the classes, min(5, the smallest
    * class) of them; with groups venetian over whole groups. `folds` and
    * `splitSeed` keep them stratified; another design is asked for by its
-   * method, blockSize or foldIds.
+   * method, blockSize or foldIds. The result records the draw (method, folds
+   * and seed), not only its fold ids.
    */
   async folds(dataset, options, groups) {
     const { method, folds, blockSize, seed, foldIds } = options;
@@ -20564,8 +20571,9 @@ const CLASS_SCREEN = {
     dataset.classes.forEach((label, i) => members.set(label, (members.get(label) ?? new Set()).add(units ? units[i] : i)));
     const smallest = Math.min(...Array.from(members.values(), (rows) => rows.size));
     const numFolds = folds === undefined ? Math.max(2, Math.min(5, smallest)) : resolveSplit(dataset.rows, { folds }).folds;
-    const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, seed, ...(grouped ? { groups } : {}) });
-    return workflowFolds(dataset, { foldIds: design.foldIds });
+    // blockSize belongs to venetian blinds: makeSplits says so.
+    const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, blockSize, seed, ...(grouped ? { groups } : {}) });
+    return { ...workflowFolds(dataset, { foldIds: design.foldIds }), split: { method: "stratified", folds: numFolds, blockSize: 1, seed: design.seed } };
   },
   engine: (pipelines, { dataset, axis, foldIds, counts, model, weights, groups }) => new (xengine().ClassScreenRun)(pipelines, labelJSON(dataset.classes), dataset.X, dataset.rows, dataset.cols, axis, foldIds, counts, model.scale, model.algorithm, weights, groups),
   predictions: (positions, classes) => Array.from(positions, (k) => classes[k]),

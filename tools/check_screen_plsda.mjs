@@ -225,6 +225,17 @@ section("modelOptions and folds");
     [{ splitSeed: 9 }, { numFolds: 5, seed: 9 }],
     [{ method: "stratified", folds: 4, splitSeed: 9 }, { numFolds: 4, seed: 9 }],
   ]) check(`${JSON.stringify(options)}: stratified folds, those of makeSplits(${JSON.stringify(wanted)})`, same((await run(options)).foldIds, await design(wanted)));
+  for (const [options, wanted] of [
+    [{}, { folds: 5, seed: 2300 }],
+    [{ method: "stratified", splitSeed: 9 }, { folds: 5, seed: 9 }],
+    [{ folds: 3, splitSeed: 4 }, { folds: 3, seed: 4 }],
+    [{ method: "stratified", folds: 4, groups: true, blockSize: 1 }, { folds: 4, seed: 2300 }],
+  ]) {
+    const { method, folds, seed, numFolds, foldIds } = await run(options);
+    check(`${JSON.stringify(options)} is recorded: method "stratified", ${JSON.stringify(wanted)}`, same({ method, folds, seed, numFolds }, { method: "stratified", ...wanted, numFolds: wanted.folds }) && same(foldIds, await design({ numFolds: folds, seed, ...(options.groups ? { groups: true } : {}) })), JSON.stringify({ method, folds, seed, numFolds }));
+  }
+  await refused("blockSize with stratified folds: it belongs to venetian blinds", () => run({ method: "stratified", blockSize: 7 }), "INVALID_SPLIT", "patworks:modelSelection:InvalidSplitSettings", /venetian/);
+  await refused("a blockSize that is no number", () => run({ method: "stratified", blockSize: "x" }), "INVALID_SPLIT", null, /blockSize must be a whole number/);
   check("folds and splitSeed change the folds", !same(await design({ numFolds: 5 }), await design({ numFolds: 5, seed: 9 })));
   check("another design by its name or blockSize", same((await run({ method: "venetian" })).foldIds, d.ids.map((_, i) => i % 5)) && same((await run({ blockSize: 2 })).foldIds, d.ids.map((_, i) => Math.floor(i / 2) % 5)));
   await refused('... with { method: "venetian", folds: 3 } a class is missing', () => run({ method: "venetian", folds: 3 }), "NO_SUCCESSFUL_CANDIDATES", null, /MissingTrainingClass/);
@@ -262,6 +273,10 @@ section("A model that fits the calibration rows exactly (RMSEC 0)");
   }
   const none = tiny([[2, 1, 2, 3], [1, 1, 3, 3], [2, 3, 3, 1], [0, 3, 2, 1], [2, 3, 3, 1], [1, 1, 3, 3]]);
   await refused("a screen in which every ratio is infinite, saying that and not that the models failed", () => pw.screenPLS(stages, [1, 2], none), "NO_SUCCESSFUL_CANDIDATES", "patworks:modelSelection:NoSuccessfulCandidates", /^None of the 4 screened models can be ranked\. 4 ran but fit the calibration rows exactly \(RMSEC 0\)/);
+  // A class whose rows all have weight 0 leaves the balanced error undefined.
+  const d = spectra(24, 20, 13);
+  const weights = Float64Array.from(d.classes, (c) => (c === d.classes[0] ? 0 : 1));
+  await refused("a screen without a score, a class having no weight", () => pw.screenPLSDA({ a: [null] }, [1, 2], d, { weights }), "NO_SUCCESSFUL_CANDIDATES", "patworks:modelSelection:NoSuccessfulCandidates", /^None of the 2 screened models can be ranked\. 2 ran without a finite balancedErrorCV\. \(/);
   await refused("... with a pipeline that fails beside them", () => pw.screenPLS({ a: [null, pw.pca({ numComponents: 1 })] }, [2], none), "NO_SUCCESSFUL_CANDIDATES", null, /None of the 2 .* 1 ran but .* 1 failed\. First failure \[patworks:regression:TooManyComponents\]/);
 }
 

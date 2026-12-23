@@ -390,6 +390,76 @@ fn nuisance_spectra_follow_the_columns_or_are_refused() {
     assert!(o.counts.iter().all(|c| c.result.is_ok()));
 }
 
+/// A position in nm must not turn into a column number because a step in
+/// front of it left no axis (PATworks' "auto" reads it so).
+#[test]
+fn positions_behind_a_lost_axis_are_refused_not_read_as_indices() {
+    let b = beer();
+    let union = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"a","steps":[{"step":"SNV"}]},
+        {"name":"b","steps":[{"step":"PCA","NumComponents":3}]}]}"#;
+    let fit = |steps: &str, axis: Option<&[f64]>| {
+        chain(&format!("[{steps}]")).fit_transform(&b.x, &b.y, axis)
+    };
+    let nm = Some(&b.axis[..]);
+    let index: Vec<f64> = (0..b.x.cols).map(|j| j as f64).collect();
+    for (name, option) in [
+        ("RangeSelector", r#""Start":500,"End":900"#),
+        ("BandNormalizer", r#""Start":500,"End":900"#),
+        ("BandNormalizer", r#""End":900"#),
+        ("PeakNormalizer", r#""Point":500"#),
+        ("ConstantBaseline", r#""Start":500,"End":900"#),
+        ("ReferenceBaseline", r#""ScaleReference":true,"Start":500"#),
+    ] {
+        let auto = format!(r#"{{"step":"{name}",{option}}}"#);
+        let by_index = format!(r#"{{"step":"{name}",{option},"PositionUnits":"index"}}"#);
+        for before in [union.to_string(), format!("{union},{{\"step\":\"SNV\"}}")] {
+            let error = fit(&format!("{before},{auto}"), nm).unwrap_err();
+            assert_eq!(error.id, "patworks:preprocessing:NoAxis", "{auto}");
+            assert!(error.message.starts_with(name), "{}", error.message);
+            // By index, on data without an axis and on an index axis: PATworks' reading.
+            let (_, wanted) = fit(&format!("{before},{by_index}"), nm).unwrap();
+            for axis in [None, Some(&index[..])] {
+                let (_, z) = fit(&format!("{before},{auto}"), axis).unwrap();
+                assert_eq!(z.data, wanted.data, "{auto}");
+            }
+        }
+        // In a branch behind the step that computes features too.
+        let inner = format!(
+            r#"{{"step":"FeatureUnion","Branches":[{{"name":"c","steps":[{auto}]}}]}}"#
+        );
+        let error = fit(&format!("{union},{inner}"), nm).unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:NoAxis");
+        assert!(error.message.contains("Branch \"c\""), "{}", error.message);
+    }
+    // Without a position there is nothing to misread, and a selector with an
+    // axis of its own gives the steps after it one.
+    fit(&format!(r#"{union},{{"step":"BandNormalizer"}}"#), nm).unwrap();
+    let own: Vec<f64> = (0..b.x.cols + 3).map(|j| 400.0 + j as f64).collect();
+    let picked = format!(r#"{{"step":"RangeSelector","Start":500,"End":900,"Axis":{own:?}}}"#);
+    let (fitted, _) = fit(
+        &format!(
+            r#"{union},{picked},{{"step":"PeakNormalizer","Point":600}},{{"step":"MeanCenter"}}"#
+        ),
+        nm,
+    )
+    .unwrap();
+    assert_eq!(fitted.layout.axis.unwrap()[0], 500.0);
+    // A composite of columns keeps the axis: positions are wavelengths.
+    let columns = r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"SNV"}]}]}"#;
+    let (fitted, _) = fit(
+        &format!(r#"{columns},{{"step":"RangeSelector","Start":1200,"End":1300}}"#),
+        nm,
+    )
+    .unwrap();
+    assert!(fitted
+        .layout
+        .axis
+        .unwrap()
+        .iter()
+        .all(|v| (1200.0..=1300.0).contains(v)));
+}
+
 #[test]
 fn columns_by_axis_range_follow_range_selector() {
     let b = beer();

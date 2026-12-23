@@ -395,6 +395,40 @@ section("What is refused");
   await refused("an augmenter in a branch, in crossValidate", () => pw.crossValidate(P(pw.featureUnion([["a", pw.augmentation.addNoise()]]), pls(1)), S), "UNSUPPORTED_PIPELINE", null, /Branch "a"/);
   await refused("bands after a step without wavelengths", () => P(pw.pca({ numComponents: 3 }), bands(), pls(1)).fit(cal), "INVALID_STEP", "patworks:data:SpectralAxis", /put the step before them/);
   await refused("selectRange after one: that step left no axis, the data have one", () => P(pw.pca({ numComponents: 3 }), pw.selectRange({ start: 1200, end: 1500 }), pls(1)).fit(cal), "INVALID_STEP", "patworks:preprocessing:NoAxis", /^(?!.*the data has no axis).*put the step before them/);
+  // Data with wavelengths out of order still have them: it is the step before that left none.
+  const unordered = small(upstream.X, [100, 300, 200, 400, 500, 600]);
+  await refused("a range in nm after pca(), wavelengths out of order", () => P(pw.pca({ numComponents: 2 }), pw.selectRange({ ranges: [[100, 300]] }), pls(1)).fit(unordered), "INVALID_STEP", "patworks:preprocessing:NoAxis", /put the step before them/);
+  // Positions in nm behind such a step, which are also numbers of columns there (929 of them): never read as such.
+  const mixed = () => pw.featureUnion([["a", pw.snv()], ["b", pw.pca({ numComponents: 3 })]]);
+  const lost = (step) => [`${step.op} after featureUnion() with scores`, "INVALID_STEP", "patworks:preprocessing:NoAxis", /^(?=.*set PositionUnits="index").*put the step before them or in a branch/];
+  const nm = { start: 500, end: 900 };
+  const byColumn = { positionUnits: "index" };
+  for (const [make, options] of [[pw.selectRange, nm], [pw.bandNormalize, nm], [pw.peakNormalize, { point: 500 }], [pw.constantBaseline, nm], [pw.referenceBaseline, { ...nm, scaleReference: true }]]) {
+    const step = make(options);
+    const [what, ...expected] = lost(step);
+    await refused(`${what}, in fit`, () => P(mixed(), step, pls()).fit(cal), ...expected);
+    await refused("... and in crossValidate", () => pw.crossValidate(P(mixed(), step, pls()), cal, venetian), ...expected);
+    await refused("... and in fitSteps", () => pw.fitSteps([mixed(), step], cal), ...expected);
+    const asked = await pw.fitSteps([mixed(), make({ ...options, ...byColumn })], cal);
+    check(`... with positionUnits "index" it runs`, (await asked.transform(cal)).rows === cal.rows);
+    asked.dispose();
+  }
+  {
+    const range = (options) => P(mixed(), pw.selectRange({ ...nm, ...options }), pls());
+    const screen = await pw.screenPLS({ a: [null, mixed()], b: [pw.selectRange({ start: 1200, end: 1500 }), pw.peakNormalize({ point: 500, ...byColumn }), pw.selectRange(nm)] }, [2], cal, { ...venetian, refit: false }).catch((e) => e);
+    const noAxis = "failed patworks:preprocessing:NoAxis"; // behind the scores, by a position in nm
+    const states = screen.models?.map((m) => `${m.status} ${m.errorId}`);
+    check("screenPLS fails such a pipeline alone, by its id", same(states, ["passed ", noAxis, "passed ", "passed ", "passed ", noAxis]), JSON.stringify(states ?? screen.message));
+    const index = await range(byColumn).fit(cal);
+    check('selectRange with positionUnits "index" keeps columns 500 to 899 of the union', same(index.features.map((f) => f.column), cut(500, 900)));
+    index.dispose();
+    // An index axis is no axis: its positions were columns before the step too.
+    const plain = new pw.Dataset({ ...cal, axis: Float64Array.from(cal.axis, (_, j) => j) });
+    check("... as it does without them on spectra without wavelengths", same(Array.from((await pw.crossValidate(range({}), plain, venetian)).outOfFold), Array.from((await pw.crossValidate(range(byColumn), cal, venetian)).outOfFold)));
+    const kept = await P(pw.featureUnion([["a", pw.snv()]]), pw.selectRange({ start: 1200, end: 1300 }), pls()).fit(cal);
+    check("behind a composite of columns start and end stay wavelengths", kept.outputAxis.length > 10 && kept.outputAxis.every((v) => v >= 1200 && v <= 1300));
+    kept.dispose();
+  }
   for (const [name, step] of Object.entries({ "columnTransformer()": ct("all"), "pca()": pw.pca({ numComponents: 2 }), "snv()": pw.snv() })) {
     await refused(`fitStep(${name}), advising fitSteps`, () => pw.fitStep(step, S), "INVALID_OPTION", null, /with pw\.fitSteps\(\[step\], dataset\)/);
     (await pw.fitSteps([step], S)).dispose();

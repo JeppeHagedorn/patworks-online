@@ -615,7 +615,7 @@ impl Composite {
                 branches,
             },
             join(&outputs),
-            State::features(layout),
+            state.features(layout),
         ))
     }
 }

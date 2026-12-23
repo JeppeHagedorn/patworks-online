@@ -3151,8 +3151,14 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
 - **The order of steps.** A step behind a composite sees the joined columns as
   one row of numbers: a derivative or a baseline there runs across the seams
   between the branches, and across scores and areas as though they were
-  neighbours. Put such steps before the composite or in a branch. Those that
-  need a rising axis there fail (`INVALID_STEP`, with PATworks' id): band
+  neighbours. Put such steps before the composite or in a branch. Behind
+  features without a wavelength (`outputAxis` null) a position in nm is refused
+  (`INVALID_STEP`, `patworks:preprocessing:NoAxis`), not read as a column
+  number: `start`, `end` and `point` of `selectRange`, `bandNormalize`,
+  `peakNormalize`, `constantBaseline` and `referenceBaseline`. With
+  `positionUnits: "index"` they count the joined columns from 0. The widths of
+  `gaussianSmoother`, `snipBaseline` and `topHatBaseline` are numbers of
+  columns there. Steps that need a rising axis fail (with PATworks' id): band
   features always behind computed features, axis smoothers when the regions
   stand out of order. EPO and GLSW with nuisance spectra are refused behind any
   of the four steps (`patworks:preprocessing:ExternalWidth`); in a branch their
@@ -3168,7 +3174,8 @@ steps of a pipeline, and `modelSelection.screenPLSDA`.
   `method: "venetian"` or another, `blockSize` or `foldIds` gives other folds
   (a class that is then missing from a training set fails the model); `groups`
   gives venetian folds of whole groups, stratified ones with
-  `method: "stratified"`. The lowest of many errors is partly luck, so score
+  `method: "stratified"`. The result records which folds it used: `method`,
+  `folds`, `seed` and `foldIds`. The lowest of many errors is partly luck, so score
   the chosen model on samples the screen has not seen.
 
 `tools/check_compose.mjs` compares the steps with the scikit-learn values of
@@ -7641,8 +7648,10 @@ identifiers. Indices and fold numbers are 0-based.
     `FeatureNames` column (datasets carry no feature names), and checks the
     axis only for BandNormalizer and PeakNormalizer (the steps with a
     fitted axis). A dataset always has an axis, so "PositionUnits axis
-    without an axis" (`NoAxis`) cannot arise through the API; an axis
-    0..p−1 keeps index rules, as PATworks' 1:p.
+    without an axis" (`NoAxis`) cannot arise in the report; in a pipeline
+    it can, behind a step whose features stand at no wavelength (see
+    *Steps in branches* below). An axis 0..p−1 keeps index rules, as
+    PATworks' 1:p.
   - Errors: a PQN `reference` of the wrong length raises
     `patworks:preprocessing:ReferenceSize` and a non-integer
     `featureShape` `patworks:preprocessing:InvalidOption` (PATworks:
@@ -7689,6 +7698,12 @@ identifiers. Indices and fold numbers are 0-based.
     PATworks drops the spectra there without a word, and EPO then changes
     nothing. GLSW with paired spectra works in a branch, both matrices cut to its
     columns, where PATworks cuts one and fails.
+  - `Start`, `End` and `Point` with `PositionUnits` "auto" behind a step that
+    took the data's axis away are an error (`NoAxis`). PATworks reads them as
+    column numbers when they do not exceed the number of columns: on beer, 500
+    to 900 nm behind SNV beside three scores keeps 1400 to 2200 nm. With
+    `positionUnits: "index"` the port reads them so too (from 0). Data without
+    a real axis (an axis 0..p−1) keep PATworks' rule.
   - Given `pureSpectra` and the interval searches are refused behind computed
     features. PATworks accepts them behind a composite that returns as many
     columns as it took, though they need not be the same columns.
