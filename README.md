@@ -7978,7 +7978,9 @@ identifiers. Indices and fold numbers are 0-based.
   start module's plain preprocessing steps only (no selectors, orthogonal
   filters or the steps of the baselines and smoothers section:
   `patworks:regression:SpectralView`, naming the step), and as in PATworks
-  no filter along the samples (`dimension: 1`); the five pipeline
+  no filter along the samples (`dimension: 1`); di-PLS's `preprocessing`
+  refuses such a filter too, and a step that holds a fitted model
+  (`vipSelector`, `srSelector`), also in a branch, under the same id; the five pipeline
   models take all of them before the model, each refitted per training
   fold. MultiBlockRegressor
   takes an object of named blocks (datasets or `{ X, ids }`) instead of

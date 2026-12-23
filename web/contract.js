@@ -603,13 +603,23 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
+  /** PATworks' validateSpectralView too, in a branch as well. (domainInvariantPls holds no row out, but takes unfitted steps only.) */
+  fittedInView: {
+    ...invalid,
+    id: "patworks:regression:SpectralView",
+    reason: "fitted-model",
+    applies: (s) => s.holdsFittedModel,
+    message: (s, _, where) => `Use unfitted steps in ${where}: ${s.as} holds a PLS model fitted before. Keep the variables it chose with selectFeatures instead. (patworks:regression:SpectralView)`,
+    upstream: true,
+    opens: null,
+  },
   chainInView: {
     ...invalid,
     id: "patworks:regression:SpectralView",
-    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "chain"),
+    reason: "chain",
     applies: isChained,
     message: (s) => `SPORT views take the plain preprocessing steps (pw.snv(), pw.step("SavGol", ...)); ${onlyPlain(s)} is not ported in views (selectors, orthogonal filters and the baselines and smoothers of pw.fitStep run in pipelines). (patworks:regression:SpectralView)`,
-    upstream: (s) => s.holdsFittedModel,
+    upstream: false,
     opens: null,
   },
   chainInReport: { ...invalid, reason: "chain", applies: isChained, message: (s, _, where) => `${where} takes plain preprocessing steps; ${onlyPlain(s)} (a selector, orthogonal filter or a baseline/smoother of pw.fitStep) is not one: report a step before it.`, upstream: false, opens: null },
@@ -746,10 +756,10 @@ export const ROUTES = {
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
-  sportView: { model: null, refuse: ["samplesInView", "chainInView"], where: "a sport() view" },
+  sportView: { model: null, refuse: ["samplesInView", "fittedInView", "chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, refuse: ["groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
-  domainInvariantPls: { model: null, refuse: ["groupsInTarget"], where: "domainInvariantPls()" },
+  domainInvariantPls: { model: null, refuse: ["samplesInView", "fittedInView", "groupsInTarget"], where: "domainInvariantPls()" },
 };
 
 /** The models with missingX: "em". */

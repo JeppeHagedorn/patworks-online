@@ -809,7 +809,7 @@ for (const [route, run] of Object.entries(UNRECORDED)) {
   for (const s of Object.keys(STEPS)) {
     const c = (unrecorded[route][s] = await cell(() => run(s)));
     if (!c.ok) continue;
-    if (HOLDS_FITTED_MODEL.includes(s) && !["normalizationReport", "domainInvariantPls"].includes(route)) leaking.push(`${s}, ${route}`);
+    if (HOLDS_FITTED_MODEL.includes(s) && route !== "normalizationReport") leaking.push(`${s}, ${route}`);
     if (route !== "sportView") continue;
     const before = await cell(async () => viewed(await chain(STEPS[s] ? [STEPS[s]] : [], () => pw.sport({ views: [[]], components: [1] })).fit(full)));
     if (before.token !== c.token) wrongViews.push(`${s}: ${before.ok ? "other predictions" : before.refusal.message.slice(0, 120)}`);
