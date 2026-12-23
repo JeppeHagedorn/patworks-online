@@ -1568,7 +1568,7 @@
     "SIMCADerivative": "53043163 9a0f40f7 b059eb30 7dbf433f 7dbf433f a5c980b3 15364459 !7e88d4b8 !0a1903b2 !4269c41b !4bff7915 473c5ada !391eb51b !1d1ff787 10ae77a4",
     "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 !5da134c2 !5da134c2 6901caca !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
     "EISC(constituents)": "78557b61 eeab1d84 a721a769 c683bbc5 c683bbc5 f3ff4329 eff0e9cd !d950c904 !07b477e8 !1c0a9aa9 !86107bc3 89070915 !391eb51b !cb57db01 e59cecb9",
-    "OPLEC": "!d5e60c72 c3e9663f !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
+    "OPLEC": "!d5e60c72 e354ebda !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !4338c297 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
     "SpectralBandFeatures": "!5450df01 !5450df01 !5450df01 !5450df01 !f55f1044 3e23a3b1 !5450df01 !f2153c50 !244f32a0 !5450df01 !4c96ab1b !5450df01 !391eb51b !268debe9 !5450df01",
     "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !65d15034 !34e53f35 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
     "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !65d15034 !0143f213 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
@@ -1794,7 +1794,7 @@
     "OPLEC": "3d9bd8f2 b76ab46d b4bfc763 2ee7c8cb 03a0a661 5e4df9a1 40fa5a14 12bb2fa0 07efef0f 411186b9 fe7cb11e 9ace48e7 26e2b29a f58cd1ae 5b1ad0a8 04d97752 6470156e 57835349",
     "CARSSelector": "18c4de7d 4aa18803 50b91f45 !e4c0b70d a53ab6b5 858af60b 321f32a8 !b9dd4501 !117664aa !b168af21 !42ddf5bf !67d60637 !fb9093e0 !7df896ee d3c2b8f1 b368b4aa 1294beeb d5483d66",
     "CARSSelector(groups)": "b229fb67 71c117a5 daaaf07a !6c70a548 eedf8358 115a2f5e 866bf136 !b9dd4501 !117664aa !b168af21 66f0c894 !67d60637 !fb9093e0 !9982eb45 bf21fc0a 02f825b9 6c300bd8 5429a914",
-    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 1c413776 !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac",
+    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !7fcb90a0 !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac",
     "OSC": "2e0e6ff5 31aaff01 1f4d64b9 56324b4d 49ed59dd 39becdb4 df410432 ba491858 3eb6a736 f8f25663 c637caa7 1641e9d0 !fb9093e0 b73498ed b0fbc193 c50027dd acbb5e3e 856cb5fd",
     "EPO": "77fb0813 127949ee 3ef9bb5a b7261e83 75472cce ea466ad7 52729b50 e3d3fb14 81c15d6e 05cb505c 2a873a7a 4ad50e4a cd4eed38 5d436ba2 d4f95b4f 6678fba7 d52618c0 259ffdeb",
     "GLSW(grouped)": "3a5e45e2 ed1c0362 5df7ad93 6aa234e4 a7ae5ac9 a1da4ea6 b3bb060a 0c1668be 7443ca63 3692a664 f5e56c77 b3b9f174 65d86f6f e66f2525 9695c18e 11e6403c 1be60e89 7833b080",
@@ -3094,6 +3094,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in simca(): it learns its directions from a numeric response, and a simca() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
+  },
+  "7fcb90a0": {
+   "code": "INVALID_STEP",
+   "id": null,
+   "message": "OPLEC cannot correct row r16: its estimated path-length factor is not positive. (patworks:preprocessing:NonPositivePathLength)"
   },
   "818b9b87": {
    "code": "INVALID_STEP",

@@ -2430,6 +2430,31 @@ mod tests {
         }
     }
 
+    /// The nominal prediction of the model on all rows marks its error as one
+    /// about the query spectra, as the replicates do. The public routes reach
+    /// this only when a replicate predicts a query row and the full model does
+    /// not, so the summary is called directly, with no replicate.
+    #[test]
+    fn a_query_row_that_only_the_full_model_refuses_is_named_as_a_query_row() {
+        let (n, p) = (8, 6);
+        let data = (0..n * p).map(|k| ((k * k) as f64 * 0.7).sin() + 3.0).collect();
+        let x = Mat::new(n, p, data).unwrap();
+        let y: Vec<f64> = (0..n).map(|i| (i as f64 * 1.3).cos()).collect();
+        let snv = crate::json::Value::parse(r#"[{"step": "SNV"}]"#).unwrap();
+        let steps = Preprocessing::from_json(&snv).unwrap();
+        let template = Template { kind: Kind::Pls, preprocessing: steps.clone(), components: 1, scale: false };
+        let mut query = x.select_rows(&[0, 1, 2]);
+        let context = Context { template: &template, x, raw_cols: p, axis: None, rest: Rest::Plain(steps) };
+        let all: Vec<usize> = (0..n).collect();
+        let (full, _) = context.fit(&all, Some(&y), 1, 1).unwrap();
+        let summary = |query: &Mat| oob_and_jackknife_plus(&[], &y, &full, Some(query), 0.95);
+        assert!(summary(&query).unwrap().1.unwrap().nominal.iter().all(|v| v.is_finite()));
+        query.row_mut(2).fill(2.0);
+        let e = summary(&query).unwrap_err();
+        assert_eq!((e.id, e.row), ("patworks:preprocessing:FlatSpectrum", None));
+        assert!(e.message.contains("query row 2 (counted from 0)"), "{}", e.message);
+    }
+
     #[test]
     fn proper_procrustes_undoes_a_sign_flip() {
         // alignLatentFactors: orthonormal basis times diag(3, 2, 1), the
