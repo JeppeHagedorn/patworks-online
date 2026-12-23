@@ -3506,7 +3506,8 @@ a.availability;  // per prediction time: the reference values already usable, an
   up to 200 rows, else 20 interleaved folds); `"resubstitution"` takes the
   ⌈cn⌉-th in-sample distance. PATworks' fallbacks (too few rows for a
   held-out residual; a held-out fit with a degenerate component) are kept,
-  with its warning text in `monitor.warnings`. `compare` gives per spectrum
+  with its warning text in `monitor.warnings`, after the SingletonGroups
+  warning of an EPO or GLSW step. `compare` gives per spectrum
   Q, T² and flags, and per variable the population stability index (PSI,
   smoothed by `pseudoCount`) and the mean shift in calibration SDs, with
   batch flags (`psiThreshold`, `meanShiftThreshold`). The flags are

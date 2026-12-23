@@ -22209,11 +22209,26 @@ export function batchMonitor(options = {}) {
           () => xengine().BatchMonitorModel.fit(json, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution", groupCodes(data), nuisance, shapes),
           chained && data,
         );
-        return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
+        return monitoringCall(() => new FittedBatchMonitor(model, settings, data, stepWarnings(settings.preprocessing, data)));
       };
       return viaExtras(run, this, args);
     },
   });
+}
+
+/**
+ * What epo() and glsw() of `steps` say of the calibration rows (SingletonGroups).
+ * The monitor's model keeps its limits' warnings only, so the steps are fitted
+ * once more for theirs, and only where there is such a step.
+ */
+function stepWarnings(steps, data) {
+  let filters = false;
+  walkSteps(steps, (step) => (filters ||= ["EPO", "GLSW"].includes(canonicalStep(step).op)));
+  if (!filters) return [];
+  const { handle } = fitPreprocessing(steps, { ...data, axis: data.axis ?? [] }, "none");
+  const warnings = filterWarnings(handle);
+  handle.free();
+  return warnings;
 }
 
 function batchReport(json, ids) {
@@ -22239,7 +22254,7 @@ function batchReport(json, ids) {
 }
 
 class FittedBatchMonitor {
-  constructor(model, options, data) {
+  constructor(model, options, data, stepWarnings) {
     const s = JSON.parse(model.summary());
     this.model = model;
     this.options = options;
@@ -22263,7 +22278,7 @@ class FittedBatchMonitor {
     this.inputAxis = data.axis;
     this.inputColumns = data.cols;
     this.groupNames = data.groups && [...new Set(data.groups)];
-    this.warnings = s.warnings;
+    this.warnings = [...stepWarnings, ...s.warnings];
   }
 
   get #chained() {
