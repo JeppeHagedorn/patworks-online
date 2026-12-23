@@ -20153,6 +20153,16 @@ export function sampleParameters(...args) {
   return viaExtras(run, this, args);
 }
 
+/** `run`, whose folds take their seed as `seed`: a refusal of it names the option the caller gave, splitSeed (`seed` is the draw's there). */
+async function namingSplitSeed(run, splitSeed) {
+  try {
+    return await run();
+  } catch (error) {
+    if (splitSeed !== undefined && error instanceof PatworksError && error.code === "INVALID_SPLIT") error.message = error.message.replace(/^seed(?= must be a whole number)|(?<=split options \()seed(?=\))/, "splitSeed");
+    throw error;
+  }
+}
+
 const RANDOM_SEARCH_OPTIONS = [...GRID_SEARCH_OPTIONS.filter((k) => k !== "seed"), "numCandidates", "seed", "splitSeed"];
 
 /**
@@ -20184,7 +20194,7 @@ export function randomSearch(...args) {
     }
     const { numCandidates, seed: _drawSeed, splitSeed, ...search } = o;
     if (splitSeed !== undefined) search.seed = splitSeed;
-    const result = await gridSearch(factory, drawn.map((i) => list[i]), dataset, search);
+    const result = await namingSplitSeed(() => gridSearch(factory, drawn.map((i) => list[i]), dataset, search), splitSeed);
     return { ...result, candidateIndices: drawn, bestOriginalIndex: drawn[result.bestIndex], seed };
   };
   return viaExtras(run, this, args);
@@ -20762,7 +20772,7 @@ async function runScreen(task, stages, components, dataset, options = {}) {
 
   const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed, foldIds: o.foldIds };
   // Groups (model-selection completions section): venetian folds on them by default, else checked.
-  const folds = await task.folds(dataset, splitOptions, o.groups);
+  const folds = await namingSplitSeed(() => task.folds(dataset, splitOptions, o.groups), o.splitSeed);
   const nComp = counts.length;
   let screen;
   try {

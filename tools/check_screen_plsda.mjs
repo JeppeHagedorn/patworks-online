@@ -247,6 +247,18 @@ section("modelOptions and folds");
   }
   const given = await pw.screenPLS({ a: [null] }, [1], beerClasses, { foldIds: beerClasses.ids.map((_, i) => i % 4), seed: 77, refit: false });
   check("... with the folds given as foldIds too", given.seed === 77 && given.splitSeed === 0 && given.method === "foldIds");
+  // A refusal of the folds' seed names the option the caller gave: `seed` is another one here.
+  const byFour = beerClasses.ids.map((_, i) => i % 4);
+  for (const [name, call] of [
+    ["screenPLS", (options) => pw.screenPLS({ a: [null] }, [1], beerClasses, { refit: false, ...options })],
+    ["screenPLSDA", (options) => pw.screenPLSDA({ a: [null] }, [1], beerClasses, { refit: false, ...options })],
+    ["randomSearch", (options) => pw.randomSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1, 2] }, beerClasses, options)],
+  ]) {
+    await refused(`${name} { splitSeed: -1 }`, () => call({ splitSeed: -1 }), "INVALID_SPLIT", undefined, /^splitSeed must be a whole number from 0 to 4294967295; got -1/);
+    await refused(`${name} { method: "kfold", splitSeed: 1.5 }`, () => call({ method: "kfold", splitSeed: 1.5 }), "INVALID_SPLIT", undefined, /^splitSeed must be/);
+    await refused(`${name} { foldIds, seed, splitSeed }`, () => call({ foldIds: byFour, seed: 77, splitSeed: 3 }), "INVALID_SPLIT", undefined, /^Give foldIds or the split options \(splitSeed\), not both/);
+    await refused(`${name} { seed: -1 }: the draw's`, () => call({ seed: -1 }), "INVALID_OPTION", undefined, /^seed must be a whole number/);
+  }
   await refused("blockSize with stratified folds: it belongs to venetian blinds", () => run({ method: "stratified", blockSize: 7 }), "INVALID_SPLIT", "patworks:modelSelection:InvalidSplitSettings", /venetian/);
   await refused("a blockSize that is no number", () => run({ method: "stratified", blockSize: "x" }), "INVALID_SPLIT", null, /blockSize must be a whole number/);
   check("folds and splitSeed change the folds", !same(await design({ numFolds: 5 }), await design({ numFolds: 5, seed: 9 })));
