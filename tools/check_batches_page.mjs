@@ -86,7 +86,7 @@ const csv = (columns, { response = true } = {}) => {
 };
 const SIZES = [2, 3, 5, 10, 20];
 const labels = inRuns(SIZES);
-const testLabel = (i) => `T${1 + (i % 3)}`;
+const testLabel = (i) => (i < 2 ? "T1" : i < 7 ? "T2" : "T3");
 const FILE = csv({ batch: (i, role) => (role === "calibration" ? labels[i] : testLabel(i)) });
 /** Open a CSV; `ask`: what to choose in the page's question about its columns (null: none of them). */
 const openCsv = async (page, content, name = "batches.csv", ask = undefined) => {
@@ -161,13 +161,51 @@ section("A study with batches of 2, 3, 5, 10 and 20 rows");
 check("opened: says that batches are kept whole", /5 groups|8 groups/.test(await openCsv(page, FILE)) && /The cross-validation keeps batches whole: one batch at a time\./.test(await text(page, "file-status")));
 check("the controls: the column, whole, every batch equal, one at a time", await page.evaluate(() => [document.getElementById("batch-source").selectedOptions[0].text, document.getElementById("batch-whole").checked, document.getElementById("batch-unit").value, document.getElementById("cv-method").selectedOptions[0].text]), ['Column "batch"', true, "batch", "One batch at a time"]);
 check("the line under them: rows, batches, sizes", /^40 calibration samples in 5 batches \(2–20 each\)\./.test(await text(page, "batch-line")));
+/** Export one kind: { name, text }. */
+const exported = async (page, kind) => {
+  await page.evaluate(() => (document.getElementById("export-panel").open = true));
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click(`[data-export="${kind}"]`)]);
+  return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
+};
+/**
+ * Where the page writes an error in a unit, against the errors of every unit
+ * (numbers().units): the tiles, the chart's curves, every cell of the table,
+ * the statistics file and the file names. [] when all agree.
+ */
+const UNITS = ["batch", "row", "mean"];
+const wrongUnits = async (page, unit) => {
+  const { units, drawn, lv } = await numbers(page);
+  const wrong = [];
+  const same = (what, a, b) => JSON.stringify(a) === JSON.stringify(b) || wrong.push([what, a, b]);
+  for (const which of ["rmsec", "rmsecv", "rmsep"]) same(`tile ${which}`, await text(page, `tile-${which}`), units[unit][which].toFixed(3));
+  same("chart", drawn, [units[unit].calibrationCurve, units[unit].curve]);
+  const order = [unit, ...UNITS.filter((other) => other !== unit)];
+  const cells = await page.$$eval("#table-lv tbody tr", (rows) => rows.map((row) => [...row.cells].slice(1, 7).map((cell) => cell.textContent)));
+  same("table", cells, units[unit].curve.map((_, a) => order.flatMap((name) => [units[name].calibrationCurve[a].toFixed(4), units[name].curve[a].toFixed(4)])));
+  const file = await exported(page, "statistics");
+  const [head, ...rows] = file.text.trim().split(/\r?\n/).map((line) => line.split(","));
+  const column = (start) => head.findIndex((name) => name.startsWith(start));
+  same("statistics", rows.map((row) => ["rmse_every_batch_equal", "rmse_mean_of_batches"].map((name) => Number(row[column(name)]))), ["rmsec", "rmsecv", "rmsep"].map((which) => [units.batch[which], units.mean[which]]));
+  same("statistics, by row", rows.map((row) => close2(Number(row[head.findIndex((name) => /^rmse(_|$)/.test(name))]), units.row[{ calibration: "rmsec", "cross-validation": "rmsecv", test: "rmsep" }[row[0]]])), [true, true, true]);
+  same("file name", /-(equal-batch|equal-row|mean-batch)-/.exec(file.name)?.[1], { batch: "equal-batch", row: "equal-row", mean: "mean-batch" }[unit]);
+  same("components in the file name", file.name.includes(`-${lv}lv-`), true);
+  return wrong;
+};
 const units = {};
 await choose(page, "lv", "auto");
 for (const [unit, lv] of [["batch", 8], ["row", 9], ["mean", 9]]) {
   await choose(page, "batch-unit", unit);
   const n = (units[unit] = await numbers(page));
   check(`${unit}: the count of its lowest RMSECV, and its error on the tiles`, [n.lv, await text(page, "tile-rmsecv"), await text(page, "tile-rmsep")], [lv, n.units[unit].rmsecv.toFixed(3), n.units[unit].rmsep.toFixed(3)]);
+  check(`${unit}: the tiles, the chart, the table, the statistics file and its name are each in it`, await wrongUnits(page, unit), []);
 }
+await choose(page, "lv", "2"); // where RMSEC, too, differs between the units on the tile
+for (const unit of ["batch", "row", "mean"]) {
+  await choose(page, "batch-unit", unit);
+  const n = await numbers(page);
+  check(`${unit}, 2 LV: the three units differ, and the tiles, the chart, the table, the statistics file and its name are each in it`, [["rmsec", "rmsecv", "rmsep"].map((which) => new Set(UNITS.map((name) => n.units[name][which].toFixed(3))).size), await wrongUnits(page, unit)], [[3, 3, 3], []]);
+}
+await choose(page, "lv", "auto");
 check("the tile names the unit and gives the other two", await text(page, "tile-rmsecv-note"), `% Plato, one batch at a time (5); mean of batch errors; every batch ${units.mean.units.batch.rmsecv.toFixed(3)}, every row ${units.mean.units.row.rmsecv.toFixed(3)}`);
 check("RPD, SEP: every row equal, said", [/every row equal/.test(await text(page, "tile-rpdcv")), /every row equal/.test(await text(page, "tile-sep")), units.mean.rmsecv === units.mean.units.row.rmsecv], [true, true, true]);
 check("the table has the three errors, the chosen one first", await page.$$eval("#table-lv thead th", (cells) => cells.slice(1, 7).map((c) => c.textContent)), ["RMSEC, mean of batch errors", "RMSECV, mean of batch errors", "RMSEC, every batch equal", "RMSECV, every batch equal", "RMSEC, every row equal", "RMSECV, every row equal"]);
@@ -396,10 +434,10 @@ section("Studies this browser has seen before");
     await openCsv(p, FILE);
   };
   const shown = async () => [await text(p, "tile-rmsep"), (await numbers(p)).batch.key];
-  /** What the page before batches left: no mark that this file's batches were kept whole. */
+  /** What the page before batches left: nothing of how this page cross-validated the file. */
   const forget = () =>
     p.evaluate(() => {
-      for (const key of Object.keys(localStorage)) if (key.endsWith(":whole-batches:v1")) localStorage.removeItem(key);
+      for (const key of Object.keys(localStorage)) if (key.endsWith(":batch-designs:v1")) localStorage.removeItem(key);
     });
   await openCsv(p, FILE);
   await tick(p, "blind", true);
@@ -435,6 +473,86 @@ section("Studies this browser has seen before");
   await context.close();
 }
 
+/** Lock the model on screen (blind mode on first). */
+const lock = async (page) => {
+  await tick(page, "blind", true);
+  await page.click("#reveal");
+  await idle(page);
+};
+/** The exposures logged for the study on screen, without the times. */
+const exposures = (page) => page.evaluate(() => globalThis.patworksPage.state().exposures.map(({ how, key }) => `${how} ${key}`));
+section("A locked study after one with batches");
+{
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, FILE);
+  await choose(p, "pre-scatter", "msc");
+  await choose(p, "model", "pcr");
+  await lock(p);
+  const [batchKey] = await exposures(p);
+  await p.close();
+  p = await openPage({}, context);
+  await choose(p, "lv", "vandervoet");
+  await lock(p);
+  const beerSays = async () => [await text(p, "tile-rmsep"), ...(await exposures(p)), ...(await p.evaluate(() => ["preprocess", "model", "lv", "cvMethod", "folds"].map((key) => globalThis.patworksPage.state()[key])))];
+  const locked = await beerSays();
+  await openCsv(p, FILE);
+  check("the study with batches opens with its own locked model", [`locked ${(await numbers(p)).batch.key}`, /^\d/.test(await text(p, "tile-rmsep"))], [batchKey, true]);
+  await p.click("#study-beer");
+  await idle(p);
+  check("beer, locked on another: its own model and test result again, and nothing new in its log", await beerSays(), locked);
+  await openCsv(p, FILE);
+  await choose(p, "pre-scatter", "snv");
+  await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? labels[i] : "N") }), "next.csv");
+  check("a preprocessing the person chose goes on to the next study, as ever; the model that came with the file does not", await p.evaluate(() => [globalThis.patworksPage.state().preprocess, globalThis.patworksPage.state().model]), ["snv", "pls"]);
+  await context.close();
+}
+
+section("A typed reason is kept with the study");
+{
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  const again = async () => {
+    await p.close();
+    p = await openPage({}, context);
+    await openCsv(p, FILE);
+  };
+  const design = async () => {
+    const { batches } = await save(p);
+    return [(await numbers(p)).batch.key, batches.reason, batches.source.kind, batches.unit, await p.$eval("#batch-source", (e) => e.value), await text(p, "tile-rmsep")];
+  };
+  await openCsv(p, FILE);
+  await tick(p, "blind", true);
+  await choose(p, "batch-source", "none");
+  await giveReason(p, "tray numbers, not batches");
+  await lock(p);
+  const none = await design();
+  check("locked with No batches, for a reason", none.slice(1, 5), ["tray numbers, not batches", "none", "batch", "none"]);
+  await again();
+  check("... opened again: the same design, its reason, No batches", await design(), none);
+  await choose(p, "batch-source", "column");
+  check("... and back to the column: whole batches", (await numbers(p)).batch.whole);
+  await tick(p, "batch-whole", false);
+  await giveReason(p, "one tank");
+  const rows = await design();
+  await again();
+  check("by row, with another reason: that one, and every batch equal", [await design(), rows.slice(1, 4)], [rows, ["one tank", "column", "batch"]]);
+  // The reason could not be kept (storage was full then): it is not made up.
+  const forgotten = async () => {
+    await p.evaluate(() => {
+      for (const key of Object.keys(localStorage)) if (/script/.test(key)) localStorage.removeItem(key);
+      for (const key of Object.keys(localStorage)) if (key.endsWith(":batch-designs:v1")) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), rows: [] }));
+    });
+    await again();
+  };
+  await forgotten();
+  check("a reason that was not kept: asked again; no test result meanwhile", [await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /not fitted yet: its cross-validation splits batches/.test(await p.$eval("#script", (e) => e.value))], [true, "–", true]);
+  check("... the blind box follows the study", [await p.isChecked("#blind"), await p.evaluate(() => globalThis.patworksPage.state().blind)], [true, true]);
+  await giveReason(p, "one tank");
+  check("... answered: the locked model, with the result it was locked for", await design(), rows);
+  await context.close();
+}
+
 // ---------------------------------------------------------------- the test set, one batch, a batch per row
 section("Test rows of calibration batches, one batch, a batch per row");
 {
@@ -445,6 +563,20 @@ section("Test rows of calibration batches, one batch, a batch per row");
   check("RMSEP is shown, and labelled on the tile and over the table", [/^0\.\d{3}$/.test(await text(p, "tile-rmsep")), ...(await said())], [true, true, `${note}.`]);
   await tick(p, "blind", true);
   check("... while blind too, without the error", [await text(p, "tile-rmsep"), ...(await said()), /0\.7\d\d/.test(await text(p, "tile-rmsep-note"))], ["hidden", true, `${note}.`, false]);
+  await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 5 ? "alpha" : "omega") : "N") }), "alpha.csv");
+  check("a large batch limits the components: said under the count", /training without batch omega leaves 5 rows/.test(await text(p, "tile-lv-note")));
+  await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 1 ? "x" : "y") : "N") }), "unfit.csv");
+  check("... and not under a study that cannot be fitted", [await text(p, "tile-lv"), await text(p, "tile-lv-note")], ["–", ""]);
+  await openCsv(p, FILE);
+  await tick(p, "batch-whole", false);
+  await p.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  await p.selectOption("#exclude-id", "C20");
+  await p.click("#exclude-id-button");
+  await idle(p);
+  check("a row excluded while a split is refused: logged, and said not to be in the model yet", [await p.evaluate(() => globalThis.patworksPage.state().curationLog.length), (await numbers(p)).excludedIds, /^The last exclusion or restore is logged, but the model on screen does not include it yet/.test(await text(p, "curation-status"))], [1, [], true]);
+  await p.click("#batch-keep");
+  await idle(p);
+  check("... then it is", [(await numbers(p)).excludedIds, await text(p, "curation-status")], [["C20"], "The model on screen includes every logged exclusion again."]);
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? "B1" : "B2") }), "one.csv");
   check("one batch: fitted by rows without a reason, labelled", [await visible(p, "batch-refusal"), (await numbers(p)).batch.kind, /one batch only: not an error for new batches/.test(await text(p, "tile-rmsecv-note")), /one test batch/.test(await text(p, "tile-rmsep-note")), await visible(p, "batch-unit"), await p.isDisabled("#batch-whole")], [false, "one", true, true, false, true]);
   await openCsv(p, csv({ batch: (i, role) => `${role[0]}${i}` }), "each.csv");
@@ -525,6 +657,14 @@ section("Which column holds the batches");
   check("two batch columns: asked; cancelled, nothing changes", [/no column of batches was chosen\. Nothing changed\./.test(await openCsv(p, two, "two.csv", null)), await visible(p, "batch-controls")], [true, false]);
   check("... chosen: that one", [/^Opened two\.csv/.test(await openCsv(p, two, "two.csv", "run")), await p.$eval("#batch-source", (e) => e.selectedOptions[0].text), (await numbers(p)).batch.count], [true, 'Column "run"', 4]);
   check("... named in the code, which runs, and in the saved file", [(await text(p, "code")).includes('fromCSV(files["two.csv"], { group: "run" })'), /^Same results/.test(await runCode(p)), (await save(p)).batches.readOptions], [true, true, { group: "run" }]);
+  {
+    const byRun = await save(p);
+    await openCsv(p, two, "two.csv", "lot");
+    const said = await openSaved(p, byRun);
+    check("... a file made with the other column: refused by that name, and what to do", [/made with the batches in the column "run", and two\.csv is open here with those in "lot"/.test(said), /choose "run"/.test(said), /gives no reason/.test(said)], [true, true, false]);
+    await openCsv(p, two, "two.csv", "run");
+    check("... which works", /all 60 saved predictions match/.test(await openSaved(p, byRun)));
+  }
   await choose(p, "cv-method", "kfold");
   const monitor = await openMonitor(p.context());
   const said = await calibrate(monitor, await save(p), two, "two.csv");
@@ -572,6 +712,48 @@ section("A split chosen in the page");
   check("with a reason: applied, RMSEP labelled, whole batches kept in cross-validation", [/also in calibration: not an error for new batches/.test(await text(p, "tile-rmsep-note")), (await numbers(p)).batch.whole, /^Same results/.test(await runCode(p))], [true, true, true]);
   const saved = await save(p);
   check("the file needs both features", saved.requires, ["split", "batches"]);
+  // By row for a typed reason, then another split and the file's roles: the reason goes along, and the page keeps a model.
+  await choose(p, "cv-method", "venetian");
+  await tick(p, "batch-whole", false);
+  await giveReason(p, "typed A");
+  /** Does everything that says which study is on screen agree? */
+  const agree = async () => {
+    const state = await p.evaluate(() => globalThis.patworksPage.state());
+    const split = await p.evaluate(() => globalThis.patworksPage.split().split);
+    return [await visible(p, "batch-refusal"), (await numbers(p))?.batch.reason ?? null, (await p.isChecked("#blind")) === state.blind, (await text(p, "split-line")).includes("chosen here") === Boolean(split), split?.testIds.length ?? null];
+  };
+  const restore = async () => {
+    if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+    await p.click("#split-restore");
+    await p.waitForFunction(() => /roles are back|Not restored/.test(document.getElementById("split-card").textContent), null, { timeout: 60000 });
+    await idle(p);
+  };
+  await restore();
+  check("the file's roles restored under a design by row: fitted, for the same reason", await agree(), [false, "typed A", true, true, null]);
+  await propose();
+  await p.fill("#split-reason", "tank");
+  await p.click("#split-apply");
+  await p.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 60000 });
+  await idle(p);
+  check("... and a split applied: the same", await agree(), [false, "typed A", true, true, 12]);
+  await restore();
+  // A design by row that happens to keep the batches whole needs no reason; other calibration rows divide them.
+  await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? `B${1 + Math.floor(i / 5)}` : testLabel(i)) }), "even.csv");
+  await choose(p, "cv-method", "contiguous");
+  await type(p, "cv-folds", 8);
+  await tick(p, "batch-whole", false);
+  check("blocks of rows that are the batches: fitted without a reason", [(await numbers(p)).batch.leaked, (await numbers(p)).batch.reason], [null, null]);
+  await propose();
+  await p.fill("#split-reason", "tank");
+  await p.click("#split-apply");
+  await p.waitForFunction(() => /Not applied|Split applied/.test(document.getElementById("split-card").textContent), null, { timeout: 60000 });
+  await idle(p);
+  check("... a split whose rows they would divide: refused before anything changes", [/Not applied: with those calibration rows, the cross-validation in use would put \d of \d+ batches in both training and test\. Tick Keep batches whole/.test(await text(p, "split-card")), await agree()], [true, [false, null, true, true, null]]);
+  await tick(p, "batch-whole", true);
+  await p.click("#split-apply");
+  await p.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 60000 });
+  await idle(p);
+  check("... applied once they are kept whole", (await numbers(p)).batch.whole);
   await p.context().close();
   const q = await openPage();
   await openCsv(q, FILE);

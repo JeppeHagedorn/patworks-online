@@ -4691,7 +4691,11 @@ limit the number of components: the tile then names the batch.
 training and test gives an error that is too low for a new batch. The page
 refuses it until a reason is typed. The reason is kept with that design: it is
 in the saved file, the recipe, the code and the model statistics, and the tile
-says "batches split across folds". Another design asks again. *No batches*
+says "batches split across folds". Another design asks again. The browser keeps
+the reason beside the file's logs, so a study that opens with that design again
+shows the typed reason; one that was not kept is asked for again. The reason
+also goes along when another split is applied or the file's roles restored.
+*No batches*
 sets the column aside, but the column still counts for this rule. A study with
 only one batch cannot hold one out; it is fitted by rows and labelled "one
 batch only: not an error for new batches".
@@ -4722,7 +4726,8 @@ has the field `b:` and a digest of which rows share a batch at the end of its
 key. The unit and the reason are not in the key; they change no fitted
 number. A saved analysis lists `"batches"` in `requires`. A file from before
 opens with its own design by row, labelled, and so does a study this browser
-has logs of. The file holds the batch names, as it holds the sample ids. If
+has logs of. The settings such a study brings with it are its own: the study
+opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
 the model fitted at opening is not one whose test results were
 seen here, the test set is hidden again. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses

@@ -200,7 +200,7 @@ const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.in
 // An outdated page (a newer build runs in another tab) shows no test results: it could not log them.
 const testHidden = () => outdated || (state.blind && !state.revealed);
 /** Session snapshot (hot reload): the state, and which study it belongs to. (The design that batches replaced, not theirs: the page starts with beer.) */
-const snapshot = () => window.claude?.hot?.snapshot?.(() => ({ ...state, ...beforeBatches, studyKey: study?.info?.key ?? "beer" }));
+const snapshot = () => window.claude?.hot?.snapshot?.(() => ({ ...state, ...settingsBefore(), studyKey: study?.info?.key ?? "beer" }));
 /**
  * The settings of the model on screen. While a newer fit is pending, `state`
  * already holds the new settings; everything that describes, saves or
@@ -2151,6 +2151,7 @@ async function excludeSampleNow(index, reasonText, { focus = "restore-sample" } 
   }
   followLog("an exclusion");
   curationStatus(`${id} excluded from calibration; it is now predicted as a new sample.`);
+  curationWaits();
   updateSelection();
   if (focus) focusLater(focus);
   modelFollowsLog();
@@ -2165,6 +2166,7 @@ async function restoreSampleNow(id, { focus = null } = {}) {
   }
   followLog("a restore");
   curationStatus(`${id} is back in the calibration.`);
+  curationWaits();
   updateSelection();
   if (focus) focusLater(focus);
   modelFollowsLog();
@@ -2203,6 +2205,7 @@ async function excludeRange(a, b) {
   }
   followLog("an excluded range");
   curationStatus(`${text} excluded from the model (after the preprocessing).`);
+  curationWaits();
   modelFollowsLog();
   return true;
 }
@@ -2216,6 +2219,7 @@ async function restoreRange(range) {
   }
   followLog("a restored range");
   curationStatus(`${text} is back in the model.`);
+  curationWaits();
   modelFollowsLog();
 }
 
@@ -2639,7 +2643,9 @@ const BATCH_SETTINGS = ["batchSource", "batchWhole", "batchUnit", "batchReason"]
 const BATCH_DEFAULTS = Object.freeze({ batchSource: "column", batchWhole: true, batchUnit: "batch", batchReason: null });
 const batchSettingsOf = (from = state) => Object.fromEntries(BATCH_SETTINGS.map((key) => [key, from[key]]));
 
-// The design in use before a study with batches changed it, for the next study without.
+// What opening a study with batches replaced, for the next study: the design in use before (`design`), and
+// the preprocessing, model and choice of components that its last model shown here brought with it
+// (`replaced`: [setting, before, brought]).
 let beforeBatches = null;
 // Why the last fit was refused for a batch on both sides ({ leaked, of, text }), or null.
 let batchRefusal = null;
@@ -2710,19 +2716,19 @@ function batchSets(of = study) {
  * "one" (only one, so no design can hold a batch out) or "single" (every
  * row its own batch: the designs by row are designs by batch).
  */
-function batchSituation(excluded = state.excluded) {
-  if (!info().batches) return null;
-  const all = study.cal.groups;
-  const labels = all.filter(modelRow(excluded));
+function batchSituation(excluded = state.excluded, of = study) {
+  if (!of.info.batches) return null;
+  const all = of.cal.groups;
+  const labels = all.filter(modelRow(excluded, of.cal.ids));
   const count = new Set(labels).size;
   const kind = new Set(all).size === all.length ? "single" : state.batchSource === "none" ? "none" : count < 2 ? "one" : "batches";
   return { kind, labels, count };
 }
 
 /** What a reason was typed for: the study, its batches and the design. Not the preprocessing, window or components. */
-function designSignature() {
+function designSignature({ of = study, source = state.batchSource } = {}) {
   const { cvMethod, folds, seed } = state;
-  return JSON.stringify([info().key, state.batchSource, state.batchWhole, cvMethod, cvMethod === "loo" ? 0 : folds, cvMethod === "kfold" ? seed : 0, ...batchSets().map(({ cal }) => batchDigest(cal))]);
+  return JSON.stringify([of.info.key, source, source === "column" && state.batchWhole, cvMethod, cvMethod === "loo" ? 0 : folds, cvMethod === "kfold" ? seed : 0, ...batchSets(of).map(({ cal }) => batchDigest(cal))]);
 }
 /** The reason in force for the design asked for, or null. */
 const reasonInForce = () => (state.batchReason?.for === designSignature() ? state.batchReason.text : null);
@@ -2741,7 +2747,10 @@ function batchRequest() {
   if (whole && state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, MAX_FOLDS, count));
   // The van der Voet rule has no form for the mean of the batches' errors: the lowest RMSECV, which the page says.
   const ruleLeft = kind === "batches" && state.batchUnit === "mean" && state.lv === "vandervoet";
-  if (ruleLeft) state.lv = "auto";
+  if (ruleLeft) {
+    state.lv = "auto";
+    beforeBatches?.replaced.push(["lv", "vandervoet", "auto"]);
+  }
   const sizes = [...labels.reduce((map, label) => map.set(label, (map.get(label) ?? 0) + 1), new Map()).values()];
   const keep = modelRow();
   let shared = null;
@@ -2771,12 +2780,12 @@ function batchRequest() {
 }
 
 /** The folds of a batch study's design (a whole one for the analysis to use, `given`), and what they mean for its batches. */
-async function batchFolds(batch) {
-  const { cvMethod, folds, seed, model, classes } = state;
-  const keep = modelRow();
-  const labels = study.cal.groups.filter(keep);
-  const sets = batchSets().map(({ cal }) => cal.filter(keep));
-  const truth = model === "plsda" ? classLabelsOf(parseClasses(classes), study.cal.y, study.cal.classes).filter(keep) : null;
+async function batchFolds(batch, { of = study, excluded = state.excluded, folds = state.folds } = {}) {
+  const { cvMethod, seed, model, classes } = state;
+  const keep = modelRow(excluded, of.cal.ids);
+  const labels = of.cal.groups.filter(keep);
+  const sets = batchSets(of).map(({ cal }) => cal.filter(keep));
+  const truth = model === "plsda" ? classLabelsOf(parseClasses(classes), of.cal.y, of.cal.classes).filter(keep) : null;
   let ids;
   if (!batch.whole) ids = wasm.makeFoldIds(labels.length, cvMethod, folds, 1, seed);
   else if (cvMethod === "kfold") ids = Uint32Array.from((await pw.makeSplits(labels.length, { method: "group", groups: labels, numFolds: folds, seed })).foldIds);
@@ -2805,6 +2814,34 @@ async function batchFolds(batch) {
   return out;
 }
 
+/**
+ * The batches that the design in use would divide in the cross-validation of
+ * another study of the file on screen (`target`: { study, info }, with its
+ * exclusions) without a reason that holds there: { count, of }, or null. The
+ * reason in force goes along with a change of the calibration and test rows
+ * (carryReason), so this asks only where there is none.
+ */
+async function dividedWithoutReason({ study: next, info: nextInfo }, excluded) {
+  const of = { ...next, info: nextInfo };
+  const situation = batchSituation(excluded, of);
+  if (!situation || reasonInForce() || keptDesign(designSignature({ of }))?.reason) return null;
+  const whole = situation.kind === "batches" && state.batchWhole;
+  // (Whole folds of the batches in use can still divide the file's own column.)
+  if (whole && !nextInfo.batches.byId) return null;
+  try {
+    const { leaked } = await batchFolds({ whole }, { of, excluded, folds: Math.max(2, Math.min(state.folds, whole ? situation.count : situation.labels.length)) });
+    return leaked?.of > 1 ? leaked : null;
+  } catch {
+    return null; // folds that cannot be made: the fit says why
+  }
+}
+/** After other calibration rows of the same file are chosen: the reason typed for that study and design, or else the one just in force, goes on. */
+function carryReason(text) {
+  if (!info().batches || reasonInForce()) return;
+  const reason = keptDesign(designSignature())?.reason ?? text;
+  if (reason) useReason(reason);
+}
+
 /** What analyze() needs of the batches: the folds of a whole design, the codes of every row (one coding for both sets), the unit. */
 function batchFields(batch, given) {
   if (batch.kind !== "batches") return {};
@@ -2817,6 +2854,12 @@ function batchFields(batch, given) {
 const leakedCount = ({ count, of, column }) => `${count} of ${batchCount(of)}${column ? " of the file's own column" : ""}`;
 const leakText = (leaked) => `This split puts ${leakedCount(leaked)} in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right.`;
 
+// A curation decision stays logged when the fit that would include it is refused: said in place of what it did.
+const CURATION_WAITS = "The last exclusion or restore is logged, but the model on screen does not include it yet: under Batches, first keep the batches whole or type why this cross-validation may split them.";
+function curationWaits() {
+  const shown = result?.request;
+  if (batchRefusal && shown && curationKey(shown.excluded, shown.excludedRanges) !== curationKey(state.excluded, state.excludedRanges)) curationStatus(CURATION_WAITS);
+}
 /** Show (or, with null, hide) why the split asked for was not used, with the field for a reason. */
 function showBatchRefusal(leaked) {
   batchRefusal = leaked ? { ...leaked, text: leakText(leaked) } : null;
@@ -2938,14 +2981,37 @@ function settingsOfKey(key) {
   };
 }
 
-// Marks a file whose batches this browser has kept whole: only what this browser holds of it
-// from before (its logs, its blind state, test results shown) has the row-wise design of that time.
-const wholeKey = (baseKey) => `patworks-online:${baseKey}:whole-batches:v1`;
-function markWhole() {
+// How this browser has cross-validated a file with batches, beside its logs: `since`, when a page that
+// checks batches first fitted it (what its logs hold from before then has the row-wise design of that
+// time); `whole`, whether its batches were ever kept whole; and `rows`, the designs by row it was fitted
+// with (the latest last), which a model's key does not tell apart: { for: designSignature(), source, unit,
+// reason }. Every split of the file is in the same list (a signature names its study).
+const designsKey = (baseKey) => `patworks-online:${baseKey}:batch-designs:v1`;
+const MAX_KEPT_DESIGNS = 50;
+const heldDesigns = new Map(); // base study key -> what could not be stored (storage full or missing)
+function readDesigns() {
+  const baseKey = splitBase().info.key;
+  const raw = heldDesigns.get(baseKey) ?? readJson(designsKey(baseKey));
+  const rows = (Array.isArray(raw?.rows) ? raw.rows : [])
+    .filter((d) => d && typeof d.for === "string" && d.for.length <= 1000 && ["column", "none"].includes(d.source) && BATCH_UNITS.includes(d.unit))
+    .map((d) => ({ for: d.for, source: d.source, unit: d.unit, reason: cleanReason(d.reason) || null }));
+  return { since: cleanTime(raw?.since), whole: raw?.whole === true, rows };
+}
+/** The design by row last fitted here for one of these signatures, or null. */
+const keptDesign = (...signatures) => readDesigns().rows.findLast((d) => signatures.includes(d.for)) ?? null;
+/** Keep the design just fitted (before its test results are shown and logged). */
+function keepDesign({ kind, whole, reason, settings }) {
+  if (kind === "single") return;
+  const baseKey = splitBase().info.key;
+  const held = readDesigns();
+  const mine = { for: designSignature(), source: settings.batchSource, unit: settings.batchUnit, reason };
+  const next = { since: held.since ?? new Date().toISOString(), whole: held.whole || whole, rows: whole ? held.rows : [...held.rows.filter((d) => d.for !== mine.for), mine].slice(-MAX_KEPT_DESIGNS) };
+  if (JSON.stringify(next) === JSON.stringify(held)) return;
   try {
-    if (localStorage.getItem(wholeKey(splitBase().info.key)) === null) localStorage.setItem(wholeKey(splitBase().info.key), "1");
+    localStorage.setItem(designsKey(baseKey), JSON.stringify(next));
+    heldDesigns.delete(baseKey);
   } catch {
-    // no storage: then nothing of the study is kept from before either
+    heldDesigns.set(baseKey, next); // kept as long as this page
   }
 }
 
@@ -2953,31 +3019,41 @@ function markWhole() {
  * The design a study with batches opens with. New here: whole batches, every
  * batch equal. Seen before: the last model whose test results this browser
  * showed (its key names it), or, without one, the row-wise design of that
- * time; both labelled where they split a batch.
+ * time; both labelled where they split a batch. A design by row that this page
+ * fitted comes back with its own reason, batches and unit; if they were not
+ * kept, the page asks again. (Only a model from before this page checked
+ * batches gets a reason no one typed.)
  */
 function openBatchDesign() {
   Object.assign(state, BATCH_DEFAULTS);
   const situation = batchSituation();
   if (!situation) return;
   let earlier = null;
-  for (const entry of ownExposures()) earlier = settingsOfKey(entry.key) ?? earlier;
-  if (situation.kind !== "batches" && !earlier) return;
-  beforeBatches = { cvMethod: state.cvMethod, folds: state.folds, seed: state.seed };
-  const baseKey = splitBase().info.key;
-  let marked = false;
-  try {
-    marked = localStorage.getItem(wholeKey(baseKey)) !== null;
-  } catch {
-    marked = false;
+  let at = null;
+  for (const entry of ownExposures()) {
+    const settings = settingsOfKey(entry.key);
+    if (settings) [earlier, at] = [settings, entry.at];
   }
+  if (situation.kind !== "batches" && !earlier) return;
+  const { cvMethod, folds, seed, ...others } = Object.fromEntries(["cvMethod", "folds", "seed", "preprocess", "model", "lv"].map((key) => [key, state[key]]));
+  const designs = readDesigns();
   const record = readRecord();
-  const older = !marked && Boolean(record?.exposures?.length || record?.curation?.length || record?.blind || record?.audit || readNotes(baseKey).shown.length);
+  const older = !designs.whole && Boolean(record?.exposures?.length || record?.curation?.length || record?.blind || record?.audit || readNotes(splitBase().info.key).shown.length);
   if (earlier) {
     const { whole, ...settings } = earlier;
     Object.assign(state, settings, { batchWhole: whole, batchUnit: whole ? "batch" : "row" });
   } else if (older) Object.assign(state, { cvMethod: "venetian", folds: 5, batchWhole: false, batchUnit: "row" });
   else Object.assign(state, { cvMethod: situation.count <= MAX_LOO_BATCHES ? "loo" : "venetian", folds: Math.max(2, Math.min(state.folds, MAX_FOLDS)) });
-  if (!state.batchWhole) useReason(OLDER_STUDY);
+  beforeBatches = { design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => state[key] !== others[key]).map((key) => [key, others[key], state[key]]) };
+  if (state.batchWhole) return;
+  const kept = keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" }));
+  if (kept) {
+    Object.assign(state, { batchSource: kept.source, batchUnit: kept.unit });
+    if (kept.reason) useReason(kept.reason);
+    // (Back from No batches, the column's batches are kept whole.)
+    if (kept.source === "none") state.batchWhole = true;
+  } else if (at && designs.since && at >= designs.since) state.batchUnit = "batch";
+  else useReason(OLDER_STUDY);
 }
 
 /** What opening a file says of its batches. */
@@ -2989,9 +3065,21 @@ function openedBatches() {
   return ` The cross-validation splits batches across folds: ${batch.reason ?? "no reason given"}.`;
 }
 
-/** Leaving a study with batches: the design it replaced comes back. */
+/**
+ * The settings from before the study with batches on screen: its design, and
+ * what its last model brought with it unless the person has chosen another
+ * since (a choice goes on to the next study, as between any two studies).
+ * Without this, a locked study opened next would show another model's test
+ * results although no one changed a setting.
+ */
+function settingsBefore() {
+  if (!beforeBatches) return {};
+  const { design, replaced } = beforeBatches;
+  return { ...design, ...Object.fromEntries(replaced.filter(([key, , brought]) => state[key] === brought).map(([key, was]) => [key, was])) };
+}
+/** Leaving a study with batches: the settings it replaced come back. */
 function leaveBatchDesign() {
-  if (beforeBatches) Object.assign(state, beforeBatches);
+  Object.assign(state, settingsBefore());
   beforeBatches = null;
 }
 
@@ -3283,8 +3371,11 @@ async function compute() {
       showError(null);
       showBatchRefusal(batch.leaked);
       syncControls();
+      curationWaits();
       return false;
     }
+    // A reason is kept only with a design that needs one.
+    if (!batch.leaked) batch.reason = null;
     const { foldIds, ...fields } = batchFields(batch, given);
     Object.assign(settings, fields);
     if (foldIds) settings.cv.foldIds = foldIds;
@@ -3342,7 +3433,8 @@ async function compute() {
   if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
-  if (batch?.whole) markWhole();
+  if ($("curation-status").textContent === CURATION_WAITS) curationStatus("The model on screen includes every logged exclusion again.");
+  if (batch) keepDesign(batch);
   checkOpening(); // a locked study with batches that opens with another model
   update();
   setBusy(false);
@@ -4371,6 +4463,12 @@ async function openAnalysis(file) {
     const outside = preprocessAxisProblem(state.preprocess, windowContext().axis, info().axisUnit ?? "");
     const leaked = batchRefusal;
     await revert();
+    // Read with another of its columns as the batches: say so, not only what follows from it.
+    const [theirs, ours] = [saved.batches?.readOptions?.group, info().readOptions?.group];
+    if (leaked && theirs !== undefined && theirs !== ours) {
+      status.textContent = `${file.name} was not opened: it was made with the batches in the column "${theirs}", and ${info().name} is open here with those in ${ours === undefined ? "another column" : `"${ours}"`}, which its cross-validation splits. Open the spectra again and choose "${theirs}", then open this file. Nothing was changed.`;
+      return;
+    }
     if (leaked) {
       status.textContent = `${file.name} was not opened: its cross-validation puts ${leakedCount(leaked)} in both training and test, and it gives no reason. Nothing was changed.`;
       return;
@@ -5570,6 +5668,7 @@ function drawRmse(ctx, chart) {
   const { pls } = result;
   const scores = scoresOf();
   const series = [[scores.rmsec, chart.theme.series1], [scores.rmsecv, chart.theme.series2]];
+  chart.drawn = series.map(([values]) => values); // for checks: numbers().drawn
   for (const [values, colour] of series) {
     ctx.strokeStyle = colour;
     ctx.lineWidth = 2;
@@ -6513,6 +6612,7 @@ function clearDisplay() {
   $("table-lv").replaceChildren();
   $("table-test-note").hidden = true;
   $("batch-line").textContent = "";
+  $("tile-lv-note").textContent = "";
   $("tile-rmsecv-note").textContent = "";
   showBatchRefusal(null);
   $("code").textContent = "";
@@ -6615,6 +6715,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   if (resumed) ({ study: next, dataset, info: nextInfo } = resumed);
   rememberStudy();
   if (!keep) leaveBatchDesign();
+  const reason = keep && study.info.batches ? reasonInForce() : null;
   study = next;
   study.info = nextInfo;
   studyDataset = dataset;
@@ -6656,7 +6757,8 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   else if (state.model === "plsda" && !state.classes) state.model = "pls";
   loadCuration();
   // A study with batches has its own design (a split of the file on screen keeps the one in use).
-  if (!keep) openBatchDesign();
+  if (keep) carryReason(reason);
+  else openBatchDesign();
   guardOpening();
   $("curation-status").textContent = "";
   scriptCell?.clear("");
@@ -6672,6 +6774,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // As at the start: without the engine's extras module the study still opens, with the lowest RMSECV.
   const ruleLeft = fitted === false && study === next ? await fitWithoutRule(`${info().name} is shown with the lowest RMSECV`) : "";
   if (ruleLeft) fitted = true;
+  // Without a model no redraw follows: the blind controls and the split in use still describe this study.
+  if (!result) {
+    updateBlind();
+    splitShown();
+  }
   if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}${ruleLeft && ` ${ruleLeft}`}`);
   let storedScript = null;
   try {
@@ -6684,7 +6791,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
       ? storedScript
       : result
         ? analysisCode({ relative: true })
-        : `// ${oneLine(info().name)}: the first fit failed (see the message above); change the settings and press Use the settings above.\n`,
+        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see the message above); change the settings and"} press Use the settings above.\n`,
   );
   saveExposures();
   return fitted;
@@ -7658,6 +7765,7 @@ const lateWhy = (seen) =>
     : "a split of this file was chosen here before, so its results may have been seen; tick the box to record that the split is chosen again.";
 const FILE_BLIND =
   "Not applied: the file's own test set is blind, and a split shows the references of its test rows (those it makes calibration, at once). Lock and show test results, or switch blind mode off, with the file's roles first: its blind-mode log records that. Nothing changed.";
+const dividedText = (divided) => `with those calibration rows, the cross-validation in use would put ${leakedCount(divided)} in both training and test. Tick Keep batches whole, or choose another cross-validation, first. Nothing changed.`;
 const SPLIT_STALE = "Not applied: the split in use was changed in another tab of this browser; reload this page to continue. Nothing changed.";
 
 /** The entries of leaving the split on screen (in its own record): "split left", and its blind-mode entry once test results were seen. */
@@ -7732,13 +7840,15 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     showStorageWarning();
     return splitRefusal(`Not applied: ${NOT_STORED}`);
   }
-  // This split counts as previewed (a file's split too), and the entry says how many were.
-  addNote(base.info.key, "preview", splitDigest(split.testIds));
-  const previewed = previewCount(base.info.key);
   splitBusy = true;
   operations++;
   refreshBusy();
   try {
+    const divided = await dividedWithoutReason(target, carried);
+    if (divided) return splitRefusal(`Not applied: ${dividedText(divided)}`);
+    // This split counts as previewed (a file's split too), and the entry says how many were.
+    addNote(base.info.key, "preview", splitDigest(split.testIds));
+    const previewed = previewCount(base.info.key);
     const at = new Date().toISOString();
     const from = info();
     const leftSeq = familyNextSeq(base.info.key);
@@ -7799,7 +7909,7 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
   const from = info();
   if (!from.split) return splitRefusal("The file's roles are in use.");
   if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
-  if (!result || holdWrites || splitBusy) return splitRefusal("Not restored: the page is still computing or opening a file; try again in a moment.");
+  if ((!result && computing) || holdWrites || splitBusy) return splitRefusal("Not restored: the page is still computing or opening a file; try again in a moment.");
   if (!splitInUseHere()) return splitRefusal(SPLIT_STALE.replace("Not applied", "Not restored"));
   // Leaving a split is always a change after one: logged as seen only when results were seen.
   const seen = familySeen();
@@ -7810,6 +7920,9 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
   refreshBusy();
   try {
     const base = from.split.base;
+    const baseLog = mergeCurationLogs(readRecord(base.info.key)?.curation, curationRecords.get(base.info.key)?.log);
+    const divided = await dividedWithoutReason(base, replayCuration(baseLog, base.study.cal.ids).excluded);
+    if (divided) return splitRefusal(`Not restored: ${dividedText(divided)}`);
     let stale = false;
     // In the lock: the split in use must still be this one (another tab may have changed it meanwhile).
     const ok = await commitLogs(() => ((stale = !splitInUseHere()) ? null : splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen)));
@@ -7927,6 +8040,8 @@ function splitHost() {
         fileBlind: base.study.test.ids.length > 0 && recordHidden(base.info.key),
         previewed: previewCount(base.info.key),
         ready: Boolean(result) && !holdWrites && !splitBusy && !outdated,
+        // Leaving a split needs no model: one that cannot be fitted must not hold the page.
+        leavable: (Boolean(result) || !computing) && !holdWrites && !splitBusy && !outdated,
       };
     },
     select: (def) => splitSelection(def, splitBase().dataset),
@@ -8383,7 +8498,8 @@ async function start(saved) {
         ...(result.request.batch
           ? {
               batch: { ...structuredClone(result.request.batch), key: modelKey(), text: modelText(), foldIds: includedValues(result.cv.foldIds) },
-              units: result.units ? Object.fromEntries(BATCH_UNITS.map((unit) => [unit, { rmsec: result.units[unit].rmsec[lv - 1], rmsecv: result.units[unit].rmsecv[lv - 1], rmsep: hasTest() && !testHidden() ? result.units[unit].rmsep[lv - 1] : null, best: result.units[unit].best, curve: Array.from(result.units[unit].rmsecv) }])) : null,
+              units: result.units ? Object.fromEntries(BATCH_UNITS.map((unit) => [unit, { rmsec: result.units[unit].rmsec[lv - 1], rmsecv: result.units[unit].rmsecv[lv - 1], rmsep: hasTest() && !testHidden() ? result.units[unit].rmsep[lv - 1] : null, best: result.units[unit].best, curve: Array.from(result.units[unit].rmsecv), calibrationCurve: Array.from(result.units[unit].rmsec) }])) : null,
+              drawn: charts.rmse?.drawn?.map((values) => Array.from(values)) ?? null, // the RMSEC and RMSECV curves of the chart
             }
           : {}),
         rmsep: hasTest() && !testHidden() ? result.pls.rmsep[lv - 1] : null,
