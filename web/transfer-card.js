@@ -20,8 +20,9 @@
 // the primary test RMSEP and any secondary RMSEP over a row that counts as
 // a test row (a secondary row whose role is test, or whose id is not a
 // calibration sample of the primary study) stay hidden while the page hides
-// test results; once shown, the page logs it (logTransferExposure) as it
-// logs its own test results, naming the model and the transfer. The
+// test results, or holds back those of the model the result is of; once
+// shown, the page logs it (logTransferExposure) as it logs its own test
+// results, naming the model and the transfer. The
 // predictions CSV leaves those rows' measured values and residuals empty
 // while hidden, as the page's predictions CSV does.
 //
@@ -677,8 +678,8 @@ export function attachTransferCard(host) {
 
   const currentKey = () => keyOf(shown, settings());
   const stale = () => Boolean(result && result.key !== currentKey());
-  /** May the card show what uses test references now? */
-  const hidden = () => host.hidden();
+  /** Are test results hidden: on the page, or those of the model that `r` was computed for (a stale result can be of one whose test results are held back)? */
+  const hidden = (r = result) => host.hidden(r?.model.modelKey);
 
   /**
    * RMSEP (pw.evaluate) of what may be shown now: the primary test rows
@@ -710,7 +711,7 @@ export function attachTransferCard(host) {
     $("transfer-download-spectra").disabled = !r || Boolean(note);
     $("transfer-download-predictions").disabled = !r || Boolean(note);
     if (!r) return;
-    const blind = hidden();
+    const blind = hidden(r);
     const primaryHidden = blind;
     const secondaryHidden = blind && r.scoredTestLike > 0;
     // Computed only when shown, and then logged as the page logs its test results.
@@ -793,7 +794,7 @@ export function attachTransferCard(host) {
       independence +
       (r.settings.align.mode === "interpolate" ? ` The secondary spectra were resampled onto the model's axis (${r.settings.align.method} interpolation) before the transfer.` : "") +
       (secondaryHidden || (primaryHidden && m.hasTest)
-        ? ` Blind: RMSEP over test reference values (the page's test set; secondary rows that are test rows or not calibration samples of this study) stays hidden until you lock the model (Lock and show test results); the predictions were computed without any reference value.`
+        ? ` Blind: RMSEP over test reference values (the page's test set; secondary rows that are test rows or not calibration samples of this study) stays hidden ${host.hidden() ? "until you lock the model (Lock and show test results)" : "until you lock that model, whose test results were not seen here: choose it again, then Lock and show test results"}; the predictions were computed without any reference value.`
         : "") +
       (r.rmsep?.error ? ` RMSEP could not be computed: ${r.rmsep.error}` : "") +
       (r.mismatch ? ` Not scored: ${r.mismatch}; the transfer and the transferred spectra do not depend on them. If they are the same quantity, tick Score anyway above and run again.` : "") +
@@ -850,7 +851,7 @@ export function attachTransferCard(host) {
   function spectraCsv(r) {
     const csv = host.csv;
     const sec = r.secondary.dataset;
-    const blind = hidden();
+    const blind = hidden(r);
     const p = r.data.axis.length;
     const roleOf = new Map(sec.ids.map((id, i) => [id, i]));
     const unit = sec.responseUnit;
@@ -873,7 +874,7 @@ export function attachTransferCard(host) {
   function predictionsCsv(r) {
     const csv = host.csv;
     const sec = r.secondary.dataset;
-    const blind = hidden();
+    const blind = hidden(r);
     const tag = csv.unitTag();
     const at = new Map(sec.ids.map((id, i) => [id, i]));
     const standards = new Set(r.standards);
@@ -904,7 +905,7 @@ export function attachTransferCard(host) {
     const name = host.exportName(what);
     host.download(name, kind === "spectra" ? spectraCsv(r) : predictionsCsv(r), "text/csv");
     status.textContent =
-      `${name} offered for download, made on this device.${hidden() ? " Blind: the reference values of test rows are left empty." : ""}` +
+      `${name} offered for download, made on this device.${hidden(r) ? " Blind: the reference values of test rows are left empty." : ""}` +
       (r.mismatch && kind === "predictions" ? ` The measured values and residuals are empty: ${r.mismatch}.` : "") +
       (r.responseNote && kind === "predictions" ? ` Its reference_note column says: ${r.responseNote}.` : "");
   }
@@ -996,7 +997,7 @@ export function attachTransferCard(host) {
     );
     if (s) describeStandards(s);
     else describeStandards(null);
-    const key = JSON.stringify([model?.modelKey, model?.pending, secondary?.digest, s?.key, host.hidden()]);
+    const key = JSON.stringify([model?.modelKey, model?.pending, secondary?.digest, s?.key, host.hidden(), hidden()]);
     if (key === shownKey && !force) {
       chart?.render();
       return;

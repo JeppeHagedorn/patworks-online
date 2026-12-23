@@ -8,7 +8,7 @@
 //     one whose test results were seen here, and the page says why; else its
 //     test results are held back until a lock;
 //   - an address or a saved analysis that names another model: that one, held
-//     back unless it was seen here;
+//     back unless it was seen here, also in the Calibration transfer card;
 //   - a study hidden by the person stays hidden; one that an earlier version
 //     hid as it opened is locked still; one never locked opens as ever.
 //
@@ -620,25 +620,27 @@ section("hidden on opening", async () => {
 });
 
 // ---------------------------------------------------------------- splits
+/** A split of the study on screen, with 15 test samples. */
+const applySplit = async (page) => {
+  if (!(await page.isVisible("#split-test"))) await page.click("#split-toggle");
+  await page.waitForSelector("#split-test");
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await page.fill("#split-test", "15");
+  await page.dispatchEvent("#split-test", "change");
+  await page.click("#split-preview");
+  await page.waitForSelector("#split-apply:not([hidden])");
+  if (await page.isVisible("#split-confirm")) await page.check("#split-confirm");
+  await page.click("#split-apply");
+  await page.waitForFunction(() => /^Split applied/.test(document.getElementById("split-status").textContent), null, { timeout: 30000 });
+  await idle(page);
+};
 section("splits", async () => {
   const context = await newContext();
   const page = await go(context, "/?blind=1");
   await choose(page, "lv", "6");
   await click(page, "reveal");
   const roles = [await model(page), await log(page)];
-  const apply = async () => {
-    if (!(await page.isVisible("#split-test"))) await page.click("#split-toggle");
-    await page.waitForSelector("#split-test");
-    if (await page.isVisible("#split-replace")) await page.check("#split-replace");
-    await page.fill("#split-test", "15");
-    await page.dispatchEvent("#split-test", "change");
-    await page.click("#split-preview");
-    await page.waitForSelector("#split-apply:not([hidden])");
-    if (await page.isVisible("#split-confirm")) await page.check("#split-confirm");
-    await page.click("#split-apply");
-    await page.waitForFunction(() => /^Split applied/.test(document.getElementById("split-status").textContent), null, { timeout: 30000 });
-    await idle(page);
-  };
+  const apply = () => applySplit(page);
   await go(page, "/");
   await apply();
   check("a split of a locked study: the settings go on, hidden; what was said of the roles left is gone", [(await model(page))[8], (await model(page))[10], await status(page), / It opened with/.test(await text(page, "split-status"))], [6, null, "", false]);
@@ -657,6 +659,101 @@ section("splits", async () => {
   check("... the published roles again: with theirs, said in the card", [await model(page), await log(page), says(await text(page, "split-status"), /It opened with the model locked here on .*6 LV/)], [...roles, true]);
   await apply();
   check("... and the split again: with its own", [await model(page), (await log(page)).slice(0, split[1].length), says(await text(page, "split-status"), /It opened with the model locked here on .*MSC.*2 LV/)], [...split, true]);
+  await context.close();
+});
+
+/** How the page says that the number of components was chosen: the tile, the code and the recipe. */
+const chosen = async (page) => [(await text(page, "tile-lv-note")).split(";")[0], /\/\/ \d+ latent variables?, chosen (.*)\./.exec(await text(page, "code"))?.[1] ?? null, /"selection": "([^"]*)"/.exec(await text(page, "recipe"))?.[1] ?? null];
+const KEPT = ["kept from the log", "as in the log", "kept from the blind-mode log"];
+const BY_HAND = ["set by you", "by hand", "fixed by hand"];
+section("a count kept from the log", async () => {
+  const context = await newContext();
+  await context.addInitScript(() => {
+    const kept = sessionStorage.getItem("hot");
+    window.claude = { hot: { data: kept ? JSON.parse(kept) : undefined, snapshot: (take) => sessionStorage.setItem("hot", JSON.stringify(take())) } };
+  });
+  const page = await go(context, "/?blind=1&pre=msc&lv=5", DEFAULTS);
+  await click(page, "reveal");
+  await page.evaluate(() => sessionStorage.removeItem("hot"));
+  await go(page, "/");
+  check("locked with an earlier version: the count comes from the log", [(await model(page))[8], await chosen(page)], [5, KEPT]);
+  await reload(page);
+  check("... after a hot reload too", [(await model(page))[8], await chosen(page)], [5, KEPT]);
+  const file = await save(page);
+  check("... its saved analysis says so, beside the count", [JSON.parse(file).settings.lv, JSON.parse(file).settings.lvKept], [5, true]);
+  await applySplit(page);
+  check("... a split keeps the settings, and where the count is from", [(await model(page))[8], (await model(page))[10], await chosen(page)], [5, null, KEPT]);
+  await choose(page, "lv", "4");
+  await choose(page, "lv", "5");
+  check("... chosen here since: by hand", await chosen(page), BY_HAND);
+  const byHand = await save(page);
+  check("... and in the file", "lvKept" in JSON.parse(byHand).settings, false);
+  await context.close();
+  const other = await newContext();
+  const theirs = await go(other);
+  await openAnalysis(theirs, file, "kept.json");
+  check("the saved analysis opened in another browser: from the log", [(await model(theirs))[8], await chosen(theirs)], [5, KEPT]);
+  await choose(theirs, "lv", "3");
+  check("... another count chosen: by hand", await chosen(theirs), BY_HAND);
+  await other.close();
+  // The Model checks card, of a check run with it.
+  const third = await newContext();
+  const lowest = await go(third, "/?blind=1", DEFAULTS);
+  await click(lowest, "reveal");
+  await go(lowest, "/");
+  await lowest.click("#checks-panel > summary");
+  await lowest.selectOption("#perm-count", "99");
+  await lowest.click("#perm-run");
+  await lowest.waitForFunction(() => document.getElementById("perm-text").textContent, null, { timeout: 60000 });
+  await choose(lowest, "lv", "auto");
+  check("a permutation test of it, the same count then chosen by the rule: its note says how it was chosen", says(await text(lowest, "check-perm-stale"), / with the count chosen as in the log; it is now chosen by the lowest RMSECV, /), true);
+  await third.close();
+});
+
+// ---------------------------------------------------------------- the Calibration transfer card
+section("calibration transfer", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?blind=1&lv=6");
+  await click(page, "reveal");
+  await go(page, "/?lv=8");
+  const was = await log(page);
+  const done = async () => {
+    await page.waitForFunction(() => !document.body.dataset.transfer && !globalThis.patworksTransfer.running(), null, { timeout: 60000 });
+    for (let i = 0; i < 2; i++) await page.evaluate(() => globalThis.patworksTransfer.scored().then(() => new Promise((next) => setTimeout(next, 50))));
+  };
+  const run = async () => {
+    await click(page, "transfer-run");
+    await done();
+  };
+  /** Of each row of the table: its RMSEP and bias. Then the measured values of test rows in the predictions file, and whether the text says that they are hidden. */
+  const card = () =>
+    page.evaluate(() => {
+      const kinds = [...document.querySelectorAll("#transfer-table tbody tr")].map((tr) => [...tr.children].slice(2).map((td) => (td.textContent === "hidden (blind)" ? "hidden" : /^-?\d+\.\d{4}$/.test(td.textContent) && td.title ? "number" : td.textContent)).join());
+      const { predictionsCsv, stale, rmsep } = globalThis.patworksTransfer.result();
+      const measured = predictionsCsv.trim().split("\n").slice(1).map((line) => line.split(",")).filter((row) => row[1] === "test").map((row) => row[4]);
+      return [kinds, measured.filter(Boolean).length, stale, rmsep !== null, /until you lock that model, whose test results were not seen here/.test(document.getElementById("transfer-text").textContent)];
+    });
+  const [HIDDEN, SHOWN] = [["hidden,hidden", "hidden,hidden", "hidden,hidden"], ["number,number", "number,number", "number,number"]];
+  await page.click("#transfer-panel > summary");
+  await page.waitForFunction(() => globalThis.patworksTransfer);
+  await page.click("#transfer-example");
+  await done();
+  await run();
+  check("run for a model whose test results are held back: hidden, not computed", [await card(), await log(page)], [[HIDDEN, 0, false, false, false], was]);
+  await choose(page, "lv", "6");
+  await done();
+  check("... then the locked model chosen: that result stays hidden, says why, and nothing is logged", [typeof (await model(page))[10], await card(), await log(page)], ["number", [HIDDEN, 0, true, false, true], was]);
+  await run();
+  const seen = (await log(page)).slice(was.length);
+  check("... run for the locked one: shown, and logged for that model", [await card(), seen.length, says(seen[0] ?? "", /^seen after locking snv\|400\|2250\|venetian\|5\|\|6\|transfer:[0-9a-f]{8}$/)], [[SHOWN, 20, false, true, false], 1, true]);
+  await choose(page, "lv", "8");
+  await run();
+  await choose(page, "lv", "6");
+  await choose(page, "lv", "8");
+  check("... the other one again: hidden", [await card(), (await log(page)).slice(was.length)], [[HIDDEN, 0, false, false, false], seen]);
+  await click(page, "reveal");
+  await done();
+  check("... until it is locked: shown, and logged after the lock", [await card(), (await log(page)).slice(was.length + 1).map((entry) => entry.replace(/:[0-9a-f]{8}$/, ""))], [[SHOWN, 20, false, true, false], ["locked snv|400|2250|venetian|5||8", "seen after locking snv|400|2250|venetian|5||8|transfer"]]);
   await context.close();
 });
 
@@ -680,6 +777,26 @@ section("tabs", async () => {
   await idle(other);
   check("... blind mode off in the one: the other follows", [await other.isChecked("#blind"), typeof (await model(other))[10]], [false, "number"]);
   await context.close();
+});
+section("tabs hidden and shown again", async () => {
+  for (const [who, blinds] of [["this tab", (page) => page], ["the other tab", (_, other) => other]]) {
+    const context = await newContext();
+    const page = await go(context, "/?blind=1&lv=6");
+    await click(page, "reveal");
+    await go(page, "/");
+    const [six, was] = [await model(page), await log(page)];
+    const other = await go(context, "/");
+    await click(blinds(page, other), "reblind");
+    await page.waitForFunction(() => globalThis.patworksPage.numbers().rmsep === null, null, { timeout: 10000 });
+    check(`(Blind again in ${who}: hidden, nothing logged)`, [(await model(page))[10], await log(page)], [null, was]);
+    await choose(other, "lv", "8");
+    await click(other, "reveal");
+    await page.waitForFunction(() => globalThis.patworksPage.numbers().rmsep !== null, null, { timeout: 10000 });
+    await page.waitForFunction((n) => globalThis.patworksPage.state().exposures.length > n, was.length + 1, { timeout: 5000 }).catch(() => {});
+    await idle(page);
+    check("... another model locked in the other tab: the one here is shown anew, and logged", [await model(page), await log(page)], [six, [...was, "locked snv|400|2250|venetian|5||8", "seen after locking snv|400|2250|venetian|5||6"]]);
+    await context.close();
+  }
 });
 section("a reload that brings its own settings", async () => {
   const context = await newContext();

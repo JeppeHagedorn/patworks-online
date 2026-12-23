@@ -52,7 +52,7 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 
 /** What a result keeps of the model it was run on (no rows, no template). */
 function summary(model) {
-  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "maxComponents", "rmsecv", "rmsecvRow"];
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "lvKept", "maxComponents", "rmsecv", "rmsecvRow"];
   // With batches: the unit of the errors and whether the folds keep them whole.
   const batches = model.batches && { unit: model.batches.unit, unitText: model.batches.unitText, whole: model.batches.whole };
   return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), batches, excludedRanges: Boolean(model.keptRanges) };
@@ -567,7 +567,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   // test also depends on how the count was chosen (its shuffles choose it that way), interval PLS does not.
   const ruleKey = (model) => (model && chosenByRule(model) ? model.lvRule : "fixed");
   const keyOf = (kind, model) => (kind === "grid" ? model?.gridKey : kind === "permutation" && model ? `${model.key}|${ruleKey(model)}` : model?.key);
-  const ruleText = (model) => ({ auto: "by the lowest RMSECV", vandervoet: "by the van der Voet rule" })[ruleKey(model)] ?? "by hand";
+  const ruleText = (model) => ({ auto: "by the lowest RMSECV", vandervoet: "by the van der Voet rule" })[ruleKey(model)] ?? (model?.lvKept ? "as in the log" : "by hand");
   const stale = (kind) => Boolean(results[kind] && keyOf(kind, results[kind].model) !== keyOf(kind, shown));
   // Nothing may be applied from a stale result, nor while the page refits newer settings.
   const frozen = (kind) => stale(kind) || Boolean(shown?.pending);

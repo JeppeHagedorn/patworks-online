@@ -204,17 +204,19 @@ const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.in
 // A locked study can open with a model whose test results were not seen here (openShownModel). From then until a lock,
 // a model shows its test results only if this browser's log says that they were seen. The record knows nothing of it.
 let holding = false;
+/** While that lasts: are the test results of the model with this key held back? (Also of one no longer on screen, that a card still shows a result of.) */
+const isHeldBack = (key) => holding && state.blind && !shownModel(key);
 let heldFor = []; // [result, log, answer]
 function heldBack() {
   if (!holding || !state.blind) return false;
   if (!result) return true;
-  if (heldFor[0] !== result || heldFor[1] !== state.exposures) heldFor = [result, state.exposures, !shownModel(modelKey())];
+  if (heldFor[0] !== result || heldFor[1] !== state.exposures) heldFor = [result, state.exposures, isHeldBack(modelKey())];
   return heldFor[2];
 }
 // An outdated page (a newer build runs in another tab) shows no test results: it could not log them.
 const testHidden = () => outdated || (state.blind && !state.revealed) || heldBack();
 /** Session snapshot (hot reload): the state, and which study it belongs to. (Of a file, the settings that its batches or its locked model replaced, not theirs: the page starts with beer.) */
-const snapshot = () => window.claude?.hot?.snapshot?.(() => ({ ...state, ...(info().bundled && !info().batches ? {} : settingsBefore()), studyKey: study?.info?.key ?? "beer" }));
+const snapshot = () => window.claude?.hot?.snapshot?.(() => ({ ...state, ...(info().bundled && !info().batches ? {} : settingsBefore()), keptCount, studyKey: study?.info?.key ?? "beer" }));
 /**
  * The settings of the model on screen. While a newer fit is pending, `state`
  * already holds the new settings; everything that describes, saves or
@@ -1815,8 +1817,9 @@ function sameModelKey(a, b) {
 const exposureReasons = new Map(); // revision -> why its result was shown
 
 function recordExposure() {
+  // The model the study opened with, seen here before: nothing new is shown, until it is hidden again.
+  if (testHidden()) openedKey = null;
   if (!state.audit || testHidden() || !hasTest()) return;
-  // The model the study opened with, seen here before: nothing new is shown.
   if (openedKey !== null && sameModelKey(openedKey, modelKey())) return;
   openedKey = null;
   // Only this browser's own newest entry counts: one copied from a file
@@ -3510,11 +3513,11 @@ function bringCount(lv, kept) {
   keptCount = kept ? lv : null;
   beforeBatches.replaced = [...beforeBatches.replaced.filter(([key]) => key !== "lv"), ...(was === lv ? [] : [["lv", was, lv]])];
 }
-/** Before the first fit of a study: if a model was locked here and test results are shown, the settings of modelToOpen(). A study never locked here starts with those it has. */
-function openShownModel({ linked = false, own = false } = {}) {
+/** Before the first fit of a study: if a model was locked here and test results are shown, the settings of modelToOpen(). A study never locked here starts with those it has; `kept`: its number of components came from the log already. */
+function openShownModel({ linked = false, own = false, kept = false } = {}) {
   opened = null;
   openedKey = null;
-  keptCount = null;
+  keptCount = kept ? state.lv : null;
   holding = false;
   opening = false;
   if (!hasTest() || testHidden()) return;
@@ -5059,6 +5062,7 @@ function analysisFile() {
       folds: shown.folds,
       seed: shown.seed,
       lv: shown.lv,
+      ...(shown.kept ? { lvKept: true } : {}), // (the count came from the log: neither a rule's nor chosen by hand. Older pages do not read it.)
       numComponents: lv,
       pcX: state.pcX,
       pcY: state.pcY,
@@ -5379,7 +5383,7 @@ async function openAnalysisNow(file) {
   // The file's blind state is a blind change of this page: owed to the record (and dropped if the file is refused).
   let fileBlind = null;
   const openedBefore = { holding, openedKey, keptCount };
-  keptCount = null;
+  keptCount = s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null;
   if (!wasHidden && b.blind === true) {
     const shows = b.revealed === true;
     // A lock made here is taken back only by hand: the test results of the file's model are held back, unless they were seen here.
@@ -7788,7 +7792,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // A study with batches has its own design (a split of the file on screen keeps the one in use).
   if (sameDesign) carryReason(reason);
   else openBatchDesign();
-  openShownModel();
+  openShownModel({ kept: keep && !locked && keptCount === state.lv });
   $("curation-status").textContent = "";
   scriptCell?.clear("");
   clearDisplay();
@@ -9222,7 +9226,8 @@ function transferHost() {
   return {
     current: transferModel,
     studyKey: () => info().key,
-    hidden: () => testHidden(),
+    // Of a result of the model with this key, which need not be the one on screen any more.
+    hidden: (key = null) => testHidden() || (key !== null && isHeldBack(key)),
     log: logTransferExposure,
     digest: digest32,
     // Secondary spectra through the page's own readers ("Open spectra…"), to the card instead of the page.
@@ -9456,7 +9461,8 @@ async function start(saved) {
   if (stored && lockedHere() && readRaw(recordKey(info().key)) === null) saveExposures();
   if (state.model === "plsda" && !classesUsable(state.classes)) state.model = "pls";
   // Locked here before: the model that was locked, unless the address names one or this reload brings its own.
-  openShownModel({ linked: Object.keys(linked).length > 0, own: session?.studyKey === info().key && isPreprocessToken(session.preprocess) });
+  const own = session?.studyKey === info().key && isPreprocessToken(session.preprocess);
+  openShownModel({ linked: Object.keys(linked).length > 0, own, kept: own && !Object.hasOwn(linked, "lv") && session.keptCount === state.lv });
   const pick = saved?.selected;
   const size = { cal: study.cal.y.length, test: study.test.y.length };
   if (pick && size[pick.set] && Number.isInteger(pick.index) && pick.index >= 0 && pick.index < size[pick.set]) {
