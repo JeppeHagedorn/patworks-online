@@ -998,7 +998,10 @@ something else than the file says. Two things are read more freely. A view of
 typed; the missing ones are filled in and named in `filled` (`describe()`
 now writes them all). And `recipe()` itself leaves a few options of models out
 at their defaults (`algorithm` of `pls()`, the missing-value options of `pls()`
-and `plsda()`, `pureSpectra` of `cls()` and `pacls()`).
+and `plsda()`, `pureSpectra` of `cls()` and `pacls()`). A recipe is text and
+cannot hold a function: `recipe()` refuses one in `validation` (a scoring of
+your own, a progress callback) or `evaluation` by name; leave it out and say in
+`validation.selection` what it does.
 
 | Code | PATworks' id | When |
 |---|---|---|

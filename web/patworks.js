@@ -4243,10 +4243,25 @@ const asLists = (value) =>
   : isPlainObject(value) ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key, asLists(v)]))
   : value;
 
+/** A recipe is text: a function in it would be left out of the file without a word, so it is refused by name. */
+function refuseFunctions(where, value) {
+  if (typeof value === "function") {
+    const name = value.name && value.name !== where.split(".").at(-1) ? ` ${value.name}` : "";
+    throw new PatworksError(
+      "INVALID_OPTION",
+      `${where} of recipe() is a function${name}, and a recipe is text: whoever opens it could not see what chose the model. ${/onProgress$/.test(where) ? "Leave it out." : 'Name a metric ("rmse", "r2", ...), or leave it out and say in words what it does: validation: { ..., selection: "lowest median absolute error" }.'}`,
+      { option: where },
+    );
+  }
+  if (Array.isArray(value)) value.forEach((v, i) => refuseFunctions(`${where}[${i}]`, v));
+  else if (isPlainObject(value)) for (const [key, v] of Object.entries(value)) refuseFunctions(`${where}.${key}`, v);
+}
+
 /**
  * A versioned recipe: every parameter resolved, so a later change of default
  * cannot silently change an old analysis. It names the study and its source
- * digest but is not itself the data.
+ * digest but is not itself the data. A function in `validation` (a scoring of
+ * your own) or `evaluation` is refused: say in `validation.selection` what it does.
  */
 export function recipe(options) {
   if (!isPlainObject(options)) throw new PatworksError("INVALID_OPTION", "recipe() takes one options object: { study, window, template, validation, evaluation }.");
@@ -4259,6 +4274,8 @@ export function recipe(options) {
     throw new PatworksError("INVALID_OPTION", `window of recipe() must be [from, to]: two finite axis values; got ${Array.isArray(window) ? `[${window.map(shown).join(", ")}]` : shown(window)}.`);
   }
   if (!isPlainObject(validation)) throw new PatworksError("INVALID_OPTION", "validation of recipe() must be an object (crossValidate's split options, scoring, selection).");
+  refuseFunctions("validation", validation);
+  refuseFunctions("evaluation", evaluation);
   const fitting = study.role("calibration");
   const fitRows = fitting.rows;
   // A classifier records its classes and is scored by class metrics: the
