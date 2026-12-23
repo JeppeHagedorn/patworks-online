@@ -390,6 +390,156 @@ fn nuisance_spectra_follow_the_columns_or_are_refused() {
     assert!(o.counts.iter().all(|c| c.result.is_ok()));
 }
 
+/// A position in nm must not turn into a column number because a step in
+/// front of it left no axis (PATworks' "auto" reads it so).
+#[test]
+fn positions_behind_a_lost_axis_are_refused_not_read_as_indices() {
+    let b = beer();
+    let union = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"a","steps":[{"step":"SNV"}]},
+        {"name":"b","steps":[{"step":"PCA","NumComponents":3}]}]}"#;
+    let fit = |steps: &str, axis: Option<&[f64]>| {
+        chain(&format!("[{steps}]")).fit_transform(&b.x, &b.y, axis)
+    };
+    let nm = Some(&b.axis[..]);
+    let index: Vec<f64> = (0..b.x.cols).map(|j| j as f64).collect();
+    for (name, option) in [
+        ("RangeSelector", r#""Start":500,"End":900"#),
+        ("BandNormalizer", r#""Start":500,"End":900"#),
+        ("BandNormalizer", r#""End":900"#),
+        ("PeakNormalizer", r#""Point":500"#),
+        ("ConstantBaseline", r#""Start":500,"End":900"#),
+        ("ReferenceBaseline", r#""ScaleReference":true,"Start":500"#),
+    ] {
+        let auto = format!(r#"{{"step":"{name}",{option}}}"#);
+        let by_index = format!(r#"{{"step":"{name}",{option},"PositionUnits":"index"}}"#);
+        for before in [union.to_string(), format!("{union},{{\"step\":\"SNV\"}}")] {
+            let error = fit(&format!("{before},{auto}"), nm).unwrap_err();
+            assert_eq!(error.id, "patworks:preprocessing:NoAxis", "{auto}");
+            assert!(error.message.starts_with(name), "{}", error.message);
+            // By index, on data without an axis and on an index axis: PATworks' reading.
+            let (_, wanted) = fit(&format!("{before},{by_index}"), nm).unwrap();
+            for axis in [None, Some(&index[..])] {
+                let (_, z) = fit(&format!("{before},{auto}"), axis).unwrap();
+                assert_eq!(z.data, wanted.data, "{auto}");
+            }
+        }
+        // In a branch behind the step that computes features too.
+        let inner = format!(
+            r#"{{"step":"FeatureUnion","Branches":[{{"name":"c","steps":[{auto}]}}]}}"#
+        );
+        let error = fit(&format!("{union},{inner}"), nm).unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:NoAxis");
+        assert!(error.message.contains("Branch \"c\""), "{}", error.message);
+    }
+    // Without a position there is nothing to misread, and a selector with an
+    // axis of its own gives the steps after it one.
+    fit(&format!(r#"{union},{{"step":"BandNormalizer"}}"#), nm).unwrap();
+    let own: Vec<f64> = (0..b.x.cols + 3).map(|j| 400.0 + j as f64).collect();
+    let picked = format!(r#"{{"step":"RangeSelector","Start":500,"End":900,"Axis":{own:?}}}"#);
+    let (fitted, _) = fit(
+        &format!(
+            r#"{union},{picked},{{"step":"PeakNormalizer","Point":600}},{{"step":"MeanCenter"}}"#
+        ),
+        nm,
+    )
+    .unwrap();
+    assert_eq!(fitted.layout.axis.unwrap()[0], 500.0);
+    // A composite of columns keeps the axis: positions are wavelengths.
+    let columns = r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"SNV"}]}]}"#;
+    let (fitted, _) = fit(
+        &format!(r#"{columns},{{"step":"RangeSelector","Start":1200,"End":1300}}"#),
+        nm,
+    )
+    .unwrap();
+    assert!(fitted
+        .layout
+        .axis
+        .unwrap()
+        .iter()
+        .all(|v| (1200.0..=1300.0).contains(v)));
+}
+
+/// That the axis is lost is carried from item to item of the chain, until a
+/// selector brings another.
+#[test]
+fn a_lost_axis_stays_lost_until_a_selector_brings_one() {
+    let b = beer();
+    let nm = &b.axis[..];
+    let index: Vec<f64> = (0..b.x.cols).map(|j| j as f64).collect();
+    let fit = |steps: &str, axis: &[f64]| {
+        chain(&format!("[{steps}]")).fit_transform(&b.x, &b.y, Some(axis))
+    };
+    let union = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"a","steps":[{"step":"SNV"}]},
+        {"name":"b","steps":[{"step":"PCA","NumComponents":3}]}]}"#;
+    let columns = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"c","steps":[{"step":"SNV"}]},{"name":"d","steps":[{"step":"MeanCenter"}]}]}"#;
+    let snv = r#"{"step":"SNV"}"#;
+    // An item of its own: the steps before and after it are fitted apart.
+    let smoother = r#"{"step":"GaussianSmoother","Sigma":1}"#;
+    let filter = r#"{"step":"OSC","NumComponents":1}"#;
+    let pca = r#"{"step":"PCA","NumComponents":5}"#;
+    let range = |start: usize, end: usize| {
+        format!(r#"{{"step":"RangeSelector","Start":{start},"End":{end}}}"#)
+    };
+    let refused = |steps: &str, axis: &[f64]| {
+        let error = fit(steps, axis).map(|_| steps).unwrap_err();
+        assert_eq!(error.id, "patworks:preprocessing:NoAxis", "{steps}");
+        assert!(
+            error.message.contains("RangeSelector: Start is an axis value (on data without wavelengths, the number of a column of the data)"),
+            "{}",
+            error.message
+        );
+    };
+    for between in [
+        columns.to_string(),
+        format!("{columns},{columns}"),
+        format!("{snv},{smoother}"),
+        format!("{snv},{filter}"),
+        format!("{snv},{smoother},{snv},{columns}"),
+    ] {
+        refused(&format!("{union},{between},{}", range(500, 900)), nm);
+        // On an index axis nothing was lost, however far behind.
+        fit(&format!("{union},{between},{}", range(500, 900)), &index).unwrap();
+    }
+
+    // A selector with an axis of its own: the position is a value on that one,
+    // in the same run of steps and behind another item.
+    let own: Vec<f64> = (0..b.x.cols + 3).map(|j| 400.0 + j as f64).collect();
+    let kept = &own[100..=500];
+    for selector in [
+        format!(r#"{{"step":"RangeSelector","Start":500,"End":900,"Axis":{own:?}}}"#),
+        format!(r#"{{"step":"IndexSelector","Features":{kept:?},"Axis":{own:?}}}"#),
+    ] {
+        for between in [String::new(), format!("{smoother},")] {
+            let (fitted, z) = fit(
+                &format!(r#"{union},{selector},{between}{{"step":"PeakNormalizer","Point":600}}"#),
+                nm,
+            )
+            .unwrap();
+            let at = fitted.layout.axis.unwrap().iter().position(|v| *v == 600.0);
+            let at = at.unwrap();
+            assert!((0..z.rows).all(|i| (z.get(i, at) - 1.0).abs() <= 1e-15));
+        }
+    }
+
+    // Data without wavelengths: a position is a place as long as the columns
+    // are numbered 0..p, then the number of a column of the data.
+    fit(&format!("{pca},{}", range(0, 3)), &index).unwrap();
+    fit(&format!("{},{pca},{}", range(0, 300), range(0, 3)), &index).unwrap();
+    let (fitted, _) = fit(&format!("{},{}", range(100, 500), range(100, 200)), &index).unwrap();
+    assert_eq!(
+        fitted.layout.columns.unwrap(),
+        (100..=200).collect::<Vec<_>>()
+    );
+    refused(&format!("{columns},{pca},{}", range(0, 3)), &index);
+    refused(
+        &format!("{},{union},{}", range(100, 500), range(0, 100)),
+        &index,
+    );
+}
+
 #[test]
 fn columns_by_axis_range_follow_range_selector() {
     let b = beer();
@@ -454,7 +604,10 @@ fn values_that_are_not_finite_are_refused() {
         .fit_transform(&mixtures, &share, None)
         .unwrap();
     let own = alone.transform(&new).unwrap_err();
-    assert_eq!((own.id, own.row), ("patworks:preprocessing:NonPositivePathLength", Some(1)));
+    assert_eq!(
+        (own.id, own.row),
+        ("patworks:preprocessing:NonPositivePathLength", Some(1))
+    );
     assert_eq!((e.id, e.row), (own.id, own.row));
     assert!(e.message.contains("Branch \"a\"") && e.message.contains("row 1"));
     // At the fit: a step that refuses its own NaN is the branch's output
@@ -484,6 +637,7 @@ fn values_that_are_not_finite_are_refused() {
             .unwrap_err();
         println!("{e:?}");
         assert_eq!(e.id, "patworks:compose:InvalidOutput");
+        assert_eq!(e.row, Some(if own { 1 } else { 0 }), "{e:?}");
         assert!(e.message.contains("Branch \"a\""), "{}", e.message);
     }
     // No gaps, even with an imputer in the branch.
@@ -492,7 +646,7 @@ fn values_that_are_not_finite_are_refused() {
     let e = union(r#"{"step":"FittedImputer"}"#)
         .fit_transform(&gaps, &b.y, None)
         .unwrap_err();
-    assert_eq!(e.id, "MATLAB:validators:mustBeFinite");
+    assert_eq!((e.id, e.row), ("MATLAB:validators:mustBeFinite", Some(3)));
     let (fitted, _) = union(r#"{"step":"SNV"}"#)
         .fit_transform(&b.x, &b.y, None)
         .unwrap();
@@ -555,6 +709,67 @@ fn components_are_bounded_by_the_widest_output() {
         .0
         .portable_stages();
     assert!(portable.is_err());
+}
+
+/// A branch whose own steps widen its columns: the bound of the component
+/// count follows the branch inside, and every fold is the parts by hand.
+#[test]
+fn a_branch_can_widen_its_own_columns() {
+    let b = beer();
+    let inner = r#"{"step":"FeatureUnion","Branches":[
+        {"name":"p","steps":[{"step":"SNV"}]},
+        {"name":"q","steps":[{"step":"VectorNormalizer"}]},
+        {"name":"r","steps":"passthrough"}]}"#;
+    let picked = [0, 150, 300, 450];
+    let four = columns(&b.x, &picked);
+    let union = chain(&format!("[{inner}]"));
+    assert_eq!(union.widest_output(4), 12);
+    // One branch: 3 columns become 9, and a fourth is passed on.
+    let nested = chain(&format!(
+        r#"[{{"step":"ColumnTransformer","Remainder":"passthrough","Branches":[
+            {{"name":"wide","columns":[0,1,2],"steps":[{inner}]}}]}}]"#
+    ));
+    assert_eq!(nested.widest_output(4), 10);
+    // More components than the four columns; 11 are beyond the bound.
+    let count = 6;
+    let r = cross_validate_chain(&four, &b.y, None, &nested, &b.folds, &PLS, count).unwrap();
+    let e = cross_validate_chain(&four, &b.y, None, &nested, &b.folds, &PLS, 11).unwrap_err();
+    assert_eq!(e.id, "patworks:regression:TooManyComponents", "{e:?}");
+    // By hand: each part fitted on the training rows, joined, PLS on them.
+    let three = columns(&four, &[0, 1, 2]);
+    let fourth = columns(&four, &[3]);
+    let snv = chain(r#"[{"step":"SNV"}]"#);
+    let unit = chain(r#"[{"step":"VectorNormalizer"}]"#);
+    for fold in 0..5 {
+        let (test, train): (Vec<usize>, Vec<usize>) =
+            (0..b.x.rows).partition(|&i| b.folds[i] == fold);
+        let y: Vec<f64> = train.iter().map(|&i| b.y[i]).collect();
+        let (s, zs) = snv
+            .fit_transform(&three.select_rows(&train), &y, None)
+            .unwrap();
+        let (g, zg) = unit
+            .fit_transform(&three.select_rows(&train), &y, None)
+            .unwrap();
+        let joined = |s: Mat, g: Mat, rows: &[usize]| {
+            beside(
+                &beside(&beside(&s, &g), &three.select_rows(rows)),
+                &fourth.select_rows(rows),
+            )
+        };
+        let z = joined(zs, zg, &train);
+        let new = three.select_rows(&test);
+        let z_test = joined(
+            s.transform(&new).unwrap(),
+            g.transform(&new).unwrap(),
+            &test,
+        );
+        let model = Pls::fit(&z, &y, count, false).unwrap();
+        let hand = model.predict(&z_test).unwrap();
+        for (k, &i) in test.iter().enumerate() {
+            let got = r.out_of_fold_predictions.row(count - 1)[i];
+            assert_eq!(got.to_bits(), hand[k].to_bits(), "fold {fold}, row {i}");
+        }
+    }
 }
 
 /// Class labels are no responses: refused before anything is fitted, at the

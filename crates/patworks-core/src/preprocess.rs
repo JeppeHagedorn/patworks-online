@@ -1650,6 +1650,62 @@ impl Step {
         )
     }
 
+    /// The position this step reads as an axis value or, on data without an
+    /// axis, as an index: given, with PositionUnits "auto" and no Axis option.
+    pub(crate) fn auto_position(&self) -> Option<&'static str> {
+        let interval = |start: &Option<f64>, end: &Option<f64>| match (start, end) {
+            (Some(_), _) => Some("Start"),
+            (_, Some(_)) => Some("End"),
+            _ => None,
+        };
+        match self {
+            Step::RangeSelector {
+                start,
+                end,
+                units: PositionUnits::Auto,
+                ranges,
+                axis: None,
+            } if ranges.is_empty() => interval(start, end),
+            Step::BandNormalizer {
+                start,
+                end,
+                units: PositionUnits::Auto,
+                axis: None,
+                ..
+            } => interval(start, end),
+            Step::PeakNormalizer {
+                point: Some(_),
+                units: PositionUnits::Auto,
+                axis: None,
+            } => Some("Point"),
+            Step::Scaler(
+                scalers::Scaler::ConstantBaseline {
+                    start,
+                    end,
+                    units: PositionUnits::Auto,
+                    axis: None,
+                }
+                | scalers::Scaler::ReferenceBaseline {
+                    scale: true,
+                    start,
+                    end,
+                    units: PositionUnits::Auto,
+                    axis: None,
+                    ..
+                },
+            ) => interval(start, end),
+            _ => None,
+        }
+    }
+
+    /// Whether a selector gives the columns it keeps an axis of its own.
+    pub(crate) fn brings_axis(&self) -> bool {
+        matches!(
+            self,
+            Step::RangeSelector { axis: Some(_), .. } | Step::IndexSelector { axis: Some(_), .. }
+        )
+    }
+
     /// True when every output row depends on its own input row alone, so the
     /// step may be applied to all rows before a cross-validation.
     pub fn is_rowwise(&self) -> bool {

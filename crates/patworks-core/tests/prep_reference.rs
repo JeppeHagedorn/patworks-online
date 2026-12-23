@@ -465,7 +465,7 @@ fn selector_steps_match_the_references_and_refuse_cross_validation() {
             .iter()
             .map(|v| *v as usize)
             .collect();
-        assert_eq!(fitted.kept, kept, "{name}");
+        assert_eq!(fitted.layout.columns, Some(kept), "{name}");
         let folds: Vec<usize> = (0..b.full.rows).map(|i| i % 5).collect();
         let error = cross_validate_chain_grouped(
             &b.full,

@@ -439,7 +439,8 @@ fn chain_selectors_draw_by_every_group_code() {
             lists(&c["sampleRows"]),
             "{step}: draws"
         );
-        assert_eq!(fitted.kept, indices(&c["selected"]), "{step}: selection");
+        let kept = fitted.layout.columns.as_ref().unwrap();
+        assert_eq!(*kept, indices(&c["selected"]), "{step}: selection");
 
         // Cross-validation = each fold's selector (fitted directly, the
         // training rows' labels) and a 1-LV PLS on what it kept.

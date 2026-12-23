@@ -417,26 +417,6 @@ fn branches_get_the_groups() {
     );
 }
 
-/// Without the features entry a chain refuses them as before.
-#[test]
-fn the_entry_without_features_is_unchanged() {
-    use patworks_core::json::Value;
-    use patworks_core::supervised_pipeline::Chain;
-    for (steps, id) in [
-        (r#"[{"step":"PCA"}]"#, "patworks:preprocessing:UnknownStep"),
-        (
-            r#"[{"step":"FeatureUnion","Branches":[{"name":"a","steps":"passthrough"}]}]"#,
-            "patworks:preprocessing:UnknownStep",
-        ),
-    ] {
-        let e = Chain::from_json(&Value::parse(steps).unwrap()).unwrap_err();
-        assert_eq!(e.id, id, "{steps}");
-    }
-    let bands = r#"[{"step":"SpectralBandFeatures","Bands":[[1,2]]}]"#;
-    assert!(Chain::from_json(&Value::parse(bands).unwrap()).is_err());
-    assert!(chain_with(bands, &[]).is_ok());
-}
-
 #[test]
 fn json_round_trips() {
     let steps = format!(

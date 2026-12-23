@@ -4,7 +4,8 @@
 //! `web/contract.js` declares the steps for the page and the public API. This
 //! test writes the same facts from `Step::is_rowwise`, `Smoother::is_rowwise`
 //! and `needs_responses`, `Filter::uses_response`, `PrepStep::accepts_missing`
-//! and `holds_fitted_model` for every step, and for every option and spelling
+//! and `holds_fitted_model` (for a composite `Chain::uses_responses` and
+//! `holds_fitted_model`, which look into its branches) for every step, and for every option and spelling
 //! that changes one, and fails when `tests/fixtures/step_facts.json` differs.
 //! `node tools/check_contract.mjs` compares that file with the declaration.
 //! A fact the engine has no function for is `null` there and tested by
@@ -46,6 +47,10 @@ fn required(name: &str) -> &'static str {
         "SpectralBandFeatures" => r#","Bands":[[1,2],[3,4]]"#,
         "VIPSelector" => r#","FeatureScores":[1,2]"#,
         "SRSelector" => r#","Coef":[1,2]"#,
+        "ColumnTransformer" => {
+            r#","Branches":[{"name":"a","columns":[0,1],"steps":[{"step":"SNV"}]}]"#
+        }
+        "FeatureUnion" => r#","Branches":[{"name":"a","steps":[{"step":"SNV"}]}]"#,
         _ => "",
     }
 }
@@ -85,6 +90,20 @@ const VARIANTS: &[&str] = &[
     r#"{"step":"patworks.featureSelection.vipselector","FeatureScores":[1,2]}"#,
     r#"{"step":"patworks.preprocessing.GroupCenter","Mode":"centroid"}"#,
     r#"{"step":"fittedimputer","Strategy":"median"}"#,
+    r#"{"step":"pca","NumComponents":2}"#,
+    r#"{"step":"patworks.decomposition.PCA","numComponents":0.9}"#,
+    // Composites: what their branches do, at any depth.
+    r#"{"step":"patworks.compose.featureunion","branches":[{"Name":"a","Steps":"passthrough"},{"name":"b","steps":"drop"}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"SNV"},{"step":"CovSelSelector","TopK":2}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":"passthrough"},{"name":"b","steps":[{"step":"SPASelector"}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"OSC"}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"glsw"}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"glsw","Mode":"grouped"}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"GroupCenter"}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"FittedImputer"}]}]}"#,
+    r#"{"step":"FeatureUnion","Branches":[{"name":"a","steps":[{"step":"OPLEC"}]}]}"#,
+    r#"{"step":"ColumnTransformer","Remainder":"passthrough","Branches":[{"name":"a","columns":{"start":1,"end":2},"steps":[{"step":"SNV"},{"step":"VIPSelector","FeatureScores":[1,2]}]}]}"#,
+    r#"{"step":"ColumnTransformer","Branches":[{"name":"a","columns":"all","steps":[{"step":"FeatureUnion","Branches":[{"name":"b","steps":[{"step":"OSC"}]}]}]}]}"#,
 ];
 
 fn flag(value: Option<bool>) -> &'static str {
@@ -98,16 +117,8 @@ fn flag(value: Option<bool>) -> &'static str {
 /// One line of the file: the step as given, and what the engine makes of it.
 fn fact(step: &str) -> String {
     let value = Value::parse(step).expect(step);
-    // Not through a chain: a chain refuses SpectralBandFeatures.
-    let chain = if smoothers::step_name(&value).is_some() {
-        let smoother =
-            smoothers::Smoother::from_json(&value).unwrap_or_else(|e| panic!("{step}: {e}"));
-        Chain {
-            items: vec![ChainItem::Smoother(smoother)],
-        }
-    } else {
-        Chain::from_json(&Value::Array(vec![value])).unwrap_or_else(|e| panic!("{step}: {e}"))
-    };
+    let chain =
+        Chain::from_json(&Value::Array(vec![value])).unwrap_or_else(|e| panic!("{step}: {e}"));
     assert_eq!(chain.items.len(), 1, "{step}");
     // (item, name, learns nothing from other rows, needs y, accepts NaN, holds a model)
     let (item, name, rowwise, response, missing, holds) = match &chain.items[0] {
@@ -148,9 +159,19 @@ fn fact(step: &str) -> String {
                 r#"{{"step":{step},"name":"{known}","item":"selector","rowwise":null,"response":null,"missing":null,"holdsFittedModel":null}}"#
             );
         }
-        ChainItem::Pca(_) | ChainItem::Composite(_) => {
-            unreachable!("Chain::from_json refuses {step} (the test below)")
-        }
+        // The chain answers for a composite's branches.
+        ChainItem::Pca(_) | ChainItem::Composite(_) => (
+            if matches!(chain.items[0], ChainItem::Pca(_)) {
+                "pca"
+            } else {
+                "composite"
+            },
+            chain.items[0].name(),
+            None,
+            Some(chain.uses_responses().is_some()),
+            None,
+            Some(chain.holds_fitted_model().is_some()),
+        ),
     };
     format!(
         r#"{{"step":{step},"name":"{name}","item":"{item}","rowwise":{},"response":{},"missing":{},"holdsFittedModel":{}}}"#,
@@ -169,6 +190,7 @@ fn step_facts_are_as_recorded() {
     names.extend(selector_names());
     names.extend(orthogonal::FILTER_NAMES.iter().map(|s| s.to_string()));
     names.extend(prep_completions::NAMES.iter().map(|s| s.to_string()));
+    names.extend(["PCA", "ColumnTransformer", "FeatureUnion"].map(str::to_string));
     let mut lines: Vec<String> = Vec::new();
     for name in &names {
         lines.push(fact(&format!(r#"{{"step":"{name}"{}}}"#, required(name))));
@@ -189,24 +211,4 @@ fn step_facts_are_as_recorded() {
         recorded == text,
         "tests/fixtures/step_facts.json is not what the engine says; run STEP_FACTS=write cargo test -p patworks-core --test step_facts, then node tools/check_contract.mjs"
     );
-}
-
-/// PCA and the composites run in the engine but not yet through the reader the
-/// bindings use, so `web/contract.js` has no entry for them. The change that
-/// lets that reader take one must record its facts above and declare it.
-#[test]
-fn steps_the_bindings_cannot_reach_have_no_facts() {
-    for step in [
-        r#"{"step":"PCA","NumComponents":2}"#,
-        r#"{"step":"ColumnTransformer","Branches":[{"Name":"a","Columns":[0,1],"Steps":[{"step":"SNV"}]}]}"#,
-        r#"{"step":"FeatureUnion","Branches":[{"Name":"a","Steps":[{"step":"SNV"}]}]}"#,
-    ] {
-        let chain = Value::Array(vec![Value::parse(step).expect(step)]);
-        let taken = Chain::from_json_features(&chain, &mut Vec::new());
-        assert!(taken.is_ok(), "{step}: {:?}", taken.err());
-        assert!(
-            Chain::from_json(&chain).is_err(),
-            "the bindings can reach {step} now: add it to step_facts_are_as_recorded and to web/contract.js"
-        );
-    }
 }

@@ -762,25 +762,6 @@ pub struct FilterFit {
     pub fitted: FittedFilter,
 }
 
-/// A smoother step of a chain. SpectralBandFeatures is refused without
-/// `features` ([`Chain::from_json_with`]): its outputs are band measures, not
-/// variables of the input.
-fn smoother_item(item: &Value, features: bool) -> Result<crate::smoothers::Smoother> {
-    let step = crate::smoothers::Smoother::from_json(item)?;
-    if !features
-        && matches!(
-            step,
-            crate::smoothers::Smoother::SpectralBandFeatures { .. }
-        )
-    {
-        return Err(Error::new(
-            "patworks:preprocessing:InvalidOption",
-            "SpectralBandFeatures turns spectra into band measures, so it cannot be a step of this pipeline; fit it on its own with pw.fitStep(pw.spectralBandFeatures(...), dataset).",
-        ));
-    }
-    Ok(step)
-}
-
 /// A smoother's calibration output must be finite for the steps after it
 /// (OPLEC returns NaN rows for non-positive path lengths, SIMCADerivative
 /// "nan" pads with NaN): an error naming the first such row, with the
@@ -876,13 +857,6 @@ pub struct FittedChain {
     /// What the outputs are: their number, the input column of each (or none,
     /// after a feature step), axis and names.
     pub layout: Layout,
-    /// `layout.columns`, and EMPTY after a feature step. Only for the
-    /// WebAssembly binding, which reads chains of [`Chain::from_json_with`]
-    /// and so never meets such a step. Everything else uses `layout`, and
-    /// this field goes once the binding does too.
-    pub kept: Vec<usize>,
-    /// `layout.axis`.
-    pub axis: Option<Vec<f64>>,
     /// Every selector and filter, those of branches at their place.
     pub selectors: Vec<SelectorFit>,
     pub filters: Vec<FilterFit>,
@@ -962,30 +936,19 @@ impl ChainItem {
 }
 
 impl Chain {
-    /// A JSON array of step objects: preprocessing steps and selectors.
+    /// A JSON array of step objects. Steps that compute features (PCA,
+    /// SpectralBandFeatures and the composites) leave outputs without a
+    /// wavelength: a caller reads [`FittedChain::layout`], whose
+    /// [`Layout::columns`] is `None` after one.
     pub fn from_json(value: &Value) -> Result<Chain> {
         Chain::from_json_with(value, &mut Vec::new())
     }
 
     /// [`Chain::from_json`] with the filters' nuisance matrices passed beside
     /// the JSON (see `Filter::from_json_with`).
-    ///
-    /// Steps that compute features (PCA, SpectralBandFeatures and the
-    /// composites) are refused here: a caller must first be able to handle
-    /// outputs without a wavelength ([`Layout::columns`]). One that is takes
-    /// [`Chain::from_json_features`].
+    /// The matrices are taken in the order of the filters, branches depth
+    /// first.
     pub fn from_json_with(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Chain> {
-        Chain::parse(value, matrices, false)
-    }
-
-    /// [`Chain::from_json_with`] with the steps that compute features. The
-    /// nuisance matrices are taken in the order of the filters, branches
-    /// depth first.
-    pub fn from_json_features(value: &Value, matrices: &mut Vec<Option<Mat>>) -> Result<Chain> {
-        Chain::parse(value, matrices, true)
-    }
-
-    fn parse(value: &Value, matrices: &mut Vec<Option<Mat>>, features: bool) -> Result<Chain> {
         let items = value.as_array().ok_or_else(|| {
             Error::new(
                 "patworks:preprocessing:InvalidOption",
@@ -996,12 +959,10 @@ impl Chain {
         let mut pending: Vec<Step> = Vec::new();
         for item in items {
             // ---- steps that compute features
-            let feature_item = if !features {
-                None
-            } else if crate::pca_step::is_pca(item) {
+            let feature_item = if crate::pca_step::is_pca(item) {
                 Some(ChainItem::Pca(crate::pca_step::from_json(item)?))
             } else if crate::compose::step_name(item).is_some() {
-                let mut branch = |steps: &Value| Chain::parse(steps, matrices, true);
+                let mut branch = |steps: &Value| Chain::from_json_with(steps, matrices);
                 Some(ChainItem::Composite(crate::compose::Composite::from_json(
                     item,
                     &mut branch,
@@ -1045,7 +1006,9 @@ impl Chain {
                 }
                 chain
                     .items
-                    .push(ChainItem::Smoother(smoother_item(item, features)?));
+                    .push(ChainItem::Smoother(crate::smoothers::Smoother::from_json(
+                        item,
+                    )?));
                 continue;
             }
             // ---- end smoothers
@@ -1242,6 +1205,7 @@ impl Chain {
                     current = Some(out);
                 }
                 ChainItem::Steps(p) => {
+                    state.check_positions(&p.steps)?;
                     let (fitted, out) = p.fit_transform(input, state.layout.axis.as_deref())?;
                     state = state.after_steps(&fitted);
                     items.push(FittedItem::Steps(fitted));
@@ -1259,7 +1223,7 @@ impl Chain {
                             state = state.selected(&positions);
                         }
                         Some(_) => {}
-                        None => state = State::computed(fitted.feature_names()),
+                        None => state = state.computed(fitted.feature_names()),
                     }
                     items.push(FittedItem::Smoother(fitted));
                     current = Some(out);
@@ -1321,7 +1285,7 @@ impl Chain {
                     crate::compose::require_finite("PCA", input)?;
                     let fitted = crate::pca_model::PcaModel::fit(input, options)?;
                     let (out, _) = fitted.transform(input, None)?;
-                    state = State::computed((0..out.cols).map(|a| format!("pca{a}")).collect());
+                    state = state.computed((0..out.cols).map(|a| format!("pca{a}")).collect());
                     items.push(FittedItem::Pca(Box::new(fitted)));
                     current = Some(out);
                 }
@@ -1355,8 +1319,6 @@ impl Chain {
             FittedChain {
                 items,
                 columns_in: x.cols,
-                kept: state.layout.columns.clone().unwrap_or_default(),
-                axis: state.layout.axis.clone(),
                 layout: state.layout,
                 selectors,
                 filters,

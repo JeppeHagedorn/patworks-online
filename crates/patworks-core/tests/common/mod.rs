@@ -88,7 +88,7 @@ pub fn chain_with(
     steps: &str,
     matrices: &[&Mat],
 ) -> patworks_core::Result<patworks_core::supervised_pipeline::Chain> {
-    patworks_core::supervised_pipeline::Chain::from_json_features(
+    patworks_core::supervised_pipeline::Chain::from_json_with(
         &patworks_core::json::Value::parse(steps)?,
         &mut matrices.iter().map(|m| Some((*m).clone())).collect(),
     )

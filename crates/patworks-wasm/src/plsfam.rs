@@ -155,17 +155,42 @@ impl SupervisedPreprocessor {
         self.fitted.output_columns()
     }
 
+    /// The input column of every output; undefined after a step that
+    /// computes features (see `features`).
     #[wasm_bindgen(getter)]
-    pub fn kept(&self) -> Vec<u32> {
-        self.fitted.kept.iter().map(|c| *c as u32).collect()
+    pub fn kept(&self) -> Option<Vec<u32>> {
+        let columns = self.fitted.layout.columns.as_ref()?;
+        Some(columns.iter().map(|c| *c as u32).collect())
     }
 
+    /// The axis of the outputs; undefined for a chain fitted without one and
+    /// where not every output has a value.
     #[wasm_bindgen(getter)]
-    pub fn axis(&self) -> Vec<f64> {
-        self.fitted.axis.clone().unwrap_or_default()
+    pub fn axis(&self) -> Option<Vec<f64>> {
+        self.fitted.layout.axis.clone()
     }
 
-    /// What every selector chose, as JSON: kind, inputColumns, support,
+    /// After a step that computes features, the outputs as JSON: name,
+    /// branch, column and axis (null where an output has none). Undefined
+    /// otherwise: `kept` says it all.
+    #[wasm_bindgen(getter)]
+    pub fn features(&self) -> Option<String> {
+        let names = self.fitted.layout.names.as_ref()?;
+        let origins = self.fitted.layout.feature_origins();
+        let list = names.iter().zip(&origins).map(|(name, o)| {
+            obj(vec![
+                ("name", text(name)),
+                ("branch", o.branch.as_deref().map_or(Value::Null, text)),
+                ("column", maybe(o.column)),
+                ("axis", o.axis.map_or(Value::Null, Value::Number)),
+            ])
+        });
+        Some(Value::Array(list.collect()).to_json())
+    }
+
+    /// What every selector chose, those of branches at their place, as JSON:
+    /// kind, branch (null outside one), inputColumns (empty after a step that
+    /// computes features, where inputNames has the names; else null), support,
     /// scores, selectedIntervals, bestComponents, details (CARS, MC-UVE and
     /// SPA: their fitted properties; non-finite numbers as null, "Infinity"
     /// or "-Infinity").
@@ -178,7 +203,9 @@ impl SupervisedPreprocessor {
                 .map(|s| {
                     obj(vec![
                         ("kind", text(s.kind)),
+                        ("branch", s.branch.as_deref().map_or(Value::Null, text)),
                         ("inputColumns", indices(&s.input_columns)),
+                        ("inputNames", names_or_null(&s.input_names)),
                         (
                             "support",
                             Value::Array(s.mask.iter().map(|b| Value::Bool(*b)).collect()),
@@ -213,6 +240,13 @@ fn obj(members: Vec<(&str, Value)>) -> Value {
 
 fn text(s: &str) -> Value {
     Value::String(s.to_string())
+}
+
+/// A list of names, or null for none.
+pub(crate) fn names_or_null(names: &Option<Vec<String>>) -> Value {
+    names.as_ref().map_or(Value::Null, |v| {
+        Value::Array(v.iter().map(|s| text(s)).collect())
+    })
 }
 
 fn count(v: usize) -> Value {
