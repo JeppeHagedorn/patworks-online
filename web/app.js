@@ -1563,8 +1563,9 @@ async function removeCopiedEntries() {
     roomFreed("Copied entries removed from this browser's logs; they remain in the files they came from.");
     return true;
   });
+  if (done) return; // (it was, whatever is on screen by now)
   if (isElsewhere(studyKey)) curationStatus(`No copied entries were removed: ${ELSEWHERE}`);
-  else if (!done) {
+  else {
     refusedForSpace = true;
     showStorageWarning();
   }
@@ -1640,8 +1641,9 @@ async function compactLogs() {
     roomFreed(`This study's own log entries are summarised; the full history is in ${fileName}. What is excluded did not change.`);
     return true;
   });
+  if (done) return;
   if (isElsewhere(studyKey)) curationStatus(`Nothing was summarised: ${ELSEWHERE}`);
-  else if (!done) {
+  else {
     refusedForSpace = true;
     showStorageWarning();
     curationStatus(`Nothing was summarised: ${notStored()}`);
@@ -1669,8 +1671,9 @@ async function summariseOtherStudy(other) {
     roomFreed(`The logs of ${name} are summarised; their full history is in ${fileName}.`);
     return true;
   });
+  if (done) return;
   if (!isElsewhere(other.study)) curationStatus(`The logs of ${name} were not summarised: it was opened before it could be stored. Nothing changed.`);
-  else if (!done) {
+  else {
     refusedForSpace = true;
     showStorageWarning();
   }
@@ -3016,9 +3019,9 @@ function reserveRoom(batch) {
   const nouns = info().nouns;
   const unit = U() ? `${U()}, ` : "";
   const out = ", 99 excluded";
-  // An error has as many digits as the span of the reference values.
+  // An error can have two digits more than the span of the reference values (one batch far off, and a model that extrapolates to it).
   const y = hasResponse() ? study.cal.y : [0];
-  const error = fixed(y.reduce((a, b) => Math.max(a, b), -Infinity) - y.reduce((a, b) => Math.min(a, b), Infinity));
+  const error = fixed(100 * (y.reduce((a, b) => Math.max(a, b), -Infinity) - y.reduce((a, b) => Math.min(a, b), Infinity)));
   const byUnit = batch?.kind === "batches" ? longest(BATCH_UNITS.map((one) => [UNIT_LABELS[one], BATCH_UNITS.filter((other) => other !== one).map((other) => `${UNIT_SHORT[other]} ${error}`).join(", ")].join("; "))) : "";
   const row = batch ? ", every row equal" : "";
   const designs = [];

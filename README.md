@@ -355,7 +355,8 @@ long value in another) can be cut off.
 
 A fit takes a moment, so its result can come while a button is pressed, and a
 button that moves under the finger gets no click. What a result writes above
-the settings and above the buttons that exclude keeps its height therefore: the
+the settings and above the buttons that exclude keeps its height therefore,
+apart from the cases at the end of this paragraph: the
 lines with the times of the fit and with the date of the offline copy, the
 notes in the tiles, and the blind-mode log, which is about five lines tall from
 its first entry on and scrolls, the latest entry in view. The notes of a tile,
@@ -366,12 +367,16 @@ room only grows, because pressing a button right after typing in a field is
 also what starts a fit; so there can be empty lines at the foot of a tile, such
 as those of the van der Voet rule after you have left it. That room, and the
 fields a cross-validation needs, are set when the fit is asked for, not when
-its result comes. What can still move the buttons is another kind of view or a
-message: a switch to or from PLS-DA, batches divided for a reason you gave, a
-fit that failed, a note that the numerical rank of the rows a fold trains on
-allows fewer components, an RPD of 100 000 or more, and a longer line about the
-offline copy (it could not be updated, or it is from an earlier version and
-lacks files).
+its result comes. What can still move the buttons is a change of the
+preprocessing, because the sentence under its card, which says what is done, is
+written with the result and can then take more or fewer lines; so after such a
+change wait for the result before you press *Exclude sample* or *Exclude range*.
+So can another kind of view or a message: a switch to or from PLS-DA, batches
+divided for a reason you gave, a fit that failed, a note that the numerical rank
+of the rows a fold trains on allows fewer components, an RPD of 100 000 or more,
+an error of 100 times the span of the reference values or more, and a longer
+line about the offline copy (it could not be updated, or it is from an earlier
+version and lacks files).
 
 ## Curation
 

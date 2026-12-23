@@ -859,6 +859,28 @@ for (const path of ["", "monitor.html"]) {
     check("layout: at 390 px, a window typed that gives an RPD of four digits: the same", [pressed, /^RPDC \d{4,}\./.test(await target.textContent("#tile-rpdc"))], [[0, ["C7"]], true]);
     await target.context().close();
   }
+  {
+    // One batch far off, and a model that extrapolates to it: errors with a digit more than the span of the references (1.3), each named three times.
+    const target = await narrowPage(320);
+    const far = Array.from({ length: 38 }, (_, i) => [`S${i}`, i < 30 ? "calibration" : "test", i < 30 ? `A${Math.floor(i / 6) + 1}` : "T1", ((((i * 7) % 11) + i / 10) / 10).toFixed(4), ...Array.from({ length: 14 }, (_, j) => Math.sin(i * 1.3 + j) + Math.cos(i * i * 0.7 + 3 * j) + j * ((i * 7) % 11) * 0.1 + (i < 30 ? 60 * (Math.floor(i / 6) + 1) * Math.sin(j * 1.7 + Math.floor(i / 6)) : 0))].join(","));
+    await target.setInputFiles("#spectra-open", { name: "far.csv", mimeType: "text/csv", buffer: Buffer.from([["id", "role", "batch", "y", ...Array.from({ length: 14 }, (_, j) => 1000 + 10 * j)].join(","), ...far].join("\n")) });
+    await target.waitForFunction(() => /^Opened far/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+    await idle(target);
+    const heights = [];
+    const before = await target.textContent("#tile-rmsep-note");
+    const height = () => target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y));
+    await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+    await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+    await target.selectOption("#lv", "10");
+    for (const width of [320, 390, 507, 768]) (await target.setViewportSize({ width, height: 1000 }), heights.push([width, await height()]));
+    const waiting = await target.evaluate(() => Boolean(document.body.dataset.busy));
+    await target.evaluate(() => globalThis.patworksPage.slowWorker());
+    await idle(target);
+    const moved = [];
+    for (const [width, y] of heights) (await target.setViewportSize({ width, height: 1000 }), (await height()) !== y && moved.push([width, (await height()) - y]));
+    check("layout: a study of batches whose errors get a digit more than the span of the references: the result does not move the buttons that exclude", [/every row 0\./.test(before), waiting, /every row 1\d\./.test(await target.textContent("#tile-rmsep-note")), moved], [true, true, true, []]);
+    await target.context().close();
+  }
   // A study whose rank limits the components: once a model on screen has said so, that note too has its room.
   const target = await openPage(browser, origin, errors);
   const rows = Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","));

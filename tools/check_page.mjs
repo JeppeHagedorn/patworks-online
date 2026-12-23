@@ -2349,7 +2349,8 @@ for (const asked of ["summarise this study's logs", "Save the history of beer, t
   };
   await busyLog("C");
   const rows = Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","));
-  await tab.setInputFiles("#spectra-open", { name: "asked.csv", mimeType: "text/csv", buffer: Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...rows].join("\n")) });
+  const file = Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...rows].join("\n"));
+  await tab.setInputFiles("#spectra-open", { name: "asked.csv", mimeType: "text/csv", buffer: file });
   await tab.waitForFunction(() => /^Opened asked\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
   await idle(tab);
   await busyLog("S");
@@ -2364,6 +2365,30 @@ for (const asked of ["summarise this study's logs", "Save the history of beer, t
   await answer(tab, true);
   await tab.waitForFunction(() => /opened before it could be stored/.test(document.getElementById("curation-status").textContent), null, { timeout: 10000 }).catch(() => {});
   check(`two studies: "${asked}" asked for on another study and answered once beer is on screen: no log changes, and the page says so`, [(await records()) === before, /summarised: .*opened before it could be stored\. Nothing changed\.$/.test(await tab.textContent("#curation-status"))], [true, true]);
+  // Beer opened in the moment between the summary being stored and the page hearing of it: it is not said that nothing was.
+  await tab.setInputFiles("#spectra-open", { name: "asked.csv", mimeType: "text/csv", buffer: file });
+  await tab.waitForFunction(() => globalThis.patworksPage.split().key !== "beer" && globalThis.patworksPage.numbers(), null, { timeout: 30000 });
+  await idle(tab);
+  await exclude2(tab, "S12");
+  await tab.locator("#storage-warning button", { hasText: asked }).click();
+  await tab.locator("#ask[open]").waitFor();
+  await tab.evaluate(() => {
+    const request = navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request = async (...args) => {
+      navigator.locks.request = request;
+      const done = await request(...args);
+      globalThis.storedNow = true;
+      await new Promise((resolve) => (globalThis.tellPage = resolve));
+      return done;
+    };
+  });
+  await tab.evaluate(() => document.getElementById("ask-yes").click()); // (a click of Playwright's would wait for the page to be idle)
+  await tab.waitForFunction(() => globalThis.storedNow, null, { timeout: 30000 });
+  await tab.evaluate(() => document.getElementById("study-beer").click());
+  await tab.waitForFunction(() => globalThis.patworksPage.split().key === "beer" && globalThis.patworksPage.numbers());
+  await tab.evaluate(() => globalThis.tellPage());
+  await idle(tab);
+  check(`two studies: "${asked}", and beer opened just after that was stored: it is, and the page does not say that it was not`, [(await records()) !== before && /"action":"summary"/.test(await records()), /could not|opened before it could be stored/.test(await tab.textContent("#curation-status"))], [true, false]);
   await context.close();
 }
 // 5: the warning tells the real situation; it clears once a remedy freed room; a file that can never fit is refused at once.
