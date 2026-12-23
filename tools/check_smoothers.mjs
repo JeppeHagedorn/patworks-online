@@ -736,7 +736,11 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   check("bootstrapPLS with SNIPBaseline: refitted per replicate, every replicate valid", bootPls.value?.numValid === 50, bootPls.error?.message);
   const bootPca = await outcome(() => pw.bootstrapPCA({ components: 2, steps: [snip()] }, cal, { numBootstraps: 50, method: "percentile" }));
   check("bootstrapPCA with SNIPBaseline: refitted per replicate, every replicate valid", bootPca.value?.numValid === 50, bootPca.error?.message);
-  await refusedIn("batchMonitor", async () => pw.batchMonitor({ preprocessing: [pw.snv(), snip()] }), "UNSUPPORTED_PIPELINE", "batchMonitor()");
+  // Row by row, so that the monitor with SNIPBaseline is the monitor of the corrected spectra (tools/check_contract.mjs has the steps that learn).
+  const monitor = await outcome(() => pw.batchMonitor({ preprocessing: [pw.snv(), snip()] }).fit(cal));
+  const corrected = await pw.batchMonitor().fit((await pw.fitSteps([pw.snv(), snip()], cal)).transformed);
+  check("batchMonitor with SNIPBaseline: the limits of a monitor of the corrected spectra", [...(monitor.value?.limitQ ?? [NaN]), monitor.value?.t2Limit].every((v, i) => Math.abs(v / [...corrected.limitQ, corrected.t2Limit][i] - 1) < 1e-9), monitor.error?.message);
+  await refusedIn("batchMonitor with EISC", async () => pw.batchMonitor({ preprocessing: [pw.snv(), pw.eisc()] }), "UNSUPPORTED_PIPELINE", "batchMonitor()", "EISC");
   const fittedSnip = await P(snip(), pw.pls({ components: 3 })).fit(cal);
   // Without row 0: the steps and the model fitted on the others, all rows predicted.
   const deleted = await outcome(() => fittedSnip.regressionInfluence(cal, { method: "refit", refitRows: [cal.ids[0]] }));

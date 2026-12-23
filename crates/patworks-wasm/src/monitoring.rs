@@ -58,7 +58,6 @@ fn invalid(message: &str) -> JsError {
 
 #[allow(clippy::too_many_arguments)]
 fn monitor_options(
-    steps_json: &str,
     num_components: f64,
     num_bins: f64,
     confidence: f64,
@@ -67,7 +66,6 @@ fn monitor_options(
     mean_shift_threshold: f64,
     resubstitution: bool,
 ) -> Result<core::batch_monitor::BatchMonitorOptions, JsError> {
-    let steps = Value::parse(steps_json).map_err(js_error)?;
     let options = core::batch_monitor::BatchMonitorOptions {
         num_components: whole("NumComponents", num_components, 1)?,
         num_bins: whole("NumBins", num_bins, 2)?,
@@ -80,14 +78,14 @@ fn monitor_options(
         } else {
             core::batch_monitor::LimitMethod::CrossValidated
         },
-        preprocessing: core::pipeline::Preprocessing::from_json(&steps).map_err(js_error)?,
     };
     options.check().map_err(js_error)?;
     Ok(options)
 }
 
 #[cfg(feature = "start")]
-/// Check BatchMonitor's options as its constructor does.
+/// Check BatchMonitor's options as its constructor does. `steps_json`: the
+/// steps, when they are plain ones ("[]" otherwise: `resolveChainSteps`).
 #[wasm_bindgen(js_name = checkBatchMonitorOptions)]
 #[allow(clippy::too_many_arguments)]
 pub fn check_batch_monitor_options(
@@ -100,7 +98,6 @@ pub fn check_batch_monitor_options(
     mean_shift_threshold: f64,
 ) -> Result<(), JsError> {
     monitor_options(
-        steps_json,
         num_components,
         num_bins,
         confidence,
@@ -108,8 +105,11 @@ pub fn check_batch_monitor_options(
         psi_threshold,
         mean_shift_threshold,
         false,
-    )
-    .map(|_| ())
+    )?;
+    let steps = Value::parse(steps_json).map_err(js_error)?;
+    core::pipeline::Preprocessing::from_json(&steps)
+        .map(|_| ())
+        .map_err(js_error)
 }
 
 fn report_json(r: &core::batch_monitor::BatchReport) -> String {
@@ -146,7 +146,9 @@ pub struct BatchMonitorModel(Rc<core::batch_monitor::BatchMonitor>);
 #[wasm_bindgen]
 impl BatchMonitorModel {
     /// Fit on the calibration rows. `axis` empty for none; `steps_json` a
-    /// JSON list of preprocessing steps ("[]" for none).
+    /// JSON list of preprocessing steps ("[]" for none); `groups`,
+    /// `nuisance` and `shapes` as `SupervisedPreprocessor.fitGrouped` takes
+    /// them.
     #[allow(clippy::too_many_arguments)]
     pub fn fit(
         steps_json: &str,
@@ -161,9 +163,11 @@ impl BatchMonitorModel {
         psi_threshold: f64,
         mean_shift_threshold: f64,
         resubstitution: bool,
+        groups: &[u32],
+        nuisance: Vec<f64>,
+        shapes: &[u32],
     ) -> Result<BatchMonitorModel, JsError> {
         let options = monitor_options(
-            steps_json,
             num_components,
             num_bins,
             confidence,
@@ -173,9 +177,15 @@ impl BatchMonitorModel {
             resubstitution,
         )?;
         let axis = if axis.is_empty() { None } else { Some(axis) };
-        core::batch_monitor::BatchMonitor::fit(&options, &matrix_of(x, rows, cols)?, axis)
-            .map(|m| BatchMonitorModel(Rc::new(m)))
-            .map_err(js_error)
+        core::batch_monitor::BatchMonitor::fit_after(
+            &options,
+            &crate::orthogonal::chain_of(steps_json, nuisance, shapes)?,
+            &matrix_of(x, rows, cols)?,
+            axis,
+            crate::orthogonal::groups_of(groups).as_deref(),
+        )
+        .map(|m| BatchMonitorModel(Rc::new(m)))
+        .map_err(js_error)
     }
 
     /// Everything learnt at fit, as JSON (bin edges without the outer
@@ -222,11 +232,12 @@ impl BatchMonitorModel {
         ])
     }
 
-    /// The report of a new batch, as JSON.
-    pub fn compare(&self, x: &[f64], rows: f64) -> Result<String, JsError> {
+    /// The report of a new batch, as JSON; `groups` a code per row as those
+    /// of the fit, or empty.
+    pub fn compare(&self, x: &[f64], rows: f64, groups: &[u32]) -> Result<String, JsError> {
         let x = matrix_of(x, rows, self.0.num_features_in as f64)?;
         self.0
-            .compare(&x)
+            .compare_grouped(&x, crate::orthogonal::groups_of(groups).as_deref())
             .map(|r| report_json(&r))
             .map_err(js_error)
     }
@@ -251,9 +262,14 @@ pub struct BatchMonitorStream {
 #[cfg(feature = "extra")]
 #[wasm_bindgen]
 impl BatchMonitorStream {
-    /// One raw row: [index, q, t2, qExceeded, t2Exceeded].
-    pub fn push(&mut self, row: &[f64]) -> Result<Vec<f64>, JsError> {
-        let r = self.state.push(&self.monitor, row).map_err(js_error)?;
+    /// One raw row and its group code (or none): [index, q, t2, qExceeded,
+    /// t2Exceeded].
+    pub fn push(&mut self, row: &[f64], group: &[u32]) -> Result<Vec<f64>, JsError> {
+        let group = group.first().map(|g| *g as usize);
+        let r = self
+            .state
+            .push(&self.monitor, row, group)
+            .map_err(js_error)?;
         Ok(vec![
             r.index as f64,
             r.q,

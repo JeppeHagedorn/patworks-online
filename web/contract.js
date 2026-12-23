@@ -375,17 +375,6 @@ const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.
 const learnsReferences = (rest) => (s) =>
   `selectSamples measures the spectra alone, but ${onlyPlain(s)} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${rest(s)}.`;
 
-/** Of a step a route's engine loop does not take: why, and what opens it. */
-const chainReason = (s) => (s.holdsFittedModel ? "fitted-model" : isPrep(s) ? "rows" : isFeatures(s) ? "features" : "chain");
-const chainOpens = (s) => (s.holdsFittedModel ? null : isPrep(s) ? "A3" : "A2 step 8");
-/** batchMonitor has no reference values. */
-const needsReferences = (s, route) => s.response === "numeric" && route === "batchMonitor";
-const inPlain = {
-  reason: (s, route) => (s.holdsFittedModel ? "fitted-model" : needsReferences(s, route) ? "no-response" : chainReason(s)),
-  upstream: (s, route) => needsReferences(s, route) || (s.holdsFittedModel && route === "deletionRefit"),
-  opens: (s, route) => (needsReferences(s, route) || s.holdsFittedModel ? null : chainOpens(s)),
-};
-
 /** preprocess() has no reference values; the other steps it refuses are fitted in the extras' chain, which it does not run. */
 const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain");
 
@@ -488,30 +477,18 @@ export const REFUSALS = {
   fittedInScreen: { ...fittedModel("CV_FAILED"), upstream: false },
   fittedInTemplate: fittedModel("FITTED_TEMPLATE"),
 
-  // ---- lists of steps, and pipelines the engine refits as plain steps
-  filterInPlain: { ...unsupported, ...inPlain, applies: isFilter, message: filterWords },
+  // ---- lists of steps, and the engine's own loops
   filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterWords, upstream: true, opens: null },
   selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: (s) => learnsSelection(s) || s.holdsFittedModel, message: NO_LABELS, upstream: true, opens: null },
-  selectorInPlain: { ...unsupported, ...inPlain, applies: isSelector, message: selectorWords("which runs plain preprocessing steps only (no selector is refitted there)") },
-  smootherInPlain: {
+  /** PATworks' BatchMonitor looks at IsFitted alone, which VIPSelector and SRSelector pass; its held-out distances would then come from rows the selection has seen. */
+  fittedInMonitor: { ...fittedModel("UNSUPPORTED_PIPELINE"), upstream: false },
+  responseInMonitor: {
     ...unsupported,
-    ...inPlain,
-    applies: isSmoother,
-    message: (s, _, where) => `${s.op} is not available in ${where}, which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first.`,
-  },
-  rowsInPlain: {
-    ...unsupported,
-    reason: "rows",
-    applies: isPrep,
-    message: (s, _, where) => `${s.op} is not available in ${where}, which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there). Fit ${factoryOf(s)} on its own and transform the data first.`,
-    upstream: false,
-    opens: "A3",
-  },
-  compoundInPlain: {
-    ...unsupported,
-    ...inPlain,
-    applies: isCompound,
-    message: (s, _, where) => `${shownName(s)} is not available in ${where}, which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines.`,
+    reason: "no-response",
+    applies: (s) => s.response === "numeric",
+    message: (s, _, where) => `${shownName(s)} is not available in ${where}: it learns from the reference values, and a monitor is fitted on the spectra alone, in PATworks too.${s.op === "EISC" ? " Give EISC constituentSpectra." : isFilter(s) ? " EPO and GLSW learn no reference values." : isSelector(s) ? " SPASelector learns no reference values." : ""}`,
+    upstream: true,
+    opens: null,
   },
   fittedInMccv: fittedModel("UNSUPPORTED_PIPELINE"),
   /** PATworks takes no step here with a property Model: FoldPLSSelector has one too, though it is refitted. Inside a composite it does not see them. */
@@ -640,7 +617,6 @@ const crossValidateLoop = (steps, m) => (m.op === "plsda" ? (m.missing === "acce
 // The searches' engine loops fit the scaler steps too, but take no nuisance matrices.
 const searchLoop = (steps, m) => (!inEngine(m) || steps.some(isFilter) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
 const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
-const plain = () => "engine-plain";
 
 const BUILD = ["filterOnLabels", "selectorBeforePlsda", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];
@@ -653,7 +629,6 @@ const REGRESSORS = ["regression", "ensemble"];
 const refitWhere = (m) => (CALIBRATED.includes(m.op) || isClass(m) ? "crossValidate()" : "a cross-validation");
 /** The searches cut windows of the wavelengths after the steps. */
 const INTERVALS = ["featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
-const PLAIN_ONLY = ["filterInPlain", "selectorInPlain", "smootherInPlain", "rowsInPlain", "compoundInPlain"];
 
 /**
  * One entry per public function that fits or refits steps.
@@ -758,7 +733,7 @@ export const ROUTES = {
   multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
   deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
-  batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
+  batchMonitor: { refits: true, model: null, refuse: ["fittedInMonitor", "responseInMonitor"], where: "batchMonitor()", loop: chainLoop },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
   fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },

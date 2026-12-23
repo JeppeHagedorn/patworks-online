@@ -2960,7 +2960,9 @@ export class BatchMonitorModel {
     }
     /**
      * Fit on the calibration rows. `axis` empty for none; `steps_json` a
-     * JSON list of preprocessing steps ("[]" for none).
+     * JSON list of preprocessing steps ("[]" for none); `groups`,
+     * `nuisance` and `shapes` as `SupervisedPreprocessor.fitGrouped` takes
+     * them.
      * @param {string} steps_json
      * @param {Float64Array} x
      * @param {number} rows
@@ -2973,9 +2975,12 @@ export class BatchMonitorModel {
      * @param {number} psi_threshold
      * @param {number} mean_shift_threshold
      * @param {boolean} resubstitution
+     * @param {Uint32Array} groups
+     * @param {Float64Array} nuisance
+     * @param {Uint32Array} shapes
      * @returns {BatchMonitorModel}
      */
-    static fit(steps_json, x, rows, cols, axis, num_components, num_bins, confidence, pseudo_count, psi_threshold, mean_shift_threshold, resubstitution) {
+    static fit(steps_json, x, rows, cols, axis, num_components, num_bins, confidence, pseudo_count, psi_threshold, mean_shift_threshold, resubstitution, groups, nuisance, shapes) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(steps_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -2984,7 +2989,13 @@ export class BatchMonitorModel {
             const len1 = WASM_VECTOR_LEN;
             const ptr2 = passArrayF64ToWasm0(axis, wasm.__wbindgen_export_0);
             const len2 = WASM_VECTOR_LEN;
-            wasm.batchmonitormodel_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, ptr2, len2, num_components, num_bins, confidence, pseudo_count, psi_threshold, mean_shift_threshold, resubstitution);
+            const ptr3 = passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_0);
+            const len4 = WASM_VECTOR_LEN;
+            const ptr5 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
+            const len5 = WASM_VECTOR_LEN;
+            wasm.batchmonitormodel_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, ptr2, len2, num_components, num_bins, confidence, pseudo_count, psi_threshold, mean_shift_threshold, resubstitution, ptr3, len3, ptr4, len4, ptr5, len5);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -3005,35 +3016,39 @@ export class BatchMonitorModel {
         return BatchMonitorStream.__wrap(ret);
     }
     /**
-     * The report of a new batch, as JSON.
+     * The report of a new batch, as JSON; `groups` a code per row as those
+     * of the fit, or empty.
      * @param {Float64Array} x
      * @param {number} rows
+     * @param {Uint32Array} groups
      * @returns {string}
      */
-    compare(x, rows) {
-        let deferred3_0;
-        let deferred3_1;
+    compare(x, rows, groups) {
+        let deferred4_0;
+        let deferred4_1;
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
             const len0 = WASM_VECTOR_LEN;
-            wasm.batchmonitormodel_compare(retptr, this.__wbg_ptr, ptr0, len0, rows);
+            const ptr1 = passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.batchmonitormodel_compare(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
             var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-            var ptr2 = r0;
-            var len2 = r1;
+            var ptr3 = r0;
+            var len3 = r1;
             if (r3) {
-                ptr2 = 0; len2 = 0;
+                ptr3 = 0; len3 = 0;
                 throw takeObject(r2);
             }
-            deferred3_0 = ptr2;
-            deferred3_1 = len2;
-            return getStringFromWasm0(ptr2, len2);
+            deferred4_0 = ptr3;
+            deferred4_1 = len3;
+            return getStringFromWasm0(ptr3, len3);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
-            wasm.__wbindgen_export_1(deferred3_0, deferred3_1, 1);
+            wasm.__wbindgen_export_1(deferred4_0, deferred4_1, 1);
         }
     }
     /**
@@ -3087,16 +3102,20 @@ export class BatchMonitorStream {
         wasm.__wbg_batchmonitorstream_free(ptr, 0);
     }
     /**
-     * One raw row: [index, q, t2, qExceeded, t2Exceeded].
+     * One raw row and its group code (or none): [index, q, t2, qExceeded,
+     * t2Exceeded].
      * @param {Float64Array} row
+     * @param {Uint32Array} group
      * @returns {Float64Array}
      */
-    push(row) {
+    push(row, group) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passArrayF64ToWasm0(row, wasm.__wbindgen_export_0);
             const len0 = WASM_VECTOR_LEN;
-            wasm.batchmonitorstream_push(retptr, this.__wbg_ptr, ptr0, len0);
+            const ptr1 = passArray32ToWasm0(group, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.batchmonitorstream_push(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -3104,9 +3123,9 @@ export class BatchMonitorStream {
             if (r3) {
                 throw takeObject(r2);
             }
-            var v2 = getArrayF64FromWasm0(r0, r1).slice();
+            var v3 = getArrayF64FromWasm0(r0, r1).slice();
             wasm.__wbindgen_export_1(r0, r1 * 8, 8);
-            return v2;
+            return v3;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }

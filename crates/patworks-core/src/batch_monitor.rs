@@ -23,9 +23,10 @@
 //! monitor lists the message in `warnings`.
 
 use crate::error::{Error, Result};
+use crate::layout::State;
 use crate::matrix::{dot, Mat};
 use crate::pca::Pca;
-use crate::pipeline::{FittedPreprocessing, Preprocessing};
+use crate::supervised_pipeline::{check_groups, Chain, FittedChain, SplitChain};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LimitMethod {
@@ -49,9 +50,6 @@ pub struct BatchMonitorOptions {
     pub psi_threshold: f64,
     pub mean_shift_threshold: f64,
     pub limit_method: LimitMethod,
-    /// Steps fitted on the calibration rows (and refitted in every held-out
-    /// fit); none by default.
-    pub preprocessing: Preprocessing,
 }
 
 impl Default for BatchMonitorOptions {
@@ -64,7 +62,6 @@ impl Default for BatchMonitorOptions {
             psi_threshold: 0.2,
             mean_shift_threshold: 3.0,
             limit_method: LimitMethod::CrossValidated,
-            preprocessing: Preprocessing::default(),
         }
     }
 }
@@ -357,7 +354,7 @@ fn psi(
 #[derive(Clone, Debug)]
 pub struct BatchMonitor {
     pub options: BatchMonitorOptions,
-    pub prefix: Option<FittedPreprocessing>,
+    pub prefix: Option<FittedChain>,
     pub num_features_in: usize,
     pub num_model_features: usize,
     pub num_samples: usize,
@@ -375,7 +372,8 @@ pub struct BatchMonitor {
     pub t2_limit: f64,
     pub defined_t2: bool,
     pub threshold_method: String,
-    /// Axis of the (preprocessed) variables: the given axis, or 1..p.
+    /// Axis of the (preprocessed) variables: the given axis, or 1..p (also
+    /// after steps whose outputs stand at no wavelength).
     pub axis: Vec<f64>,
     /// PATworks' warnings (`LimitFallback`), with their identifier.
     pub warnings: Vec<String>,
@@ -404,7 +402,8 @@ pub struct BatchReport {
 fn held_out_distances(
     x: &Mat,
     axis: Option<&[f64]>,
-    template: &Preprocessing,
+    chain: &Chain,
+    groups: Option<&[usize]>,
     count: usize,
     defined_t2: bool,
 ) -> Result<(Vec<f64>, Vec<f64>)> {
@@ -412,24 +411,19 @@ fn held_out_distances(
     let folds = if n <= 200 { n } else { 20 };
     let mut q = vec![0.0; n];
     let mut t2 = vec![0.0; n];
+    let message = "Preprocessing refitted in a held-out fit must retain finite rows.";
+    let split = SplitChain::new(chain, x, axis).map_err(|e| map_prefix(e, message))?;
     for fold in 0..folds {
         let out: Vec<usize> = (0..n).filter(|i| i % folds == fold).collect();
         let keep: Vec<usize> = (0..n).filter(|i| i % folds != fold).collect();
-        let mut train = x.select_rows(&keep);
-        let mut test = x.select_rows(&out);
-        if !template.steps.is_empty() {
-            let message = "Preprocessing refitted in a held-out fit must retain finite rows.";
-            let (fitted, t) = template
-                .fit_transform(&train, axis)
-                .map_err(|e| map_prefix(e.remap_rows(&keep), message))?;
-            let s = fitted
-                .transform(&test)
-                .map_err(|e| map_prefix(e.remap_rows(&out), message))?;
-            if !t.is_finite() || !s.is_finite() || s.cols != t.cols {
-                return Err(prefix_error(message));
-            }
-            train = t;
-            test = s;
+        let (fitted, train) = split
+            .fit(None, groups, &keep)
+            .map_err(|e| map_prefix(e, message))?;
+        let test = split
+            .apply(&fitted, groups, &out)
+            .map_err(|e| map_prefix(e, message))?;
+        if !train.is_finite() || !test.is_finite() || test.cols != train.cols {
+            return Err(prefix_error(message));
         }
         let (center, scale) = standardisation(&train);
         let model =
@@ -451,7 +445,22 @@ impl BatchMonitor {
     /// Fit on the calibration rows `x` (finite), with the axis of its
     /// variables if known.
     pub fn fit(options: &BatchMonitorOptions, x: &Mat, axis: Option<&[f64]>) -> Result<Self> {
+        Self::fit_after(options, &Chain { items: Vec::new() }, x, axis, None)
+    }
+
+    /// As `fit`, after the steps of `chain`: fitted on the calibration rows
+    /// and refitted in every held-out fit, with the group code of each row
+    /// for the steps that read one. There are no reference values, so a step
+    /// that learns from them is an error, as in PATworks.
+    pub fn fit_after(
+        options: &BatchMonitorOptions,
+        chain: &Chain,
+        x: &Mat,
+        axis: Option<&[f64]>,
+        groups: Option<&[usize]>,
+    ) -> Result<Self> {
         options.check()?;
+        check_groups(groups, x.rows)?;
         if !x.is_finite() {
             return Err(Error::new(
                 "MATLAB:validators:mustBeFinite",
@@ -466,18 +475,17 @@ impl BatchMonitor {
             ));
         }
         let mut warnings = Vec::new();
-        let (prefix, processed, model_axis) = if options.preprocessing.steps.is_empty() {
+        let (prefix, processed, model_axis) = if chain.items.is_empty() {
             (None, x.clone(), axis.map(<[f64]>::to_vec))
         } else {
             let message = "Preprocessing must retain finite calibration rows.";
-            let (fitted, t) = options
-                .preprocessing
-                .fit_transform(x, axis)
+            let (fitted, t) = chain
+                .fit_from(x, None, groups, State::input(x.cols, axis))
                 .map_err(|e| map_prefix(e, message))?;
             if t.rows != n || !t.is_finite() {
                 return Err(prefix_error(message));
             }
-            let a = fitted.axis.clone();
+            let a = fitted.layout.axis.clone();
             (Some(fitted), t, a)
         };
         let p = processed.cols;
@@ -522,8 +530,7 @@ impl BatchMonitor {
         }
         let (limit_q, limit_t2, position, mut threshold_method) = match method {
             LimitMethod::CrossValidated => {
-                let (q, t) =
-                    held_out_distances(x, axis, &options.preprocessing, count, defined_t2)?;
+                let (q, t) = held_out_distances(x, axis, chain, groups, count, defined_t2)?;
                 let position = n.min((c * (n as f64 + 1.0)).ceil() as usize);
                 (q, t, position, "empirical-crossvalidated".to_string())
             }
@@ -608,7 +615,7 @@ impl BatchMonitor {
 
     /// The fitted preprocessing applied to new rows, checked as PATworks'
     /// compare checks them.
-    fn preprocess(&self, x: &Mat) -> Result<Mat> {
+    fn preprocess(&self, x: &Mat, groups: Option<&[usize]>) -> Result<Mat> {
         if !x.is_finite() {
             return Err(Error::new(
                 "MATLAB:validators:mustBeFinite",
@@ -624,7 +631,9 @@ impl BatchMonitor {
         let message = "Fitted preprocessing changed the expected shape or domain.";
         let out = match &self.prefix {
             None => x.clone(),
-            Some(prefix) => prefix.transform(x).map_err(|e| map_prefix(e, message))?,
+            Some(prefix) => prefix
+                .transform_grouped(x, groups)
+                .map_err(|e| map_prefix(e, message))?,
         };
         if out.rows != x.rows || out.cols != self.num_model_features || !out.is_finite() {
             return Err(prefix_error(message));
@@ -634,8 +643,13 @@ impl BatchMonitor {
 
     /// Q, T² and the shift statistics of a new batch.
     pub fn compare(&self, x: &Mat) -> Result<BatchReport> {
+        self.compare_grouped(x, None)
+    }
+
+    /// `compare` with the group code of each row, as the codes at the fit.
+    pub fn compare_grouped(&self, x: &Mat, groups: Option<&[usize]>) -> Result<BatchReport> {
         let mut stream = self.stream();
-        let processed = self.preprocess(x)?;
+        let processed = self.preprocess(x, groups)?;
         let rows: Vec<RowDistances> = (0..processed.rows)
             .map(|i| stream.add(self, processed.row(i)))
             .collect();
@@ -723,10 +737,16 @@ impl MonitorStream {
         row
     }
 
-    /// Add one raw row (preprocessed with the fitted chain first).
-    pub fn push(&mut self, monitor: &BatchMonitor, row: &[f64]) -> Result<RowDistances> {
+    /// Add one raw row (preprocessed with the fitted chain first), with its
+    /// group code for the steps that read one.
+    pub fn push(
+        &mut self,
+        monitor: &BatchMonitor,
+        row: &[f64],
+        group: Option<usize>,
+    ) -> Result<RowDistances> {
         let x = Mat::new(1, row.len(), row.to_vec())?;
-        let processed = monitor.preprocess(&x)?;
+        let processed = monitor.preprocess(&x, group.as_ref().map(std::slice::from_ref))?;
         Ok(self.add(monitor, processed.row(0)))
     }
 
@@ -968,7 +988,7 @@ mod tests {
             .for_each(|(k, v)| *v += 0.1 * k as f64);
         let mut stream = monitor.stream();
         for i in 0..shifted.rows {
-            let row = stream.push(&monitor, shifted.row(i)).unwrap();
+            let row = stream.push(&monitor, shifted.row(i), None).unwrap();
             let prefix = monitor
                 .compare(&shifted.select_rows(&(0..=i).collect::<Vec<_>>()))
                 .unwrap();

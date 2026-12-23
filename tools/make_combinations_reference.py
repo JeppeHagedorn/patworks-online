@@ -47,6 +47,11 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
   deletion  the same steps: Cook's distance of every row from the steps and
             the model refitted without it (all 36 rows predicted, over
             3 times the residual variance).
+  monitor   the steps that learn no references before a batch monitor with
+            two components: Q and T² of 27 rows held out one by one, and of
+            the other 9 from the fit on the 27. Behind PCA three components:
+            autoscaled scores are uncorrelated with SD 1, so that fewer
+            directions of them are not unique.
 """
 import json
 import pathlib
@@ -267,6 +272,10 @@ RESHAPED = {
 }
 
 
+# Those that learn from the spectra and groups alone.
+MONITORED = ["SNIPBaseline", "EPO", "GLSW(grouped)", "GroupCenter(within)", "SPASelector", "PCA", "FeatureUnion"]
+
+
 def mccv(step, splits=20, trained=29):
     stream = np.random.RandomState(2300)
     out = []
@@ -294,6 +303,29 @@ def deletion(step, components=2):
     return [((full - predictions(np.delete(rows, i))) ** 2).sum() / (rank * variance) for i in rows]
 
 
+def monitor(step, components=2):
+    """Q and T² of autoscaled PCA after the steps: of each calibration row from
+    a fit without it, of the later rows (every fourth) from the fit on all."""
+    rows = np.arange(N)
+    late = rows[rows % 4 == 3]
+    known = rows[rows % 4 != 3]
+
+    def distances(kept, others):
+        apply = step(X[kept], None, kept)
+        a, b = apply(X[kept], kept), apply(X[others], others)
+        mean, scale = a.mean(0), a.std(0, ddof=1)
+        scale[scale == 0] = 1
+        z, w = (a - mean) / scale, (b - mean) / scale
+        singular, axes = np.linalg.svd(z, full_matrices=False)[1:]
+        scores = w @ axes[:components].T
+        q = ((w - scores @ axes[:components]) ** 2).sum(1)
+        t2 = (scores**2 / (singular[:components] ** 2 / (len(kept) - 1))).sum(1)
+        return np.column_stack([q, t2])
+
+    held = np.vstack([distances(known[known != i], np.array([i])) for i in known])
+    return {"held": held.tolist(), "late": distances(known, late).tolist()}
+
+
 def alone(kept):
     """Fitted on the even rows, applied to one other row of each group."""
     train, test = np.arange(0, N, 2), np.arange(1, N, 6)
@@ -318,6 +350,7 @@ def main():
         "alone": alone(held_selectors()),
         "intervals": {step: intervals(make) for step, make in REFITTED.items()},
         "deletion": {step: deletion(make) for step, make in (REFITTED | RESHAPED).items()},
+        "monitor": {step: monitor((REFITTED | RESHAPED)[step], 3 if step == "PCA" else 2) for step in MONITORED},
         "mccv": {step: mccv(make) for step, make in (REFITTED | RESHAPED).items()},
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"

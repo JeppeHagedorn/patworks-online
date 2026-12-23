@@ -266,6 +266,14 @@ for (const [step, expected] of Object.entries(reference.mccv)) {
   within(`${step} in the deletion refit, Cook's distances, NumPy (relative)`, Math.max(...cook.map((v, i) => Math.abs(v / reference.deletion[step][i] - 1))), 1e-8);
   within(`${step} in mccvOutlierMap, the errors of 20 splits, NumPy`, apart(errors.flat(), expected.flat()), 1e-9);
 }
+for (const [step, { held, late }] of Object.entries(reference.monitor)) {
+  const [known, new_] = [false, true].map((l) => full.take(full.ids.flatMap((_, i) => ((i % 4 === 3) === l ? [i] : []))));
+  const monitor = await pw.batchMonitor({ preprocessing: [(REFITTED[step] ?? RESHAPED[step])()], numComponents: step === "PCA" ? 3 : 2 }).fit(known);
+  const report = await monitor.compare(new_);
+  const [got, expected] = [[...monitor.limitQ, ...monitor.limitT2, ...report.q, ...report.t2], [held, held, late, late].flatMap((rows, k) => rows.map((row) => row[k % 2]))];
+  within(`${step} in batchMonitor, Q and T² held out and of new rows, NumPy`, Math.max(...got.map((v, i) => Math.abs(v - expected[i]) / Math.max(1, Math.abs(expected[i])))), 1e-8);
+  monitor.dispose();
+}
 {
   // Whole groups held out: a group centred by its own calibration mean is unseen, so every such split is skipped; by the centroid none is.
   const run = (mode) => pw.mccvOutlierMap(pw.pipeline(pw.groupCenterStep({ mode }), pw.pls({ components: 2 })), full, { numResamples: 20, groups: true });

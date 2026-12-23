@@ -514,5 +514,38 @@ console.log("\nedge cases: sizes, streams, disposal, tables");
   ok("a held-out fit that fails names the calibration row", /\brow 5 \(0-based\)/.test(error?.message), `${error?.code}: ${error?.message} ${JSON.stringify(error?.details)}`);
 }
 
+console.log("\nbatchMonitor after steps that are fitted in the extras module");
+{
+  // tools/check_contract.mjs has the numbers of every step, tools/check_combinations.mjs those of NumPy.
+  const p = 24;
+  const X = Array.from({ length: 16 }, (_, i) => Array.from({ length: p }, (_, j) => 3 + Math.sin(0.4 * j + 0.3 * i) + (i % 4) * 0.4 + 0.05 * Math.cos(i * j) + 0.01 * i));
+  const groups = X.map((_, i) => `lot ${i % 4}`);
+  const axis = Float64Array.from({ length: p }, (_, j) => 1000 + 10 * j);
+  const data = (rows, extra) => ({ ...matrix(rows), axis, ...extra });
+  const named = data(X, { groups, ids: X.map((_, i) => `S${i}`) });
+  const centred = await pw.batchMonitor({ numComponents: 2, preprocessing: [pw.groupCenterStep()] }).fit(named);
+  // The groups of new rows by name, in any order, also one spectrum at a time.
+  const few = [3, 1, 6];
+  const r = await centred.compare(data(few.map((i) => X[i]), { groups: few.map((i) => groups[i]) }));
+  same("groups are matched by name at compare(): a calibration row has its calibration distances", [Array.from(r.q), Array.from(r.t2)], [few.map((i) => centred.calibrationQ[i]), few.map((i) => centred.calibrationT2[i])]);
+  const stream = centred.stream();
+  same("and in a stream, the third argument of push()", few.map((i) => stream.push(X[i], undefined, groups[i]).q), Array.from(r.q));
+  await throws("a spectrum without its group", () => stream.push(X[0]), "INVALID_STEP");
+  await throws("a group the calibration did not have", () => centred.compare(data([X[0]], { groups: ["lot 9"] })), "INVALID_STEP", "patworks:preprocessing:UnseenGroup");
+  await throws("calibration spectra without groups", () => pw.batchMonitor({ preprocessing: [pw.groupCenterStep()] }).fit(data(X)), "INVALID_STEP");
+  await throws("one group name too few", () => pw.batchMonitor({ preprocessing: [pw.groupCenterStep()] }).fit(data(X, { groups: groups.slice(1) })), "INVALID_INPUT");
+  await throws("a group with one row, held out", () => pw.batchMonitor({ preprocessing: [pw.groupCenterStep()] }).fit(data(X, { groups: groups.map((g, i) => (i ? g : "alone")) })), "INVALID_STEP", "patworks:preprocessing:UnseenGroup");
+  const imputed = await pw.batchMonitor({ preprocessing: [pw.fittedImputerStep()] }).fit(X);
+  same("rows without an axis, behind fittedImputerStep(): the monitor of complete spectra", Array.from(imputed.limitQ), Array.from((await pw.batchMonitor().fit(X)).limitQ));
+  await throws("spectra with gaps, as in PATworks", () => imputed.compare([X[0].map((v, j) => (j ? v : NaN))]), "NON_FINITE", "MATLAB:validators:mustBeFinite");
+  const scores = await pw.batchMonitor({ numComponents: 3, preprocessing: [pw.pca({ numComponents: 3 })] }).fit(named);
+  same("the variables behind pca() are numbered from 1", Array.from(scores.axis), [1, 2, 3]);
+  const cropped = await pw.batchMonitor({ preprocessing: [pw.step("SIMCADerivative", { window: 5 })] }).fit(named);
+  ok("behind SIMCADerivative the monitor's axis is the cropped one", cropped.axis.length < p && cropped.axis.every((v) => axis.includes(v)), `${cropped.axis.length} of ${p}`);
+  await throws("a wrong option of such a step, at once", () => pw.batchMonitor({ preprocessing: [pw.step("SNIPBaseline", { windowSize: -1 })] }), "INVALID_STEP");
+  await throws("nuisance spectra on another axis", () => pw.batchMonitor({ preprocessing: [pw.epo({ xExternal: new pw.Dataset({ ids: ["a", "b", "c"], X: Float64Array.from(X.slice(0, 3).flat()), y: [0, 0, 0], axis: axis.map((v) => v + 1), axisUnit: "nm", roles: ["calibration", "calibration", "calibration"] }), numComponents: 1 })] }).fit(named), "AXIS_MISMATCH");
+  await throws("OSC learns from reference values", () => pw.batchMonitor({ preprocessing: [pw.osc()] }), "UNSUPPORTED_PIPELINE");
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nAll monitoring checks passed.");
 process.exit(failures ? 1 : 0);

@@ -17,7 +17,7 @@ use patworks_core::batch_monitor::{BatchMonitor, BatchMonitorOptions, LimitMetho
 use patworks_core::control_chart::{ChartOptions, ResidualControlChart};
 use patworks_core::json::Value as Json;
 use patworks_core::kalman::{kalman_filter, KalmanModel, KalmanOptions, ModelInput};
-use patworks_core::pipeline::Preprocessing;
+use patworks_core::supervised_pipeline::Chain;
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -46,11 +46,6 @@ fn monitor_options(o: &Value) -> BatchMonitorOptions {
         } else {
             LimitMethod::CrossValidated
         },
-        preprocessing: if o["msc"].as_bool().unwrap() {
-            Preprocessing::from_json(&Json::parse(r#"[{"step":"MSC"}]"#).unwrap()).unwrap()
-        } else {
-            Preprocessing::default()
-        },
     }
 }
 
@@ -58,7 +53,13 @@ fn monitor_options(o: &Value) -> BatchMonitorOptions {
 /// difference of the distances.
 fn check_monitor(label: &str, cal: &Mat, batches: &Value, case: &Value) -> f64 {
     let options = monitor_options(&case["options"]);
-    let monitor = BatchMonitor::fit(&options, cal, None).unwrap();
+    let steps = if case["options"]["msc"].as_bool().unwrap() {
+        r#"[{"step":"MSC"}]"#
+    } else {
+        "[]"
+    };
+    let chain = Chain::from_json(&Json::parse(steps).unwrap()).unwrap();
+    let monitor = BatchMonitor::fit_after(&options, &chain, cal, None, None).unwrap();
     let rel = 1e-10;
     let worst = std::cell::Cell::new(0.0f64);
     let rel_diff = |what: &str, a: &[f64], e: &[f64]| {
@@ -179,7 +180,7 @@ fn check_monitor(label: &str, cal: &Mat, batches: &Value, case: &Value) -> f64 {
             for prefix in prefixes {
                 let rows = f(prefix, "rows") as usize;
                 while done < rows {
-                    let row = stream.push(&monitor, x.row(done)).unwrap();
+                    let row = stream.push(&monitor, x.row(done), None).unwrap();
                     assert_eq!(row.q, r.q[done], "stream q equals compare");
                     done += 1;
                 }

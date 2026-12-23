@@ -480,7 +480,11 @@ console.log("API");
       await refusedAs(`${step.op} in a plsda() pipeline`, "plsda()", step, async () => pw.pipeline(step, pw.plsda({ components: 2 })));
       await refusedAs(`${step.op} in a plsdaPathSearch candidate`, "plsdaPathSearch", step, () => pw.plsdaPathSearch([[pw.snv()], [step]], [1, 2], classes, { folds: 5 }));
     }
-    await refusedAs(`${step.op} in batchMonitor's preprocessing`, "batchMonitor()", step, async () => pw.batchMonitor({ preprocessing: [pw.snv(), step] }));
+    if (step.op === "SPASelector") {
+      const monitor = await pw.batchMonitor({ preprocessing: [pw.snv(), step] }).fit(cal);
+      truth("SPASelector in batchMonitor's preprocessing: it learns no response, and the monitor keeps its variables", monitor.axis.length === step.numVariables && monitor.limitQ.every(Number.isFinite), `${monitor.axis.length} variables`);
+      monitor.dispose();
+    } else await refusedAs(`${step.op} in batchMonitor's preprocessing`, "batchMonitor()", step, async () => pw.batchMonitor({ preprocessing: [pw.snv(), step] }));
     const f = await pw.pipeline(pw.snv(), step, pw.pls({ components: 2 })).fit(cal);
     if (["VIPSelector", "SRSelector", "FoldPLSSelector"].includes(step.op)) {
       // PATworks (influenceRefit) takes no step there that keeps a fitted model.

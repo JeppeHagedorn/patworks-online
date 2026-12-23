@@ -2248,9 +2248,14 @@ const FEATURES = {
 function chainRows(preprocessor, X, dataset) {
   const names = preprocessor?.prepGroupNames;
   if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
-  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
+  return preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups));
+}
+
+/** The codes of `groups` (or none) in the order `names` that a fit gave them; a group it did not see gets a new one. */
+function fittedGroupCodes(names, groups) {
+  if (!names || !groups) return new Uint32Array(0);
   const codes = new Map(names.map((g, k) => [g, k]));
-  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
+  return Uint32Array.from(groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
 }
 
 /**
@@ -21460,12 +21465,15 @@ function monitoringError(error, fallback = "MONITORING_FAILED") {
 
 const failWith = (id, message) => monitoringError(new Error(`${message} (${id})`));
 
-function monitoringCall(run) {
+/** `chainOf`: the spectra a chain of steps runs on, whose errors are typed as in a pipeline. */
+function monitoringCall(run, chainOf) {
   requireEngine();
   try {
     return run();
   } catch (error) {
-    throw monitoringError(error);
+    const typed = monitoringError(error);
+    if (chainOf && /^patworks:(?!monitoring:|estimator:)/.test(typed.details?.id ?? "")) throw preprocessError(error, { ...chainOf, ids: chainOf.ids ?? [] }, null, "FIT_FAILED");
+    throw typed;
   }
 }
 
@@ -21529,7 +21537,7 @@ function rowsOf(data, rows, cols) {
 function spectraInput(input, what) {
   if (Array.isArray(input)) {
     const m = monitorMatrixInput(input, what);
-    return { X: Float64Array.from(m.data), rows: m.rows, cols: m.cols, axis: null, ids: null };
+    return { X: Float64Array.from(m.data), rows: m.rows, cols: m.cols, axis: null, ids: null, groups: null };
   }
   if (!input || !input.X) throw new PatworksError("INVALID_INPUT", `${what} must be a dataset, { X, rows, cols } or a list of rows.`);
   if (!(input.X instanceof Float64Array) && !Array.from(input.X).every((v) => v === null || isNumber(v))) {
@@ -21540,7 +21548,9 @@ function spectraInput(input, what) {
   if (!Number.isInteger(rows) || !Number.isInteger(cols) || input.X.length !== rows * cols) {
     throw new PatworksError("INVALID_INPUT", `${what}: X must hold rows x cols values.`);
   }
-  return { X: Float64Array.from(input.X, nanOf), rows, cols, axis: input.axis ? Array.from(input.axis) : null, ids: input.ids ?? null };
+  const groups = input.groups ? Array.from(input.groups) : null;
+  if (groups && groups.length !== rows) throw new PatworksError("INVALID_INPUT", `${what}: groups must name the group of every row.`);
+  return { X: Float64Array.from(input.X, nanOf), rows, cols, axis: input.axis ? Array.from(input.axis) : null, axisUnit: input.axisUnit, ids: input.ids ?? null, groups };
 }
 
 // Spectra must be finite (NaN, null and infinities are NON_FINITE, as for
@@ -21568,7 +21578,8 @@ const BATCH_MONITOR_OPTIONS = ["numComponents", "numBins", "confidence", "pseudo
  * patworks.monitoring.BatchMonitor: does a new batch of spectra still look
  * like the calibration? `fit(calibration)` learns, from the calibration
  * rows only, an optional preprocessing chain (`preprocessing: [pw.snv(), …]`,
- * refitted in every held-out fit), per-variable means and SDs, a PCA of the
+ * refitted in every held-out fit: any step that learns no reference values
+ * and holds no fitted model, on the rows' groups if it reads them), per-variable means and SDs, a PCA of the
  * standardised data (numComponents, capped at n - 1 and p), histogram bins
  * and empirical Q and T² limits: "crossvalidated" (default) takes the
  * ceil(confidence (n + 1))-th smallest held-out distance (leave-one-out up
@@ -21594,8 +21605,10 @@ export function batchMonitor(options = {}) {
   for (const key of ["numComponents", "numBins", "confidence", "pseudoCount", "psiThreshold", "meanShiftThreshold"]) {
     if (!isNumber(resolved[key])) throw new PatworksError("INVALID_OPTION", `${key} must be a number; got ${shown(resolved[key])}.`);
   }
-  const stepsJson = steps.length ? engineSteps(steps) : "[]";
-  monitoringCall(() => engine.checkBatchMonitorOptions(stepsJson, resolved.numComponents, resolved.numBins, resolved.confidence, resolved.pseudoCount, resolved.psiThreshold, resolved.meanShiftThreshold));
+  // Steps with nuisance spectra, branches and the like are checked by resolveSteps; the plain ones with the options.
+  const chained = steps.some((s) => declared(s).item !== "plain");
+  if (chained) resolveSteps(steps);
+  monitoringCall(() => engine.checkBatchMonitorOptions(chained ? "[]" : engineSteps(steps), resolved.numComponents, resolved.numBins, resolved.confidence, resolved.pseudoCount, resolved.psiThreshold, resolved.meanShiftThreshold));
   const settings = Object.freeze({ ...resolved, preprocessing: steps.slice() });
   return Object.freeze({
     options: settings,
@@ -21603,8 +21616,10 @@ export function batchMonitor(options = {}) {
       const run = async function (calibration) {
         const data = spectraInput(calibration, "The calibration spectra");
         monitorFiniteSpectra(data, "The calibration spectra");
-        const model = monitoringCall(() =>
-          xengine().BatchMonitorModel.fit(stepsJson, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution"),
+        const { json, data: nuisance, shapes } = chainPayload(settings.preprocessing, { ...data, axis: data.axis ?? [] });
+        const model = monitoringCall(
+          () => xengine().BatchMonitorModel.fit(json, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution", groupCodes(data), nuisance, shapes),
+          chained && data,
         );
         return monitoringCall(() => new FittedBatchMonitor(model, settings, data));
       };
@@ -21659,7 +21674,12 @@ class FittedBatchMonitor {
     this.axis = Float64Array.from(s.axis);
     this.inputAxis = data.axis;
     this.inputColumns = data.cols;
+    this.groupNames = data.groups && [...new Set(data.groups)];
     this.warnings = s.warnings;
+  }
+
+  get #chained() {
+    return this.options.preprocessing.some((s) => declared(s).item !== "plain");
   }
 
   #check(data) {
@@ -21674,12 +21694,14 @@ class FittedBatchMonitor {
     const data = spectraInput(batch, "The new spectra");
     this.#check(data);
     monitorFiniteSpectra(data, "The new spectra");
-    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows)), data.ids);
+    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows, fittedGroupCodes(this.groupNames, data.groups)), this.#chained && data), data.ids);
   }
 
   /**
-   * New spectra one at a time: push(spectrum, id?) checks the spectrum as
-   * compare() does and returns its { index, q, t2, qExceeded, t2Exceeded,
+   * New spectra one at a time: push(spectrum, id?, group?) checks the
+   * spectrum as compare() does (`group`: the name of its group, for steps
+   * that read one; a filter along the samples sees this spectrum alone) and
+   * returns its { index, q, t2, qExceeded, t2Exceeded,
    * alarm }; summary() gives the batch-level part of compare() of the
    * spectra so far (psi, standardizedMeanShift, psiFlag, meanShiftFlag,
    * batchBinCounts, samples, and how many spectra exceeded each limit; PSI
@@ -21690,15 +21712,16 @@ class FittedBatchMonitor {
   stream() {
     this.#check({ cols: this.inputColumns });
     let stream = monitoringCall(() => this.model.stream());
+    const [names, chained] = [this.groupNames, this.#chained];
     const limits = { qLimit: this.qLimit, t2Limit: this.t2Limit, definedT2: this.definedT2 };
     return {
-      push(spectrum, id) {
+      push(spectrum, id, group) {
         const live = liveHandle(stream, "batch monitor stream");
         if (!ArrayBuffer.isView(spectrum) && !Array.isArray(spectrum)) throw new PatworksError("INVALID_INPUT", "push takes one spectrum: a list of numbers.");
         const m = monitorMatrixInput([spectrum], "The spectrum");
         const data = { X: Float64Array.from(m.data), rows: 1, cols: m.cols, ids: id === undefined ? null : [id] };
         monitorFiniteSpectra(data, "The new spectra");
-        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X));
+        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X, fittedGroupCodes(names, group === undefined ? null : [group])), chained && data);
         const out = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
         if (id !== undefined) out.id = id;
         return { ...out, alarm: out.qExceeded || out.t2Exceeded };

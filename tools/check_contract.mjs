@@ -687,6 +687,7 @@ for (const s of Object.keys(STEPS)) {
  */
 const relative = (a, b) => (Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b)) ? 0 : Math.abs(a - b) / Math.max(Math.abs(b), 1e-300));
 const rmse = (predicted) => Math.sqrt(predicted.reduce((sum, v, i) => sum + (v - full.y[i]) ** 2, 0) / n);
+const [arriving, monitored] = [true, false].map((late) => full.ids.flatMap((_, i) => (i % 4 === 3 === late ? [i] : [])));
 const deletionRows = full.ids.flatMap((_, i) => (i % 5 === 4 ? [] : [i]));
 const REFITS = {
   /** Every window with every count is a pipeline of the steps, the window and pls(). */
@@ -749,6 +750,35 @@ const REFITS = {
         return out;
       };
       return [...(await deleted(full, [1, 2])), ...(await deleted(full.take(deletionRows), [2]))];
+    },
+  },
+  /** The steps fitted alone, and a monitor without steps on what they give: of all rows but one for the held-out distances, of all of them for the comparison and the stream of others. */
+  batchMonitor: {
+    limit: 1e-12,
+    run: async (steps) => {
+      const m = await pw.batchMonitor({ preprocessing: steps, numComponents: 2 }).fit(full.take(monitored));
+      const r = await m.compare(full.take(arriving));
+      const stream = m.stream();
+      const streamed = arriving.map((i) => stream.push(full.X.subarray(i * full.cols, (i + 1) * full.cols), full.ids[i], full.groups[i]));
+      const { psi, standardizedMeanShift } = stream.summary();
+      const alone = [...streamed.map((v) => v.q), ...streamed.map((v) => v.t2), ...psi, ...standardizedMeanShift];
+      const numbers = [...m.limitQ, ...m.limitT2, ...m.calibrationQ, ...r.q, ...r.t2, ...r.psi, ...r.standardizedMeanShift];
+      // A filter along the samples sees one spectrum at a time in the stream.
+      const acrossRows = steps.some((step) => step.dimension === 1);
+      return { numbers: acrossRows || JSON.stringify(alone) === JSON.stringify([...r.q, ...r.t2, ...r.psi, ...r.standardizedMeanShift]) ? numbers : [] };
+    },
+    hand: async (steps) => {
+      const after = async (rows, others) => {
+        const fitted = steps.length ? await pw.fitSteps(steps, full.take(rows)) : null;
+        const [known, asked] = await Promise.all([rows, others].map(async (r) => ({ rows: r.length, X: (fitted ? await fitted.transform(full.take(r)) : full.take(r)).X })));
+        fitted?.dispose();
+        const m = await pw.batchMonitor({ numComponents: 2, limitMethod: "resubstitution" }).fit(known);
+        return { m, r: await m.compare(asked) };
+      };
+      const out = [];
+      for (const i of monitored) out.push((await after(monitored.filter((k) => k !== i), [i])).r);
+      const { m, r } = await after(monitored, arriving);
+      return [...out.map((v) => v.q[0]), ...out.map((v) => v.t2[0]), ...m.calibrationQ, ...r.q, ...r.t2, ...r.psi, ...r.standardizedMeanShift];
     },
   },
 };

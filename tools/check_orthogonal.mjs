@@ -462,8 +462,12 @@ for (const s of [pw.osc(), pw.epo(), pw.glsw()]) {
   const r = await outcome(async () => pw.preprocess(cal, [pw.snv(), s]));
   truth(`${s.op} in preprocess(): INVALID_OPTION naming the orthogonal filters`, r.error?.code === "INVALID_OPTION" && /an orthogonal filter \(OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW\) does: use it in a pipeline/.test(r.error.message), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
 }
-// batchMonitor's preprocessing runs plain steps: a filter is refused when it is built, naming it.
-for (const s of [pw.osc(), pw.epo({ xExternal: external }), pw.glsw()]) {
+// batchMonitor has no reference values: a filter that learns from them is refused when it is built, the others run (tools/check_contract.mjs has the numbers).
+for (const s of [pw.epo({ xExternal: external }), pw.glsw({ xExternal: external })]) {
+  const r = await outcome(() => pw.batchMonitor({ preprocessing: [pw.snv(), s] }).fit(cal));
+  truth(`${s.op} in batchMonitor's preprocessing: held-out distances of every row`, !!r.value && r.value.limitQ.length === cal.rows && r.value.limitQ.every((v) => v > 0), r.error ? `${r.error.code}: ${r.error.message}` : "");
+}
+for (const s of [pw.osc(), pw.oplsFilter(), pw.directOrthogonalization()]) {
   const r = await outcome(async () => pw.batchMonitor({ preprocessing: [pw.snv(), s] }));
   truth(`${s.op} in batchMonitor's preprocessing: UNSUPPORTED_PIPELINE naming it`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${s.op} is not available in batchMonitor():`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
 }
@@ -519,7 +523,7 @@ for (const s of [pw.osc(), pw.epo({ xExternal: external }), pw.glsw()]) {
   const nested = await outcome(() => pw.nestedValidate((train, inner) => pw.gridSearch((s) => pw.pipeline(pw.osc({ numComponents: s.k }), pw.pls({ components: 2 })), { k: [1, 2] }, train, inner), cal, { method: "venetian", folds: 4 }));
   truth("nestedValidate of a gridSearch over OSC + pls(): every row predicted, a finite score", !!nested.value && nested.value.predictions.values.every(Number.isFinite) && Number.isFinite(nested.value.score), nested.error?.message);
   // The refusal elsewhere names pipelines and workflows the filters work in.
-  const elsewhere = await outcome(async () => pw.batchMonitor({ preprocessing: [pw.osc()] }));
+  const elsewhere = await outcome(() => pw.plsdaPathSearch([[pw.osc()]], [1, 2], new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (i % 2 ? "a" : "b")) }), { folds: 4 }));
   truth("the filters' refusal names the pipelines and workflows they work in", elsewhere.error?.code === "UNSUPPORTED_PIPELINE" && /work in pls\(\), pcr\(\), mlr\(\), huberPls\(\), kernelPls\(\), locallyWeightedPls\(\), lssvm\(\) and sport\(\) pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate/.test(elsewhere.error.message), elsewhere.error?.message);
   for (const [name, model] of [["lssvm", () => pw.lssvm({ gamma: 10 })], ["sport", () => pw.sport({ views: [[], [pw.snv()]], components: [2, 2] })]]) {
     const t = pw.pipeline(pw.osc({ numComponents: 1 }), model());
