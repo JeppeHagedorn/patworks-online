@@ -318,6 +318,25 @@ for (const c of R.designSpace) {
   check(`${c.name}: ${many} draws against the exact t, worst ${w.toFixed(2)} of at most 4.5 standard errors`, w < 4.5);
 }
 
+{
+  const runs = range(12).map((i) => ({ x1: (i % 3) - 1 }));
+  const noise = range(12).map((i) => Math.sin(5 * i));
+  const [a, b] = [noise.map((e) => 1e9 + 1e3 * e), noise.map((e, i) => 1 + e + 0.01 * Math.cos(i))];
+  const fit = (y) => pw.doe.fitResponseSurface(unit(1), runs, y);
+  const o = { gridSize: 5, numSimulations: 2000 };
+  const open = await designSpaceMC(await fit(a), [[0, null]], o);
+  const least = await designSpaceMC(await fit(a.map((v) => -v)), [[null, 0]], o);
+  check("null is no limit, however large the response", [...open.jointProbability.X, ...least.jointProbability.X].every((p) => p === 1) && open.specs[0][1] === Infinity && least.specs[0][0] === -Infinity);
+  // Correlated responses: one model draws them together, separate models do
+  // not and, as in PATworks, give no warning (README and help say so).
+  const limits = [[1e9, null], [1, null]];
+  const together = await designSpaceMC(await fit(a.map((v, i) => [v, b[i]])), limits, o);
+  const apart = await designSpaceMC([await fit(a), await fit(b)], limits, o);
+  const gain = (ds) => Math.max(...ds.jointProbability.X.map((p, i) => Math.abs(p - ds.marginalProbability[0].X[i] * ds.marginalProbability[1].X[i])));
+  check(`one model: the joint probability is up to ${gain(together).toFixed(2)} from the product of the two; separate models: ${gain(apart).toFixed(2)}`, gain(together) > 0.15 && gain(apart) < 0.05);
+  same("neither warns", [together.warnings, apart.warnings], [[], []]);
+}
+
 section("PATworks' tests of designSpaceMC");
 {
   const c = P.designSpace.designSpaceJointProbabilityUsesResidualCovariance;
@@ -343,10 +362,16 @@ section("PATworks' tests of designSpaceMC");
   check("the simulated means are the model's predictions, within 5 standard errors", range(625).every((k) => Math.abs(at(Math.floor(k / 25), k % 25)) < 5 / Math.sqrt(2000)));
   const best = J.X.indexOf(Math.max(...J.X));
   check("the best point lies at its cell of the grid", J.X[best] === ds.bestOperatingPoint.jointProbability && J.X[ds.axis2.indexOf(ds.bestOperatingPoint.Speed) * 25 + ds.axis1.indexOf(ds.bestOperatingPoint.Temperature)] === J.X[best]);
-  const m0 = ds.marginalProbability[0].X;
-  const mean = m0.reduce((a, b) => a + b) / 625;
-  const s0 = ds.summaryTable[0];
-  check("the summary: mean, least and largest marginal probability", s0.cqa === "Assay" && s0.lsl === 95 && s0.usl === 102 && Math.abs(s0.meanGridCompliance - mean) < 1e-12 && s0.minGridCompliance === Math.min(...m0) && s0.maxGridCompliance === Math.max(...m0));
+  c.specs.forEach(([low, high], r) => {
+    const m = ds.marginalProbability[r].X;
+    const mean = m.reduce((a, b) => a + b) / 625;
+    const { cqa, lsl, usl, meanGridCompliance, minGridCompliance, maxGridCompliance } = ds.summaryTable[r];
+    check(`the summary of ${ds.responseNames[r]}: its limits; mean, least and largest marginal probability`, cqa === ds.responseNames[r] && lsl === num(low ?? -Infinity) && usl === num(high ?? Infinity) && Math.abs(meanGridCompliance - mean) < 1e-12 && minGridCompliance === Math.min(...m) && maxGridCompliance === Math.max(...m));
+  });
+  // Another limit than the default: more points, by the same draws.
+  const lower = await designSpaceMC([model], c.specs, { ...c.options, minProbability: 0.6 });
+  const within = lower.jointProbability.X.filter((p) => p >= 0.6).length;
+  check(`minProbability 0.6: ${within} points inside, ${Math.round(625 * ds.designSpaceFraction)} at 0.9`, lower.minProbability === 0.6 && lower.jointProbability.X.every((p, i) => p === J.X[i] && lower.inDesignSpace.X[i] === Number(p >= 0.6)) && lower.designSpaceFraction === within / 625 && within > 625 * ds.designSpaceFraction);
 }
 {
   const c = P.designSpace.designSpaceClosesUnvariedMixtureFactors;
@@ -411,9 +436,12 @@ section("Refusals");
   await refused("a model without residual degrees of freedom", ds(saturated, [0, 1]), "InsufficientDFE", "FIT_FAILED");
   await refused("one name for two responses", ds(model, c.specs, { responseNames: ["one"] }), "ResponseNames");
   for (const plotFactors of [3, [1, 1], 0, 1.5, "speed", [null], ["Speed", "Temperature", "Speed"]]) await refused(`plotFactors ${JSON.stringify(plotFactors)}`, ds(model, c.specs, { plotFactors }), "InvalidPlotFactors");
-  for (const [what, fixedValues] of [["a misspelled name", { speed: 200 }], ["a plotted factor", { Temperature: 60 }], ["a label for a number", { Speed: "fast" }], ["a list", { Speed: [200] }], ["NaN", { Speed: NaN }], ["null", { Speed: null }], ["an array", [200]]]) {
+  for (const [what, fixedValues] of [["a misspelled name", { speed: 200 }], ["a plotted factor", { Temperature: 60 }], ["a label for a number", { Speed: "fast" }], ["a list", { Speed: [200] }], ["NaN", { Speed: NaN }], ["null", { Speed: null }], ["an array", [200]], ["a Map", new Map([["Speed", 200]])], ["a misspelled Map", new Map([["speed", 200]])], ["a Date", new Date(0)], ["an object that inherits its values", Object.create({ Speed: 200 })]]) {
     await refused(`fixedValues: ${what}`, ds(model, c.specs, { plotFactors: "Temperature", fixedValues }), "FixedValues");
   }
+  check("fixedValues without a prototype is a plain object too", (await ds(model, c.specs, { plotFactors: "Temperature", fixedValues: Object.assign(Object.create(null), { Speed: 200 }) })()).gridTable.every((r) => r.Speed === 200));
+  await refused("a list of limits with a hole", ds(model, [c.specs[0], , c.specs[1]]), "InvalidSpecs");
+  await refused("a list of models with a hole", ds([, model], c.specs), "InvalidModels");
   await refused("a fixed value outside the bounds", ds(model, c.specs, { plotFactors: 1, fixedValues: { Speed: 301 } }), "FactorBounds");
   await refused("251 x 251 points, 50000 draws, two responses", ds(model, c.specs, { gridSize: 251, numSimulations: 50000 }), "TooLarge", "TOO_LARGE");
   for (const [option, value, id] of [["gridSize", 4, "mustBePositive"], ["gridSize", 252, "mustBeLessThanOrEqual"], ["numSimulations", 99, "mustBePositive"], ["mode", "future", "mustBeMember"], ["minProbability", 1, "mustBeGreaterThan"]]) await refused(`${option} ${value}`, ds(model, c.specs, { [option]: value }), `MATLAB:validators:${id}`);
@@ -432,6 +460,23 @@ section("The constraint function");
   const thrown = await outcome(() => design(s, { constraint: () => { throw own; } }));
   check("an exception it throws comes back unchanged", thrown.error === own);
   for (const [what, constraint] of [["one boolean", () => true], ["too few", () => [true]], ["numbers", (r) => r.map(() => 1)], ["a promise", async (r) => r.map(() => true)]]) await refused(`it returns ${what}`, () => design(s, { constraint }), "Constraint");
+  // An array filled by index, with holes where a run is not allowed: not one boolean per run.
+  const holes = (runs) => Object.assign(Array(runs.length), { 0: true, 1: true, 2: true });
+  await refused("it returns an array with holes", () => design(s, { constraint: holes }), "Constraint");
+  await refused("the same for D-optimal candidates", () => design(unit(2), { family: "d-optimal", numRuns: 3, constraint: holes }), "Constraint");
+  const line = await pw.doe.fitResponseSurface(unit(1), [-1, 0, 0, 1].map((x1) => ({ x1 })), [1, 2, 2.1, 3]);
+  const settings = [-1, 0, 0.5, 1].map((x1) => ({ x1 }));
+  await refused("and for optimizeCandidates", () => pw.doe.optimizeCandidates(line, settings, { bounds: [[0, 4]], constraint: holes }), "Constraint");
+  // A refused promise that fails later must not end the process as an unhandled rejection.
+  const unhandled = [];
+  const listen = (reason) => unhandled.push(reason.message);
+  process.on("unhandledRejection", listen);
+  const failing = async () => { throw new Error("inner"); };
+  await refused("it returns a promise that fails", () => design(s, { constraint: failing }), "Constraint");
+  await refused("so for optimizeCandidates", () => pw.doe.optimizeCandidates(line, settings, { bounds: [[0, 4]], constraint: failing }), "Constraint");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off("unhandledRejection", listen);
+  same("and its own failure is handled", unhandled, []);
   check("a promise is named in the message", /async/.test((await outcome(() => design(s, { constraint: async () => [] }))).error.message));
   await refused("it is not a function", () => design(s, { constraint: true }), "Constraint");
   await refused("it rejects a centre run", () => design(unit(2), { centerPoints: 1, constraint: (runs) => runs.map((r) => r.x1 !== 0) }), "InfeasibleForcedRun");
@@ -465,6 +510,17 @@ section("Provenance, explicit terms, units");
     startsAtBest: 10,
     unfinishedStarts: 0,
   });
+  const other = await design(s, { family: "d-optimal", numRuns: 5, numStarts: 17, maxCandidates: 60, avoidDuplicates: false });
+  same("algorithmSettings are the options given", other.provenance.algorithmSettings, { generators: "", mixtureDegree: 3, numTries: 17, numStarts: 17, avoidDuplicates: false, maxCandidates: 60 });
+  // A simplex lattice {3, m} has (m + 1)(m + 2) / 2 blends, every part a multiple of 1 / m.
+  const blend = pw.doe.factorSchema(["A", "B", "C"], { types: Array(3).fill("mixture") });
+  for (const mixtureDegree of [1, 2, 5]) {
+    const lattice = await design(blend, { family: "mixture", mixtureDegree });
+    const size = ((mixtureDegree + 1) * (mixtureDegree + 2)) / 2;
+    const whole = new Set(rowsOf(blend, lattice.physicalRuns).filter((r) => r.every((v) => Math.abs(v * mixtureDegree - Math.round(v * mixtureDegree)) < 1e-12)).map((r) => r.map((v) => Math.round(v * mixtureDegree)).join(" ")));
+    same(`mixtureDegree ${mixtureDegree}: the ${size} blends of the simplex lattice`, [lattice.physicalRuns.length, whole.size, lattice.provenance.algorithmSettings.mixtureDegree], [size, size, mixtureDegree]);
+    same("  the model leaves out the last part of the mixture, and says so", [lattice.modelInfo.droppedMixtureFactors, lattice.diagnostics.droppedMixtureFactors, lattice.diagnostics.termNames], [["C"], ["C"], ["Intercept", "A", "B"]]);
+  }
   const terms = [[0, 0], [1, 0], [0, 1], [2, 0]];
   const curved = await design(s, { family: "d-optimal", numRuns: 6, terms });
   same("explicit terms: three levels of T in both categories", [curved.terms, curved.modelInfo.termNames, curved.diagnostics.numTerms, new Set(curved.physicalRuns.map((r) => r.T)).size], [terms, ["Intercept", "T", "Cat=Q", "T^2"], 4, 3]);
@@ -479,6 +535,7 @@ section("Provenance, explicit terms, units");
 section("Progress and stopping");
 {
   const s = unit(5);
+  const small = unit(2);
   const big = { family: "d-optimal", numRuns: 26, model: "quadratic", numStarts: 400 };
   const events = [];
   const watched = await design(s, { ...big, onProgress: async (e) => void events.push(e) });
@@ -501,9 +558,37 @@ section("Progress and stopping");
   const half = await outcome(() => designSpaceMC(model, c.specs, { ...o, numSimulations: 100000, onProgress: () => { throw stop; } }));
   check("a callback that throws ends the draws", half.error === stop);
 
-  // The size of the engine's steps changes nothing: one unit at a time.
+  // Few points and many residual degrees of freedom: the draws of the
+  // variance are work too, 2e7 numbers here, reported every 5e6.
+  const x = range(1002).map((i) => ({ x1: (i % 3) - 1 }));
+  const many = await pw.doe.fitResponseSurface(unit(1), x, x.map((r, i) => r.x1 + Math.sin(i)));
+  let reports = 0;
+  await designSpaceMC(many, [[0, null]], { gridSize: 5, numSimulations: 20000, onProgress: () => void reports++ });
+  check(`5 points, ${many.dfe} degrees of freedom, 20,000 draws: ${reports} reports, at least 4`, many.dfe === 1000 && reports >= 4);
+
   const engine = await import("../web/pkg/patworks_extra.js");
-  const small = unit(2);
+  // The engine's memory is given back once, whether a run ends or is stopped.
+  for (const [Engine, run] of [
+    [engine.DesignPlanner, (onProgress) => design(small, { family: "d-optimal", numRuns: 6, onProgress })],
+    [engine.DesignSpaceRun, (onProgress) => designSpaceMC(many, [[0, null]], { gridSize: 5, numSimulations: 100, onProgress })],
+  ]) {
+    const { free } = Engine.prototype;
+    let freed = 0;
+    Engine.prototype.free = function () {
+      freed++;
+      free.call(this);
+    };
+    const counts = [];
+    for (const onProgress of [() => {}, () => { throw stop; }]) {
+      freed = 0;
+      const { error } = await outcome(() => run(onProgress));
+      counts.push([freed, error === stop]);
+    }
+    Engine.prototype.free = free;
+    same(`${Engine.name}: freed once when it ends and once when it is stopped`, counts, [[1, false], [1, true]]);
+  }
+
+  // The size of the engine's steps changes nothing: one unit at a time.
   const options = { family: "d-optimal", numRuns: 6, replicates: 1, centerPoints: 0, model: "quadratic", terms: null, generators: "", mixtureDegree: 3, numStarts: 10, avoidDuplicates: true, maxCandidates: 50000, randomize: true, blocks: null, hardToChange: [], seed: 7 };
   const byStep = (work) => {
     const planner = new engine.DesignPlanner(small.engineJSON(), JSON.stringify(options), new Float64Array(0), new Float64Array(0));

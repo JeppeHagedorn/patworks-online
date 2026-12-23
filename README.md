@@ -3670,9 +3670,17 @@ expected response).
   at P = 0.9 with the default 5,000 draws. Two seeds then differ by about
   0.006.
 - Responses of one model are drawn jointly, with DFE − q + 1 degrees of
-  freedom for q responses. With too few for that, or from separate models,
-  they are drawn independently, and `warnings` says so. `warnings` also says
-  when a spread or mean does not exist (2 or fewer degrees of freedom).
+  freedom for q responses. With too few for that they are drawn
+  independently, and `warnings` says so. `warnings` also says when a spread
+  or mean does not exist (2 or fewer degrees of freedom).
+- Responses of **separate models are always drawn independently, without a
+  warning**, as in PATworks. When the results of the same runs are
+  correlated, fit them as one model with several responses; otherwise the
+  joint probability ignores the correlation.
+- The grid covers the whole range of the plotted factors, settings that a
+  `constraint` of `design` took out of the plan included; the model
+  extrapolates there. Leave them out with the same function:
+  `constraint(ds.gridTable)`.
 - It assumes that the model is right. It is not a proof of quality for a
   regulator.
 

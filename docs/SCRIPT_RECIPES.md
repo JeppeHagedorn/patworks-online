@@ -1209,13 +1209,14 @@ try { await (await pw.featureSchema().fit(cal)).transform(reversed); } catch (e)
 
 - A D-optimal plan of 14 runs in three factors with a corner that cannot be run, 100 starts, two centre runs, and the settings of the first runs in the order to run them; the plan as a CSV file.
 - A quadratic response-surface model of two results. The results here are made up in the script; put your own in their place, one row per run in standard order.
-- The design space: at each setting, the share of simulated future runs in which both results meet their limits, and the setting where that share is largest.
+- The design space: at each setting, the share of simulated future runs in which both results meet their limits, and the setting where that share is largest. The simulation covers the whole rectangle; the settings that cannot be run are left out afterwards, because no run of the plan supports the model there.
 
 <!-- expect: plan: 14 runs \(2 centre runs\), 10 terms, rank 10, \d+ of 100 starts found the best plan -->
 <!-- expect: no run above 140 in Temperature \+ 10 pH: true -->
 <!-- expect: exported: 14 runs, first column RunID -->
 <!-- expect: fit: residual degrees of freedom 4 -->
-<!-- expect: design space: \d+\.\d % of the 41 x 41 settings have a joint probability of at least 0\.9 -->
+<!-- expect: design space: \d+\.\d % of the \d+ settings that can be run have a joint probability of at least 0\.9 -->
+<!-- expect: no setting in it above 140: true \(\d+ of 1681 settings left out\) -->
 <!-- expect: best: Temperature \d+(\.\d+)?, pH \d(\.\d+)?, Time 30: probability [01]\.\d{3} -->
 
 ```js
@@ -1246,13 +1247,16 @@ print(`fit: residual degrees of freedom ${model.dfe}`);
 
 // 4) The design space: assay 95 to 102, impurity at most 1.2, at 30 minutes
 const ds = await pw.doe.designSpaceMC(model, [[95, 102], [null, 1.2]], { responseNames: ["Assay", "Impurity"], plotFactors: ["Temperature", "pH"], fixedValues: { Time: 30 }, gridSize: 41, numSimulations: 5000 });
-print(`design space: ${(100 * ds.designSpaceFraction).toFixed(1)} % of the 41 x 41 settings have a joint probability of at least ${ds.minProbability}`);
-table(ds.summaryTable);
-const best = ds.bestOperatingPoint;
-print(`best: Temperature ${+best.Temperature.toFixed(2)}, pH ${+best.pH.toFixed(2)}, Time ${best.Time}: probability ${best.jointProbability.toFixed(3)}`);
-plot.scatter({ x: ds.gridTable.filter((_, i) => inside(i)).map((r) => r.Temperature), y: ds.gridTable.filter((_, i) => inside(i)).map((r) => r.pH), xLabel: "Temperature, degC", yLabel: "pH", title: "Settings inside the design space" });
-// gridTable lists pH fastest; the grids hold pH in rows and Temperature in columns.
-function inside(i) { return ds.inDesignSpace.X[(i % 41) * 41 + Math.floor(i / 41)] === 1; }
+// The grid is the whole rectangle: keep the settings that can be run. gridTable lists pH fastest; the grids hold pH in rows and Temperature in columns.
+const settings = ds.gridTable.map((r, i) => ({ ...r, probability: ds.jointProbability.X[(i % 41) * 41 + Math.floor(i / 41)] }));
+const canRun = allowed(settings);
+const runnable = settings.filter((_, i) => canRun[i]);
+const inside = runnable.filter((r) => r.probability >= ds.minProbability);
+print(`design space: ${((100 * inside.length) / runnable.length).toFixed(1)} % of the ${runnable.length} settings that can be run have a joint probability of at least ${ds.minProbability}`);
+print(`no setting in it above 140: ${allowed(inside).every(Boolean)} (${settings.length - runnable.length} of ${settings.length} settings left out)`);
+const best = runnable.reduce((a, b) => (b.probability > a.probability ? b : a));
+print(`best: Temperature ${+best.Temperature.toFixed(2)}, pH ${+best.pH.toFixed(2)}, Time ${best.Time}: probability ${best.probability.toFixed(3)}`);
+plot.scatter({ x: inside.map((r) => r.Temperature), y: inside.map((r) => r.pH), xLabel: "Temperature, degC", yLabel: "pH", title: "Settings inside the design space that can be run" });
 ```
 
 ## Scalers, PQN, normalization report, GroupCenter and FittedImputer

@@ -7324,7 +7324,7 @@ export const doe = Object.freeze({
       if (o.constraint !== null) {
         if (typeof o.constraint !== "function") throw w7Fail("patworks:doe:Constraint", "constraint must be a function.");
         mask = o.constraint(rows.map((r) => ({ ...r })));
-        if (!Array.isArray(mask) || mask.length !== rows.length || !mask.every((v) => typeof v === "boolean")) throw w7Fail("patworks:doe:Constraint", "constraint must return one boolean per candidate.");
+        if (!isConstraintMask(mask, rows.length)) throw w7Fail("patworks:doe:Constraint", "constraint must return one boolean per candidate.");
       }
       const original = mask.flatMap((keep, i) => (keep ? [i + 1] : []));
       if (!original.length) throw w7Fail("patworks:doe:NoFeasibleRuns", "No feasible candidates remain for optimization.");
@@ -7660,9 +7660,19 @@ async function planJSON(record, sheet) {
 // They compute on the calling thread: call them from a worker (the script
 // cell is one).
 
-/** Multiply-adds of the D-optimal search, and simulated values, between two calls of onProgress. */
+/** Multiply-adds of the D-optimal search, and numbers drawn for the design space, between two calls of onProgress. */
 const DESIGN_SEARCH_WORK = 1e8;
 const DESIGN_SPACE_WORK = 5e6;
+
+/**
+ * Whether a constraint returned `rows` booleans; a hole in the array is not
+ * one (`every` alone would skip it). A promise is no answer either: its own
+ * rejection is handled here, so that only the refusal is seen.
+ */
+function isConstraintMask(mask, rows) {
+  if (typeof mask?.then === "function") mask.then(undefined, () => {});
+  return Array.isArray(mask) && mask.length === rows && Array.from(mask).every((v) => typeof v === "boolean");
+}
 
 const DESIGN_FAMILIES = ["full-factorial", "fractional-factorial", "central-composite", "box-behnken", "latin-hypercube", "d-optimal", "mixture"];
 
@@ -7838,7 +7848,7 @@ async function planDesign(schema, options = {}) {
   const constraint = (values, rows) => {
     try {
       const mask = o.constraint(physicalRows(schema, values, rows));
-      if (!Array.isArray(mask) || mask.length !== rows || !mask.every((v) => typeof v === "boolean")) {
+      if (!isConstraintMask(mask, rows)) {
         throw w7Fail("patworks:doe:Constraint", `constraint gets every run at once and must return an array of one boolean per run${typeof mask?.then === "function" ? "; an async function cannot be used" : ""}.`);
       }
       return Uint8Array.from(mask);
@@ -7921,7 +7931,7 @@ async function planDesign(schema, options = {}) {
  *                   (the first two that are not categories)
  *   fixedValues     { name: value } of the others (the middle of their
  *                   bounds, the first label); a name that is not a factor,
- *                   or is plotted, is refused
+ *                   or is plotted, is refused, and so is a Map
  *   gridSize        points per factor, 5 to 251 (41)
  *   numSimulations  draws, 100 or more (5000)
  *   mode            "predictive" (one future run meets the limits) or
@@ -7947,7 +7957,10 @@ async function planDesign(schema, options = {}) {
  * models are drawn independently. Where a mixture cannot be closed within
  * its bounds the point is not feasible: probability 0, mean and SD NaN, its
  * gridTable row a copy of the first feasible one, and it counts in
- * designSpaceFraction.
+ * designSpaceFraction. The grid covers the whole range of the plotted
+ * factors: settings that a constraint of design() took out of the plan are
+ * in it, and the model extrapolates there. Leave them out of the result
+ * with the same function, constraint(ds.gridTable).
  */
 async function simulateDesignSpace(models, specs, options = {}) {
   const what = "designSpaceMC()";
@@ -7960,18 +7973,19 @@ async function simulateDesignSpace(models, specs, options = {}) {
   if (!(o.minProbability > 0 && o.minProbability < 1)) throw w7Fail("MATLAB:validators:mustBeGreaterThan", `minProbability of ${what} must be between 0 and 1 (exclusive); got ${shown(o.minProbability)}.`);
   designSeed(o.seed, what);
   const onProgress = callback(o.onProgress, "onProgress");
-  const list = Array.isArray(models) ? models : [models];
+  const list = Array.isArray(models) ? Array.from(models) : [models];
   if (!list.length || !list.every((m) => m instanceof ResponseSurfaceModel)) throw w7Fail("patworks:doe:InvalidModels", "Supply a response surface (await pw.doe.fitResponseSurface(...)) or a nonempty list of them.");
   const isRow = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
   const rows = isRow(specs) && specs.length === 2 && !Array.from(specs).some(isRow) ? [specs] : specs;
-  if (!Array.isArray(rows) || !rows.every((r) => isRow(r) && r.length === 2 && Array.from(r).every((v) => v === null || typeof v === "number"))) {
+  if (!Array.isArray(rows) || !Array.from(rows).every((r) => isRow(r) && r.length === 2 && Array.from(r).every((v) => v === null || typeof v === "number"))) {
     throw w7Fail("patworks:doe:InvalidSpecs", "specs must be a list of [low, high] per response, null for no limit.");
   }
   const limits = rows.map((r) => [r[0] ?? -Infinity, r[1] ?? Infinity]);
   const plotFactors = o.plotFactors === null ? [] : isRow(o.plotFactors) ? Array.from(o.plotFactors) : [o.plotFactors];
   if (!plotFactors.every((f) => typeof f === "string" || typeof f === "number")) throw w7Fail("patworks:doe:InvalidPlotFactors", "plotFactors must name distinct schema factors, by name or 1-based index.");
   const fixedValues = o.fixedValues ?? {};
-  if (!isPlainObject(fixedValues)) throw w7Fail("patworks:doe:FixedValues", "fixedValues must be an object, one value per factor name.");
+  // The entries of a Map or a class instance would not be seen, and the factors would sit at their middle.
+  if (![null, Object.prototype].includes(Object.getPrototypeOf(Object(fixedValues)))) throw w7Fail("patworks:doe:FixedValues", "fixedValues must be a plain object, one value per factor name: { Time: 30 }.");
   for (const [name, value] of Object.entries(fixedValues)) {
     if (typeof value !== "string" && !Number.isFinite(value)) throw w7Fail("patworks:doe:FixedValues", `fixedValues: "${name}" needs one finite number or one label; got ${shown(value)}.`);
   }
@@ -7985,7 +7999,12 @@ async function simulateDesignSpace(models, specs, options = {}) {
   let out, values;
   try {
     run = designCall(() => new (xengine().DesignSpaceRun)(JSON.stringify(engineModels), Float64Array.from(limits.flat()), JSON.stringify({ plotFactors, fixedValues, gridSize, numSimulations, mode, minProbability, responseNames, seed })));
-    const draws = Math.max(1, Math.floor(DESIGN_SPACE_WORK / (gridSize ** (plotFactors.length || 2) * limits.length)));
+    // Work per draw, in random numbers: a response takes one per grid point,
+    // residual degree of freedom and model term, and at each point a product
+    // over the terms, 32 of which take about as long as one number.
+    const points = gridSize ** (plotFactors.length || 2);
+    const perDraw = list.reduce((sum, { coefficients: { rows: terms, cols }, dfe }) => sum + cols * (points * (1 + terms / 32) + dfe + terms), 0);
+    const draws = Math.max(1, Math.floor(DESIGN_SPACE_WORK / perDraw));
     for (let done = false; !done; ) {
       done = designCall(() => run.step(draws));
       await report(onProgress, { stage: "draws", done: Math.round(run.progress() * numSimulations), total: numSimulations });
