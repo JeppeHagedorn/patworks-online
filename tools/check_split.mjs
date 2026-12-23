@@ -172,15 +172,28 @@ console.log("\nCalls read their arguments when made:");
     ["splitConformal fit", (pw, ds) => pw.splitConformal(pw.pipeline(pw.pls({ components: 2 }))).fit(ds)],
     ["predictionEnsemble fit", (pw, ds) => both(pw).fit(ds)],
   ];
-  for (const [name, call, loaded] of [...cases.map((c) => [...c, false]), ...[...cases, ...refitting].map((c) => [...c, true])]) {
+  // Calls on something fitted before (the fourth element); the row names are overwritten too.
+  const trio = (pw, cal) => pw.predictionEnsemble([1, 2, 3].map((components) => pw.pipeline(pw.snv(), pw.pls({ components }))), { method: "median" }).fit(cal);
+  const single = (pw, cal) => pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(cal);
+  const corrected = async (pw, cal) => pw.biasCorrected(await trio(pw, cal)).fit(cal);
+  const fittedBefore = [
+    ["predictionEnsemble predict", (pw, ds, other, f) => f.predict(ds), trio],
+    ["predictionEnsemble predictMembers", (pw, ds, other, f) => f.predictMembers(ds), trio],
+    ["correctBias", (pw, ds, other, f) => pw.correctBias(f, ds).then(({ model, statistics }) => [model.slope, model.intercept, statistics]), single],
+    ["correctBias of an ensemble", (pw, ds, other, f) => pw.correctBias(f, ds).then(({ model, statistics }) => [model.slope, model.intercept, statistics]), trio],
+    ["predict of a bias correction", (pw, ds, other, f) => f.predict(ds), corrected],
+    ["score of a bias correction", (pw, ds, other, f) => f.score(ds), corrected],
+  ];
+  for (const [name, call, loaded, prepare] of [...cases.map((c) => [...c, false]), ...[...cases, ...refitting].map((c) => [...c, true]), ...fittedBefore.flatMap(([name, call, prepare]) => [false, true].map((loaded) => [name, call, loaded, prepare]))]) {
     const outcome = async (overwrite) => {
       const pw = await fresh();
       const cal = pw.datasets.fromJSON(json).role("calibration");
       if (loaded) await pw.selectSamples(cal, { count: 10 });
       const ds = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X), y: Float64Array.from(cal.y), ids: cal.ids.slice(), classes: cal.ids.map(() => "x"), className: "class" });
       const other = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => v * 1.01 + 1e-3 * (k % 7)), y: Float64Array.from(cal.y) });
-      const pending = call(pw, ds, other);
+      const pending = call(pw, ds, other, await prepare?.(pw, cal));
       if (overwrite) {
+        if (prepare) ds.ids.reverse();
         for (const d of [ds, other]) {
           d.X.reverse();
           d.y.reverse();

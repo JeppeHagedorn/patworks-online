@@ -15522,6 +15522,7 @@ export function biasCorrected(model, options = {}) {
       requireEngine();
       requireFittedModel(model);
       requireFinite(dataset, { response: true });
+      dataset = stable(dataset); // read again after an await: the rows as they are at the call
       const predicted = await referencePredictions(model, dataset, input, predictions);
       await extras();
       let handle;
@@ -15580,6 +15581,7 @@ class FittedBiasCorrected {
   /** Corrected predictions of every row of `dataset`: (model prediction - intercept) / slope. */
   async predict(dataset) {
     if (!this.handle) throw new PatworksError("STALE_HANDLE", "This bias correction was disposed.");
+    dataset = stable(dataset);
     const raw = await this.model.predict(dataset);
     let values;
     try {
@@ -15593,7 +15595,8 @@ class FittedBiasCorrected {
   /** R² of the corrected predictions of `dataset` (patworks.metrics.r2). */
   async score(dataset) {
     requireFinite(dataset, { response: true });
-    return scoreResponse(dataset.y, (await this.predict(dataset)).values).r2;
+    const y = dataset.y.slice(); // before the await, as predict() reads the spectra
+    return scoreResponse(y, (await this.predict(dataset)).values).r2;
   }
 
   /** Release the engine's copy of the correction (not of the wrapped model). */
@@ -18584,6 +18587,7 @@ class FittedEnsemble {
     checkDataset(dataset, "This ensemble");
     // Gaps only when every member's first step fills them, as at fit.
     checkInput(planOf(this.template, "predictionEnsemble"), dataset, { response: false });
+    dataset = stable(dataset); // every member the rows as they are at the call
     const out = [];
     for (const m of this.members) {
       const p = await m.predict(dataset);
@@ -18595,9 +18599,11 @@ class FittedEnsemble {
 
   /** The mean (weighted with memberWeights) or median of the members' predictions. */
   async predict(dataset) {
-    const parts = await this.predictMembers(dataset);
-    const values = new Float64Array(dataset.rows);
-    for (let i = 0; i < dataset.rows; i++) {
+    const members = this.predictMembers(dataset);
+    const ids = dataset?.ids?.slice(); // before the await, as the members read the rows
+    const parts = await members;
+    const values = new Float64Array(ids.length);
+    for (let i = 0; i < values.length; i++) {
       if (this.method === "median") {
         const sorted = parts.map((p) => p[i]).sort((a, b) => a - b);
         const h = sorted.length >> 1;
@@ -18608,7 +18614,7 @@ class FittedEnsemble {
         values[i] = total;
       }
     }
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+    return new Predictions(ids, values, this.responseName, this.responseUnit);
   }
 
   dispose() {
