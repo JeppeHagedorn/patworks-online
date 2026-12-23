@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 672 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2748 kB (955 kB gzipped) and 583 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. Both are downloaded once and kept for offline use: installing the offline copy downloads 1205 kB of gzipped WebAssembly and 62 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.8-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module. |
+| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2748 kB (956 kB gzipped) and 583 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. Both are downloaded once and kept for offline use: installing the offline copy downloads 1206 kB of gzipped WebAssembly and 62 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.8-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -897,6 +897,29 @@ rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
 `scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
 A dataset carries one response, so `pipeline()` has no PLS2 model.
 
+Two calls for many predictions at once:
+
+```js
+const path = await fitted.predictPath(test);              // pls() and pcr(): one fit, every count
+path.values[k - 1];                                       // as a fit with k components predicts
+const p = await fitted.predict(test, { onError: "row" }); // a bad spectrum does not stop the others
+p.failed;                                                 // [{ id, row, code, message }]
+```
+
+`predictPath` (PATworks' `predictAllComponents`) gives the predictions with 1 to
+all components of a fitted model, the same bits as a fit with each count; for
+`plsda()` it gives `labels` per count. After a fit with `missingX: "em"` the
+counts share the gaps that this fit filled. `fitted.explainedX` and
+`explainedY` of a `pls()` pipeline are the shares of the calibration variance
+per component. `predict` refuses a dataset with a row it cannot predict (a flat
+spectrum before SNV, a gap). With `onError: "row"`, in every fitted pipeline
+and in `predictPath`, the other rows are predicted as if the bad ones were not
+there; those have NaN (a label is null) and an entry in `failed`. EISC measures
+how flat a spectrum is against the strongest beside it, so it refuses a flat
+one among others and takes it alone, as PATworks does. Errors that are about no
+row, such as another axis, are thrown as before, and so is the option itself
+behind `savgol({ dimension: 1 })`, which works across the rows.
+
 `crossValidate` refits MSC, EMSC, the scalers and a Whittaker lambda
 chosen on the calibration rows inside every training fold;
 `fitted.predict` applies the steps fitted on the calibration rows. A
@@ -932,11 +955,67 @@ give (test predictions, predictions of excluded rows, counts) and arrays of
 another length count as different too, for PLS-DA as for regression. One
 run at a time: the button waits until the run ends.
 
-The page itself fits through `web/analysis.js`, which computes every number
-of latent variables at once for the plots; `patworks.js` fits one model at a
-time. Both are thin layers over the same WebAssembly engine, and the checks
-hold them to the same numbers (*Run it here*, `check_wasm`, `check_page`), but
-they are two layers, not one.
+### Open a recipe
+
+`pw.openRecipe(text)` turns the text of a recipe (`JSON.stringify(pw.recipe(...))`,
+or the file of the page's *Export*) into a pipeline again, which fits and
+predicts bit for bit as the one it was written from:
+
+```js
+const r = pw.openRecipe(text);
+const cal = beer.window(...r.window).role("calibration");  // the window is not a step
+const fitted = await r.template.fit(cal);
+const cv = await pw.crossValidate(r.template, cal, r.cv);  // the folds and weights it records
+r.notes;                                                   // what to know before using it
+```
+
+It also gives `recipe` (what was read), `excludedRanges`, `excluded`,
+`classes`, `validation`, `evaluation`, `study`, `stored` (spectra that a step
+carries with it, such as EPO's `xExternal` or a given MSC reference) and
+`filled` (below). A window, folds and exclusions belong to the study they were
+made on; whether they suit another is for the caller to judge. A recipe
+without folds has `cv` null and a note: `crossValidate` then makes its own.
+
+A file is data: nothing in it is run, and a field that `openRecipe` does not
+know is named in `notes` and left out. Each step is rebuilt by the engine and
+must come out as the file has it, option for option. Otherwise the recipe is
+refused and the error holds the step written out (`details.resolved`): an
+option left out, null, in another spelling or of another version would run
+something else than the file says. Two things are read more freely. A view of
+`sport()` in a recipe of an earlier release holds its options as they were
+typed; the missing ones are filled in and named in `filled` (`describe()`
+now writes them all). And `recipe()` itself leaves a few options of models out
+at their defaults (`algorithm` of `pls()`, the missing-value options of `pls()`
+and `plsda()`, `pureSpectra` of `cls()` and `pacls()`).
+
+| Code | PATworks' id | When |
+|---|---|---|
+| `RECIPE_FILE` | `patworks:app:RecipeFile` | no recipe; over 20 million characters, 2 million values, 64 levels, 10,000 fields in one object or 50 steps in one list; a key given twice; folds, window or exclusions that cannot be read; settings of folds (or weights, a scoring) without a method; an excluded sample without its id |
+| `RECIPE_VERSION` | `patworks:app:WorkflowFormat` | written by a newer version |
+| `RECIPE_EMPTY` | `patworks:app:EmptyRecipe` | no steps |
+| `RECIPE_TYPE` | `patworks:app:RecipeType` | no model at the end, or one before it |
+| `RECIPE_STEP` | `patworks:app:UnsupportedStep` | a step, or steps together, that `pipeline()` refuses (its code in `details.reason`) |
+| `RECIPE_NOT_EXACT` | `patworks:app:UnsupportedStep` | it would not run as the file says |
+| `RECIPE_FITTED` | `patworks:app:FittedRecipe` | it holds a `VIPSelector` or `SRSelector`, also in a branch |
+
+The last two selectors keep the variables of a model fitted before, on samples
+the recipe does not name: they may be the ones it is now judged on.
+`pw.openRecipe(text, { fittedSelectors: true })` opens such a recipe in a
+script all the same.
+
+### The page and the API
+
+The page and a script fit with the same code: `web/fit-core.js` makes the
+engine's calls (preprocessing and model, folds, every number of components
+from one fit, the class search, outlier statistics) and reads its answers.
+`web/analysis.js` (the page) and `web/patworks.js` both use it. What each adds
+is its own. The page computes the test set, the excluded rows and the
+statistics in one go. It lowers a number of components the calibration rows
+cannot give, leaves out an excluded spectrum that cannot be predicted, refuses
+PLS-DA with one class and scores by batch. `patworks.js` has the datasets, the
+typed errors, the warnings and every other step and model.
+`check_one_fit` holds the two to the same bits, and pins each case where the
+page decides otherwise than a script would.
 
 ## Sample selection: Kennard-Stone and DUPLEX
 
@@ -6699,6 +6778,9 @@ node tools/check_doe.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
+node tools/check_open_recipe.mjs
+node tools/check_predict_path.mjs
+node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 ```
 
@@ -6763,6 +6845,26 @@ node tools/check_glucose.mjs
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
   models of another screen against `crossValidate`, `modelOptions` and the
   choice of folds included, with its refusals.
+- `tools/check_open_recipe.mjs` writes and opens the recipe of every step
+  before every model (1473 pipelines, predictions bit for bit), of every way
+  to make folds, of the page and of four earlier releases
+  (`tools/fixtures/old_recipes.json`, with the predictions they made then).
+  PATworks' weighted RMSECV and two NumPy references are reached through
+  opened recipes. Then every refusal, limits on size and depth, long lists
+  that must open in under 2 s, and 10,000 random edits: one that adds or takes
+  away an option must be refused.
+- `tools/check_predict_path.mjs` compares `predictPath` and the explained
+  variance of `pls()` with PATworks' values and the Python references, with a
+  fit of its own for every count (665 models, bit for bit) and with the page's
+  fit, and `onError: "row"` in every model with the prediction of the good rows
+  alone, also behind EISC and arPLS, whose refusals name the spectrum.
+- `tools/check_one_fit.mjs` compares the page's fit (`analyze()`) with the one
+  before `web/fit-core.js` (kept in `tools/page_fit_reference.mjs`, which calls
+  the engine itself), on 900 random studies and settings: every value bit for
+  bit, every refusal word for word. Then with `crossValidate`, `fit`,
+  `predictPath`, `evaluate`, `confusionMatrix`, `diagnostics` and `vip()`, bit
+  for bit; then each case where the page has a rule of its own. A changed last
+  digit must be found.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),
@@ -7039,7 +7141,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -7386,6 +7488,12 @@ identifiers. Indices and fold numbers are 0-based.
     `randomizationTest` raises an error.
   - The p-values of the counts tested are shown; the curves are drawn as one
     figure per model, with ranks for names.
+- **Recipes** are JSON with a model at the end, where PATworks' app saves a
+  `Pipeline` of preprocessing steps in a MAT file; neither opens the other's.
+  `openRecipe` uses the app's error ids (`patworks:app:RecipeFile`,
+  `EmptyRecipe`, `RecipeType`, `UnsupportedStep`, `FittedRecipe`,
+  `WorkflowFormat`). The app fills in a position a step leaves empty (from
+  the calibration axis); `openRecipe` fills in nothing and refuses.
 - **Process monitoring** (`batchMonitor`, `residualControlChart`,
   `kalmanFilter`, `alignMeasurements`):
   - MATLAB's warnings (`patworks:monitoring:LimitFallback`) are returned in

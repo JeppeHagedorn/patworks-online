@@ -1839,6 +1839,34 @@ const byPair = await vanDerVoet(curves["none, PLS"], cal.y, pairs);
 print(`In pairs of replicates: ${byPair.components} LV (${byPair.units} units, p = ${byPair.p.join(", ")})`);
 ```
 
+## Open a recipe
+
+A recipe (the page's *Export*, or `pw.recipe()`) is text that `pw.openRecipe` turns into a pipeline again. Here one is written, opened and fitted: the RMSEP is that of the page's SNV and 4-LV model. To open your own, attach the file: `pw.openRecipe(files["name.json"])`. The window is not a step, so it is applied to the data first; `r.cv` holds the folds. A recipe that would not run exactly as it says is refused, with the step written out.
+
+<!-- expect: SNV \+ pls1, 400-2250 nm: RMSECV 1\.1864, RMSEP 0\.7922 -->
+<!-- expect: RECIPE_NOT_EXACT: Step 1 \(SavGol\) .*the file does not give Derivative, which would be 0 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+
+const template = pw.pipeline(pw.step("SNV"), pw.pls({ components: 4 }));
+const text = JSON.stringify(pw.recipe({ study: beer, window: [400, 2250], template, validation: { method: "venetian", folds: 5 } }));
+
+const r = pw.openRecipe(text);
+const data = beer.window(...r.window);
+const cal = data.role("calibration"), test = data.role("test");
+const cv = await pw.crossValidate(r.template, cal, r.cv);
+const fitted = await r.template.fit(cal);
+const { rmse } = await pw.evaluate(test, await fitted.predict(test));
+print(`${r.recipe.steps.map((s) => s.op).join(" + ")}, ${r.window.join("-")} nm: RMSECV ${cv.rmse.toFixed(4)}, RMSEP ${rmse.toFixed(4)}`);
+r.notes.forEach((note) => print(note));
+
+// Typed by hand, with an option left out
+const typed = { schema: "patworks.recipe", version: 1, steps: [{ op: "SavGol", version: 1, Window: 9, PolyOrder: 2 }, { op: "pls1", version: 1, components: 4, center: true, scale: false }] };
+try { pw.openRecipe(JSON.stringify(typed)); } catch (error) { print(`${error.code}: ${error.message}`); }
+```
+
 ## Different treatments side by side: two regions, scores beside bands
 
 One preprocessing chain treats every wavelength alike. `pw.columnTransformer` gives each region its own steps, `pw.featureUnion` puts several treatments of the same spectra side by side, and both can hold `pw.pca()` scores and band areas. Every branch that learns (MSC's reference, the scores, the scaling) is refitted in every training fold. The joined features no longer all stand at a wavelength, so the fitted model names them, and VIP is read per feature. A wide or strong branch outweighs a narrow one in PLS: scale behind the union, as the last pipeline does.

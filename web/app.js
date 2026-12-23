@@ -8325,7 +8325,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 12;
+const OFFLINE_PROTOCOL = 13;
 
 async function registerOffline() {
   const status = $("offline-status");

@@ -29,6 +29,7 @@ import { readSpectraCsv, readReferenceTable } from "./csv.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
+import * as core from "./fit-core.js"; // the fit, its folds and its predictions, shared with the page's worker
 
 export const API_VERSION = 1;
 
@@ -1195,17 +1196,17 @@ const MODELS = {
   pls1: {
     name: "pls()",
     engine: "pls",
-    fit: (m, X, y, rows, cols) => (keepsGaps(m) ? fitGappedPls(m, X, y, rows, cols) : m.algorithm ? fitPlsAlgorithm(m, X, y, rows, cols) : engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale)),
+    fit: (m, X, y, rows, cols) => (keepsGaps(m) ? fitGappedPls(m, X, y, rows, cols) : m.algorithm ? fitPlsAlgorithm(m, X, y, rows, cols) : core.REGRESSIONS.pls1.fit(engine, m, X, y, rows, cols)),
   },
   pcr: {
     name: "pcr()",
     engine: "pcr",
-    fit: (m, X, y, rows, cols) => engine.PcrModel.fit(X, y, rows, cols, m.components, m.fitIntercept, m.scale),
+    fit: (...given) => core.REGRESSIONS.pcr.fit(engine, ...given),
   },
   mlr: {
     name: "mlr()",
     engine: "mlr",
-    fit: (m, X, y, rows, cols) => engine.MlrModel.fit(X, y, rows, cols, m.fitIntercept, m.scale),
+    fit: (...given) => core.REGRESSIONS.mlr.fit(engine, ...given),
   },
 };
 const isModel = (step) => Object.hasOwn(MODELS, step?.op ?? "");
@@ -2093,7 +2094,7 @@ export function resolveSteps(steps) {
   const recipe = (resolved, given) =>
     resolved.map(({ step: op, ...options }, k) => {
       const step = given[k];
-      if (step.op === "snv") return { ...step };
+      if (step.op === "snv") return snv();
       if (declared(step).item === "filter") Object.assign(options, matrices.shift());
       const branches = branchesOf(step);
       if (branches.length) options.Branches = options.Branches.map((b, i) => (branches[i].steps.length ? { ...b, steps: recipe(b.steps, branches[i].steps) } : b));
@@ -2191,7 +2192,7 @@ function fitPreprocessing(steps, dataset, response) {
   try {
     handle = payload
       ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
-      : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
+      : core.fitChain(engine, engineSteps(steps), dataset);
   } catch (error) {
     throw preprocessError(error, dataset, null, "FIT_FAILED");
   }
@@ -2312,6 +2313,79 @@ class Predictions {
   }
 }
 
+/** predict()'s option onError taken off its other options: [whether it is "row", the others]. */
+function errorOption(what, options) {
+  if (!isPlainObject(options) || !("onError" in options)) return [false, options];
+  const { onError, ...others } = options;
+  if (onError !== "error" && onError !== "row") throw new PatworksError("INVALID_OPTION", `onError of ${what} must be "error" or "row"; got ${shown(onError)}.`);
+  return [onError === "row", others];
+}
+
+/** What a prediction holds per row: the field and its number of values per row. */
+const ROW_VALUES = {
+  values: () => 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components, decision: (r) => r.decisionColumns,
+  probabilities: (r) => r.classes.length, squaredMahalanobis: (r) => r.classes.length, q: (r) => r.classes.length, t2: (r) => r.classes.length, reducedQ: (r) => r.classes.length, reducedT2: (r) => r.classes.length,
+};
+
+/**
+ * onError: "row" of predict() and predictPath(): `run(data)` of the rows of
+ * `dataset` that can be predicted, bit for bit as without the others. The
+ * others get NaN (null for a label or a list) and an entry in `failed`:
+ * [{ id, row, code, message }], each with the error of that row alone, or, of a
+ * row that is refused only beside others (EISC measures how flat a spectrum is
+ * against the strongest), the error that names it among them. An error that is
+ * about no row (another axis, an option) is thrown as ever.
+ */
+async function rowsApart(fitted, dataset, what, run) {
+  const mixing = fitted.steps.flatMap((step) => [step, ...(step.views ?? []).flat()]).find((step) => declared(step).mixesRows);
+  if (mixing) throw new PatworksError("INVALID_OPTION", `onError: "row" of ${what} needs steps that treat each spectrum on its own; ${mixing.op} works across the rows, so leaving one out would change the others.`);
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
+  const rows = dataset.ids.map((_, i) => i);
+  const data = dataset.take(rows); // the caller may change its own while this waits
+  const done = (result, failed) => Object.freeze(Object.assign(Object.create(Object.getPrototypeOf(result)), result, { failed }));
+  const aboutRows = (error) => error instanceof PatworksError && error.details?.ids?.length > 0;
+  try {
+    return done(await run(data), []);
+  } catch (error) {
+    if (!aboutRows(error)) throw error;
+  }
+  let good = [];
+  const failed = [];
+  const fails = (row, error) => failed.push({ id: data.ids[row], row, code: error.code, message: error.message });
+  for (const row of rows) {
+    try {
+      await run(data.take([row]));
+      good.push(row);
+    } catch (error) {
+      if (!aboutRows(error)) throw error;
+      fails(row, error);
+    }
+  }
+  let result;
+  while (!result) {
+    try {
+      result = await run(data.take(good));
+    } catch (error) {
+      const named = new Set(aboutRows(error) ? error.details.ids : []);
+      const left = good.filter((row) => !named.has(data.ids[row]));
+      if (left.length === good.length) throw error;
+      good.filter((row) => named.has(data.ids[row])).forEach((row) => fails(row, error));
+      good = left;
+    }
+  }
+  failed.sort((a, b) => a.row - b.row);
+  const spread = (values, width) => {
+    const all = ArrayBuffer.isView(values) ? new values.constructor(rows.length * width).fill(NaN) : Array(rows.length * width).fill(null);
+    good.forEach((row, k) => {
+      for (let j = 0; j < width; j++) all[row * width + j] = values[k * width + j];
+    });
+    return all;
+  };
+  const path = what === "predictPath()";
+  const wide = Object.entries(ROW_VALUES).filter(([field]) => field in result);
+  return done({ __proto__: Object.getPrototypeOf(result), ...result, ids: data.ids, ...Object.fromEntries(wide.map(([field, width]) => [field, path ? result[field].map((values) => spread(values, 1)) : spread(result[field], width(result))])) }, failed);
+}
+
 // The diagnostics run in the extras module, on the fitted model rebuilt
 // there from its state (PlsModel.state() / fromState(): every field copied,
 // so the same model bit for bit, and no refit). The state is read when the
@@ -2364,6 +2438,9 @@ class FittedPipeline {
       // PATworks keeps the requested count when the data support fewer
       // components and repeats the last stable coefficients; say so.
       this.maxStableComponents = model.maxStableComponents;
+      // Share of the X and y variance of the calibration rows, per component.
+      this.explainedX = Float64Array.from(model.explainedX);
+      this.explainedY = Float64Array.from(model.explainedY);
       if (this.maxStableComponents === 0) {
         this.warnings.push("No component could be extracted (for example a constant response); the model predicts the training mean.");
       } else if (this.maxStableComponents < components) {
@@ -2469,7 +2546,7 @@ class FittedPipeline {
         X = gapped.X;
       }
     }
-    const statistics = (model) => model.outliers(cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence);
+    const statistics = (model) => core.outlierStatistics(model, cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence);
     const out = engineCall("DIAGNOSTICS_FAILED", () => {
       if (!state) return statistics(this.model);
       const model = engine.PlsModel.fromState(state);
@@ -2479,27 +2556,20 @@ class FittedPipeline {
         model.free();
       }
     });
-    try {
-      const [t2, t2Calibration, q, qChiSquare, qPercentile, dmodx] = out.limits;
-      const limits = { t2, t2Calibration, q, qChiSquare, qPercentile, dmodx };
-      const T2 = own ? out.t2 : out.t2Other;
-      const Q = own ? out.q : out.qOther;
-      const D = own ? out.dmodx : out.dmodxOther;
-      const t2Limit = own ? t2Calibration : t2;
-      const result = ids.map((id, i) => {
-        const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
-        if (gapped?.counts[i]) Object.assign(row, { q: gapped.q[i], dmodx: NaN, numMissing: gapped.counts[i] });
-        row.t2Ratio = row.t2 / t2Limit;
-        row.qRatio = row.q / q;
-        row.dmodxRatio = row.dmodx / dmodx;
-        // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
-        row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
-        return row;
-      });
-      return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(gapped?.warnings.length ? { warnings: gapped.warnings } : {}) };
-    } finally {
-      out.free();
-    }
+    const { limits } = out;
+    const { t2: T2, q: Q, dmodx: D } = own ? out.own : out.other;
+    const t2Limit = own ? limits.t2Calibration : limits.t2;
+    const result = ids.map((id, i) => {
+      const row = { id, cohort: own ? "calibration" : "new", t2: T2[i], q: Q[i], dmodx: D[i] };
+      if (gapped?.counts[i]) Object.assign(row, { q: gapped.q[i], dmodx: NaN, numMissing: gapped.counts[i] });
+      row.t2Ratio = row.t2 / t2Limit;
+      row.qRatio = row.q / limits.q;
+      row.dmodxRatio = row.dmodx / limits.dmodx;
+      // NaN when a limit is undefined (too few rows, an exact fit): not "beyond".
+      row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
+      return row;
+    });
+    return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(gapped?.warnings.length ? { warnings: gapped.warnings } : {}) };
   }
 
   /**
@@ -2510,8 +2580,45 @@ class FittedPipeline {
    * (projection to the model plane) or "error". Rows without gaps are
    * predicted as without the option. The result has `warnings` when the
    * observed variables of a row do not determine all its scores.
+   *
+   * A row that cannot be predicted (a flat spectrum before SNV, a gap without
+   * missingX) refuses the call and is named. With { onError: "row" } the
+   * others are predicted all the same, bit for bit as without it; its value is
+   * NaN and `failed` says why: [{ id, row, code, message }]. The same option
+   * in every other fitted pipeline.
    */
   async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data, others));
+    this.#checkAxis(dataset);
+    const given = estimatorRows(this, dataset, "predict()", others);
+    const { values, warnings } = await predictedValues(this, given);
+    return new Predictions(given.ids, values, this.responseName, this.responseUnit, warnings);
+  }
+
+  /**
+   * The predictions with every number of components, 1 to the model's, from
+   * this one fit (PATworks' predictAllComponents): `values[k]` holds those of
+   * k + 1 components, the same bits as a fit with that count predicts. pls()
+   * and pcr(); options as predict(). After a fit with missingX: "em" the counts
+   * share the gaps this fit filled, where a fit with fewer components fills
+   * them otherwise. Returns { ids, components, values, responseName,
+   * responseUnit }, with `warnings` and `failed` as predict().
+   */
+  async predictPath(dataset, options = {}) {
+    const [apart, others] = errorOption("predictPath()", options);
+    if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "predictPath() needs a model with components, pls() or pcr(); mlr() has none.");
+    if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data, others));
+    this.#checkAxis(dataset);
+    const given = estimatorRows(this, dataset, "predictPath()", others);
+    const { X, ids, gaps } = given;
+    const { components, responseName, responseUnit } = this;
+    const { values, warnings } = gaps === null ? { values: null, warnings: [] } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
+    const path = values ? core.perCount(values, components, ids.length) : engineCall("PREDICT_FAILED", () => core.predictCounts(this.model, X, ids.length, components));
+    return Object.freeze({ ids, components, values: path.map((v) => v.slice()), responseName, responseUnit, ...(warnings.length ? { warnings } : {}) });
+  }
+
+  #checkAxis(dataset) {
     if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (!sameAxis(dataset.axis, this.axis)) {
       throw new PatworksError(
@@ -2520,9 +2627,6 @@ class FittedPipeline {
           `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
       );
     }
-    const given = estimatorRows(this, dataset, "predict()", options);
-    const { values, warnings } = await predictedValues(this, given);
-    return new Predictions(given.ids, values, this.responseName, this.responseUnit, warnings);
   }
 
   /**
@@ -2876,7 +2980,7 @@ function prepareFold(template, trainSet, testSet, labelPath) {
       rows: trainSet.rows,
       cols: prepared.cols,
       fit(count) {
-        const model = typed(() => xengine().PlsdaModel.fit(prepared.X, trainSet.rows, prepared.cols, labelJSON(trainSet.classes), count, scale, algorithm));
+        const model = typed(() => core.fitClasses(xengine(), { components: count, scale, algorithm }, prepared.X, trainSet.classes, trainSet.rows, prepared.cols));
         return {
           predict: () =>
             typed(() => {
@@ -3091,65 +3195,48 @@ export function crossValidate(...args) {
     let out;
     try {
       const chained = plan.loop === "engine-chain";
-      out = (chained ? chainCrossValidation(dataset, steps) : engine.crossValidateModel)(
-        chained ? null : engineSteps(steps),
-        MODELS[last.op].engine,
-        dataset.X,
-        dataset.y,
-        dataset.rows,
-        dataset.cols,
-        Float64Array.from(dataset.axis),
-        foldIds,
-        components,
-        last.fitIntercept ?? true,
-        last.scale,
-      );
+      out = core.crossValidateRegression(chained ? chainCrossValidation(dataset, steps) : engine.crossValidateModel, chained ? null : engineSteps(steps), last, dataset, foldIds);
     } catch (error) {
       const message = error?.message ?? String(error);
       if (STEP_ERROR.test(message)) throw preprocessError(error, dataset);
       const named = nameFolds(message, dataset, { split, foldIds, names });
       throw modelError(named === message ? error : new Error(named), "CV_FAILED");
     }
-    try {
-      if (out.maxComponents < components) {
-        throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
-      }
-      const all = out.outOfFoldPredictions;
-      const values = Float64Array.from(all.subarray((components - 1) * dataset.rows, components * dataset.rows));
-      const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
-      // Warnings: a row-wise split of grouped data puts rows of one group in
-      // several folds (optimistic for new groups); groups whose names differ
-      // only in case or leading zeros may be one batch written two ways.
-      const warnings = leakWarnings(dataset, { split, foldIds, names });
-      // MLR with as many variables as rows interpolates: RMSEC is zero.
-      if (last.op === "mlr") {
-        const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
-        const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
-        if (out.rmsec[0] <= 1e-8 * spread) {
-          warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
-        }
-      }
-      warnings.push(...groupSpellingWarnings(dataset, names));
-      const result = {
-        ...split,
-        ...(split.method === "groups" ? { foldNames: names } : {}),
-        warnings,
-        numFolds: out.numFolds,
-        foldIds: Array.from(foldIds),
-        predictions,
-        // The same out-of-fold predictions with 1..components components, one array per count.
-        outOfFold: Array.from({ length: components }, (_, a) => all.slice(a * dataset.rows, (a + 1) * dataset.rows)),
-        rmse: out.rmsecv[components - 1],
-        components: last.components ?? null,
-        rmsecv: Float64Array.from(out.rmsecv),
-        rmsec: Float64Array.from(out.rmsec),
-        bestComponents: last.components === undefined ? null : out.bestNumComponents,
-      };
-      if (!scorer) return result;
-      return await scoredCV(result, dataset, scorer, result.outOfFold);
-    } finally {
-      out.free();
+    if (out.maxComponents < components) {
+      throw new PatworksError("COMPONENTS_UNAVAILABLE", `The training folds support at most ${out.maxComponents} components.`);
     }
+    const values = out.outOfFold[components - 1].slice();
+    const predictions = new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit);
+    // Warnings: a row-wise split of grouped data puts rows of one group in
+    // several folds (optimistic for new groups); groups whose names differ
+    // only in case or leading zeros may be one batch written two ways.
+    const warnings = leakWarnings(dataset, { split, foldIds, names });
+    // MLR with as many variables as rows interpolates: RMSEC is zero.
+    if (last.op === "mlr") {
+      const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
+      const spread = Math.sqrt(dataset.y.reduce((t, v) => t + (v - mean) ** 2, 0) / dataset.rows);
+      if (out.rmsec[0] <= 1e-8 * spread) {
+        warnings.push("MLR reproduces the calibration references exactly (RMSEC is zero): with this many variables it interpolates. Trust the RMSECV, and select fewer variables or use pcr() or pls().");
+      }
+    }
+    warnings.push(...groupSpellingWarnings(dataset, names));
+    const result = {
+      ...split,
+      ...(split.method === "groups" ? { foldNames: names } : {}),
+      warnings,
+      numFolds: out.numFolds,
+      foldIds: Array.from(foldIds),
+      predictions,
+      // The same out-of-fold predictions with 1..components components, one array per count.
+      outOfFold: out.outOfFold.map((held) => held.slice()),
+      rmse: out.rmsecv[components - 1],
+      components: last.components ?? null,
+      rmsecv: out.rmsecv,
+      rmsec: out.rmsec,
+      bestComponents: last.components === undefined ? null : out.best,
+    };
+    if (!scorer) return result;
+    return await scoredCV(result, dataset, scorer, result.outOfFold);
   };
   return planOf(args[0], "crossValidate").module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
 }
@@ -4047,6 +4134,13 @@ export function preprocess(dataset, steps) {
   return plan.module === "extra" ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
 }
 
+/** `value` with every typed array in it (weights, the indices of splits) as a list, which is how JSON can carry one. */
+const asLists = (value) =>
+  ArrayBuffer.isView(value) ? Array.from(value)
+  : Array.isArray(value) ? value.map(asLists)
+  : isPlainObject(value) ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key, asLists(v)]))
+  : value;
+
 /**
  * A versioned recipe: every parameter resolved, so a later change of default
  * cannot silently change an old analysis. It names the study and its source
@@ -4103,13 +4197,459 @@ export function recipe(options) {
     validation: {
       role: "calibration",
       rows: fitRows,
-      ...validation,
-      ...resolveSplit(fitRows, validation, fitting.groupNames().length),
+      ...asLists(validation),
+      // Splits are a design of their own: no method made these folds.
+      ...(validation.splits === undefined ? resolveSplit(fitRows, validation, fitting.groupNames().length) : {}),
       ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
       ...(classifier ? { scoring } : {}),
     },
     evaluation,
   };
+}
+
+// ---- opening a recipe
+//
+// openRecipe reads what recipe() (and the page) wrote, or a person. A file may
+// be damaged, edited or hostile, so nothing in it is taken on trust: the text
+// is measured before it is parsed, the pipeline is rebuilt by the functions a
+// script would call, and what they make of the steps must be what the file
+// says, option for option. Nothing in a file is ever run.
+
+/** The most a recipe's text may hold. Every step of a branch (columnTransformer, featureUnion) stands four levels deeper than the composite. */
+const RECIPE_LIMITS = { characters: 20e6, levels: 64, values: 2e6, fields: 10000, steps: 50 };
+/** What a recipe's `requires` may name: none yet. */
+const RECIPE_FEATURES = [];
+/** PATworks' ids of the refusals (+app/Preprocessing.m, +app/WorkflowState.m). */
+const RECIPE_IDS = {
+  RECIPE_FILE: "patworks:app:RecipeFile",
+  RECIPE_VERSION: "patworks:app:WorkflowFormat",
+  RECIPE_EMPTY: "patworks:app:EmptyRecipe",
+  RECIPE_TYPE: "patworks:app:RecipeType",
+  RECIPE_STEP: "patworks:app:UnsupportedStep",
+  RECIPE_NOT_EXACT: "patworks:app:UnsupportedStep",
+  RECIPE_FITTED: "patworks:app:FittedRecipe",
+};
+const recipeFailure = (code, message, details) => new PatworksError(code, `${message} (${RECIPE_IDS[code]})`, { id: RECIPE_IDS[code], ...details });
+
+/** A value of a file as a message shows it: JSON, cut short (JSON.parse reads 1e999 as Infinity). */
+const brief = (value, most = 80) => {
+  const text = typeof value === "number" ? String(value) : (JSON.stringify(value) ?? String(value));
+  return text.length > most ? `${text.slice(0, most)}…` : text;
+};
+
+/**
+ * Measure a JSON text in one pass, without building anything of it: refused
+ * over a limit. Returns what JSON.parse would pass over in silence, or null:
+ * a key given twice in one object (it keeps the last), or one that means
+ * something to JavaScript itself.
+ */
+function scanRecipe(text) {
+  const open = []; // the keys of every object around this place; null for a list
+  let values = 1;
+  let from = 0;
+  let to = 0;
+  let fault = null;
+  const most = (what) => recipeFailure("RECIPE_FILE", `A recipe may hold at most ${what}.`);
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) {
+      from = i;
+      while (++i < text.length && text.charCodeAt(i) !== 34) if (text.charCodeAt(i) === 92) i++;
+      to = i + 1;
+    } else if (c === 123 || c === 91) {
+      if (open.push(c === 123 ? new Set() : null) > RECIPE_LIMITS.levels) throw most(`${RECIPE_LIMITS.levels} levels of lists and objects`);
+      values++;
+    } else if (c === 125 || c === 93) open.pop();
+    else if (c === 44) values++;
+    else if (c === 58 && !fault && open.at(-1)) {
+      let key = text.slice(from + 1, to - 1);
+      if (key.includes("\\")) {
+        try {
+          key = JSON.parse(text.slice(from, to));
+        } catch {
+          return null; // not JSON: JSON.parse says so
+        }
+      }
+      const keys = open.at(-1);
+      if (keys.has(key)) fault = `gives ${brief(key)} twice in one object`;
+      else if (key === "__proto__" || key === "constructor" || key === "prototype") fault = `holds the key ${brief(key)}`;
+      if (keys.add(key).size > RECIPE_LIMITS.fields) throw most(`${RECIPE_LIMITS.fields.toLocaleString("en")} fields in one object`);
+    }
+    if (values > RECIPE_LIMITS.values) throw most(`${RECIPE_LIMITS.values.toLocaleString("en")} values`);
+  }
+  return fault;
+}
+
+// The fields of a recipe beside its steps: { what, test } for a value, { fields }
+// for an object, { of } for a list. A field with `must` decides which spectra,
+// samples, classes or folds a model gets, so a wrong one refuses the file, and
+// so does a `required` one that its object lacks; any other wrong or unknown
+// field is left out and named in the notes.
+const recipeText = { what: "a text of at most 10,000 characters, or null", test: (v) => v === null || (typeof v === "string" && v.length <= 10000) };
+const recipeNumber = { what: "a finite number", test: (v) => typeof v === "number" && Number.isFinite(v) };
+const recipeCount = { what: "a whole number of at least 0", test: (v) => Number.isSafeInteger(v) && v >= 0 };
+const recipeFlag = { what: "true or false", test: (v) => typeof v === "boolean" };
+const recipeLabel = { what: "a text or a whole number", test: (v) => (typeof v === "string" && v.length <= 10000) || Number.isSafeInteger(v) };
+const recipeRange = { what: "a pair of finite numbers", test: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite) };
+const recipeObject = { what: "an object", test: isPlainObject };
+const listOf = (of) => ({ what: "a list", of });
+const needed = (rule) => ({ ...rule, must: true });
+const required = (rule) => ({ ...needed(rule), required: true });
+const RECIPE_FIELDS = {
+  schema: recipeText,
+  version: recipeCount,
+  requires: listOf(recipeText),
+  api: recipeCount,
+  engine: recipeText,
+  study: { fields: { name: recipeText, sha256: { what: "64 hexadecimal digits", test: (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v) }, files: listOf(recipeText) } },
+  input: needed({
+    fields: {
+      orientation: needed({ what: '"samples_by_variables"', test: (v) => v === "samples_by_variables" }),
+      axisUnit: needed(recipeText),
+      window: needed({ fields: { from: required(recipeNumber), to: required(recipeNumber) } }),
+      channels: recipeCount,
+      response: needed(recipeText),
+      responseUnit: needed(recipeText),
+      classes: needed({ fields: { name: recipeText, order: needed(listOf(recipeLabel)) } }),
+      excludedRanges: needed(listOf(recipeRange)),
+    },
+  }),
+  selection: needed({ fields: { fitRole: recipeText, externalRole: recipeText, split: recipeObject, excluded: needed(listOf({ fields: { id: required({ what: "the id of a sample, a text", test: (v) => v !== null && recipeText.test(v) }), reason: recipeText } })), excludedPrediction: recipeText } }),
+  steps: { what: "a list", test: () => true }, // read by themselves
+  validation: needed({
+    fields: {
+      role: recipeText,
+      rows: needed(recipeCount),
+      method: needed(recipeText),
+      folds: needed(recipeCount),
+      blockSize: needed(recipeCount),
+      seed: needed(recipeCount),
+      foldIds: needed(listOf(recipeCount)),
+      splits: needed({ what: "a list of { trainIndices, testIndices }", test: () => true }), // checkedSplits
+      scoring: needed(recipeText),
+      aggregation: needed(recipeText),
+      weights: needed(listOf(recipeNumber)),
+      sampleWeights: needed(listOf(recipeNumber)),
+      selection: recipeText,
+      groupColumn: recipeText,
+      groups: needed(listOf(recipeText)),
+      // Of a study with batches, from the page.
+      split: recipeText,
+      design: recipeText,
+      designFolds: recipeCount,
+      designSeed: recipeCount,
+      batches: recipeCount,
+      batchSource: recipeText,
+      unit: recipeText,
+      batchesSplit: recipeCount,
+      reason: recipeText,
+    },
+  }),
+  evaluation: { fields: { metrics: listOf(recipeText), weighting: recipeText } },
+  classDefinition: needed({
+    fields: {
+      token: recipeText,
+      column: recipeText,
+      from: needed(recipeText),
+      unit: needed(recipeText),
+      cuts: needed(listOf(recipeNumber)),
+      classes: listOf({ fields: { name: recipeText, low: { ...recipeNumber, test: (v) => v === null || Number.isFinite(v) }, high: { ...recipeNumber, test: (v) => v === null || Number.isFinite(v) } } }),
+      rule: recipeText,
+    },
+  }),
+  confirmation: { fields: { blind: recipeFlag, testResultsShown: recipeFlag, exposures: listOf(recipeObject) } },
+};
+
+/** `value` read by `rule`, field by field; undefined when it is left out. The names of what is left out go to `unused`. */
+function readRecipeField(value, rule, path, unused) {
+  const bad = (what) => {
+    if (rule.must) throw recipeFailure("RECIPE_FILE", `${path} of a recipe must be ${what}; this one has ${brief(value)}.`);
+    unused.add(path);
+  };
+  if (rule.fields) {
+    if (!isPlainObject(value)) return bad("an object");
+    const out = {};
+    for (const [key, given] of Object.entries(value)) {
+      const name = path ? `${path}.${key}` : key;
+      const read = Object.hasOwn(rule.fields, key) ? readRecipeField(given, rule.fields[key], name, unused) : void unused.add(name);
+      if (read !== undefined) out[key] = read;
+    }
+    const lacking = Object.keys(rule.fields).find((key) => rule.fields[key].required && !Object.hasOwn(out, key));
+    if (lacking) throw recipeFailure("RECIPE_FILE", `${path} of a recipe must give ${lacking}, ${rule.fields[lacking].what}; this one is ${brief(value)}.`);
+    return out;
+  }
+  if (rule.of) {
+    if (!Array.isArray(value)) return bad("a list");
+    const out = value.map((v) => readRecipeField(v, rule.must ? needed(rule.of) : rule.of, `${path}[]`, unused));
+    return out.includes(undefined) ? undefined : out;
+  }
+  return rule.test(value) ? value : bad(rule.what);
+}
+
+/** Where what the engine makes of a step differs from the step in the file, in words, or null. The order of keys does not count. */
+function recipeDifference(file, made, path = "") {
+  if (file === made) return null;
+  const inside = (key) => (path ? `${path}.${key}` : key);
+  if (Array.isArray(file) && Array.isArray(made)) {
+    if (file.length !== made.length) return `${path} has ${file.length} entries in the file and ${made.length} in the engine`;
+    for (let k = 0; k < made.length; k++) {
+      const found = recipeDifference(file[k], made[k], `${path}[${k}]`);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isPlainObject(file) || !isPlainObject(made)) return `${path} is ${brief(file)} in the file and ${brief(made)} in the engine`;
+  for (const key of Object.keys(made)) {
+    if (Object.hasOwn(file, key)) {
+      const found = recipeDifference(file[key], made[key], inside(key));
+      if (found) return found;
+      continue;
+    }
+    const other = Object.keys(file).find((k) => k.toLowerCase() === key.toLowerCase());
+    return other ? `the file writes ${brief(inside(other))} for ${inside(key)}` : `the file does not give ${inside(key)}, which would be ${brief(made[key])}`;
+  }
+  const extra = Object.keys(file).find((key) => !Object.hasOwn(made, key));
+  return extra === undefined ? null : `the file gives ${brief(inside(extra))}, which the engine does not keep`;
+}
+
+/** Refuse a step (or a model) of a file that is not what the engine makes of it. `where` names it. */
+function sameAsFile(file, made, where, details) {
+  const plain = JSON.parse(JSON.stringify(made));
+  const difference = recipeDifference(file, plain);
+  if (difference) throw recipeFailure("RECIPE_NOT_EXACT", `${where} would not run as the file says: ${difference}. Written out, it is ${brief(plain, 600)}`, { ...details, resolved: plain });
+}
+
+/** `run()`, its error as a recipe's: the engine's words are kept, its code is in details.reason. */
+function buildFromRecipe(where, details, run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof PatworksError && Object.hasOwn(RECIPE_IDS, error.code)) throw error;
+    const typed = error instanceof PatworksError;
+    throw recipeFailure("RECIPE_STEP", `${where}: ${typed ? error.message : `this is no step the engine can read (${error?.message ?? error}).`}`, { ...details, reason: typed ? error.code : null });
+  }
+}
+
+/**
+ * A step in a view of sport(), resolved. Recipes written before describe()
+ * resolved the views hold them as they were typed: such a step opens when every
+ * option it gives is what the engine reads, and `filled` names the others.
+ */
+function viewStep(file, where, details, filled) {
+  const [made] = resolveSteps([file]);
+  const plain = JSON.parse(JSON.stringify(made));
+  if (recipeDifference(file, plain) === null) return made;
+  const spelled = new Map(Object.keys(plain).map((key) => [key.toLowerCase(), key]));
+  const given = Object.fromEntries(Object.entries(file).map(([key, value]) => [spelled.get(key.toLowerCase()) ?? key, value]));
+  const missing = Object.keys(plain).filter((key) => !Object.hasOwn(given, key));
+  if (stepName(file.op) === stepName(plain.op) && !missing.includes("version") && Object.keys(given).length === Object.keys(file).length) {
+    sameAsFile({ ...given, op: plain.op, ...Object.fromEntries(missing.map((key) => [key, plain[key]])) }, made, where, details);
+    filled.push(`${where}: ${missing.length ? missing.map((key) => `${key} ${brief(plain[key], 40)}`).join(", ") : "the spelling of its options"}`);
+    return made;
+  }
+  sameAsFile(file, made, where, details);
+  return made;
+}
+
+/** Options that hold spectra of samples or substances, in any step or model. */
+const STORED_SPECTRA = ["reference", "interferences", "interferentsamples", "constituentspectra", "xexternal", "xreference", "purespectra", "augmentation"];
+
+/** Whether a list inside a step holds more steps, branches or views than a recipe may (numbers are data and do not count). */
+const tooManySteps = (value) =>
+  Array.isArray(value)
+    ? (value.length > RECIPE_LIMITS.steps && value.some((v) => isPlainObject(v) || (Array.isArray(v) && (!v.length || isPlainObject(v[0]))))) || value.some((v) => typeof v === "object" && tooManySteps(v))
+    : isPlainObject(value) && Object.values(value).some(tooManySteps);
+
+/** The spectra the steps of a recipe carry with them: [{ step, op, option, spectra }], `step` the position in the pipeline. */
+function storedSpectra(steps) {
+  const found = [];
+  steps.forEach((top, k) =>
+    walkSteps([top, ...(top.views ?? []).flat()], (step) => {
+      for (const [option, value] of Object.entries(step)) {
+        const spectra = !STORED_SPECTRA.includes(option.toLowerCase()) || !value ? 0 : (value.rows ?? (!value.length ? 0 : Array.isArray(value[0]) ? value.length : 1));
+        if (spectra) found.push({ step: k, op: step.op, option, spectra });
+      }
+    }),
+  );
+  return found;
+}
+
+/** Whether input.excludedRanges says something else than the RangeSelector steps that take them out. In one pass over sorted ranges: a file may hold very many. */
+function rangesDisagree(steps, excluded, window) {
+  const rising = (ranges) => ranges.map(([a, b]) => [Math.min(a, b), Math.max(a, b)]).sort((a, b) => a[0] - b[0]);
+  const inside = rising(excluded).filter(([a, b]) => !window || (b >= Math.min(...window) && a <= Math.max(...window)));
+  const selectors = steps.filter((s) => s.op === "RangeSelector" && s.PositionUnits !== "index");
+  if (!selectors.length) return inside.length > 0;
+  return selectors.some(({ Ranges, Start, End }) => {
+    const kept = rising(Ranges.length ? Ranges : [[Start ?? -Infinity, End ?? Infinity]]);
+    // Whether an excluded range touches [low, high], for places in rising order of `high`: `reach` is the highest end of those that begin by then.
+    const touching = () => {
+      let next = 0;
+      let reach = -Infinity;
+      return ([low, high]) => {
+        for (; next < inside.length && inside[next][0] <= high; next++) reach = Math.max(reach, inside[next][1]);
+        return next > 0 && reach >= low;
+      };
+    };
+    const ends = [...kept].sort((a, b) => a[1] - b[1]);
+    return ends.some(touching()) || !kept.slice(1).map(([low], k) => [kept[k][1], low]).every(touching());
+  });
+}
+
+/** The folds of a recipe as crossValidate's options, checked as recipe() resolves them; null, with a note, when it records none. Settings of folds that it does not name are refused. */
+function recipeFolds(validation, notes) {
+  const { rows, method, folds, blockSize, seed, foldIds, splits, scoring, aggregation, weights, sampleWeights } = validation;
+  if (method === undefined && foldIds === undefined && splits === undefined) {
+    const about = Object.keys(validation).find((key) => key !== "rows" && RECIPE_FIELDS.validation.fields[key].must);
+    if (about) throw recipeFailure("RECIPE_FILE", `validation of a recipe gives ${about} but no method, foldIds or splits, so which folds it means is not known.`);
+    notes.push("It records no folds: with cv null, crossValidate makes its own (5 venetian blinds).");
+    return null;
+  }
+  const wrong = (error) => recipeFailure("RECIPE_FILE", `validation of a recipe must hold the folds as recipe() writes them: ${error.message}`, { reason: error.code });
+  if (rows === undefined) throw recipeFailure("RECIPE_FILE", "validation of a recipe must give rows, the number of samples in its folds.");
+  const extra = Object.fromEntries(Object.entries({ scoring, aggregation, weights, sampleWeights }).filter(([, value]) => value !== undefined));
+  for (const [name, list] of Object.entries({ weights, sampleWeights })) if (list && list.length !== rows) throw recipeFailure("RECIPE_FILE", `validation.${name} of a recipe must hold one weight per sample (${rows}); this one has ${list.length}.`);
+  try {
+    if (splits !== undefined) {
+      const beside = Object.keys({ method, folds, blockSize, seed, foldIds }).filter((key) => validation[key] !== undefined);
+      if (beside.length) notes.push(`validation gives splits, which are used, and ${beside.join(", ")}, which ${beside.length === 1 ? "is" : "are"} not.`);
+      return { splits: checkedSplits(isPlainObject(splits) ? splits.splits : splits, rows), ...extra };
+    }
+    const resolved = resolveSplit(rows, foldIds === undefined ? { method, folds, blockSize, seed } : { method, foldIds }, validation.groups?.length ?? 0);
+    const given = { method, folds, blockSize, seed, ...(foldIds === undefined ? {} : { foldIds }) };
+    sameAsFile(JSON.parse(JSON.stringify(given)), resolved, "validation");
+    const { method: how, ...rest } = resolved;
+    return { ...(foldIds !== undefined ? { foldIds: resolved.foldIds } : how === "loo" || how === "groups" ? { method: how } : { method: how, ...rest }), ...extra };
+  } catch (error) {
+    throw error.code === "INVALID_SPLIT" || error.code === "INVALID_OPTION" ? wrong(error) : error;
+  }
+}
+
+/**
+ * Open the text of a recipe (what recipe() or the page wrote, as JSON) as a
+ * pipeline template. It reads data and runs nothing.
+ *
+ *   const r = pw.openRecipe(text);
+ *   const cal = beer.window(...r.window).role("calibration");
+ *   const fitted = await r.template.fit(cal);
+ *   const cv = await pw.crossValidate(r.template, cal, r.cv);
+ *
+ * The window is not in the template: fitted on the whole spectrum it is another
+ * model. Returns
+ *   recipe     what was read, field by field; its steps are the template's
+ *   template   the unfitted pipeline
+ *   window     [from, to] in the axis unit recipe.input.axisUnit, or null
+ *   excludedRanges, excluded   [[low, high]] and [{ id, reason }]
+ *   classes    of a classifier: { name, order, definition }, else null
+ *   validation, evaluation, study   as recorded ({} when not)
+ *   cv         the folds and the scoring as crossValidate's options, or null
+ *              (with a note) when it records none.
+ *              Fold ids and splits belong to the rows of the study it was made on
+ *   stored     spectra that steps carry with them: [{ step, op, option, spectra }]
+ *   filled     options the file leaves out and the engine filled in
+ *   notes      what the reader should know: fields not used, and more
+ *
+ * What the engine makes of a step must be the step in the file, option for
+ * option: an option left out, in another spelling or of another version is
+ * refused, never guessed. Two things are read more freely: a view of sport()
+ * may lack options (named in `filled`), and recipe() leaves a few options of
+ * models out, so a file without them means the defaults: algorithm of pls(),
+ * missingX, maxIterations, tolerance and storeCovariance of pls() and plsda(),
+ * pureSpectra of cls() and pacls() (spectra estimated from the references).
+ *
+ * Refusals (code, PATworks' id in details.id): RECIPE_FILE (not a recipe, over
+ * a limit, or a field that cannot be read), RECIPE_VERSION (from a newer
+ * version), RECIPE_EMPTY (no steps), RECIPE_TYPE (no model at the end, or one
+ * before it), RECIPE_STEP (a step or a pair of steps the engine refuses; its
+ * code is in details.reason), RECIPE_NOT_EXACT (the engine would run something
+ * else than the file says; the step written out in details.resolved) and
+ * RECIPE_FITTED: VIPSelector and SRSelector hold a model fitted on samples the
+ * file does not name, which may be those it will be tested on. With
+ * { fittedSelectors: true } a script takes them all the same.
+ */
+export function openRecipe(text, options = {}) {
+  requireEngine();
+  onlyOptions("openRecipe()", options, ["fittedSelectors"], ["fittedSelectors"]);
+  const file = (message) => recipeFailure("RECIPE_FILE", message);
+  if (typeof text !== "string") throw file("openRecipe() takes the text of a recipe (JSON.stringify(pw.recipe(...)), or the page's recipe file).");
+  if (text.length > RECIPE_LIMITS.characters) throw file(`A recipe may hold at most ${RECIPE_LIMITS.characters.toLocaleString("en")} characters; this one has ${text.length.toLocaleString("en")}.`);
+  const fault = scanRecipe(text);
+  let given;
+  try {
+    given = JSON.parse(text);
+  } catch (error) {
+    throw file(`This is not a recipe: it is not JSON (${error.message}).`);
+  }
+  if (!isPlainObject(given) || given.schema !== "patworks.recipe") {
+    throw file(`This is not a recipe: its schema is ${brief(given?.schema ?? null)}, not "patworks.recipe".${given?.schema === "patworks.analysis" ? " It is a saved analysis, which the page opens with Open analysis." : ""}`);
+  }
+  if (fault) throw file(`This recipe ${fault}, so what it means is not certain.`);
+  if (!Number.isInteger(given.version)) throw file(`A recipe must give its version as a number; this one has ${brief(given.version ?? null)}.`);
+  if (given.version !== 1) throw recipeFailure("RECIPE_VERSION", `This recipe is of version ${given.version}, and this version of PATworks Online reads version 1.`);
+  if (given.requires !== undefined) {
+    if (!Array.isArray(given.requires) || !given.requires.every((name) => typeof name === "string")) throw file("requires of a recipe must be a list of names.");
+    const unknown = given.requires.filter((name) => !RECIPE_FEATURES.includes(name));
+    if (unknown.length) throw recipeFailure("RECIPE_VERSION", `This recipe needs ${brief(unknown, 200)}, which this version of PATworks Online does not know. Reload the page while online for a newer one.`);
+  }
+
+  const { steps } = given;
+  if (steps === undefined || (Array.isArray(steps) && !steps.length)) throw recipeFailure("RECIPE_EMPTY", "This recipe has no steps.");
+  if (!Array.isArray(steps)) throw file("steps of a recipe must be a list.");
+  if (steps.length > RECIPE_LIMITS.steps) throw file(`A recipe may hold at most ${RECIPE_LIMITS.steps} steps; this one has ${steps.length}.`);
+  if (tooManySteps(steps)) throw file(`A composite step of a recipe may hold at most ${RECIPE_LIMITS.steps} steps, branches or views in one list.`);
+  const last = steps.length - 1;
+  steps.forEach((step, k) => {
+    if (!isPlainObject(step) || typeof step.op !== "string") throw recipeFailure("RECIPE_STEP", `Step ${k + 1} is ${brief(step)}, not a step ({ op, version, options }).`, { step: k, reason: null });
+    if (k < last && isAnyModel(step)) throw recipeFailure("RECIPE_TYPE", `Step ${k + 1} is a model (${step.op}); only the last step may be one.`, { step: k });
+  });
+  if (!isAnyModel(steps[last])) throw recipeFailure("RECIPE_TYPE", `A recipe must end with a model: ${PIPELINE_MODELS}. Its last step is ${brief(steps[last].op)}.`, { step: last });
+
+  const nameOf = (k) => `Step ${k + 1} (${brief(steps[k].op, 60).slice(1, -1)})`;
+  const filled = [];
+  const notes = [];
+  const made = steps.map((step, k) =>
+    buildFromRecipe(nameOf(k), { step: k }, () => {
+      if (k < last) {
+        const [resolved] = resolveSteps([step]);
+        if (declared(resolved).holdsFittedModel) {
+          if (!options.fittedSelectors) {
+            throw recipeFailure("RECIPE_FITTED", `${nameOf(k)} keeps the variables that a fitted PLS model chose. The recipe does not say which samples that model was fitted on: they may be among those it would be judged on here, and no cross-validation can refit it. Choose the variables with a selector that is refitted in every fold (FoldPLSSelector), or by hand (IndexSelector).`, { step: k });
+          }
+          notes.push(`${nameOf(k)} keeps the variables that a PLS model fitted before chose, on samples the recipe does not name.`);
+        }
+        sameAsFile(step, resolved, nameOf(k), { step: k });
+        return resolved;
+      }
+      const { op, version: _, ...given } = step;
+      const factories = { pls1: pls, pcr, mlr, plsda, ...NATIVE_FACTORIES, knnRegression, cls, pacls, ...REGRESSOR_FACTORIES };
+      let model = factories[op](given);
+      if (op === "SPORT" && Array.isArray(given.views) && given.views.every(Array.isArray)) {
+        const views = given.views.map((view, v) => Object.freeze(view.map((s, j) => viewStep(s, `${nameOf(k)}, view ${v + 1}, step ${j + 1} (${brief(s.op, 60).slice(1, -1)})`, { step: k }, filled))));
+        model = Object.freeze({ ...model, views: Object.freeze(views) });
+        sameAsFile({ ...step, views: null }, { ...model, views: null }, nameOf(k), { step: k });
+      } else sameAsFile(step, model, nameOf(k), { step: k });
+      return model;
+    }),
+  );
+  const template = buildFromRecipe("These steps cannot be one pipeline", {}, () => pipeline(...made));
+
+  const unused = new Set();
+  const recipe = readRecipeField(given, { fields: RECIPE_FIELDS, must: true }, "", unused);
+  recipe.steps = made;
+  const { input = {}, selection = {}, validation = {}, evaluation = {}, study = {} } = recipe;
+  const window = input.window ? [input.window.from, input.window.to] : null;
+  if (!window) notes.push("It names no window: what part of the spectrum it is for is not known.");
+  if (input.excludedRanges && rangesDisagree(made, input.excludedRanges, window)) notes.push("input.excludedRanges does not name the ranges that the steps leave out: the steps are what runs.");
+  const cv = recipeFolds(validation, notes);
+  const stored = storedSpectra(made);
+  for (const { step, option, spectra } of stored) notes.push(`${nameOf(step)} uses ${spectra} ${spectra === 1 ? "spectrum" : "spectra"} stored in the recipe (${option}); whether they come from samples it is judged on here cannot be told.`);
+  if (recipe.confirmation?.testResultsShown) notes.push("Its author had seen the test results.");
+  if (unused.size) {
+    const names = [...unused].map((name) => brief(name, 60).slice(1, -1));
+    notes.push(`Not used, as this version does not know or cannot read them: ${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}.`);
+  }
+  const classes = template instanceof ClassifierPipeline ? { name: input.classes?.name ?? null, order: input.classes?.order ?? null, definition: recipe.classDefinition ?? null } : null;
+  return { recipe, template, window, excludedRanges: input.excludedRanges ?? [], excluded: selection.excluded ?? [], classes, validation, evaluation, study, cv, stored, filled, notes };
 }
 
 // ================================================== baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features
@@ -9657,11 +10197,12 @@ function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
     const train = rows(s.trainIndices, false);
     const test = rows(s.testIndices, false);
     const inTest = new Set(test);
+    const inTrain = new Set(train);
     if (train.some((i) => inTest.has(i))) throw splitError(id, "Training and validation indices must not overlap within a split.");
     const out = { trainIndices: train, testIndices: test };
     if (s.gapIndices !== undefined) {
       const gap = rows(s.gapIndices, true);
-      if (gap.some((i) => inTest.has(i) || train.includes(i))) throw splitError(id, "Gap rows overlap training or test rows.");
+      if (gap.some((i) => inTest.has(i) || inTrain.has(i))) throw splitError(id, "Gap rows overlap training or test rows.");
       out.gapIndices = gap;
     }
     return out;
@@ -9846,7 +10387,7 @@ function foldIdCodes(given, rows) {
     const code = new Map(values.map((v, k) => [v, k]));
     codes = Uint32Array.from(list, (v) => code.get(v));
   } else codes = splitCodes(list, rows, "FoldIDs", id);
-  if (Math.max(...codes) + 1 < 2) throw splitError(id, "FoldIDs must identify at least two folds.");
+  if (!codes.some((code) => code > 0)) throw splitError(id, "FoldIDs must identify at least two folds.");
   return codes;
 }
 
@@ -9870,7 +10411,7 @@ function predefinedSplit(rows, options) {
   }
   if (given === undefined) throw new PatworksError("INVALID_SPLIT", 'method "foldIds" needs foldIds: one fold label per row.');
   const codes = foldIdCodes(given, rows);
-  return { method: "foldIds", folds: Math.max(...codes) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
+  return { method: "foldIds", folds: codes.reduce((most, code) => Math.max(most, code), 0) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
 }
 
 const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "scoring", "aggregation", "weights", "sampleWeights"];
@@ -11750,13 +12291,7 @@ function datasetWithClasses(dataset, labels, options = {}) {
   return new Dataset({ ...dataset, classes: list, className: name });
 }
 
-/**
- * Labels as the engine reads them: JSON, with NaN and undefined as null
- * and the infinities as the engine's Infinity / -Infinity tokens (JSON
- * would write them as null, which is "missing").
- */
-const labelJSON = (labels) =>
-  `[${Array.from(labels, (v) => (v === Infinity ? "Infinity" : v === -Infinity ? "-Infinity" : JSON.stringify(v ?? null))).join(",")}]`;
+const { labelJSON } = core;
 
 /** An engine error about labels or a classifier, as a PatworksError. */
 function classError(error, fallback) {
@@ -11863,14 +12398,14 @@ class FittedClassifier {
    * (minus the distances, or with two classes the distance to the first
    * class minus that to the second: one column) and the scores. `missingX`
    * as in predict() of a pls() pipeline, for a plsda() with no step before
-   * it ("tsr" needs a fit with missingX: "em").
+   * it ("tsr" needs a fit with missingX: "em"); { onError: "row" } as there
+   * too, with null for the label of a row that cannot be classified.
    */
   async predict(dataset, options = {}) {
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (!sameAxis(dataset.axis, this.axis)) {
-      throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
-    }
-    const given = estimatorRows(this, dataset, "predict()", options);
+    const [apart, others] = errorOption("predict()", options);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data, others));
+    this.#checkAxis(dataset);
+    const given = estimatorRows(this, dataset, "predict()", others);
     const rows = given.ids.length;
     // Rows with gaps go through the missing-values handle, which predicts the others as the model does.
     const run = (method) =>
@@ -11889,6 +12424,32 @@ class FittedClassifier {
       scores: Float64Array.from(run("transform").values),
       ...(warnings.length ? { warnings } : {}),
     });
+  }
+
+  /**
+   * The labels with every number of components, 1 to the model's, from this
+   * one fit (PATworks' predictClassPath): `labels[k]` holds those of k + 1
+   * components, as a fit with that count gives them. Complete spectra only.
+   * Returns { ids, components, labels, classes, className }; { onError: "row" }
+   * as in predict().
+   */
+  async predictPath(dataset, options = {}) {
+    const [apart, others] = errorOption("predictPath()", options);
+    onlyOptions("predictPath() of a plsda() pipeline", others, []);
+    if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data));
+    this.#checkAxis(dataset);
+    const { X, ids, gaps } = estimatorRows(this, dataset, "predictPath()", { missingX: this.steps.length > 1 ? undefined : "error" });
+    if (gaps !== null) throw new PatworksError("NON_FINITE", "predictPath() of plsda() takes complete spectra.");
+    const { components, classes, className } = this;
+    const labels = engineCall("PREDICT_FAILED", () => core.labelCounts(this.model, classes, X, ids.length, components));
+    return Object.freeze({ ids, components, labels, classes: classes.slice(), className });
+  }
+
+  #checkAxis(dataset) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
+    }
   }
 
   async diagnostics() {
@@ -11937,7 +12498,7 @@ class ClassifierPipeline {
             `plsda() with ${last.components} components needs at least that many calibration rows and variables; these give min(${dataset.rows}, ${prepared.cols}) = ${limit}.`,
           );
         }
-        model = keepsGaps(last) ? fitGappedPlsda(last, prepared.X, classes, dataset.rows, prepared.cols) : xengine().PlsdaModel.fit(prepared.X, dataset.rows, prepared.cols, labelJSON(classes), last.components, last.scale, last.algorithm);
+        model = keepsGaps(last) ? fitGappedPlsda(last, prepared.X, classes, dataset.rows, prepared.cols) : core.fitClasses(xengine(), last, prepared.X, classes, dataset.rows, prepared.cols);
       } catch (error) {
         prepared.handle?.free();
         throw /\(patworks:missing:\w+\)$/.test(error?.message) ? missingError(error, "plsda", dataset, prepared.axis) : error instanceof PatworksError ? error : classError(error, "FIT_FAILED");
@@ -11980,24 +12541,7 @@ function runClassSearch(dataset, candidates, components, foldIds, model, setting
   checkInput(plan, dataset);
   for (const steps of candidates) checkFlat(steps, dataset);
   try {
-    return xengine().plsdaPathSearch(
-      JSON.stringify(candidates.map((steps) => JSON.parse(engineSteps(steps)))),
-      dataset.X,
-      dataset.rows,
-      dataset.cols,
-      Float64Array.from(dataset.axis),
-      labelJSON(classes),
-      foldIds,
-      Float64Array.from(components),
-      model.scale,
-      model.algorithm,
-      settings.scoring,
-      settings.direction ?? "auto",
-      settings.aggregation ?? "pooled",
-      settings.scoreTolerance ?? NaN,
-      settings.weights ?? new Float64Array(0),
-      settings.errorAction !== "error",
-    );
+    return core.searchClasses(xengine(), JSON.stringify(candidates.map((steps) => JSON.parse(engineSteps(steps)))), model, dataset, classes, foldIds, components, settings);
   } catch (error) {
     const message = error?.message ?? String(error);
     if (STEP_ERROR.test(message)) throw preprocessError(error, dataset);
@@ -12008,7 +12552,7 @@ function runClassSearch(dataset, candidates, components, foldIds, model, setting
 /** Pooled classification metrics of out-of-fold labels against the truth. */
 function classMetric(truth, predicted, metric, weights) {
   try {
-    return JSON.parse(engine.classificationMetric(labelJSON(truth), labelJSON(predicted), metric, weights ?? new Float64Array(0), ""));
+    return core.classMetric(engine, truth, predicted, metric, weights ?? undefined);
   } catch (error) {
     throw classError(error, "EVALUATE_FAILED");
   }
@@ -12037,29 +12581,23 @@ async function crossValidateClasses(template, dataset, options, plan) {
   // The engine's PLS-DA path search takes plain steps only.
   if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" }, plan);
-  try {
-    const summary = JSON.parse(search.summary);
-    const outOfFold = components.map((_, a) => Array.from(search.predictions(a), (k) => summary.classes[k]));
-    // An undefined metric (MCC with a constant prediction) is NaN, as PATworks' matthewsCorrelation and evaluate() give it (the engine writes null).
-    const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
-    return {
-      ...split,
-      ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: leakWarnings(dataset, { split, foldIds, names }),
-      numFolds: summary.numFolds,
-      foldIds: Array.from(foldIds),
-      scoring,
-      components: last.components,
-      predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: summary.classes, className: dataset.className, components: last.components }),
-      score: summary.rows[last.components - 1].selectionScore ?? NaN,
-      scores: Float64Array.from(summary.rows, (r) => r.selectionScore ?? NaN),
-      curve,
-      bestComponents: summary.bestNumComponents,
-      outOfFold,
-    };
-  } finally {
-    search.free();
-  }
+  const { summary, scores, outOfFold } = core.readClassSearch(search, last.components);
+  const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
+  return {
+    ...split,
+    ...(split.method === "groups" ? { foldNames: names } : {}),
+    warnings: leakWarnings(dataset, { split, foldIds, names }),
+    numFolds: summary.numFolds,
+    foldIds: Array.from(foldIds),
+    scoring,
+    components: last.components,
+    predictions: new ClassPredictions({ ids: dataset.ids.slice(), labels: outOfFold[last.components - 1], classes: summary.classes, className: dataset.className, components: last.components }),
+    score: scores[last.components - 1],
+    scores,
+    curve,
+    bestComponents: summary.bestNumComponents,
+    outOfFold,
+  };
 }
 
 /**
@@ -12121,7 +12659,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
       );
     },
   });
-  const curve = Object.fromEntries(SCORINGS.map((m) => [m, Float64Array.from(outOfFold, (labels) => classMetric(dataset.classes, labels, m).value ?? NaN)]));
+  const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
   const scores = curve[scoring];
   // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
   if (!scores.every(Number.isFinite)) throw workflowError("patworks:modelSelection:InvalidScore", "The pooled scoring rule must produce one finite real scalar.");
@@ -12760,7 +13298,10 @@ class FittedNativeClassifier {
    * constant) and `squaredMahalanobis` (to every class mean), rows x
    * classes, row-major.
    */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const n = dataset.rows;
     const base = { ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType };
@@ -13008,7 +13549,10 @@ class FittedNeighborRegression {
   }
 
   /** Predictions for every row of `dataset`: the weighted mean response of its neighbours. */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)));
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
@@ -16935,7 +17479,10 @@ class FittedMixturePipeline {
   }
 
   /** The concentration of `component` for every row of `dataset`. */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const detail = this.#run(dataset);
     const { X, cols } = detail.concentrations;
     const values = Float64Array.from({ length: dataset.rows }, (_, i) => X[i * cols + this.component]);
@@ -17893,9 +18440,12 @@ class FittedRegressor {
   }
 
   /** Predict every row of `dataset` (on the training axis). */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(this.#viewed(dataset, () => this.model.predict(X, dataset.rows)));
+    const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
   }
 
@@ -17976,10 +18526,12 @@ class RegressorPipeline {
     return viaExtras(run, this, args);
   }
 
-  /** The steps with every parameter resolved, for a recipe. */
+  /** The steps with every parameter resolved, those in the views of sport() too, for a recipe. */
   describe() {
     const pre = this.steps.slice(0, -1);
-    return [...(pre.length ? resolveSteps(pre) : []), { ...this.steps[this.steps.length - 1] }];
+    const last = { ...this.steps[this.steps.length - 1] };
+    if (last.views) last.views = last.views.map((view) => (view.length ? resolveSteps(view) : []));
+    return [...(pre.length ? resolveSteps(pre) : []), last];
   }
 }
 

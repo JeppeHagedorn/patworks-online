@@ -1282,3 +1282,16 @@ fn solver_sparse_has_no_definiteness_check() {
         "patworks:preprocessing:SingularSystem"
     );
 }
+
+#[test]
+fn a_failing_baseline_names_the_spectrum() {
+    // Values near the largest double: the weights of row 1 become NaN.
+    let good: Vec<f64> = (0..20).map(|j| (0.4 * j as f64).sin() + 2.0).collect();
+    let huge: Vec<f64> = good.iter().map(|v| v * 1e300).collect();
+    let fitted = step(r#"{"step":"ArPLS"}"#)
+        .fit(&mat(&[&good]), None)
+        .unwrap();
+    let error = fitted.transform(&mat(&[&good, &huge])).unwrap_err();
+    assert_eq!((error.id, error.row), ("patworks:preprocessing:SingularSystem", Some(1)));
+    assert!(error.message.ends_with("definite: row 1 (0-based)."), "{error}");
+}

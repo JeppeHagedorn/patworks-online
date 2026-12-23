@@ -322,7 +322,7 @@ section("Names, and every accessor of a fitted pipeline");
   const ASK = {
     diagnostics: (f) => f.diagnostics(test), regressionInfluence: (f) => f.regressionInfluence(cal), cooksDistance: (f) => f.cooksDistance(cal), studentizedResiduals: (f) => f.studentizedResiduals(cal), sampleDiagnostics: (f) => f.sampleDiagnostics(cal), latentDiagnostics: (f) => f.latentDiagnostics(test), modelContributions: (f) => f.modelContributions(test),
     plsInnerRelations: (f) => f.plsInnerRelations(cal), selectors: (f) => f.selectors, filters: (f) => f.filters, transform: (f) => f.transform(test), latentVariables: (f) => f.latentVariables, predictionDiagnostics: (f) => f.predictionDiagnostics(test), score: (f) => f.score(test), covarianceFactor: (f) => f.covarianceFactor, algorithm: (f) => f.algorithm, features: (f) => f.features,
-    vip: (f) => f.vip(), selectivityRatio: (f) => f.selectivityRatio(), prepSteps: (f) => f.prepSteps, predict: (f) => f.predict(test), limitOfDetection: (f) => pw.limitOfDetection(f, cal), summarizeWorkflow: (f) => pw.summarizeWorkflow(f, cal),
+    vip: (f) => f.vip(), selectivityRatio: (f) => f.selectivityRatio(), prepSteps: (f) => f.prepSteps, predict: (f) => f.predict(test), predictPath: (f) => f.predictPath(test), limitOfDetection: (f) => pw.limitOfDetection(f, cal), summarizeWorkflow: (f) => pw.summarizeWorkflow(f, cal),
   };
   const proto = Object.getPrototypeOf(fitted);
   const unasked = Object.getOwnPropertyNames(proto).filter((k) => !["constructor", "dispose"].includes(k) && !Object.hasOwn(ASK, k));
