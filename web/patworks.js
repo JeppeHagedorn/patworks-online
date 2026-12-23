@@ -2685,6 +2685,9 @@ const rethrow = (error) => {
   throw error;
 };
 
+/** The code of a failing fold: that a fit or a prediction failed says no more than that the cross-validation did. */
+const cvCode = (code) => (code === "FIT_FAILED" || code === "PREDICT_FAILED" ? "CV_FAILED" : code);
+
 /** The out-of-fold predictions of a regression `template` for every row, refitted on every fold of `foldIds` (refitFolds). */
 async function outOfFold(template, dataset, foldIds, onError) {
   const values = new Float64Array(dataset.rows).fill(NaN);
@@ -16263,25 +16266,10 @@ async function crossValidateMixture(template, dataset, options, plan) {
   checkInput(plan, dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
   const foldIds = splitFoldIds(dataset, split, names);
-  const numFolds = Math.max(...foldIds) + 1;
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  for (let k = 0; k < numFolds; k++) {
-    const train = [];
-    const test = [];
-    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
-    if (!test.length) continue;
-    let fitted;
-    try {
-      fitted = await template.fit(dataset.take(train));
-      const out = await fitted.predict(dataset.take(test));
-      test.forEach((i, r) => (values[i] = out.values[r]));
-    } catch (error) {
-      const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
-      throw new PatworksError(typed.code === "FIT_FAILED" || typed.code === "PREDICT_FAILED" ? "CV_FAILED" : typed.code, `Training rows ${foldName(dataset, { split, foldIds, names }, k, { training: true })}: ${typed.message}`, typed.details);
-    } finally {
-      fitted?.dispose();
-    }
-  }
+  const values = await outOfFold(template, dataset, foldIds, (error, _, k) => {
+    const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
+    throw new PatworksError(cvCode(typed.code), `Training rows ${foldName(dataset, { split, foldIds, names }, k, { training: true })}: ${typed.message}`, typed.details);
+  });
   const rmseOf = (truth, predicted) => Math.sqrt(truth.reduce((t, v, i) => t + (v - predicted[i]) ** 2, 0) / truth.length);
   const full = await template.fit(dataset);
   let rmsec;
@@ -16295,7 +16283,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
     warnings: leakWarnings(dataset, { split, foldIds, names }),
-    numFolds,
+    numFolds: Math.max(...foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
     rmse,
