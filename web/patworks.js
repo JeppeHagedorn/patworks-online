@@ -2685,6 +2685,13 @@ const rethrow = (error) => {
   throw error;
 };
 
+/** The out-of-fold predictions of a regression `template` for every row, refitted on every fold of `foldIds` (refitFolds). */
+async function outOfFold(template, dataset, foldIds, onError) {
+  const values = new Float64Array(dataset.rows).fill(NaN);
+  await refitFolds(template, dataset, foldDesign(foldIds), (p, rows) => rows.forEach((row, j) => (values[row] = p.values[j])), onError);
+  return values;
+}
+
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
 const isPipelineTemplate = (t) =>
   t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
@@ -12286,8 +12293,7 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   const split = resolveSplit(dataset.rows, options, names.length);
   checkInput(plan, dataset);
   const foldIds = splitFoldIds(dataset, split, names);
-  const values = new Float64Array(dataset.rows);
-  await refitFolds(template, dataset, foldDesign(foldIds), (p, test) => test.forEach((row, j) => (values[row] = p.values[j])), trainingRowsFailure(dataset, { split, foldIds, names }));
+  const values = await outOfFold(template, dataset, foldIds, trainingRowsFailure(dataset, { split, foldIds, names }));
   const rmse = Math.sqrt(values.reduce((s, v, i) => s + (dataset.y[i] - v) ** 2, 0) / dataset.rows);
   return {
     ...split,
@@ -17793,26 +17799,6 @@ class EnsembleTemplate {
     }
     return new FittedEnsemble(this, fitted, memberWeights, cvErrors, weightFoldIds, dataset);
   }
-}
-
-/** Out-of-fold predictions of `template` for fold ids `folds` (one per row). */
-async function outOfFold(template, dataset, folds) {
-  const values = new Float64Array(dataset.rows).fill(NaN);
-  const numFolds = Math.max(...folds) + 1;
-  for (let k = 0; k < numFolds; k++) {
-    const train = [];
-    const held = [];
-    folds.forEach((f, i) => (f === k ? held : train).push(i));
-    if (!held.length) continue;
-    const fitted = await template.fit(dataset.take(train));
-    try {
-      const p = await fitted.predict(dataset.take(held));
-      held.forEach((row, j) => (values[row] = p.values[j]));
-    } finally {
-      fitted.dispose();
-    }
-  }
-  return values;
 }
 
 class FittedEnsemble {
