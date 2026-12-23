@@ -2093,7 +2093,7 @@ export function resolveSteps(steps) {
   const recipe = (resolved, given) =>
     resolved.map(({ step: op, ...options }, k) => {
       const step = given[k];
-      if (step.op === "snv") return { ...step };
+      if (step.op === "snv") return snv();
       if (declared(step).item === "filter") Object.assign(options, matrices.shift());
       const branches = branchesOf(step);
       if (branches.length) options.Branches = options.Branches.map((b, i) => (branches[i].steps.length ? { ...b, steps: recipe(b.steps, branches[i].steps) } : b));
@@ -4103,13 +4103,441 @@ export function recipe(options) {
     validation: {
       role: "calibration",
       rows: fitRows,
-      ...validation,
-      ...resolveSplit(fitRows, validation, fitting.groupNames().length),
+      // Typed arrays (weights) as lists, which is how JSON can carry them.
+      ...Object.fromEntries(Object.entries(validation).map(([key, value]) => [key, ArrayBuffer.isView(value) ? Array.from(value) : value])),
+      // Splits are a design of their own: no method made these folds.
+      ...(validation.splits === undefined ? resolveSplit(fitRows, validation, fitting.groupNames().length) : {}),
       ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
       ...(classifier ? { scoring } : {}),
     },
     evaluation,
   };
+}
+
+// ---- opening a recipe
+//
+// openRecipe reads what recipe() (and the page) wrote, or a person. A file may
+// be damaged, edited or hostile, so nothing in it is taken on trust: the text
+// is measured before it is parsed, the pipeline is rebuilt by the functions a
+// script would call, and what they make of the steps must be what the file
+// says, option for option. Nothing in a file is ever run.
+
+/** The most a recipe's text may hold. Every step of a branch (columnTransformer, featureUnion) stands four levels deeper than the composite. */
+const RECIPE_LIMITS = { characters: 20e6, levels: 64, values: 2e6, steps: 50 };
+/** What a recipe's `requires` may name: none yet. */
+const RECIPE_FEATURES = [];
+/** PATworks' ids of the refusals (+app/Preprocessing.m, +app/WorkflowState.m). */
+const RECIPE_IDS = {
+  RECIPE_FILE: "patworks:app:RecipeFile",
+  RECIPE_VERSION: "patworks:app:WorkflowFormat",
+  RECIPE_EMPTY: "patworks:app:EmptyRecipe",
+  RECIPE_TYPE: "patworks:app:RecipeType",
+  RECIPE_STEP: "patworks:app:UnsupportedStep",
+  RECIPE_NOT_EXACT: "patworks:app:UnsupportedStep",
+  RECIPE_FITTED: "patworks:app:FittedRecipe",
+};
+const recipeFailure = (code, message, details) => new PatworksError(code, `${message} (${RECIPE_IDS[code]})`, { id: RECIPE_IDS[code], ...details });
+
+/** A value of a file as a message shows it: JSON, cut short (JSON.parse reads 1e999 as Infinity). */
+const brief = (value, most = 80) => {
+  const text = typeof value === "number" ? String(value) : (JSON.stringify(value) ?? String(value));
+  return text.length > most ? `${text.slice(0, most)}…` : text;
+};
+
+/**
+ * Measure a JSON text in one pass, without building anything of it: refused
+ * over a limit. Returns what JSON.parse would pass over in silence, or null:
+ * a key given twice in one object (it keeps the last), or one that means
+ * something to JavaScript itself.
+ */
+function scanRecipe(text) {
+  const open = []; // the keys of every object around this place; null for a list
+  let values = 1;
+  let from = 0;
+  let to = 0;
+  let fault = null;
+  const most = (what) => recipeFailure("RECIPE_FILE", `A recipe may hold at most ${what}.`);
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34) {
+      from = i;
+      while (++i < text.length && text.charCodeAt(i) !== 34) if (text.charCodeAt(i) === 92) i++;
+      to = i + 1;
+    } else if (c === 123 || c === 91) {
+      if (open.push(c === 123 ? new Set() : null) > RECIPE_LIMITS.levels) throw most(`${RECIPE_LIMITS.levels} levels of lists and objects`);
+      values++;
+    } else if (c === 125 || c === 93) open.pop();
+    else if (c === 44) values++;
+    else if (c === 58 && !fault && open.at(-1)) {
+      let key = text.slice(from + 1, to - 1);
+      if (key.includes("\\")) {
+        try {
+          key = JSON.parse(text.slice(from, to));
+        } catch {
+          return null; // not JSON: JSON.parse says so
+        }
+      }
+      const keys = open.at(-1);
+      if (keys.has(key)) fault = `gives ${brief(key)} twice in one object`;
+      else if (key === "__proto__" || key === "constructor" || key === "prototype") fault = `holds the key ${brief(key)}`;
+      keys.add(key);
+    }
+    if (values > RECIPE_LIMITS.values) throw most(`${RECIPE_LIMITS.values.toLocaleString("en")} values`);
+  }
+  return fault;
+}
+
+// The fields of a recipe beside its steps: { what, test } for a value, { fields }
+// for an object, { of } for a list. A field with `must` decides which spectra,
+// samples, classes or folds a model gets, so a wrong one refuses the file; any
+// other wrong or unknown field is left out and named in the notes.
+const recipeText = { what: "a text of at most 10,000 characters, or null", test: (v) => v === null || (typeof v === "string" && v.length <= 10000) };
+const recipeNumber = { what: "a finite number", test: (v) => typeof v === "number" && Number.isFinite(v) };
+const recipeCount = { what: "a whole number of at least 0", test: (v) => Number.isSafeInteger(v) && v >= 0 };
+const recipeFlag = { what: "true or false", test: (v) => typeof v === "boolean" };
+const recipeLabel = { what: "a text or a whole number", test: (v) => (typeof v === "string" && v.length <= 10000) || Number.isSafeInteger(v) };
+const recipeRange = { what: "a pair of finite numbers", test: (v) => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite) };
+const recipeObject = { what: "an object", test: isPlainObject };
+const listOf = (of) => ({ what: "a list", of });
+const needed = (rule) => ({ ...rule, must: true });
+const RECIPE_FIELDS = {
+  schema: recipeText,
+  version: recipeCount,
+  requires: listOf(recipeText),
+  api: recipeCount,
+  engine: recipeText,
+  study: { fields: { name: recipeText, sha256: { what: "64 hexadecimal digits", test: (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v) }, files: listOf(recipeText) } },
+  input: needed({
+    fields: {
+      orientation: needed({ what: '"samples_by_variables"', test: (v) => v === "samples_by_variables" }),
+      axisUnit: needed(recipeText),
+      window: needed({ fields: { from: needed(recipeNumber), to: needed(recipeNumber) } }),
+      channels: recipeCount,
+      response: needed(recipeText),
+      responseUnit: needed(recipeText),
+      classes: needed({ fields: { name: recipeText, order: needed(listOf(recipeLabel)) } }),
+      excludedRanges: needed(listOf(recipeRange)),
+    },
+  }),
+  selection: needed({ fields: { fitRole: recipeText, externalRole: recipeText, split: recipeObject, excluded: needed(listOf({ fields: { id: recipeText, reason: recipeText } })), excludedPrediction: recipeText } }),
+  steps: { what: "a list", test: () => true }, // read by themselves
+  validation: needed({
+    fields: {
+      role: recipeText,
+      rows: needed(recipeCount),
+      method: needed(recipeText),
+      folds: needed(recipeCount),
+      blockSize: needed(recipeCount),
+      seed: needed(recipeCount),
+      foldIds: needed(listOf(recipeCount)),
+      splits: needed({ what: "a list of { trainIndices, testIndices }", test: () => true }), // checkedSplits
+      scoring: needed(recipeText),
+      aggregation: needed(recipeText),
+      weights: needed(listOf(recipeNumber)),
+      sampleWeights: needed(listOf(recipeNumber)),
+      selection: recipeText,
+      groupColumn: recipeText,
+      groups: needed(listOf(recipeText)),
+      // Of a study with batches, from the page.
+      split: recipeText,
+      design: recipeText,
+      designFolds: recipeCount,
+      designSeed: recipeCount,
+      batches: recipeCount,
+      batchSource: recipeText,
+      unit: recipeText,
+      batchesSplit: recipeCount,
+      reason: recipeText,
+    },
+  }),
+  evaluation: { fields: { metrics: listOf(recipeText), weighting: recipeText } },
+  classDefinition: needed({
+    fields: {
+      token: recipeText,
+      column: recipeText,
+      from: needed(recipeText),
+      unit: needed(recipeText),
+      cuts: needed(listOf(recipeNumber)),
+      classes: listOf({ fields: { name: recipeText, low: { ...recipeNumber, test: (v) => v === null || Number.isFinite(v) }, high: { ...recipeNumber, test: (v) => v === null || Number.isFinite(v) } } }),
+      rule: recipeText,
+    },
+  }),
+  confirmation: { fields: { blind: recipeFlag, testResultsShown: recipeFlag, exposures: listOf(recipeObject) } },
+};
+
+/** `value` read by `rule`, field by field; undefined when it is left out. The names of what is left out go to `unused`. */
+function readRecipeField(value, rule, path, unused) {
+  const bad = (what) => {
+    if (rule.must) throw recipeFailure("RECIPE_FILE", `${path} of a recipe must be ${what}; this one has ${brief(value)}.`);
+    unused.add(path);
+  };
+  if (rule.fields) {
+    if (!isPlainObject(value)) return bad("an object");
+    const out = {};
+    for (const [key, given] of Object.entries(value)) {
+      const name = path ? `${path}.${key}` : key;
+      const read = Object.hasOwn(rule.fields, key) ? readRecipeField(given, rule.fields[key], name, unused) : void unused.add(name);
+      if (read !== undefined) out[key] = read;
+    }
+    return out;
+  }
+  if (rule.of) {
+    if (!Array.isArray(value)) return bad("a list");
+    const out = value.map((v) => readRecipeField(v, rule.must ? needed(rule.of) : rule.of, `${path}[]`, unused));
+    return out.includes(undefined) ? undefined : out;
+  }
+  return rule.test(value) ? value : bad(rule.what);
+}
+
+/** Where what the engine makes of a step differs from the step in the file, in words, or null. The order of keys does not count. */
+function recipeDifference(file, made, path = "") {
+  if (file === made) return null;
+  const inside = (key) => (path ? `${path}.${key}` : key);
+  if (Array.isArray(file) && Array.isArray(made)) {
+    if (file.length !== made.length) return `${path} has ${file.length} entries in the file and ${made.length} in the engine`;
+    for (let k = 0; k < made.length; k++) {
+      const found = recipeDifference(file[k], made[k], `${path}[${k}]`);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isPlainObject(file) || !isPlainObject(made)) return `${path} is ${brief(file)} in the file and ${brief(made)} in the engine`;
+  for (const key of Object.keys(made)) {
+    if (Object.hasOwn(file, key)) {
+      const found = recipeDifference(file[key], made[key], inside(key));
+      if (found) return found;
+      continue;
+    }
+    const other = Object.keys(file).find((k) => k.toLowerCase() === key.toLowerCase());
+    return other ? `the file writes ${brief(inside(other))} for ${inside(key)}` : `the file does not give ${inside(key)}, which would be ${brief(made[key])}`;
+  }
+  const extra = Object.keys(file).find((key) => !Object.hasOwn(made, key));
+  return extra === undefined ? null : `the file gives ${brief(inside(extra))}, which the engine does not keep`;
+}
+
+/** Refuse a step (or a model) of a file that is not what the engine makes of it. `where` names it. */
+function sameAsFile(file, made, where, details) {
+  const plain = JSON.parse(JSON.stringify(made));
+  const difference = recipeDifference(file, plain);
+  if (difference) throw recipeFailure("RECIPE_NOT_EXACT", `${where} would not run as the file says: ${difference}. Written out, it is ${brief(plain, 600)}`, { ...details, resolved: plain });
+}
+
+/** `run()`, its error as a recipe's: the engine's words are kept, its code is in details.reason. */
+function buildFromRecipe(where, details, run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof PatworksError && Object.hasOwn(RECIPE_IDS, error.code)) throw error;
+    const typed = error instanceof PatworksError;
+    throw recipeFailure("RECIPE_STEP", `${where}: ${typed ? error.message : `this is no step the engine can read (${error?.message ?? error}).`}`, { ...details, reason: typed ? error.code : null });
+  }
+}
+
+/**
+ * A step in a view of sport(), resolved. Recipes written before describe()
+ * resolved the views hold them as they were typed: such a step opens when every
+ * option it gives is what the engine reads, and `filled` names the others.
+ */
+function viewStep(file, where, details, filled) {
+  const [made] = resolveSteps([file]);
+  const plain = JSON.parse(JSON.stringify(made));
+  if (recipeDifference(file, plain) === null) return made;
+  const spelled = new Map(Object.keys(plain).map((key) => [key.toLowerCase(), key]));
+  const given = Object.fromEntries(Object.entries(file).map(([key, value]) => [spelled.get(key.toLowerCase()) ?? key, value]));
+  const missing = Object.keys(plain).filter((key) => !Object.hasOwn(given, key));
+  if (stepName(file.op) === stepName(plain.op) && !missing.includes("version") && Object.keys(given).length === Object.keys(file).length) {
+    sameAsFile({ ...given, op: plain.op, ...Object.fromEntries(missing.map((key) => [key, plain[key]])) }, made, where, details);
+    filled.push(`${where}: ${missing.length ? missing.map((key) => `${key} ${brief(plain[key], 40)}`).join(", ") : "the spelling of its options"}`);
+    return made;
+  }
+  sameAsFile(file, made, where, details);
+  return made;
+}
+
+/** Options that hold spectra of samples or substances, in any step or model. */
+const STORED_SPECTRA = ["reference", "interferences", "interferentsamples", "constituentspectra", "xexternal", "xreference", "purespectra", "augmentation"];
+
+/** Whether a list inside a step holds more steps, branches or views than a recipe may (numbers are data and do not count). */
+const tooManySteps = (value) =>
+  Array.isArray(value)
+    ? (value.length > RECIPE_LIMITS.steps && value.some((v) => isPlainObject(v) || (Array.isArray(v) && (!v.length || isPlainObject(v[0]))))) || value.some((v) => typeof v === "object" && tooManySteps(v))
+    : isPlainObject(value) && Object.values(value).some(tooManySteps);
+
+/** The spectra the steps of a recipe carry with them: [{ step, op, option, spectra }], `step` the position in the pipeline. */
+function storedSpectra(steps) {
+  const found = [];
+  steps.forEach((top, k) =>
+    walkSteps([top, ...(top.views ?? []).flat()], (step) => {
+      for (const [option, value] of Object.entries(step)) {
+        const spectra = !STORED_SPECTRA.includes(option.toLowerCase()) || !value ? 0 : (value.rows ?? (!value.length ? 0 : Array.isArray(value[0]) ? value.length : 1));
+        if (spectra) found.push({ step: k, op: step.op, option, spectra });
+      }
+    }),
+  );
+  return found;
+}
+
+/** Whether input.excludedRanges says something else than the RangeSelector steps that take them out. */
+function rangesDisagree(steps, excluded, window) {
+  const inside = excluded.map(([a, b]) => [Math.min(a, b), Math.max(a, b)]).filter(([a, b]) => !window || (b >= Math.min(...window) && a <= Math.max(...window)));
+  const selectors = steps.filter((s) => s.op === "RangeSelector" && s.PositionUnits !== "index");
+  if (!selectors.length) return inside.length > 0;
+  return selectors.some(({ Ranges, Start, End }) => {
+    const kept = (Ranges.length ? Ranges : [[Start ?? -Infinity, End ?? Infinity]]).map(([a, b]) => [Math.min(a, b), Math.max(a, b)]).sort((a, b) => a[0] - b[0]);
+    const overlap = ([a, b], [c, d]) => a <= d && c <= b;
+    return inside.some((r) => kept.some((k) => overlap(r, k))) || kept.slice(1).some(([low], k) => !inside.some((r) => overlap(r, [kept[k][1], low])));
+  });
+}
+
+/** The folds of a recipe as crossValidate's options, checked as recipe() resolves them; null when it records none. */
+function recipeFolds(validation, notes) {
+  const { rows, method, folds, blockSize, seed, foldIds, splits, scoring, aggregation, weights, sampleWeights } = validation;
+  if (method === undefined && foldIds === undefined && splits === undefined) return null;
+  const wrong = (error) => recipeFailure("RECIPE_FILE", `validation of a recipe must hold the folds as recipe() writes them: ${error.message}`, { reason: error.code });
+  if (rows === undefined) throw recipeFailure("RECIPE_FILE", "validation of a recipe must give rows, the number of samples in its folds.");
+  const extra = Object.fromEntries(Object.entries({ scoring, aggregation, weights, sampleWeights }).filter(([, value]) => value !== undefined));
+  for (const [name, list] of Object.entries({ weights, sampleWeights })) if (list && list.length !== rows) throw recipeFailure("RECIPE_FILE", `validation.${name} of a recipe must hold one weight per sample (${rows}); this one has ${list.length}.`);
+  try {
+    if (splits !== undefined) {
+      if (method !== undefined) notes.push(`validation gives splits and the method "${brief(method)}": the splits are used.`);
+      return { splits: checkedSplits(isPlainObject(splits) ? splits.splits : splits, rows), ...extra };
+    }
+    const resolved = resolveSplit(rows, foldIds === undefined ? { method, folds, blockSize, seed } : { method, foldIds }, validation.groups?.length ?? 0);
+    const given = { method, folds, blockSize, seed, ...(foldIds === undefined ? {} : { foldIds }) };
+    sameAsFile(JSON.parse(JSON.stringify(given)), resolved, "validation");
+    const { method: how, ...rest } = resolved;
+    return { ...(foldIds !== undefined ? { foldIds: resolved.foldIds } : how === "loo" || how === "groups" ? { method: how } : { method: how, ...rest }), ...extra };
+  } catch (error) {
+    throw error.code === "INVALID_SPLIT" || error.code === "INVALID_OPTION" ? wrong(error) : error;
+  }
+}
+
+/**
+ * Open the text of a recipe (what recipe() or the page wrote, as JSON) as a
+ * pipeline template. It reads data and runs nothing.
+ *
+ *   const r = pw.openRecipe(text);
+ *   const cal = beer.window(...r.window).role("calibration");
+ *   const fitted = await r.template.fit(cal);
+ *   const cv = await pw.crossValidate(r.template, cal, r.cv);
+ *
+ * The window is not in the template: fitted on the whole spectrum it is another
+ * model. Returns
+ *   recipe     what was read, field by field; its steps are the template's
+ *   template   the unfitted pipeline
+ *   window     [from, to] in the axis unit recipe.input.axisUnit, or null
+ *   excludedRanges, excluded   [[low, high]] and [{ id, reason }]
+ *   classes    of a classifier: { name, order, definition }, else null
+ *   validation, evaluation, study   as recorded ({} when not)
+ *   cv         the folds and the scoring as crossValidate's options, or null.
+ *              Fold ids and splits belong to the rows of the study it was made on
+ *   stored     spectra that steps carry with them: [{ step, op, option, spectra }]
+ *   filled     options the file leaves out and the engine filled in
+ *   notes      what the reader should know: fields not used, and more
+ *
+ * What the engine makes of a step must be the step in the file, option for
+ * option: an option left out, in another spelling or of another version is
+ * refused, never guessed. Two things are read more freely: a view of sport()
+ * may lack options (named in `filled`), and recipe() leaves a few options of
+ * models out, so a file without them means the defaults: algorithm of pls(),
+ * missingX, maxIterations, tolerance and storeCovariance of pls() and plsda(),
+ * pureSpectra of cls() and pacls() (spectra estimated from the references).
+ *
+ * Refusals (code, PATworks' id in details.id): RECIPE_FILE (not a recipe, over
+ * a limit, or a field that cannot be read), RECIPE_VERSION (from a newer
+ * version), RECIPE_EMPTY (no steps), RECIPE_TYPE (no model at the end, or one
+ * before it), RECIPE_STEP (a step or a pair of steps the engine refuses; its
+ * code is in details.reason), RECIPE_NOT_EXACT (the engine would run something
+ * else than the file says; the step written out in details.resolved) and
+ * RECIPE_FITTED: VIPSelector and SRSelector hold a model fitted on samples the
+ * file does not name, which may be those it will be tested on. With
+ * { fittedSelectors: true } a script takes them all the same.
+ */
+export function openRecipe(text, options = {}) {
+  requireEngine();
+  onlyOptions("openRecipe()", options, ["fittedSelectors"], ["fittedSelectors"]);
+  const file = (message) => recipeFailure("RECIPE_FILE", message);
+  if (typeof text !== "string") throw file("openRecipe() takes the text of a recipe (JSON.stringify(pw.recipe(...)), or the page's recipe file).");
+  if (text.length > RECIPE_LIMITS.characters) throw file(`A recipe may hold at most ${RECIPE_LIMITS.characters.toLocaleString("en")} characters; this one has ${text.length.toLocaleString("en")}.`);
+  const fault = scanRecipe(text);
+  let given;
+  try {
+    given = JSON.parse(text);
+  } catch (error) {
+    throw file(`This is not a recipe: it is not JSON (${error.message}).`);
+  }
+  if (!isPlainObject(given) || given.schema !== "patworks.recipe") {
+    throw file(`This is not a recipe: its schema is ${brief(given?.schema ?? null)}, not "patworks.recipe".${given?.schema === "patworks.analysis" ? " It is a saved analysis, which the page opens with Open analysis." : ""}`);
+  }
+  if (fault) throw file(`This recipe ${fault}, so what it means is not certain.`);
+  if (!Number.isInteger(given.version)) throw file(`A recipe must give its version as a number; this one has ${brief(given.version ?? null)}.`);
+  if (given.version !== 1) throw recipeFailure("RECIPE_VERSION", `This recipe is of version ${given.version}, and this version of PATworks Online reads version 1.`);
+  if (given.requires !== undefined) {
+    if (!Array.isArray(given.requires) || !given.requires.every((name) => typeof name === "string")) throw file("requires of a recipe must be a list of names.");
+    const unknown = given.requires.filter((name) => !RECIPE_FEATURES.includes(name));
+    if (unknown.length) throw recipeFailure("RECIPE_VERSION", `This recipe needs ${brief(unknown, 200)}, which this version of PATworks Online does not know. Reload the page while online for a newer one.`);
+  }
+
+  const { steps } = given;
+  if (steps === undefined || (Array.isArray(steps) && !steps.length)) throw recipeFailure("RECIPE_EMPTY", "This recipe has no steps.");
+  if (!Array.isArray(steps)) throw file("steps of a recipe must be a list.");
+  if (steps.length > RECIPE_LIMITS.steps) throw file(`A recipe may hold at most ${RECIPE_LIMITS.steps} steps; this one has ${steps.length}.`);
+  if (tooManySteps(steps)) throw file(`A composite step of a recipe may hold at most ${RECIPE_LIMITS.steps} steps, branches or views in one list.`);
+  const last = steps.length - 1;
+  steps.forEach((step, k) => {
+    if (!isPlainObject(step) || typeof step.op !== "string") throw recipeFailure("RECIPE_STEP", `Step ${k + 1} is ${brief(step)}, not a step ({ op, version, options }).`, { step: k, reason: null });
+    if (k < last && isAnyModel(step)) throw recipeFailure("RECIPE_TYPE", `Step ${k + 1} is a model (${step.op}); only the last step may be one.`, { step: k });
+  });
+  if (!isAnyModel(steps[last])) throw recipeFailure("RECIPE_TYPE", `A recipe must end with a model: ${PIPELINE_MODELS}. Its last step is ${brief(steps[last].op)}.`, { step: last });
+
+  const nameOf = (k) => `Step ${k + 1} (${brief(steps[k].op, 60).slice(1, -1)})`;
+  const filled = [];
+  const notes = [];
+  const made = steps.map((step, k) =>
+    buildFromRecipe(nameOf(k), { step: k }, () => {
+      if (k < last) {
+        const [resolved] = resolveSteps([step]);
+        if (declared(resolved).holdsFittedModel) {
+          if (!options.fittedSelectors) {
+            throw recipeFailure("RECIPE_FITTED", `${nameOf(k)} keeps the variables that a fitted PLS model chose. The recipe does not say which samples that model was fitted on: they may be among those it would be judged on here, and no cross-validation can refit it. Choose the variables with a selector that is refitted in every fold (FoldPLSSelector), or by hand (IndexSelector).`, { step: k });
+          }
+          notes.push(`${nameOf(k)} keeps the variables that a PLS model fitted before chose, on samples the recipe does not name.`);
+        }
+        sameAsFile(step, resolved, nameOf(k), { step: k });
+        return resolved;
+      }
+      const { op, version: _, ...given } = step;
+      const factories = { pls1: pls, pcr, mlr, plsda, ...NATIVE_FACTORIES, knnRegression, cls, pacls, ...REGRESSOR_FACTORIES };
+      let model = factories[op](given);
+      if (op === "SPORT" && Array.isArray(given.views) && given.views.every(Array.isArray)) {
+        const views = given.views.map((view, v) => Object.freeze(view.map((s, j) => viewStep(s, `${nameOf(k)}, view ${v + 1}, step ${j + 1} (${brief(s.op, 60).slice(1, -1)})`, { step: k }, filled))));
+        model = Object.freeze({ ...model, views: Object.freeze(views) });
+        sameAsFile({ ...step, views: null }, { ...model, views: null }, nameOf(k), { step: k });
+      } else sameAsFile(step, model, nameOf(k), { step: k });
+      return model;
+    }),
+  );
+  const template = buildFromRecipe("These steps cannot be one pipeline", {}, () => pipeline(...made));
+
+  const unused = new Set();
+  const recipe = readRecipeField(given, { fields: RECIPE_FIELDS, must: true }, "", unused);
+  recipe.steps = made;
+  const { input = {}, selection = {}, validation = {}, evaluation = {}, study = {} } = recipe;
+  const { from, to } = input.window ?? {};
+  if (input.window && (from === undefined || to === undefined)) throw file("input.window of a recipe must give from and to.");
+  const window = input.window ? [from, to] : null;
+  if (!window) notes.push("It names no window: what part of the spectrum it is for is not known.");
+  if (input.excludedRanges && rangesDisagree(made, input.excludedRanges, window)) notes.push("input.excludedRanges does not name the ranges that the steps leave out: the steps are what runs.");
+  const cv = recipeFolds(validation, notes);
+  const stored = storedSpectra(made);
+  for (const { step, option, spectra } of stored) notes.push(`${nameOf(step)} uses ${spectra} ${spectra === 1 ? "spectrum" : "spectra"} stored in the recipe (${option}); whether they come from samples it is judged on here cannot be told.`);
+  if (recipe.confirmation?.testResultsShown) notes.push("Its author had seen the test results.");
+  if (unused.size) {
+    const names = [...unused].map((name) => brief(name, 60).slice(1, -1));
+    notes.push(`Not used, as this version does not know or cannot read them: ${names.slice(0, 20).join(", ")}${names.length > 20 ? ` and ${names.length - 20} more` : ""}.`);
+  }
+  const classes = template instanceof ClassifierPipeline ? { name: input.classes?.name ?? null, order: input.classes?.order ?? null, definition: recipe.classDefinition ?? null } : null;
+  return { recipe, template, window, excludedRanges: input.excludedRanges ?? [], excluded: selection.excluded ?? [], classes, validation, evaluation, study, cv, stored, filled, notes };
 }
 
 // ================================================== baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features
@@ -17976,10 +18404,12 @@ class RegressorPipeline {
     return viaExtras(run, this, args);
   }
 
-  /** The steps with every parameter resolved, for a recipe. */
+  /** The steps with every parameter resolved, those in the views of sport() too, for a recipe. */
   describe() {
     const pre = this.steps.slice(0, -1);
-    return [...(pre.length ? resolveSteps(pre) : []), { ...this.steps[this.steps.length - 1] }];
+    const last = { ...this.steps[this.steps.length - 1] };
+    if (last.views) last.views = last.views.map((view) => (view.length ? resolveSteps(view) : []));
+    return [...(pre.length ? resolveSteps(pre) : []), last];
   }
 }
 

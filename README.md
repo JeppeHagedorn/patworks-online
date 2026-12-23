@@ -877,6 +877,55 @@ give (test predictions, predictions of excluded rows, counts) and arrays of
 another length count as different too, for PLS-DA as for regression. One
 run at a time: the button waits until the run ends.
 
+### Open a recipe
+
+`pw.openRecipe(text)` turns the text of a recipe (`JSON.stringify(pw.recipe(...))`,
+or the file of the page's *Export*) into a pipeline again, which fits and
+predicts bit for bit as the one it was written from:
+
+```js
+const r = pw.openRecipe(text);
+const cal = beer.window(...r.window).role("calibration");  // the window is not a step
+const fitted = await r.template.fit(cal);
+const cv = await pw.crossValidate(r.template, cal, r.cv);  // the folds and weights it records
+r.notes;                                                   // what to know before using it
+```
+
+It also gives `recipe` (what was read), `excludedRanges`, `excluded`,
+`classes`, `validation`, `evaluation`, `study`, `stored` (spectra that a step
+carries with it, such as EPO's `xExternal` or a given MSC reference) and
+`filled` (below). A window, folds and exclusions belong to the study they were
+made on; whether they suit another is for the caller to judge.
+
+A file is data: nothing in it is run, and a field that `openRecipe` does not
+know is named in `notes` and left out. Each step is rebuilt by the engine and
+must come out as the file has it, option for option. Otherwise the recipe is
+refused and the error holds the step written out (`details.resolved`): an
+option left out, null, in another spelling or of another version would run
+something else than the file says. Two things are read more freely. A view of
+`sport()` in a recipe of an earlier release holds its options as they were
+typed; the missing ones are filled in and named in `filled` (`describe()`
+now writes them all). And `recipe()` itself leaves a few options of models out
+at their defaults (`algorithm` of `pls()`, the missing-value options of `pls()`
+and `plsda()`, `pureSpectra` of `cls()` and `pacls()`).
+
+| Code | PATworks' id | When |
+|---|---|---|
+| `RECIPE_FILE` | `patworks:app:RecipeFile` | no recipe; over 20 million characters, 2 million values, 64 levels or 50 steps in one list; a key given twice; folds, window or exclusions that cannot be read |
+| `RECIPE_VERSION` | `patworks:app:WorkflowFormat` | written by a newer version |
+| `RECIPE_EMPTY` | `patworks:app:EmptyRecipe` | no steps |
+| `RECIPE_TYPE` | `patworks:app:RecipeType` | no model at the end, or one before it |
+| `RECIPE_STEP` | `patworks:app:UnsupportedStep` | a step, or steps together, that `pipeline()` refuses (its code in `details.reason`) |
+| `RECIPE_NOT_EXACT` | `patworks:app:UnsupportedStep` | it would not run as the file says |
+| `RECIPE_FITTED` | `patworks:app:FittedRecipe` | it holds a `VIPSelector` or `SRSelector`, also in a branch |
+
+The last two selectors keep the variables of a model fitted before, on samples
+the recipe does not name: they may be the ones it is now judged on.
+`pw.openRecipe(text, { fittedSelectors: true })` opens such a recipe in a
+script all the same.
+
+### The page and the API
+
 The page itself fits through `web/analysis.js`, which computes every number
 of latent variables at once for the plots; `patworks.js` fits one model at a
 time. Both are thin layers over the same WebAssembly engine, and the checks
@@ -6637,6 +6686,7 @@ node tools/check_doe.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
+node tools/check_open_recipe.mjs
 node tools/check_missing.mjs
 ```
 
@@ -6701,6 +6751,13 @@ node tools/check_glucose.mjs
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
   models of another screen against `crossValidate`, `modelOptions` and the
   choice of folds included, with its refusals.
+- `tools/check_open_recipe.mjs` writes and opens the recipe of every step
+  before every model (1473 pipelines, predictions bit for bit), of every way
+  to make folds, of the page and of four earlier releases
+  (`tools/fixtures/old_recipes.json`, with the predictions they made then).
+  PATworks' weighted RMSECV and two NumPy references are reached through
+  opened recipes. Then every refusal, limits on size and depth, and 10,000
+  random edits: one that adds or takes away an option must be refused.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),
@@ -7307,6 +7364,12 @@ identifiers. Indices and fold numbers are 0-based.
     `randomizationTest` raises an error.
   - The p-values of the counts tested are shown; the curves are drawn as one
     figure per model, with ranks for names.
+- **Recipes** are JSON with a model at the end, where PATworks' app saves a
+  `Pipeline` of preprocessing steps in a MAT file; neither opens the other's.
+  `openRecipe` uses the app's error ids (`patworks:app:RecipeFile`,
+  `EmptyRecipe`, `RecipeType`, `UnsupportedStep`, `FittedRecipe`,
+  `WorkflowFormat`). The app fills in a position a step leaves empty (from
+  the calibration axis); `openRecipe` fills in nothing and refuses.
 - **Process monitoring** (`batchMonitor`, `residualControlChart`,
   `kalmanFilter`, `alignMeasurements`):
   - MATLAB's warnings (`patworks:monitoring:LimitFallback`) are returned in
