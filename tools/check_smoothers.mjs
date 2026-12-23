@@ -467,6 +467,28 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     const cv = await outcome(() => pw.crossValidate(pw.pipeline(...steps, model), data, { foldIds }));
     check(`crossValidate of ${name}(): a held-out row that fails is a failing prediction`, named(cv, code, id, new RegExp(`^Predicting ${id} from the other rows: `)), shown(cv));
   }
+  // plsda(): SNIPBaseline has it refitted here, Savitzky-Golay leaves it to the
+  // engine. Row 0 of the held-out fold is cal-1, and row 0 of the data is sound.
+  const foldIds = classed.ids.map((_, i) => (i === 1 || i === 5 ? 1 : 2 + (i % 2)));
+  const flatRefusal = /^SNV is undefined for flat spectra: cal-1\.$/;
+  for (const [how, step] of [["refitted per fold", pw.snipBaseline({ maxHalfWidth: 2 })], ["in the engine", pw.savgol({ window: 3, polyOrder: 1 })]]) {
+    const cv = await outcome(() => pw.crossValidate(pw.pipeline(step, pw.snv(), pw.plsda({ components: 1 })), classed, { foldIds }));
+    check(`crossValidate of plsda(), ${how}: FLAT_SPECTRUM names the held-out row`, named(cv, "FLAT_SPECTRUM", "cal-1", flatRefusal), shown(cv));
+    const search = await outcome(() => pw.plsdaPathSearch([[step, pw.snv()]], [1, 2], classed, { foldIds, errorAction: "error" }));
+    check(`plsdaPathSearch, ${how}: the same`, named(search, "FLAT_SPECTRUM", "cal-1", flatRefusal), shown(search));
+    const kept = await outcome(() => pw.plsdaPathSearch([[], [step, pw.snv()]], [1, 2], classed, { foldIds, refit: false }));
+    const failed = kept.value?.results.filter((r) => r.status === "failed") ?? [];
+    check(`plsdaPathSearch, ${how}: the failed rows record patworks:preprocessing:FlatSpectrum`, failed.length === 2 && failed.every((r) => r.errorId === "patworks:preprocessing:FlatSpectrum" && !/row 0\b/.test(r.errorMessage)), kept.error ? shown(kept) : JSON.stringify(failed));
+  }
+  // An id is text: "$&", "$1", "$$" and "$`" mean something to String.replace.
+  const odd = ["$& a", "$1 b", "$$ c", "$` d", "$' e"];
+  const priced = await template.fit(paths);
+  for (let k = 0; k < odd.length; k++) {
+    const row = new pw.Dataset({ ...spectra("new-", 5, { row: k, of: (v) => -v }), ids: odd });
+    const lostRow = await outcome(() => priced.predict(row));
+    check(`a row with the id ${odd[k]} is named as written`, lostRow.error?.details?.ids?.join() === odd[k] && lostRow.error.message.includes(` row ${odd[k]}: `), shown(lostRow));
+  }
+  priced.dispose();
 }
 {
   // Review round 1: refusals outside the supported paths, and FittedAxis without an axis.

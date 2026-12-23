@@ -1786,7 +1786,7 @@
     "splits, lssvm": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc 222a5b12",
     "splits, sport": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc b1d8899c",
     "splits, ensemble": "!4d08f41e !ff22d849 !34771cb8 !fc03e8e2 !30a87121 !4da035bc !e371416e",
-    "cv, SNIPBaseline | plsda": "!ac68e975 !ac68e975 !ac68e975 !b161fcc3 !b161fcc3 !b161fcc3 !34c81be3",
+    "cv, SNIPBaseline | plsda": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !34c81be3",
     "cv, OSC | pls": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !8ae9236f",
     "gridSearch, pls": "bd32a328 bd32a328 bd32a328 ca772b6c ca772b6c ca772b6c c1ba801d",
     "permutationTest, pls": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !32f01e0c",
@@ -1799,9 +1799,9 @@
     "ensemble(cvWeighting)": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d b6f82812",
     "plsdaPathSearch, record": "06f2baa0 ae43075e 4b0880d5 16517bcf 7ea3f2bf f10c9d13 a2327a63",
     "plsdaPathSearch, error": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !415339c8",
-    "plsdaPathSearch, SNIPBaseline, record": "0ecd13f4 935179e2 61e44ca9 9abb37f3 6e191f83 a3328197 c22ba83c",
-    "plsdaPathSearch, SNIPBaseline, error": "!ac68e975 !ac68e975 !ac68e975 !b161fcc3 !b161fcc3 !b161fcc3 !dd872966",
-    "plsdaPathSearch, splits": "89314e8d fcbdbba7 9f59dd9d 323aa22f 39b9d2b7 380fa91d 0640f0f5"
+    "plsdaPathSearch, SNIPBaseline, record": "b5101f9c e4f0ac82 71e5c169 a0ded159 65eabea9 3b4ad4ed c22ba83c",
+    "plsdaPathSearch, SNIPBaseline, error": "!ac68e975 !ac68e975 !ac68e975 !11e2f33d !11e2f33d !11e2f33d !dd872966",
+    "plsdaPathSearch, splits": "d15bab8d be76addf dbbe827d 7e6786b1 9ac30cd5 774687af 0640f0f5"
    }
   },
   "two reasons": {
@@ -3695,11 +3695,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit IModPolyBaseline with await pw.fitStep(step, dataset), or use it in a pipeline."
-  },
-  "b161fcc3": {
-   "code": "PREDICT_FAILED",
-   "id": null,
-   "message": "SNV is undefined for a flat spectrum: row 0 (0-based). (patworks:preprocessing:FlatSpectrum) null"
   },
   "b168af21": {
    "code": "COMPONENTS_UNAVAILABLE",

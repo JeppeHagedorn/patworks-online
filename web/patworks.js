@@ -2041,7 +2041,8 @@ function preprocessError(error, dataset, query) {
   const asked = query && /query row (\d+) \(counted from 0\)/.exec(message);
   const row = asked || /row (\d+) \(0-based\)/.exec(message);
   const ids = row ? [(asked ? query : dataset).ids[Number(row[1])]] : undefined;
-  const text = row ? message.replace(row[0], `${asked ? "query " : ""}row ${ids[0]}`) : message;
+  // A function, as an id may hold "$&", which a replacement string expands.
+  const text = row ? message.replace(row[0], () => `${asked ? "query " : ""}row ${ids[0]}`) : message;
   if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
     const step = /(\w+) is undefined for a flat/.exec(message)?.[1] ?? "SNV";
     return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat ${asked ? "query " : ""}spectra: ${ids?.join(", ")}.`, { ids });
@@ -2679,10 +2680,11 @@ function prepareFold(template, trainSet, testSet, labelPath) {
     };
   }
   const { scale, algorithm } = template.steps[template.steps.length - 1];
-  const prepared = fitPreprocessing(template.steps.slice(0, -1), trainSet, labelPath.plan.response);
+  const steps = template.steps.slice(0, -1);
+  const prepared = fitPreprocessing(steps, trainSet, labelPath.plan.response);
   const dispose = () => prepared.handle?.free();
   try {
-    const X = prepared.handle ? engineCall("PREDICT_FAILED", () => chainRows(prepared.handle, testSet.X, testSet)) : testSet.X;
+    const X = applySteps(prepared.handle, steps, testSet);
     const typed = (action) => {
       try {
         return action();
@@ -9582,8 +9584,9 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
     return classMetric(truth, labels, settings.scoring, wr).value ?? NaN;
   };
   const record = settings.errorAction !== "error";
+  // As the engine's search records it: a flat spectrum by its PATworks id, which preprocessError leaves out.
   const failure = (error) => ({
-    errorId: error?.details?.id ?? (/\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
+    errorId: error?.code === "FLAT_SPECTRUM" ? "patworks:preprocessing:FlatSpectrum" : error?.details?.id ?? (/\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
     errorMessage: error?.message ?? String(error),
   });
   const rows = [];
