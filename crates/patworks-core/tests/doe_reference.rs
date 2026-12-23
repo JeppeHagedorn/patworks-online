@@ -823,6 +823,39 @@ fn d_optimal_special_cases() {
 }
 
 #[test]
+fn the_searchs_log_determinant_counts_the_fixed_runs() {
+    let forced = Mat::new(2, 2, vec![-1.0, -1.0, 0.5, 1.0]).unwrap();
+    for (forced, centers, replicates, n) in [
+        (None, 0, 1, 6.0),
+        (Some(forced.clone()), 0, 1, 8.0),
+        (None, 2, 1, 8.0),
+        (Some(forced), 2, 3, 22.0),
+    ] {
+        let fixed = forced.as_ref().map_or(0, |m| m.rows) + centers;
+        let o = DesignOptions {
+            family: Family::DOptimal,
+            num_runs: Some(n),
+            model: Model::Quadratic,
+            forced_runs: forced,
+            center_points: centers,
+            replicates,
+            ..DesignOptions::default()
+        };
+        let plan = design(unit(2), o, None).unwrap();
+        // K replicates of the plan beside the fixed runs: K (X'X + F'F / K).
+        let of_search = plan.selection.as_ref().unwrap().log_det + 6.0 * (replicates as f64).ln();
+        let all = log_det(&plan.model.matrix);
+        assert!((of_search - all).abs() < 1e-10, "{of_search} against {all}");
+        // Leaving the fixed runs out is another number, so this can fail.
+        let chosen: Vec<usize> = (0..plan.physical.rows)
+            .filter(|&i| plan.run_types[i] == RunType::Design)
+            .collect();
+        let without = log_det(&plan.model.matrix.select_rows(&chosen));
+        assert_eq!(fixed > 0, all - without > 0.1, "{all} against {without}");
+    }
+}
+
+#[test]
 fn a_step_without_work_still_ends_the_search() {
     // As a missing argument from JavaScript (NaN) or 0 would ask.
     let o = || DesignOptions {
