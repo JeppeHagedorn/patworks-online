@@ -153,6 +153,18 @@ const idle = (target) =>
     // A closed page or a navigation is fine; a page that stays busy is a failure.
     if (/Timeout/.test(String(error))) idleTimeouts++;
   });
+/** A study with batches in the design of the page before it kept them whole: 5 venetian blinds by row, every row equal, for a typed reason. */
+const byRow = async (target) => {
+  await target.uncheck("#batch-whole");
+  await target.selectOption("#batch-unit", "row");
+  await target.selectOption("#cv-method", "venetian");
+  await target.fill("#cv-folds", "5");
+  await target.press("#cv-folds", "Enter");
+  await idle(target);
+  await target.fill("#batch-reason", "to compare with the design by row");
+  await target.click("#batch-anyway");
+  await idle(target);
+};
 const settleAfter = (proto, names, pageOf) => {
   for (const name of names) {
     const original = proto[name];
@@ -3022,9 +3034,16 @@ const openAnalysisIn = async (path) => {
   await idle(inst);
   return inst.textContent("#file-status");
 };
-const openSet = async (files) => {
+/** `asked`: the page asks which column holds the batches (this is what it says); none is chosen. */
+const openSet = async (files, asked = null) => {
   await inst.evaluate(() => (document.getElementById("file-status").textContent = ""));
   await inst.setInputFiles("#spectra-open", asInputs(files));
+  if (asked) {
+    await inst.waitForSelector("#ask[open]", { timeout: 30000 });
+    const question = await inst.textContent("#ask");
+    check("instrument: asked which column holds the batches", asked.test(question) ? true : question, true);
+    await inst.click("#ask-no");
+  }
   await inst.waitForFunction(() => /^(Opened|.* not opened)/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
   await idle(inst);
   return inst.textContent("#file-status");
@@ -3044,8 +3063,15 @@ const scriptAgrees = async (what) => {
   const status = await inst.textContent("#script-status");
   const outputs = await inst.locator("#script-output pre").allTextContents();
   if (!/^Done/.test(status)) return check(`${what}: the generated script runs`, [status, outputs.slice(-1)], ["Done", []]);
-  const summary = JSON.parse(outputs[0]);
+  // With batches, the errors by batch are printed before the summary.
+  const batches = Boolean(page.units);
+  const summary = JSON.parse(outputs[batches ? 1 : 0]);
   const predictions = JSON.parse(outputs[outputs.length - 1]);
+  if (batches) {
+    const byBatch = JSON.parse(outputs[0]);
+    const gaps = [["batch", "equalGroup"], ["row", "pooled"], ["mean", "meanGroup"]].flatMap(([unit, field]) => [byBatch.rmsecv[field] - page.units[unit].rmsecv, ...(test ? [byBatch.rmsep[field] - page.units[unit].rmsep] : [])]);
+    check(`${what}: ... and its errors by batch`, gaps.every((gap) => Math.abs(gap) <= 1e-12) ? true : gaps, true);
+  }
   let worst = Math.abs(summary.rmsecv - page.rmsecv);
   if (test) worst = Math.max(worst, Math.abs(summary.rmsep - page.rmsep));
   predictions.oof.forEach((v, i) => (worst = Math.max(worst, Math.abs(v - page.outOfFold[i]))));
@@ -3123,7 +3149,7 @@ check(
 check(
   "instrument: two SPC multifiles with a table open, with their batches",
   await openSet(fixtures.spc),
-  "Opened 2 SPC files and fat.csv: 13 spectra of 101 points (1100–1300 nm), 11 calibration, 2 test, 2 groups (batch). They stay on this device.",
+  "Opened 2 SPC files and fat.csv: 13 spectra of 101 points (1100–1300 nm), 11 calibration, 2 test, 2 groups (batch). The cross-validation keeps batches whole: one batch at a time. They stay on this device.",
 );
 await scriptAgrees("instrument: SPC");
 const [spcSaved] = await Promise.all([inst.waitForEvent("download"), inst.locator("#analysis-save").tap()]);
@@ -3190,12 +3216,12 @@ const refusals2 = [
     /were not opened: 10 spectra have no row in refs\.csv \(s01\.jdx, s02\.jdx, s03\.jdx, s04\.jdx, s05\.jdx, …\)\. The ids are file names, not titles, because a title repeats: "Sample 04" \(s04\.jdx, s05\.jdx\); titles become ids only when every spectrum read together has a different one\./,
   ],
   ["a reference column that counts the rows", [...jcampOnly, { name: "count.csv", buffer: Buffer.from(["Sample,Nr", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i + 1}`)].join("\n")) }], /were not opened: AMBIGUOUS_RESPONSE: count\.csv: The column "Nr" counts the rows \(1, 2, 3, \.\.\.\): is it a sample number\?/],
-  ["two group columns, in the page's words", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: in grp\.csv, several columns could define the groups \("Batch", "Run"\); keep one of them in the table, or rename the others\.$/],
-  ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/],
+  ["two group columns, neither chosen", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: no column of batches was chosen in grp\.csv\. Nothing changed\.$/, /grp\.csv has several columns of batches\./],
+  ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/, /wide\.csv has 2 columns besides the spectra that could be the reference values\./],
   ["a spectra CSV picked as the table, briefly", [fixtures.jcamp[0], { name: "beer.csv", buffer: Buffer.from(beerText) }], /^s01\.jdx and beer\.csv were not opened: beer\.csv holds spectra \(926 columns headed by numbers\), not reference values\. Open a spectra CSV file on its own; with instrument files, pick a reference table: an id column and one column of reference values\.$/],
 ];
-for (const [what, files, pattern] of refusals2) {
-  const message = await openSet(files);
+for (const [what, files, pattern, asked] of refusals2) {
+  const message = await openSet(files, asked);
   check(`instrument: refused, ${what}`, pattern.test(message) ? true : message, true);
 }
 check("instrument: after the refusals the study on screen is unchanged", await inst.evaluate(() => globalThis.patworksPage.numbers().key), keyBefore);
@@ -3373,9 +3399,13 @@ await instrumentContext.close();
     "readers: twelve OPUS files with their table open, naming the block read",
     await openReaders(readerSets.opus),
     "Opened 12 OPUS files and protein.csv: 12 spectra of 101 points (9000–7000 cm^-1), 9 calibration, 3 test, 2 groups (Lot). 3 matched their rows by file name. " +
-      'OPUS block read: "a" (PATworks\' automatic choice). They stay on this device.',
+      'OPUS block read: "a" (PATworks\' automatic choice). The cross-validation keeps batches whole: one batch at a time. They stay on this device.',
   );
-  check("readers: …the axis and the response from the files", [await rd.textContent("#window-legend"), await rd.textContent("#tile-rmsep-note")], ["Window (cm^-1)", "%, 3 test samples"]);
+  check(
+    "readers: …the axis and the response from the files, and the batches (lots) the test samples share",
+    [await rd.textContent("#window-legend"), (await rd.textContent("#tile-rmsep-note")).replace(/\d\.\d{3}/g, "#")],
+    ["Window (cm^-1)", "%, 3 test samples; every batch equal; every row #, mean of batches #; 2 of 2 test batches are also in calibration: not an error for new batches"],
+  );
   check("readers: …every file is attached to the script cell, OPUS files as bytes", (await rd.textContent("#script-files")).match(/\.(0|1|opus) \(\d+ kB, bytes\)/g)?.length, 12);
   await sameAsNode(
     "readers: OPUS",
@@ -5352,6 +5382,7 @@ await broken.close();
     await gp.setInputFiles("#spectra-open", { name: "beer-batches.csv", mimeType: "text/csv", buffer: Buffer.from(lines.join("\n")) });
     await gp.waitForFunction(() => /^Opened beer-batches/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
     await idle(gp);
+    await byRow(gp);
     await gp.selectOption("#lv", "4");
     await gp.locator("#checks-panel > summary").tap();
     await gp.waitForFunction(() => globalThis.patworksModelChecks);
@@ -5373,7 +5404,7 @@ await broken.close();
     if (count >= 7) {
       check(
         "checks groups: 8 batches of 5 are shuffled whole (= pw.permutationTest with groups: true), and said so in the page's terms",
-        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /do not keep a group together/.test(text), /method: "groups"/.test(text)],
+        [grouped.groups, grouped.pValue, same(grouped.nullStatistics, groupedApi.nulls), groupedApi.units, /whole groups \(batch: 8 groups of equal size\) are shuffled/.test(text), /does not keep batches whole/.test(text), /method: "groups"/.test(text)],
         [true, groupedApi.pValue, true, 8, true, true, false],
       );
     } else {
@@ -5531,6 +5562,7 @@ await broken.close();
     await rp.evaluate(() => [document.getElementById("lv").value, globalThis.patworksPage.state().lv, globalThis.patworksPage.numbers().vanDerVoet?.units, document.getElementById("error").hidden]),
     ["vandervoet", "vandervoet", 20, true],
   );
+  await byRow(rp);
   await rp.selectOption("#pre-scatter", "none");
   await rp.selectOption("#lv", "vandervoet");
   const batchRule = await rp.evaluate(() => globalThis.patworksPage.numbers());

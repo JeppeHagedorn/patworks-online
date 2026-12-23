@@ -13,6 +13,7 @@
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
 import { preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
+import { leakedBatches } from "./batches.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
 // __patworksTestOnlyMonitorWorker): a slow engine start, or one that fails.
@@ -130,10 +131,13 @@ const keyOf = (files) => files.map((f) => `${f.name}|${f.size}|${f.lastModified}
  * the references; `out.order` holds it. { reference } likewise names the
  * column of the references (null: none; undefined: see referenceOf).
  * `out.columns` holds every column of the file beside the spectra.
+ *
+ * `group`: the column of batches that a saved analysis names, where the
+ * reader cannot tell it from the references.
  */
-async function readFiles(files, { needTable = false, sequence = null } = {}) {
+async function readFiles(files, { needTable = false, sequence = null, group = null } = {}) {
   if (!files?.length) throw fail("No files were picked.");
-  const key = keyOf(files) + (sequence ? `\ncolumns ${JSON.stringify([sequence.column, sequence.reference].map((c) => c ?? (c === null ? 0 : 1)))}` : "");
+  const key = keyOf(files) + (sequence ? `\ncolumns ${JSON.stringify([sequence.column, sequence.reference].map((c) => c ?? (c === null ? 0 : 1)))}` : "") + (group === null ? "" : `\ngroup ${JSON.stringify(group)}`);
   if (cache.has(key)) return cache.get(key);
   const total = files.reduce((sum, f) => sum + f.size, 0);
   if (total > MAX_BYTES) throw fail(`The files are ${(total / 1e6).toFixed(0)} MB together; this view reads up to ${MAX_BYTES / 1e6} MB.`);
@@ -152,7 +156,7 @@ async function readFiles(files, { needTable = false, sequence = null } = {}) {
     let columns = null;
     let order = null;
     let reference = null;
-    let csvOptions = null;
+    let csvOptions = group === null ? null : { group };
     if (sequence) {
       columns = fileColumns(text);
       const choosable = columns.filter((c) => c.use === "other");
@@ -232,10 +236,11 @@ async function readFiles(files, { needTable = false, sequence = null } = {}) {
       opus: groups.opus,
       mrspectra: groups.mrspectra.map((name) => [name, sidecars.get(stemOf(name))]),
       table: groups.table[0] ?? null,
+      ...(group === null ? {} : { group }),
     };
     const reads = SPECTRA_KINDS.filter((kind) => plan[kind].length).map((kind) => READERS[kind](plan[kind], files));
     let dataset = reads.length > 1 ? pw.datasets.stack(reads) : reads[0];
-    if (plan.table) dataset = pw.datasets.withReferences(dataset, files[plan.table], { name: plan.table });
+    if (plan.table) dataset = pw.datasets.withReferences(dataset, files[plan.table], { name: plan.table, ...(group === null ? {} : { group }) });
     // The SHA-256 of a sha256sum-style listing of every file, sorted by name, as the main page keys a set of files.
     const listing = [];
     for (const e of entries) listing.push(`${await sha256Hex(e.bytes)}  ${e.name}\n`);
@@ -648,9 +653,10 @@ function cvOf(method, folds, seed) {
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
   // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
-  // chose), nor do the later preprocessing steps: the fit has them all, and the chain is checked below.
+  // chose), nor do the later preprocessing steps: the fit has them all, and the chain is checked below. Batches: the
+  // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike.
   const requires = saved?.version === 4 && Array.isArray(saved.requires) ? saved.requires : [];
-  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing"].includes(name));
+  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
     const words = { split: "a calibration/test split chosen in the workbench", classes: "PLS-DA" };
@@ -675,6 +681,7 @@ function analysisSettings(saved, fileName) {
   const excluded = Array.isArray(s.excluded) ? s.excluded.map((e) => e?.id).filter((id) => typeof id === "string") : [];
   const excludedRanges = Array.isArray(s.excludedRanges) ? s.excludedRanges.filter((r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite)) : [];
   const own = (key, fallback) => (Object.hasOwn(s, key) ? s[key] : fallback);
+  const batches = requires.includes("batches") ? savedBatches(saved, fileName) : null;
   return {
     preprocess: canonicalPreprocess(own("preprocess", "snv")),
     model: own("model", "pls"),
@@ -686,7 +693,25 @@ function analysisSettings(saved, fileName) {
     lv: s.numComponents,
     excluded,
     excludedRanges,
+    ...(batches ? { batches } : {}),
   };
+}
+
+/**
+ * The batches of a saved analysis (feature "batches"): { name, group (the
+ * column to read as the batches, or null), foldIds (one per calibration row
+ * in the model, when the folds keep batches whole, else null), labels (by
+ * id), reason (why they do not) }. The folds are those saved: no design is made again here.
+ */
+function savedBatches(saved, fileName) {
+  const b = saved.batches;
+  const refuse = (why) => fail(`${fileName} is made with batches this view cannot use (${why}); open it in the main page to see why.`);
+  if (!b || typeof b !== "object" || typeof b.whole !== "boolean" || typeof b.name !== "string" || !b.labels || typeof b.labels !== "object") throw refuse("no batches in the form of its version");
+  const group = b.readOptions?.group;
+  if (group !== undefined && typeof group !== "string") throw refuse("the column of batches is not a name");
+  const ids = saved.results?.foldIds;
+  if (b.whole && !(Array.isArray(ids) && ids.length && ids.every((v) => Number.isInteger(v) && v >= 0))) throw refuse("no saved folds");
+  return { name: b.name, group: group ?? null, whole: b.whole, foldIds: b.whole ? ids : null, labels: b.labels, reason: typeof b.reason === "string" ? b.reason.trim() : "" };
 }
 
 /**
@@ -779,7 +804,7 @@ async function fitOrCached(spec) {
       if (!spec.files?.length) {
         throw fail(`${spec.analysis.name} was made from ${saved.study?.name ?? "other spectra"}; pick ${Array.isArray(saved.study?.files) && saved.study.files.length > 1 ? `those ${saved.study.files.length} files` : "that file"} as well (the spectra stay on this device).`, "NEED_STUDY");
       }
-      read = await readFiles(spec.files, { needTable: false });
+      read = await readFiles(spec.files, { needTable: false, group: settings.batches?.group ?? null });
       if (read.digest !== saved.study?.sha256) throw fail(`The spectra picked are not the ones ${spec.analysis.name} was made from (${saved.study?.name ?? "?"}): their SHA-256 differs.`);
       study = read.dataset;
     }
@@ -815,7 +840,15 @@ async function fitOrCached(spec) {
   const calls = preprocessCalls(settings.preprocess, ranges);
   const steps = () => calls.map(({ fn, options }) => (options ? pw[fn](structuredClone(options)) : pw[fn]()));
   const modelStep = (lv) => (settings.model === "pcr" ? pw.pcr({ components: lv, scale: false, fitIntercept: true }) : pw.pls({ components: lv, scale: false }));
-  const cvOptions = cvOf(settings.cvMethod, settings.folds, settings.seed);
+  const batches = settings.batches;
+  // The batches with rows on both sides of the folds `ids`, by the labels saved.
+  const batchLabels = batches && cal.ids.map((id) => (Object.hasOwn(batches.labels, id) ? String(batches.labels[id]) : id));
+  const dividedBy = (ids) => (new Set(batchLabels).size > 1 ? leakedBatches(ids, batchLabels).length : 0);
+  if (batches?.whole) {
+    if (batches.foldIds.length !== cal.rows) throw fail(`${spec.analysis.name} holds the folds of ${batches.foldIds.length} calibration rows, and ${cal.rows} are in the model here.`);
+    if (dividedBy(batches.foldIds)) throw fail(`${spec.analysis.name} says that its folds keep batches whole, but they do not; open it in the main page to see why.`);
+  }
+  const cvOptions = batches?.whole ? { foldIds: batches.foldIds } : cvOf(settings.cvMethod, settings.folds, settings.seed);
   let lv = settings.lv;
   let curve = null;
   const crossValidated = settings.cvMethod !== "none";
@@ -837,6 +870,9 @@ async function fitOrCached(spec) {
   }
   const template = pw.pipeline(...steps(), modelStep(lv));
   const cv = crossValidated ? await pw.crossValidate(template, cal, cvOptions) : null;
+  // A design that divides batches needs the reason the main page asked for.
+  const divided = batches && !batches.whole ? dividedBy(Array.from(cv.foldIds)) : 0;
+  if (divided && !batches.reason) throw fail(`${spec.analysis.name} splits batches across folds and gives no reason; open it in the main page to see why.`);
   const fitted = await template.fit(cal);
   try {
     // The charts' reference: the cross-validated residuals, or without them the fit's (narrower: the charts alarm sooner).
@@ -860,7 +896,8 @@ async function fitOrCached(spec) {
     }
     const yMean = cal.y.reduce((t, v) => t + v, 0) / cal.rows;
     const calibration = {
-      settings: { ...settings, lv, auto: settings.lv === "auto", excluded: [...out] },
+      // (The labels stay here: nothing shown needs them.)
+      settings: { ...settings, ...(batches ? { batches: { name: batches.name, whole: batches.whole, foldIds: batches.foldIds, divided } } : {}), lv, auto: settings.lv === "auto", excluded: [...out] },
       ignoredExclusions,
       fitted,
       cal,

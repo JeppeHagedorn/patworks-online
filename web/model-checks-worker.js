@@ -10,7 +10,8 @@
 // Each job checks that again before it runs.
 
 import * as pw from "./patworks.js";
-import { candidateCurve, compareCandidate, curveVanDerVoet } from "./analysis.js";
+import { candidateCurve, compareCandidate, crossValidatedUnits, curveVanDerVoet } from "./analysis.js";
+import { bestByUnit, equalBatchScales } from "./batches.js";
 
 const ready = pw.load();
 
@@ -28,13 +29,35 @@ const pipelineOf = (steps) => pw.pipeline(...steps);
 const list = (values) => Array.from(values ?? []);
 
 /**
+ * The cross-validation options that score in the page's unit: with every
+ * batch equal, each row weighs 1 / (rows of its batch), which makes the
+ * pooled RMSE the equal-batch one. (The mean of the batches' errors is no
+ * weighted RMSE: meanOfBatches.)
+ */
+const scoredCv = (job) => (job.batches?.unit === "batch" ? { ...job.cv, weights: Array.from(equalBatchScales(job.batches.codes), (s) => s * s) } : job.cv);
+
+/**
+ * The mean of the batches' errors as a workflow: at the lowest of `counts`
+ * (chosen again in every shuffle), or at the only one.
+ */
+function meanOfBatches(job, seen, counts) {
+  return async (data) => {
+    const { cv } = await candidateCurve(pw, data, job.pre, { ...job.model, components: Math.max(...counts) }, job.cv);
+    const curves = crossValidatedUnits(data, cv, job.batches);
+    const components = counts.length > 1 ? bestByUnit(curves).mean : counts[0];
+    seen.first ??= { components, warnings: cv.warnings ?? [] };
+    return { score: curves.mean[components - 1], scoring: "rmse" };
+  };
+}
+
+/**
  * The page's rule for the latent variables as a workflow: cross-validate
  * every count in `components` (gridSearch, the same folds) and score the
  * lowest RMSECV, ties to the smaller count, as "Lowest RMSECV" does.
  */
 function lowestRmsecv(job, seen) {
   return async (data) => {
-    const search = await pw.gridSearch(({ components }) => pw.pipeline(...job.pre, { ...job.model, components }), pw.parameterGrid({ components: job.components }), data, { ...job.cv, refit: false });
+    const search = await pw.gridSearch(({ components }) => pw.pipeline(...job.pre, { ...job.model, components }), pw.parameterGrid({ components: job.components }), data, { ...scoredCv(job), refit: false });
     // The first call is on the real responses: keep its choice and warnings.
     seen.first ??= { components: search.bestParameters.components, warnings: search.warnings ?? [] };
     return { score: search.bestScore, scoring: search.scoring };
@@ -45,9 +68,10 @@ function lowestRmsecv(job, seen) {
 function vanDerVoetRmsecv(job, seen) {
   return async (data) => {
     const { cv } = await candidateCurve(pw, data, job.pre, { ...job.model, components: Math.max(...job.components) }, job.cv);
-    const { components } = await curveVanDerVoet(pw, data, cv);
+    const { components } = await curveVanDerVoet(pw, data, cv, job.batches);
     seen.first ??= { components, warnings: cv.warnings ?? [] };
-    return { score: cv.rmsecv[components - 1], scoring: "rmse" };
+    const curve = job.batches ? crossValidatedUnits(data, cv, job.batches)[job.batches.unit] : cv.rmsecv;
+    return { score: curve[components - 1], scoring: "rmse" };
   };
 }
 
@@ -55,9 +79,12 @@ async function permutation(job, progress) {
   const data = datasetOf(job.data);
   const seen = {};
   const options = { numPermutations: job.numPermutations, seed: job.seed, onProgress: progress, ...(job.groups ? { groups: true } : {}) };
-  const out = job.rechoose
-    ? await pw.permutationTest((job.rule === "vandervoet" ? vanDerVoetRmsecv : lowestRmsecv)(job, seen), data, options)
-    : await pw.permutationTest(pipelineOf(job.steps), data, { ...options, cv: job.cv });
+  const fixedCount = job.steps[job.steps.length - 1].components;
+  const out = job.batches?.unit === "mean"
+    ? await pw.permutationTest(meanOfBatches(job, seen, job.rechoose ? job.components : [fixedCount]), data, options)
+    : job.rechoose
+      ? await pw.permutationTest((job.rule === "vandervoet" ? vanDerVoetRmsecv : lowestRmsecv)(job, seen), data, options)
+      : await pw.permutationTest(pipelineOf(job.steps), data, { ...options, cv: scoredCv(job) });
   return {
     pValue: out.pValue,
     observedStatistic: out.observedStatistic,
@@ -70,8 +97,8 @@ async function permutation(job, progress) {
     scoring: out.scoring,
     rechoose: Boolean(job.rechoose),
     rule: job.rule ?? "auto",
-    observedComponents: job.rechoose ? seen.first.components : job.steps[job.steps.length - 1].components,
-    warnings: job.rechoose ? seen.first.warnings : (out.warnings ?? []),
+    observedComponents: job.rechoose ? seen.first.components : fixedCount,
+    warnings: seen.first ? seen.first.warnings : (out.warnings ?? []),
     groups: Boolean(job.groups),
     rows: data.rows,
   };
@@ -137,7 +164,7 @@ async function grid(job, progress, part) {
   for (const [index, { recipe, model }] of job.candidates.entries()) {
     let row;
     try {
-      row = await compareCandidate(pw, data, job.recipes[recipe], job.models[model], job.cv);
+      row = await compareCandidate(pw, data, job.recipes[recipe], job.models[model], job.cv, job.batches);
     } catch (error) {
       row = { status: "failed", message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) };
     }

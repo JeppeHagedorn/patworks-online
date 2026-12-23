@@ -321,6 +321,18 @@ footer strong { color: var(--ink); font-weight: 600; }
 #ask { max-width: min(560px, 92vw); border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--ink); padding: 16px; font-size: 14px; }
 #ask::backdrop { background: rgba(0, 0, 0, 0.25); }
 .ask-actions { margin-top: 12px; justify-content: flex-end; }
+.ask-choice { margin-top: 12px; }
+.ask-choice select { height: 44px; max-width: 70vw; }
+/* Batches: the controls of a study that has them, the cross-validation's with them. */
+.batched select, .batched input[type="number"] { height: 44px; }
+.batched .row { flex-wrap: wrap; }
+#batch-controls { flex-basis: 100%; }
+#batch-source { max-width: 280px; }
+#batch-unit { font-size: 14px; }
+.batch-refusal p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.batch-refusal .row { flex-wrap: wrap; }
+.batch-refusal button { height: 44px; }
+.batch-refusal input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 240px; min-width: 0; max-width: 520px; }
 .ask-actions button, #outdated-reload { height: 44px; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }
