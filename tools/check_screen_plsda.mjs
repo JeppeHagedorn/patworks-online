@@ -245,8 +245,32 @@ section("modelOptions and folds");
     const other = await screen({ ...split, seed: 78 });
     check("... another seed draws another plan on the same folds", !same(other.plan.map((r) => r.recipe), plan.map((r) => r.recipe)) && same(other.foldIds, foldIds));
   }
+  // The same where the plan is given: `seed` draws its rows.
+  const wholePlan = pw.screeningPlan(wide);
+  for (const name of ["screenPLS", "screenPLSDA"]) {
+    const recipes = async (seed) => {
+      const result = await pw[name](wholePlan, [1], beerClasses, { mode: "random", numPipelines: 4, refit: false, seed });
+      return { seed: result.seed, plan: result.plan.map((r) => r.recipe) };
+    };
+    const [one, again, other] = [await recipes(77), await recipes(77), await recipes(78)];
+    check(`${name} of a plan, mode "random": its seed draws 4 of the ${wholePlan.length} rows, the same again and others with another seed`, wholePlan.length === 9 && one.seed === 77 && one.plan.length === 4 && same(again, one) && !same(other.plan, one.plan), JSON.stringify([one, other]));
+    const stages = await pw[name](wide, [1], beerClasses, { mode: "random", numPipelines: 4, refit: false, seed: 77 });
+    check("... the rows that the stages give with this seed", same(stages.plan.map((r) => r.recipe), one.plan), JSON.stringify([stages.plan.map((r) => r.recipe), one.plan]));
+  }
   const given = await pw.screenPLS({ a: [null] }, [1], beerClasses, { foldIds: beerClasses.ids.map((_, i) => i % 4), seed: 77, refit: false });
   check("... with the folds given as foldIds too", given.seed === 77 && given.splitSeed === 0 && given.method === "foldIds");
+  // A refusal of the folds' seed names the option the caller gave: `seed` is another one here.
+  const byFour = beerClasses.ids.map((_, i) => i % 4);
+  for (const [name, call] of [
+    ["screenPLS", (options) => pw.screenPLS({ a: [null] }, [1], beerClasses, { refit: false, ...options })],
+    ["screenPLSDA", (options) => pw.screenPLSDA({ a: [null] }, [1], beerClasses, { refit: false, ...options })],
+    ["randomSearch", (options) => pw.randomSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1, 2] }, beerClasses, options)],
+  ]) {
+    await refused(`${name} { splitSeed: -1 }`, () => call({ splitSeed: -1 }), "INVALID_SPLIT", undefined, /^splitSeed must be a whole number from 0 to 4294967295; got -1/);
+    await refused(`${name} { method: "kfold", splitSeed: 1.5 }`, () => call({ method: "kfold", splitSeed: 1.5 }), "INVALID_SPLIT", undefined, /^splitSeed must be/);
+    await refused(`${name} { foldIds, seed, splitSeed }`, () => call({ foldIds: byFour, seed: 77, splitSeed: 3 }), "INVALID_SPLIT", undefined, /^Give foldIds or the split options \(splitSeed\), not both/);
+    await refused(`${name} { seed: -1 }: the draw's`, () => call({ seed: -1 }), "INVALID_OPTION", undefined, /^seed must be a whole number/);
+  }
   await refused("blockSize with stratified folds: it belongs to venetian blinds", () => run({ method: "stratified", blockSize: 7 }), "INVALID_SPLIT", "patworks:modelSelection:InvalidSplitSettings", /venetian/);
   await refused("a blockSize that is no number", () => run({ method: "stratified", blockSize: "x" }), "INVALID_SPLIT", null, /blockSize must be a whole number/);
   check("folds and splitSeed change the folds", !same(await design({ numFolds: 5 }), await design({ numFolds: 5, seed: 9 })));

@@ -10,7 +10,8 @@
 //     entry is there afterwards. Either during a fit: refused, as it would name
 //     the model just left;
 //   - a control pressed (web/press.js) while a result, another tab's change, a
-//     decision whose log came free or a card's own worker writes to the page:
+//     decision or a split whose log came free, another file that is opened, or a
+//     card's own worker writes to the page:
 //     nothing is written until the press is over, the press counts, and what
 //     waited is on screen when it does. A press that never ends holds nothing up
 //     for longer than five seconds.
@@ -323,6 +324,68 @@ section("a split against exclusions and files", async () => {
   }
 });
 
+section("a split applied or left, and its result", async () => {
+  const WIDTHS = [375, 744, 1024, 1194];
+  const card = (page) => page.evaluate(() => ({ proposal: !document.getElementById("split-proposal").hidden, banner: !document.getElementById("split-banner").hidden, line: document.getElementById("split-line").textContent, status: document.getElementById("split-status").textContent }));
+  /** Where the buttons that exclude are at every width. */
+  const places = async (page) => {
+    const found = [];
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 1000 });
+      found.push(await page.evaluate(() => ["exclude-id-button", "exclude-range-button"].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().y + scrollY)).join()));
+    }
+    return found;
+  };
+  for (const [name, open] of [["beer", null], ["a file with a test set", openSpectra]]) {
+    const context = await newContext();
+    const page = await openPage(context, "/?lv=2");
+    if (open) await open(page);
+    const steps = [
+      ["a split applied, its test set blind", () => propose(page, 7), "split-apply"],
+      ["another split applied, its test set shown", async () => {
+        await propose(page, 6);
+        await page.uncheck("#split-blind");
+      }, "split-apply"],
+      ["the file's roles restored", () => page.check("#split-confirm"), "split-restore"],
+    ];
+    for (const [what, prepare, press] of steps) {
+      await prepare();
+      await page.fill("#split-reason", "why");
+      await slow(page, { hold: true });
+      await click(page, press);
+      await page.waitForFunction(() => /^(Split applied|The file's roles are back)/.test(document.getElementById("split-status").textContent), null, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(100);
+      const [asked, before, fitting] = [await card(page), await places(page), await page.evaluate(() => [Boolean(document.body.dataset.busy), document.getElementById("tile-rmsecv").textContent])];
+      await slow(page);
+      await idle(page);
+      await page.waitForTimeout(60);
+      const [came, after] = [await card(page), await places(page)];
+      check(`${name}, ${what}: the card says so while the model is fitted, and the result moves no button at ${WIDTHS.join(", ")} px`, [fitting, asked.proposal, asked, before], [[true, "–"], false, came, after]);
+    }
+    await context.close();
+  }
+  {
+    // One that is refused at the last moment is still there to be applied.
+    const context = await newContext();
+    const { page, key } = await withSplit(context);
+    await propose(page, 7);
+    const held = await holder(context, key);
+    await click(page, "split-apply");
+    await page.waitForTimeout(150);
+    const waiting = await card(page);
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+    });
+    await held.release();
+    const status = await splitSaid(page);
+    const now = await card(page);
+    check("a split that cannot be stored: the proposal stays, and nothing says that it was applied", [waiting.proposal, /^Not applied/.test(status) || status, now.proposal, now.line === waiting.line, await inUse(page)], [true, true, true, true, key]);
+    await context.close();
+  }
+});
+
 // ---------------------------------------------------------------- Lock and blind mode off
 section("Lock, or blind mode off, before the log is free or the fit is done", async () => {
   const outcome = async (page) => [await text(page, "tile-rmsep"), await page.isChecked("#blind")];
@@ -374,6 +437,42 @@ section("Lock, or blind mode off, before the log is free or the fit is done", as
     check("the first Lock of this browser, the page reloaded before there is a record: hidden, the entry in the log, and stored once", [...seen, (await stored(page))[0].map((line) => JSON.parse(line).how)], [["hidden", true], ["4 LV: locked"], ["locked"]]);
     await context.close();
   }
+  // The same with the tab closed, so that nothing of what it owed is left: only the entry says that the study was blind.
+  const shows = (page) => page.evaluate(() => globalThis.patworksPage.logLines("blind").filter((line) => line.includes("seen")).length);
+  for (const [what, prepare, press, entry, queries] of [
+    ["the first Lock of this browser", null, "reveal", "locked", ["/?blind=1&lv=6", "/?lv=6"]],
+    ["the first Lock, with a sample excluded before (a record that knows no blind mode)", "C7", "reveal", "locked", ["/?blind=1&lv=6", "/"]],
+    ["blind mode on and off for the first time", null, "blind", "blind mode switched off", ["/?blind=1&lv=6", "/?lv=6"]],
+  ]) {
+    for (const query of queries) {
+      const context = await newContext();
+      const page = await openPage(context);
+      if (prepare) {
+        await exclude(page, prepare);
+        await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+        await idle(page);
+      }
+      const held = await holder(context, "beer");
+      await click(page, "blind");
+      await click(page, press);
+      const shown = (await text(page, "tile-rmsep")) !== "hidden";
+      await page.close();
+      const next = await context.newPage();
+      next.on("pageerror", (error) => errors.push(error.message));
+      await next.goto(`${origin}${query}`);
+      await next.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
+      const waiting = await outcome(next);
+      await held.release();
+      await ready(next);
+      const seen = [await outcome(next), await how(next), await shows(next)];
+      check(`${what}, the tab closed before its log was free, then ${query} in a new one: hidden, and nothing is logged as seen`, [shown, waiting, ...seen], [true, ["hidden", true], ["hidden", true], [`4 LV: ${entry}`], 0]);
+      await click(next, "reveal");
+      await idle(next);
+      const record = await next.evaluate(() => { const { blind, revealed, exposures } = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")); return [blind, revealed, exposures.map((e) => e.how)]; });
+      check("... Lock shows them, and is stored with the entry before it", [(await outcome(next))[0] !== "hidden", record], [true, [true, true, [entry, "locked"]]]);
+      await context.close();
+    }
+  }
   {
     // Only hidden for a while: what was kept beside the record is not there twice once the write has its turn.
     const context = await newContext();
@@ -392,6 +491,29 @@ section("Lock, or blind mode off, before the log is free or the fit is done", as
     await idle(page);
     const record = await page.evaluate(() => { const { blind, revealed } = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")); return { blind, revealed }; });
     check("Lock while another tab holds the log, the page hidden and shown again: locked, with one entry", [kept, await outcome(page), await how(page), (await stored(page))[0].length, record], [["locked"], ["0.792", true], ["4 LV: locked"], 1, { blind: true, revealed: true }]);
+    await context.close();
+  }
+  {
+    // The same for the first Lock ever: the tab that made it is still there, so it stands, for the other tab too.
+    const context = await newContext();
+    const held = await holder(context, "beer");
+    const page = await openPage(context);
+    await click(page, "blind");
+    await click(page, "reveal");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.visibilityState;
+    });
+    const other = await context.newPage();
+    await other.goto(`${origin}/?blind=1&lv=4`);
+    await other.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
+    const meanwhile = await outcome(other);
+    await held.release();
+    await idle(page);
+    await ready(other);
+    await other.waitForFunction(() => globalThis.patworksPage.state().revealed, null, { timeout: 10000 }).catch(() => {});
+    check("the first Lock while another tab holds the log, its page only hidden: another tab is hidden until it is stored; then both know the lock, with one entry", [meanwhile, await outcome(page), await how(page), (await other.evaluate(() => globalThis.patworksPage.state().revealed)), (await stored(page))[0].map((line) => JSON.parse(line).how).filter((how) => how === "locked").length], [["hidden", true], ["0.792", true], ["4 LV: locked"], true, 1]);
     await context.close();
   }
   for (const [what, press, refusal, entry] of [
@@ -658,6 +780,78 @@ section("a control pressed while something else writes to the page", async () =>
     }
     await page.context().close();
   }
+  for (const from of [false, true]) {
+    // The word beside a box is the larger target for a finger: it ticks what the person saw, whatever another tab made of it meanwhile.
+    for (const [what, selector, at, how] of [["the box", "#blind", { x: 5, y: 5 }, "mouse"], ["the word Blind", 'label[for="blind"]', { x: 40, y: 9 }, "mouse"], ["the word Blind", 'label[for="blind"]', { x: 40, y: 9 }, "touch"]]) {
+      const page = await narrow(1024, { hasTouch: how === "touch" });
+      const other = await openPage(page.context(), "/?lv=3");
+      if (from) await click(page, "blind");
+      await idle(page);
+      await other.waitForFunction((on) => document.getElementById("blind").checked === on, from);
+      await page.bringToFront();
+      let during;
+      await pressWhile(page, selector, async () => {
+        await click(other, "blind");
+        await page.waitForTimeout(400);
+        during = await page.isChecked("#blind");
+      }, { ...at, how });
+      await idle(page);
+      await other.waitForTimeout(200);
+      const stands = (tab) => tab.evaluate(() => [document.getElementById("blind").checked, document.getElementById("tile-rmsep").textContent === "hidden"]);
+      const seen = [await stands(page), await stands(other)];
+      const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")).blind);
+      check(`${what} pressed by ${how} to turn blind mode ${from ? "off" : "on"} while another tab does the same: ${from ? "off" : "on"}, in both tabs and in the log`, [what === "the box" ? "" : during, ...seen, kept], [what === "the box" ? "" : from, [!from, !from], [!from, !from], !from]);
+      await page.context().close();
+    }
+  }
+  {
+    // Every other checkbox and radio button of the page with a label, by both: something that waited writes the other state into it.
+    const page = await narrow(1024);
+    await page.evaluate(() => document.querySelectorAll("#app details").forEach((panel) => (panel.open = true)));
+    await page.click("#split-toggle");
+    await page.waitForSelector("#split-replace");
+    await page.check("#split-replace"); // (which lets the others of its card be changed)
+    await page.waitForSelector("#grid-pls");
+    await page.waitForTimeout(300);
+    const names = ["show-test", "split-replace", "split-scale", "perm-rechoose", "grid-pls", "grid-pcr", "view-model", "drag-exclude"];
+    const wrong = [];
+    for (const name of names) {
+      const radio = /^(view|drag)-/.test(name); // (drawn by its label, which alone can be pressed)
+      for (const by of radio ? [`label[for="${name}"]`] : [`#${name}`, `label[for="${name}"]`]) {
+        await page.evaluate((id) => {
+          const control = document.getElementById(id);
+          if (control.type === "radio" && control.checked) document.getElementById({ "view-model": "view-raw", "drag-exclude": "drag-window" }[id]).click();
+        }, name);
+        await idle(page);
+        const before = await page.isChecked(`#${name}`);
+        const width = (await page.locator(by).first().boundingBox()).width;
+        await pressWhile(page, by, () => page.evaluate(async (id) => {
+          const { whenReleased } = await import("./press.js");
+          const control = document.getElementById(id);
+          globalThis.changes = 0;
+          control.addEventListener("change", () => globalThis.changes++, { once: true });
+          whenReleased(() => (control.checked = !control.checked));
+        }, name), { x: by.startsWith("#") ? 5 : width - 12, y: 6, rest: 0 });
+        await idle(page);
+        const [now, changes] = await page.evaluate((id) => [document.getElementById(id).checked, globalThis.changes], name);
+        if (now === before || changes !== 1) wrong.push(`${by}: ${before} before, ${now} after, ${changes} changes`);
+      }
+    }
+    check("every other checkbox and radio button, pressed itself or by its label while something else sets it: what the person chose stands", wrong, []);
+    await page.context().close();
+  }
+  for (const by of ["#perm-rechoose", 'label[for="perm-rechoose"]']) {
+    // A box that the result fixes: it says what is so, whatever was pressed.
+    const page = await narrow(1024);
+    await page.evaluate(() => (document.getElementById("checks-panel").open = true));
+    await page.waitForFunction(() => !document.getElementById("perm-rechoose").disabled);
+    await page.check("#perm-rechoose");
+    const comes = await held(page, () => set(page, "lv", "auto"));
+    await pressWhile(page, by, comes, { x: by.startsWith("#") ? 5 : 60, y: 6 });
+    await idle(page);
+    check(`${by} pressed while a result comes that fixes it: ticked and fixed, as the result has it`, await page.evaluate(() => ["checked", "disabled"].map((name) => document.getElementById("perm-rechoose")[name])), [true, true]);
+    await page.context().close();
+  }
   // Presses that do not end in a click.
   const until = async (page, comes) => {
     const count = await page.evaluate(() => globalThis.patworksPage.engine().drawn);
@@ -722,6 +916,202 @@ section("a control pressed while something else writes to the page", async () =>
     const free = await until(page, comes);
     await page.mouse.up();
     check("the mouse down on plain text holds no result back", free < 1500 || free);
+    await page.context().close();
+  }
+});
+
+section("a control pressed while the calibration and test rows change, or another file is opened", async () => {
+  /** What the change writes, as far as it is there (the card's own parts are, once it was opened). */
+  const seen = (page) => page.evaluate(() => {
+    const [banner, proposal, blind] = ["split-banner", "split-proposal", "blind"].map((id) => document.getElementById(id));
+    return JSON.stringify(["split-line", "split-status", "split-banner-text", "blind-status", "script-files", "lede", "tile-rmsecv"].map((id) => document.getElementById(id)?.textContent ?? null).concat(banner.hidden, proposal?.hidden ?? null, blind.checked));
+  });
+  const ticked = (page, id) => page.isChecked(`#${id}`);
+  const open = async (width, how) => {
+    const context = await newContext({ viewport: { width, height: 900 }, hasTouch: how === "touch" });
+    const page = await openPage(context);
+    await page.addStyleTag({ content: "* { overflow-anchor: none !important; }" }); // (which Safari lacks)
+    return page;
+  };
+  const apply = async (page, size) => {
+    await propose(page, size);
+    await page.click("#split-apply");
+    await splitSaid(page);
+    await idle(page);
+  };
+  /** `ask` for the change while the logs `names` are held; `first` happens, they come free, and `then` happens, while the label of `box` is down. */
+  const pressed = async (page, names, ask, box, { how = "mouse", first, then } = {}) => {
+    const log = names.length ? await holder(page.context(), ...names) : null;
+    await page.bringToFront();
+    await ask();
+    await page.waitForTimeout(150);
+    const before = await seen(page);
+    let during;
+    const [still, drawn, atClick] = await pressWhile(page, `label[for="${box}"]`, async () => {
+      await first?.();
+      await log?.release();
+      await page.waitForTimeout(400);
+      await then?.();
+      during = await seen(page);
+    }, { x: 30, how });
+    return { press: [still, drawn, atClick !== null], calm: during === before };
+  };
+  const counts = { press: [true, 0, true], calm: true };
+  const freed = (page) => page.evaluate(async () => (await navigator.locks.query()).held.filter(({ name }) => name.startsWith("patworks-online:")).length);
+
+  for (const width of [820, 1024]) for (const how of ["mouse", "touch"]) for (const what of ["applied", "left"]) {
+    const page = await open(width, how);
+    if (what === "applied") await propose(page, 7);
+    else {
+      await apply(page, 7);
+      await page.check("#split-confirm");
+    }
+    const from = await inUse(page);
+    const shows = await ticked(page, "show-test");
+    let locks;
+    const outcome = await pressed(page, ["beer:split"], () => page.click(what === "applied" ? "#split-apply" : "#split-restore"), "show-test", { how, then: async () => (locks = await freed(page)) });
+    const status = await splitSaid(page);
+    await idle(page);
+    check(`at ${width} px, a split ${what} whose log comes free while Show test is pressed by ${how}: nothing moves or is said until the click, no log is held for it, the click counts, and the roles change`, [outcome, locks, (await ticked(page, "show-test")) !== shows, /^(Split applied|The file's roles are back)/.test(status) || status, (await inUse(page)) !== from], [counts, 0, true, true, true]);
+    await page.context().close();
+  }
+  {
+    // Beer is locked, its results on screen; the split comes with a blind test set of its own, which this click was not for.
+    const page = await open(1024);
+    await page.check("#blind");
+    await click(page, "reveal");
+    await idle(page);
+    await propose(page, 7);
+    const outcome = await pressed(page, ["beer:split"], () => page.click("#split-apply"), "blind");
+    await splitSaid(page);
+    await idle(page);
+    check("the word Blind pressed to switch blind mode off as a blind split is stored: the test set of the split stays hidden", [outcome, await ticked(page, "blind"), await text(page, "tile-rmsep"), /~/.test(await inUse(page)) || (await inUse(page))], [counts, true, "hidden", true]);
+    await page.context().close();
+  }
+  {
+    // Refused once its log is free.
+    const page = await open(1024);
+    await apply(page, 6);
+    await propose(page, 7);
+    const from = await inUse(page);
+    const outcome = await pressed(page, [from], async () => {
+      await page.click("#split-apply");
+      await page.evaluate(() => {
+        Storage.prototype.setItem = () => {
+          throw new DOMException("full", "QuotaExceededError");
+        };
+      });
+    }, "show-test");
+    const status = await splitSaid(page);
+    check("a split that turns out not to fit in the storage while Show test is pressed: said after the click, which counts", [outcome, /^Not applied: this browser's storage is full/.test(status) || status, await inUse(page)], [counts, true, from]);
+    await page.context().close();
+  }
+  const csv = { name: "other.csv", mimeType: "text/csv", buffer: SPECTRA };
+  /** The same rows as instrument files with their table of references. */
+  const instrument = () => {
+    const rows = SPECTRA.toString().split("\n").slice(1).map((line) => line.split(","));
+    const lines = (y) => ["##JCAMP-DX=4.24", "##DATA TYPE=NEAR INFRARED SPECTRUM", "##XUNITS=NANOMETERS", "##YUNITS=ABSORBANCE", "##NPOINTS=12", "##FIRSTX=1000", "##LASTX=1110", "##XFACTOR=1", "##YFACTOR=1", "##XYPOINTS=(XY..XY)", ...y.map((v, j) => `${1000 + 10 * j}, ${Number(v).toFixed(6)}`), "##END=", ""];
+    return [
+      ...rows.map(([id, , , ...y]) => ({ name: `${id}.jdx`, mimeType: "text/plain", buffer: Buffer.from([`##TITLE=${id}`, ...lines(y)].join("\n")) })),
+      { name: "table.csv", mimeType: "text/csv", buffer: Buffer.from(["id,role,y", ...rows.map(([id, role, y]) => `${id},${role},${y}`)].join("\n")) },
+    ];
+  };
+  /** Choose other spectra, which are not read to the end before read() (their key, a digest, is the last thing asked for). */
+  const choose = async (page, files) => {
+    await page.evaluate(() => {
+      const digest = crypto.subtle.digest;
+      const go = new Promise((resolve) => (globalThis.readOn = resolve));
+      crypto.subtle.digest = async function (...args) {
+        await go;
+        return digest.apply(this, args);
+      };
+    });
+    await page.setInputFiles("#spectra-open", files);
+    await page.waitForTimeout(500);
+  };
+  const openSpectraLater = async (page) => {
+    await choose(page, csv);
+    await read(page);
+  };
+  const read = async (page) => {
+    await page.evaluate(() => globalThis.readOn());
+    await page.waitForTimeout(300);
+  };
+  for (const what of ["applied", "left"]) {
+    // A file opened meanwhile stays: the split, which is stored, does not take the page away from it.
+    const page = await open(1024);
+    if (what === "applied") await propose(page, 7);
+    else {
+      await apply(page, 7);
+      await page.check("#split-confirm");
+    }
+    await pressed(page, ["beer:split"], async () => {
+      await page.click(what === "applied" ? "#split-apply" : "#split-restore");
+      await choose(page, csv);
+    }, "show-test", { first: () => read(page) });
+    const status = await splitSaid(page);
+    await idle(page);
+    const file = (await inUse(page)).split("-")[0];
+    await click(page, "study-beer");
+    await idle(page);
+    check(`a file opened, then a split ${what}, while Show test is pressed: the file stays on screen, the card says so, and beer then opens ${what === "applied" ? "with the split" : "with its own roles"}`, [file, /Another study was opened meanwhile and stays on screen; .* opens this way from now on\.$/.test(status) || status, (await inUse(page)).includes("~")], ["csv", true, what === "applied"]);
+    await page.context().close();
+  }
+  for (const [what, prepare] of [["beer blind", (page) => page.check("#blind")], ["a split of beer in use", (page) => apply(page, 7)]]) {
+    for (const [width, box, files, key] of [[820, "show-test", csv, "csv"], [820, "blind", csv, "csv"], [1024, "show-test", instrument(), "spectra"], [1024, "blind", csv, "csv"]]) {
+      const page = await open(width);
+      await prepare(page);
+      await idle(page);
+      const outcome = await pressed(page, [], () => choose(page, files), box, { first: () => read(page) });
+      await page.waitForFunction(() => /^Opened /.test(document.getElementById("file-status").textContent), null, { timeout: 15000 });
+      await idle(page);
+      check(`at ${width} px, ${what}, ${files.length ? "instrument files" : "another file"} opened while the word of #${box} is pressed: nothing of it is written until the click, which counts`, [outcome, (await inUse(page)).split("-")[0]], [counts, key]);
+      await page.context().close();
+    }
+  }
+  {
+    // It waits for a saved analysis that is being read; that one is refused while the control is pressed.
+    const page = await open(1024);
+    await page.check("#blind");
+    await idle(page);
+    const broken = () => page.setInputFiles("#analysis-open", analysis(Buffer.from("no JSON"), "broken.json"));
+    await broken(); // (the status line, which does not wait, then says the same twice and moves nothing)
+    await settled(page, "broken.json");
+    const outcome = await pressed(page, [], async () => {
+      await page.evaluate(() => {
+        const text = File.prototype.text;
+        const go = new Promise((resolve) => (globalThis.analysisOn = resolve));
+        File.prototype.text = async function (...args) {
+          if (this.name.endsWith(".json")) await go;
+          return text.apply(this, args);
+        };
+      });
+      await broken();
+      await openSpectraLater(page);
+    }, "show-test", { first: () => page.evaluate(() => globalThis.analysisOn()) });
+    await idle(page);
+    check("another file that waited for a saved analysis, which is refused while Show test is pressed: it comes after the click, which counts", [outcome, (await inUse(page)).split("-")[0]], [counts, "csv"]);
+    await page.context().close();
+  }
+  for (const file of [false, true]) {
+    // A split that waited for the file's own roles to be unblinded comes back when Lock is stored; not over a file opened meanwhile.
+    const page = await open(1024);
+    const other = await openPage(page.context());
+    await apply(other, 7);
+    await page.check("#blind");
+    await idle(page);
+    await page.reload();
+    await ready(page);
+    const from = await inUse(page);
+    const outcome = await pressed(page, ["beer"], async () => {
+      await click(page, "reveal");
+      if (file) await choose(page, csv);
+    }, "show-test", { first: () => file && read(page) });
+    if (file) await page.waitForTimeout(500);
+    else await page.waitForFunction(() => globalThis.patworksPage.split().key.includes("~"), null, { timeout: 5000 }).catch(() => {});
+    await idle(page);
+    if (file) check("the same with another file opened just before: that file stays on screen", [from, outcome, (await inUse(page)).split("-")[0]], ["beer", counts, "csv"]);
+    else check("the file's roles locked, whose log comes free while Show test is pressed: the split chosen for it comes back after the click, which counts", [from, outcome, (await inUse(page)).includes("~")], ["beer", counts, true]);
     await page.context().close();
   }
 });

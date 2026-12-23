@@ -795,6 +795,7 @@ const readRaw = (key) => {
   }
 };
 
+const REVEALS = new Set(["locked", "blind mode switched off"]); // what a person does to see the test results
 const recordCache = new Map(); // study key -> { raw, legacy, record }
 /** The stored record of a study (this one by default): { generation, resetAt, audit, blind, revealed, exposures, curation }, or null. */
 function readRecord(studyKey = info().key, { fresh = false } = {}) {
@@ -888,6 +889,9 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
     if (!record || !more || typeof more !== "object") continue;
     const moreExposures = extra(more.exposures, cleanEntry, exposureIdentity, record.exposures);
     const moreCuration = extra(more.curation, cleanCurationEntry, curationIdentity, record.curation);
+    // Of a Lock, or blind mode off, only the entry was kept, not that blind mode was on before it: the study is hidden, as it
+    // is when the record says so itself, until Lock is pressed again. (A tab that still owes the change has it: resolveBlind.)
+    if (more === aside && !record.blind && moreExposures.some((e) => isOwn(e) && REVEALS.has(e.how))) record = { ...record, audit: true, blind: true, revealed: false };
     if (moreExposures.length || moreCuration.length) record = { ...record, merged: true, exposures: mergeLogs(record.exposures, moreExposures), curation: mergeCurationLogs(record.curation, moreCuration) };
   }
   // Taken from an earlier build's keys: not yet in this build's record.
@@ -3764,7 +3768,15 @@ function bindBatchControls() {
     if (GIVEN_BATCHES.has(value)) return void openBatchPanel(value);
     closeBatchPanel();
     // The file as it was read: with its own column, or without batches.
-    if ((value === "column" || value === "read") && info().batches?.byId) return void useBatches(null);
+    if ((value === "column" || value === "read") && info().batches?.byId) {
+      useBatches(null);
+      // Without batches the list goes, and the keyboard with it: to what gives them again, before the result comes.
+      if (!info().batches) {
+        syncBatchControls();
+        focusLater("batch-offer");
+      }
+      return;
+    }
     if (value === "read") {
       syncBatchControls();
       return focusLater("batch-offer");
@@ -7734,8 +7746,9 @@ async function fitWithoutRule(instead) {
 }
 
 /** Show another study: reset the settings, restore its stored state, refit. */
-async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
-  while (openings.size) await Promise.allSettled(openings);
+async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched = null } = {}) {
+  // (Another study writes to the whole page at once: not while a control is pressed.)
+  while (openings.size || isPressed()) await (openings.size ? Promise.allSettled(openings) : released());
   // A file whose split was chosen in this page opens with that split (the latest of its split entries).
   const resumed = activeSplitStudy({ study: next, dataset, info: nextInfo });
   if (resumed) ({ study: next, dataset, info: nextInfo } = resumed);
@@ -7803,6 +7816,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // rest of the chain is kept; the page says why, as for a link.
   const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
   if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
+  // The blind mode box, and the banner and card of the split, are of this study from now on: with its result they would move what is below them.
+  updateBlind();
+  splitShown();
+  onSwitched?.();
   let fitted = await setWindow(state.from, state.to);
   // As at the start: without the engine's extras module the study still opens, with the lowest RMSECV.
   const ruleLeft = fitted === false && study === next ? await fitWithoutRule(`${info().name} is shown with the lowest RMSECV`) : "";
@@ -7892,6 +7909,7 @@ async function openSpectra(file, sink = null) {
   }
   const digest = await sha256Hex(new TextEncoder().encode(text));
   if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
+  await released();
   attachedFiles.set(file.name, text);
   attachNotes = note ? [note] : [];
   showAttached();
@@ -8267,6 +8285,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
     const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
     return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
   }
+  await released();
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
   attachNotes = notes;
@@ -8644,7 +8663,9 @@ async function resumeSplitAfterUnblind() {
   try {
     // The unblinding is stored in the file's record first (its write waits for the record's lock and is
     // dropped once another study is on screen): if it cannot be stored, the page stays on the file's roles.
-    if (!(await saveLogs()) || outdated || holdWrites || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
+    const saved = await saveLogs();
+    await released(); // (its lock is given back)
+    if (!saved || outdated || holdWrites || info().key !== base.info.key || fileRecordHidden(base.info.key) || !activeSplitStudy(base)) return;
     // (The study as it is now: other batches can have been given while the write waited.)
     const now = splitBase();
     await switchStudy(now.study, now.dataset, now.info, { keep: true });
@@ -8842,6 +8863,9 @@ function askDivided(divided) {
 }
 const SPLIT_STALE = "the split in use was changed in another tab of this browser; reload this page to continue. Nothing changed.";
 
+/** A change of split that is stored, but not shown: a file opened while a press held it back stays on screen. */
+const openedMeanwhile = ({ name }) => `Another study was opened meanwhile and stays on screen; ${name} opens this way from now on.`;
+
 /** The entries of leaving the split on screen (in its own record): "split left", and its blind-mode entry once test results were seen. */
 function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
   const left = signEntry({ at, seq, action: "split left", reason, testSeen: seen, split: cleanSplit(from.split), to, ...(again ? { chosenAgain: true } : {}) });
@@ -8854,7 +8878,8 @@ function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
 }
 
 /**
- * Apply a split (from the card: { blind, reason, confirmSeen, file }). Its
+ * Apply a split (from the card: { blind, reason, confirmSeen, file, said };
+ * said(message): once it is stored, before the page fits it). Its
  * record is written first (its "split applied" entry, the exclusions carried
  * over, its blind-mode entry once test results were seen, its blind state),
  * then the split on screen, if any, is left (in its own record, ordered
@@ -8863,7 +8888,7 @@ function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
  * calibration rows would remain, when test results were seen and the person
  * did not confirm, and when it cannot be stored.
  */
-async function applySplit(def, { blind = true, reason = "", confirmSeen = false, file = null } = {}) {
+async function applySplit(def, { blind = true, reason = "", confirmSeen = false, file = null, said = null } = {}) {
   if (outdated) return splitRefusal(`Not applied: ${OUTDATED}`);
   const waits = splitWaits(!result);
   if (waits) return splitRefusal(`Not applied: ${waits}; try again in a moment. Nothing changed.`);
@@ -8970,25 +8995,25 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
       }
       return null;
     });
+    await released(); // (every log is given back: see press.js)
     if (refused) return splitRefusal(`Not applied: ${refused}`);
     // The stored record decides its blind state and logs, not this page's memory of an earlier visit.
     studyRecords.delete(key);
+    if (isElsewhere(from.key)) return { ok: true, message: `Split applied: ${words}. ${openedMeanwhile(from)}` };
     const next = splitStudy(base, split, { at, testSeen: seen, chosenAgain: again, previewed, file });
     leaveOpenedText();
-    await switchStudy(next.study, next.dataset, next.info, { keep: true });
-    return {
-      ok: true,
-      message:
-        `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
-        `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}${openedText()}`,
-    };
+    const message = () =>
+      `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
+      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}${openedText()}`;
+    await switchStudy(next.study, next.dataset, next.info, { keep: true, onSwitched: () => said?.(message()) });
+    return { ok: true, message: message() };
   } finally {
     setSplitBusy(false);
   }
 }
 
 /** Back to the file's own roles: "split left" in the split's record (and its blind-mode entry once test results were seen). */
-async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
+async function restoreFileRoles({ reason = "", confirmSeen = false, said = null } = {}) {
   const from = info();
   if (!from.split) return splitRefusal("The file's roles are in use.");
   if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
@@ -9011,10 +9036,13 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
       const entries = splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen);
       return entries && commitNow(entries) ? null : notStored();
     });
+    await released();
     if (refused) return splitRefusal(`Not restored: ${refused}`);
+    if (isElsewhere(from.key)) return { ok: true, message: `The file's roles are back in ${from.name}. ${openedMeanwhile(from)}` };
     leaveOpenedText();
-    await switchStudy(base.study, base.dataset, base.info, { keep: true });
-    return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.${openedText()}` };
+    const message = () => `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.${openedText()}`;
+    await switchStudy(base.study, base.dataset, base.info, { keep: true, onSwitched: () => said?.(message()) });
+    return { ok: true, message: message() };
   } finally {
     setSplitBusy(false);
   }

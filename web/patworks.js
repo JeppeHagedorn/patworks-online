@@ -7635,7 +7635,7 @@ function epsOf(x) {
 }
 
 function textVector(value, id, allowEmpty = false) {
-  const list = typeof value === "string" ? [value] : Array.isArray(value) ? value : null;
+  const list = typeof value === "string" ? [value] : Array.isArray(value) ? Array.from(value) : null; // a hole becomes undefined, which every() would pass over
   if (!list || !list.every((v) => typeof v === "string")) throw w7Fail(`patworks:doe:${id}`, "Supply a text vector.");
   if (!allowEmpty && list.some((v) => v === "")) throw w7Fail(`patworks:doe:${id}`, "Text values must be nonmissing and nonempty.");
   return list.slice();
@@ -8718,8 +8718,9 @@ async function planDesign(schema, options = {}) {
  * With B draws a probability P has the standard error sqrt(P (1 - P) / B),
  * 0.004 at 0.9 and 5000 draws; two seeds differ by 1.4 times as much.
  * Responses of one model are drawn with their residual covariance, which
- * leaves DFE - q + 1 degrees of freedom for q of them; those of different
- * models are drawn independently. Where a mixture cannot be closed within
+ * leaves DFE - q + 1 degrees of freedom for q of them; independently, with
+ * a warning, where DFE < q or that covariance is singular; and those of
+ * different models always independently, without one. Where a mixture cannot be closed within
  * its bounds the point is not feasible: probability 0, mean and SD NaN, its
  * gridTable row a copy of the first feasible one, and it counts in
  * designSpaceFraction. The grid covers the whole range of the plotted
@@ -16316,6 +16317,7 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  */
 export function intervalPLSSearch(...args) {
   const run = async (dataset, options = {}) => {
+    dataset = stable(dataset); // the refit reads it after an await: the rows as they are at the call
     const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
     const counts = common.components;
     const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
@@ -16356,6 +16358,7 @@ export function intervalPLSSearch(...args) {
  */
 export function multiIntervalPLSSearch(...args) {
   const run = async (dataset, options = {}) => {
+    dataset = stable(dataset); // the refit reads it after an await: the rows as they are at the call
     const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
     const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
     const subsets = out.records.map((r) => ({
@@ -20746,6 +20749,16 @@ export function sampleParameters(...args) {
   return viaExtras(run, this, args);
 }
 
+/** `run`, whose folds take their seed as `seed`: a refusal of it names the option the caller gave, splitSeed (`seed` is the draw's there). */
+async function namingSplitSeed(run, splitSeed) {
+  try {
+    return await run();
+  } catch (error) {
+    if (splitSeed !== undefined && error instanceof PatworksError && error.code === "INVALID_SPLIT") error.message = error.message.replace(/^seed(?= must be a whole number)|(?<=split options \()seed(?=\))/, "splitSeed");
+    throw error;
+  }
+}
+
 const RANDOM_SEARCH_OPTIONS = [...GRID_SEARCH_OPTIONS.filter((k) => k !== "seed"), "numCandidates", "seed", "splitSeed"];
 
 /**
@@ -20777,7 +20790,7 @@ export function randomSearch(...args) {
     }
     const { numCandidates, seed: _drawSeed, splitSeed, ...search } = o;
     if (splitSeed !== undefined) search.seed = splitSeed;
-    const result = await gridSearch(factory, drawn.map((i) => list[i]), dataset, search);
+    const result = await namingSplitSeed(() => gridSearch(factory, drawn.map((i) => list[i]), dataset, search), splitSeed);
     return { ...result, candidateIndices: drawn, bestOriginalIndex: drawn[result.bestIndex], seed };
   };
   return viaExtras(run, this, args);
@@ -21358,7 +21371,7 @@ async function runScreen(task, stages, components, dataset, options = {}) {
 
   const splitOptions = { method: o.method, folds: o.folds, blockSize: o.blockSize, seed: o.splitSeed, foldIds: o.foldIds };
   // Groups (model-selection completions section): venetian folds on them by default, else checked.
-  const folds = await task.folds(dataset, splitOptions, o.groups);
+  const folds = await namingSplitSeed(() => task.folds(dataset, splitOptions, o.groups), o.splitSeed);
   const nComp = counts.length;
   // A groupField that names other groups is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
   if (dataset.groups) selectorGroupCodes([...checked], dataset);

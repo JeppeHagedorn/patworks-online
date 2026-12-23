@@ -22,6 +22,7 @@ const PRESSED = "button, a[href], summary, label, canvas, input[type=checkbox], 
 // With a finger also fields and selects; a mouse press on a select opens its list, and its release may never be reported.
 const TOUCHED = `${PRESSED}, select, input, textarea`;
 const BY_SPACE = "button, summary, input[type=checkbox], input[type=radio], input[type=file], [role=button]"; // (Enter clicks as it goes down)
+const BOXES = "input[type=checkbox], input[type=radio]";
 const LONGEST = 5000;
 // Safari may send the click of a tap some time after the finger went up.
 const LATE_CLICK = 400;
@@ -65,6 +66,12 @@ export const afterPress = (handler, atOnce) => (event) => {
   whenReleased(() => handler(event));
 };
 
+/** The checkbox or radio button that a click on `target`, inside its label, will tick; null for any other target. */
+function labelledBox(target) {
+  const nearest = target.closest?.("label, a[href], button, summary, select, textarea, input"); // (a button in a label does its own work)
+  return nearest?.control?.matches(BOXES) ? nearest.control : null;
+}
+
 /** Follow the presses of this page. */
 export function watchPresses() {
   const on = (type, run) => window.addEventListener(type, run, { capture: true, passive: true });
@@ -78,14 +85,17 @@ export function watchPresses() {
   on("click", (event) => {
     ticked = null;
     if (!isPressed() || !event.isTrusted) return;
-    const box = event.target.closest?.("input[type=checkbox], input[type=radio]");
+    const box = event.target.closest?.(BOXES);
+    const labelled = box ? null : labelledBox(event.target);
     if (box) ticked = { box, checked: box.checked };
+    else if (labelled && !labelled.disabled) ticked = { box: labelled, checked: labelled.checked };
     ends();
   });
   // A checkbox is already ticked when its click comes, and its handler (change) reads it afterwards: what the person chose
-  // stands, whatever the writes that waited made of it. (A listener of its own, after the promises that waited.)
+  // stands, whatever the writes that waited made of it. When its label is pressed the browser ticks it after this click: it
+  // is put back as the person saw it, for the browser to turn. (A listener of its own, after the promises that waited.)
   on("click", () => {
-    if (ticked) ticked.box.checked = ticked.checked;
+    if (ticked && !ticked.box.disabled) ticked.box.checked = ticked.checked; // (one those writes switched off keeps what they made of it)
     ticked = null;
   });
   on("keydown", (event) => event.key === " " && !event.repeat && event.target.closest?.(BY_SPACE) && begins("space"));

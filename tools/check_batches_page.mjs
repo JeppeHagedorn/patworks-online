@@ -1751,10 +1751,14 @@ section("Batches given while a log is held up, a fit runs or another study opens
   });
   check("(the line about the batches)", (await line())[1].includes("These batches come from runs of 5 rows"));
   await p.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await p.focus("#batch-source");
   await p.selectOption("#batch-source", "read");
-  await p.click("#batch-offer");
+  const taken = [await p.evaluate(() => Boolean(document.body.dataset.busy)), await focus(), await visible(p, "batch-source"), await visible(p, "batch-offer")];
+  await p.keyboard.press("Enter"); // (on the button that has the keyboard now)
+  const reached = [await focus(), await visible(p, "batch-source")];
   const during = await line();
   await result();
+  check("the batches given are taken away, the list with them: the keyboard is on Set batches… at once, which it presses", [taken, reached], [[true, "batch-offer", false, true], ["batch-source", true]]);
   check("the batches given are taken away, and Set batches… pressed: no line about them, before and after the result, and no room for one", [during, await line(), (await numbers(p)).batch ?? null], [[true, "", 0], [true, "", 0], null]);
   await p.selectOption("#batch-source", "pattern");
   await p.waitForSelector("#batch-given");

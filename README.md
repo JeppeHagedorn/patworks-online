@@ -374,16 +374,19 @@ its result comes.
 
 While a button, a link, a checkbox or a chart is pressed (with a finger also a
 field or a list), nothing else is written into the page: the result of a fit, what
-another tab decided, a decision whose log came free, the storage warning and the
+another tab decided, a decision whose log came free, a split applied or left (also
+one refused at the last moment), another file or beer opened, the storage warning and the
 answers of the cards and of scripts wait until the press is over (`web/press.js`).
 They are written in the click itself, before the button does its work, so *Lock*
-locks the model you then see. Without a click they are written when the
+locks the model you then see; a checkbox gets the state you chose, whether you
+press the box or its label. Without a click they are written when the
 page scrolls instead or is hidden, 0.4 seconds after the finger goes up, and after
 five seconds in any case.
 
 A result can still move the buttons after you have aimed and before the finger
 lands: the press then misses its button and is lost without a message. So wait for the result of one change before you press
-*Exclude sample* or *Exclude range* for the next. Splits, opened files, the line
+*Exclude sample* or *Exclude range* for the next. The proposal of a split, what the
+status line says of a file that is read or refused, the line
 about the offline copy and the bar of an outdated page do not wait for a press,
 nor does the monitoring page. The rule is checked in Chromium, with a mouse, the
 space bar and an emulated touch; it has not been tried on a real iPad or in
@@ -400,6 +403,11 @@ Safari. Known cases in which a result moves the buttons, not a complete list:
 - a message comes or goes: this browser's storage is full, a fit failed, or a
   longer line about the offline copy (it could not be updated, or it is from an
   earlier version and lacks files);
+- with *Calibration and test* open, a split applied or the file's roles restored
+  where a model had been locked: the card then says at its foot which model it
+  opened with, one to four lines more (the rest of the card, the banner of a
+  split and the blind mode box change as soon as the split is stored, before the
+  fit);
 - another kind of view, or longer notes in the tiles than there is room for: a
   switch to or from PLS-DA, a note that the numerical rank of the rows a fold trains on allows fewer components, an
   RPD of 100 000 or more, an error of 100 times the span of the reference
@@ -568,7 +576,8 @@ is kept even so: when the page is hidden or closed while another tab still holds
 the study's log, its own entries that wait to be stored are written beside the
 record, in `…:held:v4`, which needs no lock, and every tab and the next start
 take them in, once each. The study is then hidden, its log says that it was
-locked, and *Lock* is pressed again. Owed changes are tried
+locked, and *Lock* is pressed again; so also when that was the first *Lock*
+of the study and no stored record says that blind mode was on. Owed changes are tried
 again after every fit and before the tab is hidden, until they are stored.
 The limits: a hide that could not be stored (storage full) is forgotten
 when its tab is closed, and the storage warning says so ("the test set is
@@ -4130,9 +4139,14 @@ expected response).
   at P = 0.9 with the default 5,000 draws. Two seeds then differ by about
   0.006.
 - Responses of one model are drawn jointly, with DFE − q + 1 degrees of
-  freedom for q responses. With too few for that they are drawn
-  independently, and `warnings` says so. `warnings` also says when a spread
-  or mean does not exist (2 or fewer degrees of freedom).
+  freedom for q responses. They are drawn independently, and `warnings` says
+  so (`patworks:doe:IndependentResponses`), in two cases: DFE is less than q,
+  or their residual covariance is singular. It is singular when one response
+  repeats another or follows from the others by a linear formula (parts that
+  add up to 100 %), and when a response has residuals of exactly zero (it is
+  0 in every run). The joint probability then ignores how the responses vary
+  together. `warnings` also says when a spread or mean does not exist (2 or
+  fewer degrees of freedom).
 - Responses of **separate models are always drawn independently, without a
   warning**, as in PATworks. When the results of the same runs are
   correlated, fit them as one model with several responses; otherwise the
@@ -6855,9 +6869,10 @@ node tools/check_glucose.mjs
   glucose study's size.
 - `tools/check_doe.mjs` runs `design` and `designSpaceMC` through the public
   API against PATworks' test cases, published rows and the independent
-  NumPy/SciPy reference; then every refusal, the constraint function,
-  progress and stopping, the use of a plan by the other functions, and
-  timings.
+  NumPy/SciPy reference; then every refusal, the defaults, the limits of
+  every option, a caller's own plan, the constraint function, progress and
+  stopping, the use of a plan by the other functions, every field and number
+  that `exportPlan` writes, and timings.
 - `tools/check_contract.mjs` runs every pipeline step before every model on
   every route of the public API, alone and in a branch (about 21,000 cells,
   on small synthetic spectra): where `crossValidate` runs, it equals refitting the pipeline by
@@ -7005,7 +7020,8 @@ node tools/check_glucose.mjs
   an exclusion, a restore or a saved analysis that cross, one is refused with the
   reason and none is lost; Lock and blind mode off leave their entry also when
   the page is left before the log is free, and wait for a fit under way; and a
-  control pressed while a result, another tab's change, a log that comes free or a
+  control pressed while a result, another tab's change, a log that comes free (for a
+  decision or a split), another file or a
   card's worker would write to the page stays where it is and gets its click.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
