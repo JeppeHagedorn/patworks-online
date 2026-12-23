@@ -153,6 +153,32 @@ const idle = (target) =>
     // A closed page or a navigation is fine; a page that stays busy is a failure.
     if (/Timeout/.test(String(error))) idleTimeouts++;
   });
+/** What a page holds of its blind mode, in its state and its stored record, for a failure's report. */
+const blindReport = (target) =>
+  target.evaluate(() => {
+    const page = globalThis.patworksPage;
+    const { blind, revealed, audit, exposures, curationLog } = page.state();
+    return JSON.stringify({ blind, revealed, audit, exposures, curationLog, model: Boolean(page.numbers()), busy: document.body.dataset.busy ?? null, engine: page.engine(), tapped: globalThis.tapped, stored: Object.fromEntries(Object.entries(localStorage).filter(([key]) => /:logs:v4$|:shown|notes/.test(key))) });
+  });
+/**
+ * Tap Lock and show test results, and wait until they are shown. A tap whose
+ * click lands beside the button (the page moved between the touch and its
+ * click) is a fault of the page: it fails here, with where the button was and
+ * what got the click, and the button is then pressed by code so that the rest
+ * still says something.
+ */
+const lockByTap = async (target) => {
+  await target.evaluate(() => {
+    const top = () => Math.round(document.getElementById("reveal").getBoundingClientRect().y + scrollY);
+    globalThis.tapped = [`button at ${top()}`];
+    for (const type of ["touchstart", "touchend", "click"]) addEventListener(type, (event) => globalThis.tapped.push(`${type} on ${event.target.id || event.target.tagName}, button at ${top()}`), { capture: true, once: true });
+  });
+  await target.locator("#reveal").tap();
+  const shown = await target.waitForFunction(() => globalThis.patworksPage.state().revealed, null, { timeout: 5000 }).then(() => true, () => false);
+  if (shown) return;
+  check("a tap on Lock and show test results locks", await blindReport(target), "locked");
+  await target.evaluate(() => document.getElementById("reveal").click());
+};
 /** A study with batches in the design of the page before it kept them whole: 5 venetian blinds by row, every row equal, for a typed reason. */
 const byRow = async (target) => {
   await target.uncheck("#batch-whole");
@@ -441,7 +467,7 @@ const tapBlind = async (chart, set, index) => {
   return blind.evaluate(() => globalThis.patworksPage.state().selected?.set ?? null);
 };
 check("blind: tapping where T2's residual would be does not select a test beer", (await tapBlind("residuals", "test", 1)) === "test", false);
-await blind.locator("#reveal").tap();
+await lockByTap(blind);
 check("blind: Lock and show test results reveals RMSEP", await blind.textContent("#tile-rmsep"), "0.792");
 check("blind: the lock is logged with its model", /SNV, 400–2250 nm, 4 LV, venetian blinds \(5 folds\): locked/.test(await blind.textContent("#blind-status")), true);
 await blind.selectOption("#lv", "7");
@@ -962,7 +988,7 @@ check(
   [(await blindLog()).length, /C5 excluded, [^;]*$/.test(await bc.textContent("#curation-log li")), await bc.textContent("#tile-rmsep")],
   [0, true, "hidden"],
 );
-await bc.locator("#reveal").tap();
+await lockByTap(bc);
 await bcSelect(6);
 await bc.locator("#exclude-reason").fill("after the test set");
 await bc.locator("#exclude-sample").tap();
@@ -1035,7 +1061,7 @@ const saveFrom = async (target) => {
 // 1, 2, 3: a file never rewrites or displaces this browser's log entries,
 // and the exclusions it changes are logged.
 await ready(rv, `${origin}/?blind=1&lv=4`);
-await rv.locator("#reveal").tap();
+await lockByTap(rv);
 await rv.locator("#curation-form-panel summary").tap();
 await rv.selectOption("#exclude-id", "C7");
 await rv.fill("#exclude-id-reason", "after the test set");
@@ -1051,6 +1077,7 @@ const genuineBlind = (await blindLines(rv)).find((t) => /sample excluded after t
 const forged = structuredClone(genuine);
 forged.curation.log[0] = { ...forged.curation.log[0], testSeen: false, reason: "decided before unblinding" };
 const forgedExposure = forged.blind.exposures.find((e) => /sample excluded after/.test(e.how));
+check("review 14: ... and the saved file holds its blind-mode entry", forgedExposure ? "held" : await blindReport(rv), "held");
 forgedExposure.model = "SNV, 400–2250 nm, 4 LV; nothing excluded";
 const forgedStatus = await openIn(rv, "forged.json", forged);
 const afterForge = await curationLines(rv);
@@ -1137,7 +1164,7 @@ for (const tab of [tabA, tabB]) tab.on("pageerror", (error) => errors.push(`tabs
 await ready(tabA, `${origin}/?blind=1&lv=4`);
 await ready(tabB, `${origin}/?lv=4`);
 check("review 4: tab B starts blind from storage", await tabB.textContent("#tile-rmsep"), "hidden");
-await tabA.locator("#reveal").tap();
+await lockByTap(tabA);
 await tapIn(tabB, "predicted", "cal", 6);
 await tabB.locator("#exclude-sample").tap();
 const storedTabs = await tabB.evaluate(() => {

@@ -391,8 +391,9 @@ The *Curation* panel (under the selection bar) lists what is excluded, with
 the reasons; beyond three entries the list scrolls inside the panel, so the
 plots do not move down. Its log records every decision (excluded, restored;
 samples and variable ranges) with its time and whether test results had been
-seen by then (shown on screen, or any entry in the blind-mode log, also one
-written by another tab). The log is kept per study in the browser and is
+seen by then (on screen, then or at any time before in this browser, also
+before blind mode was switched on, or any entry in the blind-mode log, also
+one written by another tab). The log is kept per study in the browser and is
 the record: what is excluded now is a replay of this browser's decisions in
 it, in time order. So two tabs never overwrite each other (each follows the
 other's decisions, and says so), and a reload changes nothing. The log only
@@ -635,7 +636,12 @@ marked with its name, beside this browser's own, which a file never changes
 or pushes out; see *Curation*), and so is every curation decision (a sample or variable range
 excluded or restored) taken once test results had been seen, as "sample
 excluded after test results were seen" with the model and the reason; the
-model that follows is then logged as seen after locking. Exclusions decided
+model that follows is then logged as seen after locking. That holds for test
+results seen before blind mode was switched on (the page then says that they
+were on screen), and for a decision made while no model is on screen (a study
+being opened, or one that cannot be fitted yet), whose entry says so and names
+the settings; the first model drawn includes it. Without a model there is
+nothing to lock, and *Lock* says that. Exclusions decided
 while the test set has never been shown are not exposures. *Blind again*
 hides them again and clears earlier script output, but the log stays. Blind mode and the log survive a reload; the log is
 merged, never shortened, across tabs and with the log of any saved analysis

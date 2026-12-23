@@ -113,6 +113,51 @@ await blind.click("#reveal");
 await idle(blind);
 check("blind: Lock and show test results shows them, and is logged", [await texts(blind, outcomes), /: locked/.test(await blind.textContent("#blind-status"))], [["0.792", "0.895"], true]);
 await blind.context().close();
+{
+  // Decisions made after test results were seen are in the blind-mode log, however they were seen and whatever is on screen.
+  const exclude = async (target) => {
+    await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    await target.selectOption("#exclude-id", "C7");
+    await target.press("#exclude-id-reason", "Enter");
+    await idle(target);
+  };
+  const entries = (target) => target.evaluate(() => [globalThis.patworksPage.logLines("curation").filter((line) => /test results had been seen/.test(line)).length, globalThis.patworksPage.logLines("blind").filter((line) => /(excluded|restored) after test results were seen/.test(line)).length]);
+  // Seen without blind mode, which is switched on afterwards.
+  const late = await openPage(browser, origin, errors);
+  await late.check("#blind");
+  await idle(late);
+  check("blind: switched on after the test results were on screen: the page says so", [(await texts(late, outcomes))[0], /were on screen in this browser before/.test(await late.textContent("#blind-status"))], ["hidden", true]);
+  await exclude(late);
+  check("blind: ... and an exclusion is logged as decided after seeing them, in both logs", await entries(late), [1, 1]);
+  await late.context().close();
+  // ... also when that was before the page was opened again, blind.
+  const again = await openPage(browser, origin, errors);
+  await again.goto(`${origin}/?blind=1`);
+  await again.waitForFunction(() => globalThis.patworksPage);
+  await idle(again);
+  await exclude(again);
+  check("blind: ... also in a page opened blind later", await entries(again), [1, 1]);
+  // No model on screen: beer, locked, is opened again after another file, and C7 and a range are excluded during its first fit.
+  await again.click("#reveal");
+  await idle(again);
+  const rows = Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","));
+  await again.setInputFiles("#spectra-open", { name: "other.csv", mimeType: "text/csv", buffer: Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...rows].join("\n")) });
+  await again.waitForFunction(() => /^Opened other/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await idle(again);
+  const none = await again.evaluate(async () => {
+    const at = (id) => document.getElementById(id);
+    at("study-beer").click();
+    while (globalThis.patworksPage.numbers()) await new Promise((resolve) => setTimeout(resolve));
+    at("range-from").value = "1330";
+    at("range-to").value = "1400";
+    at("exclude-range-button").click();
+    at("reveal").click(); // (not offered now; a tap on its way when the study changed)
+    return [globalThis.patworksPage.numbers() === null, /^Not locked: no model/.test(at("file-status").textContent)];
+  });
+  await idle(again);
+  check("blind: a range excluded while no model is on screen is in both logs, and in the first model drawn; Lock waits for one", [none, await entries(again), await again.evaluate(() => globalThis.patworksPage.logLines("blind").some((line) => /^no model on screen .*excluded 1330–1400 nm: variables excluded after/.test(line))), await again.evaluate(() => globalThis.patworksPage.state().excludedRanges)], [[true, true], [2, 2], true, [[1330, 1400]]]);
+  await again.context().close();
+}
 await page.context().close();
 
 // ---------------------------------------------------------------- layout
@@ -180,6 +225,15 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
       await target.waitForFunction(() => document.getElementById("split-test"));
     }
     const asOpened = await fields(target);
+    // The line about the offline copy comes after the start: nothing may move for it (a tap on its way would miss its button).
+    const moved = await target.evaluate(() => {
+      const line = document.getElementById("offline-status");
+      const { textContent } = line;
+      const below = ["", "Offline copy in this browser from 12/23/26, 5:55 AM."].map((text) => ((line.textContent = text), document.querySelector("main").getBoundingClientRect().y));
+      line.textContent = textContent;
+      return below[1] - below[0];
+    });
+    check(`layout: ${view} at ${width} px: nothing moves when the line about the offline copy comes`, moved, 0);
     check(`layout: ${view} at ${width} px: no number field cuts off its value, nothing scrolls sideways`, [asOpened.count >= (path ? 10 : 6), asOpened.cut, asOpened.sideways], [true, [], false]);
     if (asOpened.sideways) console.log(`     ${await culprits(target)}`);
     check("layout: ... each has 2 px to spare for the caret, and every select shows its choice whole", [asOpened.tight, asOpened.hidden], [[], []]);

@@ -1724,6 +1724,10 @@ function recordExposure() {
 
 function lockAndReveal() {
   if (outdated) return;
+  if (!result) {
+    $("file-status").textContent = "Not locked: no model is on screen yet. Lock once it is fitted.";
+    return;
+  }
   const wasHidden = testHidden();
   state.revealed = true;
   blindAgain = false;
@@ -1788,7 +1792,7 @@ function updateBlind() {
     parts.push(` Exposure log, ${state.exposures.length} entr${state.exposures.length > 1 ? "ies" : "y"}:`);
     parts.push(...logList(state.exposures, blindLogText, "blind"));
   } else {
-    parts.push(" No test results seen yet.");
+    parts.push(shownBefore() ? " Test results of this study were on screen in this browser before; what is excluded or restored now is logged as decided after seeing them." : " No test results seen yet.");
   }
   status.replaceChildren(...parts);
 }
@@ -2019,14 +2023,22 @@ function loadCuration() {
 /** This browser's own blind-mode entries (copied ones never count). */
 const ownExposures = (log = state.exposures) => log.filter(isOwn);
 
+/** Were this study's test results on screen in this browser at any time, also before blind mode was switched on (a note tells: splitShown)? */
+const shownBefore = () => seenKeys.has(info().key) || readNotes(splitBase().info.key).shown.some((note) => note.value === info().key);
 /**
- * Have test results of this study been shown: on screen now, or this
- * browser's own blind-mode log (this tab's, or the one another tab stored)
- * has an entry? Copied entries never count.
+ * Have test results of this study been shown: on screen now or before, or
+ * this browser's own blind-mode log (this tab's, or the one another tab
+ * stored) has an entry? Copied entries never count.
  */
-const testSeen = () => hasTest() && (!testHidden() || ownExposures().length > 0 || ownExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true);
+const testSeen = () => hasTest() && (!testHidden() || ownExposures().length > 0 || ownExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true || shownBefore());
 
 const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" };
+
+/** The model a decision is made with, for the blind-mode log. A decision can be made while none is on screen (a study being opened, or one that cannot be fitted yet): then the settings are named, under a key that is no model's. */
+const decisionModel = () =>
+  result
+    ? { text: modelText(), key: modelKey() }
+    : { text: `no model on screen (${describePreprocess(state.preprocess)}, ${axisRange(state.from, state.to)})`, key: "no-model" };
 
 /** The signed entries of a curation decision: its curation entry, and its blind-mode entry when test results have been seen while the log runs. */
 function curationEntries(entry, words, { seen = testSeen(), audit = state.audit || Boolean(readRecord()?.audit), seqs = {} } = {}) {
@@ -2034,9 +2046,10 @@ function curationEntries(entry, words, { seen = testSeen(), audit = state.audit 
   const stored = readRecord();
   const stamped = signEntry({ ...entry, at, seq: seqs.curation ?? nextSeq(state.curationLog, stored?.curation), testSeen: seen });
   if (!stamped?.mac) return { curation: null, exposure: null };
+  const model = decisionModel();
   const blind =
-    seen && audit && result
-      ? signEntry({ at, seq: seqs.exposures ?? nextSeq(state.exposures, stored?.exposures), how: `${CURATION_HOW[entry.action]} after test results were seen`, model: `${modelText()}; ${words}`.slice(0, 300), key: `${modelKey()}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) })
+    seen && audit
+      ? signEntry({ at, seq: seqs.exposures ?? nextSeq(state.exposures, stored?.exposures), how: `${CURATION_HOW[entry.action]} after test results were seen`, model: `${model.text}; ${words}`.slice(0, 300), key: `${model.key}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) })
       : null;
   return { curation: stamped, exposure: blind };
 }
@@ -3449,6 +3462,8 @@ async function compute() {
     return false;
   }
   if (mine !== revision) return "superseded";
+  // An exclusion or restore decided while no model was on screen: fitted with it before anything is drawn (modelFollowsLog did not).
+  if (!result && !holdWrites && requestedCuration !== curationKey(state.excluded, state.excludedRanges)) return compute();
   result = next;
   result.request = request;
   if (fitting === mine) fitting = 0;
