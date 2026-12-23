@@ -10,6 +10,8 @@
 //! - the independent NumPy reference (`uncert2_reference.json`,
 //!   tools/make_uncert2_reference.py): EPO(1) + PLS(3), percentile limits
 //!   with EPO refitted per replicate, to 1e-8 (observed about 1e-13);
+//! - a row that a replicate cannot transform keeps its number in the data, and
+//!   a query row is not taken for a calibration row;
 //! - refusals: a filter that learns a response under PCA, a selector, and
 //!   the GroupCenter / FittedImputer / VIPSelector / SRSelector chain items.
 //!
@@ -211,6 +213,88 @@ fn epo_bootstrap_matches_numpy() {
         &[number(&c["oob"]["rmse"])],
         1e-8,
     );
+}
+
+const NON_POSITIVE: &str = "patworks:preprocessing:NonPositivePathLength";
+
+/// Spectra of a varying path length: OPLEC cannot correct a new spectrum
+/// whose sign is flipped.
+fn path_length_spectra() -> (Mat, Vec<f64>, Chain) {
+    let (n, p) = (14, 8);
+    let y: Vec<f64> = (0..n).map(|i| 1.0 + 0.4 * (i as f64 * 1.7).sin()).collect();
+    let mut data = Vec::new();
+    for (i, c) in y.iter().enumerate() {
+        let path = 1.0 + 0.2 * (i as f64 * 0.8).cos();
+        data.extend((0..p).map(|j| {
+            path * (c * (1.0 + (j as f64 * 0.9).sin()) + 2.0 - 0.2 * j as f64)
+                + 0.02 * ((i * 7 + j * 3) as f64).sin()
+        }));
+    }
+    let oplec = CoreValue::parse(r#"[{"step": "OPLEC", "NumComponents": 2}]"#).unwrap();
+    (Mat::new(n, p, data).unwrap(), y, Chain::from_json(&oplec).unwrap())
+}
+
+fn flip(x: &mut Mat, row: usize) {
+    x.row_mut(row).iter_mut().for_each(|v| *v = -*v);
+}
+
+/// The form that a caller reads as a row of the calibration data.
+fn names_a_calibration_row(message: &str) -> bool {
+    message.contains("(0-based)")
+}
+
+#[test]
+fn a_query_row_that_fails_is_named_as_a_query_row() {
+    let (x, y, chain) = path_length_spectra();
+    let t = template(Kind::Pls, 1);
+    let mut o = options(60, 1, IntervalMethod::Percentile);
+    o.query_x = Some(x.select_rows(&[0, 1, 2, 3, 4]));
+    let run = |o: &BootstrapOptions| run_latent_bootstrap_chain(&t, &chain, None, &x, Some(&y), None, o);
+    assert_eq!(run(&o).unwrap().num_failed, 0);
+    flip(o.query_x.as_mut().unwrap(), 3);
+    let e = run(&o).unwrap_err();
+    assert_eq!((e.id, e.row), ("patworks:modelSelection:AllReplicatesFailed", None));
+    assert!(e.message.contains(NON_POSITIVE), "{}", e.message);
+    assert!(e.message.contains("query row 3 (counted from 0)"), "{}", e.message);
+    assert!(!names_a_calibration_row(&e.message), "{}", e.message);
+
+    // A flat query spectrum under SNV, transformed once before the draws.
+    let mut snv = t.clone();
+    snv.preprocessing = Preprocessing::from_json(&CoreValue::parse(r#"[{"step": "SNV"}]"#).unwrap()).unwrap();
+    o.query_x.as_mut().unwrap().row_mut(1).fill(2.0);
+    let e = run_latent_bootstrap(&snv, &x, Some(&y), None, &o).unwrap_err();
+    assert_eq!((e.id, e.row), ("patworks:preprocessing:FlatSpectrum", None));
+    assert!(e.message.contains("query row 1 (counted from 0)"), "{}", e.message);
+}
+
+#[test]
+fn a_calibration_row_that_fails_in_a_replicate_keeps_its_number_in_the_data() {
+    let (mut x, y, chain) = path_length_spectra();
+    // Row 6 has almost no signal: the fit on all rows corrects it, some
+    // replicates do not, in the fit or out of bag.
+    for (j, v) in x.row_mut(6).iter_mut().enumerate() {
+        let bend = ((11 * (j + 1) * (j + 2) + 5 * j) as f64).sin();
+        *v = 0.02 * *v + 0.05 * bend + 0.02 * ((42 + 3 * j) as f64).sin();
+    }
+    let o = options(60, 0, IntervalMethod::Percentile);
+    let r = run_latent_bootstrap_chain(&template(Kind::Pls, 1), &chain, None, &x, Some(&y), None, &o).unwrap();
+    let (mut out_of_bag, mut in_fit) = (0, 0);
+    for (d, rows) in r.diagnostics.iter().zip(&r.resample_indices).filter(|(d, _)| !d.success) {
+        let text = &d.message;
+        let start = text.find("row ").unwrap() + 4;
+        let row: usize = text[start..text.find(" (0-based)").unwrap()].parse().unwrap();
+        // A fit names a row it was given; a transform of the rows left out,
+        // one of those.
+        if d.error_identifier == NON_POSITIVE {
+            out_of_bag += 1;
+            assert_eq!(row, 6, "{text}");
+            assert!(!rows.contains(&row), "{text}");
+        } else {
+            in_fit += 1;
+            assert!(rows.contains(&row), "{text}");
+        }
+    }
+    assert!(out_of_bag > 0 && in_fit > 0, "{out_of_bag} {in_fit}");
 }
 
 #[test]

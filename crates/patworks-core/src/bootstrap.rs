@@ -1749,7 +1749,7 @@ fn run_bootstrap(
                     ),
                 ));
             }
-            Some(prefix_fit.transform(q)?)
+            Some(prefix_fit.transform(q).map_err(Error::in_query)?)
         }
         None => None,
     };
@@ -1962,7 +1962,9 @@ fn run_bootstrap(
                 (Kind::Pls, None) => Some(rows.iter().map(|&r| y.unwrap()[r]).collect()),
                 _ => None,
             };
-            let (model, mut values) = context.fit(rows, y_rep.as_deref(), count, k)?;
+            let (model, mut values) = context
+                .fit(rows, y_rep.as_deref(), count, k)
+                .map_err(|e| e.remap_rows(rows))?;
             if values.loadings.rows != nvars {
                 return Err(Error::new(
                     "patworks:modelSelection:FeatureIdentity",
@@ -1977,11 +1979,13 @@ fn run_bootstrap(
                 }
                 let oob_rows: Vec<usize> = (0..n).filter(|&r| !in_bag[r]).collect();
                 if !oob_rows.is_empty() {
-                    out.oob_pred = model.predict(&context.x.select_rows(&oob_rows))?;
+                    out.oob_pred = model
+                        .predict(&context.x.select_rows(&oob_rows))
+                        .map_err(|e| e.remap_rows(&oob_rows))?;
                     out.oob_rows = oob_rows;
                 }
                 if let Some(q) = &query_prefixed {
-                    out.query_pred = model.predict(q)?;
+                    out.query_pred = model.predict(q).map_err(Error::in_query)?;
                 }
             }
             // First appearance of each row: the scores Procrustes target.
@@ -2369,7 +2373,7 @@ fn oob_and_jackknife_plus(
     let query_out = match query {
         None => None,
         Some(qx) => {
-            let nominal = full.predict(qx)?;
+            let nominal = full.predict(qx).map_err(Error::in_query)?;
             let bootstrap_mean: Vec<f64> = qt
                 .iter()
                 .map(|row| {
@@ -2462,6 +2466,31 @@ mod tests {
                 "n = {n}, C = {c}"
             );
         }
+    }
+
+    /// The nominal prediction of the model on all rows marks its error as one
+    /// about the query spectra, as the replicates do. The public routes reach
+    /// this only when a replicate predicts a query row and the full model does
+    /// not, so the summary is called directly, with no replicate.
+    #[test]
+    fn a_query_row_that_only_the_full_model_refuses_is_named_as_a_query_row() {
+        let (n, p) = (8, 6);
+        let data = (0..n * p).map(|k| ((k * k) as f64 * 0.7).sin() + 3.0).collect();
+        let x = Mat::new(n, p, data).unwrap();
+        let y: Vec<f64> = (0..n).map(|i| (i as f64 * 1.3).cos()).collect();
+        let snv = crate::json::Value::parse(r#"[{"step": "SNV"}]"#).unwrap();
+        let steps = Preprocessing::from_json(&snv).unwrap();
+        let template = Template { kind: Kind::Pls, preprocessing: steps.clone(), components: 1, scale: false };
+        let mut query = x.select_rows(&[0, 1, 2]);
+        let context = Context { template: &template, x, raw_cols: p, axis: None, rest: Rest::Plain(steps) };
+        let all: Vec<usize> = (0..n).collect();
+        let (full, _) = context.fit(&all, Some(&y), 1, 1).unwrap();
+        let summary = |query: &Mat| oob_and_jackknife_plus(&[], &y, &full, Some(query), 0.95);
+        assert!(summary(&query).unwrap().1.unwrap().nominal.iter().all(|v| v.is_finite()));
+        query.row_mut(2).fill(2.0);
+        let e = summary(&query).unwrap_err();
+        assert_eq!((e.id, e.row), ("patworks:preprocessing:FlatSpectrum", None));
+        assert!(e.message.contains("query row 2 (counted from 0)"), "{}", e.message);
     }
 
     #[test]

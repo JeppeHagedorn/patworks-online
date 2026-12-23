@@ -16,7 +16,8 @@
 //! classes the distance to the first class minus the distance to the second
 //! (negative means the first class).
 //!
-//! Not ported: single precision, missing values (`MissingX`), metadata.
+//! Missing values (`MissingX`) are in [`crate::pls_missing`]. Not ported:
+//! single precision, metadata.
 
 use crate::class_metrics::{check_class_count, matlab_number_label, Labels};
 use crate::error::{Error, Result};
@@ -67,10 +68,26 @@ pub(crate) fn validate_labels(labels: &Labels, count: usize, id: &'static str) -
     Ok(())
 }
 
+/// The checked labels of `rows` samples as their sorted classes, each row's
+/// class and the n x C 0/1 indicator matrix (zeros with a single class).
+pub(crate) fn class_indicator(labels: &Labels, rows: usize) -> Result<(Labels, Vec<usize>, Mat)> {
+    validate_labels(labels, rows, "patworks:classification:InvalidLabels")?;
+    let (classes, group) = labels.classes_and_codes();
+    let count = classes.len();
+    check_class_count(count, "patworks:classification:TooManyClasses")?;
+    let mut indicator = Mat::zeros(rows, count);
+    if count > 1 {
+        for (i, g) in group.iter().enumerate() {
+            indicator.data[i * count + g] = 1.0;
+        }
+    }
+    Ok((classes, group, indicator))
+}
+
 /// Squared-norm form of the Euclidean distances from every row of `scores`
 /// (first `count` columns) to every centroid, as PATworks computes them:
 /// `sqrt(max(||t||^2 + ||c||^2 - 2 t c', 0))`, n x C.
-fn score_distances(scores: &Mat, centroids: &Mat, count: usize) -> Mat {
+pub(crate) fn score_distances(scores: &Mat, centroids: &Mat, count: usize) -> Mat {
     let (n, c) = (scores.rows, centroids.rows);
     let sum_sq = |row: &[f64]| row[..count].iter().fold(0.0, |s, v| s + v * v);
     let centroid_sq: Vec<f64> = (0..c).map(|k| sum_sq(centroids.row(k))).collect();
@@ -90,7 +107,7 @@ fn score_distances(scores: &Mat, centroids: &Mat, count: usize) -> Mat {
 }
 
 /// Nearest centroid per row; the first on ties.
-fn nearest(distances: &Mat) -> Vec<usize> {
+pub(crate) fn nearest(distances: &Mat) -> Vec<usize> {
     (0..distances.rows)
         .map(|i| {
             let row = distances.row(i);
@@ -106,7 +123,7 @@ fn nearest(distances: &Mat) -> Vec<usize> {
 }
 
 /// Softmax of minus the distances, per row.
-fn distances_to_proba(distances: &Mat) -> Mat {
+pub(crate) fn distances_to_proba(distances: &Mat) -> Mat {
     let mut out = distances.clone();
     for i in 0..out.rows {
         let row = out.row_mut(i);
@@ -123,7 +140,7 @@ fn distances_to_proba(distances: &Mat) -> Mat {
 }
 
 /// Two classes: d1 - d2 (n x 1); otherwise minus the distances.
-fn distances_to_decision(distances: &Mat) -> Mat {
+pub(crate) fn distances_to_decision(distances: &Mat) -> Mat {
     if distances.cols == 2 {
         let values = (0..distances.rows)
             .map(|i| distances.get(i, 0) - distances.get(i, 1))
@@ -141,16 +158,8 @@ impl Plsda {
     /// `labels` (one per row of `x`).
     pub fn fit(x: &Mat, labels: &Labels, options: &Pls2Options) -> Result<Self> {
         let n = x.rows;
-        validate_labels(labels, n, "patworks:classification:InvalidLabels")?;
-        let (classes, group) = labels.classes_and_codes();
+        let (classes, group, indicator) = class_indicator(labels, n)?;
         let count = classes.len();
-        check_class_count(count, "patworks:classification:TooManyClasses")?;
-        let mut indicator = Mat::zeros(n, count);
-        if count > 1 {
-            for (i, g) in group.iter().enumerate() {
-                indicator.data[i * count + g] = 1.0;
-            }
-        }
         let pls = Pls2::fit(x, &indicator, options)?;
         let a = pls.num_components;
         let mut centroids = Mat::zeros(count, a);

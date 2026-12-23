@@ -449,21 +449,13 @@ fn values_that_are_not_finite_are_refused() {
     new.row_mut(1).iter_mut().for_each(|v| *v = -*v);
     let e = fitted.transform(&new).unwrap_err();
     println!("{e:?}");
-    // OPLEC on its own either lets the row through as NaN, which is the
-    // branch's output error, or refuses it under an id the branch keeps.
+    // OPLEC on its own refuses the row; the branch keeps the id and the row.
     let (alone, _) = chain(r#"[{"step":"OPLEC","NumComponents":2}]"#)
         .fit_transform(&mixtures, &share, None)
         .unwrap();
-    match alone.transform(&new) {
-        Ok(z) => {
-            assert!(z.row(1).iter().all(|v| v.is_nan()));
-            assert_eq!(e.id, "patworks:compose:InvalidOutput");
-        }
-        Err(own) => {
-            assert_eq!(own.id, "patworks:preprocessing:NonPositivePathLength");
-            assert_eq!(e.id, own.id);
-        }
-    }
+    let own = alone.transform(&new).unwrap_err();
+    assert_eq!((own.id, own.row), ("patworks:preprocessing:NonPositivePathLength", Some(1)));
+    assert_eq!((e.id, e.row), (own.id, own.row));
     assert!(e.message.contains("Branch \"a\"") && e.message.contains("row 1"));
     // At the fit: a step that refuses its own NaN is the branch's output
     // error too, and so are values a step let through (near the largest
