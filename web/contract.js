@@ -539,9 +539,10 @@ const PLAIN_ONLY = ["filterInPlain", "selectorInPlain", "smootherInPlain", "rows
  *   refits  whether it fits them again on part of the rows
  *   missing whether it lets spectra with NaN through to what fills them: true
  *           for a first step that does or a model without steps that imputes
- *           (missingX: "em"), "step" for a first step alone (more than
- *           PATworks takes: the route refits that step with the rest, but has
- *           no place to report an imputation that did not converge).
+ *           (missingX: "em"), "step" for a first step alone (mostly more than
+ *           PATworks takes, see README: the route refits that step with the
+ *           rest, but has no place to report an imputation that did not
+ *           converge).
  *           Default: it refuses them
  *   model   the model it puts after a list of steps
  *   kinds, models   the templates it takes (default: every kind)
@@ -567,7 +568,7 @@ export const ROUTES = {
     loop: searchLoop,
   },
   randomSearch: { refits: true, through: "gridSearch" },
-  plsPathSearch: { refits: true, through: "gridSearch", model: "pls1" },
+  plsPathSearch: { refits: true, missing: "step", through: "gridSearch", model: "pls1" },
   permutationTest: {
     refits: true,
     missing: "step",
@@ -637,6 +638,12 @@ export const ROUTES = {
   domainInvariantPls: { model: null, refuse: ["features", "groupsInTarget"], where: "domainInvariantPls()" },
 };
 
+/** The models with missingX: "em". */
+const IMPUTING = [
+  { op: "pls1", kind: "regression", name: "pls()" },
+  { op: "plsda", kind: "classifier", name: "plsda()" },
+];
+
 const valueOf = (v, ...of) => (typeof v === "function" ? v(...of) : v);
 
 /** The first refusal of `route` that applies to the declared steps before the declared model, or null. */
@@ -673,9 +680,9 @@ function refusalOf(route, steps, m) {
  *   missing   whether the spectra may hold NaN: the first step fills them (of an
  *             ensemble: in every member), or the model of a pipeline without
  *             steps does, and the route lets them through
- *   gaps      what the route lets fill NaN in any template: true, "step" or
- *             false (`missing` of ROUTES), for the refusal of a template that
- *             fills none
+ *   gaps      what the route lets fill NaN in any template, for the refusal of
+ *             one that fills none: null (nothing), or { models }: a first step,
+ *             and the models it takes that impute, as they are written
  *   response  what the whole pipeline is fitted on: "labels" for a classifier,
  *             "numeric" when the model or any step needs numbers, else "none"
  *   rows      the per-row fields the steps read
@@ -704,7 +711,7 @@ export function planOf(template, route, about = {}) {
     model: m,
     module: (m.module === "extra" && !(isLatent(m) && loop?.startsWith("engine"))) || steps.some((s) => s.module === "extra") ? "extra" : "start",
     missing: r.missing !== undefined && (members ? members.length > 0 && members.every((p) => p.missing && p.steps.length > 0) : (steps[0] ?? (r.missing === true ? m : null))?.missing === "accepts"),
-    gaps: r.missing ?? false,
+    gaps: r.missing ? { models: r.missing === true ? IMPUTING.filter(({ op, kind }) => (!r.kinds || r.kinds.includes(kind)) && (!r.models || r.models.includes(op))).map(({ name }) => name) : [] } : null,
     response: m.response === "labels" ? "labels" : m.response === "numeric" || steps.some((s) => s.response === "numeric") ? "numeric" : "none",
     rows: [...new Set((members ?? []).flatMap((p) => p.rows).concat(steps.flatMap((s) => s.rows.map((f) => f.field))))],
     prefix: learning < 0 ? steps.length : learning,

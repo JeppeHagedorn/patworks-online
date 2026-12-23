@@ -1753,27 +1753,27 @@
     "ensemble(cvWeighting)"
    ],
    "rows": {
-    "(none) | pls": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
+    "(none) | pls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
     "(none) | pls(em)": "a215e6a9 ebb1db09 846be505 c95c23cc !6e8b14f6 a78f34dd !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pls(simpls)": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pls(dspls)": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pcr": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | mlr": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
+    "(none) | pls(simpls)": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | pls(dspls)": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | pcr": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | mlr": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
     "(none) | plsda": "!14fea376 !14fea376 !14fea376 !552c2742 !525e138c !dd8c67b8 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | plsda(em)": "1c8de6bd cab06c3a 42dff106 !552c2742 !525e138c !dd8c67b8 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | simca": "!14fea376 !14fea376 !14fea376 !2db96913 !0952c407 !22fe8d07 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | knn": "!14fea376 !14fea376 !14fea376 !f94b8251 !2b8e2009 !735f0975 !4f208271 !4b03ce15 !4b03ce15",
     "(none) | discriminantAnalysis": "!14fea376 !14fea376 !14fea376 !e954ba69 !7b78aa83 !6d489b3d !4f208271 !4b03ce15 !4b03ce15",
-    "(none) | knnRegression": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | cls": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pacls": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | cls(library)": "!14fea376 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | pacls(library)": "!14fea376 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | huberPls": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | kernelPls": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | lwpls": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | lssvm": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
-    "(none) | sport": "!8be083a4 !8be083a4 !8be083a4 !271cd5d5 !6e8b14f6 !c3eddd3b !6e8b14f6 !01aee166 !01aee166",
+    "(none) | knnRegression": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | cls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | pacls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | cls(library)": "!14fea376 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | pacls(library)": "!14fea376 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | huberPls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | kernelPls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | lwpls": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | lssvm": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
+    "(none) | sport": "!8be083a4 !8be083a4 !8be083a4 !00830b4b !6e8b14f6 !e75d8de1 !6e8b14f6 !01aee166 !01aee166",
     "(none) | ensemble": "!01aee166 !01aee166 !01aee166 !f76ae3af !01aee166 !dde7828d !84cb7f47 !4b03ce15 !4b03ce15",
     "FittedImputer | pls": "35e7e385 68c05a15 0c6d5f20 7506d9a3 10689f26 0aa9276e a028c933 eedd8d62 a7589ec1",
     "FittedImputer | pls(em)": "35e7e385 4b3114c7 f4bad145 7506d9a3 10689f26 0aa9276e a028c933 eedd8d62 a7589ec1",
@@ -2069,6 +2069,11 @@
    "code": "AXIS_MISMATCH",
    "id": "patworks:estimator:FeatureMismatch",
    "message": "Training rows of fold 1 of 3 (without r0, r1, r2, … 12 rows): Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch)"
+  },
+  "00830b4b": {
+   "code": "NON_FINITE",
+   "id": "MATLAB:validators:mustBeFinite",
+   "message": "This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() with missingX: \"em\" and no step before it. Rows with NaN: r0, r7, r20. (MATLAB:validators:mustBeFinite)"
   },
   "00bf5f8a": {
    "code": "INVALID_OPTION",
@@ -2439,11 +2444,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit SpectralBandFeatures with await pw.fitStep(step, dataset), or use it in a pipeline."
-  },
-  "271cd5d5": {
-   "code": "NON_FINITE",
-   "id": "MATLAB:validators:mustBeFinite",
-   "message": "This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() or plsda() with missingX: \"em\" and no step before it. Rows with NaN: r0, r7, r20. (MATLAB:validators:mustBeFinite)"
   },
   "27892de0": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3895,11 +3895,6 @@
    "id": null,
    "message": "AddNoise is an augmenter, not a step of multiBlockRegressor(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
   },
-  "c3eddd3b": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() or plsda() with missingX: \"em\" and no step before it. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "c4a9c3a8": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4294,6 +4289,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "patworks.preprocessing.OSC is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
+  },
+  "e75d8de1": {
+   "code": "NO_SUCCESSFUL_CANDIDATES",
+   "id": "patworks:modelSelection:NoSuccessfulCandidates",
+   "message": "All 1 candidates failed. First failure [NON_FINITE]: This candidate does not fit spectra with missing values. Gaps (NaN) are filled by fittedImputerStep() as the first step, or by pls() with missingX: \"em\" and no step before it. Rows with NaN: r7. (MATLAB:validators:mustBeFinite) (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "e7f1f0fa": {
    "code": "FLAT_SPECTRUM",

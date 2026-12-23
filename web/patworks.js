@@ -64,7 +64,7 @@ const gapFiller = (plan) => plan.missing && (plan.steps.length || plan.members ?
 function gapAdvice(plan) {
   if (!plan.gaps) return "";
   const first = `fittedImputerStep() as the first step${plan.members ? " of every member" : ""}`;
-  return ` Gaps (NaN) are filled by ${first}${plan.gaps === true && !plan.members ? ', or by pls() or plsda() with missingX: "em" and no step before it' : ""}.`;
+  return ` Gaps (NaN) are filled by ${first}${plan.gaps.models.length && !plan.members ? `, or by ${plan.gaps.models.join(" or ")} with missingX: "em" and no step before it` : ""}.`;
 }
 
 /** Refuse rows a plan cannot use: NaN spectra unless its first step or its model fills them, and references where a step or the model learns them. */
@@ -2346,13 +2346,14 @@ class FittedPipeline {
     let rows = cal.rows;
     let ids = cal.ids;
     let gapped = null;
+    let state = null;
     if (missingX !== undefined && own) throw new PatworksError("INVALID_OPTION", "missingX of diagnostics() is for new rows; the calibration rows are scored with their gaps imputed.");
     if (dataset !== undefined && dataset !== null) {
       if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
       const given = estimatorRows(this, dataset, "diagnostics()", { missingX });
       X = given.X;
       rows = dataset.rows;
-      ids = dataset.ids;
+      ids = given.ids;
       if (own) {
         // The calibration rows themselves: same ids in the same order and the same spectra.
         const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
@@ -2360,13 +2361,22 @@ class FittedPipeline {
           throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${given.gaps === null ? "" : ". Rows with gaps are new rows; leave the dataset out for the calibration rows with their gaps imputed"}.`);
         }
       } else if (given.gaps !== null) {
-        gapped = await gappedStatistics(this, dataset, given);
+        // The model as it is now: it may be disposed while the statistics wait for the extras module.
+        state = this.model.state();
+        gapped = await gappedStatistics(this, given);
         X = gapped.X;
       }
     }
-    const out = engineCall("DIAGNOSTICS_FAILED", () =>
-      this.model.outliers(cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence),
-    );
+    const statistics = (model) => model.outliers(cal.X, cal.rows, own ? new Float64Array(0) : X, own ? 0 : rows, confidence);
+    const out = engineCall("DIAGNOSTICS_FAILED", () => {
+      if (!state) return statistics(this.model);
+      const model = engine.PlsModel.fromState(state);
+      try {
+        return statistics(model);
+      } finally {
+        model.free();
+      }
+    });
     try {
       const [t2, t2Calibration, q, qChiSquare, qPercentile, dmodx] = out.limits;
       const limits = { t2, t2Calibration, q, qChiSquare, qPercentile, dmodx };
@@ -2408,8 +2418,9 @@ class FittedPipeline {
           `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
       );
     }
-    const { values, warnings } = await predictedValues(this, dataset, estimatorRows(this, dataset, "predict()", options));
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, warnings);
+    const given = estimatorRows(this, dataset, "predict()", options);
+    const { values, warnings } = await predictedValues(this, given);
+    return new Predictions(given.ids, values, this.responseName, this.responseUnit, warnings);
   }
 
   /**
@@ -2857,6 +2868,25 @@ const isPipelineTemplate = (t) =>
   t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
 
 /**
+ * The template that crossValidate and imputedCrossValidate (`what`) refit for
+ * `given`: itself, or of a fitted pipeline, a fitted ensemble or { steps } the
+ * template of its steps. Anything else is refused.
+ */
+function refittedTemplate(given, what) {
+  if (isPipelineTemplate(given)) return given;
+  if (given instanceof ConformalTemplate || given instanceof FittedConformal) {
+    throw new PatworksError("INVALID_OPTION", `${what} needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead).`);
+  }
+  // A fitted predictionEnsemble: its template (members refitted per fold).
+  if (given instanceof FittedEnsemble) return given.template;
+  if (given && typeof given === "object" && Array.isArray(given.steps) && given.steps.length) return pipeline(...given.steps);
+  throw new PatworksError(
+    "INVALID_OPTION",
+    `${what} needs a pipeline template (pw.pipeline(...)), or a fitted pipeline (its template is cross-validated); got ${given === null ? "null" : typeof given === "object" ? (given.constructor?.name ?? "an object") : typeof given}.`,
+  );
+}
+
+/**
  * Out-of-fold predictions for every row of `dataset` (see resolveSplit for
  * the options). Centring, the model and every preprocessing step that learns
  * from the data are fitted inside every training fold; row-wise steps (SNV,
@@ -2904,36 +2934,14 @@ const isPipelineTemplate = (t) =>
  * curve over them (null, with `curveNote`): compare counts by gridSearch.
  */
 export function crossValidate(...args) {
-  args = args.slice(0, 3);
-  // A fitted pipeline, or { steps }: the template of its steps (as this
-  // function has always read template.steps).
-  const given = args[0];
-  if (given instanceof ConformalTemplate || given instanceof FittedConformal) {
-    return Promise.reject(
-      new PatworksError("INVALID_OPTION", "crossValidate needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead)."),
-    );
-  }
-  // A fitted predictionEnsemble: its template (members refitted per fold).
-  if (given instanceof FittedEnsemble) args = [given.template, ...args.slice(1)];
-  else if (!isPipelineTemplate(given) && given && typeof given === "object" && Array.isArray(given.steps) && given.steps.length) {
-    try {
-      args = [pipeline(...given.steps), ...args.slice(1)];
-    } catch (error) {
-      return Promise.reject(error);
-    }
+  try {
+    args = [refittedTemplate(args[0], "crossValidate"), ...args.slice(1, 3)];
+  } catch (error) {
+    return Promise.reject(error);
   }
   const run = async (...given) => withEmFields(await route(...given));
   // `folds`: the held-out rows of a `splits` partition, in its own order.
   const route = async (template, dataset, options = {}, folds = null) => {
-    if (!isPipelineTemplate(template)) {
-      const conformal = template instanceof ConformalTemplate || template instanceof FittedConformal;
-      throw new PatworksError(
-        "INVALID_OPTION",
-        conformal
-          ? "crossValidate needs a pipeline template; a splitConformal template is fitted with .fit(dataset) (cross-validate its pipeline, template.template, instead)."
-          : `crossValidate needs a pipeline template (pw.pipeline(...)), or a fitted pipeline (its template is cross-validated); got ${template === null ? "null" : typeof template === "object" ? (template.constructor?.name ?? "an object") : typeof template}.`,
-      );
-    }
     // Unknown names are refused here, for every route; scoring, aggregation
     // and weights are applied to whatever the route predicts (scoredCV).
     const o = crossValidateOptions(options);
@@ -3030,7 +3038,7 @@ export function crossValidate(...args) {
       out.free();
     }
   };
-  return isPipelineTemplate(args[0]) && planOf(args[0], "crossValidate").module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
+  return planOf(args[0], "crossValidate").module === "extra" ? viaExtras(run, this, args) : run.apply(this, args);
 }
 
 // ------------------------------------------------------------------ metrics
@@ -8213,6 +8221,11 @@ function checkAllowNonconvergedEM(value) {
 }
 
 export function gridSearch(...args) {
+  return searchGrid("gridSearch", args);
+}
+
+/** gridSearch for `route`, which may be another that searches through it (plsPathSearch): what can fill gaps there is that route's. */
+function searchGrid(route, args) {
   const run = async (factory, candidates, dataset, options = {}) => {
     const o = oneWeightsOption(workflowOptions("gridSearch", options, GRID_SEARCH_OPTIONS));
     if (typeof factory !== "function") throw new PatworksError("INVALID_OPTION", "gridSearch needs a factory: (settings) => pw.pipeline(...).");
@@ -8255,7 +8268,7 @@ export function gridSearch(...args) {
         const pre = template.steps?.slice(0, -1) ?? [];
         if (pre.length) resolveSteps(pre);
         // predictorMatrix: gaps only for a candidate that fits with missing values.
-        if (gapped && !how.missing) throw missingPredictors(dataset, how);
+        if (gapped && !how.missing) throw missingPredictors(dataset, route === "gridSearch" ? how : planOf(pre, route));
         // Plain steps share their work between the candidates; a chain with
         // steps refitted in every fold runs alone, and so does a template
         // the engine's loops do not take (another model, an orthogonal
@@ -10158,7 +10171,7 @@ export function plsPathSearch(...args) {
       const plan = workflowFolds(dataset, splitOptions);
       checkSplitGroups(dataset, o.groups, foldSplits(plan.foldIds), "foldIds");
     }
-    const search = await gridSearch(factory, grid, dataset, {
+    const searchOptions = {
       ...splitOptions,
       scoring: o.scoring,
       direction: o.direction,
@@ -10167,7 +10180,8 @@ export function plsPathSearch(...args) {
       errorAction: o.errorAction,
       onProgress: o.onProgress,
       refit: false,
-    });
+    };
+    const search = await searchGrid("plsPathSearch", [factory, grid, dataset, searchOptions]);
     const rows = search.results.map((r, k) => ({ ...r, candidate: grid[k].candidate, components: grid[k].components, parameters: undefined }));
     const better = (a, b) => (scoring.maximize ? a > b : a < b);
     const optimal = search.bestIndex;
@@ -11293,26 +11307,22 @@ class FittedClassifier {
       throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
     }
     const given = estimatorRows(this, dataset, "predict()", options);
-    const { X } = given;
-    const warnings = [];
+    const rows = given.ids.length;
     // Rows with gaps go through the missing-values handle, which predicts the others as the model does.
-    const run = async (method) => {
-      if (given.gaps === null) return engineCall("PREDICT_FAILED", () => this.model[method](X, dataset.rows));
-      const estimated = await withGaps(this, dataset, given, (handle) => handle[method](X, dataset.rows, given.gaps));
-      warnings.splice(0, 1, ...estimated.warnings);
-      return estimated.values;
-    };
-    const indices = await run("predict");
+    const run = (method) =>
+      given.gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model[method](given.X, rows)), warnings: [] } : withGaps(this, given, (handle) => handle[method](given.X, rows, given.gaps));
+    // No await between the four: the model and the spectra are those of the call (plsda() has loaded the extras module).
+    const { values: indices, warnings } = run("predict");
     return new ClassPredictions({
-      ids: dataset.ids.slice(),
+      ids: given.ids,
       labels: Array.from(indices, (k) => this.classes[k]),
       classes: this.classes.slice(),
       className: this.className,
       components: this.components,
-      probabilities: Float64Array.from(await run("predictProba")),
-      decision: Float64Array.from(await run("decisionFunction")),
+      probabilities: Float64Array.from(run("predictProba").values),
+      decision: Float64Array.from(run("decisionFunction").values),
       decisionColumns: this.classes.length === 2 ? 1 : this.classes.length,
-      scores: Float64Array.from(await run("transform")),
+      scores: Float64Array.from(run("transform").values),
       ...(warnings.length ? { warnings } : {}),
     });
   }
@@ -18262,10 +18272,13 @@ const NO_CURVE = 'missingX: "em" imputes the gaps anew for every number of compo
 const startsWithImputer = (fitted) => gapFiller(planOf(fitted, "fit")) === "imputer";
 
 /**
- * The spectra of `dataset` as the model of a fitted pipeline sees them, and
- * `gaps`: null when none of them has a gap (the plain model serves them), else
- * the missingX of the call, "" for the default. The option is the model's own
- * in PATworks, so it is refused when a step comes before the model.
+ * The spectra of `dataset` as the model of a fitted pipeline sees them, a copy
+ * of its `ids`, and `gaps`: null when none of them has a gap (the plain model
+ * serves them), else the missingX of the call, "" for the default. The option
+ * is the model's own in PATworks, so it is refused when a step comes before
+ * the model. A method that awaits takes what it needs of the dataset and of
+ * the model before it: the caller may change one and dispose the other as
+ * soon as the call returns.
  */
 function estimatorRows(fitted, dataset, what, options) {
   const missingX = missingOption(what, options);
@@ -18278,22 +18291,24 @@ function estimatorRows(fitted, dataset, what, options) {
   if (missingX) requireFinite(dataset, { missing: missingX === "error" ? false : "em" });
   else checkRows(fitted, dataset);
   const X = applySteps(fitted.preprocessor, fitted.steps, dataset);
-  if (fitted.steps.length > 1 || !X.some(Number.isNaN)) return { X, gaps: null };
+  const ids = dataset.ids.slice();
+  if (fitted.steps.length > 1 || !X.some(Number.isNaN)) return { X, ids, gaps: null };
   // A copy: the extras module may still have to load.
-  return { X: X.slice(), gaps: missingX };
+  return { X: X.slice(), ids, gaps: missingX };
 }
 
 /**
  * `run(handle)` with the missing-values handle of a fitted model, for rows of
- * which some have gaps: { values, warnings }. A model fitted without one gets
- * a handle for the call ("pmp" needs nothing of the fit).
+ * estimatorRows() of which some have gaps: { values, warnings }, or a promise
+ * for them while the extras module still loads. A model fitted without a
+ * handle gets one for the call ("pmp" needs nothing of the fit).
  */
-async function withGaps(fitted, dataset, given, run) {
+function withGaps(fitted, given, run) {
   const read = (handle) => {
     try {
-      return unpack(run(handle), (values, _, text) => ({ values, warnings: illConditioned(JSON.parse(text), fitted, dataset) }));
+      return unpack(run(handle), (values, _, text) => ({ values, warnings: illConditioned(JSON.parse(text), fitted, given) }));
     } catch (error) {
-      throw missingError(error, fitted.modelType, dataset, null);
+      throw missingError(error, fitted.modelType, given, null);
     }
   };
   const own = gappedModels.get(fitted.model);
@@ -18308,18 +18323,18 @@ async function withGaps(fitted, dataset, given, run) {
   return fitted.modelType === "plsda" ? once(xengine().GappedPlsda.of(fitted.model)) : withExtrasModel(fitted, (model) => once(xengine().GappedPls.of(model)));
 }
 
-/** The warning patworks:missing:IllConditioned for the rows (0-based) it is about. */
-function illConditioned(rows, fitted, dataset) {
+/** The warning patworks:missing:IllConditioned for the rows (0-based) of `given` it is about. */
+function illConditioned(rows, fitted, given) {
   if (!rows.length) return [];
-  const ids = rows.map((i) => dataset.ids[i]);
+  const ids = rows.map((i) => given.ids[i]);
   return [`${ILL_CONDITIONED(fitted.components)} Rows: ${ids.slice(0, 20).join(", ")}${ids.length > 20 ? `, … ${ids.length} rows` : ""}.`];
 }
 
-/** The predictions of a fitted pls(), pcr() or mlr() for estimatorRows(): { values, warnings }. */
-async function predictedValues(fitted, dataset, given) {
-  const { X, gaps } = given;
-  if (gaps !== null) return withGaps(fitted, dataset, given, (handle) => handle.predict(X, dataset.rows, gaps));
-  const values = engineCall("PREDICT_FAILED", () => (fitted.modelType === "mlr" ? fitted.model.predict(X, dataset.rows) : fitted.model.predict(X, dataset.rows, fitted.components)));
+/** The predictions of a fitted pls(), pcr() or mlr() for estimatorRows(): as withGaps(), and never a promise for rows without gaps. */
+function predictedValues(fitted, given) {
+  const { X, ids, gaps } = given;
+  if (gaps !== null) return withGaps(fitted, given, (handle) => handle.predict(X, ids.length, gaps));
+  const values = engineCall("PREDICT_FAILED", () => (fitted.modelType === "mlr" ? fitted.model.predict(X, ids.length) : fitted.model.predict(X, ids.length, fitted.components)));
   return { values: Float64Array.from(values), warnings: [] };
 }
 
@@ -18329,9 +18344,9 @@ async function predictedValues(fitted, dataset, given) {
  * scores back, and with them T²), `q` over the observed variables and `counts`,
  * the gaps per row.
  */
-async function gappedStatistics(fitted, dataset, given) {
-  const [m, p, a] = [dataset.rows, dataset.cols, fitted.components];
-  const { values, warnings } = await withGaps(fitted, dataset, given, (handle) => handle.diagnostics(given.X, m, given.gaps));
+async function gappedStatistics(fitted, given) {
+  const [m, p, a] = [given.ids.length, fitted.axis.length, fitted.components];
+  const { values, warnings } = await withGaps(fitted, given, (handle) => handle.diagnostics(given.X, m, given.gaps));
   const X = given.X.slice();
   const counts = Array.from({ length: m }, (_, i) => X.subarray(i * p, (i + 1) * p).filter(Number.isNaN).length);
   counts.forEach((count, i) => count && X.set(values.subarray(m * a + i * p, m * a + (i + 1) * p), i * p));
@@ -18366,11 +18381,12 @@ Object.assign(FittedPipeline.prototype, {
     if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "transform() gives the scores of pls() and pcr(); mlr() regresses on the variables themselves.");
     checkModelData(this, dataset, "transform()");
     const given = estimatorRows(this, dataset, "transform()", options);
+    const rows = given.ids.length;
     const { values, warnings } =
       given.gaps === null
-        ? { values: modelsCall("PREDICT_FAILED", () => this.model.transform(given.X, dataset.rows)), warnings: [] }
-        : await withGaps(this, dataset, given, (handle) => handle.transform(given.X, dataset.rows, given.gaps));
-    return { ids: dataset.ids.slice(), scores: Float64Array.from(values), columns: this.components, ...(warnings.length ? { warnings } : {}) };
+        ? { values: modelsCall("PREDICT_FAILED", () => this.model.transform(given.X, rows)), warnings: [] }
+        : await withGaps(this, given, (handle) => handle.transform(given.X, rows, given.gaps));
+    return { ids: given.ids, scores: Float64Array.from(values), columns: this.components, ...(warnings.length ? { warnings } : {}) };
   },
 
   /**
@@ -18430,15 +18446,17 @@ Object.assign(FittedPipeline.prototype, {
    */
   async predictionDiagnostics(dataset, options = {}) {
     checkModelData(this, dataset, "predictionDiagnostics()", true);
-    const { values: predictions, warnings } = await predictedValues(this, dataset, estimatorRows(this, dataset, "predictionDiagnostics()", options));
-    const residuals = Float64Array.from(dataset.y, (y, i) => y - predictions[i]);
+    const given = estimatorRows(this, dataset, "predictionDiagnostics()", options);
+    const y = Float64Array.from(dataset.y); // before the await (estimatorRows)
+    const { values: predictions, warnings } = await predictedValues(this, given);
+    const residuals = y.map((v, i) => v - predictions[i]);
     const squaredResiduals = residuals.map((e) => e * e);
     const run = (x) => {
-      const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(Float64Array.from(dataset.y), predictions));
+      const v = modelsCall("DIAGNOSTICS_FAILED", () => x.predictionMetrics(y, predictions));
       return Object.fromEntries(METRIC_NAMES.map((name, k) => [name, v[k]]));
     };
     const metrics = extraModule ? run(extraModule) : await extras().then(run);
-    return { ids: dataset.ids.slice(), predictions, residuals, squaredResiduals, metrics, ...(warnings.length ? { warnings } : {}) };
+    return { ids: given.ids, predictions, residuals, squaredResiduals, metrics, ...(warnings.length ? { warnings } : {}) };
   },
 
   /**
@@ -18454,8 +18472,9 @@ Object.assign(FittedPipeline.prototype, {
     onlyOptions("score()", options, ["sampleWeights"]);
     checkModelData(this, dataset, "score()", true);
     const weights = options.sampleWeights === undefined ? new Float64Array(0) : Float64Array.from(options.sampleWeights);
-    const { values: predictions } = await predictedValues(this, dataset, estimatorRows(this, dataset, "score()", {}));
-    const run = (x) => modelsCall("DIAGNOSTICS_FAILED", () => x.r2Score(Float64Array.from(dataset.y), predictions, weights, this.modelType === "pls1"));
+    const y = Float64Array.from(dataset.y); // before the await (estimatorRows)
+    const { values: predictions } = await predictedValues(this, estimatorRows(this, dataset, "score()", {}));
+    const run = (x) => modelsCall("DIAGNOSTICS_FAILED", () => x.r2Score(y, predictions, weights, this.modelType === "pls1"));
     return extraModule ? run(extraModule) : extras().then(run);
   },
 });
@@ -20374,7 +20393,8 @@ export function groupCenterStep(options = {}) {
  * from the calibration rows of each fit: in crossValidate, the searches,
  * permutationTest, splitConformal, predictionEnsemble and screenPLS from the
  * training rows of each of their fits. (PATworks' own versions of the last
- * four, plsPathSearch and plsdaPathSearch refuse NaN whatever fills it.)
+ * three, plsPathSearch and plsdaPathSearch refuse NaN whatever fills it; its
+ * permutationTest takes it in a SpectralData, not in a plain matrix.)
  */
 export function fittedImputerStep(options = {}) {
   return step("FittedImputer", scalerOptions("fittedImputerStep()", options, IMPUTER_DEFAULTS, IMPUTER_CHOICES));
@@ -20393,7 +20413,8 @@ export function fittedImputerStep(options = {}) {
  */
 export function imputedCrossValidate(template, dataset, options = {}) {
   try {
-    resolvePlan(isPipelineTemplate(template) ? template : null, "imputedCrossValidate", { got: describeWorkflow(template) });
+    template = refittedTemplate(template, "imputedCrossValidate");
+    resolvePlan(template, "imputedCrossValidate");
     if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "Options of imputedCrossValidate must be an object.");
     const names = Object.keys(options).filter((key) => key.toLowerCase() === "imputer");
     if (names.length > 1) throw new PatworksError("INVALID_OPTION", "Give imputer once.");

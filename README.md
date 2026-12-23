@@ -2494,8 +2494,11 @@ It is not better by itself than a simpler fill. On the beer spectra of the
 lesson beerImputationCheck (73 wavelengths, every 19th value missing, 3
 components, 5 folds) the RMSECV is 0.933 % Plato with "em", 0.891 with column
 means before a PLS that predicts by "tsr", and 0.935 with complete spectra.
+`fittedImputerStep()` before `pls()`, which fills the held-out rows with the
+column means of the training rows too, gives 0.857: the lowest here, from 40
+beers and one set of folds.
 
-Checked by `tools/check_missing.mjs` (79 checks) against
+Checked by `tools/check_missing.mjs` (115 checks) against
 `missing_reference.json` (`tools/make_missing_reference.py`: NIPALS with
 deflation and the normal equations of TSR, no route shared with the engine;
 18 cases, four algorithms: the same iteration counts, imputed values to
@@ -3008,8 +3011,8 @@ items in `supervised_pipeline.rs`; all in the extras module):
   imputer is scored as `crossValidate` scores it, any other fails alone.
   So do `plsPathSearch`, `plsdaPathSearch`, `screenPLS`, `permutationTest`,
   `splitConformal`, `predictionEnsemble` (the imputer in every member) and
-  `selectSamples`, an extension of this port (see *Differences from
-  PATworks*). `bootstrapPLS`, `bootstrapPCA`, the interval searches,
+  `selectSamples`, for all but `permutationTest` an extension of this port
+  (see *Differences from PATworks*). `bootstrapPLS`, `bootstrapPCA`, the interval searches,
   `mccvOutlierMap`, the deletion refit and `batchMonitor` refuse the step.
   Infinite values are still
   refused (`InvalidMissingData`), and so are missing reference values. The
@@ -6847,11 +6850,17 @@ identifiers. Indices and fold numbers are 0-based.
 - **Missing values.** Spectra with NaN run behind a leading
   `fittedImputerStep()` on more routes than in PATworks: `permutationTest`,
   `splitConformal`, `predictionEnsemble`, `screenPLS`, `plsPathSearch`,
-  `plsdaPathSearch` and `selectSamples` take them here, and PATworks refuses
-  NaN there whatever fills it. The imputer is refitted in each of their fits,
+  `plsdaPathSearch` and `selectSamples` take them here. PATworks refuses NaN
+  in the last six whatever fills it, and in `permutationTest` when X is a
+  plain matrix; a `SpectralData`, which a dataset here corresponds to, goes
+  to the workflow unchecked and runs there with gaps, behind an imputer or
+  with `MissingX="em"`. The imputer is refitted in each of their fits,
   so no held-out row touches the fill values; a resample in which a variable
   has no observed value fails as any other failed fit. They do not take
-  `missingX: "em"`, having no place to report an imputation that stopped.
+  `missingX: "em"`, having no place to report an imputation that stopped; for
+  `permutationTest` that is a restriction of its pipeline template: a
+  workflow function that cross-validates such a pipeline itself runs, as in
+  PATworks.
   `imputedCrossValidate` with `strategy: "interpolate"` interpolates along
   the axis, as the step does; PATworks' function does so along the variable
   numbers, which on an uneven axis moved predictions by up to 6·10⁻⁴ of a
@@ -7570,12 +7579,11 @@ identifiers. Indices and fold numbers are 0-based.
   - The reciprocal condition that sends a TSR or PMP solve to the
     minimum-norm estimate is the exact 1-norm one of the small triangular
     factor; MATLAB's `rcond` estimates it, which can differ near 1e-12.
-  - Missing values (`MissingX`, `StoreCovariance`) reach the API for PCA
-    only: `pls()` and `plsda()` refuse NaN (`NON_FINITE`). The Rust core has
-    them for PLS, PLS2 and PLS-DA (`pls_missing`), checked against NumPy
-    and PATworks' values, without bindings yet. The recipes of PATworks' two
-    missing-data lessons therefore compute PLS's TSR and PMP predictions
-    from their definitions, on `latentVariables()`.
+  - Missing values (`MissingX`, `StoreCovariance`) reach the API for PCA,
+    `pls()` and `plsda()` (wave 10); the Rust core has them for PLS2 too
+    (`pls_missing`), which has no pipeline step. The recipes of PATworks' two
+    missing-data lessons, written before, compute PLS's TSR and PMP
+    predictions from their definitions, on `latentVariables()`.
   - The warning of an EM imputation that stops at `maxIterations` is
     PATworks' text without its last sentence (gridSearch and randomSearch
     reject such candidates unless `AllowNonconvergedEM`): no search here

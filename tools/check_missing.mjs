@@ -19,6 +19,8 @@
 //    (tools/check_contract.mjs compares every step, model and route.)
 // 4. An imputation that stops at its limit: warned in a fit, the end of a
 //    candidate in a search, refused by the export.
+// 5. The methods of fitted pipelines read the model and the data when they are
+//    called: edited or disposed right after the call, they change nothing.
 //
 //   node tools/check_missing.mjs
 //
@@ -29,7 +31,8 @@ import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
+// Without prefetch: the first section below runs before the extras module has loaded.
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm"), prefetch: false });
 const fixture = (name) => JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/${name}`, "utf8"));
 const reference = fixture("missing_reference.json");
 const patworks = fixture("missing_patworks.json");
@@ -109,6 +112,54 @@ function caseData(key) {
   return { fit, query: withGaps(test, (i, j) => i % 2 === 0 && j % 17 === 0) };
 }
 
+console.log("\nThe model and the data are read when a method is called\n");
+{
+  const holes = at([[1, 40], [3, 2], [4, 300]]);
+  const METHODS = {
+    predict: (m, d, o) => m.predict(d, o), transform: (m, d, o) => m.transform(d, o), diagnostics: (m, d, o) => m.diagnostics(d, o), predictionDiagnostics: (m, d, o) => m.predictionDiagnostics(d, o), score: (m, d) => m.score(d),
+  };
+  /** Every method called in one go on one dataset, which is then edited, with the model disposed; each against the same call left alone. */
+  const compare = async (make, { gaps = false, options = {}, methods = Object.keys(METHODS) } = {}) => {
+    const labelled = new pw.Dataset({ ...calibration, classes: Array.from(calibration.y, strong), className: "class" });
+    const query = () => {
+      const d = new pw.Dataset({ ...test, X: test.X.slice(), y: test.y.slice(), ids: test.ids.slice() });
+      return gaps ? withGaps(d, holes) : d;
+    };
+    const edited = await pw.pipeline(...make()).fit(labelled);
+    const d = query();
+    const calls = methods.map((name) => outcome(() => METHODS[name](edited, d, options)));
+    d.X.fill(3);
+    d.y.fill(0);
+    d.ids.fill("edited");
+    edited.dispose();
+    const got = await Promise.all(calls);
+    const left = await pw.pipeline(...make()).fit(labelled);
+    const wrong = [];
+    for (const [k, name] of methods.entries()) {
+      const { value } = await outcome(() => METHODS[name](left, query(), options));
+      const text = (v) => JSON.stringify(v, (_, x) => (ArrayBuffer.isView(x) ? Array.from(x, String) : typeof x === "number" ? String(x) : x));
+      if (value === undefined || got[k].error || text(got[k].value) !== text(value)) wrong.push(`${name}: ${got[k].error ? shown(got[k].error) : "another result"}`);
+    }
+    left.dispose();
+    return wrong;
+  };
+  const pls = () => [pw.pls({ components: 3 })];
+  const scoreless = ["predict", "predictionDiagnostics", "score"];
+  const pmp = { gaps: true, options: { missingX: "pmp" }, methods: ["predict", "transform", "diagnostics", "predictionDiagnostics"] };
+  // The first calls load the module: these two cases call every method in the same turn, before it is there.
+  const { error: absent } = await outcome(() => pw.screeningPlan({ first: [pw.snv(), null] }, { mode: "random", numPipelines: 1 }));
+  const loading = (await Promise.all([compare(pls), compare(pls, pmp)])).flat();
+  check("a pls() while the extras module loads, without and with gaps: every method", absent?.code === "EXTRAS_NOT_LOADED" && !loading.length, `${absent?.code}; ${loading.join("; ")}`);
+  for (const [name, make, o] of [
+    ["pls(), spectra without gaps", pls, {}], ["SNV and pls()", () => [pw.snv(), ...pls()], {}], ["pcr()", () => [pw.pcr({ components: 3 })], {}], ["mlr() of three wavelengths", () => [pw.selectFeatures({ features: [100, 200, 300] }), pw.mlr()], { methods: scoreless }],
+    ["plsda()", () => [pw.plsda({ components: 2 })], { methods: ["predict"] }], ['pls(), gaps and "pmp"', pls, pmp], ['plsda(), gaps and "pmp"', () => [pw.plsda({ components: 2 })], { ...pmp, methods: ["predict"] }],
+    ['pls() with missingX "em", gaps', () => [pw.pls({ components: 3, missingX: "em" })], { gaps: true }], ['plsda() with missingX "em", gaps', () => [pw.plsda({ components: 2, missingX: "em" })], { gaps: true, methods: ["predict"] }],
+  ]) {
+    const wrong = await compare(make, o);
+    check(`${name}: ${(o.methods ?? Object.keys(METHODS)).join(", ")}`, !wrong.length, wrong.join("; "));
+  }
+}
+
 console.log("\nThe independent NumPy reference (missing_reference.json)\n");
 {
   const largest = { imputed: 0, coefficients: 0, tsr: 0, pmp: 0, scores: 0 };
@@ -185,6 +236,9 @@ const gappedGrid = withGaps(grid, lesson);
   const cv = await pw.crossValidate(template(), gappedGrid, { foldIds });
   const plain = await pw.crossValidate(pw.pipeline(pw.pls({ components: 3 })), grid, { foldIds });
   check(`LearnMissingDataTest, imputation: RMSECV of complete spectra ${plain.rmse.toFixed(5)} as printed; of PLS with missingX "em" ${cv.rmse.toFixed(5)}, NumPy's 0.93292`, Math.abs(plain.rmse - lessons.rmsecv.complete) <= lessons.absTol && Math.abs(cv.rmse - 0.93292) <= lessons.absTol);
+  // README's comparison, to the digits it gives.
+  const before = await pw.crossValidate(pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 3 })), gappedGrid, { foldIds });
+  check(`README: fittedImputerStep() before pls() gives ${before.rmse.toFixed(3)} on the same folds, "em" ${cv.rmse.toFixed(3)}, complete spectra ${plain.rmse.toFixed(3)}`, [before.rmse, cv.rmse, plain.rmse].map((v) => v.toFixed(3)).join() === "0.857,0.933,0.935");
   check("its folds converge and are reported: five rows of emConvergence, folds from 0", same(cv.emConverged.map(Number), [1, 1, 1, 1, 1]) && cv.emConvergence.length === 5 && cv.emConvergence.every((r, k) => r.fold === k && r.converged && r.numIterations > 1 && r.model === "patworks.regression.PLS"), JSON.stringify(cv.emConvergence));
   check("no curve over component counts, and curveNote says why", cv.curve == null && cv.bestComponents === null && cv.rmsecv === null && /gridSearch/.test(cv.curveNote));
   check("a cross-validation without imputation: emConverged all true, no rows", plain.emConverged.length === 5 && plain.emConverged.every(Boolean) && plain.emConvergence.length === 0);
@@ -350,6 +404,16 @@ console.log("\nThe calls\n");
   const text = JSON.parse(JSON.stringify(em({ maxIterations: 77 }).steps));
   const back = await pw.pipeline(...text).fit(d);
   check("the options survive a recipe as JSON", back.imputation.numIterations === m.imputation.numIterations && same(back.coef, m.coef) && back.steps.at(-1).maxIterations === 77);
+
+  // imputedCrossValidate takes what crossValidate takes, and refuses the rest in its words.
+  const icv = (template) => pw.imputedCrossValidate(template, d);
+  const conformal = pw.splitConformal(pw.pipeline(pw.pls({ components: 2 })));
+  for (const [name, given, words] of [["a model step", pw.pls({ components: 2 }), ["got Object"]], ["a number", 3, ["got number"]], ["null", null, ["got null"]], ["undefined", undefined, ["got undefined"]], ["a list of steps", [pw.snv(), pw.pls({ components: 2 })], ["got Array"]], ["a splitConformal template", conformal, ["splitConformal", "template.template"]]]) {
+    await refuses(`imputedCrossValidate of ${name}`, () => icv(given), { code: "INVALID_OPTION", words: ["imputedCrossValidate needs a pipeline template", ...words] });
+    const [a, b] = [(await outcome(() => icv(given))).error, (await outcome(() => pw.crossValidate(given, d))).error];
+    check("    as crossValidate", b instanceof pw.PatworksError && a?.message.replace("imputedCrossValidate", "crossValidate") === b.message && a.code === b.code, shown(b));
+  }
+  check("and a fitted pipeline is cross-validated by its template", same((await icv(plain)).predictions.values, (await icv(pw.pipeline(pw.pls({ components: 3 })))).predictions.values));
 
   m.dispose();
   q.dispose();
@@ -520,6 +584,13 @@ console.log("\nNo leak: held-out rows and the fits of their fold\n");
   const conformal = await pw.splitConformal(template(), { coverage: 0.8 }).fit(d);
   check("splitConformal behind an imputer predicts rows with gaps", (await conformal.predict(d)).values.every(Number.isFinite));
   await refuses("splitConformal with em, as PATworks' SplitConformalRegressor", () => pw.splitConformal(pw.pipeline(pw.pls({ components: 2, missingX: "em" })), { coverage: 0.8 }).fit(d), { code: "NON_FINITE", id: "MATLAB:validators:mustBeFinite", words: ["fittedImputerStep()"] });
+  // An em template fits complete spectra there as the plain model; the fitted model would estimate gaps by "tsr", but its interval is not calibrated for them.
+  const emConformal = await pw.splitConformal(pw.pipeline(pw.pls({ components: 2, missingX: "em" })), { coverage: 0.8 }).fit(whole);
+  check("splitConformal with em on complete spectra predicts complete rows", (await emConformal.predict(whole)).values.every(Number.isFinite) && Number.isFinite(await emConformal.score(whole)));
+  for (const method of ["predict", "score"]) await refuses(`and its ${method}() refuses rows with gaps`, () => emConformal[method](d), { code: "NON_FINITE", id: "MATLAB:validators:mustBeFinite", words: ["fittedImputerStep()"] });
+  await refuses("permutationTest of an em template", () => pw.permutationTest(pw.pipeline(pw.pls({ components: 2, missingX: "em" })), d, { cv: { foldIds }, numPermutations: 4 }), { code: "NON_FINITE", id: "MATLAB:validators:mustBeFinite", words: ["fittedImputerStep()"] });
+  const emWorkflow = await pw.permutationTest((data) => pw.crossValidate(pw.pipeline(pw.pls({ components: 2, missingX: "em" })), data, { foldIds }).then((r) => r.rmse), d, { numPermutations: 4, direction: "minimize" });
+  check("which it takes in a workflow function, as PATworks (README)", Object.is(emWorkflow.observedStatistic, (await pw.crossValidate(pw.pipeline(pw.pls({ components: 2, missingX: "em" })), d, { foldIds })).rmse) && emWorkflow.nullStatistics.every(Number.isFinite));
   await refuses("bootstrapPLS with em, which its engine loop does not impute", () => pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2, missingX: "em" })), d, { numBootstraps: 50 }), { code: "NON_FINITE" });
   const numbersOf = (v) => (typeof v === "number" ? [v] : v && typeof v === "object" ? Array.from(ArrayBuffer.isView(v) ? v : Object.values(v)).flatMap(numbersOf) : []);
   // On complete spectra an em template is the plain model in the engine's own loops too.
@@ -538,12 +609,28 @@ console.log("\nNo leak: held-out rows and the fits of their fold\n");
   check(`on complete spectra ${Object.keys(loops).join(", ")} give the bits of the plain model for missingX "em"`, !others.length, others.join());
   const ensemble = await pw.predictionEnsemble([template(), pw.pipeline(imputer(), pw.pcr({ components: 2 }))]).fit(d);
   check("predictionEnsemble with an imputer in every member predicts rows with gaps", (await ensemble.predict(d)).values.every(Number.isFinite));
+  // imputedCrossValidate puts the imputer into every member, and keeps the ensemble's options.
+  for (const [name, o] of [["the mean", {}], ["the median", { method: "median" }], ["cross-validated weights", { cvWeighting: true, numWeightFolds: 3, seed: 5 }], ["given weights", { weights: [0.2, 0.3, 0.5] }]]) {
+    const members = (first) => [[pw.pls({ components: 2 })], [pw.snv(), pw.pcr({ components: 3 })], [pw.knnRegression({ neighbors: 3 })]].map((steps) => pw.pipeline(...first, ...steps));
+    const [a, b] = [await pw.imputedCrossValidate(pw.predictionEnsemble(members([]), o), d, { foldIds }), await pw.crossValidate(pw.predictionEnsemble(members([pw.fittedImputerStep()]), o), d, { foldIds })];
+    check(`imputedCrossValidate of a predictionEnsemble, ${name}: crossValidate with the imputer first in every member, bit for bit`, same(a.predictions.values, b.predictions.values) && Object.is(a.rmse, b.rmse) && a.predictions.values.every(Number.isFinite) && a.imputer.strategy === "mean");
+  }
   await refuses("and with one member that fills none", () => pw.predictionEnsemble([template(), pw.pipeline(pw.pcr({ components: 2 }))]).fit(d), { code: "NON_FINITE", words: ["every member"] });
   const screened = await pw.screenPLS({ first: [imputer(), null], second: [pw.snv(), null] }, [1, 2], d, { folds: 3, method: "venetian" });
   const failed = screened.results.filter((r) => r.status === "failed");
   check(`screenPLS: pipelines with an imputer first are scored, the others fail alone (${failed.length} of ${screened.results.length})`, failed.length === 4 && failed.every((r) => r.errorId === "MATLAB:validators:mustBeFinite") && screened.results.every((r) => (r.status === "failed") === !/imputer/i.test(r.recipe)), screened.results.map((r) => `${r.recipe}: ${r.status} ${r.errorId}`).join("; "));
   const path = await pw.plsPathSearch([[imputer()], []], [1, 2], d, { foldIds, refit: false });
   check("plsPathSearch: the recipe without an imputer fails alone", path.results.map((r) => r.status).join() === "passed,passed,failed,failed", path.results.map((r) => r.status).join());
+  // It builds its own pls(), and no search takes plsda(): the advice names only what the caller can do.
+  const advice = async (run) => (await run()).results.find((r) => r.status === "failed").errorMessage;
+  const [byPath, byGrid] = [await advice(async () => path), await advice(() => pw.gridSearch(({ first }) => pw.pipeline(...first, pw.pls({ components: 2 })), [{ first: [imputer()] }, { first: [] }], d, { foldIds, refit: false }))];
+  check("its refusal advises the imputer alone; gridSearch's also pls() with em, not plsda()", byPath.includes("fittedImputerStep() as the first step. Rows") && byGrid.includes('first step, or by pls() with missingX: "em" and no step before it') && !/plsda/.test(byPath + byGrid), `${byPath}\n         ${byGrid}`);
+  // bestCV is a cross-validation of its own when scoreTolerance prefers another count than the best.
+  for (const scoreTolerance of [undefined, 1e6]) {
+    const r = await pw.plsPathSearch([[imputer()]], [1, 2, 3], d, { foldIds, refit: false, scoreTolerance });
+    const cv = await pw.crossValidate(pw.pipeline(imputer(), pw.pls({ components: r.bestNumComponents })), d, { foldIds });
+    check(`its bestCV${scoreTolerance ? " under scoreTolerance, of another count than the best," : ""} has the predictions, emConverged and emConvergence of crossValidate`, (r.bestIndex !== r.optimalIndex) === Boolean(scoreTolerance) && same(r.bestCV.predictions.values, cv.predictions.values) && r.bestCV.emConverged?.join() === "true,true,true" && Array.isArray(r.bestCV.emConvergence) && r.bestCV.emConvergence.length === 0, JSON.stringify([r.bestIndex, r.optimalIndex, r.bestCV.emConverged, r.bestCV.emConvergence]));
+  }
 }
 
 console.log("\nAn imputation that stops at its limit\n");
