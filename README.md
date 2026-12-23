@@ -568,7 +568,8 @@ is kept even so: when the page is hidden or closed while another tab still holds
 the study's log, its own entries that wait to be stored are written beside the
 record, in `…:held:v4`, which needs no lock, and every tab and the next start
 take them in, once each. The study is then hidden, its log says that it was
-locked, and *Lock* is pressed again. Owed changes are tried
+locked, and *Lock* is pressed again; so also when that was the first *Lock*
+of the study and no stored record says that blind mode was on. Owed changes are tried
 again after every fit and before the tab is hidden, until they are stored.
 The limits: a hide that could not be stored (storage full) is forgotten
 when its tab is closed, and the storage warning says so ("the test set is

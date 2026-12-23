@@ -795,6 +795,7 @@ const readRaw = (key) => {
   }
 };
 
+const REVEALS = new Set(["locked", "blind mode switched off"]); // what a person does to see the test results
 const recordCache = new Map(); // study key -> { raw, legacy, record }
 /** The stored record of a study (this one by default): { generation, resetAt, audit, blind, revealed, exposures, curation }, or null. */
 function readRecord(studyKey = info().key, { fresh = false } = {}) {
@@ -888,6 +889,9 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
     if (!record || !more || typeof more !== "object") continue;
     const moreExposures = extra(more.exposures, cleanEntry, exposureIdentity, record.exposures);
     const moreCuration = extra(more.curation, cleanCurationEntry, curationIdentity, record.curation);
+    // Of a Lock, or blind mode off, only the entry was kept, not that blind mode was on before it: the study is hidden, as it
+    // is when the record says so itself, until Lock is pressed again. (A tab that still owes the change has it: resolveBlind.)
+    if (more === aside && !record.blind && moreExposures.some((e) => isOwn(e) && REVEALS.has(e.how))) record = { ...record, audit: true, blind: true, revealed: false };
     if (moreExposures.length || moreCuration.length) record = { ...record, merged: true, exposures: mergeLogs(record.exposures, moreExposures), curation: mergeCurationLogs(record.curation, moreCuration) };
   }
   // Taken from an earlier build's keys: not yet in this build's record.

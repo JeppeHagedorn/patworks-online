@@ -374,6 +374,42 @@ section("Lock, or blind mode off, before the log is free or the fit is done", as
     check("the first Lock of this browser, the page reloaded before there is a record: hidden, the entry in the log, and stored once", [...seen, (await stored(page))[0].map((line) => JSON.parse(line).how)], [["hidden", true], ["4 LV: locked"], ["locked"]]);
     await context.close();
   }
+  // The same with the tab closed, so that nothing of what it owed is left: only the entry says that the study was blind.
+  const shows = (page) => page.evaluate(() => globalThis.patworksPage.logLines("blind").filter((line) => line.includes("seen")).length);
+  for (const [what, prepare, press, entry, queries] of [
+    ["the first Lock of this browser", null, "reveal", "locked", ["/?blind=1&lv=6", "/?lv=6"]],
+    ["the first Lock, with a sample excluded before (a record that knows no blind mode)", "C7", "reveal", "locked", ["/?blind=1&lv=6", "/"]],
+    ["blind mode on and off for the first time", null, "blind", "blind mode switched off", ["/?blind=1&lv=6", "/?lv=6"]],
+  ]) {
+    for (const query of queries) {
+      const context = await newContext();
+      const page = await openPage(context);
+      if (prepare) {
+        await exclude(page, prepare);
+        await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+        await idle(page);
+      }
+      const held = await holder(context, "beer");
+      await click(page, "blind");
+      await click(page, press);
+      const shown = (await text(page, "tile-rmsep")) !== "hidden";
+      await page.close();
+      const next = await context.newPage();
+      next.on("pageerror", (error) => errors.push(error.message));
+      await next.goto(`${origin}${query}`);
+      await next.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
+      const waiting = await outcome(next);
+      await held.release();
+      await ready(next);
+      const seen = [await outcome(next), await how(next), await shows(next)];
+      check(`${what}, the tab closed before its log was free, then ${query} in a new one: hidden, and nothing is logged as seen`, [shown, waiting, ...seen], [true, ["hidden", true], ["hidden", true], [`4 LV: ${entry}`], 0]);
+      await click(next, "reveal");
+      await idle(next);
+      const record = await next.evaluate(() => { const { blind, revealed, exposures } = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")); return [blind, revealed, exposures.map((e) => e.how)]; });
+      check("... Lock shows them, and is stored with the entry before it", [(await outcome(next))[0] !== "hidden", record], [true, [true, true, [entry, "locked"]]]);
+      await context.close();
+    }
+  }
   {
     // Only hidden for a while: what was kept beside the record is not there twice once the write has its turn.
     const context = await newContext();
@@ -392,6 +428,29 @@ section("Lock, or blind mode off, before the log is free or the fit is done", as
     await idle(page);
     const record = await page.evaluate(() => { const { blind, revealed } = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")); return { blind, revealed }; });
     check("Lock while another tab holds the log, the page hidden and shown again: locked, with one entry", [kept, await outcome(page), await how(page), (await stored(page))[0].length, record], [["locked"], ["0.792", true], ["4 LV: locked"], 1, { blind: true, revealed: true }]);
+    await context.close();
+  }
+  {
+    // The same for the first Lock ever: the tab that made it is still there, so it stands, for the other tab too.
+    const context = await newContext();
+    const held = await holder(context, "beer");
+    const page = await openPage(context);
+    await click(page, "blind");
+    await click(page, "reveal");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.visibilityState;
+    });
+    const other = await context.newPage();
+    await other.goto(`${origin}/?blind=1&lv=4`);
+    await other.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
+    const meanwhile = await outcome(other);
+    await held.release();
+    await idle(page);
+    await ready(other);
+    await other.waitForFunction(() => globalThis.patworksPage.state().revealed, null, { timeout: 10000 }).catch(() => {});
+    check("the first Lock while another tab holds the log, its page only hidden: another tab is hidden until it is stored; then both know the lock, with one entry", [meanwhile, await outcome(page), await how(page), (await other.evaluate(() => globalThis.patworksPage.state().revealed)), (await stored(page))[0].map((line) => JSON.parse(line).how).filter((how) => how === "locked").length], [["hidden", true], ["0.792", true], ["4 LV: locked"], true, 1]);
     await context.close();
   }
   for (const [what, press, refusal, entry] of [
