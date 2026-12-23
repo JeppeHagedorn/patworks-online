@@ -135,6 +135,7 @@ export function attachBatchCard(host) {
   let layout = null;
   let selected = null; // "cal:B1"
   let studyKey = null;
+  let many = false; // more batches or folds than the map is for: the table comes first
   const keyOf = (entry) => `${entry.set}:${entry.batch}`;
   const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
   const inFolds = (entry) => (entry.parts.length > 6 ? `${entry.parts.length} folds` : entry.parts.map(([fold]) => fold + 1).join(", "));
@@ -349,13 +350,14 @@ export function attachBatchCard(host) {
       selected = null;
       return;
     }
-    const many = shown.entries.filter((entry) => entry.set === "cal").length > TABLE_FIRST || shown.numFolds > MAX_MAP_FOLDS;
+    const before = many;
+    many = shown.entries.filter((entry) => entry.set === "cal").length > TABLE_FIRST || shown.numFolds > MAX_MAP_FOLDS;
     card.classList.toggle("table-first", many);
     if (shown.key !== studyKey) {
       studyKey = shown.key;
       selected = null;
       $("batch-table-panel").open = many;
-    } else if (shown.numFolds > MAX_MAP_FOLDS) $("batch-table-panel").open = true;
+    } else if (shown.numFolds > MAX_MAP_FOLDS || (many && !before)) $("batch-table-panel").open = true; // (other batches given: more than the map is for)
     $("batch-download-status").textContent = "";
     if (!selectedEntry()) selected = null;
     draw();

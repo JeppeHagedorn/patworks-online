@@ -728,7 +728,7 @@ for (const path of ["", "monitor.html"]) {
   await target.context().close();
 }
 {
-  // The same in a study with batches (three of them, for the longest note of the van der Voet rule), in one given batches in the page and in one of class labels,
+  // The same in a study with batches (three of them, for the longest note of the van der Voet rule), in one given batches in the page (also one that was locked with them and opened again) and in one of class labels,
   // whose tiles say more: the buttons that exclude stay where they are once a fit is asked for, whatever its result says.
   const target = await openPage(browser, `${origin}/?lv=4`, errors);
   await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
@@ -740,6 +740,7 @@ for (const path of ["", "monitor.html"]) {
   const studies = {
     batches: table(["batch", "extract"], (i) => [beer.roles[i] === "test" ? `F${i % 2}` : "ABC"[i % 3], beer.y[i]]),
     given: table(["extract"], (i) => [beer.y[i]]),
+    reopened: table(["plato"], (i) => [beer.y[i]]),
     classes: table(["class"], (i) => [beer.y[i] > 12 ? "strong" : beer.y[i] > 9 ? "medium" : "light"]),
   };
   const REASON = "all of one tank, and filled in the same week by the same people, so that no row differs from another by its batch";
@@ -747,14 +748,19 @@ for (const path of ["", "monitor.html"]) {
     batches: [["#lv", "auto"], ["#lv", "1"], ["#lv", "vandervoet"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#batch-unit", "mean"], ["#batch-unit", "row"], ["#model", "pcr"], ["#exclude-id", "C12"]],
     // Batches given in the page: the line about them comes with the first result that has them; then others, divided for a reason, and taken away.
     given: [["runs", "4"], ["runs", "6, 2, 4, 4, 4, 4, 4, 4, 4, 4, 20"], ["#cv-method", "contiguous"], ["reason", REASON], ["#exclude-id", "C12"], ["#batch-source", "read"]],
+    // Only its result says whether the test results of a model were seen here: given the same batches again, they were; with other components, not.
+    reopened: [["runs", "4"], ["#lv", "2"], ["#lv", "3"], ["#lv", "4"]],
     classes: [["#lv", "1"], ["#lv", "auto"], ["#cv-method", "contiguous"], ["#cv-method", "kfold"], ["#cv-method", "loo"], ["#exclude-id", "C12"]],
   };
   const WIDTHS = [375, 507, 639, 694, 744, 768, 820, 834, 1024, 1112, 1194, 1366];
   for (const [kind, text] of Object.entries(studies)) {
-    await target.setInputFiles("#spectra-open", { name: `${kind}.csv`, mimeType: "text/csv", buffer: Buffer.from(text) });
-    await target.waitForFunction((name) => document.getElementById("file-status").textContent.startsWith(`Opened ${name}`), kind, { timeout: 60000 });
-    await idle(target);
-    await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    const open = async () => {
+      await target.setInputFiles("#spectra-open", { name: `${kind}.csv`, mimeType: "text/csv", buffer: Buffer.from(text) });
+      await target.waitForFunction((name) => document.getElementById("file-status").textContent.startsWith(`Opened ${name}`), kind, { timeout: 60000 });
+      await idle(target);
+      await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+    };
+    await open();
     for (const [width, first, then] of [[744, "C7", "C8"], [1112, "C9", "C10"]]) {
       // Two samples one after the other: the first one's result comes while the button is pressed for the second.
       await target.setViewportSize({ width, height: 1000 });
@@ -783,17 +789,31 @@ for (const path of ["", "monitor.html"]) {
       await style?.evaluate((node) => node.remove());
       return at;
     };
+    const giveRuns = async (value) => {
+      if (await target.isVisible("#batch-offer")) await target.click("#batch-offer");
+      await target.selectOption("#batch-source", "runs");
+      await target.fill("#batch-given", value);
+      await target.press("#batch-given", "Enter");
+      await target.click("#batch-apply");
+    };
+    if (kind === "reopened") {
+      await giveRuns("4");
+      await idle(target);
+      await target.setChecked("#blind", true);
+      await target.click("#reveal");
+      await idle(target);
+      await target.click("#study-beer");
+      await idle(target);
+      await target.evaluate(() => (document.getElementById("file-status").textContent = ""));
+      await open();
+    }
     const moved = [];
+    const again = new Set();
     for (const [select, value] of steps[kind]) {
       // The place once the fit is asked for (its result is held back until it is measured), then with its result.
       await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
-      if (select === "runs") {
-        if (await target.isVisible("#batch-offer")) await target.click("#batch-offer");
-        await target.selectOption("#batch-source", "runs");
-        await target.fill("#batch-given", value);
-        await target.press("#batch-given", "Enter");
-        await target.click("#batch-apply");
-      } else if (select === "reason") {
+      if (select === "runs") await giveRuns(value);
+      else if (select === "reason") {
         await target.setChecked("#batch-whole", false);
         await target.waitForSelector("#batch-refusal:not([hidden])");
         await target.fill("#batch-reason", value);
@@ -809,9 +829,11 @@ for (const path of ["", "monitor.html"]) {
       await target.evaluate(() => globalThis.patworksPage.slowWorker());
       await idle(target);
       const come = [await places(false), await places(true)];
+      if (kind === "reopened") again.add(await target.evaluate(() => /The test set has been blind since|The test set is blind again/.exec(document.getElementById("batch-line").textContent)?.[0]));
       if (!waiting) moved.push([select, value, "no fit was under way"]);
       come.forEach((list, wide) => list.forEach((y, i) => y !== asked[wide][i] && moved.push([`${select} ${value}`, `${WIDTHS[i]} px${wide ? ", wide letters" : ""}`, asked[wide][i], y])));
     }
+    if (kind === "reopened") check("(locked with given batches, opened again and given them: the line has a longer or a shorter word on the test set)", [...again].sort(), ["The test set has been blind since", "The test set is blind again"]);
     check(`layout: a study of ${kind}: no result moves the buttons that exclude, from ${WIDTHS[0]} to ${WIDTHS.at(-1)} px, also with letters 10 % wider`, moved, []);
   }
   await target.context().close();

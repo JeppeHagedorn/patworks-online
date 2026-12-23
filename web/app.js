@@ -3083,8 +3083,10 @@ function reserveRoom(batch) {
     "ctile-cv-ba-note": `${design}, ${study.cal.y.length} calibration ${nouns}${out}`,
     "ctile-test-ba-note": longest(["blind: lock the model to see", [test, testBatches].filter(Boolean).join("; ")]),
   };
-  // An exclusion can make batches of one size batches of two. (Other batches than those of the model on screen have their own words.)
-  if (batch) texts["batch-line"] = longest([batchLine({ ...batch, smallest: "88" }, info().batches), shown?.batch ? batchLine({ ...shown.batch, smallest: "88" }) : ""]);
+  // An exclusion can make batches of one size batches of two, and whether the test results of the model to come were seen here is known
+  // only with it. (Other batches than those of the model on screen have their own words. BLIND_AGAIN.given is not of a study with batches.)
+  const line = (of, given) => batchLine({ ...of, smallest: "88" }, given, () => longest([BLIND_AGAIN.known, BLIND_AGAIN.other]));
+  if (batch) texts["batch-line"] = longest([line(batch, info().batches), shown?.batch ? line(shown.batch, shownBatches()) : ""]);
   const rooms = new Map();
   for (const [id, text] of Object.entries(texts)) {
     const room = $(id).closest(".room");
@@ -3093,10 +3095,12 @@ function reserveRoom(batch) {
   // Each text lies under the notes on its own, so that the room is that of the tallest at every width.
   const fresh = roomsOf !== info().key;
   roomsOf = info().key;
+  const clear = (of) => of.querySelectorAll("[data-room]").forEach((node) => node.remove());
+  if (fresh) clear(document);
+  else if (!batch) clear($("batch-line").parentElement); // (hidden without batches, until "Set batches…" shows it)
   for (const [room, text] of rooms) {
     const held = [...room.querySelectorAll("[data-room]")];
-    if (fresh) held.forEach((node) => node.remove());
-    else if (held.some((node) => node.dataset.room === text)) continue;
+    if (held.some((node) => node.dataset.room === text)) continue;
     const node = document.createElement("i");
     node.dataset.room = text;
     room.append(node);
@@ -3278,13 +3282,18 @@ function openBatchDesign() {
   else useOlderReason(OLDER_STUDY);
 }
 
-/** Why the test set was hidden when the study opened, and how its results are shown again (only locking a model does that). */
+/** Why the test set was hidden when the study opened, and how its results are shown again (only locking a model does that): blindAgainText. */
+const BLIND_AGAIN = {
+  known: "The test set has been blind since this study was opened, as it opened with another model. Test results of the model on screen were seen here before: lock it to see them again.",
+  given: "The test set is blind again: the model whose test results were seen here had batches that were given in the page. To see those again, set the same batches and lock that model; locking the model on screen shows its own.",
+  other: "The test set is blind again: this is not a model whose test results were seen here. Lock it to see them.",
+};
 function blindAgainText() {
   const seen = ownExposures().filter((entry) => settingsOfKey(entry.key));
-  if (seen.some((entry) => sameModelKey(entry.key, modelKey()))) return "The test set has been blind since this study was opened, as it opened with another model. Test results of the model on screen were seen here before: lock it to see them again.";
+  if (seen.some((entry) => sameModelKey(entry.key, modelKey()))) return BLIND_AGAIN.known;
   // (Only folds of whole batches are in a key: of a model by row, no one can tell which batches it had.)
-  if (!info().batches && settingsOfKey(seen.at(-1)?.key)?.whole) return "The test set is blind again: the model whose test results were seen here had batches that were given in the page. To see those again, set the same batches and lock that model; locking the model on screen shows its own.";
-  return "The test set is blind again: this is not a model whose test results were seen here. Lock it to see them.";
+  if (!info().batches && settingsOfKey(seen.at(-1)?.key)?.whole) return BLIND_AGAIN.given;
+  return BLIND_AGAIN.other;
 }
 
 /** What opening a file says of its batches. */
@@ -3340,8 +3349,8 @@ function checkOpening() {
 
 // ------------------------------------------------------------ the controls
 
-/** The line under Batches: what the model on screen uses, and what to know about it (or one with `batch`, of the batches `given`, as study.info has them). */
-function batchLine(batch = result?.request?.batch, given = shownBatches()) {
+/** The line under Batches: what the model on screen uses, and what to know about it (or one with `batch`, of the batches `given`, as study.info has them). `again`: why the test set is blind again, if it is. */
+function batchLine(batch = result?.request?.batch, given = shownBatches(), again = blindAgainText) {
   if (!batch) return "";
   const noun = (count) => (count === 1 ? info().noun : info().nouns);
   const sizes = batch.smallest === batch.largest ? `${batch.smallest} each` : `${batch.smallest}–${batch.largest} each`;
@@ -3355,7 +3364,7 @@ function batchLine(batch = result?.request?.batch, given = shownBatches()) {
   for (const { batches, classes } of batch.missing) parts.push(`Without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")}, no training row is of class ${listed(classes.map((name) => `"${name}"`))}: that fold cannot predict it.`);
   if (given?.byId) parts.push(`These batches come from ${given.saved ? "a saved analysis" : sourceWords(given)}, not from ${info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
   parts.push(...(given?.spelling ?? []));
-  if (blindAgain && testHidden()) parts.push(blindAgainText());
+  if (blindAgain && testHidden()) parts.push(again());
   return parts.filter(Boolean).join(" ");
 }
 
@@ -3377,6 +3386,9 @@ function syncBatchControls() {
   $("cv-folds").max = String(whole ? Math.min(MAX_FOLDS, situation.count) : MAX_FOLDS);
   for (const id of ["batch-whole", "batch-unit"]) $(id).closest("label").hidden = !situation;
   syncBatchSource();
+  // (Batches just taken away: the model on screen can still have them, but the study does not.)
+  const line = situation ? batchLine() : "";
+  if ($("batch-line").textContent !== line) $("batch-line").textContent = line;
   if (!situation) return;
   $("batch-whole").checked = whole;
   $("batch-whole").disabled = situation.kind !== "batches";
@@ -3384,8 +3396,6 @@ function syncBatchControls() {
   const scored = situation.kind === "batches" && state.model !== "plsda";
   $("batch-unit-label").hidden = !scored;
   $("batch-unit").value = state.batchUnit;
-  const line = batchLine();
-  if ($("batch-line").textContent !== line) $("batch-line").textContent = line;
 }
 
 function bindBatchControls() {
@@ -3600,10 +3610,12 @@ async function applyBatches(kind, given) {
   if (holdWrites || splitBusy) return `Not used yet: the page is ${holdWrites ? "opening a file" : "changing the calibration and test rows"}; try again in a moment.`;
   const { next, problem } = proposedBatches(kind, given);
   if (problem) return problem;
-  const { key } = info();
   closeBatchPanel();
-  await useBatches(next);
-  if (info().key === key) focusLater("batch-source"); // (not in a study opened meanwhile)
+  const fitted = useBatches(next);
+  // Now, not with the result: by then the person can be typing, or pressing a button, elsewhere. (Just after the press, as
+  // Safari can open the list of a select that gets the focus within one.)
+  setTimeout(() => document.activeElement === document.body && focusLater("batch-source"));
+  await fitted;
   return "";
 }
 
@@ -3945,6 +3957,7 @@ async function compute() {
         // study when it is ready. A split waiting for its lock is then refused: see inSplitTurn.)
         ({ study, dataset: studyDataset } = result.fittedOn);
         beforeBatches = copyOfBefore(result.fittedOn.beforeBatches);
+        reserveRoom(result.request.batch);
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.

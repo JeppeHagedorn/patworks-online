@@ -18,7 +18,8 @@
 //     fit every row, and with the numbers of the same batches in a column;
 //   - those batches given, or taken away, while a split or an exclusion waits
 //     for its lock, while a fit runs or is too slow, and while another study
-//     opens; the map below the buttons that exclude;
+//     opens; the map below the buttons that exclude; the page left where the
+//     person is when their result comes, and no word of them once taken away;
 //   - Model checks and Compare in the unit chosen, and Monitoring;
 //   - beer: no control, no field, today's numbers, before and after a study
 //     with batches.
@@ -577,13 +578,13 @@ const byGroup = async (page, content) =>
   errors.splice(logged, errors.length, ...errors.slice(logged).filter((text) => !/ERR_FAILED|Failed to load resource/.test(text))); // the module refused above
   await context.close();
 }
+/** Many batches, two rows each, on 20 made-up points. */
+const many = (batches) => {
+  const axis = Array.from({ length: 20 }, (_, j) => 1100 + 10 * j);
+  const row = (i) => [`s${i}`, `B${1 + (i % batches)}`, (5 + Math.sin(i) + 0.2 * Math.cos(7 * i)).toFixed(4), ...axis.map((_, j) => (1 + 0.3 * Math.sin(i) * Math.sin(j / 3) + 0.1 * Math.cos(5 * i + j) + 0.05 * Math.sin(11 * i * j)).toFixed(5))];
+  return [["id", "batch", "fat", ...axis].join(","), ...Array.from({ length: 2 * batches }, (_, i) => row(i).join(","))].join("\n");
+};
 {
-  // Many batches, on 20 made-up points.
-  const many = (batches) => {
-    const axis = Array.from({ length: 20 }, (_, j) => 1100 + 10 * j);
-    const row = (i) => [`s${i}`, `B${1 + (i % batches)}`, (5 + Math.sin(i) + 0.2 * Math.cos(7 * i)).toFixed(4), ...axis.map((_, j) => (1 + 0.3 * Math.sin(i) * Math.sin(j / 3) + 0.1 * Math.cos(5 * i + j) + 0.05 * Math.sin(11 * i * j)).toFixed(5))];
-    return [["id", "batch", "fat", ...axis].join(","), ...Array.from({ length: 2 * batches }, (_, i) => row(i).join(","))].join("\n");
-  };
   const p = await openPage({ viewport: { width: 768, height: 1024 } });
   const seen = () => p.evaluate(() => {
     const [table, map] = ["batch-table-panel", "batch-map"].map((id) => document.getElementById(id));
@@ -1655,6 +1656,8 @@ section("Batches given while a log is held up, a fit runs or another study opens
   await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 2500 }));
   await give(p, "pattern", "{batch}-*");
   await p.click("#batch-apply");
+  await p.waitForFunction(() => document.activeElement.id === "batch-source", null, { timeout: 5000 }).catch(() => {});
+  await p.focus("#spectra-open"); // (the file is chosen with it)
   await openCsv(p, FILE, "own.csv");
   check("another study opened while given batches are fitted: its own batches and design, the keyboard not taken", [await chosen(p), (await numbers(p)).batch.count, await p.inputValue("#cv-method"), await visible(p, "batch-panel"), await p.evaluate(() => document.activeElement?.id === "batch-source")], [["column", 'Column "batch"'], 5, "loo", false, false]);
   await p.evaluate(() => globalThis.patworksPage.slowWorker());
@@ -1663,6 +1666,92 @@ section("Batches given while a log is held up, a fit runs or another study opens
   await idle(p);
   check("... and beer after it: no batches, with the design chosen before them", [(await numbers(p)).batch ?? null, await visible(p, "batch-controls"), await visible(p, "batch-card"), await p.evaluate(() => globalThis.patworksPage.state().cvMethod)], [null, false, false, "contiguous"]);
   await context.close();
+}
+{
+  // The person has gone on to something else when the result with the batches given comes: the page stays where it is, and so does the keyboard.
+  const p = await openPage({ viewport: { width: 768, height: 1024 } });
+  await p.addStyleTag({ content: "* { overflow-anchor: none !important; }" }); // (as in Safari)
+  await openCsv(p, PLAIN, "plain.csv");
+  await p.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  const focus = () => p.evaluate(() => document.activeElement.id);
+  const place = () => p.evaluate(() => [scrollY, document.getElementById("exclude-id-button").getBoundingClientRect().y]);
+  const id = NAMES[12];
+  await p.selectOption("#exclude-id", id);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  const result = async () => {
+    const waited = await p.evaluate(() => Boolean(document.body.dataset.busy));
+    await p.evaluate(() => globalThis.patworksPage.slowWorker());
+    await idle(p);
+    return waited;
+  };
+  await give(p, "runs", "4");
+  await p.click("#batch-apply");
+  await p.waitForFunction(() => document.activeElement.id === "batch-source", null, { timeout: 5000 }).catch(() => {});
+  check("batches given: the keyboard is on Batches at once, before the result", [await focus(), await p.evaluate(() => Boolean(document.body.dataset.busy))], ["batch-source", true]);
+  await p.evaluate(() => (document.activeElement.blur(), document.getElementById("exclude-id-button").scrollIntoView({ block: "center" })));
+  const at = await place();
+  const box = await p.locator("#exclude-id-button").boundingBox();
+  await p.mouse.move(box.x + 15, box.y + 9);
+  await p.mouse.down();
+  const waited = await result();
+  const then = await place();
+  await p.mouse.up();
+  await p.waitForFunction(() => globalThis.patworksPage.state().excluded.length, null, { timeout: 5000 }).catch(() => {});
+  await idle(p);
+  check("... scrolled to Exclude sample and pressing it when the result comes: nothing moves, and the sample is excluded", [waited, then, (await numbers(p)).excludedIds], [true, at, [id]]);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await give(p, "runs", "5");
+  await p.click("#batch-apply");
+  await p.click("#window-from", { clickCount: 3 });
+  await p.keyboard.type("11");
+  const typing = await result();
+  await p.keyboard.type("50");
+  await p.keyboard.press("Enter");
+  await idle(p);
+  check("... a number typed while the result comes: the whole number is taken", [typing, await p.inputValue("#window-from"), await p.evaluate(() => globalThis.patworksPage.state().from), (await numbers(p)).batch.count], [true, "1150", 1150, 8]);
+
+  // Taken away again: nothing under Batches speaks of them, nor keeps their room, in this study and in the next.
+  const line = () => p.evaluate(() => {
+    const element = document.getElementById("batch-line");
+    return [element.getClientRects().length > 0, element.textContent, Math.round(element.parentElement.getBoundingClientRect().height)];
+  });
+  check("(the line about the batches)", (await line())[1].includes("These batches come from runs of 5 rows"));
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await p.selectOption("#batch-source", "read");
+  await p.click("#batch-offer");
+  const during = await line();
+  await result();
+  check("the batches given are taken away, and Set batches… pressed: no line about them, before and after the result, and no room for one", [during, await line(), (await numbers(p)).batch ?? null], [[true, "", 0], [true, "", 0], null]);
+  await p.selectOption("#batch-source", "pattern");
+  await p.waitForSelector("#batch-given");
+  check("... nor with the pattern being set", await line(), [true, "", 0]);
+  await openCsv(p, FILE, "own.csv");
+  check("(a study with its own batches has the line)", (await line())[1].includes("in 5 batches"));
+  await openCsv(p, PLAIN, "plain.csv");
+  await p.click("#batch-offer");
+  check("... and after it the file without batches: no line, and no room", await line(), [true, "", 0]);
+  await p.context().close();
+}
+{
+  // More batches given than before, in the same study: beyond 60 the table comes first, open.
+  const p = await openPage({ viewport: { width: 768, height: 1024 } });
+  await openCsv(p, many(60).split("\n").map((line) => line.split(",").filter((_, k) => k !== 1).join(",")).join("\n"), "given.csv");
+  const table = () => p.evaluate(() => {
+    const panel = document.getElementById("batch-table-panel");
+    return [panel.open, panel.getBoundingClientRect().top < document.getElementById("batch-map").getBoundingClientRect().top, document.querySelectorAll("#table-batches tbody tr").length];
+  });
+  const seen = [];
+  for (const every of ["4", "60", "1, 1, ".repeat(35) + "50"]) {
+    await give(p, "runs", every);
+    await apply(p);
+    await p.waitForSelector("#chart-batches");
+    seen.push([(await batchesOf(p)).entries.length, ...(await table())]);
+  }
+  check("batches given, 30, then 2, then 71: the table comes first and is open with the 71", seen, [[30, false, false, 0], [2, false, false, 0], [71, true, true, 71]]);
+  await p.click("#batch-table-panel summary");
+  await choose(p, "lv", "2");
+  check("... closed by hand, it stays closed at the next result", (await table())[0], false);
+  await p.context().close();
 }
 {
   // The file's own test set was made blind in a tab opened before its split, which therefore waits. Lock brings the split

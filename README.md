@@ -365,7 +365,8 @@ have with the settings asked for and those of the model on screen
 (`reserveRoom` in `web/app.js`), in every kind of study. Within a study that
 room only grows, because pressing a button right after typing in a field is
 also what starts a fit; so there can be empty lines at the foot of a tile, such
-as those of the van der Voet rule after you have left it. That room, and the
+as those of the van der Voet rule after you have left it. (The line about the
+batches loses its room when the batches are taken away, as it is hidden then.) That room, and the
 fields a cross-validation needs, are set when the fit is asked for, not when
 its result comes.
 
@@ -5046,7 +5047,7 @@ for all of them, with the button *Download the batches (CSV)*. The mean and
 the root mean square of the calibration batches' errors are the mean of batch
 errors and the error with every batch equal. For PLS-DA it gives the rows
 whose class is predicted right. Beyond 60 batches the table comes first and is
-open; a wide map scrolls inside its card; beyond 100 folds there is only the
+open, also when they are given to a study that had fewer; a wide map scrolls inside its card; beyond 100 folds there is only the
 table. While the test set is blind, its batches are shown without their
 errors. When batches given in the page or by a saved analysis replace the file's own column, the
 map is of those in use, and a sentence says what the split does to the
@@ -6618,7 +6619,8 @@ node tools/check_glucose.mjs
   table, a pattern or runs of rows (each with the numbers of the same batches in
   a column, bit for bit), those given or taken away while a split or an
   exclusion waits for its lock, while a fit is too slow and while another study
-  opens, a split chosen in the
+  opens (their result moves neither the page nor the keyboard, and once taken
+  away nothing speaks of them), a split chosen in the
   page, exclusions, one batch, a batch per row, blind mode, offline use,
   the split map with its table and the batches in the exported files, PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
@@ -6641,7 +6643,8 @@ node tools/check_glucose.mjs
   in right after its neighbour must stay where it is. A long value typed into
   every number field of both views, at 744, 768, 820 and 1024 px, also with
   letters 10 % wider, must move nothing: no field, select or button. In beer,
-  in a study with batches, in one given batches in the page and in one of class
+  in a study with batches, in one given batches in the page (also one locked
+  with them and opened again) and in one of class
   labels, a result must not move
   the buttons that exclude, from 375 to 1366 px and also with wider letters.
   A decision whose log is held up while another study is opened must be stored
