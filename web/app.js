@@ -5229,9 +5229,16 @@ async function openAnalysisNow(file) {
   try {
     curationMacs = await ownSignatures(saved.curation?.log, cleanCurationEntry, state.curationLog);
     exposureMacs = await ownSignatures(b.exposures, cleanEntry, state.exposures);
+    // The file writes to the whole page at once: not while a control is pressed (press.js). From here to its fit nothing
+    // comes in between, so its logs are held against the entries as they are after the wait. (The study and its split stay: see openings.)
+    await released();
   } finally {
     operations--;
     refreshBusy();
+  }
+  if (outdated) {
+    status.textContent = `${file.name} was not opened: ${OUTDATED}`;
+    return;
   }
   const importedCuration = importLog(state.curationLog, saved.curation?.log, { clean: cleanCurationEntry, identity: curationIdentity, from: fileName, what: "curation log", ownMacs: curationMacs });
   const importedExposures = importLog(state.exposures, b.exposures, { clean: cleanEntry, identity: exposureIdentity, from: fileName, what: "blind-mode log", ownMacs: exposureMacs });
@@ -5395,6 +5402,7 @@ async function openAnalysisNow(file) {
   // The file's blind state is a blind change of this page: owed to the record (and dropped if the file is refused).
   let fileBlind = null;
   const openedBefore = { holding, openedKey, keptCount };
+  const owedBefore = owedBlind.get(info().key)?.at(-1);
   keptCount = s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null;
   if (!wasHidden && b.blind === true) {
     const shows = b.revealed === true;
@@ -5424,6 +5432,7 @@ async function openAnalysisNow(file) {
   if (testHidden()) concealOutputs();
   holdWrites = true;
   updateBlind();
+  const showsTest = state.showTest;
   const fitting = setWindow(state.from, state.to);
   exposureReasons.set(revision, "shown by opening a saved analysis");
   // Other tabs' changes wait until the file's changes are stored (or it is refused).
@@ -5441,6 +5450,13 @@ async function openAnalysisNow(file) {
     ({ holding, openedKey, keptCount } = openedBefore);
     const shown = state.exposures.filter((entry) => isOwn(entry));
     const log = state.curationLog;
+    // What the person chose meanwhile (the press that this file waited for, for one) stands: test results they hid stay hidden.
+    const chosen = owedBlind.get(info().key)?.at(-1);
+    if (chosen && chosen !== owedBefore) {
+      Object.assign(previous, chosen.target, { audit: true });
+      if (isHiddenState(chosen.target) && previous.selected?.set === "test") previous.selected = null;
+    }
+    if (state.showTest !== showsTest) previous.showTest = state.showTest;
     // The batches as they were, in the study, the split in use and the worker.
     undoBatches?.();
     beforeBatches = beforeOpening;
@@ -5541,8 +5557,10 @@ async function openAnalysisNow(file) {
   // One write: the blind state the file sets, its log entries, its changes,
   // and what was shown meanwhile; or the file is not opened.
   let committed;
+  const drawn = result?.request.revision;
   try {
     committed = await commitLogs(build);
+    await released(); // (with the lock given back)
   } catch (error) {
     holdWrites = false;
     throw error;
@@ -5573,8 +5591,8 @@ async function openAnalysisNow(file) {
   const logNote = conflicts
     ? ` ${conflicts} entr${conflicts > 1 ? "ies" : "y"} of its logs differ from this browser's entries of the same time; this browser's are kept, the file's are added beside them and marked.`
     : "";
-  if (fitted === "superseded") {
-    status.textContent = `Opened ${file.name}, but the settings were changed before it was fitted; nothing was compared. ${changed}${logNote}`.trim();
+  if (fitted === "superseded" || result?.request.revision !== drawn) {
+    status.textContent = `Opened ${file.name}, but the settings were changed before ${fitted === "superseded" ? "it was fitted" : "its changes were stored"}; nothing was compared. ${changed}${logNote}`.trim();
     return;
   }
   if (testHidden()) concealOutputs();

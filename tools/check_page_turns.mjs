@@ -10,8 +10,8 @@
 //     entry is there afterwards. Either during a fit: refused, as it would name
 //     the model just left;
 //   - a control pressed (web/press.js) while a result, another tab's change, a
-//     decision or a split whose log came free, another file that is opened, or a
-//     card's own worker writes to the page:
+//     decision or a split whose log came free, another file or a saved analysis
+//     that is opened, or a card's own worker writes to the page:
 //     nothing is written until the press is over, the press counts, and what
 //     waited is on screen when it does. A press that never ends holds nothing up
 //     for longer than five seconds.
@@ -920,7 +920,7 @@ section("a control pressed while something else writes to the page", async () =>
   }
 });
 
-section("a control pressed while the calibration and test rows change, or another file is opened", async () => {
+section("a control pressed while the calibration and test rows change, or another file or a saved analysis is opened", async () => {
   /** What the change writes, as far as it is there (the card's own parts are, once it was opened). */
   const seen = (page) => page.evaluate(() => {
     const [banner, proposal, blind] = ["split-banner", "split-proposal", "blind"].map((id) => document.getElementById(id));
@@ -1091,6 +1091,113 @@ section("a control pressed while the calibration and test rows change, or anothe
     }, "show-test", { first: () => page.evaluate(() => globalThis.analysisOn()) });
     await idle(page);
     check("another file that waited for a saved analysis, which is refused while Show test is pressed: it comes after the click, which counts", [outcome, (await inUse(page)).split("-")[0]], [counts, "csv"]);
+    await page.context().close();
+  }
+  // A saved analysis: it writes the box, the banner and the fields before its fit, and the logs after it.
+  const savedAs = async (query, change = (page) => page, edit = (file) => file) => {
+    const context = await newContext();
+    const page = await openPage(context, query);
+    await change(page);
+    await idle(page);
+    const file = edit(JSON.parse(await save(page)));
+    await context.close();
+    return Buffer.from(JSON.stringify(file));
+  };
+  const blindFile = await savedAs("/?blind=1&lv=6&pre=msc");
+  const entries = (page) => page.evaluate(() => globalThis.patworksPage.state().exposures.map((entry) => entry.how));
+  const give = (page, file, name = "saved.json") => page.setInputFiles("#analysis-open", analysis(file, name));
+  for (const [width, how] of [[820, "mouse"], [1024, "mouse"], [820, "touch"], [1024, "space"]]) {
+    const page = await open(width, how);
+    const before = await seen(page);
+    let during;
+    let locks;
+    const [still, drawn, atClick] = await pressWhile(page, how === "space" ? "#blind" : 'label[for="blind"]', async () => {
+      await give(page, blindFile);
+      await page.waitForTimeout(700);
+      [during, locks] = [await seen(page), await freed(page)];
+    }, { x: how === "space" ? 6 : 30, how });
+    const said = await settled(page, "saved.json");
+    await idle(page);
+    check(`at ${width} px, Blind pressed by ${how} to switch blind mode on as an analysis saved in blind mode opens: nothing is written until the click, no log is held for it, blind mode is on, the test result stays hidden and nothing is logged as seen`, [[still, drawn, atClick !== null], during === before, locks, await ticked(page, "blind"), await text(page, "tile-rmsep"), await entries(page), /^Opened saved\.json: all 60/.test(said) || said], [[true, 0, true], true, 0, true, "hidden", [], true]);
+    await page.context().close();
+  }
+  for (const [width, how, what, file] of [[820, "mouse", "saved in blind mode", blindFile], [1024, "touch", "with its test results locked", await savedAs("/?blind=1&lv=6&pre=msc", (page) => click(page, "reveal"))]]) {
+    const page = await open(width, how);
+    const outcome = await pressed(page, [], () => {}, "show-test", { how, then: () => give(page, file).then(() => page.waitForTimeout(700)) });
+    await settled(page, "saved.json");
+    await idle(page);
+    check(`at ${width} px, Show test pressed by ${how} as an analysis ${what} opens: nothing of it is written until the click, which counts`, [outcome, await ticked(page, "show-test"), await ticked(page, "blind")], [counts, false, true]);
+    await page.context().close();
+  }
+  {
+    // Fitted and drawn, it waits for the log; that comes free under the press.
+    const page = await open(1024);
+    const curated = await savedAs("/?lv=6&pre=msc", (author) => exclude(author, "C7").then(() => author.waitForFunction(() => globalThis.patworksPage.state().excluded.length)));
+    let locks;
+    const outcome = await pressed(page, ["beer"], async () => {
+      const { drawn } = await page.evaluate(() => globalThis.patworksPage.engine());
+      await give(page, curated);
+      await page.waitForFunction((count) => globalThis.patworksPage.engine().drawn > count, drawn);
+    }, "show-test", { then: async () => (locks = [await freed(page), await text(page, "file-status"), await page.evaluate(() => document.querySelectorAll("#curation-log li").length)]) });
+    const said = await settled(page, "saved.json");
+    await idle(page);
+    check("a saved analysis whose log comes free while Show test is pressed: what it says and its log entries wait for the click, which counts; no log is held for it", [outcome, locks, await ticked(page, "show-test"), /^Opened saved\.json: all/.test(said) || said, await excluded(page)], [counts, [0, "", 0], false, true, ["C7"]]);
+    await page.context().close();
+  }
+  {
+    // Refused once it was tried: what the press asked for stands.
+    const page = await open(1024);
+    const unfit = await savedAs("/?lv=6&pre=msc", undefined, (file) => (file.settings.excluded = Array.from({ length: 38 }, (_, i) => ({ id: `C${i + 1}`, reason: "", at: file.savedAt })), file)); // (the worker finds that two are too few)
+    const log = await holder(page.context(), "beer"); // (so that the page itself must remember it)
+    await page.bringToFront();
+    const outcome = await pressed(page, [], () => {}, "blind", { then: () => give(page, unfit).then(() => page.waitForTimeout(700)) });
+    const said = await page.waitForFunction(() => /^saved\.json/.test(document.getElementById("file-status").textContent) && document.getElementById("file-status").textContent, null, { timeout: 15000 }).then((handle) => handle.jsonValue());
+    await page.waitForFunction(() => !globalThis.patworksPage.engine().busy);
+    const now = async () => [await ticked(page, "blind"), await text(page, "tile-rmsep"), await entries(page)];
+    const states = [await now()];
+    await log.release();
+    await idle(page);
+    await page.reload();
+    await ready(page);
+    states.push(await now());
+    check("Blind pressed to switch blind mode on as a saved analysis opens that cannot be fitted: refused, and blind mode is on, also after a reload", [outcome, /could not be fitted.*nothing was changed\.$/.test(said) || said, states], [counts, true, [[true, "hidden", []], [true, "hidden", []]]]);
+    await page.context().close();
+  }
+  {
+    // What else can come while it waits: a decision of another tab, a split, another file.
+    const page = await open(1024);
+    const other = await openPage(page.context());
+    await propose(page, 7);
+    let refused;
+    // (The card's answer to a click made here moves the box: this press is only what the file waits for.)
+    await pressed(page, [], () => {}, "show-test", { then: async () => {
+      await give(page, blindFile);
+      await page.waitForTimeout(500);
+      await exclude(other, "C9");
+      await other.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+      await click(page, "split-apply");
+      await page.waitForTimeout(150);
+      refused = await text(page, "split-status");
+    } });
+    await settled(page, "saved.json");
+    await idle(page);
+    const logged = (await stored(page))[1].map((entry) => JSON.parse(entry)).map(({ action, id }) => `${action} ${id}`);
+    check("a sample excluded in another tab, and a split asked for, while an opened analysis waits for the end of a press: the split is refused with the reason, and the file, saved without exclusions, restores the sample, as logged", [refused, logged, await excluded(page), (await inUse(page)).includes("~"), await page.evaluate(() => globalThis.patworksPage.invariant().ok)], ["Not applied: a saved analysis is being opened; try again in a moment. Nothing changed.", ["excluded C9", "restored C9"], [], false, true]);
+    await page.context().close();
+  }
+  {
+    const page = await open(820);
+    const outcome = await pressed(page, [], () => choose(page, csv), "show-test", { first: async () => {
+      await give(page, blindFile);
+      await page.waitForTimeout(300);
+      await read(page);
+    } });
+    await page.waitForFunction(() => globalThis.patworksPage.split().key.startsWith("csv") && /^Opened other\.csv/.test(document.getElementById("file-status").textContent), null, { timeout: 15000 }).catch(() => {});
+    await idle(page);
+    const file = (await inUse(page)).split("-")[0];
+    await click(page, "study-beer");
+    await idle(page);
+    check("other spectra opened after a saved analysis, both while Show test is pressed: the analysis first, for its own study, then the spectra; beer keeps the file's blind mode", [outcome, file, await ticked(page, "blind"), await text(page, "tile-rmsep")], [counts, "csv", true, "hidden"]);
     await page.context().close();
   }
   for (const file of [false, true]) {

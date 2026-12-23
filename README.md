@@ -375,7 +375,8 @@ its result comes.
 While a button, a link, a checkbox or a chart is pressed (with a finger also a
 field or a list), nothing else is written into the page: the result of a fit, what
 another tab decided, a decision whose log came free, a split applied or left (also
-one refused at the last moment), another file or beer opened, the storage warning and the
+one refused at the last moment), another file or beer opened, a saved analysis (before its
+fit, and once its changes are stored), the storage warning and the
 answers of the cards and of scripts wait until the press is over (`web/press.js`).
 They are written in the click itself, before the button does its work, so *Lock*
 locks the model you then see; a checkbox gets the state you chose, whether you
@@ -7021,7 +7022,7 @@ node tools/check_glucose.mjs
   reason and none is lost; Lock and blind mode off leave their entry also when
   the page is left before the log is free, and wait for a fit under way; and a
   control pressed while a result, another tab's change, a log that comes free (for a
-  decision or a split), another file or a
+  decision or a split), another file, a saved analysis or a
   card's worker would write to the page stays where it is and gets its click.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
