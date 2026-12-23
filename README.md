@@ -6111,7 +6111,8 @@ node tools/check_glucose.mjs
   hand on every fold, bit for bit (to 1e-12 for `pls({ algorithm })` with
   "simpls" or "dspls"); and each cell gives the result (of a cross-validation
   also its warnings and the names of the held-out groups), or the refusal,
-  recorded in `tools/fixtures/contract_golden.json`. A change that means to
+  recorded in `tools/fixtures/contract_golden.json`, as is what each route says
+  when a single fold cannot be fitted or predicted. A change that means to
   alter cells records them with `--write`, which prints each one.
   Independently of that record and of the table: a classifier's result does not
   change when the numeric references are shuffled, each count of
