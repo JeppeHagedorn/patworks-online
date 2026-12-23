@@ -2641,6 +2641,50 @@ function leakWarnings(dataset, { split, foldIds, names, splits }, what = "this e
   return spread ? [`${spread} of ${names.length} groups (${group}) have rows in more than one fold, so ${what} is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`] : [];
 }
 
+/** The folds of fold ids as { trainIndices, testIndices }, one at a time (leave-one-out of many rows would fill the memory). */
+function* foldDesign(foldIds) {
+  const count = Math.max(...foldIds) + 1;
+  for (let k = 0; k < count; k++) {
+    const trainIndices = [];
+    const testIndices = [];
+    foldIds.forEach((f, i) => (f === k ? testIndices : trainIndices).push(i));
+    yield { trainIndices, testIndices };
+  }
+}
+
+/**
+ * The one loop that refits in JavaScript: `template` fitted on the training
+ * rows of every fold of `design` ({ trainIndices, testIndices } each), its
+ * held-out rows predicted, and onFold(predictions, testIndices, k) called.
+ * dataset.take alone cuts rows, so what a row carries stays with it.
+ *
+ * onError(error, stage, k) gets what fails in the "fit" or the "predict"
+ * stage: it throws what the route says of it (the default: the error as it
+ * is), or returns to leave the fold out. An error of onFold is the route's own
+ * and passes as it is.
+ */
+async function refitFolds(template, dataset, design, onFold, onError = rethrow) {
+  let k = -1;
+  for (const { trainIndices, testIndices } of design) {
+    k++;
+    let fitted = null;
+    let predictions;
+    try {
+      fitted = await template.fit(dataset.take(trainIndices));
+      predictions = await fitted.predict(dataset.take(testIndices));
+    } catch (error) {
+      onError(error, fitted ? "predict" : "fit", k);
+      continue;
+    } finally {
+      fitted?.dispose();
+    }
+    await onFold(predictions, testIndices, k);
+  }
+}
+const rethrow = (error) => {
+  throw error;
+};
+
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
 const isPipelineTemplate = (t) =>
   t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
@@ -9384,15 +9428,7 @@ function nestedInnerDesign(o, inner, n) {
 const PLSDA_PATH_KEYS = ["foldIds", "splits", "groups"];
 
 /** The folds of a fold-id partition as splits. */
-function foldSplits(foldIds) {
-  const k = Math.max(...foldIds) + 1;
-  return Array.from({ length: k }, (_, f) => {
-    const trainIndices = [];
-    const testIndices = [];
-    foldIds.forEach((id, i) => (id === f ? testIndices : trainIndices).push(i));
-    return { trainIndices, testIndices };
-  });
-}
+const foldSplits = (foldIds) => [...foldDesign(foldIds)];
 
 /** The design of plsdaPathSearch: split options, foldIds, or `splits` (any makeSplits design). */
 function plsdaPathSplits(dataset, options, names) {
@@ -12053,29 +12089,11 @@ function neighborsOf(fitted, dataset) {
   }
 }
 
-/**
- * Fit `template` on every training fold and predict the held-out rows:
- * `onFold(predictions, testPositions)` per fold. Errors name the fold.
- */
-async function refitFolds(template, dataset, split, foldIds, names, onFold) {
-  const numFolds = Math.max(...foldIds) + 1;
-  for (let k = 0; k < numFolds; k++) {
-    const test = [];
-    const train = [];
-    foldIds.forEach((f, i) => (f === k ? test : train).push(i));
-    if (!test.length) continue;
-    let fitted;
-    try {
-      fitted = await template.fit(dataset.take(train));
-      onFold(await fitted.predict(dataset.take(test)), test);
-    } catch (error) {
-      if (!(error instanceof PatworksError)) throw error;
-      throw new PatworksError(error.code, `Training rows ${foldName(dataset, { split, foldIds, names }, k, { training: true, quote: true })}: ${error.message}`, error.details);
-    } finally {
-      fitted?.dispose();
-    }
-  }
-}
+/** What crossValidate of a native classifier and of knnRegression() says of a failing fold: its training rows, then the error. */
+const trainingRowsFailure = (dataset, folds) => (error, _, k) => {
+  if (!(error instanceof PatworksError)) throw error;
+  throw new PatworksError(error.code, `Training rows ${foldName(dataset, folds, k, { training: true, quote: true })}: ${error.message}`, error.details);
+};
 
 /** One classification metric of labels that may be "not assigned" (NaN where undefined). */
 function nativeScore(truth, labels, metric, weights) {
@@ -12115,7 +12133,7 @@ async function crossValidateNative(template, dataset, options, plan) {
   const simcaParts = template.steps[template.steps.length - 1].op === "simca" ? { strict: [], nearest: [], membership: [], rejected: [], ambiguous: [] } : null;
   for (const key of Object.keys(simcaParts ?? {})) simcaParts[key] = new Array(dataset.rows).fill(null);
   const foldScores = [];
-  await refitFolds(template, dataset, split, foldIds, names, (p, test) => {
+  const onFold = (p, test) => {
     test.forEach((row, j) => {
       labels[row] = p.labels[j];
       if (simcaParts) {
@@ -12131,7 +12149,8 @@ async function crossValidateNative(template, dataset, options, plan) {
       }
     });
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
-  });
+  };
+  await refitFolds(template, dataset, foldDesign(foldIds), onFold, trainingRowsFailure(dataset, { split, foldIds, names }));
   const metrics = nativeScores(truth, labels);
   const warnings = leakWarnings(dataset, { split, foldIds, names });
   let simcaCounts = {};
@@ -12268,7 +12287,7 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   checkInput(plan, dataset);
   const foldIds = splitFoldIds(dataset, split, names);
   const values = new Float64Array(dataset.rows);
-  await refitFolds(template, dataset, split, foldIds, names, (p, test) => test.forEach((row, j) => (values[row] = p.values[j])));
+  await refitFolds(template, dataset, foldDesign(foldIds), (p, test) => test.forEach((row, j) => (values[row] = p.values[j])), trainingRowsFailure(dataset, { split, foldIds, names }));
   const rmse = Math.sqrt(values.reduce((s, v, i) => s + (dataset.y[i] - v) ** 2, 0) / dataset.rows);
   return {
     ...split,
