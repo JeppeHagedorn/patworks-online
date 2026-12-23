@@ -717,6 +717,78 @@ section("a control pressed while something else writes to the page", async () =>
     }
     await page.context().close();
   }
+  for (const from of [false, true]) {
+    // The word beside a box is the larger target for a finger: it ticks what the person saw, whatever another tab made of it meanwhile.
+    for (const [what, selector, at, how] of [["the box", "#blind", { x: 5, y: 5 }, "mouse"], ["the word Blind", 'label[for="blind"]', { x: 40, y: 9 }, "mouse"], ["the word Blind", 'label[for="blind"]', { x: 40, y: 9 }, "touch"]]) {
+      const page = await narrow(1024, { hasTouch: how === "touch" });
+      const other = await openPage(page.context(), "/?lv=3");
+      if (from) await click(page, "blind");
+      await idle(page);
+      await other.waitForFunction((on) => document.getElementById("blind").checked === on, from);
+      await page.bringToFront();
+      let during;
+      await pressWhile(page, selector, async () => {
+        await click(other, "blind");
+        await page.waitForTimeout(400);
+        during = await page.isChecked("#blind");
+      }, { ...at, how });
+      await idle(page);
+      await other.waitForTimeout(200);
+      const stands = (tab) => tab.evaluate(() => [document.getElementById("blind").checked, document.getElementById("tile-rmsep").textContent === "hidden"]);
+      const seen = [await stands(page), await stands(other)];
+      const kept = await page.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")).blind);
+      check(`${what} pressed by ${how} to turn blind mode ${from ? "off" : "on"} while another tab does the same: ${from ? "off" : "on"}, in both tabs and in the log`, [what === "the box" ? "" : during, ...seen, kept], [what === "the box" ? "" : from, [!from, !from], [!from, !from], !from]);
+      await page.context().close();
+    }
+  }
+  {
+    // Every other checkbox and radio button of the page with a label, by both: something that waited writes the other state into it.
+    const page = await narrow(1024);
+    await page.evaluate(() => document.querySelectorAll("#app details").forEach((panel) => (panel.open = true)));
+    await page.click("#split-toggle");
+    await page.waitForSelector("#split-replace");
+    await page.check("#split-replace"); // (which lets the others of its card be changed)
+    await page.waitForSelector("#grid-pls");
+    await page.waitForTimeout(300);
+    const names = ["show-test", "split-replace", "split-scale", "perm-rechoose", "grid-pls", "grid-pcr", "view-model", "drag-exclude"];
+    const wrong = [];
+    for (const name of names) {
+      const radio = /^(view|drag)-/.test(name); // (drawn by its label, which alone can be pressed)
+      for (const by of radio ? [`label[for="${name}"]`] : [`#${name}`, `label[for="${name}"]`]) {
+        await page.evaluate((id) => {
+          const control = document.getElementById(id);
+          if (control.type === "radio" && control.checked) document.getElementById({ "view-model": "view-raw", "drag-exclude": "drag-window" }[id]).click();
+        }, name);
+        await idle(page);
+        const before = await page.isChecked(`#${name}`);
+        const width = (await page.locator(by).first().boundingBox()).width;
+        await pressWhile(page, by, () => page.evaluate(async (id) => {
+          const { whenReleased } = await import("./press.js");
+          const control = document.getElementById(id);
+          globalThis.changes = 0;
+          control.addEventListener("change", () => globalThis.changes++, { once: true });
+          whenReleased(() => (control.checked = !control.checked));
+        }, name), { x: by.startsWith("#") ? 5 : width - 12, y: 6, rest: 0 });
+        await idle(page);
+        const [now, changes] = await page.evaluate((id) => [document.getElementById(id).checked, globalThis.changes], name);
+        if (now === before || changes !== 1) wrong.push(`${by}: ${before} before, ${now} after, ${changes} changes`);
+      }
+    }
+    check("every other checkbox and radio button, pressed itself or by its label while something else sets it: what the person chose stands", wrong, []);
+    await page.context().close();
+  }
+  for (const by of ["#perm-rechoose", 'label[for="perm-rechoose"]']) {
+    // A box that the result fixes: it says what is so, whatever was pressed.
+    const page = await narrow(1024);
+    await page.evaluate(() => (document.getElementById("checks-panel").open = true));
+    await page.waitForFunction(() => !document.getElementById("perm-rechoose").disabled);
+    await page.check("#perm-rechoose");
+    const comes = await held(page, () => set(page, "lv", "auto"));
+    await pressWhile(page, by, comes, { x: by.startsWith("#") ? 5 : 60, y: 6 });
+    await idle(page);
+    check(`${by} pressed while a result comes that fixes it: ticked and fixed, as the result has it`, await page.evaluate(() => ["checked", "disabled"].map((name) => document.getElementById("perm-rechoose")[name])), [true, true]);
+    await page.context().close();
+  }
   // Presses that do not end in a click.
   const until = async (page, comes) => {
     const count = await page.evaluate(() => globalThis.patworksPage.engine().drawn);

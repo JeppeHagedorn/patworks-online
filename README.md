@@ -377,7 +377,8 @@ field or a list), nothing else is written into the page: the result of a fit, wh
 another tab decided, a decision whose log came free, the storage warning and the
 answers of the cards and of scripts wait until the press is over (`web/press.js`).
 They are written in the click itself, before the button does its work, so *Lock*
-locks the model you then see. Without a click they are written when the
+locks the model you then see; a checkbox gets the state you chose, whether you
+press the box or its label. Without a click they are written when the
 page scrolls instead or is hidden, 0.4 seconds after the finger goes up, and after
 five seconds in any case.
 
