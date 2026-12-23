@@ -938,7 +938,8 @@ export function pairedClassifierComparison(json) {
  * "pipeline", "steps": [...], "model": "pls" | "pcr" | "mlr", "components",
  * "fitIntercept", "scale"}`; `options_json`: `{numResamples,
  * sampleFraction, groups (codes or null), thresholdZ, seed}`. `axis`:
- * empty for none. Numbers: `[n, B, meanCutoff, sdCutoff, pooledRMSE,
+ * empty for none. `step_groups`, `nuisance` and `shapes` are for the
+ * steps, as in `SupervisedPreprocessor.fitGrouped`. Numbers: `[n, B, meanCutoff, sdCutoff, pooledRMSE,
  * failedSplits, trainUnits, units]`, then n each of test count, mean
  * absolute error, mean signed error, error SD, RMSE, then the n x B errors.
  * Codes: the category of each row (0 inlier, 1 y-error-suspect, 2
@@ -950,9 +951,12 @@ export function pairedClassifierComparison(json) {
  * @param {Float64Array} axis
  * @param {string} template_json
  * @param {string} options_json
+ * @param {Uint32Array} step_groups
+ * @param {Float64Array} nuisance
+ * @param {Uint32Array} shapes
  * @returns {ValidationOut}
  */
-export function mccvOutlierMap(x, rows, cols, y, axis, template_json, options_json) {
+export function mccvOutlierMap(x, rows, cols, y, axis, template_json, options_json, step_groups, nuisance, shapes) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
@@ -965,7 +969,13 @@ export function mccvOutlierMap(x, rows, cols, y, axis, template_json, options_js
         const len3 = WASM_VECTOR_LEN;
         const ptr4 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
         const len4 = WASM_VECTOR_LEN;
-        wasm.mccvOutlierMap(retptr, ptr0, len0, rows, cols, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4);
+        const ptr5 = passArray32ToWasm0(step_groups, wasm.__wbindgen_export_0);
+        const len5 = WASM_VECTOR_LEN;
+        const ptr6 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_0);
+        const len6 = WASM_VECTOR_LEN;
+        const ptr7 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
+        const len7 = WASM_VECTOR_LEN;
+        wasm.mccvOutlierMap(retptr, ptr0, len0, rows, cols, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);

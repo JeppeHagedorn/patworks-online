@@ -400,7 +400,7 @@ fn mccv_matches_the_independent_reference() {
         seed: c["seed"].as_u64().unwrap() as u32,
         ..MccvOptions::default()
     };
-    let out = mccv_outlier_map(&template, &xc, &yc, None, &options).unwrap();
+    let out = mccv_outlier_map(&template, &xc, &yc, None, None, &options).unwrap();
     let counts: Vec<f64> = out.test_count.iter().map(|&k| k as f64).collect();
     assert_eq!(counts, flat(&c["testCount"]));
     assert_close(

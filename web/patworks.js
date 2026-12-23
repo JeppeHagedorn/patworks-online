@@ -14147,7 +14147,8 @@ const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joi
  * `template`: a number of components (PLS without scaling) or a pipeline
  * ending with pls(), pcr() or mlr(); a plain PLS fits min(A, n_train - 1,
  * p) components per split, a pipeline refits every step on each training
- * subset; a split that cannot be fitted is skipped (failedSplits).
+ * subset (a step that reads the dataset's groups gets those of the subset);
+ * a split that cannot be fitted is skipped (failedSplits).
  * `groups`: true (the dataset's groups) or one label per row (at least 4
  * groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
  * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
@@ -14170,17 +14171,28 @@ export function mccvOutlierMap(...args) {
     if (typeof thresholdZ !== "number" || !(thresholdZ > 0) || !Number.isFinite(thresholdZ)) throw vfail("MATLAB:validators:mustBePositive", `thresholdZ must be a positive finite number; got ${shown(thresholdZ)}.`);
     if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw vfail("MATLAB:validators:mustBeInteger", `seed must be a whole number from 0 to 4294967295; got ${shown(seed)}.`);
     let spec;
+    let reads = [new Uint32Array(0), new Float64Array(0), new Uint32Array(0)];
     if (typeof template === "number") {
       if (!Number.isInteger(template) || template < 1) throw new PatworksError("INVALID_ESTIMATOR", "A numeric template is a number of PLS components: a whole number of at least 1.");
       spec = { kind: "plain", components: template, scale: false };
     } else {
-      resolvePlan(isPipelineTemplate(template) ? template : null, "mccvOutlierMap");
+      const plan = resolvePlan(isPipelineTemplate(template) ? template : null, "mccvOutlierMap");
       const pre = template.steps.slice(0, -1);
       const last = template.steps[template.steps.length - 1];
       const model = MODELS[last.op].engine;
+      const payload = chainPayloadWithGroups(pre, dataset);
+      reads = [payload.codes, payload.data, payload.shapes];
+      if (plan.rows.length && !dataset.groups) {
+        // Every split would fail for want of the groups, and be skipped: the fit on all rows says so.
+        try {
+          fitChain(payload, dataset, dataset.y).free();
+        } catch (error) {
+          throw preprocessError(error, dataset, null, "MCCV_FAILED");
+        }
+      }
       spec = pre.length === 0 && model === "pls"
         ? { kind: "plain", components: last.components, scale: last.scale ?? false }
-        : { kind: "pipeline", steps: JSON.parse(engineSteps(pre)), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
+        : { kind: "pipeline", steps: JSON.parse(payload.json), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
     }
     let groups = null;
     if (options.groups !== undefined && options.groups !== null && options.groups !== false) {
@@ -14192,7 +14204,7 @@ export function mccvOutlierMap(...args) {
     }
     const request = { numResamples, sampleFraction, groups, thresholdZ, seed };
     return unpack(
-      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request))),
+      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads)),
       (v, codes) => {
         const [n, B, meanCutoff, sdCutoff, pooledRMSE, failedSplits, numTrainUnits, numUnits] = v;
         let at = 8;

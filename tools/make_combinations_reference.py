@@ -40,6 +40,10 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
             out (rows 0, 3, 6, ... in the first fold): the pooled RMSECV of
             PLS with one and two components on each half of the spectrum
             after the step.
+  mccv      steps before PLS with two components in 20 random splits (29 of
+            the 36 rows train; MATLAB's mt19937ar, seed 2300: sorted uniform
+            draws), selectors and computed features too: the error of every
+            left-out row.
 """
 import json
 import pathlib
@@ -236,6 +240,42 @@ def intervals(step, windows=(slice(0, 20), slice(20, 40)), counts=(1, 2)):
     return np.sqrt(((held - Y) ** 2).mean(2)).ravel().tolist()
 
 
+def pca_scores(a, count):
+    mean = a.mean(0)
+    axes = np.linalg.svd(a - mean, full_matrices=False)[2][:count]
+    return lambda b: (b - mean) @ axes.T
+
+
+def snv(b):
+    return (b - b.mean(1, keepdims=True)) / b.std(1, keepdims=True)
+
+
+def spectra_and_scores(a, y, rows):
+    scores_ = pca_scores(a, 3)
+    return lambda b: np.hstack([snv(b), scores_(b)])
+
+
+# Those that change the variables, before the routes that let them.
+RESHAPED = {
+    "SPASelector": rowwise(SCREENED["SPASelector"]),
+    "CARSSelector(groups)": rowwise(SCREENED["CARSSelector(groups)"]),
+    "PCA": rowwise(lambda a, y, rows: pca_scores(a, 3)),
+    "FeatureUnion": rowwise(spectra_and_scores),
+}
+
+
+def mccv(step, splits=20, trained=29):
+    stream = np.random.RandomState(2300)
+    out = []
+    for _ in range(splits):
+        order = np.argsort(stream.random_sample(N), kind="stable")
+        train, test = np.sort(order[:trained]), np.sort(order[trained:])
+        apply = step(X[train], Y[train], train)
+        model = selectors.Nipals(apply(X[train], train), Y[train], 2)
+        out.append((model.predict(apply(X[test], test), 2) - Y[test]).tolist())
+    return out
+
+
 def alone(kept):
     """Fitted on the even rows, applied to one other row of each group."""
     train, test = np.arange(0, N, 2), np.arange(1, N, 6)
@@ -259,6 +299,7 @@ def main():
         "held": {step: held_classifiers(kept) for step, kept in held_selectors().items()},
         "alone": alone(held_selectors()),
         "intervals": {step: intervals(make) for step, make in REFITTED.items()},
+        "mccv": {step: mccv(make) for step, make in (REFITTED | RESHAPED).items()},
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False) + "\n")

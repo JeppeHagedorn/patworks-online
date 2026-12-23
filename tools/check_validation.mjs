@@ -990,11 +990,28 @@ section("With the main line's selectors, filters, smoothers, regressors and clas
     }
     fitted.dispose();
   }
-  for (const s of [pw.carsSelector(), pw.osc(), pw.snipBaseline(), pw.covSelSelector()]) {
+  // Each step refitted by hand on the training rows of every split; one that cannot be fitted (CARS keeps one variable, PLS needs two) is skipped.
+  const split = (await pw.mccvOutlierMap(2, cal, { numResamples: 20 })).errors;
+  for (const s of [pw.carsSelector(), pw.osc(), pw.snipBaseline(), pw.covSelSelector({ topK: 6 })]) {
     const r = await outcome(() => pw.mccvOutlierMap(P(s, pw.pls({ components: 2 })), cal, { numResamples: 20 }));
-    const op = s.op;
-    check(`mccvOutlierMap of a pipeline with ${op}: UNSUPPORTED_PIPELINE naming it`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${op} is not available in mccvOutlierMap()`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
+    let [off, skipped] = [r.value ? 0 : Infinity, 0];
+    for (let b = 0; r.value && b < 20; b++) {
+      const [train, left] = [true, false].map((trains) => split.flatMap((row, i) => (Number.isNaN(row[b]) === trains ? [i] : [])));
+      const fitted = await outcome(() => P(s, pw.pls({ components: 2 })).fit(cal.take(train)));
+      if (fitted.error) {
+        skipped++;
+        if (fitted.error.code !== "COMPONENTS_UNAVAILABLE" || !left.every((i) => Number.isNaN(r.value.errors[i][b]))) off = Infinity;
+        continue;
+      }
+      (await fitted.value.predict(cal.take(left))).values.forEach((v, j) => (off = Math.max(off, Math.abs(r.value.errors[left[j]][b] - (v - cal.y[left[j]])))));
+      fitted.value.dispose();
+    }
+    check(`mccvOutlierMap of a pipeline with ${s.op}: the errors of the refit by hand (${off}), ${skipped} splits skipped`, off <= 1e-12 && skipped === r.value.failedSplits && skipped < 10, r.error ? `${r.error.code}: ${r.error.message}` : "");
   }
+  const heldModel = await P(pw.pls({ components: 2 })).fit(cal);
+  const stale = await outcome(() => pw.mccvOutlierMap(P(pw.vipSelector(heldModel), pw.pls({ components: 2 })), cal, { numResamples: 20 }));
+  check("mccvOutlierMap of a pipeline with VIPSelector, which holds a fitted model: refused as PATworks does", stale.error?.code === "UNSUPPORTED_PIPELINE" && stale.error.details?.id === "patworks:modelSelection:FittedTemplate" && stale.error.message.includes("VIPSelector"), stale.error?.message);
+  heldModel.dispose();
   const a = await pw.crossValidate(P(pw.snv(), pw.plsda({ components: 2 })), classed, { folds: 5 });
   const b = await pw.crossValidate(P(pw.snv(), pw.simca({ components: 2 })), classed, { folds: 5 });
   const k = await pw.crossValidate(P(pw.spaSelector({ numVariables: 8 }), pw.knn({ neighbors: 3 })), classed, { folds: 5 });

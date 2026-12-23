@@ -490,7 +490,8 @@ const CATEGORIES: [&str; 4] = [
 /// "pipeline", "steps": [...], "model": "pls" | "pcr" | "mlr", "components",
 /// "fitIntercept", "scale"}`; `options_json`: `{numResamples,
 /// sampleFraction, groups (codes or null), thresholdZ, seed}`. `axis`:
-/// empty for none. Numbers: `[n, B, meanCutoff, sdCutoff, pooledRMSE,
+/// empty for none. `step_groups`, `nuisance` and `shapes` are for the
+/// steps, as in `SupervisedPreprocessor.fitGrouped`. Numbers: `[n, B, meanCutoff, sdCutoff, pooledRMSE,
 /// failedSplits, trainUnits, units]`, then n each of test count, mean
 /// absolute error, mean signed error, error SD, RMSE, then the n x B errors.
 /// Codes: the category of each row (0 inlier, 1 y-error-suspect, 2
@@ -505,6 +506,9 @@ pub fn mccv_outlier_map(
     axis: &[f64],
     template_json: &str,
     options_json: &str,
+    step_groups: &[u32],
+    nuisance: Vec<f64>,
+    shapes: &[u32],
 ) -> Result<ValidationOut, JsError> {
     let x = matrix_of(x, rows, cols)?;
     let t = parse(template_json)?;
@@ -526,8 +530,9 @@ pub fn mccv_outlier_map(
             let steps = t
                 .get_ci("steps")
                 .ok_or_else(|| js_error(invalid("steps are required.")))?;
-            let preprocessing =
-                core::pipeline::Preprocessing::from_json(steps).map_err(js_error)?;
+            let matrices = crate::orthogonal::nuisance_of(nuisance, shapes)?;
+            let chain = core::supervised_pipeline::Chain::from_json_with(steps, &matrices)
+                .map_err(js_error)?;
             let (fit_intercept, scale) = (flag(&t, "fitIntercept", true), flag(&t, "scale", false));
             let model = match t.get_ci("model").and_then(Value::as_str) {
                 Some("pls") => core::CvModel::Pls { scale },
@@ -541,7 +546,7 @@ pub fn mccv_outlier_map(
                 components
             };
             core::mccv_outliers::MccvTemplate::Pipeline {
-                preprocessing,
+                chain,
                 model,
                 components,
             }
@@ -588,6 +593,7 @@ pub fn mccv_outlier_map(
         &x,
         y,
         (!axis.is_empty()).then_some(axis),
+        crate::orthogonal::groups_of(step_groups).as_deref(),
         &options,
     )
     .map_err(js_error)?;

@@ -700,6 +700,23 @@ const REFITS = {
       return [...predicted.flat().map(rmse), ...predicted[best[0]][best[1] - 1]];
     },
   },
+  /** Every split is the pipeline fitted on its training rows (those of a plain PLS with the same seed); one that cannot be fitted leaves NaN. */
+  mccvOutlierMap: {
+    limit: 1e-12,
+    run: async (steps) => ({ numbers: (await pw.mccvOutlierMap(pw.pipeline(...steps, pw.pls({ components: 2 })), full, { numResamples: 20 })).errors.flatMap((row) => Array.from(row)) }),
+    hand: async (steps) => {
+      const splits = (await pw.mccvOutlierMap(2, full, { numResamples: 20 })).errors;
+      const out = splits.map(() => new Array(20).fill(NaN));
+      for (let b = 0; b < 20; b++) {
+        const [train, test] = [true, false].map((trains) => splits.flatMap((row, i) => (Number.isNaN(row[b]) === trains ? [i] : [])));
+        const fitted = await pw.pipeline(...steps, pw.pls({ components: 2 })).fit(full.take(train)).catch(() => null);
+        const predicted = fitted && (await fitted.predict(full.take(test)).then(outputs, () => null));
+        fitted?.dispose();
+        if (predicted) test.forEach((i, j) => (out[i][b] = predicted[j] - full.y[i]));
+      }
+      return out.flat();
+    },
+  },
 };
 const refits = {};
 for (const [route, { limit, run, hand }] of Object.entries(REFITS)) {
@@ -712,6 +729,7 @@ for (const [route, { limit, run, hand }] of Object.entries(REFITS)) {
       continue;
     }
     seen.runs++;
+    if (!got.value.numbers.some(Number.isFinite)) seen.wrong.push(`${s}: no number at all`);
     const want = await cell(() => hand(list(s), got.value));
     const off = want.ok && got.value.numbers.length === want.value.length ? Math.max(...want.value.map((v, i) => relative(got.value.numbers[i], v))) : Infinity;
     seen.worst = Math.max(seen.worst, off);

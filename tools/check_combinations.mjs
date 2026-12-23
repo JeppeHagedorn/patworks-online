@@ -239,6 +239,9 @@ section("Steps before the routes that refit in a loop of their own");
 const REFITTED = {
   SNIPBaseline: () => pw.snipBaseline({ maxHalfWidth: 50 }), EISC: () => pw.eisc({ order: 2 }), OSC: FILTERS.OSC, EPO: FILTERS.EPO, "GLSW(grouped)": FILTERS["GLSW(grouped)"], "GroupCenter(within)": () => pw.groupCenterStep(),
 };
+const RESHAPED = {
+  SPASelector: UNSUPERVISED.SPASelector, "CARSSelector(groups)": SCREENED["CARSSelector(groups)"], PCA: () => pw.pca({ numComponents: 3 }), FeatureUnion: () => pw.featureUnion([["spectra", pw.snv()], ["scores", pw.pca({ numComponents: 3 })]]),
+};
 const rowFolds = y.map((_, i) => 1 + (i % 3));
 for (const [step, expected] of Object.entries(reference.intervals)) {
   const search = (steps) => pw.intervalPLSSearch(full, { width: 20, components: [1, 2], foldIds: rowFolds, ...steps });
@@ -251,6 +254,25 @@ for (const [step, expected] of Object.entries(reference.intervals)) {
   const own = r.bestEstimator;
   const piped = await pw.pipeline(REFITTED[step](), pw.selectFeatures({ features: r.selected.columns }), pw.pls({ components: r.bestComponents })).fit(full);
   check("    ... bestEstimator is the pipeline of the step, the window and pls()", same(outputs(await own.predict(full)), outputs(await piped.predict(full))));
+}
+
+for (const [step, expected] of Object.entries(reference.mccv)) {
+  const make = () => pw.pipeline((REFITTED[step] ?? RESHAPED[step])(), pw.pls({ components: 2 }));
+  const r = await pw.mccvOutlierMap(make(), full, { numResamples: 20 });
+  const errors = expected.map((_, b) => r.errors.flatMap((row) => (Number.isNaN(row[b]) ? [] : [row[b]])));
+  within(`${step} in mccvOutlierMap, the errors of 20 splits, NumPy`, apart(errors.flat(), expected.flat()), 1e-9);
+}
+{
+  // Whole groups held out: a group centred by its own calibration mean is unseen, so every such split is skipped; by the centroid none is.
+  const run = (mode) => pw.mccvOutlierMap(pw.pipeline(pw.groupCenterStep({ mode }), pw.pls({ components: 2 })), full, { numResamples: 20, groups: true });
+  check("groupCenterStep() with whole groups left out: every split is skipped within groups, none about the centroid", (await run("within")).failedSplits === 20 && (await run("centroid")).failedSplits === 0);
+  const bare = new pw.Dataset({ ...full, groups: undefined });
+  for (const [what, step, code, id] of [["groupCenterStep()", pw.groupCenterStep(), "INVALID_STEP", undefined], ["grouped GLSW", FILTERS["GLSW(grouped)"](), "INVALID_OPTION", "patworks:preprocessing:GroupIDsRequired"]]) {
+    const refused = (run) => run().then(() => null, (e) => e);
+    const error = await refused(() => pw.mccvOutlierMap(pw.pipeline(step, pw.pls({ components: 2 })), bare));
+    const fitted = await refused(() => pw.pipeline(step, pw.pls({ components: 2 })).fit(bare));
+    check(`${what} without groups: refused as in fit() (${code}), not skipped in every split`, error?.code === code && error.details?.id === id && error.message === fitted.message, `${error?.code} ${error?.details?.id}: ${error?.message}`);
+  }
 }
 
 console.log(failures ? `\n${failures} failure(s)\n` : "\nThe combinations hold.\n");

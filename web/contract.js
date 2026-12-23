@@ -512,14 +512,7 @@ export const REFUSALS = {
     applies: isCompound,
     message: (s, _, where) => `${shownName(s)} is not available in ${where}, which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines.`,
   },
-  chainInMccv: {
-    ...unsupported,
-    reason: chainReason,
-    applies: isChained,
-    message: (s, _, where) => `${onlyPlain(s)} is not available in ${where}, which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr().`,
-    upstream: (s) => s.holdsFittedModel,
-    opens: chainOpens,
-  },
+  fittedInMccv: fittedModel("UNSUPPORTED_PIPELINE"),
 
   // ---- the bootstraps
   rowsInBootstrap: {
@@ -749,7 +742,7 @@ export const ROUTES = {
   },
   intervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
   multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
-  mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["chainInMccv"], where: "mccvOutlierMap()", loop: plain },
+  mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
   deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
   batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },

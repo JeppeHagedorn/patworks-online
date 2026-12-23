@@ -1837,45 +1837,45 @@
     "CenteredVectorNormalizer": "54fd41ab 87a112d9 eac9faf5 ede981c5 ede981c5 571b1cf3 1da4e0a5 587ea0f9 6df82609 de8c29d2 b7b0486b 4244ea1e b1de6662 a4424128 a4424128 30819b1c",
     "ConstantBaseline": "1d60e1a8 bb7940bb a8cd070b 5d4e4339 5d4e4339 73997743 2ea98b32 3b8f4ec4 b333bd62 47da113d 1239378a 1629746e 3c48b2f1 c3b62873 c3b62873 9392ace3",
     "ReferenceBaseline": "eaac19a1 84b276f2 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 20e565f0 a95124a8 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
-    "SplineBaseline": "a97678a9 478ad30b e7b750ac 5d4e4339 5d4e4339 73997743 5f04b1c8 baf397b9 84bf3230 !79538ea2 !1bebd40b !ae628225 3c48b2f1 !391eb51b 63df66e2 5a0c3b26",
-    "IModPolyBaseline": "3a49a940 dc1fb714 ec6b560f 5d4e4339 5d4e4339 73997743 355bd374 d09a0f8b a492325d !3d6948bc !338ee0cd !b9eb7537 e4ec467f !391eb51b 8aecf70c 4a6f13c3",
-    "SNIPBaseline": "11382956 09083645 42eb7447 5d4e4339 5d4e4339 73997743 d9d38e14 57653af5 17b63ca8 !83b92737 !2987ab72 !5389f804 105cd77d !391eb51b 62b78577 04f3a9fe",
-    "TopHatBaseline": "8edb6bd6 75b7879d 578c682a 5d4e4339 5d4e4339 73997743 ee31664b 1539ba33 c308babc !f5e19f7f !96eb002a !eb9877cc 8057779f !391eb51b 030faca5 3e8f60c6",
-    "GaussianSmoother": "96cca7d2 a02faaf3 8cd25b84 5d4e4339 5d4e4339 73997743 0d635de4 0d80d328 7baf82ef !a4587c62 !05578fcb !ca8dd365 3c48b2f1 !391eb51b 9533ce58 b85b0b0f",
-    "LOWESSSmoother": "f6bbe967 319f5967 da9b0925 5d4e4339 5d4e4339 73997743 4ddaae73 ac6f002e 6d0715f0 !5bc93cb6 !34b7a78f !6408a8d9 3c48b2f1 !391eb51b df9a8f81 ff94d1da",
-    "PSplineSmoother": "66e44045 489be779 9c205e2b 5d4e4339 5d4e4339 73997743 9e179e6c 6fd924a0 ef6b30b9 !170bbc20 !d8986ef1 !3bc2609b 3c48b2f1 !391eb51b 5a79bad9 7d1983eb",
-    "ModifiedSincFilter": "eaac19a1 84b276f2 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c !af95be66 !84e5b27f !4bdf9769 3c48b2f1 !391eb51b 2f8b5ab1 372286e1",
-    "WaveletDenoiser": "397f6422 bbb9881a 56d8237f 5d4e4339 5d4e4339 73997743 aa2d7767 e92a5301 c941ff85 !59ea8b25 !fe7d2610 !44cbe06a 3c48b2f1 !391eb51b cd214e79 7c5a6cc5",
-    "SIMCADerivative": "53043163 9a0f40f7 45b5a72c 7b7220a7 7b7220a7 1920e763 15364459 281aec7e !b8e99a8d !0a1903b2 !4269c41b !4bff7915 473c5ada !391eb51b 834ae148 10ae77a4",
-    "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 !5da134c2 !5da134c2 6901caca !5da134c2 ac5877db !07b477e8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
-    "EISC(constituents)": "78557b61 eeab1d84 a721a769 d24eb865 d24eb865 0a745699 eff0e9cd b4d2791b e41071b1 !07b477e8 !1c0a9aa9 !86107bc3 89070915 !391eb51b a80418fb e59cecb9",
-    "OPLEC": "!d5e60c72 e354ebda !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !84ed1787 !d5e60c72 !a8773abd !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
-    "SpectralBandFeatures": "!56d1bc32 1251d899 4683e968 5d4e4339 5d4e4339 73997743 d19663ea a309aa8f !2d1fe59f !244f32a0 !e5d72971 !4c96ab1b 5dd03711 !391eb51b 8dc63620 26d291ae",
-    "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !fe9c3d1b !65d15034 !34e53f35 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
-    "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !0fc25751 !65d15034 !0143f213 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
-    "CARSSelector": "37c47be2 !7c185eac 14a2cefc !a333da67 !a333da67 !a333da67 58eb09a5 !832fd4c6 !65d15034 !0694bbc2 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff 3cea6e1a",
-    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !a333da67 !a333da67 !a333da67 23437f1a !832fd4c6 !65d15034 !0694bbc2 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff !784c0437",
-    "MCUVESelector": "f9637c8a !c628652f 40b42d32 !f7aff41c !f7aff41c !f7aff41c d185f221 !4d0a39ed !65d15034 !1f7049f7 !e5457bf6 !eeda6520 !ec57ac2f !96b93ddd !f298b8c2 d1469b80",
-    "SPASelector": "b4a032ea !83424b6f ec4741b0 5d4e4339 5d4e4339 73997743 1cece833 20280a2b !65d15034 !831b6b1f !7cf35d2e !0ac1af28 3c48b2f1 !cc49695c 8252e021 d245f95d",
-    "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !852f836a !852f836a !852f836a 5fb5fb2f !bc31c91f !65d15034 !0e2e6461 !97eb7b58 !e391b282 !749f5cc9 !96b93ddd !d3da60ea d5908fec",
-    "RecursivePLSSelector": "4c048573 !147d0d52 d4b6ec96 !c7b1a489 !c7b1a489 !c7b1a489 70368351 !5fc08e1c !65d15034 !85450a00 !b94de0ad !226ae4df !1ae781b0 !96b93ddd !d9194bb5 b8be99de",
-    "VIPSelector": "!3c345800 !513dcbe2 !4595f289 !390dc9d3 !390dc9d3 !390dc9d3 !65a57121 !760efcc4 !65d15034 !9a705d5e !a3f7adc3 !1660773d f4294f97 !96b93ddd cfbd5799 38f5580d",
-    "SRSelector": "!18318b96 !505b37e2 !ddefd249 !eeb02441 !eeb02441 !eeb02441 !f98fe14f !8b593fa4 !65d15034 !753c99c8 !e1bf24e5 !184bb9e7 3c48b2f1 !96b93ddd 3af8e777 d4e8fdeb",
-    "OSC": "addbb2f4 ef0da74f 11684c83 !eaa46f59 !eaa46f59 !eaa46f59 52182350 !17ec116e 6267eb1b !abc8d38f !0ccbf47b !9ec566b5 !97e859e7 !ab10f6e3 !35458e86 80fd661a",
-    "OPLSFilter": "1b1b632c 4ad2441e d0671d92 !e9ab7078 !e9ab7078 !e9ab7078 d05b894a !31cb810f 7101d9b6 !38ebb028 !d769a294 !907aaed6 !d62675f8 !ab10f6e3 !25fb11f5 41883252",
-    "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !d94d709e !d94d709e !d94d709e ef0cf897 !59321f81 dbf6f56b !9b1a1cb2 !5e00239e !cc7398a8 !00bf5f8a !ab10f6e3 !072972a1 edc6c3f0",
-    "EPO": "76c47834 bc347038 d4ba318b 2900beb3 2900beb3 900222c3 764c2313 ff00e495 295b6bb2 !1bb21b0a !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 9c4d78d2 4e9e4a43",
-    "GLSW": "9336dbb4 4a1059cb 9086c727 2900beb3 2900beb3 900222c3 ea3aad03 343c61d6 bd4a3630 !e26c5acd !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 52e66788 9db2f97c",
-    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f b41e007f 95aef850 2d60163b !e26c5acd !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 c1ee8ea3 !b7c8aace",
-    "GroupCenter(within)": "!0921b59a !0bcb13ce !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !0921b59a !aeb6390a !b1cc7419 !b4134cef d66ebf10 0d856b0c 0d856b0c !cc644392",
-    "GroupCenter(centroid)": "e6395af5 !0bcb13ce bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 21d858e4 !aeb6390a !b1cc7419 !b4134cef 3c48b2f1 f9dd7d2e f9dd7d2e !cc644392",
-    "FittedImputer": "eaac19a1 !e44b878e 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c !72ff0df4 !caf7b719 !5916499f 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
-    "PCA": "8c386525 !ba3ae61e a77ee1fc 5d4e4339 5d4e4339 73997743 1cb98bcf 11646b09 !881a1d3c !0dcbe970 !a009f1da !8091f080 3c48b2f1 !d1a3cc95 ef1af98f e60f3b32",
+    "SplineBaseline": "a97678a9 478ad30b e7b750ac 5d4e4339 5d4e4339 73997743 5f04b1c8 baf397b9 84bf3230 8af58918 !1bebd40b !ae628225 3c48b2f1 !391eb51b 63df66e2 5a0c3b26",
+    "IModPolyBaseline": "3a49a940 dc1fb714 ec6b560f 5d4e4339 5d4e4339 73997743 355bd374 d09a0f8b a492325d e9c72d5f !338ee0cd !b9eb7537 e4ec467f !391eb51b 8aecf70c 4a6f13c3",
+    "SNIPBaseline": "11382956 09083645 42eb7447 5d4e4339 5d4e4339 73997743 d9d38e14 57653af5 17b63ca8 ee6c8c7b !2987ab72 !5389f804 105cd77d !391eb51b 62b78577 04f3a9fe",
+    "TopHatBaseline": "8edb6bd6 75b7879d 578c682a 5d4e4339 5d4e4339 73997743 ee31664b 1539ba33 c308babc 335db6ab !96eb002a !eb9877cc 8057779f !391eb51b 030faca5 3e8f60c6",
+    "GaussianSmoother": "96cca7d2 a02faaf3 8cd25b84 5d4e4339 5d4e4339 73997743 0d635de4 0d80d328 7baf82ef d08a4238 !05578fcb !ca8dd365 3c48b2f1 !391eb51b 9533ce58 b85b0b0f",
+    "LOWESSSmoother": "f6bbe967 319f5967 da9b0925 5d4e4339 5d4e4339 73997743 4ddaae73 ac6f002e 6d0715f0 3ffb62a8 !34b7a78f !6408a8d9 3c48b2f1 !391eb51b df9a8f81 ff94d1da",
+    "PSplineSmoother": "66e44045 489be779 9c205e2b 5d4e4339 5d4e4339 73997743 9e179e6c 6fd924a0 ef6b30b9 8a438560 !d8986ef1 !3bc2609b 3c48b2f1 !391eb51b 5a79bad9 7d1983eb",
+    "ModifiedSincFilter": "eaac19a1 84b276f2 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 !84e5b27f !4bdf9769 3c48b2f1 !391eb51b 2f8b5ab1 372286e1",
+    "WaveletDenoiser": "397f6422 bbb9881a 56d8237f 5d4e4339 5d4e4339 73997743 aa2d7767 e92a5301 c941ff85 a5ec4ba2 !fe7d2610 !44cbe06a 3c48b2f1 !391eb51b cd214e79 7c5a6cc5",
+    "SIMCADerivative": "53043163 9a0f40f7 45b5a72c 7b7220a7 7b7220a7 1920e763 15364459 281aec7e !b8e99a8d 4826cfa5 !4269c41b !4bff7915 473c5ada !391eb51b 834ae148 10ae77a4",
+    "EISC": "03be6cef a25d2f62 ed3c096b !5da134c2 !5da134c2 !5da134c2 6901caca !5da134c2 ac5877db cec83ee8 !1c0a9aa9 !86107bc3 !0e608fe3 !391eb51b !cb57db01 50e2a3d3",
+    "EISC(constituents)": "78557b61 eeab1d84 a721a769 d24eb865 d24eb865 0a745699 eff0e9cd b4d2791b e41071b1 becf927c !1c0a9aa9 !86107bc3 89070915 !391eb51b a80418fb e59cecb9",
+    "OPLEC": "!d5e60c72 e354ebda !d5e60c72 !84ed1787 !84ed1787 !84ed1787 !a8ac0f44 !84ed1787 !d5e60c72 632d70fb !78f16eb8 !bba38642 !1efa5314 !391eb51b !d9830916 3b0586ef",
+    "SpectralBandFeatures": "!56d1bc32 1251d899 4683e968 5d4e4339 5d4e4339 73997743 d19663ea a309aa8f !2d1fe59f 17b60be5 !e5d72971 !4c96ab1b 5dd03711 !391eb51b 8dc63620 26d291ae",
+    "FoldPLSSelector": "e8e7623b !89959a69 112f28ba !fe215e6e !fe215e6e !fe215e6e b34a3293 !fe9c3d1b !65d15034 bd4adcb2 !5dad6ee4 !796c7cde !dc403d2d !96b93ddd !7d91b604 f48731d1",
+    "IntervalPLSSelector": "6561099e !bd2f17ab 431e073a !2d3e4728 !2d3e4728 !2d3e4728 73954b80 !0fc25751 !65d15034 6a167789 !9220227a !be4a86e4 !1ee719bb !96b93ddd !362a61de cccd588e",
+    "CARSSelector": "37c47be2 !7c185eac 14a2cefc !a333da67 !a333da67 !a333da67 58eb09a5 !832fd4c6 !65d15034 c5e6443c !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff 3cea6e1a",
+    "CARSSelector(groups)": "6889b778 !7c185eac b44aa1d9 !a333da67 !a333da67 !a333da67 23437f1a !832fd4c6 !65d15034 654444b1 !7318de2f !83957699 !5224d892 !96b93ddd !ba9648ff !784c0437",
+    "MCUVESelector": "f9637c8a !c628652f 40b42d32 !f7aff41c !f7aff41c !f7aff41c d185f221 !4d0a39ed !65d15034 b6c818db !e5457bf6 !eeda6520 !ec57ac2f !96b93ddd !f298b8c2 d1469b80",
+    "SPASelector": "b4a032ea !83424b6f ec4741b0 5d4e4339 5d4e4339 73997743 1cece833 20280a2b !65d15034 12cec017 !7cf35d2e !0ac1af28 3c48b2f1 !cc49695c 8252e021 d245f95d",
+    "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !852f836a !852f836a !852f836a 5fb5fb2f !bc31c91f !65d15034 7605af66 !97eb7b58 !e391b282 !749f5cc9 !96b93ddd !d3da60ea d5908fec",
+    "RecursivePLSSelector": "4c048573 !147d0d52 d4b6ec96 !c7b1a489 !c7b1a489 !c7b1a489 70368351 !5fc08e1c !65d15034 b004d411 !b94de0ad !226ae4df !1ae781b0 !96b93ddd !d9194bb5 b8be99de",
+    "VIPSelector": "!3c345800 !513dcbe2 !4595f289 !390dc9d3 !390dc9d3 !390dc9d3 !65a57121 !760efcc4 !65d15034 !213dbb2b !a3f7adc3 !1660773d f4294f97 !96b93ddd cfbd5799 38f5580d",
+    "SRSelector": "!18318b96 !505b37e2 !ddefd249 !eeb02441 !eeb02441 !eeb02441 !f98fe14f !8b593fa4 !65d15034 !0b470ed9 !e1bf24e5 !184bb9e7 3c48b2f1 !96b93ddd 3af8e777 d4e8fdeb",
+    "OSC": "addbb2f4 ef0da74f 11684c83 !eaa46f59 !eaa46f59 !eaa46f59 52182350 !17ec116e 6267eb1b f23e4f18 !0ccbf47b !9ec566b5 !97e859e7 !ab10f6e3 !35458e86 80fd661a",
+    "OPLSFilter": "1b1b632c 4ad2441e d0671d92 !e9ab7078 !e9ab7078 !e9ab7078 d05b894a !31cb810f 7101d9b6 ec28748b !d769a294 !907aaed6 !d62675f8 !ab10f6e3 !25fb11f5 41883252",
+    "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !d94d709e !d94d709e !d94d709e ef0cf897 !59321f81 dbf6f56b 01cbfd0e !5e00239e !cc7398a8 !00bf5f8a !ab10f6e3 !072972a1 edc6c3f0",
+    "EPO": "76c47834 bc347038 d4ba318b 2900beb3 2900beb3 900222c3 764c2313 ff00e495 295b6bb2 44d7093f !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 9c4d78d2 4e9e4a43",
+    "GLSW": "9336dbb4 4a1059cb 9086c727 2900beb3 2900beb3 900222c3 ea3aad03 343c61d6 bd4a3630 c4dd5fea !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 52e66788 9db2f97c",
+    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f b41e007f 95aef850 2d60163b d58dceb4 !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 c1ee8ea3 !b7c8aace",
+    "GroupCenter(within)": "!0921b59a !0bcb13ce !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !0921b59a bbd7981c !b1cc7419 !b4134cef d66ebf10 0d856b0c 0d856b0c !cc644392",
+    "GroupCenter(centroid)": "e6395af5 !0bcb13ce bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 21d858e4 d6830784 !b1cc7419 !b4134cef 3c48b2f1 f9dd7d2e f9dd7d2e !cc644392",
+    "FittedImputer": "eaac19a1 !e44b878e 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 6c57f73c 8a5511c0 !caf7b719 !5916499f 3c48b2f1 2f8b5ab1 2f8b5ab1 372286e1",
+    "PCA": "8c386525 !ba3ae61e a77ee1fc 5d4e4339 5d4e4339 73997743 1cb98bcf 11646b09 !881a1d3c 11469cfb !a009f1da !8091f080 3c48b2f1 !d1a3cc95 ef1af98f e60f3b32",
     "PCA(em)": "!ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8 !ab9bcef8",
-    "ColumnTransformer": "8e418c30 3f88a77f 17b190be ef1edf1e ef1edf1e 70ea0959 b45d0520 3bb178cc !486ae723 !1c6c2765 !5f93d809 !3f7934bf aea13116 !3048137e 7d9fdb07 050ea9b6",
-    "FeatureUnion": "cc2fa949 !8f63f73f e2dd4116 026883d5 026883d5 571b1cf3 4de3024b 2e4dccb3 !e40ab94d !2e4a6c85 !0db1b029 !e20ea41f bc904087 !e98a9546 492c17c1 99f2d30e",
-    "FeatureUnion(y)": "56f037c2 !8a422488 a9a1bc6a !1aae7927 !1aae7927 !1aae7927 0544c4a2 !9aebe886 !e40ab94d !2e4a6c85 !fb4cfd6f !03fd4859 !7905023e !43b99d11 !623fd553 9ab780ed",
-    "FeatureUnion(VIPSelector)": "!37217b67 !4c2cdf57 !53e6f3f8 !3084cc9e !3084cc9e !3084cc9e !314f0e74 !2046d751 !e40ab94d !2e4a6c85 !7834da94 !bf3599ee f4294f97 !98416b76 cfbd5799 38f5580d",
+    "ColumnTransformer": "8e418c30 3f88a77f 17b190be ef1edf1e ef1edf1e 70ea0959 b45d0520 3bb178cc !486ae723 48070b75 !5f93d809 !3f7934bf aea13116 !3048137e 7d9fdb07 050ea9b6",
+    "FeatureUnion": "cc2fa949 !8f63f73f e2dd4116 026883d5 026883d5 571b1cf3 4de3024b 2e4dccb3 !e40ab94d 5f91ce32 !0db1b029 !e20ea41f bc904087 !e98a9546 492c17c1 99f2d30e",
+    "FeatureUnion(y)": "56f037c2 !8a422488 a9a1bc6a !1aae7927 !1aae7927 !1aae7927 0544c4a2 !9aebe886 !e40ab94d 9d5621b7 !fb4cfd6f !03fd4859 !7905023e !43b99d11 !623fd553 9ab780ed",
+    "FeatureUnion(VIPSelector)": "!37217b67 !4c2cdf57 !53e6f3f8 !3084cc9e !3084cc9e !3084cc9e !314f0e74 !2046d751 !e40ab94d !ed73c6da !7834da94 !bf3599ee f4294f97 !98416b76 cfbd5799 38f5580d",
     "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !16aa3205 !420a0234 !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !c3568f15"
    }
   },
@@ -2310,11 +2310,6 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but DirectOrthogonalization learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
-  "0143f213": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "IntervalPLSSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "01aee166": {
    "code": "NON_FINITE",
    "id": "MATLAB:validators:mustBeFinite",
@@ -2345,11 +2340,6 @@
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r1: 11 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
-  "0694bbc2": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "CARSSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "072972a1": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -2364,11 +2354,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "IntervalPLSSelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "07b477e8": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EISC is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "07d22dca": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2390,15 +2375,15 @@
    "id": null,
    "message": "permutationTest needs a workflow: a regression pipeline template (ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls()), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got a classification pipeline (simca()) (it permutes the reference values; classification pipelines are not taken)."
   },
-  "0a1903b2": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "SIMCADerivative is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "0ac1af28": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "SPASelector is not available in batchMonitor(), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
+  },
+  "0b470ed9": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every model and pipeline step must be unfitted in mccvOutlierMap(): SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "0b49ef41": {
    "code": "FLAT_SPECTRUM",
@@ -2434,16 +2419,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "featureUnion() is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines."
-  },
-  "0dcbe970": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "PCA is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
-  "0e2e6461": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "CovSelSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "0e608fe3": {
    "code": "INVALID_OPTION",
@@ -2555,11 +2530,6 @@
    "id": null,
    "message": "AddNoise is an augmenter, not a step of screenPLS: augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
   },
-  "170bbc20": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "PSplineSmoother is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "17ec116e": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2595,11 +2565,6 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but RecursivePLSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
-  "1bb21b0a": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "1bebd40b": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2609,11 +2574,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "EISC is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
-  },
-  "1c6c2765": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "ColumnTransformer is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "1c8c8857": {
    "code": "INVALID_STEP",
@@ -2655,11 +2615,6 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but OPLEC learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (the other baselines and smoothers learn no references and may stay)."
   },
-  "1f7049f7": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "MCUVESelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "1fbfbaf3": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -2669,6 +2624,11 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"held\": Every model and pipeline step must be unfitted in screenPLSDA: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "213dbb2b": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every model and pipeline step must be unfitted in mccvOutlierMap(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
   },
   "224bc951": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2704,11 +2664,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: Branch \"picked__inner\": CARSSelector is not available in plsda(), where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "244f32a0": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "SpectralBandFeatures is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "25fb11f5": {
    "code": "INVALID_OPTION",
@@ -2764,11 +2719,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "2e4a6c85": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FeatureUnion is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "2edcf383": {
    "code": "NON_FINITE_OUTPUT",
@@ -2865,11 +2815,6 @@
    "id": null,
    "message": "plsda() with 8 components needs at least that many rows and variables in every training fold; fold 1 of 2 gives min(5, 26) = 5. null"
   },
-  "34e53f35": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FoldPLSSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "35458e86": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -2894,11 +2839,6 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in crossValidate(): vipselector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
-  },
-  "38ebb028": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OPLSFilter is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "390dc9d3": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2939,11 +2879,6 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": "patworks:regression:TooManyComponents",
    "message": "Fitting without fold 1 of 2 (r 5, r 6, r 7, … 31 rows): NumComponents may not exceed the feature count or the training sample count minus one. (patworks:regression:TooManyComponents) {\"id\":\"patworks:regression:TooManyComponents\",\"fold\":0}"
-  },
-  "3d6948bc": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "IModPolyBaseline is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "3ec83582": {
    "code": "NON_FINITE_OUTPUT",
@@ -3225,20 +3160,10 @@
    "id": null,
    "message": "IntervalPLSSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
-  "59ea8b25": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "WaveletDenoiser is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "5a6547ee": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OSC is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
-  },
-  "5bc93cb6": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "LOWESSSmoother is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "5c86cb5e": {
    "code": "FLAT_SPECTRUM",
@@ -3390,11 +3315,6 @@
    "id": null,
    "message": "Unknown step \"Foo\". Known steps: SNV, MSC, SavGol, NorrisWilliamsDerivative, PolynomialBaseline, LinearBaseline, VectorNormalizer, RangeNormalizer, StandardScaler, ParetoScaler, MeanCenter, NonNegativeClip, MeanFilter, MedianFilter, IntensityConverter, IndexSelector, RangeSelector, AsLS, ArPLS, AirPLS, WhittakerFilter, EMSC, RNV, RubberbandBaseline, HampelFilter, BandNormalizer, PeakNormalizer, MinMaxScaler, VastScaler, PoissonScaler, BlockScaler, FeatureModeScaler, PQN, SubsetSNV, CenteredVectorNormalizer, ConstantBaseline, ReferenceBaseline. (patworks:preprocessing:UnknownStep)"
   },
-  "72ff0df4": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "FittedImputer is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "730d18f2": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3424,11 +3344,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [NON_FINITE_OUTPUT]: Fitting without GroupLabels \"g2\": OPLEC gave NaN or infinite values in row r8: 6 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput) (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "753c99c8": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "SRSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "754a986b": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3474,11 +3389,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "Branch \"picked__inner\": selectSamples measures the spectra alone, but CARSSelector learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
-  },
-  "79538ea2": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "SplineBaseline is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "796c7cde": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3560,11 +3470,6 @@
    "id": "patworks:decomposition:TooManyComponents",
    "message": "NumComponents must not exceed min(samples,features). (patworks:decomposition:TooManyComponents)"
   },
-  "831b6b1f": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "SPASelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "832fd4c6": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3584,11 +3489,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: MCUVESelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "83b92737": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "SNIPBaseline is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "84bda0c8": {
    "code": "CV_FAILED",
@@ -3614,11 +3514,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "CovSelSelector is not available in plsdaPathSearch, where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
-  },
-  "85450a00": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "RecursivePLSSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "856a531d": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3810,11 +3705,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: cls() with pureSpectra cannot follow pca(): the pure spectra stand at the wavelengths of the data, and pca() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "9a705d5e": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "VIPSelector is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "9a879c31": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -3829,11 +3719,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "Branch \"picked__inner\": CARSSelector is not available in screenPLSDA, where no selector is refitted (PATworks' selectors refuse class labels): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
-  },
-  "9b1a1cb2": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "DirectOrthogonalization is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "9ddfb67a": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3895,11 +3780,6 @@
    "id": null,
    "message": "VIPSelector is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
   },
-  "a4587c62": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GaussianSmoother is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "a6af8348": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3919,11 +3799,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: DirectOrthogonalization is not available in plsda(): it learns its directions from a numeric response, and a plsda() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "a8773abd": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OPLEC is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "a8ac0f44": {
    "code": "NON_FINITE_OUTPUT",
@@ -3960,11 +3835,6 @@
    "id": "MATLAB:validators:mustBeFinite",
    "message": "pca() with missingX: \"em\" cannot be a step yet: the steps before and after it take complete spectra only. Fill the gaps in the first step (fittedImputerStep), or fit it on its own with pw.pca(...).fit(dataset). (MATLAB:validators:mustBeFinite)"
   },
-  "abc8d38f": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OSC is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "ac68e975": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3975,11 +3845,6 @@
    "id": null,
    "message": "SplineBaseline is not available in batchMonitor(), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
   },
-  "aeb6390a": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GroupCenter is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "aec323e6": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3989,11 +3854,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "GLSW is not available in batchMonitor(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
-  "af95be66": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "ModifiedSincFilter is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "afcd0ac3": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4505,11 +4365,6 @@
    "id": null,
    "message": "featureUnion() is not available in batchMonitor(), which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines."
   },
-  "e26c5acd": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
   "e274b0a8": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4660,6 +4515,11 @@
    "id": null,
    "message": "CovSelSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
+  "ed73c6da": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Branch \"held\": Every model and pipeline step must be unfitted in mccvOutlierMap(): VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
   "ed86c645": {
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
@@ -4714,11 +4574,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "patworks.preprocessing.OSC is not available in plsdaPathSearch: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
-  "f5e19f7f": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "TopHatBaseline is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
   "f7215ce8": {
    "code": "COMPONENTS_UNAVAILABLE",
