@@ -2155,7 +2155,15 @@ function focusLater(target) {
 // or two buttons) is refused with a word, so that one decision gives one log
 // entry.
 const curationPending = new Map();
+// A decision refused while a split was being applied or left: said again once the other roles are on screen (switchStudy empties the line).
+let refusedInSplit = "";
 async function once(id, what, decide) {
+  // A split takes the exclusions it was asked for with it: a decision made meanwhile would stay with the roles being left.
+  if (splitBusy) {
+    refusedInSplit = `Not recorded (${what} of ${id}): ${ROWS_CHANGING}; try again in a moment. Nothing changed.`;
+    curationStatus(refusedInSplit);
+    return false;
+  }
   const key = `${info().key}\n${id}`;
   if (curationPending.has(key)) {
     curationStatus(`Still recording ${id}'s ${curationPending.get(key)}…`);
@@ -4746,9 +4754,16 @@ function saveAnalysis() {
  * is compared with the logs the one before it left), also after one that failed.
  */
 function openAnalysis(file) {
+  if (splitBusy) {
+    $("file-status").textContent = `${file.name} was not opened: ${ROWS_CHANGING}; open it again in a moment. Nothing changed.`;
+    return Promise.resolve();
+  }
   const opening = Promise.allSettled([...openings])
     .then(() => openAnalysisNow(file))
-    .finally(() => openings.delete(opening));
+    .finally(() => {
+      openings.delete(opening);
+      splitCard?.refresh(); // (its buttons were off while the file was fitted)
+    });
   openings.add(opening);
   return opening;
 }
@@ -8225,9 +8240,7 @@ async function resumeSplitAfterUnblind() {
   const base = splitBase();
   if (fileRecordHidden(base.info.key) || !activeSplit(base.info.key, { fresh: true })) return;
   if (!activeSplitStudy(base)) return;
-  splitBusy = true;
-  operations++;
-  refreshBusy();
+  setSplitBusy(true);
   try {
     // The unblinding is stored in the file's record first (its write waits for the record's lock and is
     // dropped once another study is on screen): if it cannot be stored, the page stays on the file's roles.
@@ -8236,9 +8249,7 @@ async function resumeSplitAfterUnblind() {
     const now = splitBase();
     await switchStudy(now.study, now.dataset, now.info, { keep: true });
   } finally {
-    splitBusy = false;
-    operations--;
-    refreshBusy();
+    setSplitBusy(false);
   }
   if (info().split && info().split.baseKey === base.info.key) $("file-status").textContent = `The file's own test results are no longer blind (in its blind-mode log), so the split chosen in this page for it is back: ${splitWords(info().split)}.`;
 }
@@ -8380,21 +8391,39 @@ function updateSplitLine() {
 // Splits that saved files opened here were made with (by their test ids): what they do to the batches is labelled, not asked about again.
 const offeredSplits = new Set();
 let splitBusy = false;
+const ROWS_CHANGING = "the calibration and test rows are being changed";
+/** Why the calibration and test rows cannot be changed at this moment, or "". (Without a model on screen a split can be left, not applied.) */
+const splitWaits = (noModel) =>
+  openings.size || holdWrites ? "a saved analysis is being opened" : splitBusy ? ROWS_CHANGING : noModel ? "the page is still computing" : "";
 const splitRefusal = (message) => ({ ok: false, message });
+/** Mark the calibration and test rows as being changed (exclusions, restores and files are refused meanwhile), or as changed. */
+function setSplitBusy(on) {
+  splitBusy = on;
+  operations += on ? 1 : -1;
+  refreshBusy();
+  if (on) refusedInSplit = "";
+  else if (refusedInSplit && !$("curation-status").textContent) curationStatus(refusedInSplit);
+}
 /**
  * Run `change` (which stores a change of the split in use for a file) with
  * every lock it needs: the file's own for this, so that one tab at a time
  * chooses its split, then those of the `records` it writes. All are held
  * before anything is stored, and only while the study `from` (its info) is
- * still on screen, with its split still the one in use and the batches it had
+ * still on screen, with its split still the one in use, the exclusions the
+ * change was asked for with (`exclusions`, a curationKey) and the batches it had
  * (which the change was checked against; a fit that was too slow also puts
- * others back): else nothing is, and this resolves to why.
+ * others back): else nothing is, and this resolves to why. The exclusions are
+ * read again in the lock of the study being left, which is therefore among
+ * the locks: a decision may have waited for it, here or in another tab.
  */
-function inSplitTurn(from, baseKey, records, change) {
-  const locks = [`${baseKey}:split`, ...records];
+function inSplitTurn(from, baseKey, records, { exclusions, again }, change) {
+  const locks = [`${baseKey}:split`, ...new Set([from.key, ...records])];
   const next = () => {
     if (locks.length) return withStudyLock(locks.shift(), next);
     if (isElsewhere(from.key)) return ELSEWHERE;
+    const fresh = readRecord(from.key, { fresh: true });
+    if (fresh) holdRecord(combine(fresh, heldRecord(), { storedBlind: true }));
+    if (curationKey(state.excluded, state.excludedRanges) !== exclusions) return `the exclusions changed before it could be stored; ${again}. Nothing changed.`;
     if (info().batches !== from.batches) return "the batches of this study were set again before it could be stored; try again. Nothing changed.";
     return splitInUseHere() ? change() : SPLIT_STALE;
   };
@@ -8436,7 +8465,8 @@ function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
  */
 async function applySplit(def, { blind = true, reason = "", confirmSeen = false, file = null } = {}) {
   if (outdated) return splitRefusal(`Not applied: ${OUTDATED}`);
-  if (!result || holdWrites || splitBusy) return splitRefusal("Not applied: the page is still computing or opening a file; try again in a moment.");
+  const waits = splitWaits(!result);
+  if (waits) return splitRefusal(`Not applied: ${waits}; try again in a moment. Nothing changed.`);
   const split = cleanSplit(def);
   const from = info();
   const base = splitBase();
@@ -8486,9 +8516,8 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     showStorageWarning();
     return splitRefusal(`Not applied: ${NOT_STORED}`);
   }
-  splitBusy = true;
-  operations++;
-  refreshBusy();
+  const exclusions = curationKey(state.excluded, state.excludedRanges);
+  setSplitBusy(true);
   try {
     const divided = await dividedWithoutReason(target, carried);
     if (isElsewhere(from.key)) return splitRefusal(`Not applied: ${ELSEWHERE}`);
@@ -8499,7 +8528,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     let at = null;
     let previewed = 0;
     let left = true;
-    const refused = await inSplitTurn(from, base.info.key, [...(from.split ? [from.key] : []), key], () => {
+    const refused = await inSplitTurn(from, base.info.key, [key], { exclusions, again: "preview again" }, () => {
       if (!seen && familySeen()) return lateWhy(true);
       // This split counts as previewed (a file's split too), and the entry says how many were.
       addNote(base.info.key, "preview", splitDigest(split.testIds));
@@ -8553,9 +8582,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
         `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}`,
     };
   } finally {
-    splitBusy = false;
-    operations--;
-    refreshBusy();
+    setSplitBusy(false);
   }
 }
 
@@ -8564,22 +8591,22 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
   const from = info();
   if (!from.split) return splitRefusal("The file's roles are in use.");
   if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
-  if ((!result && computing) || holdWrites || splitBusy) return splitRefusal("Not restored: the page is still computing or opening a file; try again in a moment.");
+  const waits = splitWaits(!result && computing);
+  if (waits) return splitRefusal(`Not restored: ${waits}; try again in a moment. Nothing changed.`);
   if (!splitInUseHere()) return splitRefusal(`Not restored: ${SPLIT_STALE}`);
   // Leaving a split is always a change after one: logged as seen only when results were seen.
   const seen = familySeen();
   if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);
   if (!secret({ create: true })) return splitRefusal(`Not restored: ${NOT_STORED}`);
-  splitBusy = true;
-  operations++;
-  refreshBusy();
+  const exclusions = curationKey(state.excluded, state.excludedRanges);
+  setSplitBusy(true);
   try {
     const base = from.split.base;
     const baseLog = mergeCurationLogs(readRecord(base.info.key)?.curation, curationRecords.get(base.info.key)?.log);
     const divided = await dividedWithoutReason(base, replayCuration(baseLog, base.study.cal.ids).excluded);
     if (isElsewhere(from.key)) return splitRefusal(`Not restored: ${ELSEWHERE}`);
     if (divided) return splitRefusal(`Not restored: ${askDivided(divided)}`);
-    const refused = await inSplitTurn(from, base.info.key, [from.key], () => {
+    const refused = await inSplitTurn(from, base.info.key, [], { exclusions, again: "try again" }, () => {
       const entries = splitLeftEntries(from, familyNextSeq(base.info.key), new Date().toISOString(), seen, "the file's roles", cleanReason(reason), !seen);
       return entries && commitNow(entries) ? null : notStored();
     });
@@ -8587,9 +8614,7 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
     await switchStudy(base.study, base.dataset, base.info, { keep: true });
     return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.` };
   } finally {
-    splitBusy = false;
-    operations--;
-    refreshBusy();
+    setSplitBusy(false);
   }
 }
 

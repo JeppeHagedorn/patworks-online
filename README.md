@@ -516,7 +516,13 @@ the storage warning says that the entries of that study are only on this
 page, until going back to it stores them. A decision (an exclusion or restore,
 a split applied or left, a summary, the removal of copied entries) is not
 stored once another study is on screen: the page says that nothing changed,
-and why.
+and why. A split takes the exclusions it was asked for with it, so while one is
+applied or left the page refuses exclusions, restores and saved analyses, with
+the reason, and while a saved analysis is opened it refuses to apply or leave a
+split. The split reads the exclusions again inside the lock and is refused if
+they are not those it was asked for (a decision, here or in another tab, was
+still waiting for the log). Two decisions made one after the other are both
+stored, in turn.
 
 The blind state of a record follows one rule, in every write and in what
 every tab shows. A change of the blind state made in a tab (Lock, blind
@@ -6780,7 +6786,9 @@ node tools/check_glucose.mjs
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
 - `tools/check_page_turns.mjs` does two things at once in the page, with the
   worker slowed or a study's log held by another tab: the same saved analysis
-  opened twice, or in two tabs, has its entries in the logs once.
+  opened twice, or in two tabs, has its entries in the logs once; of a split and
+  an exclusion, a restore or a saved analysis that cross, one is refused with the
+  reason and none is lost.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
 - `tools/check_page_core.mjs` checks the core of the page in two or three minutes:

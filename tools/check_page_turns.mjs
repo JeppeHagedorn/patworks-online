@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 // Two things at once in the page, in a browser: what one of them must not do to the other.
 //   - saved analyses opened straight after each other, or in two tabs: the
-//     entries of a file are in the logs once, and one that fails stops none.
+//     entries of a file are in the logs once, and one that fails stops none;
+//   - a split applied or left while a decision about a sample or a range, or a
+//     saved analysis, is under way, and the reverse: one of them is refused
+//     with a reason, never lost. Two decisions still run beside each other, and
+//     two files still queue.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs [--browser=webkit] [--commit=<revision>] [--only=<words of a section>]
 //
@@ -141,6 +145,171 @@ section("saved analyses opened straight after each other", async () => {
     const said = await Promise.all(tabs.map((tab, i) => settled(tab, names[i])));
     for (const tab of tabs) await idle(tab);
     check("the same file in two tabs at once, under two names: every entry is in the logs once, and it is open in both", [before, await kept(tabs[0]), said.map((line) => /^Opened both.*\.json: all 60/.test(line))], [counts.map(() => [0, 0]), wanted, [true, true]]);
+    await context.close();
+  }
+});
+
+// ---------------------------------------------------------------- splits against exclusions and files
+const SPECTRA = Buffer.from([["id", "role", "y", ...Array.from({ length: 12 }, (_, j) => 1000 + 10 * j)].join(","), ...Array.from({ length: 30 }, (_, i) => [`S${i}`, i < 22 ? "calibration" : "test", (i * 7) % 11, ...Array.from({ length: 12 }, (_, j) => Math.sin(i * 1.3 + j) + j * ((i * 7) % 11) * 0.1)].join(","))].join("\n"));
+const openSpectra = async (page, name = "other.csv") => {
+  await page.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: SPECTRA });
+  await page.waitForFunction((file) => document.getElementById("file-status").textContent.startsWith(`Opened ${file}`), name, { timeout: 30000 });
+  await idle(page);
+};
+/** Preview a split of `size` test rows in the card, ready for Apply. */
+const propose = async (page, size) => {
+  if (!(await page.isVisible("#split-test"))) await page.click("#split-toggle");
+  await page.waitForSelector("#split-test");
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await page.fill("#split-test", String(size));
+  await page.dispatchEvent("#split-test", "change");
+  await page.click("#split-preview");
+  await page.waitForSelector("#split-apply:not([hidden])");
+  if (await page.isVisible("#split-confirm")) await page.check("#split-confirm");
+};
+const inUse = (page) => page.evaluate(() => globalThis.patworksPage.split().key);
+/** The other file with a split of 6 test rows in use, its test results seen: the page, and the split's record. */
+const withSplit = async (context) => {
+  const page = await openPage(context, "/?lv=2");
+  await openSpectra(page);
+  await propose(page, 6);
+  await page.click("#split-apply");
+  await page.waitForFunction(() => /^Split applied/.test(document.getElementById("split-status").textContent), null, { timeout: 30000 });
+  await idle(page);
+  await click(page, "reveal");
+  await idle(page);
+  return { page, key: await inUse(page) };
+};
+const excludeRange = (page, from, to) => page.evaluate(([a, b]) => ((document.getElementById("range-from").value = a), (document.getElementById("range-to").value = b), document.getElementById("exclude-range-button").click()), [from, to]);
+/** The decisions stored for every record of the file, by record: "excluded S21", "split left", ... */
+const decisions = (page) => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => /csv-.*:logs:v4$/.test(key)).map(([key, raw]) => [key.slice("patworks-online:".length, -":logs:v4".length), JSON.parse(raw).curation.map((entry) => [entry.action, entry.id ?? entry.range?.join("–")].filter(Boolean).join(" "))])));
+const splitSaid = (page) => page.waitForFunction(() => /^(Split applied|Not applied|Not restored|The file's roles are back|Failed)/.test(document.getElementById("split-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 }).then(() => text(page, "split-status"));
+
+section("a split against exclusions and files", async () => {
+  // A decision waits for the log of the roles in use when the split is asked for: it is stored there, and the split, which was asked for without it, is refused.
+  for (const [what, act, entry] of [
+    ["a sample excluded", (page) => exclude(page, "S0"), "excluded S0"],
+    ["a range excluded", (page) => excludeRange(page, 1020, 1030), "variables excluded 1020–1030"],
+  ]) {
+    for (const [then, prepare, press, said] of [
+      ["another split applied", (page) => propose(page, 7), (page) => click(page, "split-apply"), /^Not applied: the exclusions changed before it could be stored; preview again\. Nothing changed\.$/],
+      ["the file's roles restored", (page) => page.check("#split-confirm"), (page) => click(page, "split-restore"), /^Not restored: the exclusions changed before it could be stored; try again\. Nothing changed\.$/],
+    ]) {
+      const context = await newContext();
+      const { page, key } = await withSplit(context);
+      await prepare(page);
+      const before = await decisions(page);
+      const held = await holder(context, key);
+      const sample = await page.evaluate(() => [...document.getElementById("exclude-id").options].some((option) => option.value === "S0"));
+      await act(page);
+      await press(page);
+      await page.waitForTimeout(300);
+      await held.release();
+      const status = await splitSaid(page);
+      await idle(page);
+      const after = await decisions(page);
+      const added = Object.fromEntries(Object.entries(after).map(([name, list]) => [name === key ? "in use" : name, list.slice(before[name]?.length ?? 0)]).filter(([, list]) => list.length));
+      check(`${what} while its log is held up, then ${then}: the decision is kept, the split refused with the reason`, [sample, added, said.test(status) || status, (await inUse(page)) === key, await page.evaluate(() => globalThis.patworksPage.invariant().ok)], [true, { "in use": [entry] }, true, true, true]);
+      await context.close();
+    }
+  }
+  {
+    // The same, decided in another tab: this one has not heard of it when it has the lock.
+    const context = await newContext();
+    const { page, key } = await withSplit(context);
+    await propose(page, 7);
+    const other = await openPage(context, "/?lv=2");
+    await openSpectra(other);
+    check("(the other tab has the same split)", await inUse(other), key);
+    // (What the browser tells tabs of a write is kept from this one, as if it came late.)
+    await page.evaluate(() => window.addEventListener("storage", (event) => event.stopImmediatePropagation(), true));
+    const held = await holder(context, key);
+    await exclude(other, "S0");
+    await click(page, "split-apply");
+    await page.waitForTimeout(300);
+    await held.release();
+    const status = await splitSaid(page);
+    await idle(page);
+    check("a sample excluded in another tab before the split could be stored: refused, and this tab follows the exclusion", [/^Not applied: the exclusions changed before it could be stored/.test(status) || status, await inUse(page), await excluded(page)], [true, key, ["S0"]]);
+    await context.close();
+  }
+  for (const [what, act, words] of [
+    ["a sample excluded", (page) => exclude(page, "S0"), "exclusion of S0"],
+    ["a sample restored", (page) => page.evaluate(() => document.querySelector('#curation-list button.restore[data-key$="S1"]').click()), "restore of S1"],
+    ["a range excluded", (page) => excludeRange(page, 1020, 1030), "exclusion of 1020–1030"],
+  ]) {
+    // The other way round: the split waits, and a decision is asked for.
+    const context = await newContext();
+    const { page, key } = await withSplit(context);
+    await exclude(page, "S1");
+    await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+    await idle(page);
+    await propose(page, 7);
+    const held = await holder(context, key);
+    await click(page, "split-apply");
+    await page.waitForTimeout(150);
+    await act(page);
+    const said = await text(page, "curation-status");
+    await held.release();
+    const status = await splitSaid(page);
+    await idle(page);
+    const wanted = new RegExp(`^Not recorded \\(${words}.*\\): the calibration and test rows are being changed; try again in a moment\\. Nothing changed\\.$`);
+    const now = await inUse(page);
+    check(`${what} while a split waits for its lock: refused, which the page still says with the new roles; the split is applied`, [wanted.test(said) || said, (await text(page, "curation-status")) === said, /^Split applied/.test(status) || status, now !== key, (await decisions(page))[now].filter((entry) => !entry.startsWith("split")), (await decisions(page))[key].slice(-1)], [true, true, true, true, ["excluded S1"], ["split left"]]);
+    await context.close();
+  }
+  {
+    // A saved analysis of the split in use, asked for while another split waits; and the reverse.
+    const writer = await newContext();
+    const { page: author } = await withSplit(writer);
+    await exclude(author, "S0");
+    await author.waitForFunction(() => globalThis.patworksPage.state().excluded.length);
+    await idle(author);
+    const file = await save(author);
+    await writer.close();
+    const context = await newContext();
+    const { page, key } = await withSplit(context);
+    await propose(page, 7);
+    await page.evaluate(() => {
+      const read = File.prototype.text;
+      File.prototype.text = async function (...args) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        return read.apply(this, args);
+      };
+    });
+    await page.setInputFiles("#analysis-open", analysis(file, "late.json"));
+    await page.waitForTimeout(100);
+    await click(page, "split-apply");
+    const refused = await page.waitForFunction(() => /^Not applied/.exec(document.getElementById("split-status").textContent) && document.getElementById("split-status").textContent, null, { timeout: 500 }).then((said) => said.jsonValue(), () => null);
+    const opened = await settled(page, "late.json");
+    await idle(page);
+    check("a split asked for while a saved analysis is being read: refused with the reason, the file opens on the split in use", [refused, /^Opened late\.json/.test(opened) || opened, await inUse(page), await excluded(page)], ["Not applied: a saved analysis is being opened; try again in a moment. Nothing changed.", true, key, ["S0"]]);
+    check("... and once it is open, the file's roles can be restored", await page.isEnabled("#split-restore"));
+    if (!(await page.isEnabled("#split-restore"))) await page.evaluate(() => document.getElementById("split-confirm").dispatchEvent(new Event("change")));
+    const held = await holder(context, key);
+    await click(page, "split-restore");
+    await page.waitForTimeout(150);
+    await page.setInputFiles("#analysis-open", analysis(file, "later.json"));
+    await page.waitForFunction(() => /^later\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 1500 }).catch(() => {});
+    const said = await text(page, "file-status");
+    await held.release();
+    const status = await splitSaid(page).catch(() => text(page, "split-status"));
+    await idle(page);
+    check("a saved analysis asked for while the file's roles are being restored: not opened, with the reason; the roles are back", [said, /^The file's roles are back/.test(status) || status, (await inUse(page)).includes("~")], ["later.json was not opened: the calibration and test rows are being changed; open it again in a moment. Nothing changed.", true, false]);
+    await context.close();
+  }
+  {
+    // What is not refused: a second decision while the first waits.
+    const context = await newContext();
+    const page = await openPage(context);
+    const held = await holder(context, "beer");
+    await exclude(page, "C7");
+    await exclude(page, "C9");
+    await page.waitForTimeout(200);
+    await held.release();
+    await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 2, null, { timeout: 15000 }).catch(() => {});
+    await idle(page);
+    check("two samples excluded one after the other while the log is held up: both are", await excluded(page), ["C7", "C9"]);
     await context.close();
   }
 });
