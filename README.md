@@ -2110,9 +2110,8 @@ Everywhere that runs plain preprocessing chains a filter is refused
 with `UNSUPPORTED_PIPELINE`, naming the filter and where, when the
 pipeline or call is built: OSC, OPLSFilter and DirectOrthogonalization in
 `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines
-(which take EPO and GLSW: see "Uncertainty and filter completions"),
-`plsdaPathSearch` candidates, the deletion
-refit (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
+and in `plsdaPathSearch` candidates (which take EPO and GLSW: see
+"Uncertainty and filter completions"), every filter in the deletion refit (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
 `batchMonitor`'s `preprocessing`; `preprocess()` refuses them with
 `INVALID_OPTION`, and `selectSamples` refuses OSC, OPLSFilter and
 DirectOrthogonalization (above).
@@ -5767,8 +5766,9 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   pipeline then takes the refitting route, one PLS-DA fit per component
   count) work as with the other steps. OSC, OPLSFilter and
   DirectOrthogonalization, which learn from a numeric response, are refused
-  there (`UNSUPPORTED_PIPELINE`, naming EPO and GLSW as the ones that fit);
-  `plsdaPathSearch` still refuses every filter.
+  there (`UNSUPPORTED_PIPELINE`, naming EPO and GLSW as the ones that fit).
+  `plsdaPathSearch` takes and refuses the same filters: an EPO or GLSW
+  candidate is refitted on every fold and scores as `crossValidate` does.
 - **Filters and smoothers refitted per bootstrap replicate.**
   `bootstrapPLS` and `bootstrapPCA` refit OSC, OPLSFilter, DO, EPO, GLSW
   and the baselines and smoothers on every replicate's rows (repeats
@@ -6709,7 +6709,7 @@ node tools/check_glucose.mjs
   scripts of the filters, the classifiers and CLS) and against every fold
   refitted by hand (difference 0): the orthogonal filters before
   `knnRegression()`, `cls()` and `pacls()`; `spaSelector` before `plsda()`, in
-  `plsdaPathSearch` and `screenPLSDA`; `vipSelector` and `srSelector` before
+  `plsdaPathSearch` and `screenPLSDA`; `epo` and `glsw` in `plsdaPathSearch`; `vipSelector` and `srSelector` before
   the four classifiers (a fit and its predictions).
 - `tools/check_screen_plsda.mjs` runs `screenPLSDA` against NumPy (scores,
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
@@ -7577,10 +7577,9 @@ identifiers. Indices and fold numbers are 0-based.
   SIMCA, k-NN, discriminant analysis) take EPO and GLSW, which learn no
   response, and the bootstraps refit every filter per replicate (see
   "Uncertainty and filter completions"); the filters are not available in
-  `plsdaPathSearch`,
   the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`,
-  or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines and
-  `selectSamples`, and `crossValidate` does not report their warnings per
+  or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines,
+  `plsdaPathSearch` and `selectSamples`, and `crossValidate` does not report their warnings per
   fold. `gridSearch`, `permutationTest` and `nestedValidate` (through
   `gridSearch`) take them in `pls()`, `pcr()` and `mlr()` pipelines as in
   the wave-7 regressors' pipelines: such a candidate is refitted on every

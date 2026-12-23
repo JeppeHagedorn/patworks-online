@@ -489,7 +489,7 @@ export const REFUSALS = {
 
   // ---- lists of steps, and pipelines the engine refits as plain steps
   filterInPlain: { ...unsupported, ...inPlain, applies: isFilter, message: filterWords },
-  filterInPlsdaSearch: { ...unsupported, reason: (s) => (s.response === "numeric" ? "labels" : "chain"), applies: isFilter, message: filterWords, upstream: (s) => s.response === "numeric", opens: (s) => (s.response === "numeric" ? null : "A2 step 7") },
+  filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterWords, upstream: true, opens: null },
   selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: (s) => learnsSelection(s) || s.holdsFittedModel, message: NO_LABELS, upstream: true, opens: null },
   selectorInPlain: { ...unsupported, ...inPlain, applies: isSelector, message: selectorWords("which runs plain preprocessing steps only (no selector is refitted there)") },
   smootherInPlain: {

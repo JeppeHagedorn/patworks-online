@@ -1864,9 +1864,9 @@
     "OSC": "addbb2f4 ef0da74f 11684c83 !eaa46f59 !eaa46f59 !eaa46f59 52182350 !17ec116e !65d15034 !abc8d38f !0ccbf47b !9ec566b5 !97e859e7 !ab10f6e3 !35458e86 80fd661a",
     "OPLSFilter": "1b1b632c 4ad2441e d0671d92 !e9ab7078 !e9ab7078 !e9ab7078 d05b894a !31cb810f !65d15034 !38ebb028 !d769a294 !907aaed6 !d62675f8 !ab10f6e3 !25fb11f5 41883252",
     "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !d94d709e !d94d709e !d94d709e ef0cf897 !59321f81 !65d15034 !9b1a1cb2 !5e00239e !cc7398a8 !00bf5f8a !ab10f6e3 !072972a1 edc6c3f0",
-    "EPO": "76c47834 bc347038 d4ba318b !cd6fb5a6 !cd6fb5a6 !cd6fb5a6 !571bb3bc !81eb6acb !65d15034 !1bb21b0a !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 !ed0d86e5 4e9e4a43",
-    "GLSW": "9336dbb4 4a1059cb 9086c727 !aa009433 !aa009433 !aa009433 !4c265abb !a2ef51ec !65d15034 !e26c5acd !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 !7f4cb522 9db2f97c",
-    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 !aa009433 !aa009433 !aa009433 !4c265abb !a2ef51ec !65d15034 !e26c5acd !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 !7f4cb522 !b7c8aace",
+    "EPO": "76c47834 bc347038 d4ba318b 2900beb3 2900beb3 900222c3 !571bb3bc !81eb6acb !65d15034 !1bb21b0a !cfc852b6 !f8983e70 8bf9f557 !ab10f6e3 !ed0d86e5 4e9e4a43",
+    "GLSW": "9336dbb4 4a1059cb 9086c727 2900beb3 2900beb3 900222c3 !4c265abb !a2ef51ec !65d15034 !e26c5acd !dc4ab979 !af89fbe3 8bf9f557 !ab10f6e3 !7f4cb522 9db2f97c",
+    "GLSW(grouped)": "0e5e6e70 51f93ad0 41b06902 ded60f2d ded60f2d d0d8650f !4c265abb !a2ef51ec !65d15034 !e26c5acd !dc4ab979 !af89fbe3 321c07e5 !ab10f6e3 !7f4cb522 !b7c8aace",
     "GroupCenter(within)": "!0921b59a !0bcb13ce !0921b59a !0921b59a !4e53535d f0b1c339 !0921b59a !0921b59a !65d15034 !aeb6390a !b1cc7419 !b4134cef d66ebf10 0d856b0c !cc038cdd !cc644392",
     "GroupCenter(centroid)": "e6395af5 !0bcb13ce bb24893c 5d4e4339 5d4e4339 73997743 51454466 80c448e5 !65d15034 !aeb6390a !b1cc7419 !b4134cef 3c48b2f1 f9dd7d2e !cc038cdd !cc644392",
     "FittedImputer": "eaac19a1 !e44b878e 17260621 5d4e4339 5d4e4339 73997743 65c6c718 7b6452a0 !65d15034 !72ff0df4 !caf7b719 !5916499f 3c48b2f1 2f8b5ab1 !ac6582d7 372286e1",
@@ -1959,7 +1959,7 @@
     "osc": "5176c32e 2a28a4c0 !102077ce !102077ce !021e7070 !021e7070 d4e5030e 0fd4c69d !49ba5bf9",
     "patworks.preprocessing.OSC": "5176c32e 2a28a4c0 !df0302df !df0302df !e5fe256d !e5fe256d d4e5030e 0fd4c69d !f54340e8",
     "GROUPCENTER, Mode: Within": "!4d452a78 !4d452a78 !4d452a78 !4d452a78 !4d452a78 !d9e25940 !4d452a78 !d9e25940 7f267c81",
-    "glsw, Mode: grouped": "685a6f7a 7a74d297 3c8fe51f 46a3331f 700b93fa 0c2e2b88 d750c535 551efd79 !59f96fb3",
+    "glsw, Mode: grouped": "685a6f7a 7a74d297 3c8fe51f 46a3331f 700b93fa 0c2e2b88 d750c535 551efd79 d0d8650f",
     "eisc": "48be6b30 a5f2b486 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 81a987b3 !5da134c2",
     "patworks.preprocessing.EISC": "48be6b30 a5f2b486 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 81a987b3 !5da134c2",
     "EISC, ConstituentSpectra: …": "d8413413 d5d294d9 e4ef9203 cf6452ae 7cc485da c2aacca2 e0b73644 d2e2de03 0a745699",
@@ -3285,11 +3285,6 @@
    "id": null,
    "message": "WaveletDenoiser is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
-  "59f96fb3": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "glsw is not available in plsdaPathSearch: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "5a6547ee": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4050,11 +4045,6 @@
    "id": "patworks:preprocessing:NonFiniteOutput",
    "message": "OPLEC gave NaN or infinite values in row r21: 2 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
-  "aa009433": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in plsdaPathSearch: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "aa9767bb": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4414,11 +4404,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "DirectOrthogonalization is not available in batchMonitor(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
-  "cd6fb5a6": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in plsdaPathSearch: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "cd8ae7f9": {
    "code": "UNSUPPORTED_PIPELINE",

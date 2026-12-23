@@ -20,12 +20,12 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
             the references and with a fixed library (which is given in the
             space of the filtered spectra, as PATworks takes it).
   classes   three classes by the terciles of y (stable ranks):
-            SPASelector before PLS-DA, the labels and the decision values of
-            every held-out row; VIPSelector and SRSelector, made of a PLS
+            SPASelector, EPO and GLSW before PLS-DA, the labels and the
+            decision values of every held-out row; VIPSelector and SRSelector, made of a PLS
             model of folds 2 and 3, before PLS-DA, SIMCA, k-NN and LDA
             fitted on the same rows: what they say of fold 1.
-  searches  PLS-DA with 1 to 3 components behind SPASelector, on every
-            fold: the pooled balanced accuracy, and the RMSE of the class
+  searches  PLS-DA with 1 to 3 components behind each of those steps, on
+            every fold: the pooled balanced accuracy, and the RMSE of the class
             indicators (predicted by least squares on the scores), averaged
             over the classes.
 """
@@ -106,6 +106,7 @@ def out_of_fold(step, model):
 # The steps that learn from the spectra (and the groups) alone.
 UNSUPERVISED = {
     "SPASelector": lambda a, y, rows: columns(sorted(selectors.spa(a, 6)["projectionOrder"])),
+    **{name: FILTERS[name] for name in ("EPO", "GLSW", "GLSW(grouped)")},
 }
 
 
