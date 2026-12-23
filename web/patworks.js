@@ -2594,6 +2594,53 @@ function splitFoldIds(dataset, split, names) {
     : engineCall("INVALID_SPLIT", () => engine.makeFoldIds(dataset.rows, split.method, split.folds, split.blockSize, split.seed));
 }
 
+/**
+ * How a message names fold `k` of a cross-validation: by the group, the one row
+ * or the number and the first rows it holds out; with `training`, its training
+ * rows ("without ..."); with `quote`, ids that are not plain words in quotes.
+ */
+function foldName(dataset, { split, foldIds, names }, k, { training = false, quote = false } = {}) {
+  const without = training ? "without " : "";
+  if (split.method === "groups") return `${without}${dataset.groupName ?? "group"} "${names[k]}"`;
+  let held = dataset.ids.filter((_, i) => foldIds[i] === k);
+  if (quote) held = held.map((id) => (/^[\w.-]+$/.test(id) ? id : JSON.stringify(id)));
+  if (held.length === 1) return `${without}${held[0]}`;
+  const rows = `${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""}`;
+  return `${training ? "of " : ""}fold ${k + 1} of ${Math.max(...foldIds) + 1} (${without}${rows})`;
+}
+
+/** An engine message that numbers a fold (0-based), naming it. */
+const nameFolds = (message, dataset, folds) =>
+  message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, k) => `${t}raining rows ${foldName(dataset, folds, Number(k), { training: true })}`);
+
+/** How many groups have rows in more than one fold. */
+function groupsAcrossFolds(groups, foldIds) {
+  const foldsOf = new Map();
+  groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
+  return [...foldsOf.values()].filter((folds) => folds.size > 1).length;
+}
+
+/**
+ * The warning that rows of one group are in training and test, or none: for
+ * the folds of a cross-validation ({ split, foldIds, names }; whole groups
+ * held out never do), or for { splits } that are no partition. `what` is
+ * optimistic then.
+ */
+function leakWarnings(dataset, { split, foldIds, names, splits }, what = "this estimate") {
+  const group = dataset.groupName ?? "group";
+  if (splits) {
+    if (!dataset.groups) return [];
+    const leaks = splits.filter(({ trainIndices, testIndices }) => {
+      const test = new Set(testIndices.map((i) => dataset.groups[i]));
+      return trainIndices.some((i) => test.has(dataset.groups[i]));
+    }).length;
+    return leaks ? [`${leaks} of ${splits.length} splits put rows of one ${group} in training and test, so ${what} is optimistic for new groups.`] : [];
+  }
+  if (!names.length || split.method === "groups") return [];
+  const spread = groupsAcrossFolds(dataset.groups, foldIds);
+  return spread ? [`${spread} of ${names.length} groups (${group}) have rows in more than one fold, so ${what} is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`] : [];
+}
+
 /** A pipeline template of any kind (regression, classifier, mixture, neighbours). */
 const isPipelineTemplate = (t) =>
   t instanceof Pipeline || t instanceof ClassifierPipeline || t instanceof MixturePipeline || t instanceof NeighborRegressionPipeline || t instanceof RegressorPipeline || t instanceof EnsembleTemplate;
@@ -2717,20 +2764,7 @@ export function crossValidate(...args) {
     } catch (error) {
       const message = error?.message ?? String(error);
       if (/patworks:preprocessing:/.test(message)) throw preprocessError(error, dataset);
-      // The engine names a fold by its 0-based index; name what it holds out:
-      // the group, the one row (leave-one-out), or fold k of K with its rows.
-      const numFolds = Math.max(...foldIds) + 1;
-      const named = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
-        const k = Number(index);
-        const held = dataset.ids.filter((_, i) => foldIds[i] === k);
-        const what =
-          split.method === "groups"
-            ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-            : held.length === 1
-              ? `without ${held[0]}`
-              : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-        return `${t}raining rows ${what}`;
-      });
+      const named = nameFolds(message, dataset, { split, foldIds, names });
       throw modelError(named === message ? error : new Error(named), "CV_FAILED");
     }
     try {
@@ -2743,17 +2777,7 @@ export function crossValidate(...args) {
       // Warnings: a row-wise split of grouped data puts rows of one group in
       // several folds (optimistic for new groups); groups whose names differ
       // only in case or leading zeros may be one batch written two ways.
-      const warnings = [];
-      if (names.length && split.method !== "groups") {
-        const foldsOf = new Map();
-        dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-        const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-        if (spread) {
-          warnings.push(
-            `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
-          );
-        }
-      }
+      const warnings = leakWarnings(dataset, { split, foldIds, names });
       // MLR with as many variables as rows interpolates: RMSEC is zero.
       if (last.op === "mlr") {
         const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
@@ -7562,28 +7586,9 @@ function workflowFolds(dataset, options) {
   const { method, folds, blockSize, seed, foldIds: given } = options;
   const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed, foldIds: given }, names.length);
   const foldIds = splitFoldIds(dataset, split, names);
-  const warnings = [];
-  if (names.length && split.method !== "groups") {
-    const foldsOf = new Map();
-    dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-    const spread = [...foldsOf.values()].filter((set) => set.size > 1).length;
-    if (spread) {
-      warnings.push(
-        `${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`,
-      );
-    }
-  }
   const numFolds = Math.max(...foldIds) + 1;
-  return { split, foldIds, names, warnings, numFolds };
+  return { split, foldIds, names, warnings: leakWarnings(dataset, { split, foldIds, names }), numFolds };
 }
-
-/** Whether a fold puts rows of one group in training and test. */
-const splitsGroups = (dataset, foldIds) => {
-  if (!dataset.groups) return false;
-  const folds = new Map();
-  dataset.groups.forEach((group, i) => folds.set(group, (folds.get(group) ?? new Set()).add(foldIds[i])));
-  return [...folds.values()].some((set) => set.size > 1);
-};
 
 /** The split record of a result: resolved options, fold ids, group names. */
 const splitRecord = (plan) => ({
@@ -7598,19 +7603,7 @@ function engineFailure(error, fallback, dataset, plan) {
   if (error instanceof PatworksError) return error;
   let message = error?.message ?? String(error);
   if (/patworks:preprocessing:/.test(message)) return preprocessError(error, dataset);
-  if (plan) {
-    message = message.replace(/(t)raining rows of fold (\d+) \(0-based\)/gi, (_, t, index) => {
-      const k = Number(index);
-      const held = dataset.ids.filter((_, i) => plan.foldIds[i] === k);
-      const what =
-        plan.split.method === "groups"
-          ? `without ${dataset.groupName ?? "group"} "${plan.names[k]}"`
-          : held.length === 1
-            ? `without ${held[0]}`
-            : `of fold ${k + 1} of ${plan.numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-      return `${t}raining rows ${what}`;
-    });
-  }
+  if (plan) message = nameFolds(message, dataset, plan);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
   if (id && WORKFLOW_CODES[id]) return new PatworksError(WORKFLOW_CODES[id], message, { id });
   return metricsError(new Error(message), fallback);
@@ -8220,7 +8213,7 @@ export async function nestedValidate(search, dataset, options = {}) {
   const weights = rowWeights(o.weights, dataset.rows, "patworks:metrics:InvalidWeights");
   const plan = workflowFolds(dataset, o);
   const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", 'Training and validation rows must not share a group at either level. Hold out whole groups with { method: "groups" }.');
-  if (splitsGroups(dataset, plan.foldIds)) throw leak();
+  if (dataset.groups && groupsAcrossFolds(dataset.groups, plan.foldIds)) throw leak();
 
   // A metric's value for one set of rows (allowNaN: an undefined fold
   // score is accepted when pooled, as PATworks' scoreOuter does).
@@ -8250,7 +8243,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     const innerPlan = innerDesign
       ? workflowFolds(train, { foldIds: await innerDesign(train, trainRows, context, Math.min(numInnerFolds, units)) })
       : workflowFolds(train, { method, folds: innerFolds, blockSize: inner.blockSize, seed });
-    if (splitsGroups(train, innerPlan.foldIds)) throw leak();
+    if (train.groups && groupsAcrossFolds(train.groups, innerPlan.foldIds)) throw leak();
     const innerOptions =
       innerPlan.split.method === "foldIds"
         ? { foldIds: Array.from(innerPlan.foldIds) }
@@ -9301,14 +9294,6 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     pooledRows.forEach((i, j) => (inOrder[i] = pooledValues[j]));
     predictions = new Predictions(dataset.ids.slice(), inOrder, dataset.responseName, dataset.responseUnit);
   }
-  const warnings = [];
-  if (dataset.groups) {
-    const leaks = design.splits.filter((s) => {
-      const test = new Set(s.testIndices.map((i) => dataset.groups[i]));
-      return s.trainIndices.some((i) => test.has(dataset.groups[i]));
-    }).length;
-    if (leaks) warnings.push(`${leaks} of ${design.splits.length} splits put rows of one ${dataset.groupName ?? "group"} in training and test, so this estimate is optimistic for new groups.`);
-  }
   return {
     method: "splits",
     numSplits: design.splits.length,
@@ -9322,7 +9307,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     splitPredictions,
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
-    warnings,
+    warnings: leakWarnings(dataset, design),
   };
 }
 
@@ -9413,7 +9398,7 @@ function foldSplits(foldIds) {
 function plsdaPathSplits(dataset, options, names) {
   if (options.splits === undefined) {
     const split = resolveSplit(dataset.rows, options, names.length);
-    return { split, foldIds: classFolds(dataset, split, names), design: null };
+    return { split, foldIds: splitFoldIds(dataset, split, names), design: null };
   }
   for (const key of ["method", "folds", "blockSize", "seed", "foldIds"]) {
     if (options[key] !== undefined) throw splitError("patworks:modelSelection:AmbiguousSplits", `Supply Splits or the split options (${key}), not both.`);
@@ -11198,22 +11183,6 @@ function classScoring(name) {
   return definition.name;
 }
 
-/** Fold ids of `dataset` for resolved split options (as crossValidate). */
-function classFolds(dataset, split, names) {
-  return splitFoldIds(dataset, split, names);
-}
-
-/** The groups-across-folds warning of crossValidate, for these fold ids. */
-function groupWarnings(dataset, split, foldIds, names) {
-  if (!names.length || split.method === "groups") return [];
-  const foldsOf = new Map();
-  dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-  const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-  return spread
-    ? [`${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so this estimate is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`]
-    : [];
-}
-
 /** Run the engine's path search; `search.free()` is the caller's. */
 function runClassSearch(dataset, candidates, components, foldIds, model, settings) {
   const classes = requireClasses(dataset, "PLS-DA cross-validation");
@@ -11272,7 +11241,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
   requireClasses(dataset, "crossValidate of plsda()");
-  const foldIds = classFolds(dataset, split, names);
+  const foldIds = splitFoldIds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
   // The engine's PLS-DA path search takes plain steps only.
   if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan);
@@ -11285,7 +11254,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: groupWarnings(dataset, split, foldIds, names),
+      warnings: leakWarnings(dataset, { split, foldIds, names }),
       numFolds: summary.numFolds,
       foldIds: Array.from(foldIds),
       scoring,
@@ -11361,7 +11330,7 @@ function crossValidateClassesByRefit(template, dataset, split, foldIds, names, s
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
+    warnings: leakWarnings(dataset, { split, foldIds, names }),
     numFolds,
     foldIds: Array.from(foldIds),
     scoring,
@@ -11487,7 +11456,7 @@ export function plsdaPathSearch(...args) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: foldIds ? groupWarnings(dataset, split, foldIds, names) : [],
+      warnings: foldIds ? leakWarnings(dataset, { split, foldIds, names }) : [],
       numFolds: summary.numFolds,
       foldIds: foldIds ? Array.from(foldIds) : null,
       scoring: summary.scoring,
@@ -12084,17 +12053,6 @@ function neighborsOf(fitted, dataset) {
   }
 }
 
-/** How an error message names the training rows of fold `k` (ids quoted when not plain words). */
-function foldWhat(dataset, split, foldIds, names, k) {
-  const held = dataset.ids.filter((_, i) => foldIds[i] === k).map((id) => (/^[\w.-]+$/.test(id) ? id : JSON.stringify(id)));
-  const numFolds = Math.max(...foldIds) + 1;
-  return split.method === "groups"
-    ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-    : held.length === 1
-      ? `without ${held[0]}`
-      : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
-}
-
 /**
  * Fit `template` on every training fold and predict the held-out rows:
  * `onFold(predictions, testPositions)` per fold. Errors name the fold.
@@ -12112,7 +12070,7 @@ async function refitFolds(template, dataset, split, foldIds, names, onFold) {
       onFold(await fitted.predict(dataset.take(test)), test);
     } catch (error) {
       if (!(error instanceof PatworksError)) throw error;
-      throw new PatworksError(error.code, `Training rows ${foldWhat(dataset, split, foldIds, names, k)}: ${error.message}`, error.details);
+      throw new PatworksError(error.code, `Training rows ${foldName(dataset, { split, foldIds, names }, k, { training: true, quote: true })}: ${error.message}`, error.details);
     } finally {
       fitted?.dispose();
     }
@@ -12151,7 +12109,7 @@ async function crossValidateNative(template, dataset, options, plan) {
   const split = resolveSplit(dataset.rows, options, names.length);
   const truth = requireClasses(dataset, `crossValidate of ${template.steps[template.steps.length - 1].op}()`);
   checkInput(plan, dataset);
-  const foldIds = classFolds(dataset, split, names);
+  const foldIds = splitFoldIds(dataset, split, names);
   const classes = classMetric(truth, truth, "accuracy").classOrder;
   const labels = new Array(dataset.rows).fill(null);
   const simcaParts = template.steps[template.steps.length - 1].op === "simca" ? { strict: [], nearest: [], membership: [], rejected: [], ambiguous: [] } : null;
@@ -12175,7 +12133,7 @@ async function crossValidateNative(template, dataset, options, plan) {
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
   });
   const metrics = nativeScores(truth, labels);
-  const warnings = groupWarnings(dataset, split, foldIds, names);
+  const warnings = leakWarnings(dataset, { split, foldIds, names });
   let simcaCounts = {};
   if (simcaParts) {
     const notAssigned = labels.filter((l) => l === null).length;
@@ -12308,14 +12266,14 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   const names = dataset.groupNames();
   const split = resolveSplit(dataset.rows, options, names.length);
   checkInput(plan, dataset);
-  const foldIds = classFolds(dataset, split, names);
+  const foldIds = splitFoldIds(dataset, split, names);
   const values = new Float64Array(dataset.rows);
   await refitFolds(template, dataset, split, foldIds, names, (p, test) => test.forEach((row, j) => (values[row] = p.values[j])));
   const rmse = Math.sqrt(values.reduce((s, v, i) => s + (dataset.y[i] - v) ** 2, 0) / dataset.rows);
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: [...groupWarnings(dataset, split, foldIds, names), ...groupSpellingWarnings(dataset, names)],
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...groupSpellingWarnings(dataset, names)],
     numFolds: Math.max(...foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
@@ -14899,17 +14857,6 @@ function searchRequest(kind, options, extra) {
   return { request: strictJSON(kind, request), recipes, counts };
 }
 
-/** Rows of a group in several folds: the estimate is optimistic for new groups. */
-function searchGroupWarnings(dataset, split, foldIds, names) {
-  if (!names.length || split.method === "groups") return [];
-  const foldsOf = new Map();
-  dataset.groups.forEach((group, i) => foldsOf.set(group, (foldsOf.get(group) ?? new Set()).add(foldIds[i])));
-  const spread = [...foldsOf.values()].filter((folds) => folds.size > 1).length;
-  return spread
-    ? [`${spread} of ${names.length} groups (${dataset.groupName ?? "group"}) have rows in more than one fold, so the search is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`]
-    : [];
-}
-
 /** Run one engine search and the parts of the result both searches share. */
 async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   requireEngine();
@@ -14942,7 +14889,7 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
     ...split,
     foldIds: Array.from(foldIds),
     numFolds: new Set(foldIds).size,
-    warnings: searchGroupWarnings(dataset, split, foldIds, names),
+    warnings: leakWarnings(dataset, { split, foldIds, names }, "the search"),
     width: out.width,
     step: out.step,
     physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
@@ -16290,7 +16237,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
   // The score needs the references, a fixed library or not.
   checkInput(plan, dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
-  const foldIds = classFolds(dataset, split, names);
+  const foldIds = splitFoldIds(dataset, split, names);
   const numFolds = Math.max(...foldIds) + 1;
   const values = new Float64Array(dataset.rows).fill(NaN);
   for (let k = 0; k < numFolds; k++) {
@@ -16304,15 +16251,8 @@ async function crossValidateMixture(template, dataset, options, plan) {
       const out = await fitted.predict(dataset.take(test));
       test.forEach((i, r) => (values[i] = out.values[r]));
     } catch (error) {
-      const held = test.map((i) => dataset.ids[i]);
-      const what =
-        split.method === "groups"
-          ? `without ${dataset.groupName ?? "group"} "${names[k]}"`
-          : held.length === 1
-            ? `without ${held[0]}`
-            : `of fold ${k + 1} of ${numFolds} (without ${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
       const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
-      throw new PatworksError(typed.code === "FIT_FAILED" || typed.code === "PREDICT_FAILED" ? "CV_FAILED" : typed.code, `Training rows ${what}: ${typed.message}`, typed.details);
+      throw new PatworksError(typed.code === "FIT_FAILED" || typed.code === "PREDICT_FAILED" ? "CV_FAILED" : typed.code, `Training rows ${foldName(dataset, { split, foldIds, names }, k, { training: true })}: ${typed.message}`, typed.details);
     } finally {
       fitted?.dispose();
     }
@@ -16329,7 +16269,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: groupWarnings(dataset, split, foldIds, names),
+    warnings: leakWarnings(dataset, { split, foldIds, names }),
     numFolds,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
@@ -17272,13 +17212,7 @@ const isRefitFitted = (model) =>
 /** `error` of fold k (fit or predict), naming what the fold holds out as crossValidate does. */
 function foldFailure(error, stage, k, dataset, plan) {
   const e = error instanceof PatworksError ? error : regressorError(error, stage === "fit" ? "CV_FAILED" : "PREDICT_FAILED");
-  const held = dataset.ids.filter((_, i) => plan.foldIds[i] === k);
-  const what =
-    plan.split.method === "groups"
-      ? `${dataset.groupName ?? "group"} "${plan.names[k]}"`
-      : held.length === 1
-        ? held[0]
-        : `fold ${k + 1} of ${plan.numFolds} (${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""})`;
+  const what = foldName(dataset, plan, k);
   const message = stage === "fit" ? `Fitting without ${what}: ${e.message}` : `Predicting ${what} from the other rows: ${e.message}`;
   return new PatworksError(e.code, message, { ...(e.details ?? {}), fold: k });
 }
