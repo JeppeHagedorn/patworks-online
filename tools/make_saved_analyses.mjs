@@ -40,6 +40,7 @@ const PAGES = {
   "v4-vdv": "a94f57058f1b9253563da24de74bf64a7cc41be6",
   wave9: "3d2b8f1245d1edec95d2113f29488e17226e54c7", // writes every version and feature
   batches: "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead", // version 4 with `batches`
+  given: "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b", // batches given in the page, to a file without a column of them
 };
 
 const exclude = (id, reason) => async (page) => {
@@ -54,6 +55,15 @@ const excludeRange = (from, to) => async (page) => {
   await page.fill("#range-from", String(from));
   await page.fill("#range-to", String(to));
   await page.click("#exclude-range-button");
+  await idle(page);
+};
+const give = (kind, given) => async (page) => {
+  await page.click("#batch-offer");
+  await page.selectOption("#batch-source", kind);
+  await page.waitForSelector(kind === "table" ? 'label[for="batch-table-open"]' : "#batch-given");
+  if (kind === "table") await page.setInputFiles("#batch-table-open", { name: "tanks.csv", mimeType: "text/csv", buffer: Buffer.from(given) });
+  else await page.fill("#batch-given", given);
+  await page.click("#batch-apply"); // (waits until it can be used)
   await idle(page);
 };
 const choose = (id, value) => async (page) => {
@@ -111,6 +121,9 @@ add("batches", "v4-rows", { study: "made-up-batches.csv", steps: [byRow("made up
 add("batches", "v4-shuffled", { study: "made-up-batches.csv", steps: [exclude("M5", "made up"), choose("cv-method", "kfold"), choose("batch-unit", "mean")] }, ["locked"]);
 add("batches", "v4-voet", { study: "made-up-batches.csv", steps: [choose("lv", "vandervoet")] }, [false]);
 add("batches", "v4-classes", { study: "made-up-batches.csv", steps: [choose("class-source", "column"), choose("model", "plsda"), choose("lv", "2")] }, [true]);
+// Batches of 8 rows of the file (their test rows shared), and from a table of ids: 3 batches of 8 calibration rows.
+add("given", "v4-runs", { study: "made-up.csv", steps: [give("runs", "8"), choose("lv", "3")] });
+add("given", "v4-table", { study: "made-up.csv", steps: [give("table", `id,tank\n${Array.from({ length: 32 }, (_, i) => `M${i + 1},${i % 4 === 3 ? "T9" : `T${(i % 4) + 1}`}`).join("\n")}\n`), choose("lv", "3")] });
 
 /** The same kind of spectra in batches: 24 calibration rows in 5 batches of unequal size, 8 test rows in 2. */
 function madeUpBatches() {

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 149 ported, 52 partly ported, 0 in progress, 34 planned, 18 waiting for a real need, 21 excluded, 24 page view, 36 page view in part, 45 no page view yet (of 379).
+Summary: 149 ported, 52 partly ported, 0 in progress, 34 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 379).
 
 The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -454,7 +454,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS` |
 | `shapley` | no page view yet | – | – | its numbers, `permutationShapley` and `permutationImportance`, come in wave 12 |
 | `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response or the class; no mean ± SD |
-| `splits` | no page view yet | – | – | the fold of each sample is only a column of the predictions CSV; the designs: `pw.makeSplits` |
+| `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
 | `transfer` | page view in part | – | – | `index.html#chart-transfer`: one transfer standard at a time, before and after; no mean difference along the axis |
@@ -482,7 +482,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `LoadingsPlot` | no page view yet | – | – | the PCA loadings are only a CSV export; the numbers: `pw.pca` |
 | `OutlierTriagePlot` | page view in part | – | – | `index.html#table-diagnostics`: T², Q, Cook's distance and the triage of every sample, sortable; `index.html#chart-outliers` draws T² against Q without the triage; missing: the map with the samples coloured by their triage and sized by Cook's distance, and its 3-D view |
 | `plotBootstrapCI` | no page view yet | – | – | the numbers: `pw.bootstrapPLS`, `pw.bootstrapPCA` |
-| `plotCVSplits` | no page view yet | – | – | the designs: `pw.makeSplits` |
+| `plotCVSplits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `plotDesignSpace` | no page view yet | – | – | the numbers: `pw.doe.designSpaceMC` |
 | `plotMCCVOutliers` | no page view yet | – | – | the numbers: `pw.mccvOutlierMap` |
 | `plotPairedModelComparison` | no page view yet | – | – | the numbers: `pw.pairedModelComparison` |

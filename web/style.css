@@ -318,7 +318,7 @@ footer strong { color: var(--ink); font-weight: 600; }
   max-width: 260px;
   font-variant-numeric: tabular-nums;
 }
-.tooltip .tip-title { color: var(--ink-2); margin-bottom: 2px; }
+.tooltip .tip-title { color: var(--ink-2); margin-bottom: 2px; white-space: pre-wrap; }
 .tooltip .tip-row { display: flex; align-items: center; gap: 6px; justify-content: space-between; }
 .tooltip .tip-row span { color: var(--ink-2); display: inline-flex; align-items: center; gap: 6px; }
 .tooltip .tip-row strong { font-weight: 600; margin-left: 12px; }
@@ -348,11 +348,49 @@ footer strong { color: var(--ink); font-weight: 600; }
 .batched .row { flex-wrap: wrap; }
 #batch-controls { flex-basis: 100%; }
 #batch-source { max-width: 280px; }
+#batch-offer { height: 44px; }
+.batch-panel { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--axis); padding: 2px 0 2px 10px; }
+.batch-panel[hidden] { display: none; }
+.batch-panel p { margin: 0; }
+.batch-panel input[type="text"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.batch-panel button, .batch-panel label.button { height: 44px; }
+.batch-panel .batch-problem { color: var(--critical); }
 #batch-unit { font-size: 14px; }
 .batch-refusal p { margin: 0 0 8px; overflow-wrap: anywhere; }
 .batch-refusal .row { flex-wrap: wrap; }
 .batch-refusal button { height: 44px; }
 .batch-refusal input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 240px; min-width: 0; max-width: 520px; }
+/* The Batches card: the map scrolls inside it, the folds' names stay at its left. */
+.split-map { display: flex; overflow: auto; max-height: 75vh; position: relative; }
+.split-map svg { flex: none; display: block; font: 11px var(--font); }
+.split-map text { fill: var(--ink-2); white-space: pre; }
+.split-map .map { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.map-folds { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+path.map-train { fill: var(--series-1); opacity: 0.4; }
+path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
+.split-map .held { fill: var(--series-2); }
+.split-map .test { fill: var(--series-3); }
+.split-map .gap { fill: var(--surface); }
+.split-map .excluded { fill: var(--ink-2); }
+.map-selected { fill: none; stroke: var(--ink); stroke-width: 2; }
+.key.map-train { background: var(--series-1); opacity: 0.4; }
+.key.map-held { background: repeating-linear-gradient(135deg, var(--series-2) 0 3px, var(--surface) 3px 4.5px); }
+.key.map-excluded { background: repeating-linear-gradient(45deg, var(--ink-2) 0 1px, var(--surface) 1px 3.5px); }
+.key.map-test { background: radial-gradient(circle, var(--surface) 1.2px, var(--series-3) 1.6px) 0 0 / 5px 5px; }
+.key.map-both { background: none; border: 2px solid var(--critical); }
+.batch-card.table-first #batch-table-panel { order: 1; }
+.batch-card.table-first #batch-map-more, .batch-card.table-first .split-map { order: 2; }
+.batch-card.table-first .batch-detail { order: 3; }
+/* Names that differ only in their spaces look different: here, in the map and in the table. */
+.batch-detail { margin: 0; min-height: 1.45em; overflow-wrap: anywhere; white-space: pre-wrap; }
+.batch-card summary { line-height: 44px; }
+.batch-table { max-height: 60vh; overflow: auto; }
+.batch-table td { padding-top: 0; padding-bottom: 0; }
+.batch-table td button.row-id { height: 44px; min-width: 44px; max-width: min(40vw, 14em); overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.batch-table td:nth-child(5) { white-space: normal; min-width: 6.5em; }
+.batch-table td:last-child { white-space: normal; min-width: 9em; }
+.batch-table th:nth-child(2), .batch-table td:nth-child(2), .batch-table th:last-child, .batch-table td:last-child { text-align: left; }
+#batch-download { height: 44px; }
 .ask-actions button, #outdated-reload { height: 44px; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }

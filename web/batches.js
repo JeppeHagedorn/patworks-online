@@ -1,8 +1,9 @@
 // Batches: groups of rows that belong together (a production batch, a run, a
 // day), so that a new batch is what the model will meet. Where their labels
 // come from (a table, a pattern in the sample ids, runs of rows), folds that
-// keep them whole, which of them a split puts on both sides, and the error
-// with every batch equal. No DOM, no engine and no imports: used by
+// keep them whole, which of them a split puts on both sides, the error with
+// every batch equal, and a line per batch for the split map (batch-card.js)
+// and the Batches CSV. No DOM, no engine and no imports: used by
 // analysis.js in the page's worker, by the page, and under Node
 // (tools/check_batches.mjs).
 //
@@ -132,6 +133,26 @@ export function batchesFromPattern(ids, pattern) {
 }
 
 /**
+ * A pattern that gives these ids batches, or null: the first token of every
+ * id, the last, or the middle one of three, between "-", "_", "/" or spaces.
+ * Only one that matches every id one way, with two rows or more per batch on
+ * average and at least two batches. A suggestion: it knows nothing of what
+ * the tokens mean.
+ */
+export function suggestPattern(ids) {
+  for (const separator of ["-", "_", "/", " "]) {
+    if (!ids.length || !clean(ids[0]).includes(separator)) continue;
+    const few = Array.from(ids).slice(0, 50);
+    for (const pattern of [`{batch}${separator}*`, `*${separator}{batch}`, `*${separator}{batch}${separator}*`]) {
+      const { labels } = batchesFromPattern(few, pattern).labels ? batchesFromPattern(ids, pattern) : { labels: null };
+      const count = labels ? new Set(labels).size : 0;
+      if (count >= 2 && count * 2 <= ids.length) return pattern;
+    }
+  }
+  return null;
+}
+
+/**
  * Batches as runs of rows in file order. `sourceRows`: the row of the file
  * (0-based) each row came from, for every row of the file, calibration and
  * test together (a batch may cross the split). `runs`: a number (every so many
@@ -188,6 +209,14 @@ export function batchesFromTable(ids, table) {
   return { labels: unmatched.length || repeated.length ? null : labels, unmatched, repeated, extra: table.ids.length - used.size };
 }
 
+/** { rows, count, smallest, largest, sizes: [[batch, rows]] in order of first appearance }. */
+export function batchSummary(labels) {
+  const sizes = [...sizesOf(labels)];
+  const rows = sizes.map(([, size]) => size);
+  const [smallest, largest] = rows.reduce(([low, high], size) => [Math.min(low, size), Math.max(high, size)], [Infinity, 0]);
+  return { rows: labels.length, count: sizes.length, smallest, largest, sizes };
+}
+
 // ------------------------------------------------------------ folds
 
 /**
@@ -225,6 +254,51 @@ export function leakedBatches(foldIds, labels) {
 export function sharedBatches(calibration, test) {
   const known = new Set(calibration);
   return [...new Set(test)].filter((label) => known.has(label));
+}
+
+/**
+ * Where every batch is, one entry per batch and set: { batch, set ("cal" or
+ * "test"), index (its rows in the model, or in the test set), rows (how many),
+ * excluded (calibration rows left out), parts ([fold, rows] in fold order;
+ * none for the test set), split (rows in more than one fold), shared (rows of
+ * the model and test rows) }. `foldIds`: a fold per calibration row, -1 for an
+ * excluded one. The calibration batches come in the order of their first
+ * fold, those without a row in the model last; the test batches as met.
+ */
+export function batchTable({ calibration, foldIds, test = [] }) {
+  if (foldIds.length !== calibration.length) throw new Error(`${foldIds.length} fold ids for ${calibration.length} batch labels.`);
+  const entries = (set, labels, foldOf) => {
+    const found = new Map();
+    labels.forEach((batch, i) => {
+      if (!found.has(batch)) found.set(batch, { batch, set, index: [], excluded: 0, folds: new Map() });
+      const entry = found.get(batch);
+      const fold = foldOf?.[i];
+      if (fold < 0) return void entry.excluded++;
+      entry.index.push(i);
+      if (foldOf) entry.folds.set(fold, (entry.folds.get(fold) ?? 0) + 1);
+    });
+    return found;
+  };
+  const cal = entries("cal", calibration, foldIds);
+  const tested = entries("test", test, null);
+  const finish = ({ folds, ...entry }) => {
+    const parts = [...folds].sort((a, b) => a[0] - b[0]);
+    return { ...entry, rows: entry.index.length, parts, split: parts.length > 1, shared: Boolean(cal.get(entry.batch)?.index.length && tested.has(entry.batch)) };
+  };
+  const first = ({ parts }) => parts[0]?.[0] ?? Infinity;
+  // (A stable sort: batches of one fold stay as met. Infinity - Infinity is not a number, hence the test.)
+  return [...[...cal.values()].map(finish).sort((a, b) => (first(a) === first(b) ? 0 : first(a) - first(b))), ...[...tested.values()].map(finish)];
+}
+
+/** { rmse, bias } of the rows `index` of `errors` (predicted minus measured): one batch's root mean squared and mean error. NaN without rows. */
+export function errorsOf(errors, index) {
+  let squares = 0;
+  let sum = 0;
+  for (const i of index) {
+    squares += errors[i] ** 2;
+    sum += errors[i];
+  }
+  return { rmse: Math.sqrt(squares / index.length), bias: sum / index.length };
 }
 
 // ------------------------------------------------------------ scores

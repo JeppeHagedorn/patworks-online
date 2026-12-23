@@ -4954,9 +4954,40 @@ stale and pending marking (also after a fit that fails), the window buttons' lab
 A file with a column headed `batch`, `lot`, `run` or `group` opens with the
 *Batches* controls. Where the reader cannot tell which column holds the
 batches (several such columns, or a `BatchID` beside the reference values),
-the page asks, and reads the file again with that column. Beer and other
-files without batches have none of this: their numbers, screen and saved
-files are unchanged.
+the page asks, and reads the file again with that column. Beer has none of
+this. An opened file without batches has the same numbers and saved file as
+before, and one button, *Set batches…*.
+
+**Where the batches come from.** Besides a column of the file, the list under
+*Batches* takes them from
+
+- *Table of ids and batches*: a CSV file with an id column (headed as in a
+  reference table) and a batch column. Every calibration and test sample must
+  be in it once; samples that are not are listed (up to 20), rows of the table
+  for no sample here are ignored and counted. With several batch columns the
+  page asks; two with the same name are refused.
+- *Pattern in the sample ids*: `{batch}` marks the batch (letters, digits and
+  full stops, so it stops at a separator), `*` any text, `#` digits, anything
+  else itself: `{batch}-*`, `Run#_{batch}_*`. At most three wildcards, and the
+  whole id must match. An id that can be read in two ways with different
+  batches is refused. The page suggests a pattern where one fits every id. It is
+  not a regular expression: its work grows with the length of the id, whatever
+  is typed.
+- *Runs of rows*: `12` for every 12 rows of the file, or the lengths of all
+  runs, `12, 12, 9`, which must add up to the rows of the file. Calibration and
+  test rows are counted together, so a run may cross them. It is only correct
+  when the rows are in measurement order, and is offered for CSV files only:
+  instrument files are stacked by name.
+
+The page first shows what it would use: how many batches, the smallest and
+the largest, the first six, and what does not fit. Nothing is used before *Use
+these batches*. They are then kept whole and scored as below, with the same
+numbers as a column with those batches. They take the place of the file's own
+column, which still counts for the rule on batches on both sides. They last as
+long as the page or a saved analysis, which holds them by sample id and needs
+no table to open; the file itself opens with its own column again, or without
+batches. *No batches* in a file that has no column takes the given ones away and
+gives the design by row back.
 
 **Design.** *Keep batches whole* is on: a batch is either in training or held
 out, never both. The four designs then work on batches: one batch at a time
@@ -4972,7 +5003,11 @@ refuses it until a reason is typed. The reason is kept with that design: it is
 in the saved file, the recipe, the code and the model statistics, and the tile
 says "batches split across folds". Another design asks again. The browser keeps
 the reason beside the file's logs, so a study that opens with that design again
-shows the typed reason; one that was not kept is asked for again. A typed reason
+shows the typed reason; one that was not kept is asked for again, for the design
+that the controls and the message then name. A design by row that was used with
+batches given in the page is not one for the file's own column: where it divides
+the column's batches, the file opens with those kept whole, and says so; where it
+does not (one batch only, a batch per row), it opens as it was. A typed reason
 also goes along when another split is applied or the file's roles restored. An
 old file or study opens with its design by row and the page's own label for it;
 that label is not a reason, so other rows chosen under that design are refused
@@ -4998,6 +5033,23 @@ batch errors 9 (0.968). R², bias, SEP and RPD always give every row the same
 weight and say so. PLS-DA is scored by row; when only the held-out batches
 have a class, the page names the batch and the class.
 
+**The map.** *Batches in training and held out* has a row per fold and a column
+per batch, as wide as its rows: training, held out and excluded rows, and the
+test batches in a row of their own, told apart by pattern and colour. It is
+PATworks' `plot.splits` with `GroupBy`, drawn by batch instead of by sample. A
+batch with rows on both sides is outlined in every fold that holds some of it
+out, and so is a test batch that calibration has too. Tap a batch for its
+rows, folds, RMSECV or RMSEP, and bias; the table under the map lists the same
+for all of them, with the button *Download the batches (CSV)*. The mean and
+the root mean square of the calibration batches' errors are the mean of batch
+errors and the error with every batch equal. For PLS-DA it gives the rows
+whose class is predicted right. Beyond 60 batches the table comes first and is
+open; a wide map scrolls inside its card; beyond 100 folds there is only the
+table. While the test set is blind, its batches are shown without their
+errors. When batches from a saved analysis replace the file's own column, the
+map is of those in use, and a sentence says what the split does to the
+column's.
+
 *Model checks* and *Compare* use the same folds and unit. Interval PLS has no
 unit but every row equal, and says so. The van der Voet rule with every batch
 equal scales each error to its batch's share: an adaptation, as PATworks'
@@ -5013,13 +5065,17 @@ other design (batches kept whole, a new split) the unit is every batch equal
 again, unless you chose one. The settings such a study brings with it are its own: the study
 opened after it gets back those from before, except what was changed by hand. The file holds the batch names, as it holds the sample ids. If
 the model fitted at opening is not one whose test results were
-seen here, the test set is hidden again. The Monitoring view fits a file with
+seen here, the test set is hidden again; so it is when a file without a batch
+column was locked with batches given in the page, as it opens without them. Setting
+the same batches again does not show its results; locking does. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses
 one without its reason); its charts give every row the same weight.
 
-Not in the page yet: batches from a separate table, from the sample ids or
-from runs of rows, a map of the split, and batch columns in the exported
-predictions. Batch names that differ in spaces or punctuation (`Lot A`,
+**Files.** The predictions and the outlier statistics end in a column `batch`,
+and *Export* offers *Batches*: a line per batch and set (columns under
+[Export](#export)).
+
+Batch names that differ in spaces or punctuation (`Lot A`,
 `lot-a`) count as different batches without a warning: `groupSpellingWarnings`
 compares only case and leading zeros.
 
@@ -6185,10 +6241,11 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 
 | File | Columns |
 | --- | --- |
-| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. PLS-DA appends `true_class`, `predicted_class`, `correct` (1 or 0), leaves `predicted`, `residual`, `share` and T²/Q empty, and while blind leaves the test rows' `measured`, `true_class` and `correct` empty; the file name says `-plsda-3lv-`. (Outlier statistics, coefficients and Sample diagnostics are not offered for PLS-DA.) |
+| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. PLS-DA appends `true_class`, `predicted_class`, `correct` (1 or 0), leaves `predicted`, `residual`, `share` and T²/Q empty, and while blind leaves the test rows' `measured`, `true_class` and `correct` empty; the file name says `-plsda-3lv-`. For a study with batches the last column, after those of PLS-DA, is `batch`. (Outlier statistics, coefficients and Sample diagnostics are not offered for PLS-DA.) |
 | Model statistics | `set` (`calibration`, `cross-validation`, and `test` unless blind), `n`, `reference_sd<unit>`, `rmse<unit>`, `bias<unit>`, `sep<unit>`, `r2`, `rpd_name` (`RPDC`, `RPDCV`, `RPDP`), `rpd_sd_over_rmse` (`Inf` for a zero error). Not for PLS-DA. |
 | Compare leaderboard (from *Model checks*) | `rank`, `preprocessing`, `preprocessing_token`, `model`, `components`, `rmsecv`, `rmsec`, `r2cv`, `bias_cv`, `reference_sd`, `rpdcv_sd_over_rmse`, `rule`, `status`, `message`, `unit`. |
-| Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. |
+| Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. For a study with batches the last column is `batch`. |
+| Batches (only for a study with batches) | `batch`, `set` (`calibration` or `test`; a batch in both has two lines), `rows` (in the model, or in the test set), `excluded_rows`, `folds` (the folds that hold its rows out, separated by spaces, numbered as in the predictions; empty for the test set), `split_across_folds` (1 or 0, calibration only), `shared_with_calibration` (1 or 0, test only), `error` (`RMSECV` or `RMSEP`), `rmse<unit>`, `bias<unit>` (predicted − measured), at the model's component count. Empty errors: a batch without a row in the model, and the test batches while blind. PLS-DA has `correct` (rows whose class is predicted right) in place of the last three. |
 | Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`, `not-assessed`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. VIP is a PLS measure: for PCR both VIP columns are empty. |
 | PCA scores | `id`, `role`, `excluded`, `cohort`, `pc1` … `pc6` (fewer when the calibration set is small), `t2`, `q` (of the PCA, with its components). The PCA is fitted on the preprocessed calibration rows of the model; test and excluded rows are projected. |
@@ -6540,7 +6597,9 @@ node tools/check_glucose.mjs
   components each of the three chooses is pinned on beer with made-up batches.
   The van der Voet rule with every batch equal tests the difference of the
   equal-batch mean squared errors: an adaptation of PATworks' rule, which adds
-  up errors over rows. The comparison of preprocessing and models gives, in
+  up errors over rows. The split map (`web/batch-card.js`) is held to the role
+  of every row in every fold of 200 random designs, and the error and bias of
+  every batch to `pw.evaluate`'s by group. The comparison of preprocessing and models gives, in
   each unit, the curves, counts and p-values of that fit. Then batch labels from a table, from a pattern in the
   sample ids and from runs of rows, with what each refuses. Without batches,
   the fit gives the same bits whether its folds are named or handed over, its
@@ -6550,9 +6609,11 @@ node tools/check_glucose.mjs
   code run for each, what each unit chooses and how it is named, the refusal
   of a split that divides batches and its reason, shared test batches, saved
   files (edited ones refused, with nothing changed), studies this browser saw
-  before, a column of batches the reader cannot tell, a split chosen in the
+  before, a column of batches the reader cannot tell, batches given from a
+  table, a pattern or runs of rows (each with the numbers of the same batches in
+  a column, bit for bit), a split chosen in the
   page, exclusions, one batch, a batch per row, blind mode, offline use,
-  PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
+  the split map with its table and the batches in the exported files, PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
@@ -6585,7 +6646,7 @@ node tools/check_glucose.mjs
   `check_saved_analyses` take the same choice, but only the last has been run
   outside Chromium (in WebKit, by CI).
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
-  `tools/fixtures/saved` (49 files of versions 1 to 4, blind and not, each
+  `tools/fixtures/saved` (53 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
   is at fault, not the file: the files are never rewritten or removed (their
@@ -6744,7 +6805,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

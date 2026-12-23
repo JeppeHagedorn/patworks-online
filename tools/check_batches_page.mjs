@@ -9,8 +9,13 @@
 //   - saved analyses, also those without batches and those that were edited;
 //   - studies this browser has seen before: their own design, and never the
 //     test results of another model;
+//   - the split map, the table under it and the batches in the files, against
+//     pw.evaluate by group, also with more than 60 batches or 100 folds;
 //   - a column of batches the reader cannot tell, a split chosen in the page,
 //     exclusions, one batch, a batch per row, PLS-DA;
+//   - batches given in the page: from a table, a pattern in the sample ids and
+//     runs of rows, each shown before it is used, refused where it does not
+//     fit every row, and with the numbers of the same batches in a column;
 //   - Model checks and Compare in the unit chosen, and Monitoring;
 //   - beer: no control, no field, today's numbers, before and after a study
 //     with batches.
@@ -25,6 +30,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
+import { jcampFile } from "./page_fixtures.mjs";
 import { applySplitCard } from "./saved_analyses.mjs";
 
 const beer = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
@@ -73,6 +79,12 @@ const tick = async (page, id, on) => {
 const giveReason = async (page, reason) => {
   await page.fill("#batch-reason", reason);
   await page.click("#batch-anyway");
+  await idle(page);
+};
+/** Lock the model on screen (blind mode on first). */
+const lock = async (page) => {
+  await tick(page, "blind", true);
+  await page.click("#reveal");
   await idle(page);
 };
 
@@ -141,6 +153,13 @@ const partition = (ids) => {
   return ids.map((id) => codes.set(id, codes.get(id) ?? codes.size).get(id)).join();
 };
 
+/** Export one kind: { name, text }. */
+const exported = async (page, kind) => {
+  await page.evaluate(() => (document.getElementById("export-panel").open = true));
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click(`[data-export="${kind}"]`)]);
+  return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
+};
+
 // ---------------------------------------------------------------- beer
 section("Beer: nothing of this shows");
 const page = await openPage();
@@ -153,6 +172,10 @@ await choose(page, "lv", "4");
   check("the tiles as ever", [await text(page, "tile-rmsec-note"), await text(page, "tile-rmsecv-note"), await text(page, "tile-rpdcv"), await text(page, "tile-rmsep-note")], ["% Plato, calibration fit", "% Plato, 5 venetian blinds", "RPDCV 2.06 (SD/RMSE)", "% Plato, 20 test beers"]);
   check("the 32 px design controls as ever", await page.$eval("#cv-method", (e) => e.getBoundingClientRect().height), 32);
 }
+{
+  const files = [await exported(page, "predictions"), await exported(page, "outliers")].map((file) => file.text.split("\n")[0]);
+  check("no Batches card (nor its module), no batch in the files or the list of files", [await visible(page, "batch-card"), await page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => /batch-card/.test(name))), files.filter((head) => /batch/.test(head)), await visible(page, "export-batches"), /batch/.test(await text(page, "csv-hint"))], [false, false, [], false, false]);
+}
 await choose(page, "cv-method", "contiguous");
 await type(page, "cv-folds", 7);
 
@@ -161,12 +184,6 @@ section("A study with batches of 2, 3, 5, 10 and 20 rows");
 check("opened: says that batches are kept whole", /5 groups|8 groups/.test(await openCsv(page, FILE)) && /The cross-validation keeps batches whole: one batch at a time\./.test(await text(page, "file-status")));
 check("the controls: the column, whole, every batch equal, one at a time", await page.evaluate(() => [document.getElementById("batch-source").selectedOptions[0].text, document.getElementById("batch-whole").checked, document.getElementById("batch-unit").value, document.getElementById("cv-method").selectedOptions[0].text]), ['Column "batch"', true, "batch", "One batch at a time"]);
 check("the line under them: rows, batches, sizes", /^40 calibration samples in 5 batches \(2–20 each\)\./.test(await text(page, "batch-line")));
-/** Export one kind: { name, text }. */
-const exported = async (page, kind) => {
-  await page.evaluate(() => (document.getElementById("export-panel").open = true));
-  const [download] = await Promise.all([page.waitForEvent("download"), page.click(`[data-export="${kind}"]`)]);
-  return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
-};
 /**
  * Where the page writes an error in a unit, against the errors of every unit
  * (numbers().units): the tiles, the chart's curves, every cell of the table,
@@ -249,7 +266,7 @@ await choose(page, "cv-method", "loo");
 section("A split that divides batches");
 const whole = await numbers(page);
 await tick(page, "batch-whole", false);
-check("refused, with how many batches", [await visible(page, "batch-refusal"), await text(page, "batch-refusal-text")], [true, "This split puts 5 of 5 batches in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right."]);
+check("refused, with how many batches", [await visible(page, "batch-refusal"), await text(page, "batch-refusal-text")], [true, "This split (leave-one-out) puts 5 of 5 batches in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right."]);
 check("the model on screen stays", (await numbers(page)).batch.key, whole.batch.key);
 await page.click("#batch-anyway");
 check("no reason, no fit", [await page.getAttribute("#batch-reason", "aria-invalid"), (await numbers(page)).batch.key], ["true", whole.batch.key]);
@@ -325,6 +342,282 @@ check("van der Voet, every batch equal: said to be adapted", [voet.lv, /by group
 await choose(page, "batch-unit", "mean");
 check("... with the mean of batch errors: the lowest RMSECV, and why", [(await numbers(page)).lv, /the van der Voet rule has no form for the mean of batch errors/.test(await text(page, "tile-lv-note")), await page.$eval("#lv", (e) => e.value)], [9, true, "auto"]);
 await choose(page, "batch-unit", "batch");
+
+// ---------------------------------------------------------------- the split map
+section("The split map, and the batches in the files");
+/** A CSV file's rows as { header: cell } (no cell here holds a comma). */
+const records = ({ text: content }) => {
+  const [head, ...rows] = content.trim().split("\n").map((line) => line.split(","));
+  return rows.map((row) => Object.fromEntries(head.map((name, k) => [name, row[k]])));
+};
+const batchesOf = (page) => page.evaluate(() => globalThis.patworksPage.batches());
+/** The errors of a study's batches from pw.evaluate(..., { by: "group" }) of the predictions on screen, by set. */
+const byGroup = async (page, content) =>
+  page.evaluate(async ([content, n]) => {
+    const pw = await import("/patworks.js");
+    const data = pw.datasets.fromCSV(content);
+    const out = {};
+    for (const [set, role, values] of [["cal", "calibration", n.outOfFold], ["test", "test", n.testPredictions]]) {
+      const all = data.role(role);
+      const rows = set === "cal" ? all.select(all.ids.filter((id) => !n.excludedIds.includes(id))) : all;
+      for (const { group, n: count, rmse, bias } of (await pw.evaluate(rows, { ids: rows.ids, values }, { by: "group" })).byGroup) out[`${set}:${group}`] = [count, rmse, bias];
+    }
+    return out;
+  }, [content, await numbers(page)]);
+{
+  const p = await openPage();
+  // T2's rows are of batch B2 here: a test batch that is also in calibration. "=B3" would be a formula in a spreadsheet.
+  const named = (label) => (label === "B3" ? "=B3" : label);
+  const study = csv({ batch: (i, role) => named(role === "calibration" ? labels[i] : testLabel(i) === "T2" ? "B2" : testLabel(i)) });
+  await openCsv(p, study);
+  await p.waitForSelector("#chart-batches");
+  const agrees = async () => {
+    const { entries } = await batchesOf(p);
+    const wanted = await byGroup(p, study);
+    const list = records(await exported(p, "batches"));
+    const wrong = entries.filter((entry, k) => {
+      const [count, rmse, bias] = wanted[`${entry.set}:${entry.batch}`];
+      const line = list[k];
+      return !(entry.rows === count && close2(entry.rmse, rmse) && Math.abs(entry.bias - bias) <= 1e-12 && line.batch === entry.batch.replace("=", "'=") && Number(line.rmse_pct_plato) === entry.rmse && Number(line.bias_pct_plato) === entry.bias && Number(line.rows) === count && Number(line.excluded_rows) === entry.excluded && line.error === (entry.set === "cal" ? "RMSECV" : "RMSEP"));
+    });
+    return [entries.length, list.length, Object.keys(wanted).length, wrong.map((entry) => entry.batch)];
+  };
+  check("every batch's error: pw.evaluate's, and the Batches file's", await agrees(), [8, 8, 8, []]);
+  const { map, entries } = await batchesOf(p);
+  check("whole batches: one held out per fold, none outlined; three test batches, one of them outlined as in calibration too", [map.folds, map.drawn, entries.slice(0, 5).map((entry) => entry.parts), entries.slice(5).map((entry) => [entry.batch, entry.shared])], [5, { train: 20, held: 5, excluded: 0, test: 3, both: 1 }, SIZES.map((size, k) => [[k, size]]), [["T1", false], ["B2", true], ["T3", false]]]);
+  const widths = map.columns.map(({ w }) => w / map.columns[0].w);
+  check("as wide as their rows", widths.every((w, k) => Math.abs(w - [...SIZES, 2, 5, 13][k] / 2) < 1e-9));
+  const tap = async (key) => {
+    await p.evaluate(() => document.getElementById("batch-card").scrollIntoView());
+    const { x, y } = (await batchesOf(p)).map.columns.find((column) => column.key === key);
+    await p.mouse.click(x, y);
+    return text(p, "batch-detail");
+  };
+  const shown = (key) => entries.find((entry) => `${entry.set}:${entry.batch}` === key);
+  check("a tap: the batch, its rows, fold and error", (await tap("cal:B4")).startsWith(`Batch B4, calibration: 10 samples; held out in fold 4. RMSECV ${shown("cal:B4").rmse.toFixed(3)} % Plato`));
+  check("... a test batch that calibration has too", [(await tap("test:B2")).includes(`5 samples. RMSEP ${shown("test:B2").rmse.toFixed(3)}`), /not an error for a new batch/.test(await text(p, "batch-detail"))], [true, true]);
+  await p.click("#batch-table-panel summary");
+  await p.waitForSelector("#table-batches button");
+  check("the table: every batch, with the chosen one marked", await p.$$eval("#table-batches tbody tr", (rows) => rows.map((row) => [...row.cells].slice(0, 5).map((cell) => cell.textContent).join(" ") + (row.className ? ` ${row.className}` : ""))), ["B1 Calibration 2 0 1", "B2 Calibration 3 0 2", "=B3 Calibration 5 0 3", "B4 Calibration 10 0 4", "B5 Calibration 20 0 5", "T1 Test 2 0 –", "B2 Test 5 0 – selected", "T3 Test 13 0 –"]);
+  await p.click('#table-batches button[data-key="cal:B5"]');
+  check("... which its buttons choose too, keeping the focus", [(await batchesOf(p)).selected, await p.evaluate(() => document.activeElement?.dataset.key)], ["cal:B5", "cal:B5"]);
+  {
+    const [predictions, outliers] = [records(await exported(p, "predictions")), records(await exported(p, "outliers"))];
+    const wanted = [...labels, ...beer.test.y.map((_, i) => (testLabel(i) === "T2" ? "B2" : testLabel(i)))].map((label) => named(label).replace("=", "'="));
+    check("the predictions and the outliers end in the batch of every row; formulas are guarded", [predictions, outliers].map((list) => [Object.keys(list[0]).pop(), JSON.stringify(list.map((row) => row.batch)) === JSON.stringify(wanted)]), [["batch", true], ["batch", true]]);
+  }
+  await p.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  for (const id of ["C1", "C2", "C10"]) {
+    await p.selectOption("#exclude-id", id);
+    await p.click("#exclude-id-button");
+    await idle(p);
+  }
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "venetian");
+  await type(p, "cv-folds", 4);
+  check("refused: the map still shows the model on screen", (await batchesOf(p)).entries.filter((entry) => entry.split).length, 0);
+  await giveReason(p, "one tank");
+  {
+    const now = await batchesOf(p);
+    const folds = (await numbers(p)).batch.foldIds;
+    const kept = labels.filter((_, i) => ![0, 1, 9].includes(i));
+    const counted = ["B2", "B3", "B4", "B5"].reduce((sum, label) => sum + new Set(folds.filter((_, i) => kept[i] === label)).size, 0);
+    check("by row with a reason: the batches outlined in every fold that holds them out; a batch all of whose rows are excluded comes last", [now.map.drawn.both, now.entries[4].batch, now.entries[4].rows, now.entries[4].excluded, now.entries.filter((entry) => entry.split).length], [counted + 1, "B1", 0, 2, 4]);
+    const list = records(await exported(p, "batches"));
+    check("... and in the file: the folds of the predictions file, and what is on both sides", [list.filter((row) => row.split_across_folds === "1").length, list.filter((row) => row.shared_with_calibration === "1").map((row) => row.batch), JSON.stringify(list.filter((row) => row.set === "calibration" && row.rows !== "0").map((row) => row.folds)) === JSON.stringify(now.entries.slice(0, 4).map((entry) => [...new Set(folds.filter((_, i) => named(kept[i]) === entry.batch))].sort((a, b) => a - b).map((fold) => fold + 1).join(" "))), list.find((row) => row.batch === "B1").rmse_pct_plato], [4, ["B2"], true, ""]);
+    const wanted = await byGroup(p, study);
+    check("... each error still pw.evaluate's", now.entries.filter((entry) => entry.rows).every((entry) => close2(entry.rmse, wanted[`${entry.set}:${entry.batch}`][1])));
+  }
+  await p.context().close();
+}
+{
+  // What the table's note says of independence, and which batches everything on screen names, whatever fit is asked for or fails.
+  const p = await openPage();
+  const saying = async () => /in cross-validation (.*?)\.(?: |$)/.exec(await text(p, "batch-table-note"))?.[1];
+  const APART = "each row is predicted by a model that did not see its batch";
+  const TOGETHER = "each row is predicted by a model trained on other rows of its batch";
+  await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i ? labels[i] : "alone") : testLabel(i)) }), "alone.csv");
+  await p.waitForSelector("#chart-batches");
+  check("the note: whole batches are predicted by models that did not see them", await saying(), APART);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "loo");
+  await giveReason(p, "one tank");
+  check("... by row, two batches of one row among larger ones: both kinds, told apart", [(await batchesOf(p)).entries.filter((entry) => entry.set === "cal").map((entry) => entry.split), await saying()], [[false, false, true, true, true, true], "a row of a batch split across folds is predicted by a model trained on other rows of its batch, and any other row by a model that did not see its batch"]);
+
+  // Saved batches (P1, P2) in place of the file's column (B1 to B5), which venetian blinds divide more of.
+  await openCsv(p, FILE);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "venetian");
+  await giveReason(p, "one tank");
+  check("... every batch split: other rows of its batch", await saying(), TOGETHER);
+  const coarse = await save(p);
+  for (const id of Object.keys(coarse.batches.labels)) coarse.batches.labels[id] = id.startsWith("T") ? "Q1" : Number(id.slice(1)) <= 30 ? "P1" : "P2";
+  check("... also where more batches of the file's own column are split", [/^Opened/.test(await openSaved(p, coarse)), (await numbers(p)).batch.leaked, (await batchesOf(p)).entries.map((entry) => [entry.batch, entry.split]), await saying(), /^5 venetian blinds, batches split across folds\. 5 of 5 batches of the file's own column are split across folds, which this does not show\.$/.test((await text(p, "batch-map-hint")).replace(/^One row per fold, one column per batch, as wide as its rows\. /, ""))], [true, { count: 5, of: 5, column: true }, [["P1", true], ["P2", true], ["Q1", false]], TOGETHER, true]);
+  await tick(p, "batch-whole", true);
+  await giveReason(p, "the plant's own batches are smaller");
+  check("... and where only those are: true of the batches drawn, and the others named", [(await batchesOf(p)).entries.some((entry) => entry.split), await saying(), /5 batches of the file's own column (is|are) split across folds, which this does not show/.test(await text(p, "batch-map-hint"))], [false, APART, true]);
+
+  // Keep batches whole puts the file's own batches in their place: only with the model fitted on them.
+  await type(p, "cv-folds", 2);
+  if (await visible(p, "batch-refusal")) await giveReason(p, "the plant's own batches are smaller");
+  await choose(p, "cv-method", "contiguous"); // (its reason is another design's: refused, with Keep batches whole beside it)
+  const everywhere = async () => {
+    const names = (rows) => [...new Set(rows.map((row) => row.batch))].sort().join(" "); // (the card lists them by fold)
+    const files = [];
+    for (const kind of ["batches", "predictions", "outliers"]) files.push(names(records(await exported(p, kind))));
+    await p.emulateMedia({ colorScheme: "dark" });
+    await p.emulateMedia({ colorScheme: "light" }); // each draws the page again
+    await p.waitForTimeout(50);
+    return [...files, names((await batchesOf(p)).entries), /come from a saved analysis/.test(await text(p, "batch-line")), [...new Set(Object.values((await save(p)).batches.labels))].join(" ")];
+  };
+  const P = [...Array(4).fill("P1 P2 Q1"), true, "P1 P2 Q1"];
+  check("before: the saved batches", [await visible(p, "batch-keep"), await everywhere()], [true, P]);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 60000 }));
+  await p.click("#batch-keep");
+  await p.waitForFunction(() => document.body.dataset.busy);
+  check("Keep batches whole, while its fit runs: the model on screen with its own batches, in the card and every file", [await everywhere(), await p.evaluate(() => document.body.dataset.busy)], [P, "1"]);
+  await p.reload(); // (that fit is not waited for)
+  await p.waitForFunction(() => globalThis.patworksPage?.engine().worker, null, { timeout: 60000 });
+  await idle(p);
+  await openCsv(p, FILE);
+  await openSaved(p, coarse);
+  await tick(p, "batch-whole", true);
+  await p.waitForSelector("#batch-keep");
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 }));
+  await p.click("#batch-keep");
+  await idle(p);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker());
+  await p.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  check("... stopped as too slow: still those, and the controls go back to them", [/previous result stays on screen/.test(await text(p, "error")), await everywhere(), await p.$eval("#batch-source", (select) => select.selectedOptions[0].text)], [true, P, "From the saved analysis (batch)"]);
+  await tick(p, "batch-whole", true);
+  await p.click("#batch-keep");
+  await idle(p);
+  check("... and once it is fitted: the file's own", await everywhere(), [...Array(4).fill("B1 B2 B3 B4 B5 T1 T2 T3"), false, "B1 B2 B3 B4 B5 T1 T2 T3"]);
+  await p.context().close();
+}
+{
+  // The new worker after a stop gets the batches the page went back to. The van der Voet rule under "No batches" is the
+  // fit that reads them there: the same steps with and without the stop, on saved batches of two rows.
+  const pairs = async (p) => {
+    await openCsv(p, FILE);
+    await tick(p, "batch-whole", false);
+    await choose(p, "cv-method", "venetian");
+    await giveReason(p, "one tank");
+    const saved = await save(p);
+    for (const id of Object.keys(saved.batches.labels)) saved.batches.labels[id] = id.startsWith("T") ? "Q1" : `P${Math.floor(Number(id.slice(1)) / 2)}`;
+    return saved;
+  };
+  const voetByRow = async (p) => {
+    await choose(p, "batch-source", "none");
+    await giveReason(p, "tray numbers");
+    await choose(p, "lv", "vandervoet");
+  };
+  /** The next fit is stopped; the one after it is not. */
+  const stopOne = (p) => p.evaluate(() => {
+    globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 });
+    const before = globalThis.patworksPage.engine().timeouts;
+    const wait = setInterval(() => {
+      if (globalThis.patworksPage.engine().timeouts === before) return;
+      clearInterval(wait);
+      globalThis.patworksPage.slowWorker();
+    }, 5);
+  });
+  const scores = async (p) => [(await numbers(p)).lv, await text(p, "tile-rmsecv"), await text(p, "tile-rmsep")];
+  const kept = [];
+  for (const stopped of [false, true]) {
+    const p = await openPage();
+    await openSaved(p, await pairs(p));
+    if (stopped) {
+      await tick(p, "batch-whole", true);
+      await stopOne(p);
+      await p.click("#batch-keep");
+      await idle(p);
+      check("Keep batches whole, stopped as too slow", [/Too slow for this device/.test(await text(p, "error")), await p.evaluate(() => globalThis.patworksPage.engine().timeouts)], [true, 1]);
+    }
+    await voetByRow(p);
+    kept.push(await scores(p));
+    if (stopped) check("... then van der Voet with No batches: the model of the same steps without the stop, which its saved file gives again", [kept[1], /^Opened/.test(await openSaved(p, await save(p))), await scores(p)], [kept[0], true, kept[0]]);
+    await p.context().close();
+  }
+  {
+    // A file with other batches, refused as too slow by a locked study: neither its model nor its test result shows.
+    const p = await openPage();
+    const saved = await pairs(p);
+    await tick(p, "blind", true);
+    await voetByRow(p);
+    await lock(p);
+    const says = async () => [await scores(p), await p.evaluate(() => globalThis.patworksPage.state().exposures.map((entry) => [entry.how, entry.key]))];
+    const locked = await says();
+    check("(those batches would give another model)", locked[0][0] !== kept[0][0]);
+    await stopOne(p);
+    check("a locked study, and a file refused as too slow: said", /could not be fitted, so nothing was changed\.$/.test(await openSaved(p, saved)));
+    check("... the locked model with its own test result, and nothing new in its log", await says(), locked);
+    await choose(p, "lv", "auto");
+    await choose(p, "lv", "vandervoet");
+    check("... also when it is fitted again", await scores(p), locked[0]);
+    const logged = (await says())[1]; // (with the lowest RMSECV's model, seen just now)
+    const unexplained = { ...saved, batches: { ...saved.batches, reason: null } };
+    check("... and after a file refused for its split, with the worker running", [/was not opened: its cross-validation puts .* Nothing was changed\.$/.test(await openSaved(p, unexplained)), await says()], [true, [locked[0], logged]]);
+    await p.context().close();
+  }
+}
+{
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  await context.route("**/batch-card.js", (route) => route.abort());
+  const p = await openPage({}, context);
+  const logged = errors.length;
+  await openCsv(p, FILE);
+  await p.waitForFunction(() => /could not load/.test(document.getElementById("batch-card").textContent));
+  check("the map's module cannot be loaded: said in its place; the model and its files are there", [await visible(p, "batch-card"), (await numbers(p)).batch.count, records(await exported(p, "batches")).length], [true, 5, 8]);
+  await openCsv(p, FILE.split("\n").map((line) => line.split(",").filter((_, k) => k !== 2).join(",")).join("\n"), "without.csv");
+  check("... and gone with the next study without batches", [await visible(p, "batch-card"), await visible(p, "batch-controls")], [false, false]);
+  errors.splice(logged, errors.length, ...errors.slice(logged).filter((text) => !/ERR_FAILED|Failed to load resource/.test(text))); // the module refused above
+  await context.close();
+}
+{
+  // Many batches, on 20 made-up points.
+  const many = (batches) => {
+    const axis = Array.from({ length: 20 }, (_, j) => 1100 + 10 * j);
+    const row = (i) => [`s${i}`, `B${1 + (i % batches)}`, (5 + Math.sin(i) + 0.2 * Math.cos(7 * i)).toFixed(4), ...axis.map((_, j) => (1 + 0.3 * Math.sin(i) * Math.sin(j / 3) + 0.1 * Math.cos(5 * i + j) + 0.05 * Math.sin(11 * i * j)).toFixed(5))];
+    return [["id", "batch", "fat", ...axis].join(","), ...Array.from({ length: 2 * batches }, (_, i) => row(i).join(","))].join("\n");
+  };
+  const p = await openPage({ viewport: { width: 768, height: 1024 } });
+  const seen = () => p.evaluate(() => {
+    const [table, map] = ["batch-table-panel", "batch-map"].map((id) => document.getElementById(id));
+    return { open: table.open, first: table.getBoundingClientRect().top < map.getBoundingClientRect().top, map: !map.hidden, scrolls: map.scrollWidth > map.clientWidth, sideways: document.documentElement.scrollWidth > innerWidth, rows: document.querySelectorAll("#table-batches tbody tr").length };
+  });
+  /** What is said of the parts of the map out of view (null: nothing), and whether the test row is in view. */
+  const outOfView = () => p.evaluate(() => {
+    const [more, map, row] = [document.getElementById("batch-map-more"), document.getElementById("batch-map"), document.querySelector("path.map-test")];
+    return [more?.getClientRects().length ? more.textContent : null, row && row.getBoundingClientRect().bottom <= map.getBoundingClientRect().bottom + 1];
+  });
+  const DOWN = "The map is larger than its frame: scroll it down to see every fold and the test set.";
+  await openCsv(p, FILE);
+  await p.waitForSelector("#chart-batches");
+  check("five folds: the whole map in view, nothing said", await outOfView(), [null, true]);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "loo");
+  await giveReason(p, "one tank");
+  await p.setViewportSize({ width: 768, height: 700 });
+  await p.waitForFunction(() => document.getElementById("batch-map-more")?.hidden === false, null, { timeout: 5000 }).catch(() => {});
+  check("40 folds in a low window: the test row is out of view, and that is said", await outOfView(), [DOWN, false]);
+  await p.click("#batch-table-panel summary");
+  await p.click('#table-batches button[data-key="test:T2"]');
+  check("... a test batch chosen in the table: the map scrolls to it", await outOfView(), [DOWN, true]);
+  await p.setViewportSize({ width: 768, height: 1024 });
+  await p.waitForFunction(() => document.getElementById("batch-map-more")?.hidden !== false, null, { timeout: 5000 }).catch(() => {});
+  check("... in a higher window: all of it, and nothing said", await outOfView(), [null, true]);
+  await openCsv(p, many(60), "sixty.csv");
+  await p.waitForSelector("#chart-batches");
+  check("60 batches: the map first", await seen(), { open: false, first: false, map: true, scrolls: false, sideways: false, rows: 0 });
+  await openCsv(p, many(120), "many.csv");
+  check("120 batches: the table first, open; the map scrolls inside the card", await seen(), { open: true, first: true, map: true, scrolls: true, sideways: false, rows: 120 });
+  check("... which is said", (await outOfView())[0], "The map is larger than its frame: scroll it sideways to see every batch.");
+  await choose(p, "cv-method", "loo");
+  check("... one at a time: nothing of a map to scroll", (await outOfView())[0], null);
+  check("... one at a time, 120 folds: no map, said; the table has all", [(({ map, rows, sideways }) => [map, rows, sideways])(await seen()), /^No map: 120 folds are too many rows to read; the table has every batch\./.test(await text(p, "batch-map-hint"))], [[false, 120, false], true]);
+  await p.context().close();
+}
 
 // ---------------------------------------------------------------- too slow, exclusions
 section("A fit that is too slow, and exclusions");
@@ -476,12 +769,6 @@ section("Studies this browser has seen before");
   await context.close();
 }
 
-/** Lock the model on screen (blind mode on first). */
-const lock = async (page) => {
-  await tick(page, "blind", true);
-  await page.click("#reveal");
-  await idle(page);
-};
 /** The exposures logged for the study on screen, without the times. */
 const exposures = (page) => page.evaluate(() => globalThis.patworksPage.state().exposures.map(({ how, key }) => `${how} ${key}`));
 section("A locked study after one with batches");
@@ -550,6 +837,7 @@ section("A typed reason is kept with the study");
   };
   await forgotten();
   check("a reason that was not kept: asked again; no test result meanwhile", [await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /not fitted yet: its cross-validation splits batches/.test(await p.$eval("#script", (e) => e.value))], [true, "–", true]);
+  check("... the controls and the message name the design asked about", await p.evaluate(() => [...["cv-method", "lv"].map((id) => document.getElementById(id).value), document.getElementById("cv-folds").disabled, document.getElementById("batch-whole").checked, /^This split \(leave-one-out\) puts 5 of 5 batches/.test(document.getElementById("batch-refusal-text").textContent)]), ["loo", rows[0].split("|")[6], true, false, true]);
   check("... the blind box follows the study", [await p.isChecked("#blind"), await p.evaluate(() => globalThis.patworksPage.state().blind)], [true, true]);
   await giveReason(p, "one tank");
   check("... answered: the locked model, with the result it was locked for", await design(), rows);
@@ -568,7 +856,10 @@ section("Test rows of calibration batches, one batch, a batch per row");
   check("... while blind too, without the error", [await text(p, "tile-rmsep"), ...(await said()), /0\.7\d\d/.test(await text(p, "tile-rmsep-note"))], ["hidden", true, `${note}.`, false]);
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 5 ? "alpha" : "omega") : "N") }), "alpha.csv");
   check("a large batch limits the components: said under the count", /training without batch omega leaves 5 rows/.test(await text(p, "tile-lv-note")));
+  await choose(p, "cv-method", "contiguous");
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 1 ? "x" : "y") : "N") }), "unfit.csv");
+  check("a first fit that fails in the engine: said, and the controls show this study's design, not the last one's", [await visible(p, "batch-refusal"), (await visible(p, "error")) && /^The model could not be fitted\./.test(await text(p, "error")), await p.inputValue("#cv-method"), await p.isChecked("#batch-whole"), await p.isDisabled("#cv-folds")], [false, true, "loo", true, true]);
+  check("... which has no map of batches either", [await visible(p, "batch-card"), await p.evaluate(() => globalThis.patworksPage.batches())], [false, null]);
   check("... and not under a study that cannot be fitted", [await text(p, "tile-lv"), await text(p, "tile-lv-note")], ["–", ""]);
   await openCsv(p, FILE);
   await tick(p, "batch-whole", false);
@@ -614,6 +905,13 @@ section("20 and 21 batches; blind; quick changes; offline");
   }
   await openCsv(p, FILE);
   await choose(p, "lv", "4");
+  await p.waitForSelector("#chart-batches");
+  await p.click("#batch-table-panel summary");
+  await p.click('#table-batches button[data-key="test:T2"]');
+  // The errors of the test batches too, as the table and the line under the map write them.
+  const ofBatches = (await batchesOf(p)).entries.filter((entry) => entry.set === "test").flatMap(({ rmse, bias }) => [String(rmse), String(bias).replace("-", ""), rmse.toFixed(4), Math.abs(bias).toFixed(4)]);
+  const drawn = await text(p, "batch-card");
+  const readable = ofBatches.filter((v) => drawn.includes(v)).length;
   const rmseps = Object.values((await numbers(p)).units).map((unit) => String(unit.rmsep));
   await tick(p, "blind", true);
   const ran = await runCode(p);
@@ -625,6 +923,11 @@ section("20 and 21 batches; blind; quick changes; offline");
   }
   const everything = [await p.evaluate(() => document.documentElement.textContent), JSON.stringify(await save(p)), JSON.stringify((await numbers(p)) ?? ""), ...files].join("\n");
   check("blind: no RMSEP of any unit on the page, in what its code printed, or in any file", [/^Same results/.test(ran), files.length >= 6, rmseps.length, rmseps.filter((v) => everything.includes(v.slice(0, 8)))], [true, true, 3, []]);
+  check("... nor the error of any test batch, which the table showed before; the batches themselves stay", [readable, await (async () => {
+    // Ten characters of each at full precision anywhere (eight meet another number by chance), and none as written in the card.
+    const card = await text(p, "batch-card");
+    return ofBatches.filter((v) => (v.length > 6 ? everything.includes(v.slice(0, 10)) : card.includes(v)));
+  })(), /^Batch T2, test set: 5 samples\. RMSEP hidden \(blind\)\.$/.test(await text(p, "batch-detail")), (await p.$$eval("#table-batches tbody tr", (rows) => rows.slice(5).map((row) => row.cells[5].textContent + row.cells[6].textContent))).join()], [6, [], true, "hiddenhidden,hiddenhidden,hiddenhidden"]);
   // Quick changes: the last choice wins.
   await p.evaluate(() => {
     const set = (id, value) => {
@@ -647,6 +950,8 @@ section("20 and 21 batches; blind; quick changes; offline");
   await idle(p);
   await openCsv(p, FILE);
   await choose(p, "cv-method", "kfold");
+  await p.waitForSelector("#chart-batches");
+  check("offline: the map of the batches", (await p.evaluate(() => globalThis.patworksPage.batches().map.columns.length)) >= 6);
   check("offline: shuffled batches, whose folds the engine's extras make", [/\|kfold\|/.test((await numbers(p)).batch.key), (await numbers(p)).batch.leaked], [true, null]);
   await context.close();
 }
@@ -682,6 +987,540 @@ section("Which column holds the batches");
   check("a response headed like a batch: said", /looks like a column of batches/.test(await openCsv(p, alone, "alone.csv")));
   await openCsv(p, odd, "odd.csv", "BatchID");
   check("... the file saved with that column opens again", /all 60 saved predictions match/.test(await openSaved(p, saved)));
+  await p.context().close();
+}
+
+// ---------------------------------------------------------------- batches given in the page
+section("Batches from a table, a pattern in the sample ids, and runs of rows");
+/** The study of FILE without its column: the batch is in the sample ids ("B1-1", "T1-1"). */
+const NAMES = [...labels, ...beer.test.y.map((_, i) => testLabel(i))].map((batch, i, all) => `${batch}-${all.slice(0, i + 1).filter((other) => other === batch).length}`);
+const named = (content) => content.split("\n").map((line, i) => (i ? line.replace(/^[^,]*/, NAMES[i - 1]) : line)).join("\n");
+const PLAIN = named(csv({}));
+const TABLE = ["Sample;Batch;who", ...NAMES.map((id) => `${id};${id.split("-")[0]};x`).reverse(), "S-1;B9;x", "S-2;B9;x"].join("\n").replace(/;x$/gm, "").replace(";who", "");
+/** Open the panel of a source and fill it in; what it then says. */
+const give = async (p, kind, given, name = "batches-by-id.csv") => {
+  if (await p.isVisible("#batch-offer")) await p.click("#batch-offer");
+  await p.selectOption("#batch-source", kind);
+  await p.waitForSelector(kind === "table" ? 'label[for="batch-table-open"]' : "#batch-given");
+  if (given === null) return "";
+  if (kind === "table") {
+    await p.evaluate(() => (document.getElementById("batch-preview").textContent = ""));
+    await p.setInputFiles("#batch-table-open", { name, mimeType: "text/csv", buffer: Buffer.from(given) });
+    await p.waitForFunction(() => document.querySelector("#ask[open]") || document.getElementById("batch-preview").textContent);
+  } else {
+    await p.fill("#batch-given", given);
+    await p.press("#batch-given", "Enter");
+  }
+  return text(p, "batch-preview");
+};
+const apply = async (p) => {
+  await p.click("#batch-apply");
+  await idle(p);
+  await p.waitForFunction(() => document.getElementById("batch-panel").hidden);
+};
+const applicable = (p) => p.isEnabled("#batch-apply");
+const chosen = (p) => p.$eval("#batch-source", (e) => [e.value, e.selectedOptions[0].text]);
+/** The numbers that must not depend on where the batches come from. */
+const fitted = async (p) => {
+  const { lv, rmsec, rmsecv, rmsep, outOfFold, units, batch } = await numbers(p);
+  return JSON.stringify({ lv, rmsec, rmsecv, rmsep, outOfFold, units, key: batch?.key, folds: batch?.foldIds, count: batch?.count, kind: batch?.kind });
+};
+{
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  const p = await openPage({}, context);
+  await choose(p, "cv-method", "contiguous");
+  await type(p, "cv-folds", 7);
+  check("beer: no way to give batches", [await visible(p, "batch-offer"), await visible(p, "batch-controls")], [false, false]);
+  await openCsv(p, FILE);
+  const column = await fitted(p);
+  await openCsv(p, PLAIN, "plain.csv");
+  const plain = await fitted(p);
+  const plainSaved = await save(p);
+  const texts = async () => [await text(p, "tile-rmsec-note"), await text(p, "tile-rmsecv-note"), await text(p, "tile-rmsep-note"), await text(p, "csv-hint"), await visible(p, "export-batches"), await visible(p, "batch-card"), await text(p, "code"), await text(p, "recipe")];
+  const plainTexts = await texts();
+  check("a file without batches: offered with one button, and nothing else of batches", [await visible(p, "batch-offer"), await visible(p, "batch-controls"), JSON.parse(plain).units, "batches" in plainSaved || "requires" in plainSaved, /batch/i.test(plainTexts.slice(0, 4).join() + plainTexts[7])], [true, false, undefined, false, false]);
+  await p.click("#batch-offer");
+  check("... which shows the choices, the other batch controls still away", [await p.$$eval("#batch-source option", (list) => list.map((o) => o.text)), await p.isVisible("#batch-whole"), await p.isVisible("#batch-unit"), await p.evaluate(() => document.activeElement.id)], [["No batches", "Table of ids and batches…", "Pattern in the sample ids…", "Runs of rows…"], false, false, "batch-source"]);
+  await p.selectOption("#batch-source", "pattern");
+  await p.waitForSelector("#batch-given");
+  const suggested = await text(p, "batch-panel-status");
+  await p.fill("#batch-given", "T{batch}-*");
+  check("a suggestion is called one only until the text is changed", [suggested, await text(p, "batch-panel-status")], ["A suggestion from the ids: check that it means the batch.", ""]);
+  await p.click("#batch-cancel");
+  await p.click("#batch-offer");
+  await p.selectOption("#batch-source", "pattern");
+  await p.waitForSelector("#batch-given");
+  check("a pattern is suggested from the ids and shown, not applied", [await p.inputValue("#batch-given"), await text(p, "batch-preview"), await fitted(p) === plain], ["{batch}-*", "8 batches in the 60 samples, 2–20 each: B1 (2), B2 (3), B3 (5), B4 (10), B5 (20), T1 (2) and 2 more.", true]);
+  await p.click("#batch-cancel");
+  check("Cancel: as before", [await visible(p, "batch-offer"), await visible(p, "batch-controls"), await fitted(p) === plain], [true, false, true]);
+
+  // Refused, and nothing applied.
+  for (const [kind, given, wanted] of [
+    ["pattern", "B{batch}-*", /^20 of the 60 sample ids do not match the pattern: T1-1, .*T3-13\.$/],
+    ["pattern", "T{batch}-*", /^40 of the 60 sample ids do not match the pattern: (B[1-5]-\d+, ){19}B4-10 and 20 more\.$/],
+    ["pattern", "*{batch}*", /^60 ids can be read in more than one way, with different batches: .* Write more of the id in the pattern\.$/],
+    ["pattern", "batch-*", /needs \{batch\} once/],
+    ["pattern", "*".repeat(190) + "{batch}", /At most 3 of \* and #/],
+    ["runs", "12, 12, 9", /^The runs add up to 33 rows; the file has 60\.$/],
+    ["runs", "0", /at least one row/],
+    ["runs", "a dozen", /Give the rows per batch/],
+    ["runs", "39, 1, 20", /^Without batch B1, 1 row of the calibration would be left to train on, and a model needs at least 2\.$/],
+    ["table", "id,batch\nB1-1,x\nB1-1,y\n", /^59 of the 60 samples are not in batches-by-id\.csv: .* and 39 more\. 1 sample is in it more than once: B1-1\.$/],
+    ["table", "sample no,batch\n1,x\n", /cannot be used: A table of batches needs an id column/],
+    ["table", "id,batch,batch\nB1-1,x,y\n", /^batches-by-id\.csv cannot be used: 2 columns are headed "batch": keep one of them, or give them different names\.$/],
+    ["table", PLAIN, /cannot be used: This is a spectra file, not a table of batches/],
+  ]) {
+    const said = await give(p, kind, given);
+    check(`refused: ${kind} ${JSON.stringify(given.slice(0, 24))}`, [wanted.test(said) || said, await applicable(p), await fitted(p) === plain], [true, false, true]);
+  }
+  // What is shown is what is applied: typing takes the preview's button away until the new text is shown.
+  await give(p, "pattern", "{batch}-*");
+  await p.evaluate(() => {
+    const input = document.getElementById("batch-given");
+    input.value = "*{batch}";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    globalThis.whileTyping = document.getElementById("batch-apply").disabled;
+  });
+  check("while the text changes nothing can be applied", await p.evaluate(() => globalThis.whileTyping));
+  await p.waitForFunction(() => /ambiguous|more than one way|batches in/.test(document.getElementById("batch-preview").textContent));
+
+  // The same batches three ways: the numbers of the file with the column, bit for bit.
+  const cases = [
+    ["pattern", "{batch}-*", ["given", "Pattern {batch}-* in the sample ids"], { kind: "pattern", pattern: "{batch}-*" }, "batch"],
+    ["runs", [...SIZES, 2, 5, 13].join(", "), ["given", "Runs of 2, 3, 5, 10, 20, … rows"], { kind: "runs", lengths: [...SIZES, 2, 5, 13] }, "batch"],
+    ["table", TABLE, ["given", 'Table batches-by-id.csv (column "Batch")'], { kind: "table", column: "Batch", file: "batches-by-id.csv" }, "Batch"],
+  ];
+  const kept = {};
+  for (const [kind, given, choice, source, name] of cases) {
+    const said = await give(p, kind, given);
+    if (kind === "table") check("table: its extra rows are counted", / 2 rows of the table belong to no sample here and are ignored\.$/.test(said) || said);
+    await apply(p);
+    check(`${kind}: applied, the numbers of the same batches in a column of the file`, [await fitted(p) === column, await chosen(p)], [true, choice]);
+    const ran = await runCode(p);
+    check(`... its code gives them by sample id and runs`, [/const batchOf = new Map\(\[\["B1-1",/.test(await text(p, "code")), /^Same results: 40 cross-validation and 20 test predictions/.test(ran) || ran], [true, true]);
+    const saved = (kept[kind] = await save(p));
+    check(`... the file names the source, holds every label and lists the feature; the recipe names it`, [saved.version, saved.requires, saved.batches.source, saved.batches.name, Object.keys(saved.batches.labels).length, saved.batches.readOptions, JSON.parse(await text(p, "recipe")).validation.batchSource], [4, ["batches"], source, name, 60, null, kind]);
+    if (kind === "pattern") {
+      const predictions = await exported(p, "predictions");
+      check("... the exports name the batch of every row", [predictions.text.trim().split(/\r?\n/).slice(1).every((line) => line.endsWith(`,${line.split(/,|-/)[0].replace(/^"/, "")}`)), await visible(p, "export-batches"), /, batch, at full precision/.test(await text(p, "csv-hint"))], [true, true, true]);
+    }
+  }
+  // Taken away: the file as it was.
+  await choose(p, "batch-source", "read");
+  check("No batches: the file as it was read, in its numbers, its texts and its saved file", [await fitted(p) === plain, await texts(), await visible(p, "batch-offer"), await visible(p, "batch-controls")], [true, plainTexts, true, false]);
+  {
+    const again = await save(p);
+    for (const file of [again, plainSaved]) delete file.savedAt;
+    check("... the saved file the same, byte for byte but for its time", JSON.stringify(again) === JSON.stringify(plainSaved));
+  }
+
+  // The settings that go with them.
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await choose(p, "cv-method", "venetian");
+  await type(p, "cv-folds", 3);
+  await choose(p, "batch-unit", "mean");
+  await give(p, "runs", "4");
+  await apply(p);
+  check("other batches keep the whole design and the unit chosen", [(await numbers(p)).batch.key.split("|").slice(3, 5), new Set((await numbers(p)).batch.foldIds).size, (await numbers(p)).batch.unit, (await numbers(p)).batch.count, await chosen(p)], [["venetian", "3"], 3, "mean", 10, ["given", "Runs of 4 rows"]]);
+  await tick(p, "batch-whole", false);
+  check("by row: refused as with a column, the model on screen stays", [await visible(p, "batch-refusal"), /puts \d+ of 10 batches in both training and test/.test(await text(p, "batch-refusal-text")), (await numbers(p)).batch.whole], [true, true, true]);
+  await giveReason(p, "one tank");
+  check("... with a reason: used, and labelled", [(await numbers(p)).batch.reason, /batches split across folds/.test(await text(p, "tile-rmsecv-note"))], ["one tank", true]);
+  await give(p, "runs", "5");
+  await apply(p);
+  check("other batches after that: kept whole, the reason was for the others", [(await numbers(p)).batch.whole, (await numbers(p)).batch.reason, (await numbers(p)).batch.count], [true, null, 8]);
+
+  const single = await give(p, "runs", "1");
+  await apply(p);
+  check("every row its own batch: said, and the designs by row", [/Every sample is its own batch/.test(single), (await numbers(p)).batch.kind, /\|b:/.test((await numbers(p)).batch.key), await visible(p, "batch-unit")], [true, "single", false, false]);
+  const one = await give(p, "runs", "40, 20");
+  await apply(p);
+  check("all calibration rows in one batch: said, fitted and labelled without a reason", [/All calibration rows in the model are of one batch/.test(one), (await numbers(p)).batch.kind, /one batch only: not an error for new batches/.test(await text(p, "tile-rmsecv-note")), await visible(p, "batch-refusal")], [true, "one", true, false]);
+  const crossing = await give(p, "runs", "12");
+  await apply(p);
+  check("runs cross the calibration and test rows: said, and RMSEP labelled", [/1 of 2 test batches is also in calibration\.$/.test(crossing), /1 of 2 test batches is also in calibration: not an error for new batches/.test(await text(p, "tile-rmsep-note"))], [true, true]);
+
+  // Exclusions and a split chosen in the page keep them.
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await p.click("#split-toggle");
+  await p.waitForSelector("#split-preview");
+  if (await p.isVisible("#split-replace")) await p.check("#split-replace");
+  await p.fill("#split-test", "12");
+  await p.dispatchEvent("#split-test", "change");
+  await p.click("#split-preview");
+  await p.waitForSelector("#split-apply:not([hidden])");
+  if (await p.isVisible("#split-confirm")) await p.check("#split-confirm");
+  await p.click("#split-apply");
+  await p.waitForFunction(() => /Not applied|Chosen in this page/.test(document.getElementById("split-card").textContent), null, { timeout: 60000 });
+  check("a split that puts given batches on both sides: refused", /Not applied: it puts \d of 8 batches in both calibration and test/.test(await text(p, "split-card")));
+  await p.fill("#split-reason", "one tank");
+  await p.click("#split-apply");
+  await p.waitForFunction(() => globalThis.patworksPage.numbers()?.batch?.shared?.count > 0, null, { timeout: 60000 });
+  await idle(p);
+  check("... with a reason: the batches go along, in the code too", [await chosen(p), (await numbers(p)).batch.whole, /^Same results/.test(await runCode(p))], [["given", "Pattern {batch}-* in the sample ids"], true, true]);
+  await give(p, "runs", "4");
+  await apply(p);
+  const inSplit = await numbers(p);
+  check("... and others can be given there: runs of the whole file", [inSplit.batch.name, inSplit.batch.leaked, Object.values((await save(p)).batches.labels).filter((label) => label === "B15").length], ["batch", null, 4]);
+  await p.click("#study-beer");
+  await idle(p);
+  check("beer afterwards: its design, without batches", await p.evaluate(() => [globalThis.patworksPage.state().cvMethod, globalThis.patworksPage.state().folds, document.getElementById("batch-controls").hidden, document.getElementById("batch-offer").hidden, "batch" in globalThis.patworksPage.numbers()]), ["contiguous", 7, true, true, false]);
+  await context.close();
+
+  // Saved analyses: opened with the file alone, in another browser; in the Monitoring view; not by the page before.
+  const fresh = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  const q = await openPage({}, fresh);
+  await openCsv(q, PLAIN, "plain.csv");
+  await openSaved(q, plainSaved);
+  const alone = await fitted(q);
+  for (const [kind, , choice] of cases) {
+    const said = await openSaved(q, kept[kind]);
+    const words = choice[1].charAt(0).toLowerCase() + choice[1].slice(1);
+    check(`${kind}: opened without its ${kind === "table" ? "table" : "definition"}, every prediction the same`, [/: all 60 saved predictions match/.test(said) || said, await fitted(q) === column, await chosen(q)], [true, true, ["given", `From the saved analysis (${words})`]]);
+    const again = await save(q);
+    check("... and saved again with the same batches", JSON.stringify(again.batches) === JSON.stringify(kept[kind].batches));
+  }
+  const bad = structuredClone(kept.pattern);
+  Object.assign(bad.batches, { whole: false, reason: null });
+  bad.settings.cvMethod = "venetian";
+  await openSaved(q, plainSaved);
+  check("a file refused for its split leaves the study without batches, and its design", [/gives no reason\. Nothing was changed\./.test(await openSaved(q, bad)), await fitted(q) === alone, await visible(q, "batch-offer")], [true, true, true]);
+  await openSaved(q, kept.runs);
+  check("... or with those it had", [/gives no reason/.test(await openSaved(q, bad)), await fitted(q) === column, (await chosen(q))[1]], [true, true, "From the saved analysis (runs of 2, 3, 5, 10, 20, … rows)"]);
+  await choose(q, "batch-source", "read");
+  check("... taken away: the design before that file", await fitted(q) === alone);
+  await openSaved(q, kept.table);
+  check("an analysis without batches takes them away too", [/all 60 saved predictions match/.test(await openSaved(q, plainSaved)), await fitted(q) === alone, await visible(q, "batch-controls")], [true, true, false]);
+  await openSaved(q, bad);
+  await choose(q, "cv-method", "venetian");
+  await q.click("#study-beer");
+  await idle(q);
+  check("a refused file replaced no design either", await q.evaluate(() => globalThis.patworksPage.state().cvMethod), "venetian");
+  const monitor = await openMonitor(fresh);
+  for (const kind of ["pattern", "table", "runs"]) {
+    const said = await calibrate(monitor, kept[kind], PLAIN, "plain.csv");
+    check(`${kind}: Monitoring fits it on the saved folds`, [/one batch at a time, 5 folds, as saved; every row equal/.test(said), /Reproduces saved\.json/.test(said)], [true, true]);
+  }
+  await monitor.close();
+  // An analysis without batches has every row equal, and may leave rows out: batches given after it.
+  await openCsv(q, PLAIN, "plain.csv");
+  await openSaved(q, plainSaved);
+  await give(q, "pattern", "{batch}-*");
+  await apply(q);
+  check("batches given after an analysis without them: every batch equal", [(await numbers(q)).batch.unit, await q.inputValue("#batch-unit"), await fitted(q) === column], ["batch", "batch", true]);
+  await choose(q, "batch-source", "read");
+  const curated = structuredClone(plainSaved);
+  curated.settings.excluded = ["B1-1", "B1-2", "B2-1"].map((id) => ({ id, reason: "one tank" }));
+  await openSaved(q, curated);
+  const enough = [await give(q, "runs", "5, 35, 20"), await applicable(q)];
+  const few = [await give(q, "runs", "4, 36, 20"), await applicable(q)];
+  check("rows left out do not count as rows to train on", [await q.evaluate(() => globalThis.patworksPage.state().excluded.length), /^3 batches in the 60 samples/.test(enough[0]) || enough[0], enough[1], ...few], [3, true, true, "Without batch B2, 1 row of the calibration would be left to train on, and a model needs at least 2.", false]);
+  await fresh.close();
+  const old = await openPage({}, null, before9.origin);
+  await choose(old, "cv-method", "contiguous");
+  await type(old, "cv-folds", 7);
+  await openCsv(old, PLAIN, "plain.csv");
+  {
+    // What a file without batches saves here is what that page saved, but for the time and the build.
+    const [ours, theirs] = [plainSaved, await save(old)].map(({ savedAt, app, ...rest }) => JSON.stringify(rest));
+    check("a file without batches: the page before batches saves the same analysis", ours === theirs);
+  }
+  check("the page before batches refuses it", /needs a newer version of this page/.test(await openSaved(old, kept.pattern)));
+  await old.context().close();
+}
+{
+  // Beside the file's own column, which still counts.
+  const p = await openPage();
+  await openCsv(p, named(FILE), "own.csv");
+  const own = await fitted(p);
+  check("a file with a column has the same choices", await p.$$eval("#batch-source option", (list) => list.map((o) => o.text)), ['Column "batch"', "No batches", "Table of ids and batches…", "Pattern in the sample ids…", "Runs of rows…"]);
+  const said = await give(p, "runs", "4");
+  check("said before it is used", / They take the place of the column "batch", which still counts: a design that splits its batches needs a reason\.$/.test(said) || said);
+  await apply(p);
+  check("finer batches than the column's: whole, but the column's are divided: refused", [await visible(p, "batch-refusal"), /\d of 5 batches of the file's own column in both training and test/.test(await text(p, "batch-refusal-text")), await fitted(p) === own], [true, true, true]);
+  await p.click("#batch-keep");
+  await idle(p);
+  check("... Keep batches whole: the column again", [await fitted(p) === own, await chosen(p)], [true, ["column", 'Column "batch"']]);
+  await give(p, "runs", "4");
+  await apply(p);
+  await giveReason(p, "the column is the week, not the batch");
+  check("... with a reason: used, the reason kept", [(await numbers(p)).batch.count, (await numbers(p)).batch.leaked.column, (await numbers(p)).batch.reason], [10, true, "the column is the week, not the batch"]);
+  await choose(p, "batch-source", "none");
+  check("No batches does not pass by the column, nor the batches given", [await visible(p, "batch-refusal"), (await numbers(p)).batch.whole], [true, true]);
+  await choose(p, "batch-source", "column");
+  check("... and the column can be chosen again", [await fitted(p) === own, await chosen(p)], [true, ["column", 'Column "batch"']]);
+  await p.context().close();
+}
+{
+  // Which column of the table: asked. Two choices at once, a table read while another file opens, and a fit too slow.
+  const p = await openPage();
+  await openCsv(p, PLAIN, "plain.csv");
+  const plain = await fitted(p);
+  const two = ["id,lot,run", ...NAMES.map((id, i) => `${id},L${i % 3},${id.split("-")[0]}`)].join("\n");
+  await give(p, "table", two);
+  await p.click("#ask-no");
+  await p.waitForFunction(() => document.getElementById("batch-preview").textContent);
+  check("a table with two batch columns: asked; cancelled", [await text(p, "batch-preview"), await applicable(p)], ["No column of batches was chosen.", false]);
+  await give(p, "table", two);
+  await p.selectOption("#ask-column", "run");
+  await p.click("#ask-yes");
+  await p.waitForFunction(() => document.getElementById("batch-preview").textContent);
+  const said = await text(p, "batch-preview");
+  await apply(p);
+  check("... chosen: that column", [/^Column "run": 8 batches/.test(said), (await numbers(p)).batch.name, (await numbers(p)).batch.count], [true, "run", 5]);
+  // The worker is too slow for the next ones: the batches on screen are back, and later the design by row.
+  const before = await fitted(p);
+  await give(p, "runs", "4");
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 }));
+  await p.click("#batch-apply");
+  await idle(p);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker());
+  await p.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  check("too slow: the model and its batches stay", [/previous result stays on screen/.test(await text(p, "error")), await fitted(p) === before, await chosen(p)], [true, true, ["given", 'Table batches-by-id.csv (column "run")']]);
+  await choose(p, "batch-source", "read");
+  check("... taken away after that: the design by row", await fitted(p) === plain);
+  await give(p, "pattern", "{batch}-*");
+  await p.evaluate(() => {
+    document.getElementById("batch-apply").click();
+    const select = document.getElementById("batch-source");
+    select.value = "read";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await idle(p);
+  check("used and taken away at once: the last choice", [await fitted(p) === plain, await visible(p, "batch-controls")], [true, false]);
+  // Batches that were never fitted replaced no design: the one chosen after them goes on to the next study.
+  await give(p, "runs", "4");
+  await p.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 }));
+  await p.click("#batch-apply");
+  await idle(p);
+  await p.evaluate(() => globalThis.patworksPage.slowWorker());
+  await p.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  check("too slow for a study without batches: it has none again", [await fitted(p) === plain, await visible(p, "batch-controls"), await visible(p, "batch-offer")], [true, false, true]);
+  await choose(p, "cv-method", "contiguous");
+  await give(p, "pattern", "{batch}-*");
+  await p.click("#study-beer");
+  await idle(p);
+  check("... and the design chosen then is the next study's", await p.evaluate(() => globalThis.patworksPage.state().cvMethod), "contiguous");
+  check("another study closes the panel", [await visible(p, "batch-controls"), await visible(p, "batch-panel"), await visible(p, "batch-offer")], [false, false, false]);
+  await p.context().close();
+}
+{
+  // A locked study: opened again without the batches it was locked with, it shows no other model's test result.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  const again = async () => {
+    await p.close();
+    p = await openPage({}, context);
+    return openCsv(p, PLAIN, "plain.csv");
+  };
+  await openCsv(p, PLAIN, "plain.csv");
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await tick(p, "blind", true);
+  const hidden = JSON.stringify(await numbers(p));
+  await give(p, "runs", "4");
+  check("blind: what the panel says has no test result, and other batches show none", [/RMSEP|error/i.test(await text(p, "batch-preview")), (await apply(p), await text(p, "tile-rmsep")), /"rmsep":\d/.test(hidden)], [false, "hidden", false]);
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await p.click("#reveal");
+  await idle(p);
+  const [lockedKey, seen] = [(await numbers(p)).batch.key, await text(p, "tile-rmsep")];
+  const said = await again();
+  check("locked with given batches, opened again without them: hidden, and why; nothing new in the log", [await text(p, "tile-rmsep"), /The test set is blind again: the model whose test results were seen here had batches that were given in the page\./.test(said) || said, await exposures(p)], ["hidden", true, [`locked ${lockedKey}`]]);
+  check("... and that only locking shows results again", /set the same batches and lock that model; locking the model on screen shows its own\./.test(said) || said);
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  check("... the same batches again: still hidden, said of the very model that was locked", [(await numbers(p)).batch.key, await text(p, "tile-rmsep"), / Test results of the model on screen were seen here before: lock it to see them again\.$/.test(await text(p, "batch-line")), /not a model whose/.test(await text(p, "batch-line"))], [lockedKey, "hidden", true, false]);
+  await give(p, "runs", "4");
+  await apply(p);
+  check("... other batches: not a model whose results were seen", [await text(p, "tile-rmsep"), /this is not a model whose test results were seen here\. Lock it to see them\.$/.test(await text(p, "batch-line"))], ["hidden", true]);
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await p.click("#reveal");
+  await idle(p);
+  check("... the same batches again, and locked: the same model and test result", [(await numbers(p)).batch.key, await text(p, "tile-rmsep")], [lockedKey, seen]);
+  // By row for a reason: a key without a digest, and still not the model the file opens with.
+  await tick(p, "batch-whole", false);
+  await giveReason(p, "one tank");
+  await again();
+  check("... also when the last design was by row", await text(p, "tile-rmsep"), "hidden");
+  await context.close();
+}
+{
+  // Batches given once and taken away, then a design by row locked: that model had none.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, PLAIN, "plain.csv");
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  await choose(p, "batch-source", "read");
+  await choose(p, "cv-method", "contiguous");
+  await lock(p);
+  await p.close();
+  p = await openPage({}, context);
+  const said = await openCsv(p, PLAIN, "plain.csv");
+  check("locked without batches after some were given: hidden, and not said to have had them", [await text(p, "tile-rmsep"), /The test set is blind again: this is not a model whose test results were seen here\./.test(said) || said, /given in the page/.test(said)], ["hidden", true, false]);
+  await context.close();
+}
+{
+  // Locked by row with batches given in place of the file's column: the file opens with a model, of its own batches.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, named(FILE), "own.csv");
+  await give(p, "runs", "4");
+  await apply(p);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "contiguous");
+  await giveReason(p, "the week");
+  await lock(p);
+  const log = await exposures(p);
+  for (const time of ["opened again", "and again"]) {
+    await p.close();
+    p = await openPage({}, context);
+    const said = await openCsv(p, named(FILE), "own.csv");
+    const n = await numbers(p);
+    check(`locked by row with batches given beside the column, ${time}: the column's kept whole, said, the test set hidden, no new entry`, [n?.batch.whole, n?.batch.leaked, n?.batch.unit, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), / keeps batches whole: one batch at a time\. The last model shown here was cross-validated by row, with batches that were given in the page and are not in the file\./.test(said) || said, await exposures(p)], [true, null, "batch", false, "hidden", true, log]);
+    check("... and the controls are that model's", [await p.inputValue("#cv-method"), await p.isChecked("#batch-whole"), await p.inputValue("#lv"), await chosen(p)], ["loo", true, String(n?.lv), ["column", 'Column "batch"']]);
+  }
+  // The same batches and design again: its reason was kept for them, and locking shows the result it was locked for.
+  await give(p, "runs", "4");
+  await apply(p);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "contiguous");
+  await giveReason(p, "the week");
+  check("... the same batches and design again: that model, hidden until it is locked", [`locked ${(await numbers(p)).batch.key}`, await text(p, "tile-rmsep")], [log[0], "hidden"]);
+  await context.close();
+}
+for (const [what, batch, runs, kind] of [
+  ["a batch per row", (i, role) => `${role[0]}${i}`, "4", "single"],
+  ["one batch", () => "B1", "4", "one"],
+  ["batches that the design leaves whole", (i, role) => `${role[0]}${Math.floor(i / (role === "test" ? 10 : 8))}`, "5", "batches"], // (test batches of one size: RMSEP is the same in every unit)
+]) {
+  // A file's own column that a design by row does not divide needs no reason, whatever batches that design was used with here.
+  const file = named(csv({ batch }));
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, file, "own.csv");
+  await give(p, "runs", runs);
+  await apply(p);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "contiguous");
+  if (await visible(p, "batch-refusal")) await giveReason(p, "the week");
+  await lock(p);
+  const [log, { batch: locked, lv }, rmsep] = [await exposures(p), await numbers(p), await text(p, "tile-rmsep")];
+  await p.close();
+  p = await openPage({}, context);
+  const said = await openCsv(p, file, "own.csv");
+  const n = await numbers(p);
+  check(`the file's column has ${what}: locked by row with given batches, it opens with the locked model and its result`, [log, /^0\.\d{3}$/.test(rmsep), n?.batch.kind, n?.batch.key, n?.lv, n?.batch.reason, await text(p, "tile-rmsep"), await p.inputValue("#cv-method"), await visible(p, "batch-refusal"), /last model shown here/.test(said), await exposures(p)], [[`locked ${locked.key}`], true, kind, locked.key, lv, null, rmsep, "contiguous", false, false, log]);
+  await context.close();
+}
+{
+  // Every row its own batch, given in place of a column that the design divides: the reason typed is for the column.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  let p = await openPage({}, context);
+  await openCsv(p, named(FILE), "own.csv");
+  await give(p, "runs", "1");
+  await apply(p);
+  await choose(p, "cv-method", "contiguous");
+  const asked = await visible(p, "batch-refusal");
+  await giveReason(p, "the week");
+  await lock(p);
+  const log = await exposures(p);
+  for (const time of ["opened again", "and again"]) {
+    await p.close();
+    p = await openPage({}, context);
+    const said = await openCsv(p, named(FILE), "own.csv");
+    const n = await numbers(p);
+    check(`locked with a batch per row given beside the column, ${time}: a model of the column's whole batches, said, the test set hidden`, [asked, n?.batch.whole, n?.batch.leaked, await visible(p, "batch-refusal"), await text(p, "tile-rmsep"), /with batches that were given in the page and are not in the file\./.test(said) || said, await exposures(p)], [true, true, null, false, "hidden", true, log]);
+  }
+  await context.close();
+}
+{
+  // Offline after the first visit; and the panel's module refused.
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+  let p = await openPage({}, context);
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.waitForFunction(async () => (await caches.keys()).length > 0, null, { timeout: 30000 });
+  await p.reload();
+  await idle(p);
+  await context.setOffline(true);
+  await p.reload();
+  await p.waitForFunction(() => globalThis.patworksPage?.engine().worker, null, { timeout: 60000 });
+  await idle(p);
+  await openCsv(p, PLAIN, "plain.csv");
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  check("offline: batches from the ids", (await numbers(p)).batch.count, 5);
+  await context.close();
+  const without = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
+  await without.route("**/batch-card.js", (route) => route.abort());
+  const logged = errors.length;
+  p = await openPage({}, without);
+  await openCsv(p, PLAIN, "plain.csv");
+  await p.click("#batch-offer");
+  await p.selectOption("#batch-source", "pattern");
+  await p.waitForFunction(() => /Batches cannot be given now/.test(document.getElementById("file-status").textContent));
+  check("the panel cannot be loaded: said, and the button is back", [await visible(p, "batch-offer"), await visible(p, "batch-controls")], [true, false]);
+  errors.splice(logged, errors.length, ...errors.slice(logged).filter((text) => !/ERR_FAILED|Failed to load resource/.test(text)));
+  await without.close();
+}
+{
+  // PLS-DA on a file of labels alone: whole batches, scored by row.
+  const p = await openPage();
+  const classes = named(csv({ class: (i, role) => (beer[role].y[i] < 12 ? "low" : "high") }, { response: false }));
+  await openCsv(p, classes, "classes.csv");
+  await give(p, "pattern", "{batch}-*");
+  await apply(p);
+  check("PLS-DA: given batches kept whole; no unit to choose", [await p.isChecked("#batch-whole"), /one batch at a time \(5\)/.test(await text(p, "ctile-cv-ba-note")), await visible(p, "batch-unit"), /^Same results/.test(await runCode(p))], [true, true, false, true]);
+  await p.context().close();
+}
+{
+  // Model checks follow the batches given.
+  const p = await openPage();
+  await openCsv(p, PLAIN, "plain.csv");
+  await p.evaluate(() => (document.getElementById("checks-panel").open = true));
+  const compared = async () => {
+    await p.click("#grid-run");
+    await p.waitForFunction(() => globalThis.patworksModelChecks.running() === null && globalThis.patworksModelChecks.results().grid?.stale === false, null, { timeout: 90000 });
+    const mine = (await p.evaluate(() => globalThis.patworksModelChecks.board())).find((row) => row.token === "snv" && row.model === "pls");
+    const n = await numbers(p);
+    return close2(mine.rmsecv, n.units?.[n.batch.unit].rmsecv ?? n.rmsecv) && mine.components === n.lv;
+  };
+  const stale = () => p.evaluate(() => globalThis.patworksModelChecks.results().grid.stale);
+  const seen = [await compared()];
+  for (const [kind, given] of [["pattern", "{batch}-*"], ["runs", "4"], ["runs", "6, 2, 4, 4, 4, 4, 4, 4, 4, 4, 20"]]) {
+    await give(p, kind, given);
+    await apply(p);
+    seen.push(await stale(), await compared());
+  }
+  await choose(p, "batch-source", "read");
+  seen.push(await stale());
+  check("Compare: stale with every other batches, also of one design and count, and then in agreement with the tiles", seen, [true, true, true, true, true, true, true, true]);
+  await give(p, "runs", "1, 39, 20");
+  check("one batch of 1 row beside 39: refused before it is used", await applicable(p), false);
+  await p.context().close();
+}
+{
+  // Instrument files: the ids are titles; stacked by file name, so runs of rows mean nothing and are not offered.
+  const p = await openPage();
+  const rows = beer.calibration.X.slice(0, 24).map((x, i) => ({ title: `B${1 + Math.floor(i / 6)}-${(i % 6) + 1}`, values: x.filter((_, k) => k % 40 === 0), y: beer.calibration.y[i] }));
+  const files = rows.map(({ title, values }) => ({ name: `${title}.jdx`, mimeType: "chemical/x-jcamp-dx", buffer: Buffer.from(jcampFile({ title, first: 400, last: 400 + 80 * (values.length - 1), values })) }));
+  files.push({ name: "references.csv", mimeType: "text/csv", buffer: Buffer.from(["id,extract (% Plato)", ...rows.map(({ title, y }) => `${title},${y}`)].join("\n")) });
+  await p.setInputFiles("#spectra-open", files);
+  await p.waitForFunction(() => /^Opened|not opened/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await idle(p);
+  await p.click("#batch-offer");
+  check("instrument files: a table or a pattern, no runs of rows", await p.$$eval("#batch-source option", (list) => list.map((o) => o.value)), ["read", "table", "pattern"]);
+  await give(p, "table", ["name,tank", ...rows.map(({ title }) => `${title},T${title[1]}`)].join("\n"));
+  await apply(p);
+  const ran = await runCode(p);
+  check("... used, and in the code that reads those files", [(await numbers(p)).batch.count, (await numbers(p)).batch.name, /^Same results/.test(ran) || ran], [4, "tank", true]);
+  const saved = await save(p);
+  await choose(p, "batch-source", "read");
+  check("... and in a saved analysis", [/: all 24 saved predictions match/.test(await openSaved(p, saved)) || (await text(p, "file-status")), (await numbers(p)).batch.count], [true, 4]);
   await p.context().close();
 }
 
@@ -992,6 +1831,16 @@ section("PLS-DA");
   check("whole batches, no unit to choose", [/one batch at a time \(5\)/.test(await text(p, "ctile-cv-ba-note")), await visible(p, "batch-unit")], [true, false]);
   check("a class that only the batch held out has: said, by name", /Without batch B2, no training row is of class "rare": that fold cannot predict it\./.test(await text(p, "batch-line")));
   check("Run it here", /^Same results/.test(await runCode(p)));
+  {
+    await p.waitForSelector("#chart-batches");
+    const [list, predictions] = [records(await exported(p, "batches")), records(await exported(p, "predictions"))];
+    const right = (batch, role) => String(predictions.filter((row) => row.batch === batch && row.role === role && row.correct === "1").length);
+    check("the batches: rows whose class is right, as the predictions file counts them; no error", [list.map((row) => row.correct), "rmse" in list[0], await visible(p, "batch-card")], [list.map((row) => right(row.batch, row.set)), false, true]);
+    await tick(p, "blind", true);
+    const blind = records(await exported(p, "batches"));
+    check("... blind: none for the test batch", [blind.find((row) => row.set === "test").correct, blind[0].correct], ["", list[0].correct]);
+    await tick(p, "blind", false);
+  }
   const saved = await save(p);
   check("saved: classes and batches; opened again", [saved.requires, saved.batches.scores, /all 60 saved class predictions match/.test(await openSaved(p, saved))], [["classes", "batches"], null, true]);
   await tick(p, "batch-whole", false);
@@ -1005,11 +1854,40 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   const p = await openPage({ viewport: { width, height }, hasTouch: true });
   await openCsv(p, csv({ "Production batch of the plant": (i, role) => (role === "calibration" ? labels[i] : "N") }), "long.csv", "Production batch of the plant");
   await tick(p, "batch-whole", false);
+  await p.waitForSelector("#chart-batches");
+  await p.click("#batch-table-panel summary");
+  await p.waitForSelector("#table-batches button");
   const found = await p.evaluate(() => ({
-    small: ["#cv-method", "#cv-folds", "#batch-source", 'label[for="batch-whole"]', "#batch-unit", "#batch-reason", "#batch-anyway", "#batch-keep"].filter((id) => !(document.querySelector(id).getBoundingClientRect().height >= 44)),
+    small: ["#cv-method", "#cv-folds", "#batch-source", 'label[for="batch-whole"]', "#batch-unit", "#batch-reason", "#batch-anyway", "#batch-keep", "#batch-table-panel summary", "#batch-download", "#table-batches button"].filter((id) => !(document.querySelector(id).getBoundingClientRect().height >= 44)),
     sideways: document.documentElement.scrollWidth > innerWidth,
   }));
   check(`${width} px: every control 44 px high, nothing sideways`, found, { small: [], sideways: false });
+  // Batches given in the page: the button, the choice of a source and every panel.
+  await openCsv(p, PLAIN, "plain.csv");
+  const small = async (...ids) => p.evaluate((ids) => [...ids.filter((id) => !(document.querySelector(id).getBoundingClientRect().height >= 44)), ...(document.documentElement.scrollWidth > innerWidth ? ["sideways"] : []), ...[...document.querySelectorAll("#batch-panel input:not([type=file]), #batch-panel button")].filter((e) => !(e.getAttribute("aria-label") || e.textContent)).map((e) => e.id)], ids);
+  const panels = [...(await small("#batch-offer"))];
+  for (const [kind, given] of [["table", "id,batch\nx,y\n"], ["pattern", "T{batch}-*"], ["runs", "12"]]) {
+    await give(p, kind, given);
+    panels.push(...(await small("#batch-source", kind === "table" ? 'label[for="batch-table-open"]' : "#batch-given", "#batch-apply", "#batch-cancel")));
+  }
+  check(`${width} px: the panels of the three sources: 44 px, named, nothing sideways`, panels, []);
+  await openCsv(p, csv({ batch: (i, role) => (role === "test" ? "N" : i < 2 ? "Tank 01 of the plant" : `Tank${" ".repeat(2 + (i % 2))}01 of the plant`) }), "spaces.csv");
+  await tick(p, "batch-whole", false);
+  await giveReason(p, "one tank");
+  await p.click("#batch-table-panel summary"); // closed again with another study
+  await p.waitForSelector("#table-batches button");
+  const seen = await p.evaluate(() => {
+    const scroll = document.querySelector(".batch-table");
+    const width = (node) => Math.round(node.getBoundingClientRect().width);
+    return {
+      names: new Set([...document.querySelectorAll("#table-batches button")].slice(0, 3).map(width)).size,
+      map: new Set([...document.querySelectorAll("#chart-batches text")].filter((node) => node.textContent.startsWith("Tank")).map(width)).size,
+      labels: [...document.querySelectorAll("#chart-batches text")].filter((node) => node.textContent.startsWith("Tank")).length,
+      said: Boolean(document.getElementById("batch-table-wide")?.getClientRects().length) === scroll.scrollWidth > scroll.clientWidth + 1,
+      fallback: ["held", "test"].map((kind) => new RegExp(`^url\\("?#map-${kind}"?\\) rgb`).test(getComputedStyle(document.querySelector(`path.map-${kind}`)).fill)),
+    };
+  });
+  check(`${width} px: names that differ in their spaces look different; columns out of view are said; the map's patterns have a colour behind them`, [seen.names, seen.map === seen.labels && seen.labels > 1, seen.said, seen.fallback], [3, true, true, [true, true]]);
   await p.context().close();
 }
 

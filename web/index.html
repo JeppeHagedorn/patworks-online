@@ -172,7 +172,8 @@
       </div>
     </fieldset>
 
-    <!-- Batches: only for a study whose file has them. -->
+    <!-- Batches: only for a study whose file has them, or that is given some (from a table, the sample ids or runs of rows; batch-card.js fills the panel). -->
+    <button type="button" id="batch-offer" title="Rows that belong together: production batches, runs, days" hidden>Set batches…</button>
     <fieldset id="batch-controls" class="batched" aria-describedby="batch-line" hidden>
       <legend>Batches</legend>
       <div class="row">
@@ -189,6 +190,7 @@
           </select>
         </label>
       </div>
+      <div class="batch-panel" id="batch-panel" role="group" aria-label="Where the batches come from" hidden></div>
       <div class="room hint"><p class="hint" id="batch-line" aria-live="polite"></p></div>
     </fieldset>
 
@@ -423,6 +425,9 @@
       <p class="hint" id="class-note">Outlier statistics (Hotelling T², Q residual), regression coefficients and VIP, the Sample diagnostics card and the Model checks card are for the regression models. The library does not port them for PLS-DA (<code>diagnostics()</code>, <code>vip()</code> of a <code>plsda()</code> pipeline are refused, and the permutation test, interval PLS and the preprocessing comparison score regression models), so the page hides them rather than show regression numbers computed on class codes. Choose PLS or PCR (Classes: None) to see them.</p>
     </section>
   </div>
+
+  <!-- The map of the batches (batch-card.js): only for a study that has them. -->
+  <section class="card wide batch-card" id="batch-card" aria-labelledby="batch-card-title" hidden></section>
 
   <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title" data-regression>
     <details id="diagnostics-panel">
@@ -664,6 +669,7 @@
       <ul class="export-list">
         <li><button type="button" data-export="predictions">Predictions</button><span class="hint" data-regression>Every sample: measured, predicted (in cross-validation, as a new sample when excluded, or as a test sample), residual, share of the squared test error, T² and Q with their limits.</span><span class="hint" data-classes>Every sample: its reference value, how it was predicted (in cross-validation, as a new sample when excluded, or as a test sample), its true and predicted class and whether they agree (the regression columns stay empty for PLS-DA).</span></li>
         <li data-regression><button type="button" data-export="statistics">Model statistics</button><span class="hint">Calibration fit, cross-validation and (unless blind) test: number of rows, SD of the references, RMSE, bias, SEP, R² and RPD (SD/RMSE).</span></li>
+        <li id="export-batches" hidden><button type="button" data-export="batches">Batches</button><span class="hint">Every batch: its rows, the folds that hold it out, its error (for PLS-DA, the rows whose class is right), and whether the split puts it on both sides.</span></li>
         <li data-regression><button type="button" data-export="outliers">Outlier statistics</button><span class="hint">The outlier panel as a table: T², Q and DModX of every sample, each with its 95 % limit and ratio to it.</span></li>
         <li data-regression><button type="button" id="export-sample-diagnostics">Sample diagnostics</button><span class="hint">The Sample diagnostics card as a table: leverage, studentized residual, Cook's distance, T², Q and DModX of every sample with their limits (computed when first asked for: tap again once it is ready).</span></li>
         <li data-regression><button type="button" data-export="coefficients">Coefficients and VIP</button><span class="hint">Per variable of the model: the regression coefficient (on the preprocessed spectra), the intercept, and VIP.</span></li>

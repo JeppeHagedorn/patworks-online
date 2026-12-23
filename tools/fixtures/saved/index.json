@@ -511,6 +511,50 @@
     "batches"
    ],
    "testSet": "blind"
+  },
+  {
+   "file": "v4-runs-given.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "4ed68b07bebb3f2cf137f2264e9f0c2f11951877330d7f0b9af37476c318738f",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-runs-given-blind.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "79494e3ab94dae30767dd7a5f2efe358b1e5d967afc834a27254bf1e760c190d",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-table-given.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "a69f42bc8abc8b059f91fba04dab0e2b3d6e58f979b381d0b27629fe18c47d1e",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-table-given-blind.json",
+   "writtenBy": "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b",
+   "sha256": "89c59aade9053674cea6ac9c4a6481e223128e8d6b1a0f9519e19a765241529d",
+   "study": "made-up.csv",
+   "version": 4,
+   "requires": [
+    "batches"
+   ],
+   "testSet": "blind"
   }
  ],
  "studies": {
