@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 /** Wait until nothing is being computed. */
 export const idle = (page) => page.waitForFunction(() => globalThis.patworksPage && !document.body.dataset.busy, null, { timeout: 60000 });
 
-/** A page of its own browser storage, at rest after its first fit; `errors` collects what it logs. */
+/** A page of its own browser storage, at rest after its first fit, with nothing left to load; `errors` collects what it logs. */
 export async function openPage(browser, url, errors) {
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, acceptDownloads: true });
   const page = await context.newPage();
@@ -23,6 +23,10 @@ export async function openPage(browser, url, errors) {
   await page.goto(url);
   await page.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
   await idle(page);
+  // The first result is computed on the page, while its worker and the Sample diagnostics still load. A caller that leaves the
+  // page then breaks those loads off, and WebKit reports each as an error of the page ("due to access control checks").
+  await page.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  await page.waitForLoadState("networkidle");
   return page;
 }
 
