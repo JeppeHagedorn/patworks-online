@@ -2951,6 +2951,15 @@ identifiers:
   the extras module, so a pipeline, `crossValidate` or `fitSteps` with one of
   them loads it first, and `pw.preprocess` with one of them returns a
   promise.
+- **fitSteps(steps, dataset)** takes every step that needs no reference
+  values, alone or in a chain: these scalers, the smoothers and baselines,
+  EPO and GLSW, `spaSelector`, `vipSelector` and `srSelector`,
+  `groupCenterStep` and grouped GLSW (on `dataset.groups`), PCA, branches,
+  and `fittedImputerStep`, behind which the spectra may hold NaN. `kept` and
+  `outputAxis` say which variables came out, `warnings` those of the filters.
+  OSC, OPLSFilter, DirectOrthogonalization, EISC (unless given
+  `constituentSpectra`), OPLEC and the other selectors learn from the
+  references: they are refused (`INVALID_OPTION`), use a pipeline.
 - **normalizationReport(steps, scans, { step, fitOn, scanIds,
   absDivisorLimits })** fits `steps` (a step, a list, a pipeline template,
   or a fitted pipeline of any kind: regression, `plsda()`, `simca()`,
@@ -6717,7 +6726,8 @@ node tools/check_glucose.mjs
   in `plsdaPathSearch` and `screenPLSDA`; `epo` and `glsw` in
   `plsdaPathSearch`, `screenPLSDA` and `screenPLS`; `carsSelector` and
   `mcuveSelector` with `groupField` in `screenPLS`; `vipSelector` and
-  `srSelector` before the four classifiers (a fit and its predictions).
+  `srSelector` before the four classifiers (a fit and its predictions); and
+  the steps that need no references fitted without a model (`fitSteps`).
 - `tools/check_screen_plsda.mjs` runs `screenPLSDA` against NumPy (scores,
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
   models of another screen against `crossValidate`, `modelOptions` and the

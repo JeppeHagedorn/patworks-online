@@ -1762,6 +1762,7 @@ class FittedSteps {
     this.outputAxis = Float64Array.from(prepared.features ?? prepared.axis, (v, k) => (prepared.features ? k : v));
     this.kept = prepared.kept ? prepared.kept.slice() : null;
     this.features = prepared.features;
+    this.warnings = filterWarnings(handle);
     this.transformed = this.#output(dataset, prepared.X);
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
   }
@@ -1786,7 +1787,7 @@ class FittedSteps {
     if (!sameAxis(dataset.axis, this.axis)) {
       throw new PatworksError("AXIS_MISMATCH", `The steps were fitted on ${describeAxis(this.axis, this.axisUnit)}; these data have ${describeAxis(dataset.axis, dataset.axisUnit)}.`);
     }
-    requireFinite(dataset);
+    requireFinite(dataset, { missing: gapFiller(resolvePlan(this.steps, "fitSteps")) });
     try {
       return this.#output(dataset, chainRows(this.#handle, dataset.X, dataset));
     } catch (error) {
@@ -1828,15 +1829,18 @@ class FittedSteps {
 }
 
 /**
- * Fit preprocessing steps (any, the scalers above included) on the rows of
+ * Fit preprocessing steps (any that needs no reference values) on the rows of
  * `dataset` and keep them, to apply to other spectra later, as PATworks'
  * fit and transform of a transformer:
  *
  *   const scaler = await pw.fitSteps([pw.minMaxScale()], calibration);
  *   const scaled = await scaler.transform(newSpectra);   // calibration minima and maxima
  *
- * `fitted.transformed` holds the calibration rows transformed. Steps that
- * need reference values (the PLS selectors) belong in a pipeline.
+ * `fitted.transformed` holds the calibration rows transformed, `warnings`
+ * those of orthogonal filters. groupCenterStep() and grouped glsw() read the
+ * dataset's groups; behind fittedImputerStep() the spectra may hold NaN.
+ * Steps that need reference values (OSC, EISC, the PLS selectors) belong in a
+ * pipeline.
  */
 export function fitSteps(...args) {
   const run = async (steps, dataset) => {

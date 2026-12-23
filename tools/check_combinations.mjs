@@ -174,6 +174,60 @@ const SCREENED = {
       branch.dispose();
     }
   }
+
+  section("Steps that need no reference values, fitted without a model (fitSteps)");
+  const half = (d, k) => d.take(y.flatMap((_, i) => (i % 2 === k ? [i] : [])));
+  const oneOfEachGroup = (d) => d.take([1, 7, 13, 19, 25, 31]);
+  const { gaps } = read("tools/fixtures/contract_data.json");
+  const gappy = new pw.Dataset({ ...full, X: full.X.map((v, k) => (gaps.some(([i, j]) => i * axis.length + j === k) ? NaN : v)) });
+  const ALONE = {
+    ...UNSUPERVISED, ...HELD,
+    SNIPBaseline: () => pw.snipBaseline({ maxHalfWidth: 50 }), FittedImputer: () => pw.fittedImputerStep(),
+    "GroupCenter(within)": () => pw.groupCenterStep(), "GroupCenter(centroid)": () => pw.groupCenterStep({ mode: "centroid" }),
+  };
+  check("every step of the reference is run", same(Object.keys(ALONE).sort(), Object.keys(reference.alone).sort()));
+  for (const [step, first] of Object.entries(ALONE)) {
+    const data = step === "FittedImputer" ? gappy : full;
+    const [rows, others] = [half(data, 0), oneOfEachGroup(data)];
+    const fitted = await pw.fitSteps([first()], rows);
+    const out = await fitted.transform(others);
+    within(`${step}, the other rows, NumPy`, apart(out.X, reference.alone[step]), 1e-10);
+    check("    ... `transformed` is transform() of the rows it was fitted on", same(Array.from(fitted.transformed.X), Array.from((await fitted.transform(rows)).X)) && out.cols * out.rows === out.X.length);
+    const branch = await pw.fitSteps([pw.featureUnion([["b", first()]])], rows).catch((e) => e);
+    if (branch instanceof Error) check("    ... in a branch: refused, a composite takes no missing values", step === "FittedImputer" && branch.code === "NON_FINITE", branch.message);
+    else check("    ... the same in a branch, bit for bit", same(Array.from((await branch.transform(others)).X), Array.from(out.X)));
+    fitted.dispose();
+  }
+  // The smoothers and EISC with given spectra: numbers of fitStep, which check_smoothers holds against NumPy.
+  const SMOOTHERS = [
+    pw.splineBaseline(), pw.imodpolyBaseline(), pw.snipBaseline(), pw.topHatBaseline(), pw.gaussianSmoother({ sigma: 15 }), pw.lowessSmoother({ span: 0.3 }), pw.psplineSmoother({ numKnots: 12 }),
+    pw.modifiedSincFilter({ window: 9 }), pw.waveletDenoiser(), pw.simcaDerivative(), pw.eisc({ constituentSpectra: pure }),
+  ];
+  const differ = [];
+  for (const step of SMOOTHERS) {
+    const [a, b] = [await pw.fitSteps([step], half(full, 0)), await pw.fitStep(step, half(full, 0))];
+    const [u, v] = [await a.transform(half(full, 1)), await b.transform(half(full, 1))];
+    if (!same(Array.from(u.X), Array.from(v.X)) || !same(Array.from(u.axis), Array.from(v.axis))) differ.push(step.op);
+  }
+  check(`the smoothers and EISC with constituent spectra: fitStep's numbers and axis, bit for bit (${SMOOTHERS.length} steps)`, !differ.length, differ.join(", "));
+  const chain = [pw.fittedImputerStep(), pw.snipBaseline({ maxHalfWidth: 50 }), pw.epo({ xExternal: external }), pw.spaSelector({ numVariables: 6 })];
+  const joined = await pw.fitSteps(chain, half(gappy, 0));
+  const piped = await pw.pipeline(...chain, pw.pls({ components: 2 })).fit(half(gappy, 0));
+  check("a chain of four fitted alone keeps the variables that a pipeline's keeps, at their axis values", same(joined.kept, piped.keptColumns) && same(Array.from(joined.outputAxis), Array.from(piped.outputAxis)), `${joined.kept} | ${piped.keptColumns}`);
+  const last = await pw.pipeline(pw.pls({ components: 2 })).fit(new pw.Dataset({ ...joined.transformed }));
+  within("    ... and a model on what comes out predicts as that pipeline does", apart(outputs(await last.predict(await joined.transform(half(gappy, 1)))), outputs(await piped.predict(half(gappy, 1)))), 1e-12);
+  const ungrouped = new pw.Dataset({ ...full, groups: undefined });
+  const asPipeline = await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 1 })).fit(ungrouped).catch((e) => e.code);
+  for (const [what, run, code] of [
+    ["NaN spectra without an imputer in front", () => pw.fitSteps([pw.snv()], gappy), "NON_FINITE"],
+    ["NaN spectra to transform, no imputer in front", async () => (await pw.fitSteps([pw.snipBaseline()], full)).transform(gappy), "NON_FINITE"],
+    ["groupCenterStep() without groups, as a pipeline does", () => pw.fitSteps([pw.groupCenterStep()], ungrouped), asPipeline],
+    ["OSC, which needs reference values", () => pw.fitSteps([pw.osc()], full), "INVALID_OPTION"],
+  ]) {
+    let error = null;
+    await run().catch((e) => (error = e));
+    check(`fitSteps refuses ${what}: ${code}`, error?.code === code, `${error?.code}: ${error?.message}`);
+  }
   source.dispose();
 }
 

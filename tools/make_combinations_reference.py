@@ -31,6 +31,11 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
   screens   PLS with one and two components behind EPO, GLSW, GLSW grouped,
             SPASelector, and CARSSelector and MCUVESelector that draw whole
             groups of the rows they are fitted on: RMSEC and pooled RMSECV.
+  alone     the steps that need no references, fitted on every other row
+            without a model, and what they make of six others: SNIP (50 nm),
+            SPASelector, EPO, GLSW, group centring (within, about the
+            centroid), the column means for missing values (`gaps`), and
+            the selections of `held`.
 """
 import json
 import pathlib
@@ -46,6 +51,7 @@ import make_orthogonal_reference as orthogonal  # noqa: E402
 import make_plsda_reference as plsda  # noqa: E402
 import make_selection_reference as scores  # noqa: E402
 import make_selectors_reference as selectors  # noqa: E402
+import make_smoothers_reference as smoothers  # noqa: E402
 
 DATA = json.loads((TOOLS / "fixtures/contract_data.json").read_text())
 X, Y = np.array(DATA["X"], dtype=float), np.array(DATA["y"], dtype=float)
@@ -188,6 +194,27 @@ def held_classifiers(kept):
     }
 
 
+def group_center(centroid):
+    def fit(a, y, rows):
+        means = {g: a[GROUPS[rows] == g].mean(0) for g in np.unique(GROUPS[rows])}
+        middle = np.mean(list(means.values()), 0)
+        return lambda b, new: b - (middle if centroid else np.array([means[g] for g in GROUPS[new]]))
+    return fit
+
+
+def alone(kept):
+    """Fitted on the even rows, applied to one other row of each group."""
+    train, test = np.arange(0, N, 2), np.arange(1, N, 6)
+    gappy = X.copy()
+    gappy[tuple(np.array(DATA["gaps"]).T)] = np.nan
+    out = {step: make(X[train], None, train)(X[test]) for step, make in UNSUPERVISED.items()}
+    out |= {step: X[np.ix_(test, columns_)] for step, columns_ in kept.items()}
+    out |= {f"GroupCenter({mode})": group_center(mode == "centroid")(X[train], None, train)(X[test], test) for mode in ("within", "centroid")}
+    out["SNIPBaseline"] = X[test] - smoothers.snip(X[test], 5)  # variables, 10 nm apart
+    out["FittedImputer"] = np.where(np.isnan(gappy[test]), np.nanmean(gappy[train], 0), gappy[test])
+    return {step: v.ravel().tolist() for step, v in out.items()}
+
+
 def main():
     out = {
         "source": "tools/make_combinations_reference.py (NumPy, SciPy)",
@@ -196,6 +223,7 @@ def main():
         "searches": {step: search(make) for step, make in UNSUPERVISED.items()},
         "screens": {step: screen(make) for step, make in SCREENED.items()},
         "held": {step: held_classifiers(kept) for step, kept in held_selectors().items()},
+        "alone": alone(held_selectors()),
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False) + "\n")

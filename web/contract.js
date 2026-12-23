@@ -603,14 +603,14 @@ export const REFUSALS = {
   smootherInPreprocess: { ...invalid, reason: inPreprocess, applies: isSmoother, message: () => "preprocess takes the steps of the start module; fit SNIPBaseline, EISC and the other steps of their section with await pw.fitStep(step, dataset).", upstream: (s) => s.response === "numeric", opens: null },
   chainInFitSteps: {
     ...invalid,
-    reason: (s) => (s.response === "numeric" ? "no-response" : isPrep(s) ? "rows" : "chain"),
-    applies: (s) => isChained(s) && !isFeatures(s),
+    reason: "no-response",
+    applies: (s) => s.response === "numeric",
     message: (s) =>
       isSmoother(s)
         ? `fitSteps takes plain preprocessing steps; fit ${s.op} with await pw.fitStep(step, dataset), or use it in a pipeline.`
         : `fitSteps takes steps that do not need reference values; ${s.as} does (or needs the extras module's chain): use a pipeline.`,
-    upstream: (s) => s.response === "numeric",
-    opens: (s) => (s.response === "numeric" ? null : isPrep(s) ? "A3" : "A2 step 7"),
+    upstream: true,
+    opens: null,
   },
   chainInView: {
     ...invalid,
@@ -754,7 +754,7 @@ export const ROUTES = {
   batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
-  fitSteps: { model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
+  fitSteps: { missing: "step", model: null, refuse: ["chainInFitSteps"], where: "fitSteps()" },
   sportView: { model: null, refuse: ["chainInView"], where: "a sport() view" },
   normalizationReport: { model: null, refuse: ["chainInReport"], where: "normalizationReport" },
   multiBlockRegressor: { model: null, refuse: ["groupsInBlocks"], where: "multiBlockRegressor()", kinds: ["regression"], notTaken: invalidTemplate },
