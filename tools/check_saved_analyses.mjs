@@ -28,7 +28,7 @@ import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } 
 const dir = join(root, "tools/fixtures/saved");
 // The set as it stands. It only grows: change this only after adding files
 // (make_saved_analyses.mjs prints the new line), never to a smaller number.
-const SET = { files: 53, digest: "efae87ed26b4e5316759404d7f49ad2f7548b5944a5720924020fc377546e290" };
+const SET = { files: 58, digest: "9c2365c515ffe66278c6c6e0363c33083dafbf6ebaff834bc8e3040048608df4" };
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 

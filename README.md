@@ -7051,7 +7051,7 @@ node tools/check_glucose.mjs
   `check_saved_analyses` take the same choice, but only the last has been run
   outside Chromium (in WebKit, by CI).
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
-  `tools/fixtures/saved` (53 files of versions 1 to 4, blind and not, each
+  `tools/fixtures/saved` (58 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
   is at fault, not the file: the files are never rewritten or removed (their

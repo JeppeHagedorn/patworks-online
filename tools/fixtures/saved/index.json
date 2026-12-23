@@ -555,6 +555,63 @@
     "batches"
    ],
    "testSet": "blind"
+  },
+  {
+   "file": "v4-steps-recipe.json",
+   "writtenBy": "3263d47a5f4346f5080037fd2586c576b6e0d6c7",
+   "sha256": "b39df43b821c2586537553f2a4e193ae06c21ca9398dd8524339d10ae401f4bb",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-steps-recipe-blind.json",
+   "writtenBy": "3263d47a5f4346f5080037fd2586c576b6e0d6c7",
+   "sha256": "9a6d5e0298f52f95d82a5dbe232401711a9cc0f7249ff194e32ee4e5dae5ba18",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "blind"
+  },
+  {
+   "file": "v4-scores-recipe-locked.json",
+   "writtenBy": "3263d47a5f4346f5080037fd2586c576b6e0d6c7",
+   "sha256": "296baf709c7fd159f39f2ff509a15be8c9fac1eb640a9b1c0188705773a10017",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "recipe"
+   ],
+   "testSet": "locked and shown"
+  },
+  {
+   "file": "v4-steps-classes-recipe.json",
+   "writtenBy": "3263d47a5f4346f5080037fd2586c576b6e0d6c7",
+   "sha256": "8dcd3813363591a3a2cd3d567c5bd009c94e592afceab40003a32d09b60cc735",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "classes",
+    "recipe"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-steps-classes-recipe-blind.json",
+   "writtenBy": "3263d47a5f4346f5080037fd2586c576b6e0d6c7",
+   "sha256": "92994a2cdaf4f2e9719df401c3faecc8aedfaf336ae9e161e3bc847549b2ef2f",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "classes",
+    "recipe"
+   ],
+   "testSet": "blind"
   }
  ],
  "studies": {
