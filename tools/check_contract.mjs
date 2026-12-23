@@ -28,8 +28,9 @@
 // 4. The same as before. tools/fixtures/contract_golden.json holds, per cell,
 //    a hash of the numbers the route returns (of a cross-validation also its
 //    warnings and the names of the held-out groups), or "!" and the key of the
-//    refusal (code, PATworks id, message). A cell that differs fails.
-//
+//    refusal (code, PATworks id, message). A cell that differs fails. What a
+//    route says when one fold cannot be fitted or predicted is recorded too,
+//    with the details of the error.
 //
 // The golden file is a tool for the step-by-step rewrite of the pipeline
 // contract, not a permanent law. A change that means to alter cells re-records
@@ -189,7 +190,7 @@ const scoresOf = (r) => [r.score, r.scores, r.rmse, r.rmsecv, r.rmsec, r.foldSco
 const saidOf = (r) => [r.warnings, r.foldNames];
 const rowsOf = (results) => results.map((r) => [r.status, r.score ?? r.selectionScore, r.pooledScore, r.meanScore, r.foldScores]);
 const failedRows = (results) => results.map((r) => [r.status, r.errorId ?? r.errorCode, r.errorMessage]);
-const grid = (make, d, options) => pw.gridSearch(make, { q: [1] }, d, options);
+const grid = (make, d, options, q = [1]) => pw.gridSearch(make, { q }, d, options);
 
 /** The routes that take a template with any model. `make` builds it. */
 const ROUTES = {
@@ -295,6 +296,11 @@ const DOUBLE = {
   "EISC and VIPSelector before knn, cv": () => ROUTES.cv(() => chain([STEPS.EISC, STEPS.VIPSelector], MODELS.knn), full),
   "OSC and EPO before knnRegression, fit": () => ROUTES.fit(() => chain([STEPS.OSC, STEPS.EPO], MODELS.knnRegression), full),
   "OPLEC, no candidate counts, plsdaPathSearch": () => pw.plsdaPathSearch([[pw.oplec()]], [], full, { foldIds }),
+  "a scoring function that fails on split 1, a fit that fails on split 2": () => {
+    const rows = data.y.map((_, i) => i).filter((i) => i !== 35);
+    const splits = [{ trainIndices: rows.slice(6), testIndices: rows.slice(0, 6) }, { trainIndices: [...rows.slice(12), 35], testIndices: rows.slice(6, 12) }];
+    return pw.crossValidate(failingTemplate("kernelPls", FAILING.fit), FAILING.fit.data, { splits, scoring: () => { throw new Error("no score"); } });
+  },
 };
 
 /**
@@ -315,6 +321,69 @@ const SAYING = {
   plsPathSearch: (o) => pw.plsPathSearch([[pw.snv()]], [1, 2], alike, o),
   plsdaPathSearch: (o) => pw.plsdaPathSearch([[pw.snv()]], [1, 2], alike, o),
   intervalPLSSearch: (o) => pw.intervalPLSSearch(alike, { width: 20, components: [1, 2], ...o }),
+};
+
+/**
+ * What the routes say when one fold fails: the code, the words with the fold's
+ * name, and the details. A spectrum that is flat in the range the pipeline
+ * keeps passes every check made before the folds and stops SNV inside them.
+ * Fold 1 holds it out in "predict", so its prediction fails, and trains on it
+ * in "fit"; in "components" fold 1 trains on too few rows for 8 components.
+ * The ids hold a space, which some messages quote.
+ */
+const spaced = new pw.Dataset({ ...full, ids: data.y.map((_, i) => `r ${i}`) });
+const flatAt = (row) => new pw.Dataset({ ...spaced, X: spaced.X.map((v, k) => (Math.floor(k / p) === row && data.axis[k % p] >= 1050 && data.axis[k % p] <= 1300 ? 1 : v)) });
+const PARTS = { "a group": (i) => Math.floor(i / 6), "one row": (i) => i, "several rows": (i) => i % 4 };
+const FAILING = {
+  fit: { data: flatAt(35), folds: PARTS },
+  predict: { data: flatAt(0), folds: PARTS },
+  components: { data: spaced, folds: { "several rows": (i) => (i < 5 ? 1 : 0) }, components: 8 },
+};
+/** The options of a design: whole groups by name, or fold ids. */
+const foldsAs = (part, of) => (part === "a group" ? { method: "groups" } : { foldIds: data.y.map((_, i) => 1 + of(i)) });
+/** The same folds and one of them again: no partition, so crossValidate takes its loop over splits. */
+const splitsAs = (of) => {
+  const ids = data.y.map((_, i) => of(i));
+  const all = [...new Set(ids)].sort((a, b) => a - b).map((f) => ({ trainIndices: ids.flatMap((v, i) => (v === f ? [] : [i])), testIndices: ids.flatMap((v, i) => (v === f ? [i] : [])) }));
+  return { splits: [...all, all.at(-1)] };
+};
+const inRange = (...more) => [() => pw.selectRange({ start: 1050, end: 1300 }), STEPS.SNV, ...more];
+/** A route's failing fold: every model at 2 components or at the failing count. */
+const FAILS = {
+  ...Object.fromEntries(Object.keys(MODELS).map((m) => [`cv, ${m}`, (f, part, of) => pw.crossValidate(failingTemplate(m, f), f.data, foldsAs(part, of))])),
+  ...Object.fromEntries(Object.keys(MODELS).filter((m) => !CLASSIFIERS.includes(m)).map((m) => [`splits, ${m}`, (f, _, of) => pw.crossValidate(failingTemplate(m, f), f.data, splitsAs(of))])),
+  "cv, SNIPBaseline | plsda": (f, part, of) => pw.crossValidate(failingTemplate("plsda", f, STEPS.SNIPBaseline), f.data, foldsAs(part, of)),
+  "cv, OSC | pls": (f, part, of) => pw.crossValidate(failingTemplate("pls", f, STEPS.OSC), f.data, foldsAs(part, of)),
+  ...Object.fromEntries(["pls", "kernelPls", "cls", "ensemble"].flatMap((m) => [
+    [`gridSearch, ${m}`, async (f, part, of) => failedRows((await grid((s) => (s.q ? failingTemplate(m, f) : chain([], MODELS.pcr)), f.data, { ...foldsAs(part, of), refit: false, errorAction: "record" }, [0, 1])).results)],
+    [`permutationTest, ${m}`, (f, part, of) => pw.permutationTest(failingTemplate(m, f), f.data, { cv: foldsAs(part, of), numPermutations: 2 })],
+  ])),
+  "ensemble(cvWeighting)": (f) => pw.predictionEnsemble([failingTemplate("kernelPls", f), chain([], MODELS.pcr)], { cvWeighting: true, seed: 5 }).fit(f.data),
+  ...Object.fromEntries([["", inRange()], [", SNIPBaseline", inRange(STEPS.SNIPBaseline)]].flatMap(([name, steps]) => ["record", "error"].map((errorAction) => [
+    `plsdaPathSearch${name}, ${errorAction}`,
+    async (f, part, of) => {
+      const r = await pw.plsdaPathSearch([[], steps.map((s) => s())], [1, f.components ?? 2], f.data, { ...foldsAs(part, of), errorAction, refit: false });
+      return classRows(r);
+    },
+  ]))),
+  "plsdaPathSearch, splits": async (f, _, of) => {
+    const r = await pw.plsdaPathSearch([[], inRange().map((s) => s())], [1, f.components ?? 2], f.data, { ...splitsAs(of), refit: false });
+    return [rowsOf(r.results), failedRows(r.results), r.bestIndex, r.bestSplitPredictions];
+  },
+};
+function failingTemplate(m, f, ...more) {
+  if (m === "ensemble") return pw.predictionEnsemble([failingTemplate("pls", f, ...more), chain([], MODELS.pcr)]);
+  const step = MODELS[m]();
+  const counted = f.components && step.components !== undefined && m !== "sport";
+  return pw.pipeline(...inRange(...more).map((s) => s()), counted ? { ...step, components: f.components } : step);
+}
+/** An answer with the details of its error in its words, so that the record holds them. */
+const withDetails = async (run) => {
+  try {
+    return await run();
+  } catch (error) {
+    throw Object.assign(new Error(`${error.message} ${JSON.stringify(error.details ?? null)}`), { code: error.code, name: error.name, details: error.details });
+  }
 };
 
 /** One step for every kind of contract (what it learns, from what, how it runs), for the pairs CI runs. */
@@ -525,6 +594,9 @@ for (const s of SPELLINGS) {
 }
 for (const [name, run] of Object.entries(SAYING)) {
   for (const [folds, options] of Object.entries({ ...FOLDS, "overlapping splits": { splits: overlapping } })) put("what is said about groups", name, folds, await cell(async () => saidOf(await run(options))));
+}
+for (const [kind, f] of Object.entries(FAILING)) {
+  for (const [part, of] of Object.entries(f.folds)) for (const [name, run] of Object.entries(FAILS)) put("a fold that fails", name, `${kind}: ${part}`, await cell(() => withDetails(() => run(f, part, of))));
 }
 for (const [name, run] of Object.entries(DOUBLE)) put("two reasons", name, "answer", await cell(run));
 
