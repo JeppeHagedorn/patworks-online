@@ -1741,7 +1741,7 @@ class FittedSteps {
     }
     requireFinite(dataset);
     try {
-      return new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(this.#handle.transform(dataset.X, dataset.rows)) });
+      return new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(chainRows(this.#handle, dataset.X, dataset)) });
     } catch (error) {
       throw preprocessError(error, dataset);
     }
@@ -1799,7 +1799,7 @@ export function fitSteps(...args) {
     const plan = resolvePlan(steps, "fitSteps");
     checkDataset(dataset, "fitSteps");
     checkInput(plan, dataset);
-    const prepared = fitPreprocessing(steps, dataset);
+    const prepared = fitPreprocessing(steps, dataset, plan.response);
     return new FittedSteps(steps, prepared.handle, dataset, prepared);
   };
   return Array.isArray(args[0]) && runsInExtras(args[0]) ? viaExtras(run, null, args) : run(...args);
@@ -2069,10 +2069,17 @@ function checkFlat(steps, dataset) {
 /**
  * Fit the preprocessing `steps` on `dataset` and return its transformed
  * spectra; with no steps, the spectra themselves. SNV first keeps its
- * check that lists every flat spectrum at once.
+ * check that lists every flat spectrum at once. `response` is the plan's:
+ * only "numeric" gives the steps the references. Before a classifier they get
+ * none (NaN, as a row without a reference has), and a step that learns from
+ * numbers fails: it must not find numbers the model does not see.
  */
-function fitPreprocessing(steps, dataset) {
+function fitPreprocessing(steps, dataset, response) {
   if (!steps.length) return { X: dataset.X, cols: dataset.cols, handle: null, kept: null, axis: dataset.axis.slice() };
+  const blind = response !== "numeric" ? steps.map(declared).find((s) => s.response === "numeric") : null;
+  if (blind) {
+    throw new PatworksError("INVALID_STEP", `${blind.as} learns from reference values, which do not reach it here. (patworks:preprocessing:MissingResponse)`, { id: "patworks:preprocessing:MissingResponse" });
+  }
   checkFlat(steps, dataset);
   // Groups of selector steps first (the same typed error as crossValidate's),
   // then the chain's request (nuisance matrices checked here: their typed errors stand).
@@ -2081,7 +2088,7 @@ function fitPreprocessing(steps, dataset) {
   let handle;
   try {
     handle = payload
-      ? fitChain(payload, dataset)
+      ? fitChain(payload, dataset, response === "numeric" ? dataset.y : new Float64Array(dataset.rows).fill(NaN))
       : engine.Preprocessor.fit(engineSteps(steps), dataset.X, dataset.rows, dataset.cols, Float64Array.from(dataset.axis));
   } catch (error) {
     throw preprocessError(error, dataset);
@@ -2090,6 +2097,33 @@ function fitPreprocessing(steps, dataset) {
   return { X: handle.transformed, cols: handle.outputColumns, handle, kept, axis: kept.map((j) => dataset.axis[j]) };
 }
 
+/**
+ * Rows `X` of `dataset` through a fitted preprocessing: the one place that
+ * applies one. A step that reads groups gets the rows' groups, coded as at
+ * fit; a group unseen at fit gets a code of its own.
+ */
+function chainRows(preprocessor, X, dataset) {
+  const names = preprocessor?.prepGroupNames;
+  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
+  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
+  const codes = new Map(names.map((g, k) => [g, k]));
+  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
+}
+
+/**
+ * The spectra of `dataset` through the fitted preprocessing `handle` (null for
+ * none) of `steps` (a model may follow them): every flat spectrum named at
+ * once, and an engine error typed with the row's id.
+ */
+function applySteps(handle, steps, dataset) {
+  if (!handle) return dataset.X;
+  checkFlat(steps, dataset);
+  try {
+    return chainRows(handle, dataset.X, dataset);
+  } catch (error) {
+    throw preprocessError(error, dataset);
+  }
+}
 
 /** Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in the spectra stands for a missing value (PATworks' missingMatrix). */
 function requireFinite(dataset, { response = false, missing = false } = {}) {
@@ -2260,15 +2294,7 @@ class FittedPipeline {
     if (dataset !== undefined && dataset !== null) {
       if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
       checkInput(planOf(this, "fit"), dataset, { response: false });
-      X = dataset.X;
-      if (this.preprocessor) {
-        checkFlat(this.steps.slice(0, -1), dataset);
-        try {
-          X = chainRows(this.preprocessor, X, dataset);
-        } catch (error) {
-          throw preprocessError(error, dataset);
-        }
-      }
+      X = applySteps(this.preprocessor, this.steps, dataset);
       rows = dataset.rows;
       ids = dataset.ids;
       if (own) {
@@ -2315,15 +2341,7 @@ class FittedPipeline {
       );
     }
     checkInput(planOf(this, "fit"), dataset, { response: false });
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps.slice(0, -1), dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
+    const X = applySteps(this.preprocessor, this.steps, dataset);
     const values = engineCall("PREDICT_FAILED", () =>
       this.modelType === "mlr" ? this.model.predict(X, dataset.rows) : this.model.predict(X, dataset.rows, this.components),
     );
@@ -2477,7 +2495,7 @@ class Pipeline {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         const limit = Math.min(dataset.rows, prepared.cols);
@@ -3425,7 +3443,7 @@ export function selectSamples(...args) {
       throw new PatworksError("INVALID_OPTION", "steps must be a list of preprocessing steps, such as [pw.snv()].");
     }
     if (on === "y" && steps.length) throw new PatworksError("INVALID_OPTION", `steps apply to the spectra, not to on: "y".`);
-    resolvePlan(steps, "selectSamples");
+    const plan = resolvePlan(steps, "selectSamples");
     if (by !== undefined && by !== "group") throw new PatworksError("INVALID_OPTION", `selectSamples can select by "group" only, not "${by}".`);
     if (by === "group" && !dataset.groups) throw new PatworksError("NO_GROUPS", "Selecting by group needs a dataset with groups.");
 
@@ -3475,7 +3493,7 @@ export function selectSamples(...args) {
       Xc = fitRows.X;
       cols = fitRows.cols;
       if (steps.length) {
-        const prepared = fitPreprocessing(steps, fitRows);
+        const prepared = fitPreprocessing(steps, fitRows, plan.response);
         prepared.handle?.free();
         Xc = prepared.X;
         cols = prepared.cols;
@@ -3648,7 +3666,7 @@ export function preprocess(dataset, steps) {
   const plan = resolvePlan(steps, "preprocess");
   const run = (data, chain) => {
     checkInput(plan, data);
-    const prepared = fitPreprocessing(chain, data);
+    const prepared = fitPreprocessing(chain, data, plan.response);
     try {
       return new Dataset({ ...data, axis: Float64Array.from(prepared.axis), X: Float64Array.from(prepared.X) });
     } finally {
@@ -9438,7 +9456,7 @@ function checkSplitGroups(dataset, groups, splits, takes = "foldIds or splits") 
  * order; ranked as the engine's path search ranks (the first best on ties;
  * with a tolerance the fewest components within it).
  */
-async function plsdaPathByRefit(dataset, candidates, components, splits, model, settings) {
+async function plsdaPathByRefit(dataset, candidates, plans, components, splits, model, settings) {
   const truthAll = requireClasses(dataset, "PLS-DA cross-validation");
   const classes = classMetric(truthAll, truthAll, "accuracy").classOrder;
   requireFinite(dataset);
@@ -9471,7 +9489,7 @@ async function plsdaPathByRefit(dataset, candidates, components, splits, model, 
       const testSet = dataset.take(testIndices);
       let prepared;
       try {
-        prepared = fitPreprocessing(steps, trainSet);
+        prepared = fitPreprocessing(steps, trainSet, plans[g].response);
       } catch (error) {
         if (!record) throw error;
         perCount.forEach((p) => (p.failed ??= failure(error)));
@@ -9480,7 +9498,7 @@ async function plsdaPathByRefit(dataset, candidates, components, splits, model, 
       try {
         let X;
         try {
-          X = prepared.handle ? engineCall("PREDICT_FAILED", () => prepared.handle.transform(testSet.X, testSet.rows)) : testSet.X;
+          X = prepared.handle ? engineCall("PREDICT_FAILED", () => chainRows(prepared.handle, testSet.X, testSet)) : testSet.X;
         } catch (error) {
           if (!record) throw error;
           perCount.forEach((p) => (p.failed ??= failure(error)));
@@ -10267,13 +10285,7 @@ function estimatorInput(model, dataset, what) {
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} must be a dataset.`);
   if (!sameAxis(dataset.axis, model.axis)) throw new PatworksError("AXIS_MISMATCH", `${what} is not on the model's axis.`);
   requireFinite(dataset);
-  if (!model.preprocessor) return dataset.X;
-  checkFlat(model.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(model.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(model.preprocessor, model.steps, dataset);
 }
 
 /**
@@ -11087,15 +11099,7 @@ class FittedClassifier {
       throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
     }
     requireFinite(dataset);
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps.slice(0, -1), dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
+    const X = applySteps(this.preprocessor, this.steps, dataset);
     const run = (f) => engineCall("PREDICT_FAILED", () => f(X, dataset.rows));
     const indices = run((x, n) => this.model.predict(x, n));
     return new ClassPredictions({
@@ -11147,7 +11151,7 @@ class ClassifierPipeline {
       if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan);
       const classes = requireClasses(dataset, "plsda()");
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         const limit = Math.min(dataset.rows, prepared.cols);
@@ -11271,7 +11275,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
   const foldIds = classFolds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
   // The engine's PLS-DA path search takes plain steps only.
-  if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring);
+  if (plan.loop === "refit") return crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan);
   const search = runClassSearch(dataset, [template.steps.slice(0, -1)], components, foldIds, last, { scoring, errorAction: "error" });
   try {
     const summary = JSON.parse(search.summary);
@@ -11306,7 +11310,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
  * depend on how many follow) classifies the held-out rows. Same result
  * object, scored on all held-out rows together, as the engine's route.
  */
-function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring) {
+function crossValidateClassesByRefit(template, dataset, split, foldIds, names, scoring, plan) {
   const last = template.steps[template.steps.length - 1];
   const pre = template.steps.slice(0, -1);
   const classes = classMetric(requireClasses(dataset, "PLS-DA cross-validation"), dataset.classes, "accuracy").classOrder;
@@ -11321,9 +11325,9 @@ function crossValidateClassesByRefit(template, dataset, split, foldIds, names, s
     if (!test.length) continue;
     const trainSet = dataset.take(train);
     const testSet = dataset.take(test);
-    const prepared = fitPreprocessing(pre, trainSet);
+    const prepared = fitPreprocessing(pre, trainSet, plan.response);
     try {
-      const X = prepared.handle ? engineCall("PREDICT_FAILED", () => prepared.handle.transform(testSet.X, testSet.rows)) : testSet.X;
+      const X = prepared.handle ? engineCall("PREDICT_FAILED", () => chainRows(prepared.handle, testSet.X, testSet)) : testSet.X;
       const limit = Math.min(trainSet.rows, prepared.cols);
       if (last.components > limit) {
         throw new PatworksError(
@@ -11456,7 +11460,7 @@ export function plsdaPathSearch(...args) {
         search.free();
       }
     } else {
-      ({ summary, bestLabels, splitPredictions } = await plsdaPathByRefit(dataset, candidates, components, design ? design.splits : foldSplits(foldIds), model, {
+      ({ summary, bestLabels, splitPredictions } = await plsdaPathByRefit(dataset, candidates, plans, components, design ? design.splits : foldSplits(foldIds), model, {
         scoring: resolved ?? scoring,
         direction: direction === "auto" ? "maximize" : direction,
         aggregation: aggregation === "auto" ? "pooled" : aggregation,
@@ -11852,13 +11856,7 @@ function preparedRows(fitted, dataset) {
     throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${fitted.axis.length} variables; these data have ${dataset.cols}.`);
   }
   requireFinite(dataset);
-  if (!fitted.preprocessor) return dataset.X;
-  checkFlat(fitted.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(fitted.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
 /** Rows x columns of a flat row-major array, as lists. */
@@ -11869,7 +11867,7 @@ function fitNativeClassifier(steps, dataset, plan) {
   const last = steps[steps.length - 1];
   const classes = requireClasses(dataset, `${last.op}()`);
   checkInput(plan, dataset);
-  const prepared = fitPreprocessing(steps.slice(0, -1), dataset);
+  const prepared = fitPreprocessing(steps.slice(0, -1), dataset, plan.response);
   let model;
   try {
     const [X, n, p, labels] = [prepared.X, dataset.rows, prepared.cols, labelJSON(classes)];
@@ -12223,7 +12221,7 @@ class NeighborRegressionPipeline {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         model = xengine().KnnRegressorModel.fit(prepared.X, dataset.y, dataset.rows, prepared.cols, 1, last.neighbors, last.distance, last.distanceWeight, last.scale, last.regularization);
@@ -12419,13 +12417,7 @@ function modelInput(fitted, dataset, what, { response = false, missing = false }
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
   if (!sameAxis(dataset.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
   requireFinite(dataset, { response, missing: missing && planOf(fitted, "fit").missing });
-  if (!fitted.preprocessor) return dataset.X;
-  checkFlat(fitted.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(fitted.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
 // The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
@@ -16188,16 +16180,7 @@ class FittedMixturePipeline {
       );
     }
     requireFinite(dataset);
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps.slice(0, -1), dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
-    return X;
+    return applySteps(this.preprocessor, this.steps, dataset);
   }
 
   #run(dataset) {
@@ -16273,7 +16256,7 @@ class MixturePipeline {
     const run = async function (dataset) {
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let handle;
       try {
         const C = this.usesResponses ? { X: Float64Array.from(dataset.y), cols: 1 } : null;
@@ -16608,9 +16591,9 @@ function chainPayloadWithGroups(steps, dataset) {
   return { ...chainPayload(steps, dataset), codes: groupCodes(dataset) };
 }
 
-/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset`: the extras module's SupervisedPreprocessor. */
-function fitChain({ json, data, shapes, codes }, dataset) {
-  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
+/** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`: the extras module's SupervisedPreprocessor. */
+function fitChain({ json, data, shapes, codes }, dataset, y) {
+  return withGroupOrder(xengine().SupervisedPreprocessor.fitGrouped(json, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), codes, data, shapes), dataset);
 }
 
 /** crossValidateChain with the rows' groups (GLSW mode "grouped" fits each fold on its training rows' groups) and the nuisance matrices. */
@@ -17151,13 +17134,7 @@ function regressorRows(fitted, dataset) {
   if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
   checkModelAxis(fitted, dataset);
   requireFinite(dataset);
-  if (!fitted.preprocessor) return dataset.X;
-  checkFlat(fitted.steps.slice(0, -1), dataset);
-  try {
-    return chainRows(fitted.preprocessor, dataset.X, dataset);
-  } catch (error) {
-    throw preprocessError(error, dataset);
-  }
+  return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
 class FittedRegressor {
@@ -17267,7 +17244,7 @@ class RegressorPipeline {
       checkDataset(dataset, "fit()");
       const last = this.steps[this.steps.length - 1];
       checkInput(plan, dataset);
-      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset);
+      const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
       let model;
       try {
         model = fitRegressorModel(last, prepared.X, dataset.y, dataset.rows, prepared.cols, prepared.axis);
@@ -17474,15 +17451,7 @@ class FittedStandalone {
     checkDataset(dataset, "predict()");
     checkModelAxis(this, dataset);
     requireFinite(dataset);
-    let X = dataset.X;
-    if (this.preprocessor) {
-      checkFlat(this.steps, dataset);
-      try {
-        X = chainRows(this.preprocessor, X, dataset);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-    }
+    const X = applySteps(this.preprocessor, this.steps, dataset);
     let values;
     try {
       values = this.model.predictDomain(X, dataset.rows, domain === "target");
@@ -17532,18 +17501,11 @@ export function domainInvariantPls(options = {}) {
         if (!sameAxis(source.axis, target.axis)) throw new PatworksError("AXIS_MISMATCH", "The source and target spectra must share one axis (resample with pw.interpolateAxis first).");
         requireFinite(source, { response: true });
         requireFiniteSpectra(target, "target spectra");
-        const prepared = fitPreprocessing(steps, source);
+        const prepared = fitPreprocessing(steps, source, planOf(steps, "domainInvariantPls").response);
         let model;
         try {
-          let tX = target.X;
-          if (prepared.handle) {
-            checkFlat(steps, target);
-            try {
-              tX = prepared.handle.transform(target.X, target.rows);
-            } catch (error) {
-              throw preprocessError(error, target);
-            }
-          }
+          // Without the target's groups, which no step here reads yet (contract.js: groupsInTarget).
+          const tX = applySteps(prepared.handle, steps, new Dataset({ ...target, groups: null }));
           model = xengine().RegressorModel.fitDiPls(prepared.X, source.y, source.rows, prepared.cols, tX, target.rows, resolved.components, resolved.regularization);
         } catch (error) {
           prepared.handle?.free();
@@ -17686,7 +17648,7 @@ async function fitMultiBlock(o, blocks, { y, sampleIds } = {}) {
       const part = parts[b];
       const steps = o.preprocessing[name] ?? [step("StandardScaler", { WithStd: false })];
       const ds = new Dataset({ ...matrixDataset(part.X, retained.length, part.cols, retained, yAligned, name), ...(part.axis ? { axis: part.axis } : {}) });
-      const prepared = fitPreprocessing(steps, ds);
+      const prepared = fitPreprocessing(steps, ds, planOf(steps, "multiBlockRegressor").response);
       let scale = 1;
       if (o.blockScaling === "unit-variance") {
         // sqrt(sum(var(processed, 0, 1))): the block's total standard deviation.
@@ -17762,7 +17724,7 @@ class FittedMultiBlock {
       let X = parts[k].X;
       if (b.handle) {
         try {
-          X = Float64Array.from(b.handle.transform(X, retained.length));
+          X = Float64Array.from(chainRows(b.handle, X, { rows: retained.length, groups: null }));
         } catch (error) {
           throw regressorError(error, "PREDICT_FAILED");
         }
@@ -18866,7 +18828,7 @@ export function plsSelectionWorkflow(options = {}) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "A plsSelectionWorkflow selector needs a dataset.");
     let handle;
     try {
-      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset);
+      handle = fitChain(chainPayloadWithGroups([step], dataset), dataset, dataset.y);
       const [s] = JSON.parse(handle.selectors);
       const selectedIndices = [];
       s.support.forEach((v, j) => v && selectedIndices.push(j));
@@ -19896,15 +19858,6 @@ export function screenPLS(...args) {
 function withGroupOrder(handle, dataset) {
   if (dataset.groups && handle && typeof handle === "object") handle.prepGroupNames = [...new Set(dataset.groups)];
   return handle;
-}
-
-/** A chain's transform of `X` (rows of `dataset`) with the rows' groups coded as at fit: a group unseen at fit gets a code of its own. */
-function chainRows(preprocessor, X, dataset) {
-  const names = preprocessor?.prepGroupNames;
-  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
-  if (!dataset.groups) return preprocessor.transformGrouped(X, dataset.rows, new Uint32Array(0));
-  const codes = new Map(names.map((g, k) => [g, k]));
-  return preprocessor.transformGrouped(X, dataset.rows, Uint32Array.from(dataset.groups, (g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1))));
 }
 
 const PREP_CODES = {

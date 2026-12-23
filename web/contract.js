@@ -667,8 +667,8 @@ function refusalOf(route, steps, m) {
  *             whatever the algorithm: there the model needs no module
  *   missing   whether the spectra may hold NaN: the first step fills them, and
  *             the route lets them through
- *   response  "numeric" when the model or any step needs numbers, else the
- *             model's ("labels" or "none")
+ *   response  what the whole pipeline is fitted on: "labels" for a classifier,
+ *             "numeric" when the model or any step needs numbers, else "none"
  *   rows      the per-row fields the steps read
  *   prefix    how many leading steps learn nothing and may run once
  *   loop      "engine-plain", "engine-chain" or "refit" (undefined for a
@@ -694,7 +694,7 @@ export function planOf(template, route, about = {}) {
     model: m,
     module: (m.module === "extra" && !(isLatent(m) && loop?.startsWith("engine"))) || steps.some((s) => s.module === "extra") ? "extra" : "start",
     missing: r.missing === true && steps[0]?.missing === "accepts",
-    response: steps.some((s) => s.response === "numeric") ? "numeric" : (m.response ?? "none"),
+    response: m.response === "labels" ? "labels" : m.response === "numeric" || steps.some((s) => s.response === "numeric") ? "numeric" : "none",
     rows: [...new Set((members ?? []).flatMap((p) => p.rows).concat(steps.flatMap((s) => s.rows.map((f) => f.field))))],
     prefix: learning < 0 ? steps.length : learning,
     loop,
