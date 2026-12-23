@@ -400,6 +400,18 @@ console.log("\nThe calls\n");
   await refuses('and its "tsr", which names missingX: "em"', () => c.predict(holed, { missingX: "tsr" }), { code: "INVALID_OPTION", id: "patworks:missing:CovarianceNotStored", words: ['plsda() with missingX: "em"'] });
   check('and its "pmp" runs, as the em model\'s', same((await c.predict(holed, { missingX: "pmp" })).probabilities, (await q.predict(holed, { missingX: "pmp" })).probabilities));
 
+  const fewClasses = await c.predict(withGaps(cq.take([0, 1]), (i, j) => i === 1 && j > 0), { missingX: "pmp" });
+  check("a row of plsda() with one observed value: classified, with the warning IllConditioned that names it; without such a row no warnings", fewClasses.probabilities.every(Number.isFinite) && fewClasses.warnings?.length === 1 && fewClasses.warnings[0].includes("patworks:missing:IllConditioned") && fewClasses.warnings[0].endsWith("Rows: s1.") && viaTsr.warnings === undefined, JSON.stringify([fewClasses.warnings, viaTsr.warnings]));
+  const sparseClasses = new pw.Dataset({ ...sparse, classes: labelled.classes, className: labelled.className });
+  const sparseClassCV = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 3, missingX: "em" })), sparseClasses, { foldIds: rows(30).map((i) => 1 + (i % 3)) });
+  check("and crossValidate of plsda() warns of a held-out one, with its fold", sparseClassCV.warnings.some((w) => w.startsWith("Cross-validation fold 2 of 3: ") && w.includes("IllConditioned") && w.includes("s7")), sparseClassCV.warnings.join());
+
+  // A spectrum is long: predict() reads complete ones once, in the plain loop of the finite check, not a second time through a callback per value.
+  const watched = new pw.Dataset({ ...completed, X: completed.X.slice() });
+  const scans = [];
+  for (const method of ["some", "every", "find", "findIndex", "filter", "map", "forEach", "reduce"]) watched.X[method] = (...args) => (scans.push(method), Float64Array.prototype[method].apply(watched.X, args));
+  check("predict() of complete spectra makes no second pass over them to look for gaps", same((await plain.predict(watched)).values, (await plain.predict(completed)).values) && !scans.length, scans.join());
+
   // A recipe keeps the options.
   const text = JSON.parse(JSON.stringify(em({ maxIterations: 77 }).steps));
   const back = await pw.pipeline(...text).fit(d);

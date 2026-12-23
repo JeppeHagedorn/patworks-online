@@ -72,12 +72,12 @@ function checkInput(plan, dataset, { response = plan.response === "numeric" } = 
   requireFinite(dataset, { response, missing: gapFiller(plan), advice: gapAdvice(plan) });
 }
 
-/** Refuse rows a fitted pipeline cannot take: infinite spectra, and NaN unless its first step or its model fills them. */
+/** Refuse rows a fitted pipeline cannot take: infinite spectra, and NaN unless its first step or its model fills them. Returns whether there is such a NaN. */
 function checkRows(fitted, dataset) {
   const plan = planOf(fitted, "fit");
   const last = fitted.steps[fitted.steps.length - 1];
   const estimates = fitted.steps.length === 1 && (last.op === "pls1" || last.op === "plsda") ? ' Or estimate the scores of such rows: { missingX: "pmp" }.' : "";
-  requireFinite(dataset, { missing: gapFiller(plan), advice: ` This model was fitted without a way to fill gaps.${gapAdvice(plan)}${estimates}` });
+  return requireFinite(dataset, { missing: gapFiller(plan), advice: ` This model was fitted without a way to fill gaps.${gapAdvice(plan)}${estimates}` });
 }
 
 /** Whether fitting `steps` needs the extras module. */
@@ -2164,18 +2164,20 @@ function applySteps(handle, steps, dataset) {
 /**
  * Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in
  * the spectra stands for a missing value (PATworks' missingMatrix), which an
- * imputer or the model ("em") fills. `advice` ends the refusal of NaN.
+ * imputer or the model ("em") fills. `advice` ends the refusal of NaN. Returns
+ * whether it passed such a NaN.
  */
 function requireFinite(dataset, { response = false, missing = false, advice = "" } = {}) {
   const { X, rows, cols } = dataset;
   const bad = [];
+  let gapped = false;
   for (let i = 0; i < rows; i++) {
     let finite = !response || Number.isFinite(dataset.y[i]);
     // Called for every fold: a test chosen beforehand and called per value costs twice as much.
-    for (let j = i * cols; finite && j < (i + 1) * cols; j++) finite = Number.isFinite(X[j]) || (missing && Number.isNaN(X[j]));
+    for (let j = i * cols; finite && j < (i + 1) * cols; j++) if (!Number.isFinite(X[j])) finite = gapped = missing && Number.isNaN(X[j]);
     if (!finite) bad.push(dataset.ids[i]);
   }
-  if (!bad.length) return;
+  if (!bad.length) return gapped;
   if (missing) {
     const em = missing === "em";
     throw new PatworksError("NON_FINITE", `These rows have infinite spectra${response ? " or missing reference values" : ""} (${em ? "missingX" : "FittedImputer"} fills NaN only): ${bad.join(", ")}.`, {
@@ -2946,8 +2948,10 @@ export function crossValidate(...args) {
     // and weights are applied to whatever the route predicts (scoredCV).
     const o = crossValidateOptions(options);
     // Any makeSplits design (model-selection completions section).
-    if (o.splits !== undefined) return crossValidateSplits(template, dataset, o, (partition, rows) => run(template, dataset, partition, rows));
+    if (o.splits !== undefined) return crossValidateSplits(template, stable(dataset), o, (copy, partition, rows) => run(template, copy, partition, rows));
     const plan = resolvePlan(template, "crossValidate");
+    // What refits here, or scores the predictions, reads the rows again after an await.
+    if (plan.loop === "refit" || ["scoring", "aggregation", "weights"].some((key) => o[key] !== undefined)) dataset = stable(dataset);
     const scorer = cvScorer(template, dataset, o);
     if (scorer) scorer.folds = folds;
     options = Object.fromEntries(SPLIT_KEYS.filter((key) => o[key] !== undefined).map((key) => [key, o[key]]));
@@ -8163,10 +8167,11 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * predictionEnsemble(), is cross-validated by refitting it on every
  * training fold (as crossValidate does), whatever its steps. Ties keep the
  * earlier candidate.
- * Spectra may contain NaN (missing values): a pls(), pcr() or mlr()
- * candidate whose first step is fittedImputerStep() is then evaluated as
- * crossValidate evaluates it (the fill values learned in each training
- * fold); any other candidate fails with NON_FINITE
+ * Spectra may contain NaN (missing values): a candidate whose first step is
+ * fittedImputerStep(), with any model or in every member of an ensemble, or
+ * a pls() with missingX: "em" and no step before it, is then evaluated as
+ * crossValidate evaluates it (the gaps filled from each training fold
+ * alone); any other candidate fails with NON_FINITE
  * (MATLAB:validators:mustBeFinite), recorded or thrown as errorAction says.
  * Infinite spectra and missing reference values are refused up front.
  * More than MAX_GRID_CANDIDATES candidates are refused (GRID_TOO_LARGE).
@@ -8237,6 +8242,7 @@ function searchGrid(route, args) {
       throw workflowError("patworks:modelSelection:GridTooLarge", `${grid.length} candidates are more than the ${MAX_GRID_CANDIDATES} a grid search may hold.`);
     }
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "gridSearch needs a dataset.");
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const errorAction = oneOf(o.errorAction ?? "record", "errorAction", ["record", "error"]);
     const refit = o.refit ?? true;
     if (typeof refit !== "boolean") throw new PatworksError("INVALID_OPTION", `refit must be true or false; got ${shown(refit)}.`);
@@ -8441,6 +8447,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     throw new PatworksError("INVALID_OPTION", "nestedValidate needs a search: (train, inner, context) => pw.gridSearch(factory, grid, train, inner).");
   }
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "nestedValidate needs a dataset.");
+  dataset = stable(dataset); // read again after an await: the rows as they are at the call
   const numInnerFolds = wholeNumber(o.numInnerFolds ?? 3, "numInnerFolds", 2, 1e9);
   const innerSeed = wholeNumber(o.innerSeed ?? 2300, "innerSeed", 0, 4294967295);
   const aggregation = oneOf(o.aggregation ?? "pooled", "aggregation of nestedValidate", ["pooled", "mean-fold"]);
@@ -8602,6 +8609,7 @@ export function permutationTest(...args) {
   const run = async (workflow, dataset, options = {}) => {
     const o = workflowOptions("permutationTest", options, PERMUTATION_OPTIONS);
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "permutationTest needs a dataset.");
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const n = dataset.rows;
     const drawCount0 = wholeNumber(o.numPermutations ?? 199, "numPermutations", 1, MAX_PERMUTATIONS);
     const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
@@ -9504,7 +9512,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
   if (design.foldIds) {
     const { splits: _, ...rest } = o;
     const rows = design.splits.map((split) => split.testIndices);
-    const out = await runPartition({ ...rest, foldIds: design.foldIds }, rows);
+    const out = await runPartition(dataset, { ...rest, foldIds: design.foldIds }, rows);
     const result = { ...out, testCounts: design.testCounts, isPartition: true, splits: frozenCopy(design.splits) };
     if (classifier || out.score === undefined) return result;
     const held = (list) => new Predictions(list.map((i) => dataset.ids[i]), Float64Array.from(list, (i) => out.predictions.values[i]), dataset.responseName, dataset.responseUnit);
@@ -10140,6 +10148,7 @@ const PLS_PATH_OPTIONS = [...SPLIT_KEYS, "scoring", "scoreTolerance", "direction
 export function plsPathSearch(...args) {
   const run = async (candidates, components, dataset, options = {}) => {
     const o = workflowOptions("plsPathSearch", options, PLS_PATH_OPTIONS);
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     if (!Array.isArray(candidates) || !candidates.length || !candidates.every(Array.isArray)) {
       throw new PatworksError("INVALID_OPTION", "candidates must be a non-empty list of step lists ([] for no preprocessing).");
     }
@@ -10282,6 +10291,7 @@ class ConformalTemplate {
 
   async #fit(dataset) {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fit needs a dataset.");
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     checkInput(planOf(this.template, "splitConformal"), dataset, { response: true });
     let codes = new Uint32Array(0);
     if (this.options.groups) {
@@ -11649,6 +11659,7 @@ export function plsdaPathSearch(...args) {
       throw workflowError("patworks:modelSelection:MissingDirection", "Callback scoring requires an explicit optimization Direction.");
     }
     const resolved = typeof scoring === "function" ? null : classScoring(scoring);
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const names = dataset.groupNames();
     const { split, foldIds, design } = plsdaPathSplits(dataset, options, names);
     requireClasses(dataset, "plsdaPathSearch");
@@ -17918,6 +17929,7 @@ class EnsembleTemplate {
   /** Fit every member on `dataset` (and the CV weights, if asked). */
   async fit(dataset) {
     checkDataset(dataset, "fit()");
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     checkInput(planOf(this, "predictionEnsemble"), dataset, { response: true });
     const o = this.options;
     const count = this.members.length;
@@ -18288,11 +18300,10 @@ function estimatorRows(fitted, dataset, what, options) {
       throw new PatworksError("INVALID_OPTION", `missingX of ${what} is for a model with no step before it: in this pipeline the gaps are filled by a fittedImputerStep() that comes first, or refused, before they reach the model. Leave the option out.`);
     }
   }
-  if (missingX) requireFinite(dataset, { missing: missingX === "error" ? false : "em" });
-  else checkRows(fitted, dataset);
+  const gapped = missingX ? requireFinite(dataset, { missing: missingX === "error" ? false : "em" }) : checkRows(fitted, dataset);
   const X = applySteps(fitted.preprocessor, fitted.steps, dataset);
   const ids = dataset.ids.slice();
-  if (fitted.steps.length > 1 || !X.some(Number.isNaN)) return { X, ids, gaps: null };
+  if (fitted.steps.length > 1 || !gapped) return { X, ids, gaps: null };
   // A copy: the extras module may still have to load.
   return { X: X.slice(), ids, gaps: missingX };
 }
@@ -19935,6 +19946,7 @@ export function screenPLS(...args) {
   const run = async (stages, components, dataset, options = {}) => {
     const o = workflowOptions("screenPLS", options, SCREEN_OPTIONS);
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "screenPLS needs a dataset.");
+    dataset = stable(dataset); // read again after an await: the rows as they are at the call
     const counts = countList("screenPLS", components);
     if (new Set(counts).size !== counts.length) throw selectionError("patworks:modelSelection:DuplicateComponents", "Component counts must be distinct.");
     const choose = oneOf(o.choose ?? "fewest-components", "choose", ["fewest-components", "lowest-rmsecv"]);

@@ -2498,7 +2498,7 @@ means before a PLS that predicts by "tsr", and 0.935 with complete spectra.
 column means of the training rows too, gives 0.857: the lowest here, from 40
 beers and one set of folds.
 
-Checked by `tools/check_missing.mjs` (115 checks) against
+Checked by `tools/check_missing.mjs` (118 checks) against
 `missing_reference.json` (`tools/make_missing_reference.py`: NIPALS with
 deflation and the normal equations of TSR, no route shared with the engine;
 18 cases, four algorithms: the same iteration counts, imputed values to
@@ -6208,8 +6208,8 @@ node tools/check_glucose.mjs
   steps, `--time` prints timings on beer.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
-  when made (also while the extras load), extras of another build are
-  refused.
+  when made (while the extras load, and when they refit after an await),
+  extras of another build are refused.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
   and class of PATworks has one row and every row names one that exists, no
   line of a table is one it cannot read or hides a name in parentheses, its Summary line counts the table's
@@ -7408,12 +7408,7 @@ identifiers. Indices and fold numbers are 0-based.
     `ReturnModels`, `ReturnIndices` or `NJobs`: refused with a message.
     Classifiers take partitions only.
   - A search row's `errorId` is PATworks' `ErrorIdentifier`, null where the
-    port has only a code. Searches add the RMSE up fold by fold and
-    `crossValidate` row by row, so the two can differ in the last bits
-    (below 10⁻¹⁵ relative on beer).
-  - `allowNonconvergedEM` is checked and has no effect: without EM
-    imputation in `pls()` there are no `EMConverged` fields and no
-    `EMNotConverged` failures.
+    port has only a code.
 <!-- ---- wave 8: preprocessing completions -->
 - **Inverse transforms; GroupCenter, FittedImputer, VIPSelector and SRSelector steps** (wave 8):
   - `inverseTransform`, `scaleFactors`, `dilutionFactors` and `fiberCenters`
@@ -7585,9 +7580,9 @@ identifiers. Indices and fold numbers are 0-based.
     missing-data lessons, written before, compute PLS's TSR and PMP
     predictions from their definitions, on `latentVariables()`.
   - The warning of an EM imputation that stops at `maxIterations` is
-    PATworks' text without its last sentence (gridSearch and randomSearch
-    reject such candidates unless `AllowNonconvergedEM`): no search here
-    reaches an EM step. It is in the fitted object's `warnings`.
+    PATworks' text, in the fitted object's `warnings`. Of `pw.pca()` it goes
+    without its last sentence (gridSearch and randomSearch reject such
+    candidates unless `AllowNonconvergedEM`): no search here takes a PCA.
   - PATworks' `diagnostics(X, Y)` of MLR and PCR is `predictionDiagnostics()`
     here: `diagnostics()` of a fitted pipeline is the port's outlier API
     (T², Q, DModX), which MLR has not.
