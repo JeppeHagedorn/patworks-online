@@ -36,6 +36,10 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
             SPASelector, EPO, GLSW, group centring (within, about the
             centroid), the column means for missing values (`gaps`), and
             the selections of `held`.
+  intervals steps before an interval search, with rows of every group held
+            out (rows 0, 3, 6, ... in the first fold): the pooled RMSECV of
+            PLS with one and two components on each half of the spectrum
+            after the step.
 """
 import json
 import pathlib
@@ -202,6 +206,36 @@ def group_center(centroid):
     return fit
 
 
+# ------------------------------------------------- routes with a loop of their own
+
+def rowwise(transform):
+    """A step that reads nothing of the rows but their spectra, as one that may."""
+    return lambda a, y, rows: (lambda fitted: lambda b, new: fitted(b))(transform(a, y, rows))
+
+
+# Each step: (training spectra, their references, their rows) -> a function of new spectra and their rows.
+REFITTED = {
+    "SNIPBaseline": rowwise(lambda a, y, rows: lambda b: b - smoothers.snip(b, 5)),
+    "EISC": rowwise(lambda a, y, rows: smoothers.eisc_fit(a, y, 2)),
+    **{name: rowwise(FILTERS[name]) for name in ("OSC", "EPO", "GLSW(grouped)")},
+    "GroupCenter(within)": group_center(False),
+}
+ROW_FOLDS = [(np.flatnonzero(np.arange(N) % 3 != f), np.flatnonzero(np.arange(N) % 3 == f)) for f in range(3)]
+
+
+def intervals(step, windows=(slice(0, 20), slice(20, 40)), counts=(1, 2)):
+    """The step on whole spectra, PLS on each window: pooled RMSECV, window by window."""
+    held = np.zeros((len(windows), len(counts), N))
+    for train, test in ROW_FOLDS:
+        apply = step(X[train], Y[train], train)
+        a, b = apply(X[train], train), apply(X[test], test)
+        for w, window in enumerate(windows):
+            model = selectors.Nipals(a[:, window], Y[train], max(counts))
+            for k, count in enumerate(counts):
+                held[w, k, test] = model.predict(b[:, window], count)
+    return np.sqrt(((held - Y) ** 2).mean(2)).ravel().tolist()
+
+
 def alone(kept):
     """Fitted on the even rows, applied to one other row of each group."""
     train, test = np.arange(0, N, 2), np.arange(1, N, 6)
@@ -224,6 +258,7 @@ def main():
         "screens": {step: screen(make) for step, make in SCREENED.items()},
         "held": {step: held_classifiers(kept) for step, kept in held_selectors().items()},
         "alone": alone(held_selectors()),
+        "intervals": {step: intervals(make) for step, make in REFITTED.items()},
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False) + "\n")

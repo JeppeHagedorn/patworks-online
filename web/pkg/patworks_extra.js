@@ -1951,7 +1951,8 @@ export function r2Score(truth, prediction, weights, pls) {
  * `intervalPLSSearch` on `x` (rows x cols) with fold ids. `options_json`:
  * width, step, ranges, mandatoryFeatures, excludedFeatures, components,
  * scale, scoring, direction, aggregation, errorAction, recipes (lists of
- * steps). Returns the result as JSON.
+ * steps). `groups`, `nuisance` and `shapes` are for the recipes' steps, as in
+ * `SupervisedPreprocessor.fitGrouped`. Returns the result as JSON.
  * @param {string} options_json
  * @param {Float64Array} x
  * @param {Float64Array} y
@@ -1960,11 +1961,14 @@ export function r2Score(truth, prediction, weights, pls) {
  * @param {Float64Array} axis
  * @param {string} units
  * @param {Uint32Array} fold_ids
+ * @param {Uint32Array} groups
+ * @param {Float64Array} nuisance
+ * @param {Uint32Array} shapes
  * @returns {string}
  */
-export function intervalPlsSearch(options_json, x, y, rows, cols, axis, units, fold_ids) {
-    let deferred8_0;
-    let deferred8_1;
+export function intervalPlsSearch(options_json, x, y, rows, cols, axis, units, fold_ids, groups, nuisance, shapes) {
+    let deferred11_0;
+    let deferred11_1;
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -1979,23 +1983,29 @@ export function intervalPlsSearch(options_json, x, y, rows, cols, axis, units, f
         const len4 = WASM_VECTOR_LEN;
         const ptr5 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_0);
         const len5 = WASM_VECTOR_LEN;
-        wasm.intervalPlsSearch(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5);
+        const ptr6 = passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
+        const len6 = WASM_VECTOR_LEN;
+        const ptr7 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_0);
+        const len7 = WASM_VECTOR_LEN;
+        const ptr8 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
+        const len8 = WASM_VECTOR_LEN;
+        wasm.intervalPlsSearch(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
         var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-        var ptr7 = r0;
-        var len7 = r1;
+        var ptr10 = r0;
+        var len10 = r1;
         if (r3) {
-            ptr7 = 0; len7 = 0;
+            ptr10 = 0; len10 = 0;
             throw takeObject(r2);
         }
-        deferred8_0 = ptr7;
-        deferred8_1 = len7;
-        return getStringFromWasm0(ptr7, len7);
+        deferred11_0 = ptr10;
+        deferred11_1 = len10;
+        return getStringFromWasm0(ptr10, len10);
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
-        wasm.__wbindgen_export_1(deferred8_0, deferred8_1, 1);
+        wasm.__wbindgen_export_1(deferred11_0, deferred11_1, 1);
     }
 }
 
@@ -2011,11 +2021,14 @@ export function intervalPlsSearch(options_json, x, y, rows, cols, axis, units, f
  * @param {Float64Array} axis
  * @param {string} units
  * @param {Uint32Array} fold_ids
+ * @param {Uint32Array} groups
+ * @param {Float64Array} nuisance
+ * @param {Uint32Array} shapes
  * @returns {string}
  */
-export function multiIntervalPlsSearch(options_json, x, y, rows, cols, axis, units, fold_ids) {
-    let deferred8_0;
-    let deferred8_1;
+export function multiIntervalPlsSearch(options_json, x, y, rows, cols, axis, units, fold_ids, groups, nuisance, shapes) {
+    let deferred11_0;
+    let deferred11_1;
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
@@ -2030,23 +2043,29 @@ export function multiIntervalPlsSearch(options_json, x, y, rows, cols, axis, uni
         const len4 = WASM_VECTOR_LEN;
         const ptr5 = passArray32ToWasm0(fold_ids, wasm.__wbindgen_export_0);
         const len5 = WASM_VECTOR_LEN;
-        wasm.multiIntervalPlsSearch(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5);
+        const ptr6 = passArray32ToWasm0(groups, wasm.__wbindgen_export_0);
+        const len6 = WASM_VECTOR_LEN;
+        const ptr7 = passArrayF64ToWasm0(nuisance, wasm.__wbindgen_export_0);
+        const len7 = WASM_VECTOR_LEN;
+        const ptr8 = passArray32ToWasm0(shapes, wasm.__wbindgen_export_0);
+        const len8 = WASM_VECTOR_LEN;
+        wasm.multiIntervalPlsSearch(retptr, ptr0, len0, ptr1, len1, ptr2, len2, rows, cols, ptr3, len3, ptr4, len4, ptr5, len5, ptr6, len6, ptr7, len7, ptr8, len8);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
         var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
-        var ptr7 = r0;
-        var len7 = r1;
+        var ptr10 = r0;
+        var len10 = r1;
         if (r3) {
-            ptr7 = 0; len7 = 0;
+            ptr10 = 0; len10 = 0;
             throw takeObject(r2);
         }
-        deferred8_0 = ptr7;
-        deferred8_1 = len7;
-        return getStringFromWasm0(ptr7, len7);
+        deferred11_0 = ptr10;
+        deferred11_1 = len10;
+        return getStringFromWasm0(ptr10, len10);
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
-        wasm.__wbindgen_export_1(deferred8_0, deferred8_1, 1);
+        wasm.__wbindgen_export_1(deferred11_0, deferred11_1, 1);
     }
 }
 

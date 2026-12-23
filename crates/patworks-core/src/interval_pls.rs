@@ -21,23 +21,23 @@
 //! Cost: leading row-wise steps of a recipe (SNV, derivatives, filters)
 //! learn nothing from other rows, so they are applied once to all rows, which
 //! gives the same numbers as PATworks' per-fold fit; a recipe with steps that
-//! learn from the data (MSC, scaling) is fitted on every training fold and
-//! its transformed fold rows are kept. Each candidate then costs one PLS fit
-//! per fold on `training rows x window width`. PATworks' batched PLS1
-//! engines (fold Gram matrices) are not ported: every fold fit is the exact
-//! IKPLS fit, which PATworks itself falls back to.
+//! learn from the data (MSC, scaling, orthogonal filters) is fitted on every
+//! training fold and its transformed fold rows are kept. Each candidate then
+//! costs one PLS fit per fold on `training rows x window width`. PATworks'
+//! batched PLS1 engines (fold Gram matrices) are not ported: every fold fit is
+//! the exact IKPLS fit, which PATworks itself falls back to.
 //!
 //! Not ported: `Strategy="genetic"` (it needs MATLAB's `randperm` stream),
-//! callback scoring, `SampleWeights`, `Groups` (the JavaScript layer warns
-//! when a row-wise split separates rows of a group), parallel execution,
-//! `Seed` (no recipe here draws random numbers), and PLS options other than
-//! `Scale`. Indices (windows, features) are 0-based.
+//! callback scoring, `SampleWeights`, `Groups` for the split (the JavaScript
+//! layer warns when a row-wise split separates rows of a group), parallel
+//! execution, `Seed` (no recipe here draws random numbers), and PLS options
+//! other than `Scale`. Indices (windows, features) are 0-based.
 
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::metrics::{definition, evaluate};
-use crate::pipeline::Preprocessing;
 use crate::pls::Pls;
+use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
 
 // ------------------------------------------------------------------ windows
 
@@ -470,29 +470,31 @@ fn check_recipe(cols: usize, p: usize) -> Result<()> {
     Ok(())
 }
 
-/// Fit every recipe once per training fold (`precomputeIntervalFolds`).
+/// Fit every recipe once per training fold (`precomputeIntervalFolds`), with
+/// the fold's responses and, for steps that need them, its rows' `groups`.
+#[allow(clippy::too_many_arguments)]
 fn prepare_sources(
     x: &Mat,
+    y: &[f64],
     axis: Option<&[f64]>,
-    recipes: &[Preprocessing],
+    groups: Option<&[usize]>,
+    recipes: &[Chain],
     splits: &[Split],
     raise_errors: bool,
 ) -> Result<Vec<Source>> {
+    check_groups(groups, x.rows)?;
     let p = x.cols;
     let mut sources = Vec::with_capacity(recipes.len());
     for recipe in recipes {
-        if recipe.steps.is_empty() {
+        if recipe.items.is_empty() {
             sources.push(Source::Raw);
             continue;
         }
-        let split = recipe.rowwise_prefix();
-        let prefix = Preprocessing::new(recipe.steps[..split].to_vec());
-        let rest = Preprocessing::new(recipe.steps[split..].to_vec());
-        let prefixed = prefix.fit_transform(x, axis).and_then(|(fitted, out)| {
-            check_recipe(out.cols, p)?;
-            Ok((fitted, out))
+        let prepared = SplitChain::new(recipe, x, axis).and_then(|s| {
+            check_recipe(s.x.cols, p)?;
+            Ok(s)
         });
-        let (prefix_fit, prefixed) = match prefixed {
+        let split = match prepared {
             Ok(v) => v,
             Err(e) if raise_errors => return Err(e),
             Err(e) => {
@@ -500,21 +502,17 @@ fn prepare_sources(
                 continue;
             }
         };
-        if rest.steps.is_empty() {
-            sources.push(Source::Shared(prefixed));
+        if split.rest.items.is_empty() {
+            sources.push(Source::Shared(split.x));
             continue;
         }
         let mut folds = Vec::with_capacity(splits.len());
         for s in splits {
-            let fold = rest
-                .fit_transform(&prefixed.select_rows(&s.train), prefix_fit.axis.as_deref())
-                .map_err(|e| e.remap_rows(&s.train))
+            let fold = split
+                .fit(Some(y), groups, &s.train)
                 .and_then(|(fitted, train)| {
                     check_recipe(train.cols, p)?;
-                    let test = fitted
-                        .transform(&prefixed.select_rows(&s.test))
-                        .map_err(|e| e.remap_rows(&s.test))?;
-                    Ok((train, test))
+                    Ok((train, split.apply(&fitted, groups, &s.test)?))
                 });
             if raise_errors {
                 if let Err(e) = fold {
@@ -885,8 +883,10 @@ pub struct IntervalSearch {
 
 /// Port of `intervalPLSSearch` with fold ids (`FoldIDs`): `recipes` are the
 /// preprocessing candidates (an empty chain for none), fitted per training
-/// fold on the full spectrum before the window is cut. `axis` and `units`
-/// serve recipes that need an axis and physical intervals.
+/// fold on the full spectrum before the window is cut; a step that learns
+/// from the responses sees the training rows' `y`, a step of row groups the
+/// fold's part of `groups`. `axis` and `units` serve recipes that need an
+/// axis and physical intervals.
 #[allow(clippy::too_many_arguments)]
 pub fn interval_pls_search(
     x: &Mat,
@@ -894,7 +894,8 @@ pub fn interval_pls_search(
     axis: Option<&[f64]>,
     units: Option<&str>,
     spec: &WindowSpec,
-    recipes: &[Preprocessing],
+    recipes: &[Chain],
+    groups: Option<&[usize]>,
     fold_ids: &[usize],
     options: &PathOptions,
 ) -> Result<IntervalSearch> {
@@ -929,7 +930,7 @@ pub fn interval_pls_search(
     }
     let splits = splits_from_fold_ids(fold_ids, x.rows)?;
     resolve_scoring(options)?;
-    let sources = prepare_sources(x, axis, &recipes, &splits, options.raise_errors)?;
+    let sources = prepare_sources(x, y, axis, groups, &recipes, &splits, options.raise_errors)?;
     let path = path_search(x, y, &sources, &candidates, &splits, options)?;
     let (best_interval, best_recipe) = pairs[path.best_candidate()];
     let selected = intervals[best_interval].clone();
@@ -953,9 +954,9 @@ pub fn interval_pls_search(
     })
 }
 
-fn default_recipes(recipes: &[Preprocessing]) -> Vec<Preprocessing> {
+fn default_recipes(recipes: &[Chain]) -> Vec<Chain> {
     if recipes.is_empty() {
-        vec![Preprocessing::default()]
+        vec![Chain::default()]
     } else {
         recipes.to_vec()
     }
@@ -1283,7 +1284,8 @@ pub fn multi_interval_pls_search(
     axis: Option<&[f64]>,
     units: Option<&str>,
     spec: &WindowSpec,
-    recipes: &[Preprocessing],
+    recipes: &[Chain],
+    groups: Option<&[usize]>,
     fold_ids: &[usize],
     options: &PathOptions,
     multi: &MultiOptions,
@@ -1343,7 +1345,7 @@ pub fn multi_interval_pls_search(
     let (_, direction) = resolve_scoring(options)?;
     let recipes = default_recipes(recipes);
     let splits = splits_from_fold_ids(fold_ids, x.rows)?;
-    let sources = prepare_sources(x, axis, &recipes, &splits, options.raise_errors)?;
+    let sources = prepare_sources(x, y, axis, groups, &recipes, &splits, options.raise_errors)?;
     let mut state = MultiState {
         x,
         y,
@@ -1650,7 +1652,8 @@ impl IntervalPlsSelector {
             ..PathOptions::default()
         };
         if self.strategy == SelectorStrategy::Single {
-            let search = interval_pls_search(x, y, None, None, &spec, &[], &fold_ids, &options)?;
+            let search =
+                interval_pls_search(x, y, None, None, &spec, &[], None, &fold_ids, &options)?;
             return Ok(FittedIntervalPls {
                 selected_intervals: vec![search.best_interval],
                 best_components: search.best_components,
@@ -1674,8 +1677,18 @@ impl IntervalPlsSelector {
             max_intervals: Some(maximum),
             ..MultiOptions::default()
         };
-        let search =
-            multi_interval_pls_search(x, y, None, None, &spec, &[], &fold_ids, &options, &multi)?;
+        let search = multi_interval_pls_search(
+            x,
+            y,
+            None,
+            None,
+            &spec,
+            &[],
+            None,
+            &fold_ids,
+            &options,
+            &multi,
+        )?;
         Ok(FittedIntervalPls {
             selected_intervals: search.selected_intervals,
             best_components: search.best_components,

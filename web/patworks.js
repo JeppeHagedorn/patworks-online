@@ -15615,8 +15615,8 @@ function searchFolds(dataset, options) {
   return { split, foldIds, names };
 }
 
-/** The engine's options JSON of a search, and the recipes as step lists. */
-function searchRequest(kind, options, extra) {
+/** The engine's options JSON of a search, the recipes as step lists, and what their steps read besides: [groups, nuisance matrices, shapes]. */
+function searchRequest(kind, dataset, options, extra) {
   const { steps, preprocessingCandidates, components = [1, 2, 3, 4, 5], physicalIntervals, ...rest } = options;
   if (steps !== undefined && preprocessingCandidates !== undefined) {
     throw new PatworksError("INVALID_OPTION", "Give steps (one preprocessing recipe) or preprocessingCandidates (several), not both.");
@@ -15632,6 +15632,7 @@ function searchRequest(kind, options, extra) {
     }
   }
   const counts = countList(`${kind}()`, components);
+  const { json, data, shapes } = chainPayload(recipes, dataset, true);
   const plain = (value) => (ArrayBuffer.isView(value) ? Array.from(value) : value);
   const request = {
     width: rest.width,
@@ -15645,10 +15646,10 @@ function searchRequest(kind, options, extra) {
     direction: rest.direction,
     aggregation: rest.aggregation,
     errorAction: rest.errorAction,
-    recipes: recipes.map((r) => JSON.parse(engineSteps(r))),
+    recipes: JSON.parse(json),
     ...extra,
   };
-  return { request: strictJSON(kind, request), recipes, counts };
+  return { request: strictJSON(kind, request), recipes, counts, reads: [groupCodes(dataset), data, shapes] };
 }
 
 /** Run one engine search and the parts of the result both searches share. */
@@ -15658,12 +15659,12 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
   requireFinite(dataset, { response: true });
   const { refit = true } = options;
   const { split, foldIds, names } = searchFolds(dataset, options);
-  const { request, recipes, counts } = searchRequest(kind, options, extra);
+  const { request, recipes, counts, reads } = searchRequest(kind, dataset, options, extra);
   for (const recipe of recipes) checkFlat(recipe, dataset);
   const run = kind === "intervalPLSSearch" ? xengine().intervalPlsSearch : xengine().multiIntervalPlsSearch;
   let out;
   try {
-    out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds));
+    out = JSON.parse(run(request, dataset.X, dataset.y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), dataset.axisUnit ?? "", foldIds, ...reads));
   } catch (error) {
     throw plsFamilyError(error, "SEARCH_FAILED", dataset);
   }
@@ -15726,9 +15727,11 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  * Options: width (50), step (default width: windows do not overlap; the last
  * can be shorter), mandatoryFeatures / excludedFeatures (0-based columns or a
  * mask, added to / removed from every window), steps (preprocessing fitted on
- * the FULL spectrum inside every training fold before the window is cut) or
- * preprocessingCandidates (several such recipes, searched too), scale (PLS
- * autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
+ * the FULL spectrum, and the references of the same rows, inside every
+ * training fold before the window is cut: any step that keeps every variable,
+ * so also the orthogonal filters, smoothers, groupCenterStep and
+ * fittedImputerStep) or preprocessingCandidates (several such recipes,
+ * searched too), scale (PLS autoscaling), scoring ("rmse"; any regression metric), direction ("auto"),
  * aggregation ("pooled": one score of all held-out rows; or "mean-fold"),
  * errorAction ("record": a failing window or count is recorded and skipped;
  * "error"), and the split options of crossValidate (method, folds,

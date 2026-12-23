@@ -560,15 +560,13 @@ export const REFUSALS = {
     upstream: (s) => s.item !== "composite",
     opens: null,
   },
-  // Past its engine loop, a step that changes the width is refused there as in PATworks (IntervalPreprocessingWidth).
-  smootherInIntervals: { ...invalid, reason: (s) => (s.output === "same" ? "chain" : "columns"), applies: isSmoother, message: (s) => `Interval searches do not take ${s.op} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`, upstream: (s) => s.output !== "same", opens: (s) => (s.output === "same" ? "A2 step 8" : null) },
-  chainInIntervals: {
+  selectorInIntervals: {
     ...invalid,
-    reason: (s) => (s.item === "selector" ? "columns" : chainReason(s)),
-    applies: isChained,
+    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "columns"),
+    applies: isSelector,
     message: () => "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).",
-    upstream: isSelector,
-    opens: (s) => (s.item === "selector" ? null : chainOpens(s)),
+    upstream: true,
+    opens: null,
   },
   widthInIntervals: { ...invalid, id: "patworks:modelSelection:IntervalPreprocessingWidth", reason: "columns", applies: (s) => s.output !== "same", message: () => "Interval preprocessing must preserve the original variable count. (patworks:modelSelection:IntervalPreprocessingWidth)", upstream: true, opens: null, by: "engine" },
 
@@ -646,6 +644,8 @@ const classSearch = (m) => (isClass(m) ? "A17" : null);
 const REGRESSORS = ["regression", "ensemble"];
 /** The wave-7 regressors and the ensembles are refitted by the workflows' loop, which says so. */
 const refitWhere = (m) => (CALIBRATED.includes(m.op) || isClass(m) ? "crossValidate()" : "a cross-validation");
+/** The searches cut windows of the wavelengths after the steps. */
+const INTERVALS = ["featuresInIntervals", "selectorInIntervals", "widthInIntervals"];
 const PLAIN_ONLY = ["filterInPlain", "selectorInPlain", "smootherInPlain", "rowsInPlain", "compoundInPlain"];
 
 /**
@@ -747,8 +747,8 @@ export const ROUTES = {
     where: "screenPLSDA",
     loop: () => "engine-chain",
   },
-  intervalPLSSearch: { refits: true, model: "pls1", refuse: ["featuresInIntervals", "smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "intervalPLSSearch()", loop: plain },
-  multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: ["featuresInIntervals", "smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "multiIntervalPLSSearch()", loop: plain },
+  intervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
+  multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["chainInMccv"], where: "mccvOutlierMap()", loop: plain },
   deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
   batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },

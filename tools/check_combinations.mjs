@@ -4,7 +4,8 @@
 //   - against NumPy (tools/make_combinations_reference.py), whose steps and
 //     models are written from the papers;
 //   - every fold against the pipeline refitted by hand (difference 0);
-//   - no held-out row reaches the fit of its own fold.
+//   - no held-out row reaches the fit of its own fold;
+// and before the routes that refit in a loop of their own.
 //
 //   node tools/check_combinations.mjs
 //
@@ -229,6 +230,27 @@ const SCREENED = {
     check(`fitSteps refuses ${what}: ${code}`, error?.code === code, `${error?.code}: ${error?.message}`);
   }
   source.dispose();
+}
+
+// ------------------------------------------------------------ routes with a loop of their own
+
+section("Steps before the routes that refit in a loop of their own");
+// Against the refit by hand, every step: tools/check_contract.mjs.
+const REFITTED = {
+  SNIPBaseline: () => pw.snipBaseline({ maxHalfWidth: 50 }), EISC: () => pw.eisc({ order: 2 }), OSC: FILTERS.OSC, EPO: FILTERS.EPO, "GLSW(grouped)": FILTERS["GLSW(grouped)"], "GroupCenter(within)": () => pw.groupCenterStep(),
+};
+const rowFolds = y.map((_, i) => 1 + (i % 3));
+for (const [step, expected] of Object.entries(reference.intervals)) {
+  const search = (steps) => pw.intervalPLSSearch(full, { width: 20, components: [1, 2], foldIds: rowFolds, ...steps });
+  const r = await search({ steps: [REFITTED[step]()] });
+  within(`${step} in intervalPLSSearch, RMSECV of two windows and two counts, NumPy`, apart(r.scores.flatMap((v) => Array.from(v)), expected), 1e-9);
+  const several = await search({ preprocessingCandidates: [[], [pw.snv(), REFITTED.EPO()], [REFITTED[step]()]] });
+  check("    ... the same as the third of three recipes, bit for bit", same(several.results.filter((v) => v.recipe === 2).map((v) => v.score), r.results.map((v) => v.score)));
+  const multi = await pw.multiIntervalPLSSearch(full, { width: 20, components: [1, 2], foldIds: rowFolds, steps: [REFITTED[step]()], maxIntervals: 1 });
+  check("    ... and as the single windows of multiIntervalPLSSearch", same(multi.results.map((v) => v.score), r.results.map((v) => v.score)));
+  const own = r.bestEstimator;
+  const piped = await pw.pipeline(REFITTED[step](), pw.selectFeatures({ features: r.selected.columns }), pw.pls({ components: r.bestComponents })).fit(full);
+  check("    ... bestEstimator is the pipeline of the step, the window and pls()", same(outputs(await own.predict(full)), outputs(await piped.predict(full))));
 }
 
 console.log(failures ? `\n${failures} failure(s)\n` : "\nThe combinations hold.\n");

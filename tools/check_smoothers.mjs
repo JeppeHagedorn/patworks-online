@@ -644,12 +644,12 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     !!readmeLine && readmeBands.value?.rows === testSet.rows,
     readmeBands.error?.message ?? "README line not found",
   );
-  const interval = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.snipBaseline()] }));
-  check(
-    "intervalPLSSearch with SNIPBaseline: INVALID_OPTION naming the step (not 'no selector')",
-    interval.error?.code === "INVALID_OPTION" && /do not take SNIPBaseline yet/.test(interval.error.message),
-    interval.error?.message,
-  );
+  const interval = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.snipBaseline()], folds: 5 }));
+  const window = interval.value && (await pw.crossValidate(pw.pipeline(pw.snipBaseline(), pw.selectFeatures({ features: interval.value.selected.columns }), pw.pls({ components: 2 })), cal, { method: "venetian", folds: 5 }));
+  const off = window ? Math.abs(interval.value.bestScore - window.rmsecv[1]) : Infinity;
+  check(`intervalPLSSearch with SNIPBaseline: the best score is crossValidate's of that pipeline (${off})`, off <= 1e-12, interval.error?.message);
+  const cropped = await outcome(() => pw.intervalPLSSearch(cal, { width: 100, components: 2, steps: [pw.simcaDerivative()], errorAction: "error" }));
+  check("... and SIMCADerivative, which crops, is refused as PATworks does", cropped.error?.code === "INVALID_OPTION" && cropped.error.details?.id === "patworks:modelSelection:IntervalPreprocessingWidth", cropped.error?.message);
   // Band features in a cross-validation: every fold by hand.
   {
     const bandStep = () => pw.spectralBandFeatures({ bands: [[1150, 1250], [1650, 1750]] });

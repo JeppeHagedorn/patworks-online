@@ -679,6 +679,46 @@ for (const s of Object.keys(STEPS)) {
   }
 }
 
+/**
+ * The routes with a loop of their own in the engine, against the same refits
+ * by hand through the pipelines: `run(steps)` gives the route's numbers and
+ * `hand(steps, numbers)` those by hand, both as one list. Rows of every group
+ * are held out, so that OPLEC and GroupCenter(within) can run.
+ */
+const relative = (a, b) => (Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b)) ? 0 : Math.abs(a - b) / Math.max(Math.abs(b), 1e-300));
+const rmse = (predicted) => Math.sqrt(predicted.reduce((sum, v, i) => sum + (v - full.y[i]) ** 2, 0) / n);
+const REFITS = {
+  /** Every window with every count is a pipeline of the steps, the window and pls(). */
+  intervalPLSSearch: {
+    limit: 1e-12,
+    run: async (steps) => {
+      const r = await pw.intervalPLSSearch(full, { width: 20, components: [1, 2], steps, foldIds: rowFolds, errorAction: "error", refit: false });
+      return { numbers: [...r.scores.flatMap((v) => Array.from(v)), ...outputs(r.bestCV)], windows: r.intervals.map((w) => w.columns), best: [r.bestInterval, r.bestComponents] };
+    },
+    hand: async (steps, { windows, best }) => {
+      const predicted = await Promise.all(windows.map((features) => Promise.all([1, 2].map((components) => byHand(() => pw.pipeline(...steps, pw.selectFeatures({ features }), pw.pls({ components })), full, rowFolds)))));
+      return [...predicted.flat().map(rmse), ...predicted[best[0]][best[1] - 1]];
+    },
+  },
+};
+const refits = {};
+for (const [route, { limit, run, hand }] of Object.entries(REFITS)) {
+  const seen = (refits[route] = { runs: 0, refused: [], worst: 0, wrong: [] });
+  for (const s of Object.keys(STEPS)) {
+    if (s === "Augment") continue;
+    const got = await cell(() => run(list(s)));
+    if (!got.ok) {
+      seen.refused.push(s);
+      continue;
+    }
+    seen.runs++;
+    const want = await cell(() => hand(list(s), got.value));
+    const off = want.ok && got.value.numbers.length === want.value.length ? Math.max(...want.value.map((v, i) => relative(got.value.numbers[i], v))) : Infinity;
+    seen.worst = Math.max(seen.worst, off);
+    if (!(off <= limit)) seen.wrong.push(`${s}: ${want.ok ? off : want.refusal.message.slice(0, 160)}`);
+  }
+}
+
 /** The routes the golden file does not hold: { route: { step: cell } }. */
 const unrecorded = {};
 const wrongViews = [];
@@ -701,6 +741,10 @@ console.log(`  ${tokens.length} cells: ${tokens.length - refused} run, ${refused
 check(`crossValidate is the manual refit of every fold: bit for bit in ${agree.bits} cells, to 1e-12 in ${agree.near} (pls({ algorithm })), both refuse in ${agree.refused}`, !wrong.length, `${wrong.length}: ${wrong.slice(0, 20).join("\n         ")}`);
 check(`${REPRESENTATIVES.length ** 2} pairs of steps before pls(): bit for bit in ${pairs.bits}, both refuse in ${pairs.refused}`, !wrongPairs.length, `${wrongPairs.length}: ${wrongPairs.slice(0, 20).join("\n         ")}`);
 check(`every step in a branch of featureUnion() before pls() and plsda(): bit for bit the manual refit in ${nested.bits} cells and the step alone in ${nested.same}, both refuse in ${nested.refused}, naming the branch`, !wrongNested.length, `${wrongNested.length}: ${wrongNested.slice(0, 20).join("\n         ")}`);
+for (const [route, { limit }] of Object.entries(REFITS)) {
+  const { runs, refused: not, worst, wrong: off } = refits[route];
+  check(`${route} gives the numbers of the refit by hand with ${runs} steps, to ${worst.toExponential(1)} (limit ${limit}); refused: ${not.join(", ")}`, runs > 0 && !off.length, `${off.length}: ${off.slice(0, 20).join("\n         ")}`);
+}
 check(`screenPLSDA's out-of-fold labels are those of the pipeline refitted by hand on every fold (${screens.counts} counts)`, screens.counts > 0 && !screens.wrong.length, `${screens.wrong.length}: ${screens.wrong.slice(0, 20).join("\n         ")}`);
 check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
 check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);
@@ -962,7 +1006,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   };
   /** What these data (and the option "Within") do where whole groups are held out, or a band filled in has no peak: no declaration can know it. */
   const BY_DATA = { OPLEC: /NonPositivePathLength/, "GroupCenter(within)": /UnseenGroup/, SpectralBandFeatures: /BandPeak/ };
-  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS", "screenPLSDA", "plsdaPathSearch", "plsdaPathSearch(refit: false)"];
+  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS", "screenPLSDA", "plsdaPathSearch", "plsdaPathSearch(refit: false)", "intervalSearch"];
   const outcome = (token) => (token.startsWith("!") ? refusals[token.slice(1)] : null);
   const count = { runs: 0, declared: 0, data: 0 };
   const wrong = [];
@@ -1002,7 +1046,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   for (const [route, line] of Object.entries(unrecorded)) {
     for (const [s, { token }] of Object.entries(line)) {
       const through = contract.ROUTES[route].through;
-      compare(`${s}, ${route}`, token, through ? viaPls(steps(s), through) : plan(steps(s), route), through && BY_DATA[s]);
+      compare(`${s}, ${route}`, token, through ? viaPls(steps(s), through) : plan(steps(s), route), (through || route === "multiIntervalPLSSearch") && BY_DATA[s]);
     }
   }
   check(`every cell is as declared: ${count.runs} run, ${count.declared} are refused with the declared code, id and words, ${count.data} by these data (OPLEC, GroupCenter within, a band without a peak)`, !wrong.length, wrongOnes(wrong));
