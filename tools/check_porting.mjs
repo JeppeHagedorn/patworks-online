@@ -4,10 +4,11 @@
 //   - every `pw.name` a row's note names is an export of patworks.js;
 //   - no row still planned (or later, or not yet scheduled) is an export of
 //     patworks.js under its own name (as intervalPLSSearch was, once).
+//   - every file of the repository that README or docs/ names exists.
 //
 //   node tools/check_porting.mjs
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -34,6 +35,13 @@ const rows = doc
     const cells = line.split("|").map((cell) => cell.trim());
     return { names: cells[1].replace(/`/g, "").split(/[/+]/).map((name) => name.replace(/\(.*$/, "").trim()), status: cells[2], note: cells.slice(5).join("|") };
   });
+
+// 0. The files that the documentation names in code marks.
+const missing = [];
+for (const file of ["README.md", "docs/PORTING.md", "docs/SCRIPT_RECIPES.md"]) {
+  for (const [, path] of readFileSync(root + file, "utf8").matchAll(/`((?:tools|web|crates|docs)\/[\w./-]+)`/g)) if (!existsSync(root + path)) missing.push(`${file}: ${path}`);
+}
+check("every file under tools/, web/, crates/ and docs/ that README and docs/ name exists", missing, []);
 
 // 1. The Summary line.
 const kind = (status) => (status.startsWith("planned") ? "planned" : status);

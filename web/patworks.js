@@ -3635,9 +3635,10 @@ export function movingBlockStream({ ...options } = {}) {
  * data (MSC, EMSC, the scalers) learns from them; row-wise steps (SNV, RNV,
  * the baselines, the derivatives) treat each spectrum alone, so one scan
  * gives the same numbers alone as in a run. For movingBlockSD and
- * movingBlockStream, which take the scans as they are. With one of the
- * wave-7 scaler steps (pw.pqn(), pw.minMaxScale(), ...) it returns a promise
- * until the engine's extras module is loaded: await it.
+ * movingBlockStream, which take the scans as they are. With a step fitted in
+ * the engine's extras module (the scaler steps pw.pqn(), pw.minMaxScale(),
+ * ..., pw.groupCenterStep(), pw.fittedImputerStep()) it returns a promise of
+ * that dataset, always: await it.
  */
 export function preprocess(dataset, steps) {
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "preprocess needs a dataset (pw.datasets.load, fromCSV, new pw.Dataset(...)).");

@@ -290,13 +290,19 @@ const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.
 const learnsReferences = (rest) => (s) =>
   `selectSamples measures the spectra alone, but ${onlyPlain(s)} learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps${rest(s)}.`;
 
+/** Of a step a route's engine loop does not take: why, and what opens it. */
+const chainReason = (s) => (s.holdsFittedModel ? "fitted-model" : isPrep(s) ? "rows" : s.output === "features" ? "features" : "chain");
+const chainOpens = (s) => (s.holdsFittedModel ? null : isPrep(s) ? "A3" : s.output === "features" ? "A4" : "A2 step 8");
 /** batchMonitor has no reference values; the deletion refit has, and only its engine takes plain steps alone. */
 const needsReferences = (s, route) => s.response === "numeric" && route === "batchMonitor";
 const inPlain = {
-  reason: (s, route) => (s.holdsFittedModel ? "fitted-model" : needsReferences(s, route) ? "no-response" : "chain"),
+  reason: (s, route) => (s.holdsFittedModel ? "fitted-model" : needsReferences(s, route) ? "no-response" : chainReason(s)),
   upstream: (s, route) => needsReferences(s, route) || (s.holdsFittedModel && route === "deletionRefit"),
-  opens: (s, route) => (needsReferences(s, route) || s.holdsFittedModel ? null : "A2 step 8"),
+  opens: (s, route) => (needsReferences(s, route) || s.holdsFittedModel ? null : chainOpens(s)),
 };
+
+/** preprocess() has no reference values; the other steps it refuses are fitted in the extras' chain, which it does not run. */
+const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain");
 
 /**
  * Why a route does not take a step.
@@ -403,7 +409,7 @@ export const REFUSALS = {
   // ---- lists of steps, and pipelines the engine refits as plain steps
   filterInPlain: { ...unsupported, ...inPlain, applies: isFilter, message: filterWords },
   filterInPlsdaSearch: { ...unsupported, reason: (s) => (s.response === "numeric" ? "labels" : "chain"), applies: isFilter, message: filterWords, upstream: (s) => s.response === "numeric", opens: (s) => (s.response === "numeric" ? null : "A2 step 7") },
-  selectorInPlsdaSearch: { ...unsupported, reason: "labels", applies: isSelector, message: NO_LABELS, upstream: (s) => s.response === "numeric" || s.holdsFittedModel, opens: (s) => (s.op === "SPASelector" ? "A2 step 7" : null) },
+  selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: isSelector, message: NO_LABELS, upstream: (s) => s.response === "numeric" || s.holdsFittedModel, opens: (s) => (s.op === "SPASelector" ? "A2 step 7" : null) },
   selectorInPlain: { ...unsupported, ...inPlain, applies: isSelector, message: selectorWords("which runs plain preprocessing steps only (no selector is refitted there)") },
   smootherInPlain: {
     ...unsupported,
@@ -421,11 +427,11 @@ export const REFUSALS = {
   },
   chainInMccv: {
     ...unsupported,
-    reason: "chain",
+    reason: chainReason,
     applies: isChained,
     message: (s, _, where) => `${onlyPlain(s)} is not available in ${where}, which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr().`,
     upstream: (s) => s.holdsFittedModel,
-    opens: (s) => (s.holdsFittedModel ? null : isPrep(s) ? "A3" : "A2 step 8"),
+    opens: chainOpens,
   },
 
   // ---- the bootstraps
@@ -452,24 +458,25 @@ export const REFUSALS = {
   groupsInScreen: { ...unsupported, reason: "rows", applies: (s) => s.item === "selector" && s.rows.length > 0, message: (s, _, where) => `${bare(s)} with groupField is not available in ${where}, which passes no groupField labels to its pipelines: leave groupField out there, or tune it with pw.gridSearch.`, upstream: false, opens: "A2 step 7" },
 
   // ---- the interval searches
-  smootherInIntervals: { ...invalid, reason: "chain", applies: isSmoother, message: (s) => `Interval searches do not take ${s.op} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`, upstream: (s) => s.output === "features", opens: (s) => (s.output === "features" ? null : "A2 step 8") },
+  // Past its engine loop, a step that changes the width is refused there as in PATworks (IntervalPreprocessingWidth).
+  smootherInIntervals: { ...invalid, reason: (s) => (s.output === "same" ? "chain" : "columns"), applies: isSmoother, message: (s) => `Interval searches do not take ${s.op} yet (the steps of the baselines and smoothers section run in pipelines of fit, predict and crossValidate, and in pw.fitStep).`, upstream: (s) => s.output !== "same", opens: (s) => (s.output === "same" ? "A2 step 8" : null) },
   chainInIntervals: {
     ...invalid,
-    reason: (s) => (isSelector(s) ? "columns" : isPrep(s) ? "rows" : "chain"),
+    reason: (s) => (s.item === "selector" ? "columns" : chainReason(s)),
     applies: isChained,
     message: () => "The preprocessing of an interval search holds preprocessing steps only (no model, no selector).",
     upstream: isSelector,
-    opens: (s) => (isSelector(s) ? null : isPrep(s) ? "A3" : "A2 step 8"),
+    opens: (s) => (s.item === "selector" ? null : chainOpens(s)),
   },
   widthInIntervals: { ...invalid, id: "patworks:modelSelection:IntervalPreprocessingWidth", reason: "columns", applies: (s) => s.output !== "same", message: () => "Interval preprocessing must preserve the original variable count. (patworks:modelSelection:IntervalPreprocessingWidth)", upstream: true, opens: null, by: "engine" },
 
   // ---- routes that see the spectra alone
   selectedReferences: { ...invalid, reason: "no-response", applies: (s) => s.response === "numeric" && !isSmoother(s), message: learnsReferences(() => " (EPO, GLSW and SPASelector, which learn no references, may stay)"), upstream: true, opens: null },
   smoothedReferences: { ...invalid, reason: "no-response", applies: (s) => s.response === "numeric" && isSmoother(s), message: learnsReferences((s) => `${s.op === "EISC" ? ", or give EISC constituentSpectra" : ""} (the other baselines and smoothers learn no references and may stay)`), upstream: true, opens: null },
-  filterInPreprocess: { ...invalid, reason: "chain", applies: isFilter, message: () => "preprocess takes steps that do not need reference values or the extras module; an orthogonal filter (OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW) does: use it in a pipeline.", upstream: (s) => s.response === "numeric", opens: null },
+  filterInPreprocess: { ...invalid, reason: inPreprocess, applies: isFilter, message: () => "preprocess takes steps that do not need reference values or the extras module; an orthogonal filter (OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW) does: use it in a pipeline.", upstream: (s) => s.response === "numeric", opens: null },
   learnerInPreprocess: {
     ...invalid,
-    reason: "no-response",
+    reason: inPreprocess,
     applies: (s) => isSelector(s) && s.op !== "SPASelector",
     message: () => "preprocess takes steps that do not need reference values; FoldPLSSelector, IntervalPLSSelector, CARSSelector, MCUVESelector, CovSelSelector and RecursivePLSSelector do: put them in a pipeline, or run carsSelect / mcuveSelect / covSel / recursivePLS on their own.",
     upstream: (s) => !s.holdsFittedModel,
@@ -483,7 +490,7 @@ export const REFUSALS = {
     upstream: false,
     opens: null,
   },
-  smootherInPreprocess: { ...invalid, reason: "chain", applies: isSmoother, message: () => "preprocess takes the steps of the start module; fit SNIPBaseline, EISC and the other steps of their section with await pw.fitStep(step, dataset).", upstream: (s) => s.response === "numeric", opens: null },
+  smootherInPreprocess: { ...invalid, reason: inPreprocess, applies: isSmoother, message: () => "preprocess takes the steps of the start module; fit SNIPBaseline, EISC and the other steps of their section with await pw.fitStep(step, dataset).", upstream: (s) => s.response === "numeric", opens: null },
   chainInFitSteps: {
     ...invalid,
     reason: (s) => (s.response === "numeric" ? "no-response" : isPrep(s) ? "rows" : s.output === "features" ? "features" : "chain"),
@@ -498,10 +505,10 @@ export const REFUSALS = {
   chainInView: {
     ...invalid,
     id: "patworks:regression:SpectralView",
-    reason: "chain",
+    reason: (s) => (s.holdsFittedModel ? "fitted-model" : "chain"),
     applies: isChained,
     message: (s) => `SPORT views take the plain preprocessing steps (pw.snv(), pw.step("SavGol", ...)); ${onlyPlain(s)} is not ported in views (selectors, orthogonal filters and the baselines and smoothers of pw.fitStep run in pipelines). (patworks:regression:SpectralView)`,
-    upstream: false,
+    upstream: (s) => s.holdsFittedModel,
     opens: null,
   },
   chainInReport: { ...invalid, reason: "chain", applies: isChained, message: (s, _, where) => `${where} takes plain preprocessing steps; ${onlyPlain(s)} (a selector, orthogonal filter or a baseline/smoother of pw.fitStep) is not one: report a step before it.`, upstream: false, opens: null },
@@ -614,7 +621,7 @@ export const ROUTES = {
   intervalPLSSearch: { refits: true, model: "pls1", refuse: ["smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "intervalPLSSearch()", loop: plain },
   multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: ["smootherInIntervals", "chainInIntervals", "widthInIntervals"], where: "multiIntervalPLSSearch()", loop: plain },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["chainInMccv"], where: "mccvOutlierMap()", loop: plain },
-  deletionRefit: { refits: true, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
+  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
   batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
   selectSamples: { model: null, refuse: ["selectedReferences", "smoothedReferences", "features"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess"], where: "preprocess()" },
@@ -655,7 +662,9 @@ function refusalOf(route, steps, m) {
  *   steps     the declaration of each step ([] for an ensemble: see members)
  *   members   an ensemble's plans
  *   model     the declaration of the model
- *   module    "start", or "extra" when a step or the model needs it
+ *   module    "start", or "extra" when a step or the model needs it. The
+ *             engine's loops fit pls1, pcr and mlr themselves, by IKPLS 1
+ *             whatever the algorithm: there the model needs no module
  *   missing   whether the spectra may hold NaN: the first step fills them, and
  *             the route lets them through
  *   response  "numeric" when the model or any step needs numbers, else the
@@ -677,16 +686,17 @@ export function planOf(template, route, about = {}) {
     ? ((members?.find((p) => p.refusal?.by === "contract") ?? members?.find((p) => p.refusal))?.refusal ?? refusalOf(route, steps, m))
     : { reason: "model", code: valueOf(r.notTaken.code, m), id: r.notTaken.id, message: r.notTaken.message(m, about), upstream: !r.notTaken.opens?.(m), opens: r.notTaken.opens?.(m) ?? null, by: "contract", step: null };
   const learning = steps.findIndex((s) => s.learns !== "none" || s.mixesRows);
+  const loop = r.loop?.(steps, m);
   return {
     refusal,
     steps,
     members,
     model: m,
-    module: m.module === "extra" || steps.some((s) => s.module === "extra") ? "extra" : "start",
+    module: (m.module === "extra" && !(isLatent(m) && loop?.startsWith("engine"))) || steps.some((s) => s.module === "extra") ? "extra" : "start",
     missing: r.missing === true && steps[0]?.missing === "accepts",
     response: steps.some((s) => s.response === "numeric") ? "numeric" : (m.response ?? "none"),
     rows: [...new Set((members ?? []).flatMap((p) => p.rows).concat(steps.flatMap((s) => s.rows.map((f) => f.field))))],
     prefix: learning < 0 ? steps.length : learning,
-    loop: r.loop?.(steps, m),
+    loop,
   };
 }
