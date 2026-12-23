@@ -12,6 +12,7 @@
 //    (tools/make_old_recipes.mjs) with the predictions they made then.
 // 4. Refusals: PATworks' ids; steps and models that would not run as the file
 //    says, field by field; views of sport(); limits, keys and texts.
+//    Long lists open in a time that does not grow with their square.
 // 5. Random edits of valid recipes. An edit that takes an option away or adds
 //    one is refused, and whatever opens is what the file says, by a comparison
 //    of this file's own. The exceptions are named here.
@@ -201,6 +202,8 @@ section("Round trip: folds");
     ["the default", study, undefined], ["venetian blinds of blocks", plain, { method: "venetian", folds: 4, blockSize: 2 }], ["contiguous", plain, { method: "contiguous", folds: 4 }], ["k-fold with a seed", plain, { method: "kfold", folds: 5, seed: 7 }],
     ["leave one out", plain, { method: "loo" }], ["groups", study, { method: "groups" }], ["fold ids, a typed array", study, { foldIds: Int32Array.from(foldIds) }], ["weights, a typed array", plain, { method: "venetian", folds: 5, weights }],
     ["repeated splits", study, { splits: await pw.makeSplits(n, { method: "kfold", numFolds: 3, numRepeats: 2, seed: 1 }) }],
+    ["splits that hold typed arrays", plain, { splits: [0, 1, 2].map((k) => ({ trainIndices: Int32Array.from([...foldIds.keys()].filter((i) => i % 3 !== k)), testIndices: Uint32Array.from([...foldIds.keys()].filter((i) => i % 3 === k)) })) }],
+    ["a design that holds typed arrays", plain, { splits: { splits: [{ trainIndices: Uint16Array.from({ length: 30 }, (_, i) => i), testIndices: Uint16Array.from({ length: 4 }, (_, i) => 32 + i), gapIndices: Uint16Array.of(30, 31) }] } }],
     ["a classifier", plain, { method: "venetian", folds: 5 }, classes], ["a classifier with a scoring of its own", plain, { method: "kfold", folds: 4, seed: 2, scoring: "mcc" }, classes],
   ]) {
     try {
@@ -236,6 +239,8 @@ section("Recipes of the page and of earlier releases");
   check("... its one note: the author had seen the test results", same(r.notes, ["Its author had seen the test results."]), JSON.stringify(r.notes));
   const other = structuredClone(recipe);
   other.input.excludedRanges = [[1200, 1300]];
+  const open = pw.openRecipe(typed([{ op: "RangeSelector", version: 1, Start: null, End: 1300, PositionUnits: "auto", Ranges: [], Axis: null }, { op: "pls1", version: 1, components: 2, center: true, scale: false }], { input: { window: { from: 1000, to: 1390 }, excludedRanges: [] } }));
+  check("a RangeSelector without a start, and nothing excluded: no such note", !open.notes.some((note) => note.startsWith("input.excludedRanges")), JSON.stringify(open.notes));
   check("excluded ranges that the RangeSelector keeps: a note, and the steps run", pw.openRecipe(JSON.stringify(other)).notes.some((note) => note.startsWith("input.excludedRanges")));
   const classes = pw.recipe({ study, window: [1000, 1390], template: pw.pipeline(pw.plsda({ components: 2 })) });
   classes.classDefinition = { token: "t:1.5", from: "y", unit: "", cuts: [1.5], classes: [{ name: "low", low: null, high: 1.5 }, { name: "high", low: 1.5, high: null }], rule: "low < cut <= high" };
@@ -378,9 +383,21 @@ section("Refused: folds and other fields that decide what a model gets");
   wrong("fold ids that are texts", { method: "foldIds", foldIds: ["1"] });
   wrong("weights of fewer rows", { weights: [1, 2] }, "RECIPE_FILE", /one weight per sample \(40\)/);
   wrong("splits that are no splits", { splits: [{ trainIndices: [99], testIndices: [0] }] });
+  // Settings of folds that name no way to make them: crossValidate would run its default instead.
+  for (const [key, value] of Object.entries({ folds: 10, blockSize: 2, seed: 3, weights: Array(40).fill(1), sampleWeights: Array(40).fill(1), scoring: "mae", aggregation: "mean-fold", groups: ["a", "b"] })) {
+    refused(`${key} without a method`, typed([PLS], { validation: { role: "calibration", rows: 40, [key]: value } }), "RECIPE_FILE", new RegExp(`gives ${key} but no method`));
+  }
+  for (const [what, more] of [["rows alone", { validation: { role: "calibration", rows: 40, selection: "by hand" } }], ["no validation", {}]]) {
+    const r = pw.openRecipe(typed([PLS], more));
+    check(`${what}: no folds, and a note that says so`, r.cv === null && r.notes.some((note) => note.startsWith("It records no folds")), JSON.stringify(r.notes));
+  }
+  const both = pw.openRecipe(typed([PLS], { validation: { ...validation, splits: [{ trainIndices: [0, 1], testIndices: [2] }] } }));
+  check("splits beside a method and its folds: the splits, and a note that names the others", same(both.cv, { splits: [{ trainIndices: [0, 1], testIndices: [2] }] }) && both.notes.some((note) => note.includes("method, folds, blockSize, seed, which are not")), JSON.stringify(both.notes));
   for (const window of [null, 5, {}, { from: 1 }, { from: "1", to: 2 }, { from: null, to: 2 }]) refused(`the window ${JSON.stringify(window)}`, typed([PLS], { input: { window } }), "RECIPE_FILE", /input\.window/);
   refused("excluded ranges that are no pairs", typed([PLS], { input: { excludedRanges: [[1]] } }), "RECIPE_FILE");
   refused("excluded samples that are no list", typed([PLS], { selection: { excluded: "r1" } }), "RECIPE_FILE");
+  for (const entry of [{}, { reason: "x" }, { id: null }, { id: 5, reason: "x" }, "r1"]) refused(`the excluded sample ${JSON.stringify(entry)}`, typed([PLS], { selection: { excluded: [{ id: "r1", reason: "x" }, entry] } }), "RECIPE_FILE", /selection\.excluded\[\]/);
+  check("an excluded sample without a reason opens", same(pw.openRecipe(typed([PLS], { selection: { excluded: [{ id: "r1" }] } })).excluded, [{ id: "r1" }]));
   refused("an axis unit that is no text", typed([PLS], { input: { axisUnit: 5 } }), "RECIPE_FILE");
   refused("variables by samples", typed([PLS], { input: { orientation: "variables_by_samples" } }), "RECIPE_FILE");
   refused("classes in no order", typed([{ op: "plsda", version: 1, components: 2, scale: false, algorithm: 1 }], { input: { classes: { name: "c", order: "ab" } } }), "RECIPE_FILE");
@@ -405,7 +422,26 @@ section("Limits, keys and texts");
   timed("5 million values", `[${"0,".repeat(5e6)}0]`, /2,000,000 values/);
   timed("21 million characters", " ".repeat(21e6), /20,000,000 characters/);
   timed("19 million characters of quotes", '"'.repeat(19e6), /not JSON/);
+  timed("a step with 1.4 million options", typed([{ op: "SNV", version: 1, ...Object.fromEntries(Array.from({ length: 1.4e6 }, (_, i) => [`k${i}`, 1])) }, PLS]), /10,000 fields in one object/);
   timed("4 million characters of backslashes in a key", `{"${"\\\\".repeat(2e6)}":`, /not JSON/);
+  // Long lists open in a time that grows with their length, not with its square.
+  const long = (what, text, right) => {
+    const start = performance.now();
+    let r = null;
+    const error = errorOf(() => (r = pw.openRecipe(text)));
+    const ms = performance.now() - start;
+    check(`${what}: opens in ${ms.toFixed(0)} ms (limit 2000)`, r !== null && right(r) && ms < 2000, said(error));
+  };
+  const count = (length, value = (i) => i) => Array.from({ length }, (_, i) => value(i));
+  const kept = { op: "RangeSelector", version: 1, Start: null, End: null, PositionUnits: "auto", Ranges: count(40000, (i) => [2 * i, 2 * i + 0.5]), Axis: null };
+  const between = (more = []) => typed([kept, PLS], { input: { window: { from: 0, to: 79998.5 }, excludedRanges: [...count(39999, (i) => [2 * i + 0.9, 2 * i + 1.1]), ...more] } });
+  const apart = (r) => r.notes.some((note) => note.startsWith("input.excludedRanges"));
+  long("40,000 ranges kept and 39,999 excluded", between(), (r) => !apart(r));
+  long("... and one more, that is kept", between([[4000.1, 4000.2]]), apart);
+  long("100,000 band features", typed([{ op: "SpectralBandFeatures", version: 1, Bands: count(1e5, (i) => [i, i + 0.5]), BandNames: count(1e5, (i) => `B${i}`), Measures: ["area"], BaselineCorrection: true }, PLS]), (r) => r.recipe.steps[0].Bands.length === 1e5);
+  long("a split of 200,000 training and 200,000 gap rows", typed([PLS], { validation: { rows: 1e6, splits: [{ trainIndices: count(2e5), testIndices: [999999], gapIndices: count(2e5, (i) => i + 5e5) }] } }), (r) => r.cv.splits[0].gapIndices.length === 2e5);
+  refused("a gap row that is also a training row", typed([PLS], { validation: { rows: 40, splits: [{ trainIndices: [0, 1], testIndices: [2], gapIndices: [3, 1] }] } }), "RECIPE_FILE", /Gap rows overlap/);
+  long("fold ids of 400,000 rows", typed([PLS], { validation: { rows: 4e5, method: "foldIds", folds: 2, blockSize: 1, seed: 0, foldIds: count(4e5, (i) => i % 2) } }), (r) => r.cv.foldIds.length === 4e5);
   refused("51 steps", typed([...Array(50).fill(snv), PLS]), "RECIPE_FILE", /at most 50 steps/);
   const union = pw.pipeline(pw.featureUnion([["a", pw.snv()]]), pw.pls({ components: 2 })).describe();
   const [branch] = union[0].Branches;

@@ -766,10 +766,9 @@ impl Smoother {
                     Some(v) => v,
                 };
                 let distinct = |items: &[String]| {
-                    items
-                        .iter()
-                        .enumerate()
-                        .all(|(i, a)| items[..i].iter().all(|b| b != a))
+                    let mut order: Vec<usize> = (0..items.len()).collect();
+                    crate::sort::sort_indices_by(&mut order, &mut |a, b| items[a].cmp(&items[b]));
+                    order.windows(2).all(|w| items[w[0]] != items[w[1]])
                 };
                 if names.len() != bands.len()
                     || names.iter().any(|n| n.trim().is_empty())
@@ -2911,11 +2910,14 @@ fn eisc_correct(state: &State, order: usize, x: &Mat) -> Result<(Mat, Vec<(f64, 
     let residuals: Vec<Vec<f64>> = (0..x.rows).map(|i| project(x.row(i))).collect();
     let energy: Vec<f64> = residuals.iter().map(|r| crate::matrix::dot(r, r)).collect();
     let largest = energy.iter().cloned().fold(0.0f64, f64::max);
-    if energy.iter().any(|e| *e <= eps_of(largest) * p as f64) {
+    if let Some(i) = energy.iter().position(|e| *e <= eps_of(largest) * p as f64) {
         return Err(Error::new(
             "patworks:preprocessing:SingularSystem",
-            "A spectrum lies in the span of the polynomial and constituent terms.",
-        ));
+            format!(
+                "A spectrum lies in the span of the polynomial and constituent terms: row {i} (0-based)."
+            ),
+        )
+        .at_row(i));
     }
     let n_poly = order + 1;
     let mut z = Mat::zeros(x.rows, p);
@@ -3767,6 +3769,10 @@ mod tests {
             "patworks:preprocessing:BandNames"
         );
         assert_eq!(
+            id(r#"{"step":"SpectralBandFeatures","Bands":[[1,5],[6,9],[2,3]],"BandNames":["b","a","b"]}"#),
+            "patworks:preprocessing:BandNames"
+        );
+        assert_eq!(
             id(r#"{"step":"SpectralBandFeatures","Bands":[[1,5]],"Measures":["area","area"]}"#),
             "patworks:preprocessing:BandMeasures"
         );
@@ -3792,6 +3798,19 @@ mod tests {
             .transform(&q)
             .unwrap();
         assert!(z.data.iter().all(|v| v.abs() < 1e-11), "{:?}", z.data);
+    }
+
+    #[test]
+    fn eisc_names_the_flat_spectrum() {
+        let wave = |phase: f64| (0..30).map(move |j| (0.5 * j as f64 + phase).sin());
+        let good = Mat::new(3, 30, (0..3).flat_map(|i| wave(i as f64)).collect()).unwrap();
+        let fitted = step(r#"{"step":"EISC","Order":0}"#);
+        let fitted = fitted.fit(&good, Some(&[1.0, 2.0, 4.0]), None).unwrap();
+        let flat = std::iter::repeat_n(0.5, 30);
+        let mixed = Mat::new(3, 30, wave(0.0).chain(wave(1.0)).chain(flat).collect()).unwrap();
+        let error = fitted.transform(&mixed).unwrap_err();
+        assert_eq!((error.id, error.row), ("patworks:preprocessing:SingularSystem", Some(2)));
+        assert!(error.message.ends_with("terms: row 2 (0-based)."), "{error}");
     }
 
     #[test]

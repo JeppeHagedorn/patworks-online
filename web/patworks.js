@@ -2331,8 +2331,10 @@ const ROW_VALUES = {
  * onError: "row" of predict() and predictPath(): `run(data)` of the rows of
  * `dataset` that can be predicted, bit for bit as without the others. The
  * others get NaN (null for a label or a list) and an entry in `failed`:
- * [{ id, row, code, message }], each with the error of that row alone. An error
- * that is about no row (another axis, an option) is thrown as ever.
+ * [{ id, row, code, message }], each with the error of that row alone, or, of a
+ * row that is refused only beside others (EISC measures how flat a spectrum is
+ * against the strongest), the error that names it among them. An error that is
+ * about no row (another axis, an option) is thrown as ever.
  */
 async function rowsApart(fitted, dataset, what, run) {
   const mixing = fitted.steps.flatMap((step) => [step, ...(step.views ?? []).flat()]).find((step) => declared(step).mixesRows);
@@ -2347,18 +2349,31 @@ async function rowsApart(fitted, dataset, what, run) {
   } catch (error) {
     if (!aboutRows(error)) throw error;
   }
-  const good = [];
+  let good = [];
   const failed = [];
+  const fails = (row, error) => failed.push({ id: data.ids[row], row, code: error.code, message: error.message });
   for (const row of rows) {
     try {
       await run(data.take([row]));
       good.push(row);
     } catch (error) {
       if (!aboutRows(error)) throw error;
-      failed.push({ id: data.ids[row], row, code: error.code, message: error.message });
+      fails(row, error);
     }
   }
-  const result = await run(data.take(good));
+  let result;
+  while (!result) {
+    try {
+      result = await run(data.take(good));
+    } catch (error) {
+      const named = new Set(aboutRows(error) ? error.details.ids : []);
+      const left = good.filter((row) => !named.has(data.ids[row]));
+      if (left.length === good.length) throw error;
+      good.filter((row) => named.has(data.ids[row])).forEach((row) => fails(row, error));
+      good = left;
+    }
+  }
+  failed.sort((a, b) => a.row - b.row);
   const spread = (values, width) => {
     const all = ArrayBuffer.isView(values) ? new values.constructor(rows.length * width).fill(NaN) : Array(rows.length * width).fill(null);
     good.forEach((row, k) => {
@@ -4119,6 +4134,13 @@ export function preprocess(dataset, steps) {
   return plan.module === "extra" ? new Promise((resolve) => resolve(viaExtras(run, null, [dataset, steps]))) : run(dataset, steps);
 }
 
+/** `value` with every typed array in it (weights, the indices of splits) as a list, which is how JSON can carry one. */
+const asLists = (value) =>
+  ArrayBuffer.isView(value) ? Array.from(value)
+  : Array.isArray(value) ? value.map(asLists)
+  : isPlainObject(value) ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key, asLists(v)]))
+  : value;
+
 /**
  * A versioned recipe: every parameter resolved, so a later change of default
  * cannot silently change an old analysis. It names the study and its source
@@ -4175,8 +4197,7 @@ export function recipe(options) {
     validation: {
       role: "calibration",
       rows: fitRows,
-      // Typed arrays (weights) as lists, which is how JSON can carry them.
-      ...Object.fromEntries(Object.entries(validation).map(([key, value]) => [key, ArrayBuffer.isView(value) ? Array.from(value) : value])),
+      ...asLists(validation),
       // Splits are a design of their own: no method made these folds.
       ...(validation.splits === undefined ? resolveSplit(fitRows, validation, fitting.groupNames().length) : {}),
       ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
@@ -4195,7 +4216,7 @@ export function recipe(options) {
 // says, option for option. Nothing in a file is ever run.
 
 /** The most a recipe's text may hold. Every step of a branch (columnTransformer, featureUnion) stands four levels deeper than the composite. */
-const RECIPE_LIMITS = { characters: 20e6, levels: 64, values: 2e6, steps: 50 };
+const RECIPE_LIMITS = { characters: 20e6, levels: 64, values: 2e6, fields: 10000, steps: 50 };
 /** What a recipe's `requires` may name: none yet. */
 const RECIPE_FEATURES = [];
 /** PATworks' ids of the refusals (+app/Preprocessing.m, +app/WorkflowState.m). */
@@ -4252,7 +4273,7 @@ function scanRecipe(text) {
       const keys = open.at(-1);
       if (keys.has(key)) fault = `gives ${brief(key)} twice in one object`;
       else if (key === "__proto__" || key === "constructor" || key === "prototype") fault = `holds the key ${brief(key)}`;
-      keys.add(key);
+      if (keys.add(key).size > RECIPE_LIMITS.fields) throw most(`${RECIPE_LIMITS.fields.toLocaleString("en")} fields in one object`);
     }
     if (values > RECIPE_LIMITS.values) throw most(`${RECIPE_LIMITS.values.toLocaleString("en")} values`);
   }
@@ -4261,8 +4282,9 @@ function scanRecipe(text) {
 
 // The fields of a recipe beside its steps: { what, test } for a value, { fields }
 // for an object, { of } for a list. A field with `must` decides which spectra,
-// samples, classes or folds a model gets, so a wrong one refuses the file; any
-// other wrong or unknown field is left out and named in the notes.
+// samples, classes or folds a model gets, so a wrong one refuses the file, and
+// so does a `required` one that its object lacks; any other wrong or unknown
+// field is left out and named in the notes.
 const recipeText = { what: "a text of at most 10,000 characters, or null", test: (v) => v === null || (typeof v === "string" && v.length <= 10000) };
 const recipeNumber = { what: "a finite number", test: (v) => typeof v === "number" && Number.isFinite(v) };
 const recipeCount = { what: "a whole number of at least 0", test: (v) => Number.isSafeInteger(v) && v >= 0 };
@@ -4272,6 +4294,7 @@ const recipeRange = { what: "a pair of finite numbers", test: (v) => Array.isArr
 const recipeObject = { what: "an object", test: isPlainObject };
 const listOf = (of) => ({ what: "a list", of });
 const needed = (rule) => ({ ...rule, must: true });
+const required = (rule) => ({ ...needed(rule), required: true });
 const RECIPE_FIELDS = {
   schema: recipeText,
   version: recipeCount,
@@ -4283,7 +4306,7 @@ const RECIPE_FIELDS = {
     fields: {
       orientation: needed({ what: '"samples_by_variables"', test: (v) => v === "samples_by_variables" }),
       axisUnit: needed(recipeText),
-      window: needed({ fields: { from: needed(recipeNumber), to: needed(recipeNumber) } }),
+      window: needed({ fields: { from: required(recipeNumber), to: required(recipeNumber) } }),
       channels: recipeCount,
       response: needed(recipeText),
       responseUnit: needed(recipeText),
@@ -4291,7 +4314,7 @@ const RECIPE_FIELDS = {
       excludedRanges: needed(listOf(recipeRange)),
     },
   }),
-  selection: needed({ fields: { fitRole: recipeText, externalRole: recipeText, split: recipeObject, excluded: needed(listOf({ fields: { id: recipeText, reason: recipeText } })), excludedPrediction: recipeText } }),
+  selection: needed({ fields: { fitRole: recipeText, externalRole: recipeText, split: recipeObject, excluded: needed(listOf({ fields: { id: required({ what: "the id of a sample, a text", test: (v) => v !== null && recipeText.test(v) }), reason: recipeText } })), excludedPrediction: recipeText } }),
   steps: { what: "a list", test: () => true }, // read by themselves
   validation: needed({
     fields: {
@@ -4351,6 +4374,8 @@ function readRecipeField(value, rule, path, unused) {
       const read = Object.hasOwn(rule.fields, key) ? readRecipeField(given, rule.fields[key], name, unused) : void unused.add(name);
       if (read !== undefined) out[key] = read;
     }
+    const lacking = Object.keys(rule.fields).find((key) => rule.fields[key].required && !Object.hasOwn(out, key));
+    if (lacking) throw recipeFailure("RECIPE_FILE", `${path} of a recipe must give ${lacking}, ${rule.fields[lacking].what}; this one is ${brief(value)}.`);
     return out;
   }
   if (rule.of) {
@@ -4449,29 +4474,45 @@ function storedSpectra(steps) {
   return found;
 }
 
-/** Whether input.excludedRanges says something else than the RangeSelector steps that take them out. */
+/** Whether input.excludedRanges says something else than the RangeSelector steps that take them out. In one pass over sorted ranges: a file may hold very many. */
 function rangesDisagree(steps, excluded, window) {
-  const inside = excluded.map(([a, b]) => [Math.min(a, b), Math.max(a, b)]).filter(([a, b]) => !window || (b >= Math.min(...window) && a <= Math.max(...window)));
+  const rising = (ranges) => ranges.map(([a, b]) => [Math.min(a, b), Math.max(a, b)]).sort((a, b) => a[0] - b[0]);
+  const inside = rising(excluded).filter(([a, b]) => !window || (b >= Math.min(...window) && a <= Math.max(...window)));
   const selectors = steps.filter((s) => s.op === "RangeSelector" && s.PositionUnits !== "index");
   if (!selectors.length) return inside.length > 0;
   return selectors.some(({ Ranges, Start, End }) => {
-    const kept = (Ranges.length ? Ranges : [[Start ?? -Infinity, End ?? Infinity]]).map(([a, b]) => [Math.min(a, b), Math.max(a, b)]).sort((a, b) => a[0] - b[0]);
-    const overlap = ([a, b], [c, d]) => a <= d && c <= b;
-    return inside.some((r) => kept.some((k) => overlap(r, k))) || kept.slice(1).some(([low], k) => !inside.some((r) => overlap(r, [kept[k][1], low])));
+    const kept = rising(Ranges.length ? Ranges : [[Start ?? -Infinity, End ?? Infinity]]);
+    // Whether an excluded range touches [low, high], for places in rising order of `high`: `reach` is the highest end of those that begin by then.
+    const touching = () => {
+      let next = 0;
+      let reach = -Infinity;
+      return ([low, high]) => {
+        for (; next < inside.length && inside[next][0] <= high; next++) reach = Math.max(reach, inside[next][1]);
+        return next > 0 && reach >= low;
+      };
+    };
+    const ends = [...kept].sort((a, b) => a[1] - b[1]);
+    return ends.some(touching()) || !kept.slice(1).map(([low], k) => [kept[k][1], low]).every(touching());
   });
 }
 
-/** The folds of a recipe as crossValidate's options, checked as recipe() resolves them; null when it records none. */
+/** The folds of a recipe as crossValidate's options, checked as recipe() resolves them; null, with a note, when it records none. Settings of folds that it does not name are refused. */
 function recipeFolds(validation, notes) {
   const { rows, method, folds, blockSize, seed, foldIds, splits, scoring, aggregation, weights, sampleWeights } = validation;
-  if (method === undefined && foldIds === undefined && splits === undefined) return null;
+  if (method === undefined && foldIds === undefined && splits === undefined) {
+    const about = Object.keys(validation).find((key) => key !== "rows" && RECIPE_FIELDS.validation.fields[key].must);
+    if (about) throw recipeFailure("RECIPE_FILE", `validation of a recipe gives ${about} but no method, foldIds or splits, so which folds it means is not known.`);
+    notes.push("It records no folds: with cv null, crossValidate makes its own (5 venetian blinds).");
+    return null;
+  }
   const wrong = (error) => recipeFailure("RECIPE_FILE", `validation of a recipe must hold the folds as recipe() writes them: ${error.message}`, { reason: error.code });
   if (rows === undefined) throw recipeFailure("RECIPE_FILE", "validation of a recipe must give rows, the number of samples in its folds.");
   const extra = Object.fromEntries(Object.entries({ scoring, aggregation, weights, sampleWeights }).filter(([, value]) => value !== undefined));
   for (const [name, list] of Object.entries({ weights, sampleWeights })) if (list && list.length !== rows) throw recipeFailure("RECIPE_FILE", `validation.${name} of a recipe must hold one weight per sample (${rows}); this one has ${list.length}.`);
   try {
     if (splits !== undefined) {
-      if (method !== undefined) notes.push(`validation gives splits and the method "${brief(method)}": the splits are used.`);
+      const beside = Object.keys({ method, folds, blockSize, seed, foldIds }).filter((key) => validation[key] !== undefined);
+      if (beside.length) notes.push(`validation gives splits, which are used, and ${beside.join(", ")}, which ${beside.length === 1 ? "is" : "are"} not.`);
       return { splits: checkedSplits(isPlainObject(splits) ? splits.splits : splits, rows), ...extra };
     }
     const resolved = resolveSplit(rows, foldIds === undefined ? { method, folds, blockSize, seed } : { method, foldIds }, validation.groups?.length ?? 0);
@@ -4501,7 +4542,8 @@ function recipeFolds(validation, notes) {
  *   excludedRanges, excluded   [[low, high]] and [{ id, reason }]
  *   classes    of a classifier: { name, order, definition }, else null
  *   validation, evaluation, study   as recorded ({} when not)
- *   cv         the folds and the scoring as crossValidate's options, or null.
+ *   cv         the folds and the scoring as crossValidate's options, or null
+ *              (with a note) when it records none.
  *              Fold ids and splits belong to the rows of the study it was made on
  *   stored     spectra that steps carry with them: [{ step, op, option, spectra }]
  *   filled     options the file leaves out and the engine filled in
@@ -4595,9 +4637,7 @@ export function openRecipe(text, options = {}) {
   const recipe = readRecipeField(given, { fields: RECIPE_FIELDS, must: true }, "", unused);
   recipe.steps = made;
   const { input = {}, selection = {}, validation = {}, evaluation = {}, study = {} } = recipe;
-  const { from, to } = input.window ?? {};
-  if (input.window && (from === undefined || to === undefined)) throw file("input.window of a recipe must give from and to.");
-  const window = input.window ? [from, to] : null;
+  const window = input.window ? [input.window.from, input.window.to] : null;
   if (!window) notes.push("It names no window: what part of the spectrum it is for is not known.");
   if (input.excludedRanges && rangesDisagree(made, input.excludedRanges, window)) notes.push("input.excludedRanges does not name the ranges that the steps leave out: the steps are what runs.");
   const cv = recipeFolds(validation, notes);
@@ -10157,11 +10197,12 @@ function checkedSplits(list, n, id = "patworks:modelSelection:InvalidSplits") {
     const train = rows(s.trainIndices, false);
     const test = rows(s.testIndices, false);
     const inTest = new Set(test);
+    const inTrain = new Set(train);
     if (train.some((i) => inTest.has(i))) throw splitError(id, "Training and validation indices must not overlap within a split.");
     const out = { trainIndices: train, testIndices: test };
     if (s.gapIndices !== undefined) {
       const gap = rows(s.gapIndices, true);
-      if (gap.some((i) => inTest.has(i) || train.includes(i))) throw splitError(id, "Gap rows overlap training or test rows.");
+      if (gap.some((i) => inTest.has(i) || inTrain.has(i))) throw splitError(id, "Gap rows overlap training or test rows.");
       out.gapIndices = gap;
     }
     return out;
@@ -10346,7 +10387,7 @@ function foldIdCodes(given, rows) {
     const code = new Map(values.map((v, k) => [v, k]));
     codes = Uint32Array.from(list, (v) => code.get(v));
   } else codes = splitCodes(list, rows, "FoldIDs", id);
-  if (Math.max(...codes) + 1 < 2) throw splitError(id, "FoldIDs must identify at least two folds.");
+  if (!codes.some((code) => code > 0)) throw splitError(id, "FoldIDs must identify at least two folds.");
   return codes;
 }
 
@@ -10370,7 +10411,7 @@ function predefinedSplit(rows, options) {
   }
   if (given === undefined) throw new PatworksError("INVALID_SPLIT", 'method "foldIds" needs foldIds: one fold label per row.');
   const codes = foldIdCodes(given, rows);
-  return { method: "foldIds", folds: Math.max(...codes) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
+  return { method: "foldIds", folds: codes.reduce((most, code) => Math.max(most, code), 0) + 1, blockSize: 1, seed: 0, foldIds: Array.from(codes) };
 }
 
 const CROSS_VALIDATE_OPTIONS = [...SPLIT_KEYS, "splits", "scoring", "aggregation", "weights", "sampleWeights"];

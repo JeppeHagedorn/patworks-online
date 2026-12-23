@@ -2509,7 +2509,12 @@ impl Fitted {
                     reweight.max_iterations,
                     rule,
                     out.row_mut(i),
-                )?;
+                )
+                .map_err(|mut error| {
+                    let message = error.message.trim_end_matches('.');
+                    error.message = format!("{message}: row {i} (0-based).");
+                    error.at_row(i)
+                })?;
             }
             Ok(())
         };

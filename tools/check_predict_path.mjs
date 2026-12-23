@@ -256,6 +256,30 @@ const broken = (() => {
   }
   const inside = await branch.predict(new pw.Dataset({ ...study, X: level }), { onError: "row" });
   check("spectra that one branch of a composite cannot take", same(inside.failed.map((f) => [f.id, f.code]), [["r5", "FLAT_SPECTRUM"], ["r9", "TRANSFORM_FAILED"]]) && inside.values.filter(Number.isNaN).length === 2, JSON.stringify(inside.failed));
+  // EISC takes a flat spectrum alone and refuses it beside others (its limit
+  // is relative to the strongest); arPLS has no weights for values near 1e300.
+  const spoiled = (change) => new pw.Dataset({ ...study, X: (() => { const Z = study.X.slice(); for (const i of [3, 30]) change(Z.subarray(i * study.cols, (i + 1) * study.cols)); return Z; })() });
+  const flatRows = spoiled((r) => r.fill(0.5));
+  const huge = spoiled((r) => r.forEach((v, j) => (r[j] = v * 1e300)));
+  const others = [...study.ids.keys()].filter((i) => i !== 3 && i !== 30);
+  for (const [name, step, spectra] of [
+    ["eisc() and flat spectra", pw.eisc(), flatRows],
+    ["eisc() in a branch", pw.featureUnion([["a", pw.eisc({ constituentSpectra: data.pure })], ["b", "passthrough"]]), flatRows],
+    ["arpls() and spectra near 1e300", pw.arpls(), huge],
+    ["arpls() in a branch", pw.featureUnion([["a", pw.arpls()], ["b", "passthrough"]]), huge],
+  ]) {
+    // eisc() without constituentSpectra learns from numbers, so it stands before no classifier.
+    for (const model of [pw.pls({ components: 2 }), pw.knnRegression({ neighbors: 3 }), ...(name === "eisc() and flat spectra" ? [] : [pw.plsda({ components: 2 })])]) {
+      const fitted = await pw.pipeline(step, model).fit(study);
+      for (const call of fitted.predictPath ? ["predict", "predictPath"] : ["predict"]) {
+        const [r, plain, single] = [await fitted[call](spectra, { onError: "row" }).catch((e) => e), await fitted[call](spectra.take(others)), await fitted.predict(huge.take([3]), { onError: "row" }).catch((e) => e)];
+        const columns = (p) => (call === "predict" ? [p.labels ?? p.values] : p.labels ?? p.values);
+        const ok = r.failed && same(r.failed.map((f) => [f.id, f.row, f.message.includes(`row ${f.id}.`)]), [["r3", 3, true], ["r30", 30, true]]) && columns(r).every((all, k) => all.length === n && bits(others.map((i) => all[i]), columns(plain)[k]) && [3, 30].every((i) => all[i] === null || Number.isNaN(all[i])));
+        check(`${name}, ${call} of ${fitted.modelType ?? model.op}: the other ${others.length} rows as without the two`, ok && (spectra !== huge || single.failed?.length === 1), r.failed ? JSON.stringify(r.failed) : `${r.code}: ${r.message}`);
+      }
+      fitted.dispose();
+    }
+  }
   const em = await pw.pipeline(pw.pls({ components: 2, missingX: "em" })).fit(study);
   const empty = new pw.Dataset({ ...study, X: (() => { const Z = study.X.slice(); Z.fill(NaN, 0, study.cols); Z[study.cols + 3] = NaN; return Z; })() });
   const filled = await em.predict(empty, { onError: "row", missingX: "tsr" });
