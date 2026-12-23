@@ -245,6 +245,18 @@ section("modelOptions and folds");
     const other = await screen({ ...split, seed: 78 });
     check("... another seed draws another plan on the same folds", !same(other.plan.map((r) => r.recipe), plan.map((r) => r.recipe)) && same(other.foldIds, foldIds));
   }
+  // The same where the plan is given: `seed` draws its rows.
+  const wholePlan = pw.screeningPlan(wide);
+  for (const name of ["screenPLS", "screenPLSDA"]) {
+    const recipes = async (seed) => {
+      const result = await pw[name](wholePlan, [1], beerClasses, { mode: "random", numPipelines: 4, refit: false, seed });
+      return { seed: result.seed, plan: result.plan.map((r) => r.recipe) };
+    };
+    const [one, again, other] = [await recipes(77), await recipes(77), await recipes(78)];
+    check(`${name} of a plan, mode "random": its seed draws 4 of the ${wholePlan.length} rows, the same again and others with another seed`, wholePlan.length === 9 && one.seed === 77 && one.plan.length === 4 && same(again, one) && !same(other.plan, one.plan), JSON.stringify([one, other]));
+    const stages = await pw[name](wide, [1], beerClasses, { mode: "random", numPipelines: 4, refit: false, seed: 77 });
+    check("... the rows that the stages give with this seed", same(stages.plan.map((r) => r.recipe), one.plan), JSON.stringify([stages.plan.map((r) => r.recipe), one.plan]));
+  }
   const given = await pw.screenPLS({ a: [null] }, [1], beerClasses, { foldIds: beerClasses.ids.map((_, i) => i % 4), seed: 77, refit: false });
   check("... with the folds given as foldIds too", given.seed === 77 && given.splitSeed === 0 && given.method === "foldIds");
   // A refusal of the folds' seed names the option the caller gave: `seed` is another one here.

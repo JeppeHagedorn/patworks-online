@@ -470,6 +470,102 @@ section("Refusals");
   await refused("a part fixed where the others cannot make up the rest", ds(await surfaceOf(m), m.specs, { plotFactors: "T", fixedValues: { A: 0.2 } }), "InfeasibleMixture", "EMPTY");
 }
 
+section("Options: the defaults, what is refused by name, what is copied");
+{
+  const s = unit(2);
+  const whole = (value) => JSON.stringify(value, (_, v) => (ArrayBuffer.isView(v) ? Array.from(v, String) : typeof v === "number" ? String(v) : v));
+  // Help and README name these defaults; an option left out is the default given.
+  const designDefaults = { replicates: 1, centerPoints: 0, forcedRuns: null, candidates: null, constraint: null, generators: "", mixtureDegree: 3, numStarts: 10, avoidDuplicates: true, maxCandidates: 50000, randomize: true, blocks: null, hardToChange: [], seed: 2300, model: "linear", terms: null };
+  const blend = pw.doe.factorSchema(["A", "B", "C"], { types: Array(3).fill("mixture") });
+  for (const [schema, options] of [[s, {}], [s, { family: "d-optimal", numRuns: 6 }], [s, { family: "latin-hypercube", numRuns: 7 }], [blend, { family: "mixture" }]]) {
+    const plan = await design(schema, options);
+    const { family } = plan.provenance;
+    check(`${family}: the plan of the defaults is that of the defaults given`, whole(plan) === whole(await design(schema, { family: "full-factorial", numRuns: null, ...designDefaults, ...options })));
+    same(`${family}: the plan names its family, model, seed and settings`, [family, plan.model, plan.modelInfo.model, plan.provenance.seed, plan.provenance.randomized, plan.provenance.algorithmSettings], [options.family ?? "full-factorial", "linear", "linear", 2300, true, { generators: "", mixtureDegree: 3, numTries: 10, numStarts: 10, avoidDuplicates: true, maxCandidates: 50000 }]);
+  }
+  const bent = await design(s, { model: "interactions", centerPoints: 4 });
+  same("another model is recorded as the plan's and its columns'", [bent.model, bent.modelInfo.model, bent.modelInfo.termNames.length], ["interactions", "interactions", 4]);
+  same("a plan has one block, 1, and no prediction variances: diagnostics(plan) neither", [bent.blocks, bent.diagnostics.predictionVariance.length, (await pw.doe.diagnostics(bent)).predictionVariance.length], [Array(8).fill(1), 0, 0]);
+  const model = await pw.doe.fitResponseSurface(s, bent.physicalRuns, bent.physicalRuns.map((r, i) => [r.x1 + Math.sin(i), r.x2 + Math.cos(3 * i)]), { model: "interactions" });
+  const limits = [[-1, 1.5], [null, 1]];
+  const space = await designSpaceMC(model, limits);
+  same("designSpaceMC: 41 points per factor, 5000 draws, predictive, 0.9, seed 2300", [space.axis1.length, space.axis2.length, space.numSimulations, space.mode, space.minProbability, space.seed, space.responseNames, space.plotFactors], [41, 41, 5000, "predictive", 0.9, 2300, ["CQA 1", "CQA 2"], ["x1", "x2"]]);
+  check("... and these defaults given are the same design space", whole(space) === whole(await designSpaceMC(model, limits, { plotFactors: null, fixedValues: null, gridSize: 41, numSimulations: 5000, mode: "predictive", minProbability: 0.9, responseNames: null, seed: 2300 })));
+
+  // A number that is none, or out of range, is refused by the option's name, before the engine sees it.
+  const o = { gridSize: 5, numSimulations: 100 };
+  const byName = async (what, run, option, id, code = "INVALID_OPTION") => {
+    const { error } = await outcome(run);
+    check(`${what}: refused as ${option}, ${id ?? code}`, error?.code === code && error.details?.id === (id && (id.includes(":") ? id : `MATLAB:validators:${id}`)) && error.message.startsWith(`${option} `), error ? `${error.code}: ${error.message}` : "no error");
+  };
+  const numbers = [[-1, "mustBeNonnegative"], [1.5, "mustBeInteger"], ["2", "mustBeNumeric"], [null, "mustBeNumeric"], [NaN, "mustBeFinite", "NON_FINITE"], [Infinity, "mustBeFinite", "NON_FINITE"]];
+  const counts = [[0, "mustBePositive"], ...numbers.map((row) => (row[0] === -1 ? [-1, "mustBePositive"] : row))];
+  for (const [option, values] of [["replicates", counts], ["mixtureDegree", counts], ["numStarts", counts], ["maxCandidates", counts], ["centerPoints", numbers], ["seed", [...numbers, [2 ** 32, "mustBeLessThanOrEqual"]]]]) {
+    for (const [value, id, code] of values) await byName(`design: ${option} ${JSON.stringify(value) === "null" ? value : JSON.stringify(value)}`, () => design(s, { [option]: value }), option, id, code);
+  }
+  const ends = [[0, "mustBeGreaterThan"], [1, "mustBeGreaterThan"], [-0.5, "mustBeGreaterThan"], [1.5, "mustBeGreaterThan"], ["0.5", "mustBeNumeric"], [NaN, "mustBeFinite", "NON_FINITE"]];
+  for (const [option, values] of [["gridSize", [[4, "mustBePositive"], [5.5, "mustBeInteger"], [252, "mustBeLessThanOrEqual"], ["5", "mustBeNumeric"]]], ["numSimulations", [[99, "mustBePositive"], [100.5, "mustBeInteger"], ["100", "mustBeNumeric"]]], ["minProbability", ends], ["seed", [...numbers, [2 ** 32, "mustBeLessThanOrEqual"]]]]) {
+    for (const [value, id, code] of values) await byName(`designSpaceMC: ${option} ${JSON.stringify(value) === "null" ? value : JSON.stringify(value)}`, () => designSpaceMC(model, limits, { ...o, [option]: value }), option, id, code);
+  }
+  for (const option of ["avoidDuplicates", "randomize"]) for (const value of [0, 1, "true", null]) await byName(`design: ${option} ${JSON.stringify(value)}`, () => design(s, { [option]: value }), option, undefined);
+  for (const value of [1, null, ["a", "b"]]) await byName(`design: generators ${JSON.stringify(value)}`, () => design(s, { generators: value }), "generators", "patworks:doe:Generators");
+  for (const family of ["factorial", 1, null]) await byName(`design: family ${JSON.stringify(family)}`, () => design(s, { family }), "family", "mustBeMember");
+  for (const plotFactors of [[{}], true, Array(1), ["x1", null]]) await byName(`designSpaceMC: plotFactors ${JSON.stringify(plotFactors)}`, () => designSpaceMC(model, limits, { ...o, plotFactors }), "plotFactors", "patworks:doe:InvalidPlotFactors");
+  for (const [what, specs] of [["a list of two holes", Array(2)], ["a limit left out", [Object.assign([0], { length: 2 }), [0, 1]]]]) await byName(`designSpaceMC: ${what}`, () => designSpaceMC(model, specs, o), "specs", "patworks:doe:InvalidSpecs");
+  // The ends of each range are in it, and an empty table or list is none.
+  const least = await designSpaceMC(model, limits, { ...o, minProbability: 1e-9, seed: 2 ** 32 - 1 });
+  same("5 points, 100 draws, seed 4294967295 are allowed", [least.gridTable.length, least.numSimulations, least.seed], [25, 100, 2 ** 32 - 1]);
+  same("so are 251 points", (await designSpaceMC(model, limits, { ...o, gridSize: 251, plotFactors: "x1" })).axis1.length, 251);
+  same("and in design seed 4294967295, and one run in all", [(await design(s, { seed: 2 ** 32 - 1 })).provenance.seed, (await design(unit(1), { family: "latin-hypercube", numRuns: 1, terms: [[0]] })).physicalRuns.length], [2 ** 32 - 1, 1]);
+  for (const [what, none] of [["candidates: []", { candidates: [] }], ["candidates: {}", { candidates: {} }], ["forcedRuns: []", { forcedRuns: [] }], ["blocks: []", { blocks: [] }]]) check(`${what} is none`, whole(await design(s, none)) === whole(await design(s)));
+  same("an empty name of a response is kept, no names are CQA 1, CQA 2", [(await designSpaceMC(model, limits, { ...o, responseNames: ["", "b"] })).responseNames, (await designSpaceMC(model, limits, { ...o, responseNames: [] })).responseNames], [["", "b"], ["CQA 1", "CQA 2"]]);
+
+  // Typed arrays do as lists, and the plan keeps its own copies.
+  const half = await design(s, { terms: [Float64Array.of(0, 0), Uint8Array.of(1, 0)], blocks: Int32Array.of(7, 7, 5, 5) });
+  same("terms and blocks as typed arrays", [half.terms, half.modelInfo.termNames, half.blocks, half.runOrder.slice(0, 2).sort()], [[[0, 0], [1, 0]], ["Intercept", "x1"], [7, 7, 5, 5], [1, 2]]);
+  same("one label for a plan of one run", (await design(unit(1), { family: "latin-hypercube", numRuns: 1, terms: [[0]], blocks: "Mon" })).blocks, ["Mon"]);
+  same("plotFactors and limits as typed arrays", (({ plotFactors, specs }) => [plotFactors, specs.map(([a, b]) => [a, String(b)])])(await designSpaceMC(model, [Float64Array.of(0, Infinity), [0, 1]], { ...o, plotFactors: Uint8Array.of(2, 1) })), [["x2", "x1"], [[0, "Infinity"], [0, "1"]]]);
+  const own = { blocks: ["Mon", "Mon", "Tue", "Tue"], hardToChange: ["x1"], terms: [[0, 0], [1, 0], [0, 1]] };
+  const plan = await design(s, own);
+  const before = whole(plan);
+  own.blocks.fill("Wed");
+  own.hardToChange[0] = "x2";
+  own.terms[1][0] = 9;
+  check("the caller's lists changed afterwards leave the plan as it was", whole(plan) === before && plan.blocks[0] === "Mon");
+  const names = ["one", "two"];
+  const rows = [[-1, 1.5], [-2, 1]];
+  const named = await designSpaceMC(model, rows, { ...o, responseNames: names });
+  const was = whole(named);
+  names[0] = "three";
+  rows[0][0] = 0;
+  check("and the design space", whole(named) === was && named.specs[0][0] === -1);
+}
+
+section("A caller's own plan");
+{
+  const s = unit(2);
+  const plan = { schema: s, physicalRuns: [{ x1: 1, x2: -1 }, { x1: -1, x2: -1 }, { x1: 1, x2: -1 }] };
+  const sheet = pw.doe.planRunSheet(plan).runs;
+  same("runs alone: ids, one block, standard order, types and repeats are filled in", sheet, [[1, 2, 1], [2, 1, 1], [3, 2, 2]].map(([at, ReplicateGroup, ReplicateIndex]) => ({ RunID: `RUN-00000${at}`, Block: 1, StandardOrder: at, RunOrder: at, RunType: "design", ReplicateGroup, ReplicateIndex, ...plan.physicalRuns[at - 1] })));
+  for (const what of ["planRunSheet", "exportPlan"]) {
+    for (const bad of [undefined, null, "plan", 3, [plan]]) {
+      const { error } = await outcome(async () => pw.doe[what](bad, "csv"));
+      check(`${what} of ${JSON.stringify(bad)?.slice(0, 12)}: it needs a plan`, error?.code === "INVALID_OPTION" && error.message.startsWith(`${what}() needs a plan`), error ? `${error.code}: ${error.message}` : "no error");
+    }
+  }
+  const good = { runIds: ["a", "b", "c"], runOrder: [2, 3, 1], blocks: ["p", "p", "q"], runTypes: ["design", "design", "own"], replicateGroup: [1, 2, 1], replicateIndex: [1, 1, 2] };
+  same("fields given are used", pw.doe.planRunSheet({ ...plan, ...good }).runs.map((r) => [r.RunID, r.Block, r.StandardOrder, r.RunType, r.ReplicateGroup, r.ReplicateIndex]), [["b", "p", 2, "design", 2, 1], ["c", "q", 3, "own", 1, 2], ["a", "p", 1, "design", 1, 1]]);
+  const wrong = {
+    runIds: [["a", "b"], ["a", "b", ""], ["a", "b", 3], ["a", "b", "b"]],
+    runOrder: [[1, 2], [1, 2, 2], [1, 2, 2.5], [0, 1, 2], [2, 3, 4], ["1", "2", "3"]],
+    blocks: [["p", "q"], ["p", "q", ""], ["p", "q", null], [1, 2, NaN], [1, 2, Infinity]],
+    runTypes: [["design"], ["design", "design", ""], ["design", "design", 1]],
+    replicateGroup: [[1, 2], [1, 2, 0], [1, 2, 1.5], [1, 2, "1"]],
+    replicateIndex: [[1, 1], [1, 1, 0], [1, 1, 1.5], [1, 1, -1]],
+  };
+  for (const [field, values] of Object.entries(wrong)) for (const value of values) await refused(`${field} ${JSON.stringify(value)}`, async () => pw.doe.planRunSheet({ ...plan, ...good, [field]: value }), "RunIdentity");
+}
+
 section("The constraint function");
 {
   const s = pw.doe.factorSchema(["T", "Cat"], { types: ["continuous", "categorical"], bounds: [[20, 80], [NaN, NaN]], levels: [null, ["P", "Q"]] });
@@ -583,9 +679,19 @@ section("Progress and stopping");
   // variance are work too, 2e7 numbers here, reported every 5e6.
   const x = range(1002).map((i) => ({ x1: (i % 3) - 1 }));
   const many = await pw.doe.fitResponseSurface(unit(1), x, x.map((r, i) => r.x1 + Math.sin(i)));
-  let reports = 0;
-  await designSpaceMC(many, [[0, null]], { gridSize: 5, numSimulations: 20000, onProgress: () => void reports++ });
-  check(`5 points, ${many.dfe} degrees of freedom, 20,000 draws: ${reports} reports, at least 4`, many.dfe === 1000 && reports >= 4);
+  const few = [];
+  await designSpaceMC(many, [[0, null]], { gridSize: 5, numSimulations: 20000, onProgress: (e) => void few.push(e) });
+  check(`5 points, ${many.dfe} degrees of freedom, 20,000 draws: ${few.length} reports, at least 4`, many.dfe === 1000 && few.length >= 4);
+  // Six factors, a quadratic model of 28 terms: the products over the terms are most of the work, 32 of them as one number.
+  const six = await design(unit(6), { family: "latin-hypercube", numRuns: 40, model: "quadratic" });
+  const long = [];
+  const wide = await pw.doe.fitResponseSurface(unit(6), six.physicalRuns, six.physicalRuns.map((r, i) => r.x1 + Math.sin(i)), { model: "quadratic" });
+  await designSpaceMC(wide, [[0, null]], { numSimulations: 4000, onProgress: (e) => void long.push(e) });
+  // The work between two reports, that of 5e6 random numbers as DESIGN_SPACE_WORK sets, whether the points, the degrees of freedom or the terms take it.
+  for (const [what, events, perDraw] of [["41 x 41 points, two responses", draws, 2 * (41 * 41 + model.dfe)], ["5 points, 1000 degrees of freedom", few, 5 + 1000], ["41 x 41 points, 28 terms", long, 41 * 41 * (1 + 28 / 32)]]) {
+    const between = events.slice(0, -1).map((e, i) => (e.done - (events[i - 1]?.done ?? 0)) * perDraw);
+    check(`${what}: ${between.map((v) => v.toExponential(1)).join(", ")} numbers' work from report to report, 2.5e6 to 1e7`, between.length > 0 && between.every((v) => v >= 2.5e6 && v <= 1e7));
+  }
 
   const engine = await import("../web/pkg/patworks_extra.js");
   // The engine's memory is given back once, whether a run ends or is stopped.
@@ -656,6 +762,41 @@ section("What a plan is used for");
   const before = ds.jointProbability.X.slice();
   model.coefficients.X.fill(0);
   check("designSpaceMC uses the fit, not the public copy of the coefficients", worst((await designSpaceMC(model, [[90, null], [null, 1.8]], { gridSize: 11 })).jointProbability.X, before) === 0);
+}
+
+section("What exportPlan writes");
+{
+  // Numbers as C prints them with %.15g; the texts are Python's '%.15g' % v.
+  const wide = pw.doe.factorSchema(["x"], { bounds: [[-2e22, 2e22]] });
+  const printed = [[1e-5, "1e-05"], [0.0001, "0.0001"], [0.00001234, "1.234e-05"], [123456789012345, "123456789012345"], [1e15, "1e+15"], [1 / 3, "0.333333333333333"], [0, "0"], [-0, "-0"], [0.1 + 0.2, "0.3"], [-2.5, "-2.5"], [1e22, "1e+22"], [999999999999999.9, "1e+15"], [(2 / 3) * 1e-7, "6.66666666666667e-08"], [1234567.891, "1234567.891"], [100, "100"], [10203040, "10203040"], [-1.5e-10, "-1.5e-10"]];
+  const written = (await pw.doe.exportPlan({ schema: wide, physicalRuns: printed.map(([x]) => ({ x })), blocks: printed.map((_, i) => i % 2 === 0) }, "csv")).trimEnd().split("\n");
+  same("csv: numbers with up to 15 digits, true and false as 1 and 0", written, ["RunID,Block,StandardOrder,RunOrder,RunType,ReplicateGroup,ReplicateIndex,x", ...printed.map(([, text], i) => [`RUN-${String(i + 1).padStart(6, "0")}`, i % 2 === 0 ? 1 : 0, i + 1, i + 1, "design", written[i + 1]?.split(",")[5], written[i + 1]?.split(",")[6], text].join(","))]);
+  // Every field of the json, for a plan of full rank and one whose T^2 repeats the intercept (its infinities are null).
+  const s = pw.doe.factorSchema(["T", "Cat"], { types: ["continuous", "categorical"], bounds: [[20, 80], [NaN, NaN]], levels: [null, ["P", "Q"]], units: ["degC", ""] });
+  const json = (value) => JSON.parse(JSON.stringify(value));
+  const nested = (m) => range(m.cols === 0 ? 0 : m.rows).map((i) => Array.from(m.X.subarray(i * m.cols, (i + 1) * m.cols)));
+  for (const [what, options, aliases] of [["full rank", { model: "interactions", blocks: [1, 1, 2, 2] }, 0], ["T^2 aliased", { terms: [[0, 0], [1, 0], [2, 0]] }, 1], ["a mean alone", { terms: [[0, 0]] }, 0]]) {
+    const plan = await design(s, options);
+    const text = await pw.doe.exportPlan(plan, "json");
+    const { Provenance, ...record } = JSON.parse(text);
+    const { diagnostics: d, modelInfo: m } = plan;
+    check(`${what}: ${d.aliasDirections.cols} alias directions`, d.aliasDirections.cols === aliases && d.isFullRank === (aliases === 0));
+    same(`${what}: every field of the plan in the json`, record, json({
+      FormatVersion: "1.0",
+      Factors: { Names: ["T", "Cat"], Types: ["continuous", "categorical"], Bounds: [[20, 80], [null, null]], Levels: [[], ["P", "Q"]], Units: ["degC", ""], MixtureGroups: ["", ""] },
+      Model: plan.model,
+      Terms: plan.terms,
+      ModelInfo: { Terms: m.terms, TermNames: m.termNames, BasisNames: m.basisNames, BasisFactorIndices: m.basisFactorIndices, DroppedMixtureFactors: [], Model: plan.model },
+      Diagnostics: { Rank: d.rank, NumTerms: d.numTerms, NumRuns: 4, ResidualDegreesOfFreedom: d.residualDegreesOfFreedom, IsFullRank: aliases === 0, ConditionNumber: d.conditionNumber, SingularValues: Array.from(d.singularValues), AliasDirections: nested(d.aliasDirections), NormalizedTermGram: nested(d.normalizedTermGram), PredictionVariance: [], Leverage: Array.from(d.leverage), LogDetInformation: d.logDetInformation, TermNames: m.termNames, DroppedMixtureFactors: [], Scope: d.scope },
+      Runs: pw.doe.planRunSheet(plan).runs,
+      CodedRuns: plan.codedRuns,
+      CodedRunOrder: "StandardOrder",
+    }));
+    check(`${what}: indented by two spaces, one line end at the end`, text.startsWith('{\n  "FormatVersion"') && text.endsWith("}\n") && !text.endsWith("\n\n"));
+  }
+  const words = await design(unit(3), { family: "fractional-factorial", generators: "a b ab" });
+  const listed = JSON.parse(await pw.doe.exportPlan(words, "json")).Provenance;
+  same("the table of confounding in the json: PATworks' capitals in every row", listed.Confounding, words.provenance.confounding.map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k[0].toUpperCase() + k.slice(1), v]))));
 }
 
 section("Timings");

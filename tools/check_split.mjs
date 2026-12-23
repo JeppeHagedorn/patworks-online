@@ -159,6 +159,8 @@ console.log("\nCalls read their arguments when made:");
     ['crossValidate of pls() with missingX "em" by a holdout split', (pw, ds) => pw.crossValidate(em(pw), gapped(pw, ds), { splits: holdout })],
     ["crossValidate of pls() by a holdout split", (pw, ds) => pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), ds, { splits: holdout })],
     ["crossValidate of pls() scored by a function", (pw, ds) => pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), ds, { ...folds, scoring: mse })],
+    ["crossValidate of pls() with weights and nothing else", (pw, ds, other) => pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), ds, { ...folds, weights: other.y })],
+    ["crossValidate of plsda() with weights and nothing else", (pw, ds, other) => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), classed(pw, ds), { ...folds, weights: other.y })],
     ["crossValidate of knnRegression()", (pw, ds) => pw.crossValidate(knn(pw), ds, folds)],
     ["crossValidate of kernelPls()", (pw, ds) => pw.crossValidate(pw.pipeline(pw.kernelPls({ components: 2 })), ds, folds)],
     ["crossValidate of an ensemble", (pw, ds) => pw.crossValidate(both(pw), ds, folds)],

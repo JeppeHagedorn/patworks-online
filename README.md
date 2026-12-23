@@ -6744,9 +6744,10 @@ node tools/check_glucose.mjs
   glucose study's size.
 - `tools/check_doe.mjs` runs `design` and `designSpaceMC` through the public
   API against PATworks' test cases, published rows and the independent
-  NumPy/SciPy reference; then every refusal, the constraint function,
-  progress and stopping, the use of a plan by the other functions, and
-  timings.
+  NumPy/SciPy reference; then every refusal, the defaults, the limits of
+  every option, a caller's own plan, the constraint function, progress and
+  stopping, the use of a plan by the other functions, every field and number
+  that `exportPlan` writes, and timings.
 - `tools/check_contract.mjs` runs every pipeline step before every model on
   every route of the public API, alone and in a branch (about 21,000 cells,
   on small synthetic spectra): where `crossValidate` runs, it equals refitting the pipeline by
