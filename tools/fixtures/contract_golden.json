@@ -1434,11 +1434,11 @@
     "OSC | simca": "!7f5f54c0 !7f5f54c0 !7f5f54c0 !7f5f54c0 !7f5f54c0 !7f5f54c0 !3208de7a !7f5f54c0 !7f5f54c0 !7f5f54c0",
     "OSC | knn": "!bf0ea790 !bf0ea790 !bf0ea790 !bf0ea790 !bf0ea790 !bf0ea790 !c577d98a !bf0ea790 !bf0ea790 !bf0ea790",
     "OSC | discriminantAnalysis": "!5a6547ee !5a6547ee !5a6547ee !5a6547ee !5a6547ee !5a6547ee !2dc1a548 !5a6547ee !5a6547ee !5a6547ee",
-    "OSC | knnRegression": "!996bd97f !996bd97f !996bd97f !996bd97f !996bd97f !996bd97f !d6390ccf !996bd97f !996bd97f !996bd97f",
-    "OSC | cls": "!3e02c177 !3e02c177 !3e02c177 !3e02c177 !3e02c177 !3e02c177 !c2cb0187 !3e02c177 !3e02c177 !3e02c177",
-    "OSC | pacls": "!c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !64d5c01a !c4a9c3a8 !c4a9c3a8 !c4a9c3a8",
-    "OSC | cls(library)": "!3e02c177 !3e02c177 !3e02c177 !3e02c177 !3e02c177 !3e02c177 !c2cb0187 !3e02c177 !3e02c177 !3e02c177",
-    "OSC | pacls(library)": "!c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !c4a9c3a8 !64d5c01a !c4a9c3a8 !c4a9c3a8 !c4a9c3a8",
+    "OSC | knnRegression": "2758a263 561349cc 96e66c02 138b5f3c 157d513c 7580aa8a 6b3d6ff0 25cbc0d2 5a60d65f 2ff80e0b",
+    "OSC | cls": "2758a263 d4e5030e 0fd4c69d f6a8eebf a2a4141a 1224bdac e6b78e2b 3011eaaf 82220d15 239b96df",
+    "OSC | pacls": "2758a263 d4e5030e 0fd4c69d f6a8eebf a2a4141a 1224bdac e6b78e2b 3011eaaf 82220d15 239b96df",
+    "OSC | cls(library)": "2758a263 9cfb8974 4c1662a0 b71b2104 d329999f d3212712 bc98788b 2b4dd6e3 15183491 00b9056a",
+    "OSC | pacls(library)": "2758a263 9cfb8974 4c1662a0 b71b2104 d329999f d3212712 bc98788b 2b4dd6e3 15183491 00b9056a",
     "OSC | huberPls": "2758a263 ffa5a65c 19b21711 5d4046d2 5a308618 2702dd4e e50d78a0 e083c3dc 00bbecc9 3cfcb8b6",
     "OSC | kernelPls": "2758a263 f98b3832 0c013b5a 6fca2b63 8ca6f2b1 6742d9f4 2cc16463 60a68ade 62b08da2 f3eb4edf",
     "OSC | lwpls": "2758a263 17d0751f 13db4b7b 2c550e9b 93c76ee6 b45e7fa2 6a1ecf7f 7b11d5e3 91dd19a5 1bfe2c2e",
@@ -1456,11 +1456,11 @@
     "OPLSFilter | simca": "!d92c2f61 !d92c2f61 !d92c2f61 !d92c2f61 !d92c2f61 !d92c2f61 !7904e521 !d92c2f61 !d92c2f61 !d92c2f61",
     "OPLSFilter | knn": "!5284f2dd !5284f2dd !5284f2dd !5284f2dd !5284f2dd !5284f2dd !1c8ce225 !5284f2dd !5284f2dd !5284f2dd",
     "OPLSFilter | discriminantAnalysis": "!8673163b !8673163b !8673163b !8673163b !8673163b !8673163b !490047db !8673163b !8673163b !8673163b",
-    "OPLSFilter | knnRegression": "!ebb2a0ce !ebb2a0ce !ebb2a0ce !ebb2a0ce !ebb2a0ce !ebb2a0ce !27892de0 !ebb2a0ce !ebb2a0ce !ebb2a0ce",
-    "OPLSFilter | cls": "!56f7bb8a !56f7bb8a !56f7bb8a !56f7bb8a !56f7bb8a !56f7bb8a !b9584c94 !56f7bb8a !56f7bb8a !56f7bb8a",
-    "OPLSFilter | pacls": "!e82f6ba1 !e82f6ba1 !e82f6ba1 !e82f6ba1 !e82f6ba1 !e82f6ba1 !3ebe7cf9 !e82f6ba1 !e82f6ba1 !e82f6ba1",
-    "OPLSFilter | cls(library)": "!56f7bb8a !56f7bb8a !56f7bb8a !56f7bb8a !56f7bb8a !56f7bb8a !b9584c94 !56f7bb8a !56f7bb8a !56f7bb8a",
-    "OPLSFilter | pacls(library)": "!e82f6ba1 !e82f6ba1 !e82f6ba1 !e82f6ba1 !e82f6ba1 !e82f6ba1 !3ebe7cf9 !e82f6ba1 !e82f6ba1 !e82f6ba1",
+    "OPLSFilter | knnRegression": "2758a263 bd56fb12 fbba4402 4b7a4165 680d4359 b40bab1b 099132fd 2d38affc a4f9578d 4f170a2d",
+    "OPLSFilter | cls": "2758a263 c580446e f373eccd 226aa116 78c1f3e9 48017b73 2915ce2e c6f1b286 23bd7f27 6a32399c",
+    "OPLSFilter | pacls": "2758a263 c580446e f373eccd 226aa116 78c1f3e9 48017b73 2915ce2e c6f1b286 23bd7f27 6a32399c",
+    "OPLSFilter | cls(library)": "2758a263 dbcc8be1 8cf988e2 0c70546c 794f7adb 237e5784 553c5e81 6278b766 1196b3f6 36a9b9f0",
+    "OPLSFilter | pacls(library)": "2758a263 dbcc8be1 8cf988e2 0c70546c 794f7adb 237e5784 553c5e81 6278b766 1196b3f6 36a9b9f0",
     "OPLSFilter | huberPls": "2758a263 56713331 bf99ff03 011b92b9 aef1d8b5 af8249d5 a9e688a6 d95727c0 12b820d4 373bd372",
     "OPLSFilter | kernelPls": "2758a263 f427fc89 3049c54d 26b7ee6e 35521ef6 8bd8ac00 fdd1dd29 b936789a 53fa237a 87bb2c01",
     "OPLSFilter | lwpls": "2758a263 2208441b 6f557881 b304c546 30ccadca 46040167 a50ded0b 0ff5b911 827c7549 17ccdac0",
@@ -1478,11 +1478,11 @@
     "DirectOrthogonalization | simca": "!d4fbdb03 !d4fbdb03 !d4fbdb03 !d4fbdb03 !d4fbdb03 !d4fbdb03 !1fbfbaf3 !d4fbdb03 !d4fbdb03 !d4fbdb03",
     "DirectOrthogonalization | knn": "!9df98f57 !9df98f57 !9df98f57 !9df98f57 !9df98f57 !9df98f57 !9557e29f !9df98f57 !9df98f57 !9df98f57",
     "DirectOrthogonalization | discriminantAnalysis": "!c294b5ed !c294b5ed !c294b5ed !c294b5ed !c294b5ed !c294b5ed !2943e885 !c294b5ed !c294b5ed !c294b5ed",
-    "DirectOrthogonalization | knnRegression": "!4607275c !4607275c !4607275c !4607275c !4607275c !4607275c !19aacee6 !4607275c !4607275c !4607275c",
-    "DirectOrthogonalization | cls": "!410eed58 !410eed58 !410eed58 !410eed58 !410eed58 !410eed58 !4eb96b8a !410eed58 !410eed58 !410eed58",
-    "DirectOrthogonalization | pacls": "!9214756f !9214756f !9214756f !9214756f !9214756f !9214756f !03b485af !9214756f !9214756f !9214756f",
-    "DirectOrthogonalization | cls(library)": "!410eed58 !410eed58 !410eed58 !410eed58 !410eed58 !410eed58 !4eb96b8a !410eed58 !410eed58 !410eed58",
-    "DirectOrthogonalization | pacls(library)": "!9214756f !9214756f !9214756f !9214756f !9214756f !9214756f !03b485af !9214756f !9214756f !9214756f",
+    "DirectOrthogonalization | knnRegression": "2758a263 e381a61f bf312628 29e34b27 72590626 773c5f9d dc429776 1a047d0b 67d2e31d 39f49c65",
+    "DirectOrthogonalization | cls": "2758a263 d26d9cc9 1b095d85 a25788ce ec6d3719 1b411270 7f32365a 2e521ccc 83c94d1b db15633f",
+    "DirectOrthogonalization | pacls": "2758a263 d26d9cc9 1b095d85 a25788ce ec6d3719 1b411270 7f32365a 2e521ccc 83c94d1b db15633f",
+    "DirectOrthogonalization | cls(library)": "2758a263 499a8efc 23c78646 e36699a2 6dbc80ec 557f87c1 2448c3b8 f6c2e0ff 1c147a94 3e0ea78d",
+    "DirectOrthogonalization | pacls(library)": "2758a263 499a8efc 23c78646 e36699a2 6dbc80ec 557f87c1 2448c3b8 f6c2e0ff 1c147a94 3e0ea78d",
     "DirectOrthogonalization | huberPls": "2758a263 ee0cb628 a7890b29 8c1824d3 70baeab5 e0421c65 56f8ba7a f2103115 dac3513c 0300749a",
     "DirectOrthogonalization | kernelPls": "2758a263 0c84e14a f0c1970c bb93de2b eedda555 2fe86e56 d81fd476 4d668811 cd9a6ea6 464a5b79",
     "DirectOrthogonalization | lwpls": "2758a263 5983ae06 eadbf926 c8f251a3 5ee986e1 b7296f74 6a83445c 73a2c776 5f350ea9 c270296f",
@@ -1500,11 +1500,11 @@
     "EPO | simca": "2758a263 ba8b24c7 572d50a6 17a9d4c4 !2db96913 !0952c407 !22fe8d07 !4f208271 !4b03ce15 !4b03ce15",
     "EPO | knn": "2758a263 9fbfecee 57c5bb95 1f7c0c81 !f94b8251 !2b8e2009 !735f0975 !4f208271 !4b03ce15 !4b03ce15",
     "EPO | discriminantAnalysis": "2758a263 f2ff0c83 8adc92d7 5b052467 !e954ba69 !7b78aa83 !6d489b3d !4f208271 !4b03ce15 !4b03ce15",
-    "EPO | knnRegression": "!abd63794 !abd63794 !abd63794 !abd63794 !abd63794 !abd63794 !7cc64086 !abd63794 !abd63794 !abd63794",
-    "EPO | cls": "!d7d392e0 !d7d392e0 !d7d392e0 !d7d392e0 !d7d392e0 !d7d392e0 !bebbb16a !d7d392e0 !d7d392e0 !d7d392e0",
-    "EPO | pacls": "!0bf44457 !0bf44457 !0bf44457 !0bf44457 !0bf44457 !0bf44457 !5f870c0f !0bf44457 !0bf44457 !0bf44457",
-    "EPO | cls(library)": "!d7d392e0 !d7d392e0 !d7d392e0 !d7d392e0 !d7d392e0 !d7d392e0 !bebbb16a !d7d392e0 !d7d392e0 !d7d392e0",
-    "EPO | pacls(library)": "!0bf44457 !0bf44457 !0bf44457 !0bf44457 !0bf44457 !0bf44457 !5f870c0f !0bf44457 !0bf44457 !0bf44457",
+    "EPO | knnRegression": "2758a263 42be5042 b63c1291 f9533ea3 072b8e98 c0a054ec 6fddb46c 4b3b9ec4 b407755b 3fe07027",
+    "EPO | cls": "2758a263 c4f04d1e 98532e6a 9536b627 8a1966a1 e17c77f4 ea743882 8e3267ff adbb7743 e9f604db",
+    "EPO | pacls": "2758a263 c4f04d1e 98532e6a 9536b627 8a1966a1 e17c77f4 ea743882 8e3267ff adbb7743 e9f604db",
+    "EPO | cls(library)": "2758a263 9112a6b8 7ca57d17 b9297cf3 e5aa0bbd 89b60533 109ec706 01a43f94 69750c8e dc0e7313",
+    "EPO | pacls(library)": "2758a263 9112a6b8 7ca57d17 b9297cf3 e5aa0bbd 89b60533 109ec706 01a43f94 69750c8e dc0e7313",
     "EPO | huberPls": "2758a263 d4c86b45 77c1bda9 3eb9ab6c 820faf1f 435f0dd5 bb5c2ac2 44a9b3b9 8b0ddad0 cb301d63",
     "EPO | kernelPls": "2758a263 49398183 91a39ada 2d53d4bc d5407365 d63a589a c074caa3 0356742c c2460078 0654bd3d",
     "EPO | lwpls": "2758a263 fceb43be 05e68f34 ed107167 f6271157 58ab98b9 e601c368 7cf97ac9 414c14ff fa643f1c",
@@ -1522,11 +1522,11 @@
     "GLSW | simca": "2758a263 dd4bdb39 572d50a6 17a9d4c4 !2db96913 !0952c407 !22fe8d07 !4f208271 !4b03ce15 !4b03ce15",
     "GLSW | knn": "2758a263 9fbfecee 57c5bb95 1f7c0c81 !f94b8251 !2b8e2009 !735f0975 !4f208271 !4b03ce15 !4b03ce15",
     "GLSW | discriminantAnalysis": "2758a263 6e750406 8adc92d7 5b052467 !e954ba69 !7b78aa83 !6d489b3d !4f208271 !4b03ce15 !4b03ce15",
-    "GLSW | knnRegression": "!0f8c64f9 !0f8c64f9 !0f8c64f9 !0f8c64f9 !0f8c64f9 !0f8c64f9 !e4ff4db9 !0f8c64f9 !0f8c64f9 !0f8c64f9",
-    "GLSW | cls": "!ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !b37618e1 !ecb2aac1 !ecb2aac1 !ecb2aac1",
-    "GLSW | pacls": "!87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !31585d74 !87eae852 !87eae852 !87eae852",
-    "GLSW | cls(library)": "!ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !b37618e1 !ecb2aac1 !ecb2aac1 !ecb2aac1",
-    "GLSW | pacls(library)": "!87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !31585d74 !87eae852 !87eae852 !87eae852",
+    "GLSW | knnRegression": "2758a263 0e53b234 1b5e2c42 c8f396f2 83e18724 e7275f8f 254b46a2 4b3b9ec4 7384beab aa6c4075",
+    "GLSW | cls": "2758a263 470ee274 5ac366c4 8975d3b9 76ede8a9 24245047 166b29c7 b37fa487 77205221 ca4f7ec5",
+    "GLSW | pacls": "2758a263 470ee274 5ac366c4 8975d3b9 76ede8a9 24245047 166b29c7 b37fa487 77205221 ca4f7ec5",
+    "GLSW | cls(library)": "2758a263 55f2c432 e18d96e1 8422086b 748d08d9 abe49f21 55395401 e0fa5434 df4c7544 22480195",
+    "GLSW | pacls(library)": "2758a263 55f2c432 e18d96e1 8422086b 748d08d9 abe49f21 55395401 e0fa5434 df4c7544 22480195",
     "GLSW | huberPls": "2758a263 32a0b97b aaf84818 ce361a1a 773522aa 43b85177 a0d04dce f6d4c2db 49beaf71 0d9dcaa8",
     "GLSW | kernelPls": "2758a263 f7eb6aea ffc9c46d 2b350f76 97c4b331 220e6252 de2d10fa e5d80a5c 83e3779f 33bed09b",
     "GLSW | lwpls": "2758a263 1e9fb14d 008314a8 8daeadfa 1fd0fbab 64b30a5e e4151ce8 cd7f1d7d 02bfeff1 e1635a4c",
@@ -1544,11 +1544,11 @@
     "GLSW(grouped) | simca": "2758a263 a9ab4349 24f6ea73 651bdb27 !2db96913 !0952c407 !22fe8d07 !4f208271 !4b03ce15 !4b03ce15",
     "GLSW(grouped) | knn": "2758a263 700b93fa 0c2e2b88 28e90787 !f94b8251 !2b8e2009 !735f0975 !4f208271 !4b03ce15 !4b03ce15",
     "GLSW(grouped) | discriminantAnalysis": "2758a263 06f9014f cc2e9fb8 926415a4 !e954ba69 !7b78aa83 !6d489b3d !4f208271 !4b03ce15 !4b03ce15",
-    "GLSW(grouped) | knnRegression": "!0f8c64f9 !0f8c64f9 !0f8c64f9 !0f8c64f9 !0f8c64f9 !0f8c64f9 !e4ff4db9 !0f8c64f9 !0f8c64f9 !0f8c64f9",
-    "GLSW(grouped) | cls": "!ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !b37618e1 !ecb2aac1 !ecb2aac1 !ecb2aac1",
-    "GLSW(grouped) | pacls": "!87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !31585d74 !87eae852 !87eae852 !87eae852",
-    "GLSW(grouped) | cls(library)": "!ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !ecb2aac1 !b37618e1 !ecb2aac1 !ecb2aac1 !ecb2aac1",
-    "GLSW(grouped) | pacls(library)": "!87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !87eae852 !31585d74 !87eae852 !87eae852 !87eae852",
+    "GLSW(grouped) | knnRegression": "2758a263 487b606b fe496957 1042d450 55abb749 7e756f96 a59d51e5 a2490994 54baf944 b8d08963",
+    "GLSW(grouped) | cls": "2758a263 d750c535 551efd79 4697094f 7f52f8a2 9371e2dd f4bbd12a ebe89ec9 ba546dc7 2572b919",
+    "GLSW(grouped) | pacls": "2758a263 d750c535 551efd79 4697094f 7f52f8a2 9371e2dd f4bbd12a ebe89ec9 ba546dc7 2572b919",
+    "GLSW(grouped) | cls(library)": "2758a263 8a685cec 55bfba6a 53d7f70f 9f979f0f fb956431 6ac82dce b1fdc78e 30cb07d8 c380bd4c",
+    "GLSW(grouped) | pacls(library)": "2758a263 8a685cec 55bfba6a 53d7f70f 9f979f0f fb956431 6ac82dce b1fdc78e 30cb07d8 c380bd4c",
     "GLSW(grouped) | huberPls": "2758a263 efb42441 31ecba6b d4b2e356 82cc7000 95c961e4 c309a14d b03973a8 892c739c 586fa8d4",
     "GLSW(grouped) | kernelPls": "2758a263 3461a748 dd8a98bd 5dcf6dac bded8ffd 10aef2b1 65c1a642 f26e3086 cb84f40e 70020502",
     "GLSW(grouped) | lwpls": "2758a263 d435b4ec 02738fdb e076e790 db4bb30a 528203b3 c5747d79 0635f4d1 fc0cf08f 352bc49f",
@@ -1956,10 +1956,10 @@
     "patworks.preprocessing.SNV": "e3b78783 ce13ca51 0166d5df a6e1bce9 d91d3e26 dd7c3878 f0c5065c 1c10154b 571b1cf3",
     "detrend": "16b3d167 6648d423 2507925f 40f636e3 8c15f699 b38322fc 29ba5274 b59773d3 8060b7fb",
     "snipbaseline": "7b4cc663 bed3ea6e 2fcb5d6e 3b36bfe1 c63a4453 b8c7012f cda8d528 daf537d2 73997743",
-    "osc": "5176c32e 2a28a4c0 !102077ce !102077ce !021e7070 !021e7070 !d297df97 !d297df97 !49ba5bf9",
-    "patworks.preprocessing.OSC": "5176c32e 2a28a4c0 !df0302df !df0302df !e5fe256d !e5fe256d !cbf73f9a !cbf73f9a !f54340e8",
+    "osc": "5176c32e 2a28a4c0 !102077ce !102077ce !021e7070 !021e7070 d4e5030e 0fd4c69d !49ba5bf9",
+    "patworks.preprocessing.OSC": "5176c32e 2a28a4c0 !df0302df !df0302df !e5fe256d !e5fe256d d4e5030e 0fd4c69d !f54340e8",
     "GROUPCENTER, Mode: Within": "!4d452a78 !4d452a78 !4d452a78 !4d452a78 !4d452a78 !d9e25940 !4d452a78 !d9e25940 7f267c81",
-    "glsw, Mode: grouped": "685a6f7a 7a74d297 3c8fe51f 46a3331f 700b93fa 0c2e2b88 !aec1ca41 !aec1ca41 !59f96fb3",
+    "glsw, Mode: grouped": "685a6f7a 7a74d297 3c8fe51f 46a3331f 700b93fa 0c2e2b88 d750c535 551efd79 !59f96fb3",
     "eisc": "48be6b30 a5f2b486 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 81a987b3 !5da134c2",
     "patworks.preprocessing.EISC": "48be6b30 a5f2b486 !5da134c2 !5da134c2 !eeeff055 !eeeff055 1511c562 81a987b3 !5da134c2",
     "EISC, ConstituentSpectra: …": "d8413413 d5d294d9 e4ef9203 cf6452ae 7cc485da c2aacca2 e0b73644 d2e2de03 0a745699",
@@ -2120,7 +2120,7 @@
     "EISC before plsda, 900 folds, cv": "!5da134c2",
     "EISC and OSC before plsda, fit": "!17ec116e",
     "EISC and VIPSelector before knn, cv": "!36a20071",
-    "OSC and EPO before knnRegression, fit": "!996bd97f",
+    "OSC and EPO before knnRegression, fit": "561349cc",
     "OPLEC, no candidate counts, plsdaPathSearch": "!84ed1787",
     "a scoring function that fails on split 1, a fit that fails on split 2": "!2d668c3e"
    }
@@ -2345,11 +2345,6 @@
    "id": null,
    "message": "osc is not available in knn(): it learns its directions from a numeric response, and a knn() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
   },
-  "03b485af": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: DirectOrthogonalization is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "03fd4859": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -2445,11 +2440,6 @@
    "id": null,
    "message": "GroupCenter is not available in bootstrapPLS here (a port limitation; PATworks refits the whole pipeline in every replicate). Fit pw.groupCenter() on its own and transform the data first."
   },
-  "0bf44457": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "0c0116e5": {
    "code": "FITTED_TEMPLATE",
    "id": "patworks:modelSelection:FittedTemplate",
@@ -2494,11 +2484,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "IntervalPLSSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "0f8c64f9": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "0fc25751": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -2619,11 +2604,6 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FoldPLSSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
-  "19aacee6": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: DirectOrthogonalization is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "1a0600b3": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -2770,11 +2750,6 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; OPLSFilter does (or needs the extras module's chain): use a pipeline."
   },
-  "27892de0": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OPLSFilter is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "27c110b0": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -2894,11 +2869,6 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Branch \"held\": Every model and pipeline step must be unfitted in screenPLS: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
-  },
-  "31585d74": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: GLSW is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "318dff31": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -3055,16 +3025,6 @@
    "id": null,
    "message": "fitSteps takes steps that do not need reference values; SRSelector does (or needs the extras module's chain): use a pipeline."
   },
-  "3e02c177": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OSC is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
-  "3ebe7cf9": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OPLSFilter is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "3ec83582": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -3084,11 +3044,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "columnTransformer() is not available in batchMonitor(), which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines."
-  },
-  "410eed58": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "DirectOrthogonalization is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "415339c8": {
    "code": "COMPONENTS_UNAVAILABLE",
@@ -3149,11 +3104,6 @@
    "code": "CV_FAILED",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted before cross-validation: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
-  },
-  "4607275c": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "DirectOrthogonalization is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "46feecb6": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -3270,11 +3220,6 @@
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit LOWESSSmoother with await pw.fitStep(step, dataset), or use it in a pipeline."
   },
-  "4eb96b8a": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: DirectOrthogonalization is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "4f06536a": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3375,11 +3320,6 @@
    "id": "patworks:preprocessing:BandPeak",
    "message": "Row r0, band \"Band1\" has no unique peak. Inspect with extract. (patworks:preprocessing:BandPeak)"
   },
-  "56f7bb8a": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OPLSFilter is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "571bb3bc": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3460,11 +3400,6 @@
    "id": null,
    "message": "MCUVESelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
   },
-  "5f870c0f": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: EPO is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "5f93d809": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3514,11 +3449,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "LOWESSSmoother is not available in batchMonitor(), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
-  },
-  "64d5c01a": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
   "64e38cab": {
    "code": "INVALID_OPTION",
@@ -3775,11 +3705,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: IntervalPLSSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "7cc64086": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: EPO is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "7cf35d2e": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -3935,11 +3860,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: FoldPLSSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "87eae852": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "881a1d3c": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4040,11 +3960,6 @@
    "id": "patworks:preprocessing:UnseenGroup",
    "message": "Predicting fold 1 of 3 (r0, r1, r2, … 12 rows) from the other rows: A sample belongs to a group absent from calibration: row r0. groupCenterStep({ unseenGroup: \"centroid\" }) centres such rows by the mean of the group centres, and mode: \"centroid\" all rows. (patworks:preprocessing:UnseenGroup)"
   },
-  "9214756f": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "DirectOrthogonalization is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "9220227a": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4114,11 +4029,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "FoldPLSSelector is not available in a knn() pipeline: it learns which variables to keep from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "996bd97f": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OSC is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "9982eb45": {
    "code": "COMPONENTS_UNAVAILABLE",
@@ -4315,11 +4225,6 @@
    "id": null,
    "message": "OSC is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
   },
-  "abd63794": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "ac6582d7": {
    "code": "INVALID_OPTION",
    "id": null,
@@ -4339,11 +4244,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "GroupCenter is not available in mccvOutlierMap(), which refits plain preprocessing steps only (no selector, orthogonal filter or baseline/smoother of pw.fitStep); use a pipeline of those steps and pls(), pcr() or mlr()."
-  },
-  "aec1ca41": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "glsw is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "aec323e6": {
    "code": "FLAT_SPECTRUM",
@@ -4420,11 +4320,6 @@
    "id": null,
    "message": "OPLEC gave NaN or infinite values in row r4: 13 calibration spectra have a non-positive path-length factor. (patworks:preprocessing:NonPositivePathLength) (patworks:preprocessing:NonFiniteOutput)"
   },
-  "b37618e1": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: GLSW is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "b4134cef": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4485,11 +4380,6 @@
    "id": null,
    "message": "RecursivePLSSelector is not available in the deletion refit (method: \"refit\"), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
   },
-  "b9584c94": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OPLSFilter is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "b9dd4501": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4545,11 +4435,6 @@
    "id": null,
    "message": "IntervalPLSSelector is not available in batchMonitor(), which runs plain preprocessing steps only (no selector is refitted there): use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures."
   },
-  "bebbb16a": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: EPO is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "bec9c2a3": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FeatureIdentity",
@@ -4590,20 +4475,10 @@
    "id": null,
    "message": "DirectOrthogonalization is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
   },
-  "c2cb0187": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "c3568f15": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "AddNoise is an augmenter, not a step of multiBlockRegressor(): augment the calibration data first with await pw.augmentation.augment(dataset, augmenters), then fit or cross-validate on it."
-  },
-  "c4a9c3a8": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OSC is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "c4bd4b9e": {
    "code": "UNSUPPORTED_PIPELINE",
@@ -4659,11 +4534,6 @@
    "code": "INVALID_OPTION",
    "id": null,
    "message": "fitSteps takes plain preprocessing steps; fit EISC with await pw.fitStep(step, dataset), or use it in a pipeline."
-  },
-  "cbf73f9a": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "patworks.preprocessing.OSC is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "cc038cdd": {
    "code": "INVALID_OPTION",
@@ -4750,11 +4620,6 @@
    "id": null,
    "message": "pacls() with pureSpectra cannot follow featureUnion(): the pure spectra stand at the wavelengths of the data, and featureUnion() gives computed features. Leave pureSpectra out (the library is then learned from the references), or the step."
   },
-  "d297df97": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "osc is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "d2f4fa02": {
    "code": "NON_FINITE_OUTPUT",
    "id": null,
@@ -4800,11 +4665,6 @@
    "id": null,
    "message": "selectSamples measures the spectra alone, but OPLSFilter learns from the reference values: fitted on every candidate row, the references of the rows that end up as test rows would shape the split. Leave it out of steps (EPO, GLSW and SPASelector, which learn no references, may stay)."
   },
-  "d6390ccf": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OSC is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "d64f06a9": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -4814,11 +4674,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "OPLSFilter is not available in the deletion refit (method: \"refit\"): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
-  "d7d392e0": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "EPO is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "d82d4653": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
@@ -5030,11 +4885,6 @@
    "id": null,
    "message": "End = 1300 lies outside the axis (1050 to 1130). Positions are axis values here; pass PositionUnits=\"index\" to give variable indices. (patworks:preprocessing:OutsideAxis)"
   },
-  "e4ff4db9": {
-   "code": "NO_SUCCESSFUL_CANDIDATES",
-   "id": "patworks:modelSelection:NoSuccessfulCandidates",
-   "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: GLSW is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references. (patworks:modelSelection:NoSuccessfulCandidates)"
-  },
   "e502aac1": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -5085,11 +4935,6 @@
    "id": null,
    "message": "Predicting r 0 from the other rows: SNV is undefined for flat spectra: r 0. {\"ids\":[\"r 0\"]}"
   },
-  "e82f6ba1": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OPLSFilter is not available in pacls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "e830ae34": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -5135,11 +4980,6 @@
    "id": null,
    "message": "TopHatBaseline is not available in batchMonitor(), which runs plain preprocessing steps only: the baselines and smoothers of pw.fitStep work in pipelines with fit, predict and crossValidate (gridSearch and permutationTest too), or apply a fitted pw.fitStep(...) to the data first."
   },
-  "ebb2a0ce": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "OPLSFilter is not available in knnRegression(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
-  },
   "ebc5da2a": {
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
@@ -5159,11 +4999,6 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
    "message": "CovSelSelector is not available in a simca() pipeline: it learns which variables to keep from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures."
-  },
-  "ecb2aac1": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": null,
-   "message": "GLSW is not available in cls(): the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references."
   },
   "ed0d86e5": {
    "code": "INVALID_OPTION",

@@ -12997,7 +12997,7 @@ class FittedNeighborRegression {
     this.trainIds = dataset.ids.slice();
     this.numNeighbors = Math.min(last.neighbors, dataset.rows);
     this.appliedRegularization = model.appliedRegularization;
-    this.warnings = [];
+    this.warnings = filterWarnings(prepared.handle);
     if (last.neighbors > dataset.rows) this.warnings.push(`${last.neighbors} neighbours asked for, ${dataset.rows} calibration rows: every row is averaged.`);
     if (last.distance === "mahalanobis" && this.appliedRegularization > last.regularization) {
       this.warnings.push(`The covariance of the ${dataset.rows} calibration rows is singular or ill conditioned: it was shrunk with regularization ${this.appliedRegularization} (asked ${last.regularization}).`);
@@ -16900,7 +16900,7 @@ class FittedMixturePipeline {
     // The library, in the space of the preprocessed spectra.
     this.spectra = matrixOf(handle.spectra, handle.components, handle.columns);
     this.conditionRatio = handle.conditionRatio;
-    this.warnings = [];
+    this.warnings = filterWarnings(prepared.handle);
     if (last.op === "pacls") {
       for (const id of JSON.parse(handle.warnings)) {
         if (id === "patworks:regression:ResidualShapesNoEffect") {
@@ -19815,8 +19815,7 @@ Object.defineProperty(FittedPipeline.prototype, "features", FEATURES);
 // a fitted regression pipeline does (FittedPipeline's getters read only
 // model, preprocessor, axis and trainIds, which they all hold): an empty
 // list where the pipeline holds none (classifier pipelines may hold EPO and
-// GLSW but refuse OSC, OPLSFilter and DO; knnRegression(), cls() and pacls()
-// refuse the filters; plsda() refuses the selectors).
+// GLSW but refuse OSC, OPLSFilter and DO; plsda() refuses the selectors).
 for (const kind of [FittedRegressor, FittedNeighborRegression, FittedNativeClassifier, FittedClassifier, FittedMixturePipeline]) {
   for (const name of ["selectors", "filters", "features"]) Object.defineProperty(kind.prototype, name, Object.getOwnPropertyDescriptor(FittedPipeline.prototype, name));
 }

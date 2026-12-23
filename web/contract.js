@@ -451,7 +451,6 @@ export const REFUSALS = {
     upstream: true,
     opens: null,
   },
-  filterBeforeModel: { ...unsupported, reason: "chain", applies: (s, m) => CALIBRATED.includes(m.op) && isFilter(s), message: (s, m) => filterWords(s, m, `${m.op}()`), upstream: false, opens: "A2 step 7" },
 
   // ---- raised by the engine in the fit
   /** multiBlockRegressor aligns its blocks by sample id and carries no groups. */
@@ -640,7 +639,7 @@ const searchLoop = (steps, m) => (!inEngine(m) || steps.some(isFilter) ? "refit"
 const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
 const plain = () => "engine-plain";
 
-const BUILD = ["filterOnLabels", "selectorBeforePlsda", "selectorOnLabels", "smootherOnLabels", "filterBeforeModel"];
+const BUILD = ["filterOnLabels", "selectorBeforePlsda", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];
 /** A template the route does not take. `got` describes it, `what` or `k` says which one it is. */
 const invalidTemplate = { code: "INVALID_OPTION", id: "patworks:regression:InvalidTemplate", message: (_, { what }) => `${what} must be a regression model step (pw.pls(), pw.kernelPls(), ...) or a pipeline ending with one. (patworks:regression:InvalidTemplate)` };

@@ -423,12 +423,13 @@ await expectError("OPLS with more components than rows - 1", () => pw.pipeline(p
 await expectError("EPO with spectra of another width", () => pw.pipeline(pw.epo({ xExternal: [[1, 2, 3]] }), pw.pls({ components: 2 })).fit(cal), "SHAPE_MISMATCH", "patworks:preprocessing:ExternalWidth");
 await expectError("GLSW grouped without groups", () => pw.pipeline(pw.glsw({ mode: "grouped" }), pw.pls({ components: 2 })).fit(cal), "INVALID_OPTION", "patworks:preprocessing:GroupIDsRequired");
 await expectError("GLSW paired without xReference", () => pw.pipeline(pw.glsw({ mode: "paired", xExternal: target }), pw.pls({ components: 2 })).fit(cal), "INVALID_OPTION", "patworks:preprocessing:PairedReferenceRequired");
-// The other pipelines refuse the filters when they are built, naming their model.
+// The classifier pipelines refuse the filters that learn from a response when they are built, naming their model.
 for (const [name, model] of [
   ["plsda", () => pw.plsda({ components: 2 })],
   ["simca", () => pw.simca({ components: 2 })],
   ["knn", () => pw.knn({ neighbors: 3 })],
   ["discriminantAnalysis", () => pw.discriminantAnalysis()],
+  // Wave 10: steps of these pipelines, as in PATworks (tools/check_combinations.mjs has their numbers).
   ["knnRegression", () => pw.knnRegression({ neighbors: 3 })],
   ["cls", () => pw.cls()],
   ["pacls", () => pw.pacls()],
@@ -438,6 +439,14 @@ for (const [name, model] of [
     // Wave 8: EPO and GLSW (no response learned) are steps of the classifier pipelines, as in PATworks (tools/check_uncert2.mjs checks them).
     if (s.op === "GLSW" && ["plsda", "simca", "knn", "discriminantAnalysis"].includes(name)) {
       truth(`GLSW in a ${name}() pipeline: built (it learns no response)`, !r.error, r.error ? `${r.error.code}: ${r.error.message}` : "");
+      continue;
+    }
+    if (["knnRegression", "cls", "pacls"].includes(name)) {
+      const split = { method: "venetian", folds: 5 };
+      const data = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `g${i % 4}`), groupName: "group" });
+      const cv = await outcome(() => pw.crossValidate(pw.pipeline(s, model()), data, split));
+      const hand = cv.value && (await manual(pw.pipeline(s, model()), data, foldsOf(data.rows, 5)));
+      truth(`${s.op} in a ${name}() pipeline: crossValidate = fit per fold + predict, bit for bit`, !!hand && Array.from(cv.value.predictions.values).every((v, i) => v === hand[i]), (r.error ?? cv.error)?.message);
       continue;
     }
     truth(`${s.op} in a ${name}() pipeline: UNSUPPORTED_PIPELINE when built, naming ${name}()`, r.error?.code === "UNSUPPORTED_PIPELINE" && r.error.message.startsWith(`${s.op} is not available in ${name}():`), r.error ? `${r.error.code}: ${r.error.message}` : "no error");
@@ -509,9 +518,9 @@ for (const s of [pw.osc(), pw.epo({ xExternal: external }), pw.glsw()]) {
   truth("… a supplied row order: its null statistic = manual per-fold fits on the permuted responses (1e-12)", !!one.value && Math.abs(one.value.nullStatistics[0] - manualShuffled) <= 1e-12 * manualShuffled, one.error?.message ?? `${one.value?.nullStatistics[0]} vs ${manualShuffled}`);
   const nested = await outcome(() => pw.nestedValidate((train, inner) => pw.gridSearch((s) => pw.pipeline(pw.osc({ numComponents: s.k }), pw.pls({ components: 2 })), { k: [1, 2] }, train, inner), cal, { method: "venetian", folds: 4 }));
   truth("nestedValidate of a gridSearch over OSC + pls(): every row predicted, a finite score", !!nested.value && nested.value.predictions.values.every(Number.isFinite) && Number.isFinite(nested.value.score), nested.error?.message);
-  // The refusal elsewhere names every pipeline the filters work in.
-  const knn = await outcome(async () => pw.pipeline(pw.osc(), pw.knnRegression({ neighbors: 3 })));
-  truth("the filters' refusal names the pipelines and workflows they work in", knn.error?.code === "UNSUPPORTED_PIPELINE" && /work in pls\(\), pcr\(\), mlr\(\), huberPls\(\), kernelPls\(\), locallyWeightedPls\(\), lssvm\(\) and sport\(\) pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate/.test(knn.error.message), knn.error?.message);
+  // The refusal elsewhere names pipelines and workflows the filters work in.
+  const elsewhere = await outcome(async () => pw.batchMonitor({ preprocessing: [pw.osc()] }));
+  truth("the filters' refusal names the pipelines and workflows they work in", elsewhere.error?.code === "UNSUPPORTED_PIPELINE" && /work in pls\(\), pcr\(\), mlr\(\), huberPls\(\), kernelPls\(\), locallyWeightedPls\(\), lssvm\(\) and sport\(\) pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate/.test(elsewhere.error.message), elsewhere.error?.message);
   for (const [name, model] of [["lssvm", () => pw.lssvm({ gamma: 10 })], ["sport", () => pw.sport({ views: [[], [pw.snv()]], components: [2, 2] })]]) {
     const t = pw.pipeline(pw.osc({ numComponents: 1 }), model());
     const cv = await outcome(() => pw.crossValidate(t, cal, split));

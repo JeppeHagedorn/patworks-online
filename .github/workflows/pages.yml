@@ -163,6 +163,8 @@ jobs:
       # wave 10: composite steps, and the screen for classes
       - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand
         run: node tools/check_compose.mjs
+      - name: The opened pairs of a learned step and a model or route, against NumPy and every fold by hand
+        run: node tools/check_combinations.mjs
       - name: screenPLSDA against NumPy and crossValidate
         run: node tools/check_screen_plsda.mjs
       - name: The engine's start and extras modules behave as one

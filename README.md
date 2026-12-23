@@ -2097,17 +2097,19 @@ variation in the rows it was fitted on (all of it removed: too many
 components for these rows, or for GLSW an Alpha so small that every
 direction shrinks to nothing) is refused in a pipeline
 (`NoVariationLeft`), since the model after it would fit rounding noise.
+Every regression model takes them, `knnRegression()`, `cls()` and `pacls()`
+too (a fixed `pureSpectra` library is then given in the space of the
+filtered spectra; the filters are not applied to it, as in PATworks).
 In `gridSearch` (and so `nestedValidate`) and `permutationTest` a
 `pls()`, `pcr()` or `mlr()` candidate with a filter is refitted on every
 training fold (every shuffle too), as a wave-7 regressor's is: its score is
 that of fitting each training fold and predicting its held-out rows.
 Everywhere that runs plain preprocessing chains a filter is refused
 with `UNSUPPORTED_PIPELINE`, naming the filter and where, when the
-pipeline or call is built: `knnRegression()`, `cls()` and `pacls()`
-pipelines (and OSC, OPLSFilter and DirectOrthogonalization in `plsda()`,
-`simca()`, `knn()` and `discriminantAnalysis()` pipelines, which take EPO
-and GLSW: see "Uncertainty and filter completions"), `plsdaPathSearch`
-candidates, the deletion
+pipeline or call is built: OSC, OPLSFilter and DirectOrthogonalization in
+`plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines
+(which take EPO and GLSW: see "Uncertainty and filter completions"),
+`plsdaPathSearch` candidates, the deletion
 refit (`regressionInfluence` / `cooksDistance` with `method: "refit"`) and
 `batchMonitor`'s `preprocessing`; `preprocess()` refuses them with
 `INVALID_OPTION`, and `selectSamples` refuses OSC, OPLSFilter and
@@ -5762,8 +5764,7 @@ pw.writePairedModelReport(await pw.pairedModelComparison(cal, a, b), { title: "3
   count) work as with the other steps. OSC, OPLSFilter and
   DirectOrthogonalization, which learn from a numeric response, are refused
   there (`UNSUPPORTED_PIPELINE`, naming EPO and GLSW as the ones that fit);
-  `plsdaPathSearch`, `knnRegression()`, `cls()` and `pacls()` pipelines
-  still refuse every filter.
+  `plsdaPathSearch` still refuses every filter.
 - **Filters and smoothers refitted per bootstrap replicate.**
   `bootstrapPLS` and `bootstrapPCA` refit OSC, OPLSFilter, DO, EPO, GLSW
   and the baselines and smoothers on every replicate's rows (repeats
@@ -6638,6 +6639,7 @@ node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
 node tools/check_missing.mjs
+node tools/check_combinations.mjs
 ```
 
 ```bash
@@ -6697,6 +6699,12 @@ node tools/check_glucose.mjs
   hand, every route against `crossValidate`, PCA then MLR against PCR, no
   leakage from held-out rows (with a control that must fail), the names of the
   features and what is refused.
+- `tools/check_combinations.mjs` runs the pairs of a learned step and a model
+  or route that wave 10 opened, against NumPy
+  (`tools/make_combinations_reference.py`, which reuses the reference
+  scripts of the filters, the classifiers and CLS) and against every fold
+  refitted by hand (difference 0): the orthogonal filters before
+  `knnRegression()`, `cls()` and `pacls()`.
 - `tools/check_screen_plsda.mjs` runs `screenPLSDA` against NumPy (scores,
   labels, ranks, Pareto front, sweet spots, weights and `"1se"`) and the
   models of another screen against `crossValidate`, `modelOptions` and the
@@ -7563,7 +7571,7 @@ identifiers. Indices and fold numbers are 0-based.
   SIMCA, k-NN, discriminant analysis) take EPO and GLSW, which learn no
   response, and the bootstraps refit every filter per replicate (see
   "Uncertainty and filter completions"); the filters are not available in
-  `knnRegression()`, `cls()` / `pacls()` pipelines, `plsdaPathSearch`,
+  `plsdaPathSearch`,
   the deletion refit (`method: "refit"`), `batchMonitor`, `preprocess()`,
   or (OSC, OPLSFilter, DirectOrthogonalization) classifier pipelines and
   `selectSamples`, and `crossValidate` does not report their warnings per
