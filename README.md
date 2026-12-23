@@ -6363,6 +6363,7 @@ node tools/check_glucose.mjs
 | `pls2` | `regression.PLS`, `fitIKPLS.m`, `relativePinv.m` | `Pls2`: q ≥ 1 responses, IKPLS algorithms 1 and 2, `Scale` (X and Y), the same stopping rule; coefficients, intercept, component coefficients, Y loadings and rotations, response scores, inverse transform, R² `score` with sample weights. Raw WebAssembly binding `Pls2Model` (no JS pipeline: datasets carry one response). |
 | `pca` | `decomposition.PCA` | `Solver="full"`; sign convention, `n − 1` variances, noise variance, Hotelling T² and Q residuals. |
 | `pca_model`, `missing` | `decomposition.PCA` (all deterministic options), `+internal/missingStart.m`, `covarianceFactor.m`, `missingScores.m` | Fraction counts, whitening, "covariance_eigh", the covariance factor, EM imputation, TSR and PMP. JS: `pw.pca()`. |
+| `em`, `pls_missing` | `MissingX`, `MaxIterations` and `Tolerance` of `regression.PLS` and `classification.PLSDA`, `StoreCovariance` of PLS; `+internal/emNotConvergedMessage.m` | EM imputation in the fit (all four algorithms, several responses), TSR and PMP for new rows with gaps; complete spectra give the bits of the plain models. Rust only: no JavaScript API yet. |
 | `pls_algorithms` | `regression.PLS` `Algorithm`, `fitSIMPLS.m` | "ikpls2", "simpls", "dspls" for one response. JS: `pls({ algorithm })`. |
 | `model_completions` | `diagnostics.sampleDiagnostics` (`plsdaStatistics`, `kernelStatistics`), `modelContributions` (`Class=`), `LinearRegressor.diagnostics`, `predictionMetrics.m`, `score` | JS: `fitted.sampleDiagnostics()` of plsda() and kernelPls(), `fitted.modelContributions({ class })` of simca(), `fitted.predictionDiagnostics()`, `fitted.score()`. |
 | `svd` | MATLAB `svd(X, "econ")` | One-sided Jacobi, written for this port. |
@@ -7474,8 +7475,10 @@ identifiers. Indices and fold numbers are 0-based.
   - The reciprocal condition that sends a TSR or PMP solve to the
     minimum-norm estimate is the exact 1-norm one of the small triangular
     factor; MATLAB's `rcond` estimates it, which can differ near 1e-12.
-  - Missing values (`MissingX`, `StoreCovariance`) are ported for PCA only:
-    PLS and PLS-DA refuse NaN (`NON_FINITE`). The recipes of PATworks' two
+  - Missing values (`MissingX`, `StoreCovariance`) reach the API for PCA
+    only: `pls()` and `plsda()` refuse NaN (`NON_FINITE`). The Rust core has
+    them for PLS, PLS2 and PLS-DA (`pls_missing`), checked against NumPy
+    and PATworks' values, without bindings yet. The recipes of PATworks' two
     missing-data lessons therefore compute PLS's TSR and PMP predictions
     from their definitions, on `latentVariables()`.
   - The warning of an EM imputation that stops at `maxIterations` is
