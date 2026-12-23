@@ -1161,6 +1161,46 @@ console.log("\nThe declaration (web/contract.js)\n");
   check("the reasons are the step's own: a fitted model, references it learns from; none waits for the compositions; the deletion refit takes the models that have one", !wrong.length, wrongOnes(wrong));
 }
 {
+  // What a refusal advises and claims is so (that a cell runs where the table says so is tested above).
+  const wrong = new Set();
+  let count = 0;
+  /** Every model by the name of its factory, as messages write it. */
+  const models = Object.entries(MODELS).filter(([name, make]) => make && !name.includes("(")).map(([name, make]) => [`${name === "lwpls" ? "locallyWeightedPls" : name}()`, make()]);
+  const regressions = models.filter(([, m]) => contract.declaredModel(m).kind === "regression");
+  const names = Object.keys(STEPS).filter((name) => STEPS[name] && name !== "Augment");
+  const isSelector = (name) => contract.declared(STEPS[name]()).item === "selector";
+  const named = (text, words) => new RegExp(`(^|\\W)${words.replace(/[()]/g, "\\$&")}`).test(text);
+  for (const [route, r] of Object.entries(contract.ROUTES)) {
+    if (!r.refuse) continue;
+    for (const [model, last] of r.model === undefined ? models : [[null, null]]) {
+      const refusalAt = (name, at) => contract.planOf(last ? { steps: [STEPS[name](), last] } : [STEPS[name]()], at, { got: "", k: 0, what: "" }).refusal;
+      // A pair that pw.pipeline() refuses reaches no other route: its words are those of "build".
+      const built = names.filter((name) => route === "build" || !last || !refusalAt(name, "build"));
+      const taken = built.filter((name) => !refusalAt(name, route));
+      for (const name of built) {
+        const refusal = refusalAt(name, route);
+        if (!refusal || refusal.reason === "model" || refusal.by === "engine") continue;
+        count++;
+        const { message, reason } = refusal;
+        const not = (what) => wrong.add(`${name}${model ? ` before ${model}` : ""}, ${route}: ${what}: ${message.slice(0, 200)}`);
+        // The selector to use instead (in a branch is another matter) runs in the same place.
+        for (const [, other] of message.matchAll(/\bUse (\w+Selector)\b(?! in a branch)/g)) if (!taken.some((t) => t.toLowerCase() === other.toLowerCase())) not(`${other} is refused there too`);
+        // Where only spaSelector is refitted, a refused selector says so.
+        if (["labels", "fitted-model"].includes(reason) && isSelector(name) && taken.includes("SPASelector") && !taken.some((t) => isSelector(t) && contract.declared(STEPS[t]()).response === "numeric") && !/spaSelector/i.test(message)) not("spaSelector runs there, unsaid");
+        const others = taken.filter((t) => !["plain", "prep"].includes(contract.declared(STEPS[t]()).item));
+        if (/takes? (the )?plain preprocessing steps/.test(message) && others.length) not(`it takes ${others.slice(0, 3).join(", ")} too`);
+        // The list of models a filter works in is every regression model that takes it.
+        const list = / work in (.*)/.exec(message)?.[1];
+        for (const [other, m] of list ? regressions : []) {
+          const runs = !["build", "fit"].some((at) => contract.planOf({ steps: [STEPS[name](), m] }, at).refusal);
+          if (contract.declared(STEPS[name]()).item === "filter" && runs !== named(list, other)) not(`${other} ${runs ? "takes it, unsaid" : "refuses it"}`);
+        }
+      }
+    }
+  }
+  check(`what the refusals advise and claim is so (${count} refusals): the selector to use instead runs there, spaSelector is named where it runs, "plain steps only" where nothing else runs, and a filter's models are all named`, count > 0 && !wrong.size, wrongOnes([...wrong]));
+}
+{
   // What preprocess() returns, as README says: a promise for these steps, a dataset for the others.
   const PROMISED = ["MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "FeatureModeScaler", "PQN", "SubsetSNV", "CenteredVectorNormalizer", "ConstantBaseline", "ReferenceBaseline", "GroupCenter", "FittedImputer"];
   const wrong = [];
@@ -1179,7 +1219,7 @@ console.log("\nThe declaration (web/contract.js)\n");
   const WHY = {
     augmenter: "an augmenter is applied to the calibration data first, with pw.augmentation.augment",
     "fitted-model": "the step holds a model fitted on all its rows, so held-out rows would have been seen",
-    labels: "the step learns from a numeric response, and a classifier is fitted on class labels (or, for a selector, none is refitted there)",
+    labels: "the step learns from a numeric response, and a classifier is fitted on class labels",
     "no-response": "the step learns from reference values, which the route does not have",
     columns: "the step changes the number of variables, or chooses them anew in every refit",
     rows: "the step reads the rows' groups or missing values, which do not reach it there",

@@ -524,7 +524,7 @@ for (const s of [pw.osc(), pw.oplsFilter(), pw.directOrthogonalization()]) {
   truth("nestedValidate of a gridSearch over OSC + pls(): every row predicted, a finite score", !!nested.value && nested.value.predictions.values.every(Number.isFinite) && Number.isFinite(nested.value.score), nested.error?.message);
   // The refusal elsewhere names pipelines and workflows the filters work in.
   const elsewhere = await outcome(() => pw.plsdaPathSearch([[pw.osc()]], [1, 2], new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (i % 2 ? "a" : "b")) }), { folds: 4 }));
-  truth("the filters' refusal names the pipelines and workflows they work in", elsewhere.error?.code === "UNSUPPORTED_PIPELINE" && /work in pls\(\), pcr\(\), mlr\(\), huberPls\(\), kernelPls\(\), locallyWeightedPls\(\), lssvm\(\) and sport\(\) pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate/.test(elsewhere.error.message), elsewhere.error?.message);
+  truth("the filters' refusal names the pipelines and workflows they work in", elsewhere.error?.code === "UNSUPPORTED_PIPELINE" && /work in pipelines ending with pls\(\), pcr\(\), mlr\(\), knnRegression\(\), huberPls\(\), kernelPls\(\), locallyWeightedPls\(\), lssvm\(\), sport\(\), cls\(\) or pacls\(\), with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate/.test(elsewhere.error.message), elsewhere.error?.message);
   for (const [name, model] of [["lssvm", () => pw.lssvm({ gamma: 10 })], ["sport", () => pw.sport({ views: [[], [pw.snv()]], components: [2, 2] })]]) {
     const t = pw.pipeline(pw.osc({ numComponents: 1 }), model());
     const cv = await outcome(() => pw.crossValidate(t, cal, split));

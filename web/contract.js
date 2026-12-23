@@ -349,12 +349,14 @@ export function declaredModel(step) {
 const unsupported = { code: "UNSUPPORTED_PIPELINE", id: null };
 const invalid = { code: "INVALID_OPTION", id: null };
 const FITTED = "patworks:modelSelection:FittedTemplate";
+/** The selector to use instead: a route on class labels, or on the spectra alone, takes the one that learns no response. */
+const refitted = (m) => (m.op === null || m.response === "labels" ? "spaSelector, which learns no response and" : "foldPLSSelector, which");
 const fittedModel = (code, id = FITTED) => ({
   reason: "fitted-model",
   applies: (s) => s.holdsFittedModel,
   code,
   id,
-  message: (s, _, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use foldPLSSelector, which is refitted on each training fold. (${FITTED})`,
+  message: (s, m, where) => `Every model and pipeline step must be unfitted in ${where}: ${s.as} holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use ${refitted(m)} is refitted on each training fold. (${FITTED})`,
   upstream: true,
   opens: null,
 });
@@ -364,11 +366,11 @@ const fittedModelInFolds = (id) => ({
   applies: (s, m) => s.holdsFittedModel && isLatent(m),
   message: (s) => `Every model and pipeline step must be unfitted before cross-validation: ${s.op} holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (${FITTED})`,
 });
-const filterWords = (s, _, where) =>
-  `${s.as} is not available in ${where}: the orthogonal filters work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate; EPO and GLSW (which learn no references) also in plsda(), simca(), knn() and discriminantAnalysis() pipelines; bootstrapPLS refits every filter in each replicate, bootstrapPCA those that learn no references.`;
-const selectorWords = (why) => (s, _, where) =>
-  `${s.as} is not available in ${where}, ${why}: use it in a pls(), pcr() or mlr() pipeline, or select the variables first (carsSelect, mcuveSelect, spaSelect, or a fitted regression pipeline's selectors) and keep them with selectFeatures.`;
-const NO_LABELS = selectorWords("where no selector is refitted (PATworks' selectors refuse class labels)");
+/** Before a classifier: the steps that learn from numbers, and what to use instead. */
+const filterOnClasses = (s, m, where) =>
+  `${s.as} is not available in ${where}: it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with ${REGRESSION_MODELS}, with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate.`;
+const selectorOnClasses = (s, m, where) =>
+  `${s.as} is not available in ${where}: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`;
 /** A selector that learns which variables to keep from the numeric references. */
 const learnsSelection = (s) => isSelector(s) && s.response === "numeric";
 const factoryOf = (s) => (s.op === "FittedImputer" ? "pw.fittedImputer()" : "pw.groupCenter()");
@@ -421,16 +423,15 @@ export const REFUSALS = {
     ...unsupported,
     reason: "labels",
     applies: (s, m) => isClass(m) && isFilter(s) && s.response === "numeric",
-    message: (s, m) => `${s.as} is not available in ${m.op}(): it learns its directions from a numeric response, and a ${m.op}() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines.`,
+    message: (s, m) => filterOnClasses(s, m, `${m.op}()`),
     upstream: true,
     opens: null,
   },
-  selectorBeforePlsda: { ...unsupported, reason: "labels", applies: (s, m) => m.op === "plsda" && learnsSelection(s), message: (s, m) => NO_LABELS(s, m, "plsda()"), upstream: true, opens: null },
   selectorOnLabels: {
     ...unsupported,
     reason: "labels",
-    applies: (s, m) => isClass(m) && m.op !== "plsda" && learnsSelection(s),
-    message: (s, m) => `${s.as} is not available in a ${m.op}() pipeline: it learns which variables to keep from a numeric response, and a ${m.op}() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures.`,
+    applies: (s, m) => isClass(m) && learnsSelection(s),
+    message: (s, m) => selectorOnClasses(s, m, m.op === "plsda" ? "plsda()" : `a ${m.op}() pipeline`),
     upstream: true,
     opens: null,
   },
@@ -478,8 +479,9 @@ export const REFUSALS = {
   fittedInTemplate: fittedModel("FITTED_TEMPLATE"),
 
   // ---- lists of steps, and the engine's own loops
-  filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterWords, upstream: true, opens: null },
-  selectorInPlsdaSearch: { ...unsupported, reason: (s) => (s.holdsFittedModel ? "fitted-model" : "labels"), applies: (s) => learnsSelection(s) || s.holdsFittedModel, message: NO_LABELS, upstream: true, opens: null },
+  filterInPlsdaSearch: { ...unsupported, reason: "labels", applies: (s) => isFilter(s) && s.response === "numeric", message: filterOnClasses, upstream: true, opens: null },
+  fittedInPlsdaSearch: fittedModel("UNSUPPORTED_PIPELINE"),
+  selectorInPlsdaSearch: { ...unsupported, reason: "labels", applies: learnsSelection, message: selectorOnClasses, upstream: true, opens: null },
   /** PATworks' BatchMonitor looks at IsFitted alone, which VIPSelector and SRSelector pass; its held-out distances would then come from rows the selection has seen. */
   fittedInMonitor: { ...fittedModel("UNSUPPORTED_PIPELINE"), upstream: false },
   responseInMonitor: {
@@ -587,10 +589,7 @@ export const REFUSALS = {
     ...invalid,
     reason: "no-response",
     applies: (s) => s.response === "numeric",
-    message: (s) =>
-      isSmoother(s)
-        ? `fitSteps takes plain preprocessing steps; fit ${s.op} with await pw.fitStep(step, dataset), or use it in a pipeline.`
-        : `fitSteps takes steps that do not need reference values; ${s.as} does (or needs the extras module's chain): use a pipeline.`,
+    message: (s) => `fitSteps takes steps that do not need reference values, and ${onlyPlain(s)} learns from them: use it in a pipeline${isSmoother(s) ? `, or fit it on its own with await pw.fitStep(step, dataset)${s.op === "EISC" ? ", or give it constituentSpectra" : ""}` : ""}.`,
     upstream: true,
     opens: null,
   },
@@ -628,7 +627,7 @@ const crossValidateLoop = (steps, m) => (m.op === "plsda" ? (m.missing === "acce
 const searchLoop = (steps, m) => (!inEngine(m) || steps.some(isFilter) ? "refit" : steps.some(isChained) ? "engine-chain" : "engine-plain");
 const bootstrapLoop = (steps) => (steps.some((s) => isFilter(s) || isSmoother(s) || isCompound(s)) ? "engine-chain" : "engine-plain");
 
-const BUILD = ["filterOnLabels", "selectorBeforePlsda", "selectorOnLabels", "smootherOnLabels"];
+const BUILD = ["filterOnLabels", "selectorOnLabels", "smootherOnLabels"];
 const FIT = ["libraryAfterFeatures", "libraryWidth"];
 /** A template the route does not take. `got` describes it, `what` or `k` says which one it is. */
 const invalidTemplate = { code: "INVALID_OPTION", id: "patworks:regression:InvalidTemplate", message: (_, { what }) => `${what} must be a regression model step (pw.pls(), pw.kernelPls(), ...) or a pipeline ending with one. (patworks:regression:InvalidTemplate)` };
@@ -726,7 +725,7 @@ export const ROUTES = {
     refits: true,
     missing: "step",
     model: "plsda",
-    refuse: ["filterInPlsdaSearch", "selectorInPlsdaSearch", "smootherOnLabels"],
+    refuse: ["fittedInPlsdaSearch", "filterInPlsdaSearch", "selectorInPlsdaSearch", "smootherOnLabels"],
     where: "plsdaPathSearch",
     loop: crossValidateLoop,
   },

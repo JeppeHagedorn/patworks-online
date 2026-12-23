@@ -540,7 +540,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 
 - augmenter: an augmenter is applied to the calibration data first, with pw.augmentation.augment
 - fitted-model: the step holds a model fitted on all its rows, so held-out rows would have been seen
-- labels: the step learns from a numeric response, and a classifier is fitted on class labels (or, for a selector, none is refitted there)
+- labels: the step learns from a numeric response, and a classifier is fitted on class labels
 - no-response: the step learns from reference values, which the route does not have
 - columns: the step changes the number of variables, or chooses them anew in every refit
 - rows: the step reads the rows' groups or missing values, which do not reach it there

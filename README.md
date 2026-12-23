@@ -6733,7 +6733,9 @@ node tools/check_glucose.mjs
   changes to 1e-9), `batchMonitor` those of the steps fitted alone. Every refusal is the one
   `web/contract.js` declares, whose facts about the steps are tested by
   behaviour and against the engine
-  (`crates/patworks-core/tests/fixtures/step_facts.json`); `--write` also
+  (`crates/patworks-core/tests/fixtures/step_facts.json`); what its words
+  advise and claim is tried too (the selector it names runs in that place,
+  the models a filter is said to work in are all that take it); `--write` also
   writes the reasons into `docs/PORTING.md`. `--pairs` tries every pair of
   steps, `--time` prints timings on beer.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
