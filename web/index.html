@@ -30,6 +30,9 @@
       <button type="button" id="analysis-save">Save analysis</button>
       <label class="button" for="analysis-open">Open analysis…</label>
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
+      <!-- A recipe is a method, also from other spectra (recipe-card.js, loaded with the first one). -->
+      <label class="button" for="recipe-open">Open recipe…</label>
+      <input type="file" id="recipe-open" class="visually-hidden" accept=".json,application/json">
     </div>
     <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … or .opus) and MRSpectra (.mrspectra with its .json sidecar) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>
@@ -48,6 +51,8 @@
     <p id="split-state"></p>
     <div class="split-body" id="split-body">Loading…</div>
   </section>
+  <!-- The recipe opened last, what to know about it, and Undo (recipe-card.js). -->
+  <section class="card wide recipe-card" id="recipe-card" aria-labelledby="recipe-title" hidden></section>
   <form class="controls" id="controls" aria-label="Model settings">
     <fieldset class="prep-card" id="prep-card" aria-describedby="prep-summary">
       <legend>Preprocessing</legend>

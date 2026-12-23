@@ -2732,15 +2732,19 @@ function startEngine() {
  * them itself (as for a worker that crashed).
  */
 function workerTimedOut() {
+  engine.timeouts++;
+  stopWorker(`it was stopped after ${Math.round(watchdogMs / 1000)} s in the worker.`, [engine.inflight]);
+}
+/** Stop the worker, and with it the requests `keys` (all of them: a person stops the fit), and start a fresh one. */
+function stopWorker(why, keys = [...engine.waiting.keys()]) {
   clearTimeout(engine.timer);
   engine.worker?.terminate();
   engine.worker = null;
   engine.busy = false;
-  engine.timeouts++;
-  const stuck = engine.waiting.get(engine.inflight);
-  if (stuck) {
-    engine.waiting.delete(engine.inflight);
-    stuck.reject(new TooSlow(`it was stopped after ${Math.round(watchdogMs / 1000)} s in the worker.`));
+  for (const key of keys) {
+    const stuck = engine.waiting.get(key);
+    engine.waiting.delete(key);
+    stuck?.reject(new TooSlow(why));
   }
   engine.inflight = null;
   const restart = startEngine().then((started) => {
@@ -4226,6 +4230,7 @@ async function compute() {
     $("cv-seed-label").hidden = state.cvMethod !== "kfold";
     modelChecks?.refresh(); // the settings now differ from the model shown
     transferCard?.refresh();
+    recipeCard?.refresh();
   });
   const request = {
     preprocess: state.preprocess,
@@ -4314,6 +4319,8 @@ async function compute() {
     // The classification view is loaded before its first result arrives.
     if (state.model === "plsda") await loadClassView();
     next = await runAnalysis(settings, mine);
+    const problem = expected?.revision === mine ? expected.problem(next) : "";
+    if (problem) throw new Error(problem);
   } catch (error) {
     await released();
     if (mine !== revision || error instanceof Superseded) return "superseded";
@@ -5121,17 +5128,65 @@ function saveAnalysis() {
 }
 
 /**
+ * The log entries that turn the exclusions of the log into the calibration samples `ids` (null: those of the log, whatever they
+ * are by now) and the variable ranges `ranges`: one for each change, and one in the blind-mode log once test results have been
+ * seen. `entries` have the reasons of the samples; `by` ends each entry's words ("by opening x.json"), `file` is the file the
+ * change came from, and `reason` the reason of what is restored and of the variables. Worked out with the study's lock held.
+ * `importedOwn`: entries that will be stored with them. Returns { curation, exposures, changes }; null when they cannot be signed.
+ */
+function curationTo({ ids, ranges, entries = [] }, { by, file, reason = "" }, importedOwn = []) {
+  const base = replayCuration(mergeCurationLogs(state.curationLog, importedOwn));
+  const baseIds = excludedIdsOf(base.excluded);
+  const targetIds = ids ?? baseIds;
+  const changes = [];
+  const staged = { curation: [], exposures: [] };
+  const seen = familySeen();
+  const audit = familyAudit();
+  let curationSeq = nextSeq(state.curationLog);
+  let exposureSeq = nextSeq(state.exposures);
+  const stage = (entry, words, change) => {
+    const { curation, exposure } = curationEntries({ ...entry, ...(file ? { file } : {}) }, `${words} ${by}`, { seen, audit, seqs: { curation: curationSeq++, exposures: exposureSeq } });
+    staged.curation.push(curation);
+    if (exposure) {
+      staged.exposures.push(exposure);
+      exposureSeq++;
+    }
+    changes.push(change);
+  };
+  for (const id of targetIds.filter((id) => !baseIds.includes(id))) {
+    const why = entries.find((e) => e.id === id)?.reason ?? "";
+    stage({ action: "excluded", id, reason: why }, `excluded ${id}${quoted(why)}`, `excluded ${id}`);
+  }
+  for (const id of baseIds.filter((id) => !targetIds.includes(id))) stage({ action: "restored", id, reason }, `restored ${id}`, `restored ${id}`);
+  for (const range of ranges.filter((r) => !base.excludedRanges.some((b) => sameRange(b, r)))) {
+    stage({ action: "variables excluded", range, reason }, `excluded ${axisRange(range[0], range[1])}`, `excluded ${axisRange(range[0], range[1])}`);
+  }
+  for (const range of base.excludedRanges.filter((r) => !ranges.some((b) => sameRange(b, r)))) {
+    stage({ action: "variables restored", range, reason }, `restored ${axisRange(range[0], range[1])}`, `restored ${axisRange(range[0], range[1])}`);
+  }
+  if (staged.curation.some((entry) => !entry)) return null;
+  // These entries replay to the state asked for: checked before anything is stored.
+  const after = replayCuration(mergeCurationLogs(state.curationLog, importedOwn, staged.curation));
+  if (JSON.stringify([excludedIdsOf(after.excluded), after.excludedRanges.map((r) => r.join("-")).sort()]) !== JSON.stringify([targetIds, ranges.map((r) => r.join("-")).sort()])) {
+    console.error("PATworks: the entries made by opening a file do not replay to its state.");
+  }
+  return { ...staged, changes };
+}
+
+/**
  * Open a saved analysis: restore it, recompute, compare with the saved results.
  * Files opened straight after each other are opened one after the other (each
  * is compared with the logs the one before it left), also after one that failed.
  */
-function openAnalysis(file) {
+const openAnalysis = (file) => openInTurn(file, openAnalysisNow);
+/** Files that change the settings (saved analyses, recipes) are opened one after the other, and not while the calibration and test rows are being changed. */
+function openInTurn(file, open) {
   if (splitBusy) {
     $("file-status").textContent = `${file.name} was not opened: ${ROWS_CHANGING}; open it again in a moment. Nothing changed.`;
     return Promise.resolve();
   }
   const opening = Promise.allSettled([...openings])
-    .then(() => openAnalysisNow(file))
+    .then(() => open(file))
     .finally(() => {
       openings.delete(opening);
       splitCard?.refresh(); // (its buttons were off while the file was fitted)
@@ -5139,7 +5194,7 @@ function openAnalysis(file) {
   openings.add(opening);
   return opening;
 }
-// Saved analyses being opened: until each is open or refused, the study it was opened in stays on screen (switchStudy waits), as its settings and log entries are for that study.
+// Saved analyses (and recipes) being opened: until each is open or refused, the study it was opened in stays on screen (switchStudy waits), as its settings and log entries are for that study.
 const openings = new Set();
 async function openAnalysisNow(file) {
   const status = $("file-status");
@@ -5165,6 +5220,10 @@ async function openAnalysisNow(file) {
   // Version 2 adds curation (exclusions), version 3 the preprocessing card's
   // steps and PCR, version 4 its later steps, a split chosen in the page or
   // PLS-DA (checked below); version 1 files open as always.
+  if (saved?.schema === "patworks.recipe") {
+    status.textContent = `${file.name} is a recipe, not a saved analysis: open it with Open recipe…. Nothing changed.`;
+    return;
+  }
   if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {
     status.textContent = `${file.name} is not a saved analysis of a version this page reads.`;
     return;
@@ -5476,7 +5535,7 @@ async function openAnalysisNow(file) {
   const targetIds = excludedAfter;
   const targetRanges = state.excludedRanges.map((r) => r.slice());
   const targetEntries = state.excluded.slice();
-  const changes = [];
+  let changes = [];
   const build = () => {
     const fresh = readRecord(info().key, { fresh: true });
     if (fresh) holdRecord(combine(fresh, heldRecord()));
@@ -5484,42 +5543,10 @@ async function openAnalysisNow(file) {
     const unknownTo = (log) => ((held) => (entry) => !held.has(contentOf(entry)))(new Set(log.map(contentOf)));
     importedCuration.added = importedCuration.added.filter(unknownTo(state.curationLog));
     importedExposures.added = importedExposures.added.filter(unknownTo(state.exposures));
-    const importedOwn = importedCuration.added.filter(isOwn);
-    const base = replayCuration(mergeCurationLogs(state.curationLog, importedOwn));
-    const baseIds = excludedIdsOf(base.excluded);
-    changes.length = 0;
-    const staged = { curation: [], exposures: [] };
-    const seen = familySeen();
-    const audit = familyAudit();
-    let curationSeq = nextSeq(state.curationLog);
-    let exposureSeq = nextSeq(state.exposures);
-    const stage = (entry, words, change) => {
-      const { curation, exposure } = curationEntries(entry, `${words} by opening ${fileName}`, { seen, audit, seqs: { curation: curationSeq++, exposures: exposureSeq } });
-      staged.curation.push(curation);
-      if (exposure) {
-        staged.exposures.push(exposure);
-        exposureSeq++;
-      }
-      changes.push(change);
-    };
-    for (const id of targetIds.filter((id) => !baseIds.includes(id))) {
-      const reason = targetEntries.find((e) => e.id === id)?.reason ?? "";
-      stage({ action: "excluded", id, reason, file: fileName }, `excluded ${id}${quoted(reason)}`, `excluded ${id}`);
-    }
-    for (const id of baseIds.filter((id) => !targetIds.includes(id))) stage({ action: "restored", id, reason: "", file: fileName }, `restored ${id}`, `restored ${id}`);
-    for (const range of targetRanges.filter((r) => !base.excludedRanges.some((b) => sameRange(b, r)))) {
-      stage({ action: "variables excluded", range, reason: "", file: fileName }, `excluded ${axisRange(range[0], range[1])}`, `excluded ${axisRange(range[0], range[1])}`);
-    }
-    for (const range of base.excludedRanges.filter((r) => !targetRanges.some((b) => sameRange(b, r)))) {
-      stage({ action: "variables restored", range, reason: "", file: fileName }, `restored ${axisRange(range[0], range[1])}`, `restored ${axisRange(range[0], range[1])}`);
-    }
+    const staged = curationTo({ ids: targetIds, ranges: targetRanges, entries: targetEntries }, { by: `by opening ${fileName}`, file: fileName }, importedCuration.added.filter(isOwn));
     // A change needs this browser's signature, so a stored secret.
-    if (staged.curation.some((entry) => !entry)) return null;
-    // These entries replay to the file's state: checked before anything is stored.
-    const after = replayCuration(mergeCurationLogs(state.curationLog, importedOwn, staged.curation));
-    if (JSON.stringify([excludedIdsOf(after.excluded), after.excludedRanges.map((r) => r.join("-")).sort()]) !== JSON.stringify([targetIds, targetRanges.map((r) => r.join("-")).sort()])) {
-      console.error("PATworks: the entries made by opening a file do not replay to its state.");
-    }
+    if (!staged) return null;
+    changes = staged.changes;
     return {
       curation: [...importedCuration.added, ...staged.curation],
       exposures: [...importedExposures.added, ...staged.exposures],
@@ -5631,6 +5658,211 @@ async function openAnalysisNow(file) {
   else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${withUnit(worst.toExponential(1))}`;
   else verdict = `the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`;
   status.textContent = [`Opened ${file.name}: ${verdict}.`, ...notes].join(" ");
+}
+
+// ---------------------------------------------------------------- recipes (recipe-card.js)
+//
+// A recipe is a method: it may come from other spectra. Reading one, what
+// the controls can show of it, and the card that says what to know about it
+// are in recipe-card.js, loaded when the first recipe is opened. Here is
+// what the card does through the page: many settings as one change.
+
+/** The settings that make a model, for a change that is taken back whole. */
+const MODEL_SETTINGS = ["preprocess", "model", "classes", "from", "to", "cvMethod", "folds", "seed", "lv", ...BATCH_SETTINGS];
+const modelSettings = (from = state) => structuredClone(Object.fromEntries(MODEL_SETTINGS.map((key) => [key, from[key]])));
+/** All that a model on this page follows from, as text: equal for the same settings, exclusions, rows and batches. */
+const settingsKey = () => JSON.stringify([info().key, modelSettings(), curationKey(state.excluded, state.excludedRanges), study.cal.groups ? batchDigest(study.cal.groups) : null]);
+
+// What the result of the fit under way must be to be drawn: { revision, problem(result): why it is not, or "" }; null: anything.
+let expected = null;
+
+/**
+ * Several settings and exclusions as one change: fitted, stored and on
+ * screen, or nothing changed. `settings`: fields of MODEL_SETTINGS;
+ * `reason`: why the design may split batches; `kept`: the count came from
+ * the log; `excluded` (null: as they are) and `excludedRanges`; `log`: the
+ * words for their entries (curationTo); `components`: the model must have as
+ * many; `holds`: test results of a model not seen here stay hidden until a
+ * lock; `shown`: the model a study opened with, if it is that one again.
+ * Resolves { ok: true, changes, superseded, undo } or { ok: false, why }.
+ */
+async function changeTogether({ settings, reason = null, kept = null, excluded = null, excludedRanges, log, components: count = null, holds = false, shown = openedKey }) {
+  const before = { settings: modelSettings(), excluded: state.excluded, excludedRanges: state.excludedRanges, selected: state.selected, pcX: state.pcX, pcY: state.pcY, holding, openedKey, keptCount, wasShown: Boolean(result) && !testHidden() };
+  if (excluded) excluded = cleanExcluded(excluded);
+  reason = reason && cleanReason(reason);
+  const ids = excluded && excludedIdsOf(excluded);
+  Object.assign(state, settings, { excludedRanges }, excluded ? { excluded } : {});
+  if (reason) {
+    if (state.batchUnit === "row" && !typedReason(reason)) useOlderUnit();
+    useReason(reason);
+  }
+  keptCount = kept;
+  openedKey = shown;
+  // A model that no one asked to see: hidden after a lock too, unless its test results were seen here.
+  holding = holds && state.blind && state.revealed;
+  fitError = "";
+  // Other tabs' changes wait until this one is stored, or taken back.
+  holdWrites = true;
+  let fitted = false;
+  try {
+    const fitting = setWindow(state.from, state.to);
+    expected = {
+      revision,
+      problem: ({ pls }) => (count !== null && pls.numComponents !== count ? `it needs ${components(count, pls.model)}, and these rows allow ${pls.maxComponents}.` : ""),
+    };
+    fitted = await fitting;
+  } catch (error) {
+    fitError = error.message;
+  }
+  expected = null;
+  const done = () => {
+    holdWrites = false;
+    if (storageChangedWhileOpening) {
+      storageChangedWhileOpening = false;
+      followStorage();
+    }
+  };
+  /** Everything as it was. What was shown meanwhile stays in the log, and so does what the person changed of the blind mode. */
+  const goBack = async () => {
+    const { settings: was, selected, pcX, pcY } = before;
+    Object.assign(state, was, { pcX, pcY, selected: selected?.set === "test" && state.blind && !state.revealed ? null : selected });
+    ({ holding, openedKey, keptCount } = before);
+    showBatchRefusal(null);
+    followLog("going back after a refused recipe");
+    done();
+    saveLogs();
+    await setWindow(state.from, state.to);
+    updateBlind();
+    updateCuration();
+  };
+  if (!fitted) {
+    const why = batchRefusal ? `its cross-validation puts ${leakedCount(batchRefusal)} in both training and test, and it gives no reason.` : fitError || "its settings cannot be fitted here.";
+    await goBack();
+    return { ok: false, why };
+  }
+  // The exclusions, in this study's lock and from the latest stored log (another tab may have decided meanwhile).
+  let changes = [];
+  const build = () => {
+    const fresh = readRecord(info().key, { fresh: true });
+    if (fresh) holdRecord(combine(fresh, heldRecord()));
+    const staged = curationTo({ ids, ranges: excludedRanges, entries: excluded ?? [] }, log);
+    if (!staged) return null;
+    changes = staged.changes;
+    return { curation: staged.curation, exposures: staged.exposures, audit: state.audit || Boolean(readStore()?.audit) || staged.exposures.length > 0 };
+  };
+  const logged = replayCuration(state.curationLog);
+  if (curationKey(ids ? excluded : logged.excluded, excludedRanges) !== curationKey(logged.excluded, logged.excludedRanges)) {
+    let committed = false;
+    try {
+      committed = await commitLogs(build);
+    } catch (error) {
+      console.error(error);
+    }
+    await released();
+    if (!committed) {
+      refusedForSpace = true;
+      showStorageWarning();
+      await goBack();
+      return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning above)." };
+    }
+  }
+  followLog("opening a recipe");
+  done();
+  modelFollowsLog();
+  updateBlind();
+  updateCuration();
+  saveExposures();
+  // Back to the settings from before. Test results that were hidden then stay hidden, also when a model was locked since.
+  const undo = {
+    settings: before.settings, kept: before.keptCount, excluded: ids && before.excluded, excludedRanges: before.excludedRanges,
+    holds: before.holding || !before.wasShown, shown: before.openedKey,
+  };
+  return { ok: true, changes, superseded: fitted === "superseded", undo };
+}
+
+/** Stop the fit under way: the settings that asked for it are taken back by whoever asked (changeTogether). */
+function stopFit() {
+  if (!expected) return;
+  const problem = "its fit was stopped.";
+  expected.problem = () => problem;
+  if (engine.worker && engine.waiting.size) stopWorker(problem);
+}
+
+let recipeCard = null;
+let recipeCardLoading = null;
+function loadRecipeCard() {
+  if (recipeCard) return Promise.resolve(recipeCard);
+  recipeCardLoading ??= import("./recipe-card.js")
+    .then(({ attachRecipeCard }) => (recipeCard = attachRecipeCard(recipeHost())))
+    .finally(() => (recipeCardLoading = null));
+  return recipeCardLoading;
+}
+let openingRecipe = false;
+const openRecipe = (file) =>
+  openInTurn(file, async () => {
+    const status = $("file-status");
+    if (outdated) {
+      status.textContent = `${file.name} was not opened: ${OUTDATED}`;
+      return;
+    }
+    let card;
+    try {
+      card = await loadRecipeCard();
+    } catch (error) {
+      status.textContent = `${file.name} was not opened: the part of the page that reads recipes could not load (${error?.message ?? error}). Reload the page while online.`;
+      return;
+    }
+    openingRecipe = true;
+    try {
+      await card.open(file);
+    } finally {
+      openingRecipe = false;
+    }
+  });
+
+/** What the recipe card (recipe-card.js) reads from and does through the page. */
+function recipeHost() {
+  return {
+    $,
+    pw,
+    released,
+    clipped,
+    listed,
+    plural,
+    /** The study on screen, as a recipe is compared with it. */
+    here: () => ({
+      name: info().name, digest: info().digest, noun: info().noun, nouns: info().nouns,
+      axis: study.axis, axisUnit: info().axisUnit ?? "", window: [state.from, state.to],
+      response: hasResponse() ? { name: info().responseName ?? "", unit: U() ?? "" } : null,
+      classes: study.cal.classes ? { name: info().className ?? "class", labels: [...new Set(study.cal.classes)].sort(compareClasses) } : null,
+      calibration: study.cal.ids, test: study.test.ids, excluded: state.excluded, testIds: info().split?.testIds ?? null,
+      // Batches a design can hold out whole; and whether the person set them aside.
+      batches: ["batches", "none"].includes(batchSituation()?.kind) && batchSituation().count > 1,
+      batchesOff: batchSituation()?.kind === "none",
+    }),
+    limits: { components: MAX_COMPONENTS, folds: MAX_FOLDS, columns: MIN_WINDOW_COLUMNS, ranges: 100, methods: CV_LABELS },
+    /** The pipeline of these controls, as the page's own recipes describe it. */
+    describe: ({ token, ranges, model, components: count }) => pw.pipeline(...apiSteps(token, ranges).map((s) => s.step()), apiModel(model, count).step()).describe(),
+    axisRange,
+    /** A file's name as the logs keep it. */
+    nameOf: (file) => cleanReason(file.name) || "a file without a name",
+    settingsKey,
+    /** The model on screen: its words and folds. */
+    model: () => result && { text: modelText(), design: designWords(), foldIds: includedValues(result.cv.foldIds), folds: result.cv.numFolds, whole: Boolean(displayed().batch?.whole), hidden: hasTest() && heldBack() },
+    batchDesign: (method) => BATCH_CV_LABELS[method],
+    change: changeTogether,
+    stop: stopFit,
+    canStop: () => Boolean(engine.worker),
+    inTurn: openInTurn,
+    splitOf: (value) => cleanSplit(value),
+    splitWords,
+    offerSplit: (split, name) => {
+      offeredSplits.add(splitDigest(split.testIds));
+      offerFileSplit(split, name);
+      focusLater($("split-title")); // (the card opens above this one)
+    },
+    focusLater,
+  };
 }
 
 // ---------------------------------------------------------------- exports
@@ -6168,6 +6400,7 @@ function finishUpdate() {
   splitShown();
   updateBatchCard();
   transferCard?.refresh();
+  recipeCard?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -7482,6 +7715,11 @@ function bindControls() {
     event.target.value = "";
     if (file) openAnalysis(file);
   });
+  $("recipe-open").addEventListener("change", (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (file) openRecipe(file);
+  });
   $("code-copy").addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText($("code").textContent);
@@ -7637,6 +7875,7 @@ function clearDisplay() {
   updateSelection();
   diagnosticsCard?.update();
   updateBatchCard();
+  recipeCard?.refresh();
   for (const chart of Object.values(charts)) chart.render();
 }
 let ledeHtml = "";
@@ -8325,7 +8564,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 13;
+const OFFLINE_PROTOCOL = 14;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -8794,7 +9033,7 @@ let splitBusy = false;
 const ROWS_CHANGING = "the calibration and test rows are being changed";
 /** Why the calibration and test rows cannot be changed at this moment, or "". (Without a model on screen a split can be left, not applied.) */
 const splitWaits = (noModel) =>
-  openings.size || holdWrites ? "a saved analysis is being opened" : splitBusy ? ROWS_CHANGING : noModel ? "the page is still computing" : "";
+  openings.size || holdWrites ? `a ${openingRecipe ? "recipe" : "saved analysis"} is being opened` : splitBusy ? ROWS_CHANGING : noModel ? "the page is still computing" : "";
 const splitRefusal = (message) => ({ ok: false, message });
 /** Mark the calibration and test rows as being changed (exclusions, restores and files are refused meanwhile), or as changed. */
 function setSplitBusy(on) {
@@ -9587,6 +9826,8 @@ async function start(saved) {
     // The split chosen in the page (null: the file's roles), and what the split card proposes.
     // The Batches card: every batch with its rows, folds and error, and where it is drawn.
     batches: () => batchCard?.inspect() ?? null,
+    // The recipe card: the recipe opened last, what the page said of it, and whether it can be undone.
+    recipe: () => recipeCard?.inspect() ?? null,
     split: () => ({ key: info().key, split: info().split ? splitRecord() : null, card: splitCard?.inspect() ?? null, seen: familySeen() }),
     // The numbers on screen at full precision, and the study they belong to.
     // PLS-DA: what the classification view shows, at full precision (null otherwise).

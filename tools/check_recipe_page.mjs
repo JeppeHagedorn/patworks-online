@@ -1,0 +1,682 @@
+#!/usr/bin/env node
+// Open recipe… in the page (web/recipe-card.js; the reading itself:
+// check_open_recipe.mjs).
+//   Without a browser:
+//   - controlsOf: 1500 chains of the page's own steps come back from a recipe's
+//     JSON as the same controls and the same steps, every option; what the
+//     controls cannot show is refused, and says which step and option;
+//   In a browser:
+//   - recipes the page wrote open with its numbers, bit for bit, and give the
+//     same recipe again; recipes from pw.recipe() give the numbers of
+//     pw.crossValidate and fit (beer: RMSEP 0.7921665930);
+//   - a recipe of other spectra: what differs is said, and nothing of its own
+//     samples, batches and rows is used; another axis unit is refused;
+//   - refused, stopped, too slow, too few components, no room for the log:
+//     settings, model, log, record and card are what they were;
+//   - one Undo, off once the settings are others, with the exclusions logged;
+//   - blind mode: no test result that no one asked to see, also after Undo;
+//   - calibration and test rows, batches, classes, a press while the result comes, texts of a file as
+//     text, and the card at 390 to 1194 px, light and dark;
+//   - without a recipe: the module is not loaded and the card not shown.
+//
+//   NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs [--browser=webkit] [--only=<words of a section>,...]
+//
+// Everything is exact, except the page against pw.crossValidate (1e-12 relative).
+// Exits non-zero on any failure.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { launchBrowser, servePage, web } from "./page_browser.mjs";
+import { pageFixtures } from "./page_fixtures.mjs";
+import { pressWhile } from "./presses.mjs";
+import { applySplitCard, idle } from "./saved_analyses.mjs";
+
+const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+let failures = 0;
+const check = (what, actual, wanted = true) => {
+  const ok = JSON.stringify(actual) === JSON.stringify(wanted);
+  if (!ok) failures++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok ? "" : `\n       got ${JSON.stringify(actual)}\n    wanted ${JSON.stringify(wanted)}`}`);
+};
+/** Does the text hold what is wanted? The text itself when not. */
+const says = (words, pattern) => pattern.test(words) || words;
+const sections = [];
+const section = (name, run) => sections.push([name, run]);
+
+const pw = await import(join(web, "patworks.js"));
+const { canonicalPreprocess, keptRanges, preprocessCalls } = await import(join(web, "analysis.js"));
+const { controlsOf, unitKey } = await import(join(web, "recipe-card.js"));
+await pw.load({ module: readFileSync(join(web, "pkg/patworks_wasm_bg.wasm")), extra: readFileSync(join(web, "pkg/patworks_extra_bg.wasm")) });
+const beer = JSON.parse(readFileSync(join(web, "data/beer.json"), "utf8"));
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+// ---------------------------------------------------------------- the controls of a chain (no browser)
+const stepsOf = (token, ranges) => preprocessCalls(token, ranges).map(({ fn, options }) => (options ? pw[fn](options) : pw[fn]()));
+const modelOf = { pls: (components) => pw.pls({ components, scale: false }), pcr: (components) => pw.pcr({ components, scale: false, fitIntercept: true }), plsda: (components) => pw.plsda({ components, scale: false, algorithm: 1 }) };
+const describe = ({ token, ranges, model, components }) => pw.pipeline(...stepsOf(token, ranges), modelOf[model](components)).describe();
+section("controls", async () => {
+  const slots = [
+    ["hampel(7,3)", "hampel(21,6)", "median(5)"],
+    ["detrend(1)", "detrend(3)", "asls(1e2,0.001)", "asls(1e9,0.1)", "arpls(1e6)", "airpls(1e5)", "rubberband", "linear"],
+    ["snv", "msc", "emsc(0)", "emsc(3)", "rnv(25)", "band(1100,1300)", "peak(1200.5)", "vector(1)", "vector(2)", "range(minmax)", "range(max)"],
+    ["sg(15,2,0)", "sg(15,2,1)", "sg(51,4,2)", "nw(5,3,1)", "nw(7,5,2)", "whittaker(1e0)", "whittaker(1e8)", "whittaker(gcv)", "whittaker(cv,cal)", "mean(5)"],
+    ["autoscale", "pareto"],
+  ];
+  const alone = slots.flat();
+  const outs = [[], [[1300, 1400]], [[1299.5, 1400.3], [1900, 1901]], [[400, 700]], [[2000, 2250]]];
+  let seed = 5;
+  const pick = (list) => list[(seed = (seed * 48271) % 2147483647) % list.length];
+  const wrong = [];
+  for (let i = 0; i < 1500; i++) {
+    const chain = i < alone.length ? [alone[i]] : slots.map((slot) => pick([null, ...slot])).filter(Boolean);
+    const controls = { token: canonicalPreprocess(chain.join(">") || "none"), ranges: keptRanges(beer.axis, pick(outs)), model: pick(["pls", "pcr", "plsda"]), components: 1 + (i % 10) };
+    try {
+      const back = controlsOf(plain(describe(controls)), describe);
+      if (JSON.stringify(back) !== JSON.stringify(controls)) wrong.push([controls, back]);
+    } catch (error) {
+      wrong.push([controls, error.message]);
+    }
+  }
+  check("1500 chains, every option of every control among them, come back as they were", wrong.slice(0, 3), []);
+
+  const refusal = (steps, model = modelOf.pls(3)) => {
+    try {
+      return JSON.stringify(controlsOf(plain(pw.pipeline(...steps, model).describe()), describe));
+    } catch (error) {
+      return error.code === "RECIPE_CONTROLS" ? error.message : `${error.code} ${error.message}`;
+    }
+  };
+  const cases = {
+    "SNV twice": [[pw.snv(), pw.snv()], /^Step 2 \(snv\) is the second scatter correction or normalisation; the controls have one of each kind\.$/i],
+    "the derivative before SNV": [[pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv()], /^Step 2 \(snv\) comes after step 1 \(SavGol\); the controls apply spikes, baseline, scatter, smoothing and scaling in this order/i],
+    "another padding": [[pw.snv(), pw.savgol({ window: 15, polyOrder: 2, paddingMode: "mirror" })], /^Step 2 \(SavGol\): PaddingMode "mirror" has no control on this page \(here it is "nearest"\)\.$/],
+    "a window beyond the choices": [[pw.savgol({ window: 53, polyOrder: 2 })], /^Step 1 \(SavGol\): the control has no choice for Window 53, PolyOrder 2, Derivative 0\.$/],
+    "λ between the choices": [[pw.asls({ lambda: 3e5 })], /^Step 1 \(AsLS\): the control has no choice for Lambda 300000, Asymmetry 0\.\d+\.$/],
+    "another number of iterations": [[pw.asls({ lambda: 1e5, asymmetry: 0.01, maxIterations: 20 })], /^Step 1 \(AsLS\): MaxIterations 20 has no control/],
+    "variables left out before SNV": [[pw.selectRange({ ranges: [[400, 1298], [1402, 2250]] }), pw.snv()], /^Step 2 \(snv\) comes after step 1 \(RangeSelector\)/i],
+    "variables left out after the scaling": [[pw.standardScale(), pw.selectRange({ ranges: [[400, 1298], [1402, 2250]] })], /^Step 2 \(RangeSelector\) comes after step 1 \(StandardScaler\)/],
+    "variables from start to end": [[pw.selectRange({ start: 1100, end: 1800 })], /^Step 1 \(RangeSelector\) keeps the variables from one position to another/],
+    "MSC on the median": [[pw.msc({ method: "median" })], /^Step 1 \(MSC\): Method "median" has no control/],
+    "a scaler without the spread": [[pw.standardScale({ withStd: false })], /^Step 1 \(StandardScaler\): WithStd false has no control/],
+    "a step the page does not have": [[pw.snv(), pw.osc()], /^Step 2 \(OSC\) has no control on this page yet\.$/],
+    "PCA before PLS": [[pw.pca({ numComponents: 5 })], /^Step 1 \(\w+\) has no control on this page yet\.$/],
+    "scaled PLS": [[pw.snv()], /^PLS: scale true has no control on this page \(here it is false\)\.$/, pw.pls({ components: 3, scale: true })],
+    "eleven components": [[pw.snv()], /^It has 11 components, and the page goes to 10\.$/, modelOf.pls(11)],
+    "another model": [[pw.snv()], /^Its model is \w+\. The page opens recipes of PLS, PCR and PLS-DA so far\.$/, pw.mlr()],
+  };
+  for (const [name, [steps, wanted, model]] of Object.entries(cases)) check(`refused, with the reason: ${name}`, says(refusal(steps, model), wanted));
+  check("the ways to write a unit", [["cm-1", "cm⁻¹", "cm^-1", "1/cm", "CM-1", "cm^{-1}"].map(unitKey), ["nm", "nanometers", "Nanometres"].map(unitKey), unitKey("µm") === unitKey("micrometer")].map((v) => (Array.isArray(v) ? new Set(v).size : v)), [1, 1, true]);
+});
+
+// ---------------------------------------------------------------- the page
+const { origin, close } = await servePage();
+const browser = await launchBrowser();
+const errors = [];
+const text = (page, id) => page.textContent(`#${id}`);
+const status = (page) => text(page, "file-status");
+const newContext = (options = {}) => browser.newContext({ viewport: { width: 1024, height: 768 }, acceptDownloads: true, serviceWorkers: "block", ...options });
+const go = async (target, query = "/") => {
+  const page = target.goto ? target : await target.newPage();
+  if (!target.goto) {
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
+  }
+  await page.goto(`${origin}${query}`);
+  await page.waitForFunction(() => globalThis.patworksPage?.engine().worker && globalThis.patworksPage.engine().drawn > 0, null, { timeout: 60000 });
+  await idle(page);
+  return page;
+};
+const click = async (page, id) => {
+  await page.evaluate((name) => document.getElementById(name).click(), id);
+  await idle(page);
+};
+const choose = async (page, id, value) => {
+  await page.selectOption(`#${id}`, value);
+  await idle(page);
+};
+const exclude = async (page, id, reason = "") => {
+  await page.evaluate(([name, why]) => ((document.getElementById("exclude-id").value = name), (document.getElementById("exclude-id-reason").value = why), document.getElementById("exclude-id-button").click()), [id, reason]);
+  await page.waitForFunction((name) => globalThis.patworksPage.state().excluded.some((entry) => entry.id === name), id);
+  await idle(page);
+};
+const leaveOut = async (page, from, to) => {
+  await page.evaluate(([a, b]) => ((document.getElementById("range-from").value = a), (document.getElementById("range-to").value = b), document.getElementById("exclude-range-button").click()), [from, to]);
+  await page.waitForFunction((a) => globalThis.patworksPage.state().excludedRanges.some((r) => r[0] === a), from);
+  await idle(page);
+};
+const recipeOf = async (page) => JSON.parse(await text(page, "recipe"));
+const START = "(asked)";
+/** Give a recipe to Open recipe…; not waited for. */
+const give = async (page, recipe, name = "recipe.json") => {
+  await page.evaluate((said) => (document.getElementById("file-status").textContent = said), START);
+  await page.setInputFiles("#recipe-open", { name, mimeType: "application/json", buffer: Buffer.from(typeof recipe === "string" ? recipe : JSON.stringify(recipe)) });
+};
+const settled = async (page) => {
+  await page.waitForFunction((said) => {
+    const now = document.getElementById("file-status").textContent;
+    return now !== said && !now.startsWith("Fitting");
+  }, START, { timeout: 60000 });
+  await idle(page);
+  return status(page);
+};
+const openRecipe = async (page, recipe, name) => {
+  await give(page, recipe, name);
+  return settled(page);
+};
+const undo = async (page) => {
+  await page.evaluate((said) => ((document.getElementById("file-status").textContent = said), document.getElementById("recipe-undo").click()), START);
+  return settled(page);
+};
+const card = (page) => page.evaluate(() => globalThis.patworksPage.recipe());
+const numbers = (page) => page.evaluate(() => globalThis.patworksPage.numbers() ?? globalThis.patworksPage.classes());
+const rmsep = (page) => text(page, "tile-rmsep");
+/** Everything a refused recipe may not change: settings, numbers, what the page shows, logs and what is stored. (`not`: fields that are compared by themselves.) */
+const everything = (page, not = []) =>
+  page.evaluate((left) => {
+    const { state, numbers: n, classes, logLines, recipe, spectra, engine } = globalThis.patworksPage;
+    const settings = state();
+    for (const key of left) delete settings[key];
+    return JSON.stringify([settings, n(), classes(), logLines("blind"), logLines("curation"), recipe(), spectra().cols, engine().worker, document.getElementById("recipe").textContent, document.getElementById("tile-rmsep").textContent, document.getElementById("curation-panel")?.textContent ?? null,
+      [...document.querySelectorAll("#controls select, #controls input")].map((c) => (c.type === "checkbox" ? c.checked : c.value)), Object.entries(localStorage).sort(), location.search]);
+  }, not);
+
+/** Where two of those differ, in short (true: nowhere). */
+const alike = (now, before) => {
+  if (now === before) return true;
+  const [a, b] = [now, before].map((v) => JSON.parse(v));
+  return a.flatMap((v, k) => (JSON.stringify(v) === JSON.stringify(b[k]) ? [] : [`${k}: ${JSON.stringify(v).slice(0, 300)} | ${JSON.stringify(b[k]).slice(0, 300)}`]));
+};
+
+/** The beer spectra as a CSV: `columns` maps a header to (row, role) => text; every `each`th point; another `response`. */
+const csv = ({ columns = {}, each = 6, response = "extract (% Plato)", rows = { calibration: 40, test: 20 }, letter = "" } = {}) => {
+  const names = Object.keys(columns);
+  const some = (_, j) => j % each === 0;
+  const line = (role) => (x, i) => [`${letter}${role[0].toUpperCase()}${i + 1}`, role, ...names.map((name) => columns[name](i, role)), ...(response ? [beer[role].y[i]] : []), ...x.filter(some)].join(",");
+  return [["id", "role", ...names, ...(response ? [response] : []), ...beer.axis.filter(some)].join(","), ...["calibration", "test"].flatMap((role) => beer[role].X.slice(0, rows[role]).map(line(role)))].join("\n");
+};
+const openCsv = async (page, content, name) => {
+  await page.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: Buffer.from(content) });
+  await page.waitForFunction((file) => document.getElementById("file-status").textContent.startsWith(`Opened ${file}`), name, { timeout: 60000 });
+  await idle(page);
+};
+/** A recipe as one of other spectra. */
+const foreign = (recipe, change = () => {}) => {
+  const out = plain(recipe);
+  out.study = { name: "Wheat 2024", sha256: "0".repeat(64) };
+  change(out);
+  return out;
+};
+/** A recipe without the words on how its count was chosen: opened, it is a given number. */
+const method = (recipe) => {
+  const out = plain(recipe);
+  delete out.validation.selection;
+  return out;
+};
+
+section("round trip", async () => {
+  const context = await newContext();
+  let page = await go(context, "/");
+  const own = {
+    "SNV, 4 LV": ["?lv=4"],
+    "three steps, a window, shuffled folds": [`?pre=${encodeURIComponent("hampel(7,3)>msc>sg(15,2,1)")}&cv=kfold&folds=7&lv=5&from=1100&to=1900`],
+    "PCR, contiguous blocks, scaled": [`?pre=${encodeURIComponent("detrend(1)>autoscale")}&model=pcr&cv=contiguous&folds=8&lv=6`],
+    "leave-one-out, lowest error": ["?cv=loo&from=1000&to=1500"],
+    "PLS-DA on cut points": ["?model=plsda&classes=cut:10.6,11.5&lv=3"],
+    "samples and variables left out": ["?pre=msc&lv=4", async (p) => {
+      await exclude(p, "C3", "a bubble");
+      await exclude(p, "C17");
+      await leaveOut(p, 1400, 1500);
+      await leaveOut(p, 1900, 1960);
+    }],
+  };
+  const made = [];
+  for (const [name, [query, prepare]] of Object.entries(own)) {
+    const source = await newContext();
+    const p = await go(source, `/${query}`);
+    await prepare?.(p);
+    made.push([name, await recipeOf(p), await numbers(p)]);
+    await source.close();
+  }
+  page = await go(page, "/");
+  for (const [name, recipe, was] of made) {
+    const said = await openRecipe(page, recipe, `${name}.json`);
+    const now = await numbers(page);
+    // (The key of the study's record is the browser's own.)
+    check(`${name}: the numbers on screen are those it was written with`, [says(said, new RegExp(`^Opened ${name}\\.json: `)), JSON.stringify(now) === JSON.stringify(was)], [true, true]);
+    check("... and it is written again as it was", method(await recipeOf(page)), method(recipe));
+  }
+  const log = await page.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check("what a recipe leaves out is logged with its file and its reason", [log.length, log.some((line) => /C3\b/.test(line) && /a bubble/.test(line) && /samples and variables left out\.json/.test(line)), await page.evaluate(() => globalThis.patworksPage.invariant().ok)], [4, true, true]);
+  check("... and said on the card", says((await card(page)).notes.join(" "), /Opening it changed what is left out, as logged: excluded C3, excluded C17, excluded 1400–1500 nm and excluded 1900–1960 nm\./));
+  await openRecipe(page, made[0][1], "whole.json");
+  check("a recipe of the same spectra that leaves nothing out puts everything back, logged", [await page.evaluate(() => [globalThis.patworksPage.state().excluded, globalThis.patworksPage.state().excludedRanges, globalThis.patworksPage.logLines("curation").length]), await numbers(page)], [[[], [], 8], made[0][2]]);
+  await context.close();
+});
+
+section("from code", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=msc&lv=2");
+  const study = pw.datasets.fromJSON(beer);
+  /** A script's recipe, and its own errors: crossValidate over the folds, and the test samples. */
+  const written = async (template, validation, window = [beer.axis[0], beer.axis.at(-1)]) => {
+    const part = study.window(...window);
+    const cv = await pw.crossValidate(template, part.role("calibration"), validation);
+    const fitted = await template.fit(part.role("calibration"));
+    const { rmse } = await pw.evaluate(part.role("test"), await fitted.predict(part.role("test")));
+    fitted.dispose();
+    return { recipe: plain(pw.recipe({ study: part, window, template, validation })), rmsecv: cv.rmse, rmsep: rmse };
+  };
+  const near = (a, b) => Math.abs(a - b) <= 1e-12 * Math.abs(b) || [a, b];
+  const first = await written(pw.pipeline(pw.snv(), pw.pls({ components: 4 })), { method: "venetian", folds: 5 });
+  const said = await openRecipe(page, first.recipe, "beer_snv_pls4.json");
+  let n = await numbers(page);
+  check("pw.recipe() of the beer example: RMSEP 0.7921665930, and nothing to say", [says(said, /^Opened beer_snv_pls4\.json: SNV, 400–2250 nm, 4 LV, venetian blinds \(5 folds\)\.$/), n.rmsep.toFixed(10), (await card(page)).notes], [true, "0.7921665930", []]);
+  const second = await written(pw.pipeline(pw.detrend({ order: 2 }), pw.savgol({ window: 11, polyOrder: 2, derivative: 1 }), pw.pcr({ components: 5 })), { method: "kfold", folds: 6, seed: 3 }, [1100, 1800]);
+  await openRecipe(page, second.recipe, "pcr.json");
+  n = await numbers(page);
+  check("... of a chain, a window and PCR: the page's errors are those of crossValidate and evaluate", [near(n.rmsecv, second.rmsecv), near(n.rmsep, second.rmsep)], [true, true]);
+  await context.close();
+});
+
+section("other spectra", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=msc&lv=4&from=1100&to=1900");
+  await exclude(page, "C5");
+  const recipe = await recipeOf(page);
+  await click(page, "study-beer");
+  await go(page, "/?lv=3");
+  const wheat = foreign(recipe, (r) => {
+    r.steps.splice(1, 0, ...plain(pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), modelOf.pls(1)).describe()).slice(0, 1));
+    Object.assign(r.input, { response: "protein", responseUnit: "%", channels: 801 });
+    r.selection.excluded = [{ id: "C1", reason: "wet" }, { id: "W-9", reason: "" }];
+    r.selection.split = { method: "ks", space: "file", count: 8, testIds: ["C2"], notCandidates: [], scale: false };
+    r.confirmation = { blind: false, testResultsShown: true, exposures: [{ how: "shown", at: "2026-01-01T00:00:00.000Z" }] };
+  });
+  const before = await page.evaluate(() => [globalThis.patworksPage.state().excluded.map(({ id }) => id), globalThis.patworksPage.logLines("curation").length]);
+  const said = await openRecipe(page, wheat, "wheat.json");
+  const { notes } = await card(page);
+  check("it opens, and the page says so in the status line", says(said, /^Opened wheat\.json: MSC, .*4 LV, .* It was made from other spectra; the Recipe card says what to know\.$/));
+  check("... which spectra", notes[0], "It was made from other spectra (Wheat 2024). Its method is used here on beer.");
+  check("... what its widths cover here", notes[1], "Its window held 801 variables; here it holds 401. 15 points of SavGol covered about 14 nm; here they cover 28 nm.");
+  check("... what it predicted", notes[2], "It predicted protein (%); here it predicts original extract (% Plato).");
+  check("... what of it is not used, and nothing more", notes.slice(3), ["Not used, as they belong to its own spectra: the exclusion of 2 samples and its calibration and test rows."]);
+  check("... the samples left out here stay so, and nothing is logged", await page.evaluate(() => [globalThis.patworksPage.state().excluded.map(({ id }) => id), globalThis.patworksPage.logLines("curation").length]), before);
+  check("... its log is not taken over", await page.evaluate(() => globalThis.patworksPage.logLines("blind").length), 0);
+
+  await openRecipe(page, foreign(recipe, (r) => delete r.study.sha256), "no-name.json");
+  check("spectra it does not name", (await card(page)).notes[0], "It does not say which spectra it was made from (it names Wheat 2024). Its method is used here on beer.");
+  await openRecipe(page, foreign(recipe, (r) => (r.input.axisUnit = "")), "no-unit.json");
+  check("an axis without a unit: opened, and said", says((await card(page)).notes.join(" "), /It does not say the unit of its positions: check that they are in nm\./));
+  await openRecipe(page, foreign(recipe, (r) => (r.input.axisUnit = "nanometers")), "nanometers.json");
+  check("the same unit in other words: nothing to say", /unit/.test((await card(page)).notes.join(" ")), false);
+  await openRecipe(page, foreign(recipe, (r) => { r.input.window = { from: 1100.7, to: 1899.2 }; delete r.input.channels; }), "between.json");
+  check("a window between the points here: the nearest, and said", says((await card(page)).notes.join(" "), /Its window is 1100\.7–1899\.2 nm; the nearest points here are 1100–1900 nm\./));
+  await openRecipe(page, foreign(recipe, (r) => { delete r.input.window; delete r.input.channels; r.validation = {}; }), "bare.json");
+  check("no window and no folds: those on screen stay, and said once", (await card(page)).notes.slice(1), ["It names no window, so the one on screen stays (1100–1900 nm).", "It records no cross-validation, so the one on screen stays.", "Not used, as it belongs to its own spectra: the exclusion of 1 sample."]);
+  // An axis that falls (wavenumbers), with variables left out.
+  const { opus } = pageFixtures();
+  await page.setInputFiles("#spectra-open", opus.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer })));
+  await page.waitForFunction(() => /^Opened/.test(document.getElementById("file-status").textContent) && globalThis.patworksPage.split().key !== "beer", null, { timeout: 60000 });
+  await idle(page);
+  await choose(page, "lv", "2");
+  await leaveOut(page, 7800, 8000);
+  const [falling, was] = [await recipeOf(page), await numbers(page)];
+  await openRecipe(page, foreign(falling), "falling.json");
+  const now = await numbers(page);
+  check("a falling axis with variables left out: the same numbers", [now.rmsecv, now.rmsep, now.lv], [was.rmsecv, was.rmsep, was.lv]);
+  // A CSV has no unit.
+  await openCsv(page, csv(), "extract.csv");
+  check("another study opens: the card goes", [await page.isVisible("#recipe-card"), await card(page)], [false, null]);
+  await openRecipe(page, recipe, "beer.json");
+  check("... and a file that does not say its unit: opened, and said", says((await card(page)).notes.join(" "), /^It was made from other spectra \(beer\)\. Its method is used here on extract\.csv\. Its positions are in nm\. extract\.csv does not say its unit: check that it is the same\./));
+  await context.close();
+});
+
+section("refused", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=msc&lv=5");
+  await exclude(page, "C7");
+  const own = await recipeOf(page);
+  await openRecipe(page, { ...plain(own), selection: { ...own.selection, excluded: [] } }, "first.json");
+  const cal = pw.datasets.fromJSON(beer).role("calibration");
+  const [selector] = plain(pw.pipeline(pw.vipSelector(await pw.pipeline(modelOf.pls(3)).fit(cal), { threshold: 1 }), modelOf.pls(3)).describe());
+  const beside = async (name, recipe, wanted, target = page) => {
+    const before = await everything(target);
+    const said = await openRecipe(target, recipe, "x.json");
+    check(`${name}: refused, with the reason, and nothing changed`, [says(said, wanted), alike(await everything(target), before)], [true, true]);
+  };
+  const steps = (r, ...list) => (r.steps = plain(pw.pipeline(...list).describe()));
+  const change = (run) => {
+    const out = plain(own);
+    run(out);
+    return out;
+  };
+  await beside("another axis unit", foreign(own, (r) => (r.input.axisUnit = "cm⁻¹")), /^x\.json was not opened: its positions are in cm⁻¹, and the axis of beer is in nm\. Nothing changed\.$/);
+  await beside("a window beyond these spectra", foreign(own, (r) => (r.input.window = { from: 900, to: 2600 })), /^x\.json was not opened: its window, 900–2600 nm, reaches beyond these spectra \(400–2250 nm\)\. Nothing changed\.$/);
+  await beside("a window of too few points", foreign(own, (r) => (r.input.window = { from: 1100, to: 1106 })), /holds 4 variables of these spectra; a model here needs at least 10\. Nothing changed\.$/);
+  await beside("a step the controls cannot show", change((r) => steps(r, pw.snv(), pw.snv(), modelOf.pls(3))), /^x\.json was not opened: step 2 \(\w+\) is the second scatter correction or normalisation; the controls have one of each kind\. A script can still use it: pw\.openRecipe, in the script cell\. Nothing changed\.$/);
+  await beside("another model", change((r) => steps(r, pw.snv(), pw.mlr())), /its model is \w+\. The page opens recipes of PLS, PCR and PLS-DA so far\./);
+  await beside("a scaled PLS", change((r) => steps(r, pw.snv(), pw.pls({ components: 3, scale: true }))), /^x\.json was not opened: PLS: scale true has no control on this page \(here it is false\)\. A script/);
+  await beside("a seed beyond the control", change((r) => Object.assign(r.validation, { method: "kfold", seed: 2 ** 40 })), /^x\.json was not opened: .*Nothing changed\.$/);
+  await beside("a fitted selector", change((r) => r.steps.splice(1, 0, selector)), /^x\.json was not opened: step 2 \(VIPSelector\) keeps the variables that a fitted PLS model chose\. (?!.*patworks:).*Nothing changed\.$/s);
+  await beside("a peak outside its window", change((r) => { steps(r, pw.peakNormalize({ point: 700 }), modelOf.pls(3)); r.input.window = { from: 1100, to: 1900 }; delete r.input.channels; }), /^x\.json was not opened: .*700.*Nothing changed\.$/);
+  await beside("folds given sample by sample", change((r) => { r.validation = { role: "calibration", rows: 40, method: "foldIds", folds: 4, blockSize: 1, seed: 0, foldIds: Array.from({ length: 40 }, (_, i) => i % 4) }; }), /its folds are given sample by sample, which has no control on this page yet/);
+  await beside("folds beyond the control", change((r) => (r.validation.folds = 25)), /it has 25 folds, and the page goes from 2 to 20\./);
+  await beside("blinds of two", change((r) => (r.validation.blockSize = 2)), /its venetian blinds take 2 samples at a time; here it is one\./);
+  await beside("too few samples left", change((r) => (r.selection.excluded = Array.from({ length: 36 }, (_, i) => ({ id: `C${i + 1}`, reason: "" })))), /it leaves out 36 calibration samples, and 4 would remain; a model here needs at least 6\./);
+  await beside("no JSON", "not a recipe", /^x\.json was not opened: (?!.*patworks:).*Nothing changed\.$/s);
+  await beside("another kind of file", { schema: "patworks.analysis", version: 4 }, /^x\.json was not opened: .*Nothing changed\.$/s);
+  await beside("a newer version", change((r) => (r.version = 99)), /^x\.json was not opened: .*Nothing changed\.$/s);
+  await beside("cut points of another reference value", foreign(own, (r) => {
+    steps(r, pw.snv(), modelOf.plsda(3));
+    Object.assign(r.input, { response: null, responseUnit: null, classes: { name: "class", order: ["low", "high"] } });
+    r.classDefinition = { token: "cut:12", from: "protein", unit: "%", cuts: [12] };
+  }), /its classes are cut points on protein \(%\), and the reference value here is original extract \(% Plato\)\. Choose the classes here by hand, under Classes\./);
+  await beside("classes of a column, where there is none", foreign(own, (r) => {
+    steps(r, pw.snv(), modelOf.plsda(3));
+    Object.assign(r.input, { response: null, responseUnit: null, classes: { name: "variety", order: ["a", "b"] } });
+  }), /it needs a column of classes \(“variety”\), and beer has none\./);
+  // Hostile text is text.
+  await openRecipe(page, foreign(own, (r) => { r.study.name = "<img src=x onerror=alert(1)>"; r.input.response = "<b>protein</b>"; }), "<i>name</i>.json");
+  check("texts of a file are shown as text", await page.evaluate(() => [document.querySelectorAll("#recipe-card img, #recipe-card b, #recipe-card i:not([data-room]), #file-status i").length, document.getElementById("recipe-title").textContent, /<img src=x/.test(document.getElementById("recipe-notes").textContent)]), [0, "Recipe from <i>name</i>.json", true]);
+  // The other way round.
+  await page.setInputFiles("#analysis-open", { name: "own.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(own)) });
+  await page.waitForFunction(() => /own\.json/.test(document.getElementById("file-status").textContent));
+  check("a recipe given to Open analysis…: where to open it", await status(page), "own.json is a recipe, not a saved analysis: open it with Open recipe…. Nothing changed.");
+  await context.close();
+});
+
+section("a fit that fails", async () => {
+  const context = await newContext();
+  let page = await go(context, "/?pre=msc&lv=5&from=1000&to=1800");
+  await exclude(page, "C7");
+  const own = await recipeOf(page);
+  const other = { ...plain(own), selection: { ...own.selection, excluded: [{ id: "C1", reason: "wet" }, { id: "C2", reason: "" }] }, steps: plain(pw.pipeline(pw.snv(), modelOf.pls(3)).describe()) };
+  await openRecipe(page, own, "first.json");
+  const slow = (values) => page.evaluate((v) => globalThis.patworksPage.slowWorker(v), values);
+  let before = await everything(page);
+  await slow({ delay: 60000 });
+  await give(page, other, "stopped.json");
+  await page.waitForFunction(() => globalThis.patworksPage.recipe()?.fitting && globalThis.patworksPage.engine().busy);
+  check("while it is fitted the card says so, and offers Stop only", await page.evaluate(() => [document.getElementById("recipe-text").textContent, [...document.querySelectorAll("#recipe-card button")].filter((b) => b.offsetParent).map((b) => b.textContent)]), ["Fitting its model…", ["Stop"]]);
+  await slow({});
+  await page.click("#recipe-stop");
+  let said = await settled(page);
+  check("stopped: everything is as it was, the card of the recipe before too", [said, alike(await everything(page), before)], ["stopped.json was not opened: its fit was stopped. Nothing changed.", true]);
+  await slow({ delay: 3000, watchdog: 300 });
+  await give(page, other, "slow.json");
+  await page.waitForFunction(() => globalThis.patworksPage.engine().timeouts > 0, null, { timeout: 30000 });
+  await slow({});
+  said = await settled(page);
+  check("too slow: everything is as it was", [says(said, /^slow\.json was not opened: it was stopped after \d+ s in the worker\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
+  check("... and the page works on", [says(await openRecipe(page, other, "again.json"), /^Opened again\.json: SNV/), await page.evaluate(() => globalThis.patworksPage.state().excluded.map(({ id }) => id))], [true, ["C1", "C2"]]);
+  await undo(page);
+
+  // The log of the exclusions cannot be written.
+  await page.evaluate(() => {
+    const { setItem } = Storage.prototype;
+    globalThis.fill = (full) => (Storage.prototype.setItem = full ? () => { throw new DOMException("full", "QuotaExceededError"); } : setItem);
+  });
+  before = await everything(page);
+  await page.evaluate(() => globalThis.fill(true));
+  said = await openRecipe(page, other, "full.json");
+  await page.evaluate(() => globalThis.fill(false));
+  check("no room for its exclusions: everything is as it was", [says(said, /^full\.json was not opened: this browser's storage is full or unavailable.*Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
+
+  // Fewer rows than it needs components, or folds.
+  await openCsv(page, csv({ rows: { calibration: 8, test: 3 }, each: 20 }), "small.csv");
+  before = await everything(page);
+  said = await openRecipe(page, foreign(own, (r) => { r.steps = plain(pw.pipeline(pw.snv(), modelOf.pls(9)).describe()); }), "nine.json");
+  check("more folds than there are rows: refused", [says(await openRecipe(page, foreign(own, (r) => (r.validation.folds = 12)), "twelve.json"), /^twelve\.json was not opened: its cross-validation needs at least 12 calibration samples, and small\.csv has 8\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
+  check("more components than these rows allow: refused, never fewer in silence", [says(said, /^nine\.json was not opened: it needs 9 latent variables, and these rows allow \d\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
+  await context.close();
+});
+
+section("undo", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=msc&cv=kfold&folds=6&from=1000&to=1800");
+  await exclude(page, "C7", "a bubble");
+  await leaveOut(page, 1400, 1450);
+  const was = [await numbers(page), await recipeOf(page), await page.evaluate(() => globalThis.patworksPage.state().excluded.map(({ id, reason }) => [id, reason]))];
+  const recipe = await recipeOf(page);
+  const next = { ...plain(recipe), steps: plain(pw.pipeline(pw.snv(), modelOf.pcr(4)).describe()), selection: { fitRole: "calibration", externalRole: "test" } };
+  delete next.input.excludedRanges;
+  delete next.input.window;
+  delete next.input.channels;
+  next.input.window = { from: 1100, to: 2000 };
+  await openRecipe(page, next, "next.json");
+  check("(the recipe is on screen)", await page.evaluate(() => [globalThis.patworksPage.state().model, globalThis.patworksPage.state().excluded, globalThis.patworksPage.state().excludedRanges]), ["pcr", [], []]);
+  await choose(page, "lv", "5");
+  check("another setting: Undo is off, and the card says why", [await page.isDisabled("#recipe-undo"), (await card(page)).state], [true, "The settings were changed since, so this is no longer its model, and Undo is off."]);
+  await choose(page, "lv", "4");
+  check("... that setting put back: on again", [await page.isDisabled("#recipe-undo"), (await card(page)).undo], [false, true]);
+  const said = await undo(page);
+  check("Undo: model, settings and exclusions with their reasons are back", [said, await numbers(page), await recipeOf(page), await page.evaluate(() => globalThis.patworksPage.state().excluded.map(({ id, reason }) => [id, reason]))], ["next.json is undone: the settings from before are back.", ...was]);
+  const log = await page.evaluate(() => globalThis.patworksPage.logLines("curation"));
+  check("... logged, not erased", [log.length, log.filter((line) => /next\.json/.test(line)).length, await page.evaluate(() => globalThis.patworksPage.invariant().ok), await page.isVisible("#recipe-card")], [6, 3, true, false]);
+  // One level: the second recipe's Undo goes back to the first recipe, not further.
+  await openRecipe(page, next, "one.json");
+  const one = await numbers(page);
+  await openRecipe(page, recipe, "two.json");
+  await undo(page);
+  check("one Undo: of the recipe opened last", [await numbers(page), await page.isVisible("#recipe-card")], [one, false]);
+  await openRecipe(page, recipe, "two.json");
+  await page.click("#recipe-close");
+  check("Close: the card goes, the settings stay", [await page.isVisible("#recipe-card"), await page.evaluate(() => globalThis.patworksPage.state().preprocess)], [false, "msc"]);
+  await context.close();
+});
+
+section("blind mode", async () => {
+  const source = await newContext();
+  const recipe = await recipeOf(await go(source, "/?pre=msc&lv=3"));
+  await source.close();
+  let context = await newContext();
+  let page = await go(context, "/?blind=1&lv=4");
+  const hidden = () => page.evaluate(() => [globalThis.patworksPage.numbers().rmsep, /\d/.test(document.getElementById("tile-rmsep").textContent)]);
+  const log = () => page.evaluate(() => globalThis.patworksPage.logLines("blind").length);
+  await openRecipe(page, recipe, "blind.json");
+  check("hidden: stays hidden, and nothing is logged", [await hidden(), await log()], [[null, false], 0]);
+  await undo(page);
+  check("... after Undo too", [await hidden(), await log()], [[null, false], 0]);
+  await click(page, "reveal");
+  const [locked, entries] = [await numbers(page), await log()];
+  check("(locked)", [locked.rmsep !== null, entries], [true, 1]);
+  const said = await openRecipe(page, recipe, "after.json");
+  check("after a lock: a model not seen here is held back, and the page says so", [await hidden(), await log(), says(said, /The test results of this model were not seen here, so they are hidden: the blind mode box says why\.$/)], [[null, false], 1, true]);
+  await undo(page);
+  check("... Undo: the locked model with its test result, nothing logged", [await numbers(page), await log()], [locked, 1]);
+  await openRecipe(page, recipe, "after.json");
+  await click(page, "reveal");
+  check("... locked by the person: shown, and logged", [(await hidden())[1], await log()], [true, 2]);
+  await undo(page);
+  check("... Undo then: the model seen before is shown, and logged as seen after that lock", [await numbers(page), await page.evaluate(() => globalThis.patworksPage.logLines("blind").map((line) => line.replace(/, [^,]*, [^,]*$/, "")))], [locked, [...["SNV, 400–2250 nm, 4 LV", "MSC, 400–2250 nm, 3 LV"].map((m) => `${m}, venetian blinds (5 folds): locked`), "SNV, 400–2250 nm, 4 LV, venetian blinds (5 folds): seen after locking"]]);
+  await context.close();
+
+  // Undo to a model whose results were hidden, when the recipe's were locked meanwhile.
+  context = await newContext();
+  page = await go(context, "/?blind=1&lv=6");
+  await openRecipe(page, recipe, "blind.json");
+  await click(page, "reveal");
+  await undo(page);
+  check("the recipe's model locked, then undone: the model before, never seen, stays hidden", [await page.evaluate(() => globalThis.patworksPage.state().lv), await hidden(), await log()], [6, [null, false], 1]);
+  await context.close();
+
+  context = await newContext();
+  page = await go(context, "/?lv=4");
+  await openRecipe(page, recipe, "open.json");
+  check("without blind mode: shown like any other setting", [(await numbers(page)).rmsep !== null, says(await status(page), /^Opened open\.json: MSC, 400–2250 nm, 3 LV, venetian blinds \(5 folds\)\.$/)], [true, true]);
+  await context.close();
+});
+
+section("calibration and test rows", async () => {
+  let context = await newContext();
+  let page = await go(context, "/?pre=msc&lv=3");
+  const file = await recipeOf(page);
+  await page.click("#split-toggle");
+  await page.waitForSelector("#split-test");
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await page.fill("#split-test", "15");
+  await page.dispatchEvent("#split-test", "change");
+  await page.click("#split-preview");
+  await applySplitCard(page, { blind: false });
+  const [recipe, was] = [await recipeOf(page), await numbers(page)];
+  const said = await openRecipe(page, file, "file.json");
+  check("a recipe with the file's rows, while others are chosen here: opened, said, and the rows stay", [says(said, /^Opened file\.json/), (await card(page)).notes, (await numbers(page)).key], [true, ["It was made with the calibration and test rows of the file; those chosen in the page stay."], was.key]);
+  await context.close();
+  context = await newContext();
+  page = await go(context, "/?lv=5");
+  const before = (await numbers(page)).ids;
+  await openRecipe(page, recipe, "split.json");
+  check("a recipe with rows chosen in the page: said, offered, and nothing of them applied", [says((await card(page)).notes[0], /^It was made with other calibration and test rows \(.*, 15 test of 60 candidates\)\. Those on screen stay\.$/), (await card(page)).notes.slice(1), await page.isVisible("#recipe-split"), (await numbers(page)).ids], [true, ["Its author had seen the test results."], true, before]);
+  await page.click("#recipe-split");
+  await page.waitForFunction(() => /is offered below/.test(document.getElementById("split-status").textContent));
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await applySplitCard(page, { blind: false });
+  check("... shown and applied: its rows, with its settings and numbers, and no more offer", [await numbers(page), await page.isVisible("#recipe-split")], [was, false]);
+  await context.close();
+});
+
+section("batches", async () => {
+  const weeks = csv({ columns: { batch: (i, role) => (role === "test" ? `F${i % 3}` : "ABCDEFGH"[i % 8]) } });
+  let context = await newContext();
+  let page = await go(context);
+  await openCsv(page, weeks, "weeks.csv");
+  await choose(page, "cv-method", "loo");
+  const whole = [await recipeOf(page), await numbers(page)];
+  await context.close();
+  context = await newContext();
+  page = await go(context);
+  const beers = await recipeOf(page);
+  await openCsv(page, weeks, "weeks.csv");
+  await openRecipe(page, whole[0], "whole.json");
+  check("its own study: the whole-batch design and its numbers", [(await numbers(page)).rmsecv, (await numbers(page)).batch.foldIds, (await card(page)).notes], [whole[1].rmsecv, whole[1].batch.foldIds, []]);
+  await openRecipe(page, foreign(beers), "rows.json");
+  check("a recipe by row, on a study with batches: they are kept whole, and said", [(await numbers(page)).batch.whole, (await numbers(page)).batch.leaked ?? null, says((await card(page)).notes.join(" "), /It leaves out single rows\. weeks\.csv has batches, so whole batches are left out here/)], [true, null, true]);
+  // A design by row with its reason.
+  const split = plain(whole[0]);
+  Object.assign(split.validation, { method: "venetian", folds: 5, seed: 0, blockSize: 1, split: "rows", design: "venetian", designFolds: 5, designSeed: 0, reason: "repeat scans" });
+  for (const key of ["foldIds", "groups", "groupColumn"]) delete split.validation[key];
+  await openRecipe(page, split, "split.json");
+  check("its own study, split across folds with a reason: as it says, with the reason", [(await numbers(page)).batch.whole, (await numbers(page)).batch.reason, says((await card(page)).notes.join(" "), /Its cross-validation splits batches across folds\. Its reason: repeat scans\./)], [false, "repeat scans", true]);
+  const before = await everything(page);
+  delete split.validation.reason;
+  await openRecipe(page, whole[0], "whole.json");
+  const said = await openRecipe(page, split, "none.json");
+  check("... without a reason: refused", says(said, /^none\.json was not opened: its cross-validation puts \d+ of 8 batches in both training and test, and it gives no reason\. Nothing changed\.$/));
+  check("... and the design from before is on screen", [(await numbers(page)).rmsecv, await page.isVisible("#batch-refusal"), before.length > 0], [whole[1].rmsecv, false, true]);
+  await click(page, "study-beer");
+  await openRecipe(page, whole[0], "whole.json");
+  check("a whole-batch design on beer: by row, and said", [(await numbers(page)).batch ?? null, says((await card(page)).notes.join(" "), /It keeps batches whole, and beer has no batches here: single rows are left out instead/), says((await card(page)).notes.join(" "), /its batches/)], [null, true, true]);
+  await context.close();
+});
+
+section("classes", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  await openCsv(page, csv({ columns: { class: (i, role) => (beer[role].y[i] > 11 ? "strong" : "light") } }), "classes.csv");
+  await choose(page, "model", "plsda").catch(() => {});
+  await page.waitForFunction(() => globalThis.patworksPage.state().model === "plsda");
+  await idle(page);
+  await choose(page, "lv", "3");
+  const [recipe, was] = [await recipeOf(page), await numbers(page)];
+  await choose(page, "lv", "5");
+  await openRecipe(page, recipe, "classes.json");
+  check("PLS-DA on the class column: its numbers again", [await numbers(page), (await card(page)).notes], [was, []]);
+  await openRecipe(page, foreign(recipe, (r) => (r.input.classes = { name: "variety", order: ["a", "b", "c"] })), "variety.json");
+  check("... other classes: said", says((await card(page)).notes.join(" "), /Its classes were "a","b","c"; here they are "light","strong", from the column “class”\./));
+  await openCsv(page, csv({ columns: { class: (i) => (i % 2 ? "a" : "b") }, response: null }), "only-classes.csv");
+  const said = await openRecipe(page, foreign(recipe, (r) => { r.steps = plain(pw.pipeline(pw.snv(), modelOf.pls(3)).describe()); Object.assign(r.input, { response: "protein", responseUnit: "%", classes: undefined }); delete r.classDefinition; delete r.validation.scoring; }), "protein.json");
+  check("a recipe for a number, where there are classes only: refused", says(said, /^protein\.json was not opened: it predicts a number, and only-classes\.csv has no numeric reference values\. Nothing changed\.$/));
+  await context.close();
+});
+
+section("presses", async () => {
+  const source = await newContext();
+  const recipe = await recipeOf(await go(source, "/?pre=msc&lv=3"));
+  await source.close();
+  const context = await newContext();
+  const page = await go(context, "/?lv=4");
+  const slow = (values) => page.evaluate((v) => globalThis.patworksPage.slowWorker(v), values);
+  await slow({ hold: true });
+  await give(page, recipe, "pressed.json");
+  await page.waitForFunction(() => globalThis.patworksPage.recipe()?.fitting && globalThis.patworksPage.engine().busy);
+  const [still, during] = await pressWhile(page, "#view-raw", () => slow({}));
+  check("its result comes while a button is pressed: nothing moves, nothing is drawn until the release", [still, during], [true, 0]);
+  check("... then it is open", says(await settled(page), /^Opened pressed\.json/));
+  await slow({ hold: true });
+  await give(page, { ...plain(recipe), steps: plain(pw.pipeline(pw.snv(), modelOf.pls(5)).describe()) }, "overtaken.json");
+  await page.waitForFunction(() => globalThis.patworksPage.recipe()?.fitting && globalThis.patworksPage.engine().busy);
+  await page.selectOption("#lv", "2");
+  await slow({});
+  check("a setting changed before it is fitted: said, and that setting is in use", [await settled(page), await page.evaluate(() => globalThis.patworksPage.state().lv), (await numbers(page)).lv, (await card(page)).undo], ["Opened overtaken.json, but the settings were changed before it was fitted.", 2, 2, false]);
+  // Two files straight after each other.
+  await give(page, recipe, "a.json");
+  await give(page, { ...plain(recipe), steps: plain(pw.pipeline(pw.snv(), modelOf.pls(5)).describe()) }, "b.json");
+  await page.waitForFunction(() => /^Opened b\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await idle(page);
+  await undo(page);
+  check("two recipes in a row: one after the other, and Undo goes back to the first", await page.evaluate(() => [globalThis.patworksPage.state().preprocess, globalThis.patworksPage.state().lv]), ["msc", 3]);
+  await context.close();
+});
+
+section("layout", async () => {
+  const source = await newContext();
+  const recipe = foreign(await recipeOf(await go(source, "/?pre=msc&lv=3")), (r) => {
+    r.study.name = "A study with averyveryveryverylongnamewithoutanyspacesinitwhichmustwrapsomewhereonaphone";
+    Object.assign(r.input, { response: "protein", responseUnit: "%", channels: 1850 });
+  });
+  await source.close();
+  for (const [width, height, colorScheme] of [[390, 844, "light"], [768, 1024, "dark"], [820, 1180, "light"], [1024, 768, "dark"], [1194, 834, "light"]]) {
+    const context = await newContext({ viewport: { width, height }, colorScheme, ...(option("browser") ? {} : { hasTouch: true }) });
+    const page = await go(context);
+    const small = (list) => page.evaluate((ids) => ids.map((q) => [q, document.querySelector(q).getBoundingClientRect()]).filter(([, b]) => b.height < 44 || b.width < 44).map(([q]) => q), list);
+    await openRecipe(page, recipe, "a-long-file-name-of-a-recipe-that-was-written-by-a-script-on-2026-11-03-at-noon.json");
+    const seen = await page.evaluate(() => {
+      const box = document.getElementById("recipe-card").getBoundingClientRect();
+      const luminance = (colour) => colour.match(/[\d.]+/g).slice(0, 3).map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+      const back = luminance(getComputedStyle(document.getElementById("recipe-card")).backgroundColor);
+      const contrast = ["recipe-title", "recipe-text", "recipe-notes", "recipe-state"].map((id) => luminance(getComputedStyle(document.getElementById(id)).color)).map((v) => (Math.max(v, back) + 0.05) / (Math.min(v, back) + 0.05));
+      return {
+        sideways: document.documentElement.scrollWidth > innerWidth,
+        outside: [...document.querySelectorAll("#recipe-card *")].filter((e) => e.offsetParent && (e.getBoundingClientRect().right > box.right + 0.5 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline")).map((e) => e.id || e.tagName),
+        readable: Math.min(...contrast) >= 4.5,
+      };
+    });
+    check(`${width} px, ${colorScheme}: no sideways scroll, nothing out of the card, readable, targets of 44 px`, [seen, await small(["label[for=recipe-open]", "#recipe-undo", "#recipe-close"])], [{ sideways: false, outside: [], readable: true }, []]);
+    const place = () => page.evaluate(() => Math.round(document.getElementById("controls").getBoundingClientRect().top + scrollY));
+    const at = await place();
+    await choose(page, "lv", "5");
+    check("... the card changes its words, and nothing below it moves", (await place()) - at, 0);
+    await context.close();
+  }
+});
+
+section("without a recipe", async () => {
+  const context = await newContext();
+  const asked = [];
+  context.on("request", (request) => asked.push(new URL(request.url()).pathname));
+  const page = await go(context);
+  await choose(page, "lv", "4");
+  check("the module is not loaded and the card not shown", [asked.some((path) => /recipe-card/.test(path)), await page.isVisible("#recipe-card"), await card(page), (await numbers(page)).rmsep.toFixed(10)], [false, false, null, "0.7921665930"]);
+  await context.route(/recipe-card\.js/, (route) => route.abort());
+  const before = await everything(page);
+  const said = await openRecipe(page, await recipeOf(page), "offline.json");
+  check("the module does not load: said, and nothing changed", [says(said, /^offline\.json was not opened: the part of the page that reads recipes could not load .*Reload the page while online\.$/), alike(await everything(page), before)], [true, true]);
+  errors.splice(0, errors.length, ...errors.filter((message) => !/ERR_FAILED|Failed to load resource|access control|could not load/i.test(message)));
+  await context.close();
+});
+
+for (const [name, run] of sections) {
+  if (option("only") && !option("only").split(",").includes(name)) continue;
+  console.log(`\n${name}`);
+  await run();
+}
+console.log("");
+check("no page logged an error", errors, []);
+await browser.close();
+close();
+if (failures) {
+  console.error(`${failures} check(s) failed`);
+  process.exit(1);
+}
+console.log("Recipe page checks passed.");

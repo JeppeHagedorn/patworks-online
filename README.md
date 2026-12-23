@@ -1003,6 +1003,45 @@ the recipe does not name: they may be the ones it is now judged on.
 `pw.openRecipe(text, { fittedSelectors: true })` opens such a recipe in a
 script all the same.
 
+### Open a recipe in the page
+
+*Open recipe…*, beside *Open analysis…*, takes the same files. A saved analysis
+belongs to its spectra and brings its results; a recipe is a method, and may
+come from other spectra. Opening one sets the controls (preprocessing, window,
+excluded variables, folds, model and number of components) and fits the model.
+A *Recipe* card above the settings then says what to know, and has *Undo* and
+*Close*. For now the page opens the recipes its controls can show: PLS, PCR and
+PLS-DA with up to 10 components, after one step of each kind in the order of
+the *Preprocessing* card. Any other is refused, naming the step and the option;
+a script can use it.
+
+- **One change, or none.** Refused, stopped (*Stop* on the card), too slow, or
+  without room for its log entries: settings, model, logs and the card of the
+  recipe before stay as they were, and the line under the buttons says why. If
+  these rows allow fewer components than the recipe has, it is refused, not
+  fitted with fewer.
+- **Other spectra** (another SHA-256, or none in the file): it opens, with notes
+  on what differs: the name of the spectra, the reference value, a window whose
+  points lie elsewhere, and what a filter of 15 points covers here. Positions in
+  another axis unit are refused; where one side does not state its unit, the
+  card asks to check it. Cut points for classes are refused for another
+  reference value. Excluded samples, batches, calibration and test rows and folds
+  given sample by sample belong to the recipe's own spectra: they are not used,
+  and the card says so.
+- **The same spectra**: its excluded samples are used too, each change logged with
+  the file's name. Calibration and test rows chosen in the page stay; where the
+  recipe had others, the card offers to show them in *Calibration/test*.
+- **Batches**: a whole-batch design needs batches here; without them single rows
+  are left out, with a note. On other spectra with batches these are kept whole.
+- **Blind mode**: hidden test results stay hidden. After a lock, the test results
+  of a recipe's model that was not seen here are held back until you lock it.
+  The blind-mode log in a recipe is not taken over.
+- **Undo** puts back the settings and exclusions from before the recipe opened last
+  (logged, not erased). It is off once a setting is another, and on again when
+  that is put back.
+
+`web/recipe-card.js` does this; it is loaded with the first recipe.
+
 ### The page and the API
 
 The page and a script fit with the same code: `web/fit-core.js` makes the
@@ -6460,7 +6499,8 @@ curation and its log, the study's
 SHA-256 (and, for JCAMP-DX or SPC files with a table, their names), the app
 and build ids, and every cross-validation and test
 prediction at full precision (while blind, without the test RMSEP, bias and
-R²). *Open analysis…* restores it, refits, and reports whether every saved
+R²). *Open analysis…* restores it (a recipe is opened with *Open recipe…*, see
+*Open a recipe in the page*), refits, and reports whether every saved
 prediction still matches, naming both builds if they differ, and lists any
 setting it ignored as invalid. A file made from another revision of the data
 is refused, and so is one whose settings cannot be fitted (nothing changes).
@@ -6738,6 +6778,7 @@ node tools/check_wasm.mjs
 ```bash
 node tools/check_batches.mjs
 node tools/check_batches_page.mjs   # needs Playwright and its Chromium
+NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs
@@ -6931,6 +6972,16 @@ node tools/check_glucose.mjs
   away nothing speaks of them), a split chosen in the
   page, exclusions, one batch, a batch per row, blind mode, offline use,
   the split map with its table and the batches in the exported files, PLS-DA, Model checks, Compare and Monitoring; and beer before and after, without any of it.
+- `tools/check_recipe_page.mjs` holds *Open recipe…*: without a browser, 1500
+  chains of the page's own steps come back from a recipe's JSON as the same
+  controls and steps, and what the controls cannot show is refused with its step
+  and option; in a browser, recipes the page wrote open with its numbers, bit
+  for bit, and recipes of `pw.recipe()` with those of `pw.crossValidate` and
+  `pw.evaluate` (1e-12 relative; beer's RMSEP is 0.7921665930). Then other
+  spectra and the notes about them, every refusal, a stop, a fit that is too slow
+  or has too few rows and a full storage (each compared with everything the page
+  showed and stored before), Undo, blind mode, batches, classes, a press while the result
+  comes, texts of a file as text, and the card from 390 to 1194 px.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
@@ -7141,7 +7192,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
