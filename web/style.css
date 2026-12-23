@@ -112,13 +112,20 @@ input[type="number"], select, button {
 /* A number field shows its whole value: it is at least --digits wide and grows
    with what it holds (field-sizing), in the size its text is drawn, so a large
    axis value or a larger text size is not cut off. --chrome: padding, border
-   and the stepping arrows, which some browsers keep inside the field. Where
-   field-sizing is not known the width is fixed, so the fields that hold axis
-   values and seeds are given the room from the start. */
-input[type="number"] { --digits: 5; --chrome: 36px; width: calc(var(--digits) * 1ch + var(--chrome)); max-width: 100%; font-variant-numeric: tabular-nums; }
+   and the stepping arrows, which some browsers keep inside the field. --fit:
+   the characters the field holds (fitNumberFields in analysis.js), which gives
+   a long value its width, and room to spare, also where field-sizing is not
+   known, and in WebKit, whose field-sizing leaves out the caret's 1 px and so
+   scrolls the text by that much. Where field-sizing is not known, the fields
+   that hold axis values and seeds also have the room to type from the start. */
+input[type="number"] { --digits: 5; --chrome: 36px; --fit: 0; --room: calc(max(var(--digits) * 1ch, var(--fit) * 1.1ch + 4px) + var(--chrome)); width: var(--room); max-width: 100%; font-variant-numeric: tabular-nums; }
 @supports (field-sizing: content) {
-  input[type="number"] { field-sizing: content; width: auto; min-width: calc(var(--digits) * 1ch + var(--chrome)); }
+  input[type="number"] { field-sizing: content; width: auto; min-width: var(--room); }
 }
+/* A select narrower than the choice it shows: WebKit counts the text it hides
+   as part of the page, which then scrolls sideways (and lets no select have
+   another overflow than visible). Containment keeps it inside. */
+select { contain: layout; }
 #cv-folds { --digits: 2; }
 #window-from, #window-to { --digits: 4; }
 #cv-seed { --digits: 6; }
@@ -438,7 +445,7 @@ table.report tfoot td { white-space: normal; text-align: left; border-top: 1px s
 .split-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 4px; font-size: 13px; }
 .split-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .split-field { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; color: var(--ink-2); }
-/* The longest choice of "Distances on" is wider than an iPad in portrait. */
+/* On a phone or with large text a choice can be wider than its row. */
 .split-field select { flex: 0 1 auto; min-width: 0; }
 .split-card select, .split-card input[type="number"], .split-card input[type="text"], .split-card button { height: 44px; }
 .split-card input[type="number"] { --digits: 4; }

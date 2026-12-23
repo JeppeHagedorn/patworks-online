@@ -50,7 +50,8 @@ and only then publishes it; pull requests run the same checks without
 publishing. A separate job runs the glucose check on the same build, with the
 data from the public PATworks repository. Another runs the core of the page
 (start, beer numbers, save and open, blind mode, layout at 768 and 1024 px)
-in Playwright's WebKit. It is new and has not been seen to run, so publishing
+in Playwright's WebKit. Its first run failed nine layout checks (corrected
+since) and it has not been seen to pass yet, so publishing
 does not wait for it (a failure marks the run red, and a later push waits up
 to 10 minutes for the job to end); and WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
@@ -335,6 +336,12 @@ positive numbers such as the folds, which then took 3 for "−3") or the
 value (Safari); now such a field gets the negative number and refuses it. Text being
 composed and text dragged onto a field are left as the browser takes them.
 An emptied or unreadable window field changes nothing (it is not 0).
+
+A number field is as wide as the value it holds (`fitNumberFields` in
+`web/analysis.js`, also for values set by code and in browsers without CSS
+`field-sizing`), up to the width of its row. While you type, the field does
+not become narrower, and it grows only where the browser does that by itself;
+Enter makes it wide enough, leaving it gives it the width of its value.
 
 ## Curation
 
@@ -6153,12 +6160,19 @@ node tools/check_glucose.mjs
 - `tools/check_page_core.mjs` checks the core of the page in a few seconds:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number
-  field cuts off its value (also with large values, and with the text at
-  twice its size). `--browser=webkit` or `--browser=firefox` (or
+  field cuts off its value (also with large values, with letters 10 % wider,
+  and with the text at twice its size). Two rules of WebKit's that Chromium
+  does not have are checked in Chromium too: a number field needs 1 px for the
+  caret beside its text (2 px are asked for), and the part of its choice that a
+  narrow select hides counts as part of the page, which then scrolls sideways
+  (so every select shows its choice whole at these widths, and has
+  `contain: layout`). `--without-field-sizing` runs the same with style sheets
+  whose `field-sizing` the browser does not know, as Safari before 26.2; CI
+  runs both. `--browser=webkit` or `--browser=firefox` (or
   `PAGE_BROWSER`) runs it in another of Playwright's browsers;
   `check_page`, `check_monitor_page`, `check_recipes` and
-  `check_saved_analyses` take the same choice, but have been run in Chromium
-  only.
+  `check_saved_analyses` take the same choice, but only the last has been run
+  outside Chromium (in WebKit, by CI).
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
   `tools/fixtures/saved` (39 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds

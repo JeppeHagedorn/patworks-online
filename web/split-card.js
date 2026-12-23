@@ -43,6 +43,7 @@ function build(body) {
         "Distances on",
         element("select", { id: "split-space", "aria-label": "What the distances are measured on" }, [option("file", ""), option("model", ""), option("scores", "")]),
       ]),
+      element("span", { class: "hint", id: "split-space-model" }),
       element("label", { class: "split-field", for: "split-components", id: "split-components-field" }, [
         "Components",
         element("input", { type: "number", id: "split-components", min: "1", max: "20", step: "1", value: "5", inputMode: "numeric", "aria-label": "PCA components for the scores" }),
@@ -241,8 +242,10 @@ export function attachSplitCard(host) {
     for (const id of ["split-method", "split-test", "split-space", "split-components", "split-solver", "split-scale", "split-preview"]) $(id).disabled = locked || computing;
     const space = $("split-space");
     space.options[0].textContent = `the spectra as in the file (${s.file.cols} variables)`;
-    space.options[1].textContent = `the spectra as the model sees them (${s.model.text})`;
+    space.options[1].textContent = "the spectra as the model sees them";
     space.options[2].textContent = "their PCA scores";
+    // Beside the select, where it wraps: in the choice it was cut off on an iPad in portrait.
+    $("split-space-model").textContent = space.value === "file" ? "" : `The model sees: ${s.model.text}.`;
     $("split-components-field").hidden = space.value !== "scores";
     $("split-solver-field").hidden = space.value !== "scores";
     const testCount = Math.round(Number($("split-test").value));

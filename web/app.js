@@ -8,7 +8,7 @@ import * as pw from "./patworks.js";
 import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
-import { asciiMinus, acceptMinusSign } from "./analysis.js";
+import { asciiMinus, acceptMinusSign, fitNumberFields } from "./analysis.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
@@ -5383,6 +5383,7 @@ function bindControls() {
   bindClassControls();
   // Every number field (also those cards add later) takes the minus sign U+2212 as "-"; an empty or unreadable field changes nothing (it is not 0).
   acceptMinusSign(document);
+  fitNumberFields(document);
   const typedNumber = (id) => ($(id).validity?.badInput || $(id).value.trim() === "" ? NaN : Number($(id).value));
   const windowChanged = () => {
     const from = typedNumber("window-from");

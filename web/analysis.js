@@ -97,6 +97,46 @@ export function acceptMinusSign(root) {
   });
 }
 
+/**
+ * Tell the style sheet how many characters each number field in the document
+ * holds (--fit, see style.css), so that a field is as wide as its value also
+ * in a browser without CSS field-sizing: at the start, for fields added later,
+ * and when a value is set by code. A field being typed in keeps its width: it
+ * is fitted on Enter (wider only) and when it is left. Then, and to become
+ * narrower, it waits a moment, so that what a finger or pointer is pressing
+ * does not move away under it. The width is in the field's own characters, so
+ * it follows the text size by itself.
+ */
+export function fitNumberFields(document) {
+  const isNumber = (node) => node?.tagName === "INPUT" && node.type === "number";
+  const fitted = (field) => Number(field.style.getPropertyValue("--fit"));
+  const later = (field) =>
+    setTimeout(() => {
+      if (field !== document.activeElement && field.value.length !== fitted(field)) field.style.setProperty("--fit", field.value.length);
+    }, 300);
+  const fit = (field) => {
+    const more = field.value.length - fitted(field);
+    if (more > 0) field.style.setProperty("--fit", field.value.length);
+    else if (more < 0) later(field);
+  };
+  const fitIn = (root) => (isNumber(root) ? [root] : root.getElementsByTagName?.("input") ?? []);
+  const fitAll = (roots) => roots.forEach((root) => [...fitIn(root)].filter(isNumber).forEach(fit));
+  const fields = document.defaultView.HTMLInputElement.prototype;
+  const value = Object.getOwnPropertyDescriptor(fields, "value");
+  Object.defineProperty(fields, "value", {
+    ...value,
+    set(text) {
+      value.set.call(this, text);
+      if (isNumber(this)) fit(this);
+    },
+  });
+  new MutationObserver((changes) => changes.forEach((change) => fitAll([...change.addedNodes]))).observe(document, { childList: true, subtree: true });
+  document.addEventListener("focusout", (event) => isNumber(event.target) && later(event.target));
+  document.addEventListener("change", (event) => isNumber(event.target) && event.target !== document.activeElement && fit(event.target));
+  document.addEventListener("keydown", (event) => event.key === "Enter" && isNumber(event.target) && fit(event.target));
+  fitAll([document]);
+}
+
 /** Index of the axis value nearest to `value`. */
 export function nearestIndex(axis, value) {
   let best = 0;
