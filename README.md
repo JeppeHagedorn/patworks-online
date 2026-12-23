@@ -571,6 +571,10 @@ adding only their own entries that were never stored. Questions before such
 actions are asked in the page (not a blocking dialog), and the record is
 read after the answer, inside the lock.
 
+Saved analyses opened straight after each other are opened one after the
+other, each compared with the logs that the one before it left, so that no
+entry is added twice; one that fails does not stop the next. When two tabs open
+the same file, what the first stored is left out by the second, inside the lock.
 While a saved analysis is fitted and its changes are stored, another study
 asked for (a file, *Back to beer*) is opened only afterwards, and changes other
 tabs store wait; the file's changes are worked out, in the lock, from the
@@ -6601,6 +6605,7 @@ node tools/check_batches.mjs
 node tools/check_batches_page.mjs   # needs Playwright and its Chromium
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
+NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
 ```
 
@@ -6773,6 +6778,11 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
+- `tools/check_page_turns.mjs` does two things at once in the page, with the
+  worker slowed or a study's log held by another tab: the same saved analysis
+  opened twice, or in two tabs, has its entries in the logs once.
+  With `--commit=<revision>` it runs on the page of an earlier commit, where the
+  checks of what was corrected since fail.
 - `tools/check_page_core.mjs` checks the core of the page in two or three minutes:
   start, beer's reference numbers (RMSEP 0.7921665930), save and open, blind
   mode, and at 768 and 1024 px that nothing scrolls sideways and no number

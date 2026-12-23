@@ -654,7 +654,6 @@ function importLog(held, incoming, { clean, identity, from, what, ownMacs = null
   const identities = new Set(held.filter(isOwn).map(identity));
   const now = Date.now();
   const added = [];
-  let conflicts = 0;
   const covered = coveredUpTo(held);
   if (incoming !== undefined && incoming !== null && !Array.isArray(incoming)) return { problem: `its ${what} is not a list` };
   for (const raw of incoming ?? []) {
@@ -670,14 +669,13 @@ function importLog(held, incoming, { clean, identity, from, what, ownMacs = null
       kept = entry;
     } else {
       const conflict = identities.has(identity(entry));
-      if (conflict) conflicts++;
       kept = { ...entry, imported: from, ...(conflict ? { conflict: true } : {}), ...(Date.parse(entry.at) > now + FUTURE_SLACK_MS ? { ahead: true } : {}) };
     }
     out.push(kept);
     added.push(kept);
   }
   out.sort(byOrder);
-  return { log: out, added, conflicts };
+  return { log: out, added };
 }
 const exposureIdentity = (entry) => `${entry.at}|${entry.key}|${entry.how}`;
 const curationIdentity = (entry) => `${entry.at}|${entry.action}|${entry.id ?? entry.range?.join("-") ?? entry.covers?.seq ?? (entry.split ? splitDigest(entry.split.testIds) : undefined)}`;
@@ -4742,9 +4740,15 @@ function saveAnalysis() {
   return name;
 }
 
-/** Open a saved analysis: restore it, recompute, compare with the saved results. */
+/**
+ * Open a saved analysis: restore it, recompute, compare with the saved results.
+ * Files opened straight after each other are opened one after the other (each
+ * is compared with the logs the one before it left), also after one that failed.
+ */
 function openAnalysis(file) {
-  const opening = openAnalysisNow(file).finally(() => openings.delete(opening));
+  const opening = Promise.allSettled([...openings])
+    .then(() => openAnalysisNow(file))
+    .finally(() => openings.delete(opening));
   openings.add(opening);
   return opening;
 }
@@ -5080,6 +5084,10 @@ async function openAnalysisNow(file) {
   const build = () => {
     const fresh = readRecord(info().key, { fresh: true });
     if (fresh) holdRecord(combine(fresh, heldRecord()));
+    // What another tab took from the same file since is in the log now: not added twice.
+    const unknownTo = (log) => ((held) => (entry) => !held.has(contentOf(entry)))(new Set(log.map(contentOf)));
+    importedCuration.added = importedCuration.added.filter(unknownTo(state.curationLog));
+    importedExposures.added = importedExposures.added.filter(unknownTo(state.exposures));
     const importedOwn = importedCuration.added.filter(isOwn);
     const base = replayCuration(mergeCurationLogs(state.curationLog, importedOwn));
     const baseIds = excludedIdsOf(base.excluded);
@@ -5153,7 +5161,7 @@ async function openAnalysisNow(file) {
   const changed = changes.length
     ? `Opening it changed the curation, as logged: ${changes.length > 6 ? `${changes.slice(0, 6).join(", ")} and ${changes.length - 6} more` : changes.join(", ")}.`
     : "";
-  const conflicts = importedCuration.conflicts + importedExposures.conflicts;
+  const conflicts = [...importedCuration.added, ...importedExposures.added].filter((entry) => entry.conflict).length;
   const logNote = conflicts
     ? ` ${conflicts} entr${conflicts > 1 ? "ies" : "y"} of its logs differ from this browser's entries of the same time; this browser's are kept, the file's are added beside them and marked.`
     : "";
