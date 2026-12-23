@@ -184,6 +184,20 @@ fn rebuild<M: LatentModel>(model: &M, gaps: &[(usize, usize)]) -> Vec<f64> {
 }
 
 impl<M: LatentModel> Gapped<M> {
+    /// A model fitted without these options, for the methods that take rows
+    /// with gaps: "pmp" needs nothing more, "tsr" raises
+    /// `patworks:missing:CovarianceNotStored`.
+    pub fn of(model: M) -> Self {
+        Gapped {
+            model,
+            options: MissingOptions::default(),
+            imputation: None,
+            completed: None,
+            warnings: Vec::new(),
+            factor: OnceLock::new(),
+        }
+    }
+
     /// Fit with `fit`, after imputing the gaps of `x` with the models of
     /// `inner` when the options ask for it. `check` makes the checks that
     /// come before the imputation.

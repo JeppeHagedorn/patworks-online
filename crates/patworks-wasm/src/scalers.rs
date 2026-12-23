@@ -4,7 +4,7 @@
 //! binding: they are preprocessing steps (`Preprocessor`, `resolveSteps`).
 //! Options arrive checked by `web/patworks.js` and are checked again here.
 
-use super::{js_error, matrix_of, whole};
+use super::{js_error, matrix_of, whole, JsError};
 use patworks_core::fitted_scalers::{
     FittedGroupCenter, FittedImputer, GroupCenter, GroupLabels, ImputerOptions,
 };

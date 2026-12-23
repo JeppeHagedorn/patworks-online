@@ -2,7 +2,7 @@
 //! (`CARSSelector`, `MCUVESelector`, `SPASelector` fitted on a dataset). As
 //! pipeline steps they go through the chains of `plsfam.rs`.
 
-use crate::{js_error, matrix_of};
+use crate::{js_error, matrix_of, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::supervised_pipeline::Selector;

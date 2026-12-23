@@ -3,7 +3,7 @@
 //! checked in JavaScript as `makeSplits`' arguments block checks them; the
 //! design's own checks raise PATworks' ids here. Results cross as JSON.
 
-use crate::js_error;
+use crate::{js_error, JsError};
 use patworks_core::json::Value;
 use patworks_core::split_designs::{self, Method, Options};
 use wasm_bindgen::prelude::*;

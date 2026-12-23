@@ -11,7 +11,7 @@
 //! handle stream does (an IndexShift or FractionalShift row that fails has
 //! drawn its shift first); checks made before any draw leave it unchanged.
 
-use super::{js_error, number, whole};
+use super::{js_error, number, whole, JsError};
 use patworks_core::augment::{scatter_basis, Augmenter, RandomState};
 use patworks_core::doe::{
     self, DesignDiagnostics, Factor, FactorKind, Goal, Model, ModelMatrix, ResponseSurface,

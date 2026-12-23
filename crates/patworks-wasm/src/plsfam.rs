@@ -3,7 +3,7 @@
 //! intervalSteps. Search options cross as JSON and results come back as
 //! JSON (NaN as null), since they are nested tables.
 
-use crate::{js_error, matrix_of, whole};
+use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core as core;
 use patworks_core::bias_correction::{BiasCorrection, BiasMethod, BiasOptions};
 use patworks_core::interval_pls::{

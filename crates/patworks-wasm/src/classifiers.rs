@@ -4,7 +4,7 @@
 //! strings; predicted classes come back as indices into the model's sorted
 //! classes, which cross as JSON. Matrices are flat row-major arrays.
 
-use crate::{js_error, matrix_of, whole};
+use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core as core;
 use patworks_core::class_metrics::Labels;
 use patworks_core::json::Value;

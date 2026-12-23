@@ -6,7 +6,7 @@
 //! JSON results write a non-finite number as
 //! `{"$f": "NaN" | "Infinity" | "-Infinity"}`; `web/patworks.js` revives it.
 
-use super::{js_error, matrix_of};
+use super::{js_error, matrix_of, JsError};
 use patworks_core as core;
 use patworks_core::json::Value;
 use patworks_core::spectral_precision::{self as sp, Labels, Model, Study};

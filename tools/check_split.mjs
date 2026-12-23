@@ -7,8 +7,9 @@
 //    extras module rebuilds the model from its state, it does not refit.
 // 2. An API call reads its arguments when it is made: a fitted pipeline
 //    disposed right after a diagnostics call, or data the caller overwrites
-//    right after any call, do not change its result, also while the extras
-//    module is still loading.
+//    right after any call, do not change its result, while the extras module
+//    is still loading as when it has loaded (a route that refits, or scores
+//    with a callback, looks at the rows again after an await).
 // 3. Extras from another build are refused with a message that says what
 //    to do.
 // 4. What the start module computes needs no extras: crossValidate of pls()
@@ -142,17 +143,48 @@ console.log("\nCalls read their arguments when made:");
     ["directStandardization fit", (pw, ds, other) => pw.directStandardization().fit({ primary: ds, secondary: other })],
     ["plsda fit", (pw, ds) => pw.pipeline(pw.snv(), pw.plsda({ components: 2 })).fit(new pw.Dataset({ ...ds, classes: Array.from(ds.y, (v) => (v > 12 ? "high" : "low")) }))],
   ];
-  for (const [name, call] of cases) {
+  // Routes that refit in JavaScript, or await a scoring function.
+  const folds = { method: "venetian", folds: 4 };
+  const gapped = (pw, ds) => new pw.Dataset({ ...ds, X: Object.assign(ds.X, { 5: NaN, 1234: NaN, [7 * ds.cols + 60]: NaN }) });
+  const em = (pw, components = 2) => pw.pipeline(pw.pls({ components, missingX: "em" }));
+  const knn = (pw, neighbors = 3) => pw.pipeline(pw.snv(), pw.knnRegression({ neighbors }));
+  const both = (pw) => pw.predictionEnsemble([pw.pipeline(pw.pls({ components: 2 })), pw.pipeline(pw.snv(), pw.pls({ components: 2 }))], { cvWeighting: true });
+  const mse = (truth, predicted) => truth.reduce((t, v, i) => t + (v - predicted[i]) ** 2, 0) / truth.length;
+  const classed = (pw, ds) => Object.assign(ds.classes, Array.from(ds.y, (v) => (v > 12 ? "high" : "low"))) && ds;
+  const holdout = [{ trainIndices: Array.from({ length: 30 }, (_, i) => i), testIndices: [30, 31, 32, 33, 34, 35] }];
+  const refitting = [
+    ['crossValidate of pls() with missingX "em", spectra with gaps', (pw, ds) => pw.crossValidate(em(pw), gapped(pw, ds), folds)],
+    ['crossValidate of plsda() with missingX "em", spectra with gaps', (pw, ds) => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2, missingX: "em" })), gapped(pw, classed(pw, ds)), folds)],
+    ['crossValidate of pls() with missingX "em" by a holdout split', (pw, ds) => pw.crossValidate(em(pw), gapped(pw, ds), { splits: holdout })],
+    ["crossValidate of pls() by a holdout split", (pw, ds) => pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), ds, { splits: holdout })],
+    ["crossValidate of pls() scored by a function", (pw, ds) => pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), ds, { ...folds, scoring: mse })],
+    ["crossValidate of knnRegression()", (pw, ds) => pw.crossValidate(knn(pw), ds, folds)],
+    ["crossValidate of kernelPls()", (pw, ds) => pw.crossValidate(pw.pipeline(pw.kernelPls({ components: 2 })), ds, folds)],
+    ["crossValidate of an ensemble", (pw, ds) => pw.crossValidate(both(pw), ds, folds)],
+    ["crossValidate of knn()", (pw, ds) => pw.crossValidate(pw.pipeline(pw.knn({ neighbors: 3 })), classed(pw, ds), folds)],
+    ['gridSearch of pls() with missingX "em", spectra with gaps', (pw, ds) => pw.gridSearch((p) => em(pw, p.components), { components: [1, 2] }, gapped(pw, ds), folds)],
+    ["randomSearch of knnRegression()", (pw, ds) => pw.randomSearch((p) => knn(pw, p.neighbors), { neighbors: [2, 3, 4] }, ds, { ...folds, numCandidates: 2 })],
+    ["plsPathSearch", (pw, ds) => pw.plsPathSearch([[], [pw.snv()]], [1, 2], ds, folds)],
+    ["plsdaPathSearch with a smoother", (pw, ds) => pw.plsdaPathSearch([[pw.gaussianSmoother()]], [1, 2], classed(pw, ds), folds)],
+    ["screenPLS", (pw, ds) => pw.screenPLS({ scatter: [null, pw.snv()] }, [1, 2], ds, folds)],
+    ["nestedValidate", (pw, ds) => pw.nestedValidate((train, inner) => pw.gridSearch((p) => em(pw, p.components), { components: [1, 2] }, train, inner), gapped(pw, ds), folds)],
+    ["permutationTest of knnRegression()", (pw, ds) => pw.permutationTest(knn(pw), ds, { numPermutations: 3, cv: folds })],
+    ["splitConformal fit", (pw, ds) => pw.splitConformal(pw.pipeline(pw.pls({ components: 2 }))).fit(ds)],
+    ["predictionEnsemble fit", (pw, ds) => both(pw).fit(ds)],
+  ];
+  for (const [name, call, loaded] of [...cases.map((c) => [...c, false]), ...[...cases, ...refitting].map((c) => [...c, true])]) {
     const outcome = async (overwrite) => {
       const pw = await fresh();
       const cal = pw.datasets.fromJSON(json).role("calibration");
-      const ds = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X), y: Float64Array.from(cal.y) });
+      if (loaded) await pw.selectSamples(cal, { count: 10 });
+      const ds = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X), y: Float64Array.from(cal.y), ids: cal.ids.slice(), classes: cal.ids.map(() => "x"), className: "class" });
       const other = new pw.Dataset({ ...cal, X: Float64Array.from(cal.X, (v, k) => v * 1.01 + 1e-3 * (k % 7)), y: Float64Array.from(cal.y) });
       const pending = call(pw, ds, other);
       if (overwrite) {
         for (const d of [ds, other]) {
           d.X.reverse();
           d.y.reverse();
+          d.classes?.reverse();
         }
       }
       try {
@@ -162,7 +194,7 @@ console.log("\nCalls read their arguments when made:");
       }
     };
     const [calm, overwritten] = [await outcome(false), await outcome(true)];
-    check(`${name}: the same result when the caller overwrites its data right after the call`, calm === overwritten && !calm.includes(":"), `${calm} / ${overwritten}`);
+    check(`${name}${loaded ? ", extras loaded" : ""}: the same result when the caller overwrites its data right after the call`, calm === overwritten && !calm.includes(":"), `${calm} / ${overwritten}`);
   }
 
   // c. The caller changes the steps a pipeline was built from, or the

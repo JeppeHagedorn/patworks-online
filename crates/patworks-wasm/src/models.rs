@@ -10,7 +10,7 @@
 //! Results cross as [`ModelsOutput`]: numbers (f64), byte codes and a JSON
 //! text, laid out as each function documents; `web/patworks.js` unpacks them.
 
-use super::{js_error, matrix_of, whole, PcrModel, PlsModel};
+use super::{js_error, matrix_of, whole, JsError, PcrModel, PlsModel};
 use crate::classification::PlsdaModel;
 use crate::classifiers::SimcaModel;
 use crate::regressors::RegressorModel;
@@ -47,7 +47,7 @@ impl ModelsOutput {
     }
 }
 
-fn out(numbers: Vec<f64>, codes: Vec<u8>, text: String) -> ModelsOutput {
+pub(crate) fn out(numbers: Vec<f64>, codes: Vec<u8>, text: String) -> ModelsOutput {
     ModelsOutput {
         numbers,
         codes,
@@ -113,14 +113,14 @@ impl PcrModel {
 
 // ------------------------------------------------------------------ PCA
 
-fn missing_of(name: &str) -> Result<Option<MissingMethod>, JsError> {
+pub(crate) fn missing_of(name: &str) -> Result<Option<MissingMethod>, JsError> {
     if name.is_empty() {
         return Ok(None);
     }
     MissingMethod::parse(name).map(Some).map_err(js_error)
 }
 
-fn number_of(v: &Value, key: &str) -> Option<f64> {
+pub(crate) fn number_of(v: &Value, key: &str) -> Option<f64> {
     v.get_ci(key).and_then(Value::as_f64)
 }
 

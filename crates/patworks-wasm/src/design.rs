@@ -10,7 +10,7 @@ use super::augment::{
     diagnostics_members, factors_of, model_members, numbers, object, parse, shaped, term_rows,
     texts,
 };
-use super::js_error;
+use super::{js_error, JsError};
 use patworks_core::design::{
     Constraint, DesignOptions, Family, Plan, Planner, RunType, Schema, SchemaFactor,
 };

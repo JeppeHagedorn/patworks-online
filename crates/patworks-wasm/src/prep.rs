@@ -6,7 +6,7 @@
 //! They are methods of the chain (`SupervisedPreprocessor`) that
 //! `web/patworks.js` fits steps with.
 
-use super::{js_error, matrix_of};
+use super::{js_error, matrix_of, JsError};
 use crate::plsfam::SupervisedPreprocessor;
 use patworks_core::error::Error;
 use patworks_core::json::Value;

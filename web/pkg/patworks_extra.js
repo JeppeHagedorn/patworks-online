@@ -4875,6 +4875,819 @@ export class FeatureScores {
     }
 }
 
+const GappedPlsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_gappedpls_free(ptr >>> 0, 1));
+/**
+ * r" `patworks.regression.PLS` of one response with its missing values.
+ */
+export class GappedPls {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(GappedPls.prototype);
+        obj.__wbg_ptr = ptr;
+        GappedPlsFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GappedPlsFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_gappedpls_free(ptr, 0);
+    }
+    /**
+     * A x rows predictions, row `a` with `a + 1` components (the scores of a
+     * row with gaps estimated anew for every count).
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    predictAll(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls_predictAll(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * A model fitted without these options: "pmp" works, "tsr" is refused
+     * for rows with gaps.
+     * @param {PlsModel} model
+     * @returns {GappedPls}
+     */
+    static of(model) {
+        _assertClass(model, PlsModel);
+        const ret = wasm.gappedpls_of(model.__wbg_ptr);
+        return GappedPls.__wrap(ret);
+    }
+    /**
+     * Fit `num_components` latent variables; `algorithm` as
+     * `PlsModel.fitAlgorithm`, `options_json` with `missingX`,
+     * `maxIterations`, `tolerance` and `storeCovariance`.
+     * @param {Float64Array} x
+     * @param {Float64Array} y
+     * @param {number} rows
+     * @param {number} cols
+     * @param {number} num_components
+     * @param {boolean} scale
+     * @param {string} algorithm
+     * @param {string} options_json
+     * @returns {GappedPls}
+     */
+    static fit(x, y, rows, cols, num_components, scale, algorithm, options_json) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(algorithm, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.gappedpls_fit(retptr, ptr0, len0, ptr1, len1, rows, cols, num_components, scale, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return GappedPls.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The plain model, for `PlsModel.fromState` in the start module.
+     * @returns {Float64Array}
+     */
+    state() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls_state(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * One prediction per row, with all components.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    predict(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls_predict(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The report of the imputation as JSON; "null" without missingX "em".
+     * @returns {string}
+     */
+    imputation() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls_imputation(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Rows x A scores, rows x p reconstruction, rows x p residuals
+     * (NaN at gaps), rows Q over the observed variables.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    diagnostics(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls_diagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The warning `patworks:missing:NotConverged`, or "". `step` names
+     * the model's place in a pipeline and `place` the fit.
+     * @param {string} step
+     * @param {string} place
+     * @returns {string}
+     */
+    notConverged(step, place) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(step, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(place, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls_notConverged(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred3_0 = r0;
+            deferred3_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * PATworks' CovarianceFactor, p x r row-major, from an SVD at
+     * each call; empty when the model keeps no covariance.
+     * @returns {Float64Array}
+     */
+    covarianceFactor() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls_covarianceFactor(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The calibration spectra with their gaps imputed, rows x p
+     * row-major; empty when the model keeps no covariance.
+     * @returns {Float64Array}
+     */
+    get completed() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls_completed(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Rows x A scores.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    transform(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls_transform(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
+const GappedPls2Finalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_gappedpls2_free(ptr >>> 0, 1));
+/**
+ * r" `patworks.regression.PLS` of several responses with its missing values
+ * r" (a raw binding, as `Pls2Model`: datasets carry one response).
+ */
+export class GappedPls2 {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(GappedPls2.prototype);
+        obj.__wbg_ptr = ptr;
+        GappedPls2Finalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GappedPls2Finalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_gappedpls2_free(ptr, 0);
+    }
+    /**
+     * Fit the rows x `responses` matrix `y` (row-major); `algorithm` is 1 or 2.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @param {Float64Array} y
+     * @param {number} responses
+     * @param {number} num_components
+     * @param {boolean} scale
+     * @param {number} algorithm_number
+     * @param {string} options_json
+     * @returns {GappedPls2}
+     */
+    static fit(x, rows, cols, y, responses, num_components, scale, algorithm_number, options_json) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_export_0);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_fit(retptr, ptr0, len0, rows, cols, ptr1, len1, responses, num_components, scale, algorithm_number, ptr2, len2);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return GappedPls2.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The plain model.
+     * @returns {Pls2Model}
+     */
+    plain() {
+        const ret = wasm.gappedpls2_plain(this.__wbg_ptr);
+        return Pls2Model.__wrap(ret);
+    }
+    /**
+     * Rows x responses predictions with all components.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    predict(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_predict(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The report of the imputation as JSON; "null" without missingX "em".
+     * @returns {string}
+     */
+    imputation() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls2_imputation(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Rows x A scores, rows x p reconstruction, rows x p residuals
+     * (NaN at gaps), rows Q over the observed variables.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    diagnostics(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_diagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The warning `patworks:missing:NotConverged`, or "". `step` names
+     * the model's place in a pipeline and `place` the fit.
+     * @param {string} step
+     * @param {string} place
+     * @returns {string}
+     */
+    notConverged(step, place) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(step, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(place, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_notConverged(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred3_0 = r0;
+            deferred3_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * PATworks' CovarianceFactor, p x r row-major, from an SVD at
+     * each call; empty when the model keeps no covariance.
+     * @returns {Float64Array}
+     */
+    covarianceFactor() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls2_covarianceFactor(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The calibration spectra with their gaps imputed, rows x p
+     * row-major; empty when the model keeps no covariance.
+     * @returns {Float64Array}
+     */
+    get completed() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedpls2_completed(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Rows x A scores.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    transform(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedpls2_transform(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
+const GappedPlsdaFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_gappedplsda_free(ptr >>> 0, 1));
+/**
+ * r" `patworks.classification.PLSDA` with its missing values.
+ */
+export class GappedPlsda {
+
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(GappedPlsda.prototype);
+        obj.__wbg_ptr = ptr;
+        GappedPlsdaFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        GappedPlsdaFinalization.unregister(this);
+        return ptr;
+    }
+
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_gappedplsda_free(ptr, 0);
+    }
+    /**
+     * The report of the imputation as JSON; "null" without missingX "em".
+     * @returns {string}
+     */
+    imputation() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedplsda_imputation(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * Rows x A scores, rows x p reconstruction, rows x p residuals
+     * (NaN at gaps), rows Q over the observed variables.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    diagnostics(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_diagnostics(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The warning `patworks:missing:NotConverged`, or "". `step` names
+     * the model's place in a pipeline and `place` the fit.
+     * @param {string} step
+     * @param {string} place
+     * @returns {string}
+     */
+    notConverged(step, place) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(step, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(place, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_notConverged(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred3_0 = r0;
+            deferred3_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export_1(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * PATworks' CovarianceFactor, p x r row-major, from an SVD at
+     * each call; empty when the model keeps no covariance.
+     * @returns {Float64Array}
+     */
+    covarianceFactor() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedplsda_covarianceFactor(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The calibration spectra with their gaps imputed, rows x p
+     * row-major; empty when the model keeps no covariance.
+     * @returns {Float64Array}
+     */
+    get completed() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.gappedplsda_completed(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayF64FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export_1(r0, r1 * 8, 8);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Rows x A scores.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    transform(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_transform(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Rows x classes softmax of minus the centroid distances.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    predictProba(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_predictProba(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Minus the distances (rows x classes), or d1 - d2 (rows x 1) with two
+     * classes.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    decisionFunction(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_decisionFunction(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * A model fitted without these options, as `GappedPls.of`.
+     * @param {PlsdaModel} model
+     * @returns {GappedPlsda}
+     */
+    static of(model) {
+        _assertClass(model, PlsdaModel);
+        const ret = wasm.gappedplsda_of(model.__wbg_ptr);
+        return GappedPlsda.__wrap(ret);
+    }
+    /**
+     * Fit the class labels `labels_json`; the other arguments as
+     * `PlsdaModel.fit`, and `options_json` as `GappedPls.fit`.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {number} cols
+     * @param {string} labels_json
+     * @param {number} num_components
+     * @param {boolean} scale
+     * @param {number} algorithm_number
+     * @param {string} options_json
+     * @returns {GappedPlsda}
+     */
+    static fit(x, rows, cols, labels_json, num_components, scale, algorithm_number, options_json) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(labels_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(options_json, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_fit(retptr, ptr0, len0, rows, cols, ptr1, len1, num_components, scale, algorithm_number, ptr2, len2);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return GappedPlsda.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The plain model.
+     * @returns {PlsdaModel}
+     */
+    plain() {
+        const ret = wasm.gappedplsda_plain(this.__wbg_ptr);
+        return PlsdaModel.__wrap(ret);
+    }
+    /**
+     * The nearest class of every row (index into `classes`), as numbers.
+     * @param {Float64Array} x
+     * @param {number} rows
+     * @param {string} missing
+     * @returns {ModelsOutput}
+     */
+    predict(x, rows, missing) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_export_0);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(missing, wasm.__wbindgen_export_0, wasm.__wbindgen_export_2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.gappedplsda_predict(retptr, this.__wbg_ptr, ptr0, len0, rows, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return ModelsOutput.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+
 const GridSearchRunFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_gridsearchrun_free(ptr >>> 0, 1));
@@ -13669,6 +14482,9 @@ function __wbg_get_imports() {
         const len1 = WASM_VECTOR_LEN;
         getDataViewMemory0().setInt32(arg0 + 4 * 1, len1, true);
         getDataViewMemory0().setInt32(arg0 + 4 * 0, ptr1, true);
+    };
+    imports.wbg.__wbg_setrow_330da102a4bb9346 = function(arg0, arg1) {
+        getObject(arg0).row = arg1;
     };
     imports.wbg.__wbindgen_copy_to_typed_array = function(arg0, arg1, arg2) {
         new Uint8Array(getObject(arg2).buffer, getObject(arg2).byteOffset, getObject(arg2).byteLength).set(getArrayU8FromWasm0(arg0, arg1));

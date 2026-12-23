@@ -4,7 +4,7 @@
 //! summaries, and the screening of many PLS pipelines (screenPLS) one
 //! pipeline at a time with its ranking. Results cross as JSON (NaN as null).
 
-use crate::{js_error, matrix_of, whole};
+use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core as core;
 use patworks_core::acquisition::{self, AcquisitionMethod};
 use patworks_core::json::Value;

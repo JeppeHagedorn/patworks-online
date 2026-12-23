@@ -4,7 +4,7 @@
 //! of `Preprocessor.portable()` or `SupervisedPreprocessor.portable()`;
 //! `web/patworks.js` checks the arguments and writes the manifest.
 
-use super::{js_error, matrix_of, MlrModel, PcrModel, PlsModel};
+use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, PlsModel};
 use patworks_core::export_model::{model_stages, verifier, Domain, Final, Program};
 use patworks_core::json::Value;
 use patworks_core::outliers::Latent;

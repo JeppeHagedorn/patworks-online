@@ -147,6 +147,9 @@ jobs:
       # ---- wave 8: models
       - name: PCA options, PLS algorithms, linear diagnostics and more sample diagnostics against their references
         run: node tools/check_models.mjs
+      # wave 10: missing values inside pls() and plsda(), and on every route that refits
+      - name: Missing values in fits, predictions, searches and exports, without a leak between folds
+        run: node tools/check_missing.mjs
       # wave 9: PATworks' own independent references, in six numerical regimes
       - name: The engine against PATworks' independent grid
         run: node tools/check_grid.mjs
