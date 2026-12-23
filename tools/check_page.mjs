@@ -2986,8 +2986,9 @@ const ownHows = (record) => (record?.exposures ?? []).filter((e) => !e.imported)
   await context.close();
 }
 
-// Locking while a newer fit is pending logs the model whose results were on
-// screen at the lock, then the new one when it arrives.
+// Locking while a newer fit is pending would log the model just left: it is
+// refused, with the reason, and nothing is logged or shown. Once the new model
+// is on screen, Lock logs that one alone.
 const raceContext = await browser.newContext();
 const race = await raceContext.newPage();
 race.on("pageerror", (error) => errors.push(`race: ${error.message}`));
@@ -2998,14 +2999,18 @@ await race.evaluate(() => {
   const scatter = document.getElementById("pre-scatter");
   scatter.value = "none";
   scatter.dispatchEvent(new Event("change")); // a new fit starts in the worker
-  document.getElementById("reveal").click(); // locked before it returns
+  document.getElementById("reveal").click(); // pressed before it returns
 });
+const raceSaid = await race.textContent("#file-status");
+await idle(race);
+const raceRefused = [raceSaid, await race.$$eval("#blind-status li", (items) => items.length), await race.textContent("#tile-rmsep")];
+await race.evaluate(() => document.getElementById("reveal").click());
 await idle(race);
 const raceLog = await race.$$eval("#blind-status li", (items) => items.map((item) => item.textContent));
 check(
-  "blind: a lock during a pending fit logs the model on screen, then the new one",
-  [raceLog.length, /^SNV, 400–2250 nm, 4 LV.*: locked/.test(raceLog[0] ?? ""), /^no preprocessing, 400–2250 nm, 4 LV.*: seen after locking/.test(raceLog[1] ?? "")],
-  [2, true, true],
+  "blind: a lock during a pending fit is refused with the reason, with nothing logged or shown; pressed again, it logs the new model alone",
+  [...raceRefused, raceLog.length, /^no preprocessing, 400–2250 nm, 4 LV.*: locked/.test(raceLog[0] ?? ""), (await race.textContent("#tile-rmsep")) !== "hidden"],
+  ["Not locked: the model for the last change is still being fitted. Lock once it is on screen.", 0, "hidden", 1, true, true],
 );
 await raceContext.close();
 

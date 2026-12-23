@@ -549,7 +549,12 @@ current: a hide is never lost (an owed hide is also kept in the tab's
 `sessionStorage`, a quota of its own, so a reload keeps it; reveals are
 not kept there: one lost on a reload is pressed again, and a duplicated
 tab, which copies `sessionStorage`, can only hide again), and a reveal
-stands only when it is the latest such change. Owed changes are tried
+stands only when it is the latest such change. The log entry of such a reveal
+is kept even so: when the page is hidden or closed while another tab still holds
+the study's log, its own entries that wait to be stored are written beside the
+record, in `…:held:v4`, which needs no lock, and every tab and the next start
+take them in, once each. The study is then hidden, its log says that it was
+locked, and *Lock* is pressed again. Owed changes are tried
 again after every fit and before the tab is hidden, until they are stored.
 The limits: a hide that could not be stored (storage full) is forgotten
 when its tab is closed, and the storage warning says so ("the test set is
@@ -714,7 +719,9 @@ being opened, or one that cannot be fitted yet), whose entry says so and names
 the settings; the first model drawn includes it, and one made in another tab
 meanwhile. (If that model is drawn before the decision is stored, the entry
 names the model, which is then fitted again.) Until the first model of a study is on screen there is nothing to
-lock, and *Lock* says that; switching blind mode off waits for it too. For a
+lock, and *Lock* says that; switching blind mode off waits for it too. Both are
+also refused, with the reason, while the model for the last change is being
+fitted: the entry would name the model you had just left. For a
 file with a split chosen in the page the log counts as running once it runs
 for the file or for a split of it. Exclusions decided
 while the test set has never been shown are not exposures. *Blind again*
@@ -6788,7 +6795,8 @@ node tools/check_glucose.mjs
   worker slowed or a study's log held by another tab: the same saved analysis
   opened twice, or in two tabs, has its entries in the logs once; of a split and
   an exclusion, a restore or a saved analysis that cross, one is refused with the
-  reason and none is lost.
+  reason and none is lost; Lock and blind mode off leave their entry also when
+  the page is left before the log is free, and wait for a fit under way.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
 - `tools/check_page_core.mjs` checks the core of the page in two or three minutes:

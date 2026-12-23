@@ -5,7 +5,10 @@
 //   - a split applied or left while a decision about a sample or a range, or a
 //     saved analysis, is under way, and the reverse: one of them is refused
 //     with a reason, never lost. Two decisions still run beside each other, and
-//     two files still queue.
+//     two files still queue;
+//   - Lock, or blind mode off, and the page left before its log was free: the
+//     entry is there afterwards. Either during a fit: refused, as it would name
+//     the model just left.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs [--browser=webkit] [--commit=<revision>] [--only=<words of a section>]
 //
@@ -310,6 +313,99 @@ section("a split against exclusions and files", async () => {
     await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 2, null, { timeout: 15000 }).catch(() => {});
     await idle(page);
     check("two samples excluded one after the other while the log is held up: both are", await excluded(page), ["C7", "C9"]);
+    await context.close();
+  }
+});
+
+// ---------------------------------------------------------------- Lock and blind mode off
+section("Lock, or blind mode off, before the log is free or the fit is done", async () => {
+  const outcome = async (page) => [await text(page, "tile-rmsep"), await page.isChecked("#blind")];
+  const how = (page) => page.evaluate(() => globalThis.patworksPage.logLines("blind").map((line) => /^(.*?, (\d+) LV, .*): ([a-z ]+), /.exec(line)?.slice(2, 4).join(" LV: ") ?? line));
+  const aside = (page) => page.evaluate(() => (JSON.parse(localStorage.getItem("patworks-online:beer:held:v4") ?? "{}").exposures ?? []).map((entry) => entry.how));
+  for (const [what, press, entry] of [["Lock", "reveal", "locked"], ["blind mode off", "blind", "blind mode switched off"]]) {
+    for (const [away, leave] of [
+      ["the page reloaded", async (page) => (await page.reload(), page)],
+      ["the tab closed and another opened", async (page) => {
+        const context = page.context();
+        await page.close();
+        return openPage(context);
+      }],
+    ]) {
+      const context = await newContext();
+      let page = await openPage(context);
+      await page.check("#blind");
+      await idle(page);
+      const held = await holder(context, "beer");
+      await click(page, press);
+      const shown = await text(page, "tile-rmsep");
+      page = await leave(page);
+      await page.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
+      const kept = await aside(page);
+      await held.release();
+      await ready(page);
+      const seen = [await outcome(page), await how(page)];
+      check(`${what} while another tab holds the log, ${away}: hidden again, and the entry is in the log`, [shown, kept, ...seen], ["0.792", [entry], ["hidden", true], [`4 LV: ${entry}`]]);
+      await click(page, "reveal");
+      await idle(page);
+      const record = (await stored(page))[0].map((line) => JSON.parse(line).how);
+      check("... pressed again, both are stored, each once", [await outcome(page), record], [["0.792", true], [entry, "locked"]]);
+      await context.close();
+    }
+  }
+  {
+    // The very first Lock: there is no record yet to keep the entry beside.
+    const context = await newContext();
+    const held = await holder(context, "beer");
+    const page = await openPage(context);
+    await click(page, "blind");
+    await click(page, "reveal");
+    await page.reload();
+    await page.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
+    const seen = [await outcome(page), await how(page)];
+    await held.release();
+    await idle(page);
+    await page.waitForFunction(() => localStorage.getItem("patworks-online:beer:logs:v4"), null, { timeout: 10000 }).catch(() => {});
+    check("the first Lock of this browser, the page reloaded before there is a record: hidden, the entry in the log, and stored once", [...seen, (await stored(page))[0].map((line) => JSON.parse(line).how)], [["hidden", true], ["4 LV: locked"], ["locked"]]);
+    await context.close();
+  }
+  {
+    // Only hidden for a while: what was kept beside the record is not there twice once the write has its turn.
+    const context = await newContext();
+    const page = await openPage(context);
+    await page.check("#blind");
+    await idle(page);
+    const held = await holder(context, "beer");
+    await click(page, "reveal");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+      delete document.visibilityState;
+    });
+    const kept = await aside(page);
+    await held.release();
+    await idle(page);
+    const record = await page.evaluate(() => { const { blind, revealed } = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")); return { blind, revealed }; });
+    check("Lock while another tab holds the log, the page hidden and shown again: locked, with one entry", [kept, await outcome(page), await how(page), (await stored(page))[0].length, record], [["locked"], ["0.792", true], ["4 LV: locked"], 1, { blind: true, revealed: true }]);
+    await context.close();
+  }
+  for (const [what, press, refusal, entry] of [
+    ["Lock", "reveal", "Not locked: the model for the last change is still being fitted. Lock once it is on screen.", "locked"],
+    ["blind mode off", "blind", "Blind mode is still on: the model for the last change is still being fitted. Switch it off once it is on screen.", "blind mode switched off"],
+  ]) {
+    const context = await newContext();
+    const page = await openPage(context);
+    await page.check("#blind");
+    await idle(page);
+    await slow(page, { hold: true });
+    await page.selectOption("#lv", "5");
+    await click(page, press);
+    const during = [await text(page, "file-status"), await how(page), await outcome(page)];
+    await slow(page);
+    await idle(page);
+    const after = [await text(page, "tile-lv"), await outcome(page), await how(page)];
+    await click(page, press);
+    await idle(page);
+    check(`${what} while 5 LV are fitted and 4 are on screen: refused with the reason; afterwards it names the 5`, [during, after, await how(page), (await outcome(page))[0] !== "hidden"], [[refusal, [], ["hidden", true]], ["5", ["hidden", true], []], [`5 LV: ${entry}`], true]);
     await context.close();
   }
 });

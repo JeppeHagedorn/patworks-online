@@ -865,6 +865,10 @@ function readRecord(studyKey = info().key, { fresh = false } = {}) {
   } catch {
     aside = null;
   }
+  // (Kept aside before there was any record: a first Lock, say, whose write never got its lock. See keepUnstored.)
+  if (!record && [aside?.exposures, aside?.curation].some((log) => Array.isArray(log) && log.length)) {
+    record = { generation: 0, version: 0, resetAt: null, audit: true, blind: false, revealed: false, blindGen: 0, hasBlindGen: true, exposures: [], curation: [] };
+  }
   for (const more of [v3 !== parsed ? v3 : null, aside]) {
     if (!record || !more || typeof more !== "object") continue;
     const moreExposures = extra(more.exposures, cleanEntry, exposureIdentity, record.exposures);
@@ -1243,6 +1247,23 @@ const owedHides = () =>
     return isHiddenState(resolveBlind(key, stored, studyRecords.get(key))) && !isHiddenState(stored);
   });
 restoreOwedBlind();
+/**
+ * As the page is hidden or closed: own blind-mode entries whose write still
+ * waits for a lock (another tab holds it) are kept beside their study's record,
+ * which needs no lock: every tab, and the next start, take them in from there,
+ * once each. The blind change itself is not kept: a Lock lost so is pressed again.
+ */
+function keepUnstored() {
+  const logs = new Map([...studyRecords].map(([key, record]) => [key, record.exposures ?? []]));
+  if (study?.info) logs.set(info().key, state.exposures);
+  for (const [key, log] of logs) {
+    const own = unstoredOwn(log, key);
+    if (!own.length) continue;
+    const said = failedWrites.has(asideKey(key));
+    // (No room for them either: the storage warning is about the record, which is tried again.)
+    if (!keepAside({ exposures: own, curation: [] }, key) && !said) failedWrites.delete(asideKey(key));
+  }
+}
 
 /**
  * saveNow, in its turn. What is to be stored is taken when this is called:
@@ -1754,6 +1775,11 @@ function lockAndReveal() {
     $("file-status").textContent = "Not locked: no model is on screen yet. Lock once it is fitted.";
     return;
   }
+  // The entry names the model on screen, which is the one the person just left.
+  if (computing) {
+    $("file-status").textContent = "Not locked: the model for the last change is still being fitted. Lock once it is on screen.";
+    return;
+  }
   const wasHidden = testHidden();
   state.revealed = true;
   blindAgain = false;
@@ -1773,9 +1799,11 @@ function concealOutputs() {
 }
 
 function setBlind(on) {
-  // As for Lock: while the first fit of a study is under way there is no model yet that its entry could name.
-  if (!on && !result && computing && testHidden()) {
-    $("file-status").textContent = "Blind mode is still on: no model is on screen yet. Switch it off once it is fitted.";
+  // As for Lock: its entry names the model on screen, and while a fit is under way there is none yet, or the one just left.
+  if (!on && computing && testHidden()) {
+    $("file-status").textContent = result
+      ? "Blind mode is still on: the model for the last change is still being fitted. Switch it off once it is on screen."
+      : "Blind mode is still on: no model is on screen yet. Switch it off once it is fitted.";
     updateBlind();
     return;
   }
@@ -7039,6 +7067,7 @@ function bindControls() {
     if (failedWrites.size && study?.info) saveLogs();
     retryHeldElsewhere();
     if (owedBlind.size) flushOwedBlind();
+    keepUnstored();
   };
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
   window.addEventListener("pagehide", retry);
