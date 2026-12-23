@@ -19,6 +19,9 @@
 //    that refits runs a step that holds a fitted model (VIPSelector,
 //    SRSelector: its selection saw the held-out rows). No classifier's result
 //    changes when the numeric references are shuffled: it never sees them.
+//    With the table's refusals off, a step that learns from numbers still
+//    fails before a classifier. Every object of the engine that a refit makes
+//    is freed, also in a fold that fails.
 // 3. Declared. web/contract.js says what every step learns and needs, and which
 //    route takes it. Complete: every step of the engine and every model has an
 //    entry, and every exported function that refits is a route. True: the facts
@@ -362,7 +365,9 @@ const FAILS = {
   ])),
   "ensemble(cvWeighting)": async (f) => {
     const fitted = await pw.predictionEnsemble([failingTemplate("kernelPls", f), chain([], MODELS.pcr)], { cvWeighting: true, seed: 5 }).fit(f.data);
-    return [outputs(await fitted.predict(f.data)), fitted.cvErrors, fitted.memberWeights];
+    const answer = [outputs(await fitted.predict(f.data)), fitted.cvErrors, fitted.memberWeights];
+    fitted.dispose();
+    return answer;
   },
   ...Object.fromEntries([["", inRange()], [", SNIPBaseline", inRange(STEPS.SNIPBaseline)]].flatMap(([name, steps]) => ["record", "error"].map((errorAction) => [
     `plsdaPathSearch${name}, ${errorAction}`,
@@ -645,10 +650,86 @@ check(`no classifier sees the numeric references: shuffled, they change none of 
 check("no route scores a pipeline that fit() refuses", !unfit.length, `${unfit.length}: ${unfit.slice(0, 20).join("\n         ")}`);
 check("no route that refits runs VIPSelector or SRSelector, which hold a fitted model", !leaking.length, `${leaking.length}: ${leaking.slice(0, 20).join("\n         ")}`);
 
+const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n         ")}`;
+
+{
+  // The guard behind the table: with every refusal of a step switched off, a
+  // step that learns from numbers still fails before a classifier, where the
+  // references would reach it (fitPreprocessing in patworks.js).
+  const tables = Object.values(contract.ROUTES);
+  const refusals = tables.map((r) => r.refuse);
+  const learners = Object.keys(STEPS).filter((name) => STEPS[name] && contract.declared(STEPS[name]()).response === "numeric");
+  const answers = {};
+  tables.forEach((r) => (r.refuse = r.refuse && []));
+  try {
+    for (const name of learners) {
+      const missing = [];
+      // SNIPBaseline too, so that plsda() is refitted here and not in the engine's own loop, which does not know these steps.
+      for (const model of CLASSIFIERS) for (const route of ["fit", "cv"]) missing.push([`${name} before ${model}, ${route}`, await cell(() => ROUTES[route](() => chain([STEPS[name], STEPS.SNIPBaseline], MODELS[model]), full))]);
+      missing.push([`${name}, plsdaPathSearch`, await cell(() => pw.plsdaPathSearch([[STEPS[name](), pw.snipBaseline()]], [1, 2], full, { foldIds, errorAction: "error" }))]);
+      for (const [where, c] of missing) answers[where] = c.ok ? "runs" : c.refusal.code === "INVALID_STEP" && c.refusal.id === "patworks:preprocessing:MissingResponse" ? null : `${c.refusal.code}: ${c.refusal.message.slice(0, 120)}`;
+    }
+  } finally {
+    tables.forEach((r, k) => (r.refuse = refusals[k]));
+  }
+  const through = Object.entries(answers).filter(([, answer]) => answer !== null);
+  check(`with the table's refusals off, the ${learners.length} steps that learn from numbers still fail before a classifier with MissingResponse (${Object.keys(answers).length} cases)`, learners.length > 0 && !through.length, `${through.length}: ${through.slice(0, 20).map(([where, answer]) => `${where}: ${answer}`).join("\n         ")}`);
+}
+{
+  // Every object of the engine that a refit makes is freed by it: the memory
+  // of the engine is not the browser's to collect in time. Counted per class,
+  // as wasm-bindgen makes (__wrap) and frees them.
+  const classes = {};
+  const undo = [];
+  for (const file of ["patworks_wasm.js", "patworks_extra.js"]) {
+    for (const [name, c] of Object.entries(await import(`../web/pkg/${file}`))) {
+      if (typeof c !== "function" || !c.prototype?.free || !c.__wrap) continue;
+      const count = (classes[name] ??= { made: 0, freed: 0 });
+      const { __wrap: wrap } = c;
+      const { free } = c.prototype;
+      c.__wrap = (ptr) => (count.made++, wrap(ptr));
+      c.prototype.free = function () {
+        count.freed++;
+        return free.call(this);
+      };
+      undo.push(() => ((c.__wrap = wrap), (c.prototype.free = free)));
+    }
+  }
+  const wrong = [];
+  /** One run: every object it makes is freed; at least `least` of one class besides the steps' own. */
+  const balanced = async (where, run, least = 0) => {
+    const before = structuredClone(classes);
+    await cell(run);
+    const made = Object.entries(classes).map(([name, { made, freed }]) => [name, made - before[name].made, freed - before[name].freed]);
+    for (const [name, m, f] of made) if (m !== f) wrong.push(`${where}: ${m} ${name} made, ${f} freed`);
+    if (!made.some(([name, m]) => !/Preprocessor/.test(name) && m >= least)) wrong.push(`${where}: no class of the engine is made ${least} times, so its models are not counted`);
+  };
+  try {
+    for (const model of Object.keys(MODELS)) {
+      const make = () => template("SNIPBaseline", model);
+      // Splits that are no partition: every regression model is refitted here, none in the engine's own loop.
+      if (CLASSIFIERS.includes(model)) await balanced(`crossValidate of ${model}, 3 folds`, () => ROUTES.cv(make, full), 3);
+      else await balanced(`crossValidate of ${model}, 6 splits`, () => pw.crossValidate(make(), full, { splits: overlapping }), 6);
+    }
+    await balanced("plsdaPathSearch", () => FIXED["plsdaPathSearch(second candidate)"]("SNIPBaseline"), 3);
+    await balanced("permutationTest", () => ROUTES.perm(() => template("SNIPBaseline", "kernelPls"), full), 3);
+    await balanced("gridSearch", () => ROUTES.grid(() => template("OSC", "pls"), full), 3);
+    await balanced("ensemble(cvWeighting)", () => FAILS["ensemble(cvWeighting)"](FAILING.fit));
+    // A fold that fails after its model or its steps were fitted.
+    for (const [kind, f] of Object.entries(FAILING)) {
+      const of = f.folds["several rows"];
+      for (const [name, run] of Object.entries(FAILS)) await balanced(`${name}, a fold that fails (${kind})`, () => run(f, "several rows", of));
+    }
+  } finally {
+    undo.forEach((restore) => restore());
+  }
+  const counted = Object.entries(classes).filter(([, { made }]) => made);
+  check(`every object of the engine that a refit makes is freed: ${counted.map(([name, { freed }]) => `${name} ${freed}`).join(", ")}`, counted.length > 0 && !wrong.length, wrongOnes(wrong));
+}
+
 // ------------------------------------------------------------ 3. as declared (web/contract.js)
 
 const facts = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/step_facts.json", "utf8"));
-const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n         ")}`;
 const say = (token, table) => (token === undefined ? "no such cell" : token.startsWith("!") ? `refused, ${table[token.slice(1)]?.code}: ${table[token.slice(1)]?.message.slice(0, 150)}` : `ran, ${token}`);
 const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
 

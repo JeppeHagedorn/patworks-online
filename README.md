@@ -7053,11 +7053,11 @@ identifiers. Indices and fold numbers are 0-based.
   carries PATworks' warning (PATworks warns, then the model's fit fails);
   at `predict`, and in the held-out rows of a cross-validation, such a row
   stops with `NON_FINITE_OUTPUT`, which names it (PATworks warns, and the
-  model then refuses the NaN row; with a FittedImputer after OPLEC, PATworks fills the row and
-  predicts from it, which is refused here). In `bootstrapPLS` a replicate
-  that cannot correct one of its out-of-bag rows, or a row of `queryX`, is
-  a failed replicate, as in PATworks: it counts in `numFailed` and leaves
-  the intervals.
+  model then refuses the NaN row; with a FittedImputer after OPLEC, PATworks
+  fills the row and predicts from it, which is refused here). In
+  `bootstrapPLS` a replicate that cannot correct one of its out-of-bag rows,
+  or a row of `queryX`, is a failed replicate, as in PATworks: it counts in
+  `numFailed` and leaves the intervals.
 - **More regressors** (HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM,
   SPORT, SBC, DomainInvariantPLS, MultiBlockRegressor, PredictionEnsemble):
   one response each (PATworks' KernelPLS, LSSVM, LocallyWeightedPLS,
