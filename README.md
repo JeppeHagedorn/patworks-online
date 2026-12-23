@@ -22,7 +22,7 @@ interactive plots.
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2579 kB (899 kB gzipped) and 531 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`). Both are downloaded once and kept for offline use: installing the offline copy downloads 1149 kB of gzipped WebAssembly and 58 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.6-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA, whose bindings come later, 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped). |
+| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2684 kB (937 kB gzipped) and 541 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`). Both are downloaded once and kept for offline use: installing the offline copy downloads 1187 kB of gzipped WebAssembly and 59 kB of gzipped bindings (sizes of 2026-12-23). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.8-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA, whose bindings come later, 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -3608,6 +3608,127 @@ in about 15 ms; on a 786 × 2729 matrix (the glucose study's size) Gaussian
 noise takes about 0.3 s, ScatterShift and GaussianBroadening 0.15 s,
 FractionalShift 0.3 s.
 
+<!-- ---- wave 11: experimental plans and the design space -->
+## Experimental plans and the design space: `design`, `designSpaceMC`
+
+Ports of `patworks.doe.design` and `patworks.doe.designSpaceMC`, in the
+engine and the JavaScript API (the extras module); the page has no controls
+for them yet. A complete example, from the plan to the design space, is in
+[docs/SCRIPT_RECIPES.md](docs/SCRIPT_RECIPES.md#a-designed-experiment-plan-run-sheet-fit-design-space).
+
+```js
+const factors = pw.doe.factorSchema(["Temperature", "pH", "Time"], { bounds: [[20, 80], [4, 8], [10, 50]] });
+const plan = await pw.doe.design(factors, { family: "d-optimal", numRuns: 14, model: "quadratic", numStarts: 100, centerPoints: 2 });
+const sheet = pw.doe.planRunSheet(plan);              // in the order to run it; exportPlan(plan, "csv") for a file
+const model = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, y, { model: "quadratic" });  // y in standard order
+const ds = await pw.doe.designSpaceMC(model, [[95, 102], [null, 1.2]], { plotFactors: ["Temperature", "pH"], fixedValues: { Time: 30 } });
+ds.bestOperatingPoint;                                // settings and jointProbability
+```
+
+**`design(schema, options)`** makes a plan of one of seven families, with
+replicates, centre runs, forced runs, blocks, hard-to-change factors and a
+seeded run order. The plan has the runs in physical and coded units, ids,
+run order, blocks, run types, replicate groups, diagnostics and provenance,
+and is what `planRunSheet`, `exportPlan`, `diagnostics` and `joinSpectra`
+take. Every plan states `globalOptimumCertified: false`. PATworks leaves four
+families to MATLAB's Statistics Toolbox. They are this port's own code, from
+these sources:
+
+| Family | Source | Checked against | May differ from MATLAB |
+|---|---|---|---|
+| `fractional-factorial` | products of the letters' ±1 columns (Box, Hunter and Hunter 1978) | the rows MathWorks prints for `fracfact`: 8 × 4 and 15 of 16 × 6 | the text of the confounding table (factor names here, X1, X2 there); generators whose letters skip one ("a c ac"); a minus sign or a letter twice in a word is refused |
+| `central-composite`, faced | the 2^p corners, then −1 and +1 on each axis (Box and Wilson 1951) | the 14 rows printed for `ccdesign(3)`, faced | nothing known |
+| `box-behnken` | Table 4 of Box and Behnken (1960) for 6, 7, 9, 10, 11, 12 and 16 factors; all pairs of factors for 3, 4 and 5 (in the paper too) and for 8, 13, 14, 15 and 17 or more, which are **not in the paper**: there only PATworks' run count supports the construction | PATworks' run counts, a second reading of the paper, the one row MathWorks prints | the order of the rows, which could not be checked; with 11 factors the paper leaves the sign of its half fractions open, +1 is used here |
+| `d-optimal` | row exchange (Fedorov 1972; Cook and Nachtsheim 1980) from random starts | exhaustive search, Hadamard's bound, another search | the plan of a seed; a start runs here until no exchange helps, `candexch` stops after 10 passes |
+
+What to know before using one:
+
+- **Use 100 starts for a D-optimal plan that will be run.** The default is
+  PATworks' 10, which often miss the best plan: in the checks they stay
+  within 2 % in D-efficiency. `provenance.startsAtBest` counts the starts
+  that ended at the plan returned, but agreement proves nothing: with three
+  factors and 14 runs, 8 of 10 starts agreed on a plan that 1,000 starts
+  improve.
+- **A Box-Behnken plan needs a centre run for a quadratic model**
+  (`centerPoints: 1` or more): without one the model is one short of full
+  rank. With 9 factors the paper repeats three blocks, so the 120 runs have
+  96 distinct settings.
+- **A faced central composite is not rotatable.** A rotatable one needs runs
+  outside the bounds, which PATworks does not offer.
+- **Settings are compared exactly**, as in PATworks. For bounds with
+  decimals the middle of the default D-optimal grid, a `centerPoints` run and
+  a centre typed in `forcedRuns` can differ by a rounding step ([3.6, 29.9]:
+  16.75 and 16.750000000000004; [4.67, 7.89]: 6.28 and 6.279999999999999).
+  They are then no replicates of each other, and `avoidDuplicates` does not
+  see them as equal. This happens for about 1 in 100 such bounds with
+  `centerPoints` and 1 in 4 with `forcedRuns`. To avoid it, declare the
+  levels as [low, middle, high] and give the centre in `forcedRuns` with the
+  same middle.
+- `constraint` gets all runs at once as row objects and returns one boolean
+  per run. It can take corners out of a factorial; the diagnostics show what
+  is left.
+
+**`designSpaceMC(model, specs, options)`** simulates future runs at every
+point of a grid over one or two factors, from the fitted response surfaces
+and their residual covariance, and returns the share that meets every
+specification (`jointProbability`), each one (`marginalProbability`), the
+settings where the joint share is at least `minProbability`
+(`inDesignSpace`), mean and spread of the simulated values, and the best
+point. Grids are `{ X, rows, cols }` with the second factor in rows and the
+first in columns. `mode` is "predictive" (one future run) or "mean" (the
+expected response).
+
+- A probability P from B draws has a standard error of √(P(1 − P)/B): 0.004
+  at P = 0.9 with the default 5,000 draws. Two seeds then differ by about
+  0.006.
+- Responses of one model are drawn jointly, with DFE − q + 1 degrees of
+  freedom for q responses. With too few for that they are drawn
+  independently, and `warnings` says so. `warnings` also says when a spread
+  or mean does not exist (2 or fewer degrees of freedom).
+- Responses of **separate models are always drawn independently, without a
+  warning**, as in PATworks. When the results of the same runs are
+  correlated, fit them as one model with several responses; otherwise the
+  joint probability ignores the correlation.
+- The grid covers the whole range of the plotted factors, settings that a
+  `constraint` of `design` took out of the plan included; the model
+  extrapolates there. Leave them out with the same function:
+  `constraint(ds.gridTable)`.
+- It assumes that the model is right. It is not a proof of quality for a
+  regulator.
+
+**Progress and stopping.** Both call `onProgress({ stage, done, total })`
+several times a second and wait for it; throwing from it ends the run. They
+compute on the calling thread, so call them in a worker, as the script cell
+does (its Stop button ends them too). Before the first report a search
+prepares its candidates in one piece, 1.3 s for the largest set below.
+
+Times in WebAssembly (Node, one core of a shared machine, 2026-12-23):
+
+| | |
+|---|---|
+| D-optimal, quadratic, 3 factors, 14 runs, 1,000 starts | 0.05 s |
+| 4 factors, 18 runs, 1,000 starts | 0.25 s |
+| 5 factors, 26 runs, 1,000 starts | 1.8–2.3 s |
+| 6 factors, 729 candidates, 32 runs, 100 starts | 0.8–1.2 s |
+| 8 factors, 6,561 candidates, 55 runs, per start | 0.2 s |
+| 9 factors, 19,683 candidates, 65 runs, per start | 1.1–1.4 s |
+| 46,656 candidates, 28 terms, 35 runs, 10 starts | 7.7 s |
+| 32,768 candidates, 121 terms, 130 runs, 1 start | 19 s |
+| Design space 41 × 41, 5,000 draws, two responses | 0.3–0.6 s |
+| Design space 251 × 251, 500 draws, two responses | 1.3 s |
+
+Checked by `tools/check_doe.mjs` against PATworks' own tests of the two
+functions (`DOEDesignTest`, `DOEBudgetBoundaryTest`, the design-space tests
+of `MonteCarloSuiteTest` and `AxisAndBugFixesTest`) and against an
+independent NumPy/SciPy reference (`tools/make_doe_reference.py`): published
+rows; Latin hypercubes and run orders from NumPy's uniform draws, blocks and
+whole plots included; the determinants of D-optimal plans, computed in the
+check from the runs returned; the design space from NumPy's normal draws in
+the same order (equal counts) and, with 40,000 draws, against the exact t
+probabilities (within 4.5 standard errors). The same fixtures run natively in
+`tests/doe_reference.rs`. Nothing here was compared with MATLAB itself.
+<!-- ---- end of wave 11 -->
+
 ## Where the work happens
 
 The page's analysis runs in a dedicated Web Worker (`web/engine-worker.js`),
@@ -6084,6 +6205,7 @@ node tools/check_uncertainty.mjs
 node tools/check_readers.mjs
 node tools/check_regressors.mjs
 node tools/check_augment.mjs
+node tools/check_doe.mjs
 node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
@@ -6117,6 +6239,11 @@ node tools/check_glucose.mjs
   through the public API against PATworks' test cases and the independent
   NumPy/SciPy reference, then `augment()` on beer and timings at the
   glucose study's size.
+- `tools/check_doe.mjs` runs `design` and `designSpaceMC` through the public
+  API against PATworks' test cases, published rows and the independent
+  NumPy/SciPy reference; then every refusal, the constraint function,
+  progress and stopping, the use of a plan by the other functions, and
+  timings.
 - `tools/check_contract.mjs` runs every pipeline step before every model on
   every route of the public API (about 17,000 cells, on small synthetic
   spectra): where `crossValidate` runs, it equals refitting the pipeline by
@@ -6459,6 +6586,7 @@ node tools/check_glucose.mjs
 | `augment` | `augmentation.AddNoise`, `BaselineShift`, `SpectrumScale`, `ScatterShift`, `IndexShift`, `FractionalShift`, `GaussianBroadening`, `internal.RandomState` | Every option, padding mode and error identifier; MATLAB's `mt19937ar` stream (uniform draws bit for bit; normals by the polar method, see Differences). JS: `pw.augmentation`. |
 | `multiway` | `multiway.MultiwayPCA` | PATworks' unfolding, a centred full-SVD PCA, transform, inverse transform, diagnostics. JS: `pw.multiwayPCA()`. |
 | `doe` | `doe.modelMatrix`, `diagnostics`, `ResponseSurfaceModel`, `desirability`, `asca` | Model matrices from coded factors, OLS with Student-t intervals, rank, aliases and leverage, desirability, ASCA. `FactorSchema`, `optimizeCandidates`, `joinSpectra`, `planRunSheet`, `exportPlan` and `featureSchema` (`io.FeatureSchema`) are JavaScript. JS: `pw.doe`, `pw.featureSchema()`. |
+| `design`, `d_optimal`, `design_space` | `doe.design`, `doe.designSpaceMC` | Seven families of plans, replicates, blocks, whole plots and run orders on `mt19937ar`; the row exchange; Monte Carlo design space of joint or separate response surfaces. JS: `pw.doe.design()`, `pw.doe.designSpaceMC()`. |
 | `export_model`, `preprocess::portable` | `io.exportModel`, `io.exportBundle` | PLS, PCR and MLR pipelines as Python source, limits of the calibration rows, `verify.py`. JS: `pw.exportModel()`, `pw.exportBundle()`. |
 
 Conventions follow PATworks: samples in rows, mean-centring inside PLS and
@@ -7277,9 +7405,9 @@ identifiers. Indices and fold numbers are 0-based.
   arrays) rather than MATLAB's column-major arrays; the unfolding and the
   order of the loadings' rows are PATworks'. The PCA is always `Solver
   "full"`.
-- **Design of experiments.** `design` and `designSpaceMC` are not ported, so
-  plans are objects the caller writes: `{ schema, physicalRuns, model,
-  terms }` for `diagnostics`, `{ runIds }` for `joinSpectra`, and for
+- **Design of experiments.** A plan comes from `design` (its differences are
+  listed below) or is an object the caller writes: `{ schema, physicalRuns,
+  model, terms }` for `diagnostics`, `{ runIds }` for `joinSpectra`, and for
   `planRunSheet` and `exportPlan` the run fields too, or design's
   unrandomised defaults. `exportPlan(plan, "csv" | "json")` returns the
   text and writes no file (so no `FileExists` or `ExportFolder`); vectors
@@ -7299,6 +7427,31 @@ identifiers. Indices and fold numbers are 0-based.
   loadings take the PCA's sign convention (the largest loading positive)
   where MATLAB's follow LAPACK. ASCA levels are numbers, booleans or
   strings, in order of first appearance.
+<!-- ---- wave 11 -->
+- **`design` and `designSpaceMC`** (wave 11; no output was compared with
+  MATLAB):
+  - Four families are this port's own code; the table in *Experimental plans
+    and the design space* names their sources and what may differ.
+  - A D-optimal plan has the same criterion but another plan for a seed;
+    often the same determinant, not always. More starts help both.
+  - Latin hypercubes, and the run orders of every family but D-optimal, use
+    MATLAB's `rand` stream and are expected to equal PATworks' for a seed.
+    Not confirmed: more than 10 runs, and whether `randperm(1)` takes a draw
+    (it matters with `hardToChange`). Seeds 0 and 5489 are one stream.
+  - `designSpaceMC` uses the same method with other draws than MATLAB's
+    `mrg32k3a`.
+  - A name in `fixedValues` that is no factor, or is a plotted one, is
+    refused (`patworks:doe:FixedValues`); PATworks ignores it.
+  - The confounding table uses the factors' names, not X1, X2.
+  - Size limits (`patworks:doe:TooLarge`): 2²³ values in the candidates or
+    the plan's model matrix, and 2·10⁹ simulated values. `blocks` and
+    `hardToChange` are checked before the search, not after it.
+  - `designSpaceMC` warns when a spread or mean does not exist
+    (`patworks:doe:UndefinedSpread`). Warnings are returned, not printed.
+  - `provenance` has camelCase names; `exportPlan` writes PATworks'.
+    `startsAtBest` and `unfinishedStarts` (D-optimal) are additions.
+    `numTries` means `numStarts`, as in PATworks.
+<!-- ---- end of wave 11 -->
 - **FeatureSchema** is a fitted object with `transform` and
   `transformMetadata`, not a pipeline step (a fitted pipeline already
   refuses any other axis exactly). A dataset contributes its axis and axis
@@ -7756,6 +7909,12 @@ identifiers. Indices and fold numbers are 0-based.
   MultiwayPCA of a synthetic batch array, a quadratic response surface,
   design diagnostics, desirability and ASCA; read by
   `tests/augment_reference.rs` and `tools/check_augment.mjs`.
+- `crates/patworks-core/tests/fixtures/doe_patworks.json` is transcribed by
+  `tools/extract_doe_fixtures.py` from PATworks' tests of `design` and
+  `designSpaceMC` (each case quotes its MATLAB lines), and
+  `doe_reference.json` is written by `tools/make_doe_reference.py` (NumPy,
+  SciPy, from the papers and definitions); both are read by
+  `tests/doe_reference.rs` and `tools/check_doe.mjs`.
 - `crates/patworks-core/tests/fixtures/scalers_patworks.json` is transcribed
   by `tools/extract_scalers_fixtures.py` from PATworks' tests of the scalers,
   normalizationReport, GroupCenter and FittedImputer (each case quotes its

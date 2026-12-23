@@ -1205,6 +1205,60 @@ print(`reorder: restored exactly ${back.X.every((v, k) => v === test.X[k])}`);
 try { await (await pw.featureSchema().fit(cal)).transform(reversed); } catch (e) { print(`strict: ${e.code} (${e.details.id})`); }
 ```
 
+## A designed experiment: plan, run sheet, fit, design space
+
+- A D-optimal plan of 14 runs in three factors with a corner that cannot be run, 100 starts, two centre runs, and the settings of the first runs in the order to run them; the plan as a CSV file.
+- A quadratic response-surface model of two results. The results here are made up in the script; put your own in their place, one row per run in standard order.
+- The design space: at each setting, the share of simulated future runs in which both results meet their limits, and the setting where that share is largest. The simulation covers the whole rectangle; the settings that cannot be run are left out afterwards, because no run of the plan supports the model there.
+
+<!-- expect: plan: 14 runs \(2 centre runs\), 10 terms, rank 10, \d+ of 100 starts found the best plan -->
+<!-- expect: no run above 140 in Temperature \+ 10 pH: true -->
+<!-- expect: exported: 14 runs, first column RunID -->
+<!-- expect: fit: residual degrees of freedom 4 -->
+<!-- expect: design space: \d+\.\d % of the \d+ settings that can be run have a joint probability of at least 0\.9 -->
+<!-- expect: no setting in it above 140: true \(\d+ of 1681 settings left out\) -->
+<!-- expect: best: Temperature \d+(\.\d+)?, pH \d(\.\d+)?, Time 30: probability [01]\.\d{3} -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+
+// 1) The plan. More starts find better plans; 100 take a fraction of a second here.
+const factors = pw.doe.factorSchema(["Temperature", "pH", "Time"], { bounds: [[20, 80], [4, 8], [10, 50]], units: ["degC", "", "min"] });
+const allowed = (runs) => runs.map((r) => r.Temperature + 10 * r.pH <= 140); // hot and alkaline together cannot be run
+const plan = await pw.doe.design(factors, { family: "d-optimal", numRuns: 14, centerPoints: 2, model: "quadratic", numStarts: 100, constraint: allowed, seed: 1 });
+const centres = plan.runTypes.filter((t) => t === "center").length;
+print(`plan: ${plan.physicalRuns.length} runs (${centres} centre runs), ${plan.diagnostics.numTerms} terms, rank ${plan.diagnostics.rank}, ${plan.provenance.startsAtBest} of 100 starts found the best plan`);
+print(`no run above 140 in Temperature + 10 pH: ${allowed(plan.physicalRuns).every(Boolean)}`);
+
+// 2) The run sheet, in the order to run it
+const sheet = pw.doe.planRunSheet(plan);
+table(sheet.runs.slice(0, 5));
+const csv = await pw.doe.exportPlan(plan, "csv");
+print(`exported: ${csv.trim().split("\n").length - 1} runs, first column ${csv.split(",")[0]}`);
+
+// 3) The results, one row per run in standard order (as plan.physicalRuns). Made up here: replace them with yours.
+const noise = await pw.augmentation.randomState(5).normal(0, 1, 28);
+const y = factors.encode(plan.physicalRuns).map((r, i) => [
+  97 + 1.5 * r.Temperature - 0.8 * r.pH - 2 * r.Temperature ** 2 - 1.2 * r.pH ** 2 + 0.6 * r.Time + 0.15 * noise[2 * i], // assay, %
+  0.8 + 0.35 * r.Temperature + 0.15 * r.pH * r.Temperature + 0.1 * r.Time ** 2 + 0.03 * noise[2 * i + 1], //              impurity, %
+]);
+const model = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, y, { model: "quadratic" });
+print(`fit: residual degrees of freedom ${model.dfe}`);
+
+// 4) The design space: assay 95 to 102, impurity at most 1.2, at 30 minutes
+const ds = await pw.doe.designSpaceMC(model, [[95, 102], [null, 1.2]], { responseNames: ["Assay", "Impurity"], plotFactors: ["Temperature", "pH"], fixedValues: { Time: 30 }, gridSize: 41, numSimulations: 5000 });
+// The grid is the whole rectangle: keep the settings that can be run. gridTable lists pH fastest; the grids hold pH in rows and Temperature in columns.
+const settings = ds.gridTable.map((r, i) => ({ ...r, probability: ds.jointProbability.X[(i % 41) * 41 + Math.floor(i / 41)] }));
+const canRun = allowed(settings);
+const runnable = settings.filter((_, i) => canRun[i]);
+const inside = runnable.filter((r) => r.probability >= ds.minProbability);
+print(`design space: ${((100 * inside.length) / runnable.length).toFixed(1)} % of the ${runnable.length} settings that can be run have a joint probability of at least ${ds.minProbability}`);
+print(`no setting in it above 140: ${allowed(inside).every(Boolean)} (${settings.length - runnable.length} of ${settings.length} settings left out)`);
+const best = runnable.reduce((a, b) => (b.probability > a.probability ? b : a));
+print(`best: Temperature ${+best.Temperature.toFixed(2)}, pH ${+best.pH.toFixed(2)}, Time ${best.Time}: probability ${best.probability.toFixed(3)}`);
+plot.scatter({ x: inside.map((r) => r.Temperature), y: inside.map((r) => r.pH), xLabel: "Temperature, degC", yLabel: "pH", title: "Settings inside the design space that can be run" });
+```
+
 ## Scalers, PQN, normalization report, GroupCenter and FittedImputer
 
 The wave-7 preprocessing ports: column scalers (MinMax, Vast, Poisson, block scaling), PQN and band-restricted SNV in front of a 4-LV PLS (scalers that learn from the data are refitted on every training fold), a normalisation report that rejects a broken scan instead of stopping, GroupCenter with made-up lots, and interpolation of knocked-out values. SNV must give RMSECV 1.1864 and RMSEP 0.7922 as everywhere else.
