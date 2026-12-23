@@ -260,6 +260,10 @@ for (const [step, expected] of Object.entries(reference.mccv)) {
   const make = () => pw.pipeline((REFITTED[step] ?? RESHAPED[step])(), pw.pls({ components: 2 }));
   const r = await pw.mccvOutlierMap(make(), full, { numResamples: 20 });
   const errors = expected.map((_, b) => r.errors.flatMap((row) => (Number.isNaN(row[b]) ? [] : [row[b]])));
+  const fitted = await make().fit(full);
+  const cook = (await fitted.cooksDistance(full, { method: "refit" })).rows.map((row) => row.cooksDistance);
+  fitted.dispose();
+  within(`${step} in the deletion refit, Cook's distances, NumPy (relative)`, Math.max(...cook.map((v, i) => Math.abs(v / reference.deletion[step][i] - 1))), 1e-8);
   within(`${step} in mccvOutlierMap, the errors of 20 splits, NumPy`, apart(errors.flat(), expected.flat()), 1e-9);
 }
 {

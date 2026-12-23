@@ -44,6 +44,9 @@ of whole groups: g0 and g3, g1 and g4, g2 and g5.
             the 36 rows train; MATLAB's mt19937ar, seed 2300: sorted uniform
             draws), selectors and computed features too: the error of every
             left-out row.
+  deletion  the same steps: Cook's distance of every row from the steps and
+            the model refitted without it (all 36 rows predicted, over
+            3 times the residual variance).
 """
 import json
 import pathlib
@@ -276,6 +279,21 @@ def mccv(step, splits=20, trained=29):
     return out
 
 
+def deletion(step, components=2):
+    """Cook's distance by deletion: the steps and the model without each row."""
+    rows = np.arange(N)
+
+    def predictions(kept):
+        apply = step(X[kept], Y[kept], kept)
+        model = selectors.Nipals(apply(X[kept], kept), Y[kept], components)
+        return model.predict(apply(X, rows), components)
+
+    full = predictions(rows)
+    rank = components + 1
+    variance = ((full - Y) ** 2).sum() / (N - rank)
+    return [((full - predictions(np.delete(rows, i))) ** 2).sum() / (rank * variance) for i in rows]
+
+
 def alone(kept):
     """Fitted on the even rows, applied to one other row of each group."""
     train, test = np.arange(0, N, 2), np.arange(1, N, 6)
@@ -299,6 +317,7 @@ def main():
         "held": {step: held_classifiers(kept) for step, kept in held_selectors().items()},
         "alone": alone(held_selectors()),
         "intervals": {step: intervals(make) for step, make in REFITTED.items()},
+        "deletion": {step: deletion(make) for step, make in (REFITTED | RESHAPED).items()},
         "mccv": {step: mccv(make) for step, make in (REFITTED | RESHAPED).items()},
     }
     path = TOOLS.parent / "crates/patworks-core/tests/fixtures/combinations_reference.json"

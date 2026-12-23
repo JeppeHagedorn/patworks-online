@@ -21,6 +21,7 @@ use patworks_core::pipeline::Preprocessing;
 use patworks_core::sample_diagnostics::{
     sample_diagnostics, SampleDiagnosticsOptions, StudentizedResiduals,
 };
+use patworks_core::supervised_pipeline::{Chain, ChainItem};
 use patworks_core::{Mat, Mlr, Pca, Pcr, Pls, Pls2, Pls2Options, RegressionOptions};
 use serde_json::Value;
 
@@ -231,10 +232,14 @@ fn diagnostics_match_an_independent_recomputation() {
                 "{name}"
             );
         }
+        let chain = Chain {
+            items: vec![ChainItem::Steps(refit_steps.clone())],
+        };
         let plan = RefitPlan {
             x: &x_raw,
             axis: None,
-            preprocessing: &refit_steps,
+            chain: &chain,
+            groups: None,
             rows: None,
         };
         let refit = regression_influence(model, &input, &y, None, Some(&plan)).unwrap();

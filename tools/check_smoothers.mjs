@@ -738,7 +738,13 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   check("bootstrapPCA with SNIPBaseline: refitted per replicate, every replicate valid", bootPca.value?.numValid === 50, bootPca.error?.message);
   await refusedIn("batchMonitor", async () => pw.batchMonitor({ preprocessing: [pw.snv(), snip()] }), "UNSUPPORTED_PIPELINE", "batchMonitor()");
   const fittedSnip = await P(snip(), pw.pls({ components: 3 })).fit(cal);
-  await refusedIn("the deletion refit", () => fittedSnip.regressionInfluence(cal, { method: "refit" }), "UNSUPPORTED_PIPELINE", 'the deletion refit (method: "refit")');
+  // Without row 0: the steps and the model fitted on the others, all rows predicted.
+  const deleted = await outcome(() => fittedSnip.regressionInfluence(cal, { method: "refit", refitRows: [cal.ids[0]] }));
+  const without = await P(snip(), pw.pls({ components: 3 })).fit(cal.take(cal.ids.flatMap((_, i) => (i ? [i] : []))));
+  const [all, others] = [(await fittedSnip.predict(cal)).values, (await without.predict(cal)).values];
+  const squares = (a, b) => a.reduce((t, v, i) => t + (v - b[i]) ** 2, 0);
+  const cook = squares(all, others) / ((4 * squares(all, cal.y)) / (cal.rows - 4));
+  check("the deletion refit with SNIPBaseline: Cook's distance is that of the refit by hand", Math.abs((deleted.value?.paths.at(-1).rows[0].cooksDistance ?? NaN) / cook - 1) < 1e-9, deleted.error?.message);
   for (const [op, step] of [["EISC", pw.eisc()], ["OPLEC", pw.oplec()]]) {
     await refusedIn(`selectSamples with ${op}`, () => pw.selectSamples(cal, { count: 20, steps: [step] }), "INVALID_OPTION", "learns from the reference values", op);
   }

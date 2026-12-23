@@ -13164,11 +13164,13 @@ function modelInput(fitted, dataset, what, { response = false, missing = false }
   return applySteps(fitted.preprocessor, fitted.steps, dataset);
 }
 
-// The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis].
+// The engine's deletion-refit arguments: [refit, steps, raw rows, width, axis] and what the steps read besides: [groups, nuisance matrices, shapes].
 function refitArguments(fitted, dataset, method) {
-  if (method !== "refit") return [false, "[]", new Float64Array(0), 0, new Float64Array(0)];
+  const none = new Float64Array(0);
+  if (method !== "refit") return [[false, "[]", none, 0, none], [new Uint32Array(0), none, new Uint32Array(0)]];
   resolvePlan(fitted, "deletionRefit");
-  return [true, engineSteps(fitted.steps.slice(0, -1)), dataset.X, dataset.cols, Float64Array.from(dataset.axis)];
+  const { json, data, shapes, codes } = chainPayloadWithGroups(fitted.steps.slice(0, -1), dataset);
+  return [[true, json, dataset.X, dataset.cols, Float64Array.from(dataset.axis)], [codes, data, shapes]];
 }
 
 function requireLatent(fitted, what) {
@@ -13220,13 +13222,13 @@ function influenceOf(fitted, calibration, options, detector) {
   if (refitRows !== undefined && method !== "refit") throw new PatworksError("INVALID_OPTION", 'refitRows applies to method "refit" only.');
   const X = modelInput(fitted, calibration, what, { response: true });
   const rows = refitRows === undefined ? new Float64Array(0) : Float64Array.from(idPositions(calibration, refitRows, "refitRows"));
-  const [refit, steps, raw, rawCols, axis] = refitArguments(fitted, calibration, method);
+  const [refit, reads] = refitArguments(fitted, calibration, method);
   const read = readInfluence(calibration.ids, detector);
   return withExtrasModel(fitted, (model) => ({
     method,
     ...diagnosticsCall(
       "DIAGNOSTICS_FAILED",
-      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, refit, steps, raw, rawCols, axis, rows),
+      () => model.regressionInfluence(X, calibration.rows, calibration.y, counts, detector, threshold ?? NaN, ...refit, rows, ...reads),
       read,
     ),
   }));
@@ -13358,11 +13360,11 @@ Object.assign(FittedPipeline.prototype, {
     const train = order.slice(0, n);
     const others = order.slice(n);
     const yOf = (positions) => Float64Array.from(positions, (i) => (Number.isFinite(dataset.y[i]) ? dataset.y[i] : NaN));
-    const [refit, steps, raw, rawCols, axis] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
+    const [refit, reads] = refitArguments(this, method === "refit" ? dataset.take(train) : dataset, method);
     return withExtrasModel(this, (model) =>
       diagnosticsCall(
         "DIAGNOSTICS_FAILED",
-        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, refit, steps, raw, rawCols, axis),
+        () => model.sampleDiagnostics(block(train), n, yOf(train), block(others), others.length, yOf(others), confidence, 1, ...refit, ...reads),
         (v, codes, kind) => {
           const [t2Calibration, t2Prediction, q, cooksDistance, studentized, , numTraining, components, stableComponents] = v;
           const rows = new Array(dataset.rows);

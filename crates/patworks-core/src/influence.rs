@@ -40,9 +40,9 @@ use crate::matrix::{dot, Mat};
 use crate::mlr::Mlr;
 use crate::outliers::Latent;
 use crate::pcr::Pcr;
-use crate::pipeline::Preprocessing;
 use crate::pls::Pls;
 use crate::pls2::{Algorithm, Pls2, Pls2Options};
+use crate::supervised_pipeline::{check_groups, Chain, SplitChain};
 use crate::svd::svd_econ;
 
 const EPS: f64 = f64::EPSILON;
@@ -180,14 +180,16 @@ pub enum RefitModel {
     Pls2 { scale: bool, algorithm: Algorithm },
 }
 
-/// `Method="refit"`: the raw calibration rows, the preprocessing that
-/// produced the model's input from them, and the rows to delete (`None`:
-/// every row; PATworks `RefitRows`, here 0-based).
+/// `Method="refit"`: the raw calibration rows, the steps that produced the
+/// model's input from them, the group code of each row for the steps that
+/// read one, and the rows to delete (`None`: every row; PATworks `RefitRows`,
+/// here 0-based).
 #[derive(Clone, Copy, Debug)]
 pub struct RefitPlan<'a> {
     pub x: &'a Mat,
     pub axis: Option<&'a [f64]>,
-    pub preprocessing: &'a Preprocessing,
+    pub chain: &'a Chain,
+    pub groups: Option<&'a [usize]>,
     pub rows: Option<&'a [usize]>,
 }
 
@@ -780,6 +782,8 @@ fn influence_refit(
             rows.to_vec()
         }
     };
+    check_groups(plan.groups, n)?;
+    let split = SplitChain::new(plan.chain, plan.x, plan.axis);
     let mut distance: Vec<Mat> = (0..paths)
         .map(|_| Mat::new(n, q, vec![f64::NAN; n * q]).expect("n x q"))
         .collect();
@@ -787,7 +791,7 @@ fn influence_refit(
     let mut status = vec![vec![RefitStatus::NotRequested; n]; paths];
     let mut errors = vec![None; n];
     for &row in &rows {
-        match deleted_fit(row, data, template, y, plan) {
+        match deleted_fit(row, data, template, y, &split, plan.groups) {
             Ok(part) => {
                 for path in 0..paths {
                     let (state, values) = &part[path];
@@ -834,15 +838,17 @@ fn deleted_fit(
     data: &Influence,
     template: RefitModel,
     y: &Mat,
-    plan: &RefitPlan,
+    split: &Result<SplitChain>,
+    groups: Option<&[usize]>,
 ) -> Result<Vec<(RefitStatus, Vec<f64>)>> {
     let n = data.num_samples;
     let keep: Vec<usize> = (0..n).filter(|&i| i != row).collect();
-    let (fitted, x_train) = plan
-        .preprocessing
-        .fit_transform(&plan.x.select_rows(&keep), plan.axis)
-        .map_err(|e| e.remap_rows(&keep))?;
-    let query = fitted.transform(plan.x)?;
+    let all: Vec<usize> = (0..n).collect();
+    let split = split.as_ref().map_err(Clone::clone)?;
+    // The steps learn from one response; with several they get none.
+    let response = (y.cols == 1).then_some(y.data.as_slice());
+    let (fitted, x_train) = split.fit(response, groups, &keep)?;
+    let query = split.apply(&fitted, groups, &all)?;
     if x_train.rows != keep.len() || query.rows != n {
         return Err(Error::new(
             "patworks:diagnostics:InfluenceRows",

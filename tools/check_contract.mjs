@@ -687,6 +687,7 @@ for (const s of Object.keys(STEPS)) {
  */
 const relative = (a, b) => (Object.is(a, b) || (Number.isNaN(a) && Number.isNaN(b)) ? 0 : Math.abs(a - b) / Math.max(Math.abs(b), 1e-300));
 const rmse = (predicted) => Math.sqrt(predicted.reduce((sum, v, i) => sum + (v - full.y[i]) ** 2, 0) / n);
+const deletionRows = full.ids.flatMap((_, i) => (i % 5 === 4 ? [] : [i]));
 const REFITS = {
   /** Every window with every count is a pipeline of the steps, the window and pls(). */
   intervalPLSSearch: {
@@ -715,6 +716,39 @@ const REFITS = {
         if (predicted) test.forEach((i, j) => (out[i][b] = predicted[j] - full.y[i]));
       }
       return out.flat();
+    },
+  },
+  /** Every deleted row is the pipeline fitted on the others: the squared change of all predictions over the design rank times the error variance. NaN where it cannot be fitted. */
+  influenceRefit: {
+    limit: 1e-9,
+    run: async (steps) => {
+      const make = () => pw.pipeline(...steps, pw.pls({ components: 2 }));
+      const [fitted, some] = [await make().fit(full), await make().fit(full.take(deletionRows))];
+      const r = await fitted.regressionInfluence(full, { method: "refit" });
+      const trainingRows = deletionRows.map((i) => full.ids[i]);
+      // A filter along the samples mixes the other rows into them: these rows alone.
+      const acrossRows = steps.some((step) => step.dimension === 1);
+      const { rows } = await some.sampleDiagnostics(acrossRows ? full.take(deletionRows) : full, { method: "refit", trainingRows });
+      return { numbers: [...r.paths.flatMap((path) => path.rows), ...rows.filter((row) => row.training)].map((row) => row.cooksDistance) };
+    },
+    hand: async (steps) => {
+      const deleted = async (d, counts) => {
+        const out = [];
+        for (const components of counts) {
+          const predicted = async (rows) => {
+            const fitted = await pw.pipeline(...steps, pw.pls({ components })).fit(d.take(rows));
+            const values = outputs(await fitted.predict(d));
+            fitted.dispose();
+            return values;
+          };
+          const rows = d.ids.map((_, i) => i);
+          const all = await predicted(rows);
+          const scale = ((components + 1) * all.reduce((t, v, i) => t + (v - d.y[i]) ** 2, 0)) / (d.rows - components - 1);
+          for (const i of rows) out.push(await predicted(rows.filter((k) => k !== i)).then((p) => p.reduce((t, v, k) => t + (all[k] - v) ** 2, 0) / scale, () => NaN));
+        }
+        return out;
+      };
+      return [...(await deleted(full, [1, 2])), ...(await deleted(full.take(deletionRows), [2]))];
     },
   },
 };

@@ -482,8 +482,15 @@ console.log("API");
     }
     await refusedAs(`${step.op} in batchMonitor's preprocessing`, "batchMonitor()", step, async () => pw.batchMonitor({ preprocessing: [pw.snv(), step] }));
     const f = await pw.pipeline(pw.snv(), step, pw.pls({ components: 2 })).fit(cal);
-    await refusedAs(`${step.op}: regressionInfluence, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.regressionInfluence(cal, { method: "refit" }));
-    await refusedAs(`${step.op}: cooksDistance, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.cooksDistance(cal, { method: "refit" }));
+    if (["VIPSelector", "SRSelector", "FoldPLSSelector"].includes(step.op)) {
+      // PATworks (influenceRefit) takes no step there that keeps a fitted model.
+      await refusedAs(`${step.op}: regressionInfluence, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.regressionInfluence(cal, { method: "refit" }));
+      await refusedAs(`${step.op}: cooksDistance, method "refit"`, 'the deletion refit (method: "refit")', step, () => f.cooksDistance(cal, { method: "refit" }));
+    } else {
+      // tools/check_contract.mjs has the numbers of the refit by hand.
+      const refit = await f.regressionInfluence(cal, { method: "refit", refitRows: cal.ids.slice(0, 3) });
+      truth(`${step.op}: the deletion refit selects again without the row`, refit.refitFailures.length === 0 && refit.paths[0].rows.slice(0, 3).every((r) => r.refitStatus === "ok" && r.cooksDistance > 0));
+    }
     const conditional = await f.regressionInfluence(cal);
     truth(`${step.op}: regressionInfluence (conditional) still runs`, conditional.paths[0].rows.length === cal.rows);
     f.dispose();

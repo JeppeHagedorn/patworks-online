@@ -378,7 +378,7 @@ const learnsReferences = (rest) => (s) =>
 /** Of a step a route's engine loop does not take: why, and what opens it. */
 const chainReason = (s) => (s.holdsFittedModel ? "fitted-model" : isPrep(s) ? "rows" : isFeatures(s) ? "features" : "chain");
 const chainOpens = (s) => (s.holdsFittedModel ? null : isPrep(s) ? "A3" : "A2 step 8");
-/** batchMonitor has no reference values; the deletion refit has, and only its engine takes plain steps alone. */
+/** batchMonitor has no reference values. */
 const needsReferences = (s, route) => s.response === "numeric" && route === "batchMonitor";
 const inPlain = {
   reason: (s, route) => (s.holdsFittedModel ? "fitted-model" : needsReferences(s, route) ? "no-response" : chainReason(s)),
@@ -394,7 +394,8 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  *
  *   reason    what kind of reason, for the user: "fitted-model", "labels",
  *             "no-response", "columns", "groups", "missing", "features", "chain"
- *   applies   (step, model) => boolean, on declarations
+ *   applies   (step, model, branch) => boolean, on declarations; branch is ""
+ *             outside a composite
  *   code, id  of the PatworksError
  *   message   (step, model, where)
  *   upstream  whether PATworks refuses it too
@@ -513,6 +514,19 @@ export const REFUSALS = {
     message: (s, _, where) => `${shownName(s)} is not available in ${where}, which runs plain preprocessing steps only (a port limitation; PATworks refits the whole pipeline there): it works in pipelines with fit, predict, crossValidate, gridSearch and the other routes that refit whole pipelines.`,
   },
   fittedInMccv: fittedModel("UNSUPPORTED_PIPELINE"),
+  /** PATworks takes no step here with a property Model: FoldPLSSelector has one too, though it is refitted. Inside a composite it does not see them. */
+  modelInDeletion: {
+    ...unsupported,
+    id: "patworks:diagnostics:InfluenceRefitPrefix",
+    reason: "fitted-model",
+    applies: (s, _, branch) => s.holdsFittedModel || (s.op === "FoldPLSSelector" && !branch),
+    message: (s, _, where) =>
+      s.holdsFittedModel
+        ? `${s.as} is not available in ${where}: it holds a PLS model fitted on all its data, so the deleted row would still shape its selection. Use foldPLSSelector in a branch, which is refitted without the row. (patworks:diagnostics:InfluenceRefitPrefix)`
+        : `${s.as} is not available in ${where}: PATworks takes no step there that keeps a fitted model, this one included although it is refitted without each row. In a branch it runs, there as here: featureUnion([["picked", foldPLSSelector()]]). (patworks:diagnostics:InfluenceRefitPrefix)`,
+    upstream: (_, __, branch) => !branch,
+    opens: null,
+  },
 
   // ---- the bootstraps
   rowsInBootstrap: {
@@ -743,7 +757,7 @@ export const ROUTES = {
   intervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "intervalPLSSearch()", loop: chainLoop },
   multiIntervalPLSSearch: { refits: true, model: "pls1", refuse: INTERVALS, where: "multiIntervalPLSSearch()", loop: chainLoop },
   mccvOutlierMap: { refits: true, models: LATENT, notTaken: { code: "INVALID_ESTIMATOR", id: null, message: () => "template must be a number of PLS components or a pipeline ending with pls(), pcr() or mlr()." }, refuse: ["fittedInMccv"], where: "mccvOutlierMap()", loop: chainLoop },
-  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: PLAIN_ONLY, where: 'the deletion refit (method: "refit")', loop: plain },
+  deletionRefit: { refits: true, models: LATENT, notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: () => 'method "refit" refits a fitted pls(), pcr() or mlr() pipeline.' }, refuse: ["modelInDeletion"], where: 'the deletion refit (method: "refit")', loop: chainLoop },
   batchMonitor: { refits: true, model: null, refuse: PLAIN_ONLY, where: "batchMonitor()", loop: plain },
   selectSamples: { missing: "step", model: null, refuse: ["selectedReferences", "smoothedReferences"], where: "selectSamples()" },
   preprocess: { model: null, refuse: ["filterInPreprocess", "learnerInPreprocess", "selectorInPreprocess", "smootherInPreprocess", "compoundInPreprocess"], where: "preprocess()" },
@@ -768,10 +782,10 @@ function refusalOf(route, steps, m) {
   const all = everyStep(steps);
   for (const name of ["augmenter", "gapsInPca", ...(r.refuse ?? [])]) {
     const rule = REFUSALS[name];
-    const found = all.find(({ s }) => rule.applies(s, m));
+    const found = all.find(({ s, branch }) => rule.applies(s, m, branch));
     if (!found) continue;
     const { s, at, branch } = found;
-    const field = (key) => valueOf(rule[key], s, route);
+    const field = (key) => valueOf(rule[key], s, route, branch);
     return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m))}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
   }
   return null;
