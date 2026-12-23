@@ -134,6 +134,7 @@ console.log("\nCalls read their arguments when made:");
     ["permutationTest", (pw, ds) => pw.permutationTest(pw.pipeline(pw.snv(), pw.pls({ components: 2 })), ds, { numPermutations: 5, cv: { method: "venetian", folds: 4 } })],
     ["randomizationTest", (pw, ds) => pw.randomizationTest(ds.y, ds.X.subarray(0, ds.rows), ds.X.subarray(ds.rows, 2 * ds.rows), { numPermutations: 99 })],
     ["intervalPLSSearch", (pw, ds) => pw.intervalPLSSearch(ds, { width: 200, components: [1, 2, 3], steps: [pw.snv()], folds: 4 })],
+    ["multiIntervalPLSSearch", (pw, ds) => pw.multiIntervalPLSSearch(ds, { width: 200, components: [1, 2, 3], steps: [pw.snv()], folds: 4, maxIntervals: 2 })],
     ["carsSelect", (pw, ds) => pw.carsSelect(ds, { numIterations: 10 })],
     ["mcuveSelect", (pw, ds) => pw.mcuveSelect(ds, { topK: 10, numResamples: 10 })],
     ["crossValidate with a CARS selector", (pw, ds) => pw.crossValidate(pw.pipeline(pw.carsSelector({ numIterations: 10 }), pw.pls({ components: 1 })), ds, { method: "venetian", folds: 4 })],
@@ -188,7 +189,10 @@ console.log("\nCalls read their arguments when made:");
         }
       }
       try {
-        return hash(plain(await pending));
+        const result = await pending;
+        // A search's bestEstimator is fitted last, on the rows read once more: what it predicts counts too.
+        const best = result?.bestEstimator ? await result.bestEstimator.predict(pw.datasets.fromJSON(json)) : null;
+        return hash([plain(result), plain(best)]);
       } catch (error) {
         return `${error.code}: ${error.message}`;
       }

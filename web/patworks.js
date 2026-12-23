@@ -15743,6 +15743,7 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
  */
 export function intervalPLSSearch(...args) {
   const run = async (dataset, options = {}) => {
+    dataset = stable(dataset); // the refit reads it after an await: the rows as they are at the call
     const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("intervalPLSSearch", dataset, options, SEARCH_OPTIONS, {});
     const counts = common.components;
     const scores = common.intervals.map(() => Float64Array.from(counts, () => NaN));
@@ -15783,6 +15784,7 @@ export function intervalPLSSearch(...args) {
  */
 export function multiIntervalPLSSearch(...args) {
   const run = async (dataset, options = {}) => {
+    dataset = stable(dataset); // the refit reads it after an await: the rows as they are at the call
     const multi = Object.fromEntries(MULTI_OPTIONS.filter((k) => options[k] !== undefined).map((k) => [k, options[k]]));
     const { out, common, bestCV, row, num, refit, pipelineOf } = await runIntervalSearch("multiIntervalPLSSearch", dataset, options, [...SEARCH_OPTIONS, ...MULTI_OPTIONS], multi);
     const subsets = out.records.map((r) => ({
