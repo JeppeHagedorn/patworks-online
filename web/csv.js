@@ -740,3 +740,47 @@ export function readReferenceTable(text, options = {}) {
     decimalMark: mark,
   };
 }
+
+/**
+ * A table of sample ids and their batches: an id column (headed as in a
+ * reference table) and one batch column, which is the column headed group,
+ * batch, run or lot, the one named in { group }, or the only other one beside
+ * the id and the role. Returns { ids, labels, lines, groupName }, in the
+ * table's order; an id may be there twice (batches.js batchesFromTable says
+ * what that means for the spectra on hand).
+ */
+export function readBatchTable(text, options = {}) {
+  const delimiter = options.delimiter ?? detectDelimiter(text);
+  const rows = splitCsv(text, delimiter);
+  if (rows.length < 2) throw new CsvError("INVALID_CSV", "A table of batches needs a header row and at least one more row.");
+  const header = rows[0].cells.map((h) => h.trim());
+  const lower = header.map((h) => h.toLowerCase());
+  const columns = header.map((_, j) => j).filter((j) => header[j] !== "");
+  const names = (list) => list.map((j) => header[j]);
+  const quoteList = (list) => names(list.slice(0, 5)).map((name) => `"${name}"`).join(", ") + (list.length > 5 ? `, and ${list.length - 5} more` : "");
+  const numbered = columns.filter((j) => looksNumeric(header[j]));
+  if (numbered.length >= 2) {
+    throw new CsvError("SPECTRA_NOT_TABLE", `This is a spectra file, not a table of batches: ${numbered.length} columns are headed by numbers (${header[numbered[0]]}, ${header[numbered[1]]}, …).`, { columns: numbered.length });
+  }
+  const idColumns = columns.filter((j) => REFERENCE_ID_NAMES.has(lower[j]) && header[j] !== options.group);
+  if (!idColumns.length) throw new CsvError("NO_ID_COLUMN", `A table of batches needs an id column, headed id, sample, name, file or spectrum; the headers are ${quoteList(columns) || "empty"}.`);
+  if (idColumns.length > 1) throw new CsvError("AMBIGUOUS_ID", `Several columns could hold the ids (${quoteList(idColumns)}); keep one of them, or rename the others.`, { columns: names(idColumns) });
+  const [idColumn] = idColumns;
+  const free = columns.filter((j) => j !== idColumn && lower[j] !== "role");
+  const headed = free.filter((j) => GROUP_NAMES.has(lower[j]));
+  const candidates = options.group !== undefined ? free.filter((j) => header[j] === options.group) : headed.length ? headed : free;
+  if (!candidates.length) {
+    if (options.group !== undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.group}".`, { columns: names(free) });
+    throw new CsvError("NO_BATCH_COLUMN", 'The table has no batch column: besides the id it needs one column of batch names, headed for example "batch".');
+  }
+  if (candidates.length > 1) throw new CsvError("AMBIGUOUS_GROUP", `Several columns could hold the batches (${quoteList(candidates)}); keep one, or name it with { group: "..." }.`, { columns: names(candidates) });
+  const [batchColumn] = candidates;
+  const cell = ({ cells, line }, j) => {
+    if (cells.length !== header.length) throw new CsvError("INVALID_CSV", `Line ${line} has ${cells.length} cells; the header has ${header.length}.`, { line });
+    const value = cells[j].trim().normalize("NFC");
+    if (value === "") throw new CsvError("INVALID_CSV", `Line ${line} has no ${j === idColumn ? "id" : header[j]}.`, { line });
+    return value;
+  };
+  const body = rows.slice(1);
+  return { ids: body.map((row) => cell(row, idColumn)), labels: body.map((row) => cell(row, batchColumn)), lines: body.map(({ line }) => line), groupName: header[batchColumn] };
+}

@@ -12,14 +12,24 @@
 //    "dspls", whose folds the engine fits by IKPLS 1 (observed 2e-14; the
 //    predictions are of order 1 and the four algorithms are one model for one
 //    response). Pairs of steps before pls() too: one step for every kind of
-//    contract here, every pair with --pairs.
+//    contract here, every pair with --pairs. Each count of plsdaPathSearch
+//    scores as its pipeline refitted by hand, and a view of sport() equals the
+//    same step before the model.
 // 2. Consistent. No route scores a pipeline that fit() refuses, and no route
 //    that refits runs a step that holds a fitted model (VIPSelector,
-//    SRSelector: its selection saw the held-out rows).
-// 3. The same as before. tools/fixtures/contract_golden.json holds, per cell,
+//    SRSelector: its selection saw the held-out rows). No classifier's result
+//    changes when the numeric references are shuffled: it never sees them.
+// 3. Declared. web/contract.js says what every step learns and needs, and which
+//    route takes it. Complete: every step of the engine and every model has an
+//    entry, and every exported function that refits is a route. True: the facts
+//    the engine writes about its own steps (step_facts.json, from a Rust test)
+//    equal the declaration, and each flag holds in what a fitted step does.
+//    Every cell: it runs, or it is refused with the declared code, id and words.
+// 4. The same as before. tools/fixtures/contract_golden.json holds, per cell,
 //    a hash of the numbers the route returns (of a cross-validation also its
 //    warnings and the names of the held-out groups), or "!" and the key of the
 //    refusal (code, PATworks id, message). A cell that differs fails.
+//
 //
 // The golden file is a tool for the step-by-step rewrite of the pipeline
 // contract, not a permanent law. A change that means to alter cells re-records
@@ -36,6 +46,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import * as contract from "../web/contract.js";
 import * as pw from "../web/patworks.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -66,6 +77,8 @@ const dataset = (gaps) => {
 };
 const full = dataset(false);
 const gaps = dataset(true);
+/** The same rows and classes, each with the numeric reference of another row. */
+const shuffled = new pw.Dataset({ ...full, y: full.y.map((_, i) => full.y[(7 * i + 5) % n]) });
 const { external, pure } = data;
 /** Three folds of whole groups (g0 and g3, g1 and g4, g2 and g5). */
 const foldIds = data.y.map((_, i) => 1 + (Math.floor(i / 6) % 3));
@@ -105,6 +118,7 @@ const MODELS = {
   huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), lwpls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }),
   ensemble: null, // predictionEnsemble of (the step, pls) and pcr
 };
+const CLASSIFIERS = ["plsda", "simca", "knn", "discriminantAnalysis"];
 /** pls({ algorithm }): crossValidate fits the folds by IKPLS 1. */
 const NEAR = { "pls(simpls)": 1e-12, "pls(dspls)": 1e-12 };
 
@@ -218,7 +232,7 @@ const ROUTES = {
 };
 
 const list = (step) => (STEPS[step] ? [STEPS[step]()] : []);
-const classRows = (r) => ({ results: rowsOf(r.results), failed: failedRows(r.results), bestIndex: r.bestIndex, predicted: outputs(r) });
+const classRows = (r) => ({ results: rowsOf(r.results), failed: failedRows(r.results), bestIndex: r.bestIndex, predicted: outputs(r.bestPredictions) });
 /** Whether plsdaPathSearch scored its last candidate (a failing one may only be recorded). */
 const scoredLast = (c) => c.ok && c.value.results.at(-1)[0] === "passed";
 /** The routes with one model of their own. */
@@ -232,9 +246,9 @@ const FIXED = {
     const r = await pw.plsPathSearch([list(s)], [1, 2], full, { foldIds, errorAction: "error" });
     return [rowsOf(r.results), r.bestEstimator.coef];
   },
-  plsdaPathSearch: async (s) => classRows(await pw.plsdaPathSearch([list(s)], [1, 2], full, { foldIds, errorAction: "error" })),
-  "plsdaPathSearch(refit: false)": async (s) => classRows(await pw.plsdaPathSearch([list(s)], [1, 2], full, { foldIds, refit: false })),
-  "plsdaPathSearch(second candidate)": async (s) => classRows(await pw.plsdaPathSearch([[], list(s)], [1, 2], full, { splits: kfold, refit: false })),
+  plsdaPathSearch: async (s, d = full) => classRows(await pw.plsdaPathSearch([list(s)], [1, 2], d, { foldIds, errorAction: "error" })),
+  "plsdaPathSearch(refit: false)": async (s, d = full) => classRows(await pw.plsdaPathSearch([list(s)], [1, 2], d, { foldIds, refit: false })),
+  "plsdaPathSearch(second candidate)": async (s, d = full) => classRows(await pw.plsdaPathSearch([[], list(s)], [1, 2], d, { splits: kfold, refit: false })),
   screenPLS: async (s) => {
     const r = await pw.screenPLS({ a: [list(s)[0] ?? null] }, [1, 2], full, { folds: 3, method: "groups", errorAction: "error" });
     return [r.results.map((m) => [m.numVariables, m.rmsec, m.rmsecv, m.r2CV, m.rank]), r.bestIndex];
@@ -310,6 +324,26 @@ const REPRESENTATIVES = [
 /** Folds that hold out rows of every group, so that OPLEC and GroupCenter(within) can run. */
 const rowFolds = data.y.map((_, i) => 1 + (i % 3));
 
+const viewed = async (fitted) => outputs(await fitted.predict(full));
+/** The other routes of the contract, by one call each: compared with the declaration, not recorded in the golden file. */
+const UNRECORDED = {
+  bootstrapPCA: (s) => pw.bootstrapPCA({ components: 2, steps: list(s) }, full, { numBootstraps: 50 }),
+  multiIntervalPLSSearch: (s) => pw.multiIntervalPLSSearch(full, { width: 20, components: [1], steps: list(s), foldIds, errorAction: "error" }), // the default records the refusal as a failed candidate, as PATworks does
+  randomSearch: (s) => pw.randomSearch(() => template(s, "pls"), { q: [1] }, full, { numCandidates: 1, foldIds, refit: false, errorAction: "error" }),
+  sportView: async (s) => viewed(await pw.pipeline(pw.sport({ views: [list(s)], components: [1] })).fit(full)),
+  normalizationReport: (s) => pw.normalizationReport([...list(s), pw.snv()], full, { step: list(s).length }),
+  domainInvariantPls: async (s) => (await pw.domainInvariantPls({ components: 2, preprocessing: list(s) }).fit(full, full)).predict(full),
+};
+
+/** Exported functions that fit something and are no route of the contract, by the reason. */
+const NOT_ROUTES = [
+  ["it makes the template (the route \"build\")", ["pipeline"]],
+  ["it makes a model step (its views are the route \"sportView\")", ["sport"]],
+  ["it names the options of steps and fits nothing", ["resolveSteps"]],
+  ["it runs one FoldPLSSelector, which it makes itself", ["plsSelectionWorkflow"]],
+  ["it fits an object of its own, not a pipeline or its steps", ["refitTransfer", "checkMetadataFunction"]],
+];
+
 // ------------------------------------------------------------ the timings
 
 if (flags.includes("--time")) {
@@ -351,9 +385,9 @@ if (flags.includes("--time")) {
     console.log(`  ${name.padEnd(46)} ${times[4].toFixed(1).padStart(7)} (${times[0].toFixed(1)})`);
   }
   console.log("\nSizes, bytes (gzipped)\n");
-  for (const file of ["pkg/patworks_wasm_bg.wasm", "pkg/patworks_extra_bg.wasm", "patworks.js"]) {
+  for (const file of ["pkg/patworks_wasm_bg.wasm", "pkg/patworks_extra_bg.wasm", "patworks.js", "contract.js"]) {
     const bytes = readFileSync(`${root}web/${file}`);
-    console.log(`  ${file.padEnd(46)} ${bytes.length} (${gzipSync(bytes, { level: 9 }).length})${file.endsWith("patworks.js") ? `, ${bytes.toString().split("\n").length - 1} lines` : ""}`);
+    console.log(`  ${file.padEnd(46)} ${bytes.length} (${gzipSync(bytes, { level: 9 }).length})${!file.includes("/") ? `, ${bytes.toString().split("\n").length - 1} lines` : ""}`);
   }
   process.exit(0);
 }
@@ -406,6 +440,33 @@ const wrong = [];
 /** Findings of rule 2 and of rule 1, as "step before model, route". */
 const unfit = [];
 const leaking = [];
+/** Classifiers' cells whose result changes with the numeric references. */
+const seeing = [];
+let blind = 0;
+const seesReferences = async (where, c, run) => {
+  if (!c.ok) return;
+  blind++;
+  const again = await cell(() => run(shuffled));
+  if (again.token !== c.token) seeing.push(`${where}: ${again.ok ? "another result" : `${again.refusal.code}: ${again.refusal.message.slice(0, 120)}`} with shuffled references`);
+};
+/** Each count of plsdaPathSearch's last candidate against its pipeline refitted by hand on every fold. */
+const paths = { counts: 0, wrong: [] };
+const balancedAccuracy = (labels) => {
+  const classes = [...new Set(full.classes)];
+  return classes.reduce((sum, c) => sum + labels.filter((l, i) => l === c && full.classes[i] === c).length / full.classes.filter((l) => l === c).length, 0) / classes.length;
+};
+const pathByHand = async (where, step, { results, bestIndex, predicted }, folds) => {
+  const first = results.length - 2;
+  for (const components of [1, 2]) {
+    const k = first + components - 1;
+    const [status, , pooled] = results[k];
+    const hand = await cell(() => byHand(() => chain(STEPS[step] ? [STEPS[step]] : [], () => pw.plsda({ components })), full, folds));
+    paths.counts++;
+    if ((status === "passed") !== hand.ok) paths.wrong.push(`${where}, ${components} components: ${status}, but the manual refit ${hand.ok ? "runs" : `fails (${hand.refusal.message.slice(0, 120)})`}`);
+    else if (hand.ok && Math.abs(pooled - balancedAccuracy(hand.value)) > 1e-12) paths.wrong.push(`${where}, ${components} components: scores ${pooled}, the manual refit ${balancedAccuracy(hand.value)}`);
+    else if (hand.ok && k === bestIndex && digest(predicted) !== digest(hand.value)) paths.wrong.push(`${where}, ${components} components: other labels than the manual refit`);
+  }
+};
 
 const everyRoute = async (section, step, model, d) => {
   const make = () => template(step, model);
@@ -420,6 +481,7 @@ const everyRoute = async (section, step, model, d) => {
     if (!ran.fit.ok) unfit.push(`${where}, ${route}`);
     if (HOLDS_FITTED_MODEL.includes(step)) leaking.push(`${where}, ${route}`);
   }
+  if (CLASSIFIERS.includes(model)) for (const [route, c] of Object.entries(ran)) if (route !== "build") await seesReferences(`${where}, ${route}`, c, (d) => ROUTES[route](make, d));
   const verdict = agreement(ran.cv, await cell(() => byHand(make, d, foldIds)), NEAR[model]);
   if (verdict in agree) agree[verdict]++;
   // A step holding a fitted model is refused by crossValidate alone (rule 2), and fit()'s refusals are rule 2's too.
@@ -437,6 +499,10 @@ for (const step of Object.keys(STEPS)) {
   for (const [route, run] of Object.entries(FIXED)) {
     const c = put("routes", step, route, await cell(() => run(step)));
     if (route.startsWith("plsdaPathSearch") && scoredLast(c) && !plsda.fit.ok) unfit.push(`${step} before plsda, ${route}`);
+    if (route.startsWith("plsdaPathSearch")) {
+      await seesReferences(`${step}, ${route}`, c, (d) => run(step, d));
+      if (c.ok && route !== "plsdaPathSearch") await pathByHand(`${step}, ${route}`, step, c.value, route.includes("second") ? Array.from(kfold.foldIds) : foldIds);
+    }
     if (c.ok && HOLDS_FITTED_MODEL.includes(step) && !["selectSamples", "preprocess", "fitSteps", "multiBlock"].includes(route)) leaking.push(`${step}, ${route}`);
   }
 }
@@ -449,9 +515,12 @@ for (const s of SPELLINGS) {
     const cv = put("spellings", spelled(s), `${model} cv`, await cell(() => ROUTES.cv(make, full)));
     if (model === "plsda") plsdaFits = fit.ok;
     if (cv.ok && !fit.ok) unfit.push(`${spelled(s)} before ${model}, cv`);
+    if (CLASSIFIERS.includes(model)) for (const [route, c] of Object.entries({ fit, cv })) await seesReferences(`${spelled(s)} before ${model}, ${route}`, c, (d) => ROUTES[route](make, d));
     if (cv.ok && /vipselector|srselector/i.test(s.op)) leaking.push(`${spelled(s)} before ${model}, cv`);
   }
-  const search = put("spellings", spelled(s), "plsdaPathSearch", await cell(async () => classRows(await pw.plsdaPathSearch([[], [s]], [1, 2], full, { splits: kfold, refit: false }))));
+  const searching = async (d) => classRows(await pw.plsdaPathSearch([[], [s]], [1, 2], d, { splits: kfold, refit: false }));
+  const search = put("spellings", spelled(s), "plsdaPathSearch", await cell(() => searching(full)));
+  await seesReferences(`${spelled(s)}, plsdaPathSearch`, search, searching);
   if (scoredLast(search) && !plsdaFits) unfit.push(`${spelled(s)} before plsda, plsdaPathSearch`);
 }
 for (const [name, run] of Object.entries(SAYING)) {
@@ -471,23 +540,345 @@ for (const a of REPRESENTATIVES) {
   }
 }
 
+/** The routes the golden file does not hold: { route: { step: cell } }. */
+const unrecorded = {};
+const wrongViews = [];
+for (const [route, run] of Object.entries(UNRECORDED)) {
+  unrecorded[route] = {};
+  for (const s of Object.keys(STEPS)) {
+    const c = (unrecorded[route][s] = await cell(() => run(s)));
+    if (!c.ok) continue;
+    if (HOLDS_FITTED_MODEL.includes(s) && !["normalizationReport", "domainInvariantPls"].includes(route)) leaking.push(`${s}, ${route}`);
+    if (route !== "sportView") continue;
+    const before = await cell(async () => viewed(await chain(STEPS[s] ? [STEPS[s]] : [], () => pw.sport({ views: [[]], components: [1] })).fit(full)));
+    if (before.token !== c.token) wrongViews.push(`${s}: ${before.ok ? "other predictions" : before.refusal.message.slice(0, 120)}`);
+  }
+}
+
 const tokens = Object.values(record).flatMap((rows) => Object.values(rows)).flatMap((row) => Object.values(row));
 const refused = tokens.filter((t) => t.startsWith("!")).length;
 console.log(`  ${tokens.length} cells: ${tokens.length - refused} run, ${refused} are refused with ${Object.keys(refusals).length} different messages (${seconds()})\n`);
 
 check(`crossValidate is the manual refit of every fold: bit for bit in ${agree.bits} cells, to 1e-12 in ${agree.near} (pls({ algorithm })), both refuse in ${agree.refused}`, !wrong.length, `${wrong.length}: ${wrong.slice(0, 20).join("\n         ")}`);
 check(`${REPRESENTATIVES.length ** 2} pairs of steps before pls(): bit for bit in ${pairs.bits}, both refuse in ${pairs.refused}`, !wrongPairs.length, `${wrongPairs.length}: ${wrongPairs.slice(0, 20).join("\n         ")}`);
+check(`plsdaPathSearch scores every count as the pipeline refitted by hand on every fold (${paths.counts} counts)`, !paths.wrong.length, `${paths.wrong.length}: ${paths.wrong.slice(0, 20).join("\n         ")}`);
+check(`a step in a view of sport() is that step before sport() (${Object.values(unrecorded.sportView).filter((c) => c.ok).length} steps)`, !wrongViews.length, `${wrongViews.length}: ${wrongViews.slice(0, 20).join("\n         ")}`);
+check(`no classifier sees the numeric references: shuffled, they change none of its ${blind} results`, blind > 0 && !seeing.length, `${seeing.length}: ${seeing.slice(0, 20).join("\n         ")}`);
 check("no route scores a pipeline that fit() refuses", !unfit.length, `${unfit.length}: ${unfit.slice(0, 20).join("\n         ")}`);
 check("no route that refits runs VIPSelector or SRSelector, which hold a fitted model", !leaking.length, `${leaking.length}: ${leaking.slice(0, 20).join("\n         ")}`);
 
-// ------------------------------------------------------------ 3. the same as before
+// ------------------------------------------------------------ 3. as declared (web/contract.js)
+
+const facts = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/step_facts.json", "utf8"));
+const wrongOnes = (wrong) => `${wrong.length}: ${wrong.slice(0, 30).join("\n         ")}`;
+const say = (token, table) => (token === undefined ? "no such cell" : token.startsWith("!") ? `refused, ${table[token.slice(1)]?.code}: ${table[token.slice(1)]?.message.slice(0, 150)}` : `ran, ${token}`);
+const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+
+console.log("\nThe declaration (web/contract.js)\n");
+{
+  const steps = Object.keys(contract.STEPS);
+  const missing = facts.names.filter((name) => !steps.includes(name)).concat(steps.filter((name) => !facts.names.includes(name)));
+  check(`every step of the engine has an entry in STEPS, and no other (${steps.length})`, !missing.length, missing.join(", "));
+  const tried = Object.values(STEPS).filter(Boolean).map((make) => contract.canonicalStep(make()).op);
+  check("every step is tried here", steps.every((name) => tried.includes(name)), steps.filter((name) => !tried.includes(name)).join(", "));
+  const models = Object.values(MODELS).filter(Boolean).map((make) => make().op);
+  check("every model has an entry in MODELS, and every entry is tried here", same(new Set([...models, "PredictionEnsemble"]), Object.keys(contract.MODELS)));
+  check("the models named in messages are those", contract.PIPELINE_MODELS.split(/, | or /).length === new Set(models).size && contract.REGRESSION_MODELS.split(/, | or /).length === Object.values(contract.MODELS).filter((m) => m.kind === "regression").length);
+  // An exported function that fits steps or templates names its route, or one of these reasons not to.
+  const notRoutes = NOT_ROUTES.flatMap(([, names]) => names);
+  const fitting = Object.entries(pw).filter(([, f]) => typeof f === "function" && /\bresolvePlan\(|\btemplate\.fit\(|\b(fitPreprocessing|fitChain|engineSteps|crossValidate|gridSearch|asTemplate|checkPreprocessingSteps)\(/.test(String(f))).map(([name]) => name);
+  const unknown = fitting.filter((name) => !Object.hasOwn(contract.ROUTES, name) && !notRoutes.includes(name));
+  check(`every exported function that fits steps or pipelines is in ROUTES or has a reason not to be (${fitting.length})`, !unknown.length, unknown.join(", "));
+  const gone = notRoutes.filter((name) => !fitting.includes(name));
+  check("no reason is given for a function that does not", !gone.length, gone.join(", "));
+}
+{
+  const wrong = [];
+  for (const { step: { step: op, ...options }, name, item, rowwise, response, missing, holdsFittedModel } of facts.facts) {
+    const d = contract.declared({ op, ...options });
+    const says = { name: d.op, item: d.item, rowwise: d.learns === "none" && !d.mixesRows, response: d.response === "numeric", missing: d.missing === "accepts", holdsFittedModel: d.holdsFittedModel };
+    for (const [key, value] of Object.entries({ name, item, rowwise, response, missing, holdsFittedModel })) if (value !== null && says[key] !== value) wrong.push(`${JSON.stringify({ op, ...options })}: ${key} is ${value} in the engine, ${says[key]} in STEPS`);
+  }
+  check(`STEPS says of every step, option and spelling what the engine says (${facts.facts.length} facts)`, !wrong.length, wrongOnes(wrong));
+}
+{
+  // The flags by behaviour: the output of fixed rows through the step as fitted.
+  const X0 = Array.from(full.X.subarray(0, p));
+  const more = {
+    "MSC(reference)": () => pw.msc({ reference: X0 }), "EMSC(reference)": () => pw.emsc({ reference: X0 }), "PQN(reference)": () => pw.pqn({ reference: X0 }), "FeatureModeScaler(std)": () => pw.featureModeScale({ scaling: "sample-std" }),
+    "PSplineSmoother(gcv,calibration)": () => pw.psplineSmoother({ numKnots: 12, lambda: "gcv", lambdaScope: "calibration" }), "ModifiedSincFilter(samples)": () => pw.modifiedSincFilter({ window: 11, dimension: 1 }), "GLSW(paired)": () => pw.glsw({ mode: "paired", xExternal: external, xReference: external.map((r, i) => r.map((v, j) => v + 0.01 * ((i + j) % 3))) }),
+    "MCUVESelector(groups)": () => pw.mcuveSelector({ numResamples: 20, numComponents: 2, groupField: "GroupLabels" }),
+  };
+  // Rust calls these learned though their output does not move: cautious, never wrong.
+  const CAUTIOUS = ["MSC(reference)", "EMSC(reference)"];
+  // Two sets of rows that hold rows of every group, on which OPLEC can be fitted.
+  const [some, others] = [1, 2].map((fold) => data.y.map((_, i) => i).filter((i) => rowFolds[i] !== fold));
+  const changed = (d, more) => new pw.Dataset({ ...d, ...more });
+  const [A, B] = [full.take(some), full.take(others)];
+  // OPLEC cannot be fitted on responses far from the spectra's.
+  const otherY = (name) => changed(A, { y: Float64Array.from(A.y, (v, i) => v + (name === "OPLEC" ? 0.001 : 0.3) * ((i % 5) - 2)) });
+  const otherGroups = changed(A, { groups: A.groups.map((_, i) => A.groups[(5 * i) % A.rows]) });
+  const another = (name) => (name === "OPLEC" ? otherY(name) : changed(A, { y: Float64Array.from(A.y, (_, i) => A.X[i * p + 30] + 0.05 * ((i % 3) - 1)) }));
+  const noisy = changed(A, { X: A.X.map((v, k) => (k % p < 20 ? 0.2 : 2) * v + 0.02 * Math.sin(7 * Math.floor(k / p) + 3 * (k % p))) });
+  const wrong = [];
+  let count = 0;
+  for (const [name, make] of Object.entries({ ...STEPS, ...more })) {
+    if (name === NONE || name === "Augment") continue;
+    count++;
+    const step = make();
+    const d = contract.declared(step);
+    const say = (what, declared, seen) => declared !== seen && wrong.push(`${name}: ${what} is declared ${declared}, seen ${seen}`);
+    if (d.output === "features") {
+      const [f, g] = [await pw.fitStep(step, A), await pw.fitStep(step, B)];
+      const [a, b] = [await f.transform(full), await g.transform(full)].map((r) => Array.from(r.X ?? r.values));
+      say("learns nothing", d.learns === "none", digest(a) === digest(b));
+      say("the output's columns are new", true, a.length / n !== p);
+      continue;
+    }
+    const fit = (on) => pw.pipeline(make(), pw.pls({ components: 1 })).fit(on);
+    /** The step's output for `rows`, its group codes as the fitted pipeline codes them. */
+    const through = (fitted, rows) => {
+      const h = fitted.preprocessor;
+      const names = h.prepGroupNames;
+      return Array.from(names ? h.transformGrouped(rows.X, rows.rows, Uint32Array.from(rows.groups, (g) => names.indexOf(g))) : h.transform(rows.X, rows.rows));
+    };
+    const onA = await fit(A);
+    const kept = Array.from(onA.keptColumns);
+    const shown = d.missing === "accepts" ? gaps : full;
+    const a = through(onA, shown);
+    /** Whether the step fitted on one of these datasets gives the rows another output than fitted on A. */
+    const moves = async (...sets) => {
+      let moved = false;
+      for (const on of sets) {
+        const fitted = await fit(on);
+        moved ||= digest(through(fitted, shown)) !== digest(a) || digest(Array.from(fitted.keptColumns)) !== digest(kept);
+        fitted.dispose();
+      }
+      return moved;
+    };
+    const learns = await moves(B, ...(name === "OPLEC" ? [] : [noisy]));
+    if (!CAUTIOUS.includes(name)) say("learns from its rows", d.learns !== "none", learns);
+    say("learns from the response", d.learns === "y", await moves(otherY(name), another(name)));
+    say("the response is needed", d.response === "numeric", d.learns === "y");
+    say("mixes the rows it is given", d.mixesRows, d.missing !== "accepts" && digest(a.slice((14 * a.length) / n, (15 * a.length) / n)) !== digest(through(onA, full.take([14]))));
+    say("keeps every column", d.output === "same", kept.length === p);
+    if (d.output === "subset") {
+      const onB = await fit(B);
+      say("keeps the same columns whatever it is fitted on", true, digest(kept) === digest(Array.from(onB.keptColumns)));
+      onB.dispose();
+    }
+    // Groups: other labels of the same rows give another step; at predict, the label of a row counts. (A selector may choose alike by luck.)
+    if (!(d.item === "selector" && d.rows.length)) {
+      const onG = await fit(otherGroups);
+      say("reads the rows' groups at fit", d.rows.length > 0, digest(through(onG, shown)) !== digest(a));
+      onG.dispose();
+    }
+    say("reads the rows' groups at predict", d.rows.some((f) => f.at === "fit+predict"), digest(a) !== digest(through(onA, changed(shown, { groups: Array(shown.rows).fill("g5") }))));
+    const takesGaps = await cell(() => fit(gaps));
+    say("accepts spectra with NaN", d.missing === "accepts", takesGaps.ok);
+    takesGaps.value?.dispose();
+    onA.dispose();
+  }
+  check(`each flag of STEPS holds in what the fitted step does (${count} steps and options)`, !wrong.length, wrongOnes(wrong));
+}
+{
+  // Every cell against the first refusal the table gives for it.
+  const NO_CANDIDATE = { code: "NO_SUCCESSFUL_CANDIDATES", id: "patworks:modelSelection:NoSuccessfulCandidates" };
+  const model = (name) => MODELS[name]();
+  const raw = (steps, name) => (name === "ensemble" ? { members: [{ steps: [...steps, model("pls")] }, { steps: [model("pcr")] }] } : { steps: [...steps, model(name)] });
+  const about = { got: "<got>", k: 0, what: "Member 1 of predictionEnsemble()" };
+  const plan = (t, route) => contract.planOf(t, route, about).refusal;
+  const built = (t) => (t.members ? (t.members.map(built).find(Boolean) ?? thrown(plan({ members: t.members }, "crossValidate(splits)") && plan(t.members[0], "predictionEnsemble"))) : plan(t, "build"));
+  const thrown = (r) => (r?.by === "contract" ? r : null);
+  /** The route of a column of this file. */
+  const NAMES = { fit: "fit", cv: "crossValidate", splits: "crossValidate(splits)", grid: "gridSearch", perm: "permutationTest", conformal: "splitConformal", ensemble: "predictionEnsemble", "ensemble(cvWeighting)": "predictionEnsemble" };
+  const refusalAt = (t, column) => {
+    const early = built(t);
+    if (column === "build") return early;
+    if (column === "nested") return refusalAt(t, "grid") && NO_CANDIDATE;
+    return early ?? plan(t, NAMES[column]);
+  };
+  const viaPls = (steps, route) => built(raw(steps, "pls")) ?? plan(raw(steps, "pls"), route);
+  /** The routes with one model of their own: the refusal of a list of steps. */
+  const FIXED_REFUSAL = {
+    imputedCV: (steps) => viaPls([pw.fittedImputerStep(), ...steps], "crossValidate"),
+    bootstrapPLS: (steps) => viaPls(steps, "bootstrapPLS"),
+    plsPathSearch: (steps) => viaPls(steps, "gridSearch"),
+    plsdaPathSearch: (steps) => plan(steps, "plsdaPathSearch"),
+    // The engine's refusals are a candidate's failure there: recorded, and of a lone candidate the end of the search.
+    "plsdaPathSearch(refit: false)": (steps) => (plan(steps, "plsdaPathSearch")?.by === "engine" ? NO_CANDIDATE : plan(steps, "plsdaPathSearch")),
+    "plsdaPathSearch(second candidate)": (steps) => thrown(plan(steps, "plsdaPathSearch")),
+    screenPLS: (steps) => plan(steps, "screenPLS"),
+    intervalSearch: (steps) => plan(steps, "intervalPLSSearch"),
+    mccvOutlierMap: (steps) => viaPls(steps, "mccvOutlierMap"),
+    influenceRefit: (steps) => viaPls(steps, "fit") ?? viaPls(steps, "deletionRefit"),
+    batchMonitor: (steps) => plan(steps, "batchMonitor"),
+    selectSamples: (steps) => plan(steps, "selectSamples"),
+    preprocess: (steps) => plan(steps, "preprocess"),
+    fitSteps: (steps) => (steps.length ? plan(steps, "fitSteps") : { code: "INVALID_OPTION", id: null }),
+    multiBlock: (steps) => plan(steps, "multiBlockRegressor"),
+  };
+  /** What these data (and the option "Within") do where whole groups are held out: no declaration can know it. */
+  const BY_DATA = { OPLEC: /NonPositivePathLength/, "GroupCenter(within)": /UnseenGroup/ };
+  const HELD_OUT = ["cv", "grid", "perm", "nested", "imputedCV", "plsPathSearch", "screenPLS"];
+  const outcome = (token) => (token.startsWith("!") ? refusals[token.slice(1)] : null);
+  const count = { runs: 0, declared: 0, data: 0 };
+  const wrong = [];
+  const compare = (where, token, expected, data) => {
+    const got = outcome(token);
+    if (!expected && got && data && data.test(got.message)) return void count.data++;
+    if (!expected && !got) return void count.runs++;
+    // Its own words too, where the table refuses it (a refusal the engine raises may name the fold).
+    const words = expected?.message === undefined || expected.by === "engine" || (got && expected.message.split("<got>").every((part) => got.message.includes(part)));
+    if (expected && got && expected.code === got.code && expected.id === got.id && words) return void count.declared++;
+    wrong.push(`${where}: declared ${expected ? `refused, ${expected.code} ${expected.id}: ${String(expected.message).slice(0, 110)}` : "to run"}\n             ${say(token, refusals)}`);
+  };
+  const steps = (name) => list(name);
+  for (const [row, line] of Object.entries(record.models)) {
+    const [step, name] = row.split(" | ");
+    for (const [column, token] of Object.entries(line)) compare(`${row}, ${column}`, token, refusalAt(raw(steps(step), name), column), HELD_OUT.includes(column) && BY_DATA[step]);
+  }
+  for (const [step, line] of Object.entries(record.routes)) for (const [column, token] of Object.entries(line)) compare(`${step}, ${column}`, token, FIXED_REFUSAL[column](steps(step)), HELD_OUT.includes(column) && BY_DATA[step]);
+  // With gaps: refused with NON_FINITE unless the first step fills them and the route lets them through.
+  for (const [row, line] of Object.entries(record.gaps)) {
+    const [step, name] = row.split(" | ");
+    for (const [column, token] of Object.entries(line)) {
+      const t = raw(steps(step), name);
+      const refusal = refusalAt(t, column);
+      const route = NAMES[column] ?? "gridSearch";
+      const lets = contract.planOf(t, route, about).missing;
+      const gap = { code: "NON_FINITE", id: route === "gridSearch" ? "MATLAB:validators:mustBeFinite" : null };
+      compare(`${row}, ${column} (gaps)`, token, refusal ?? (lets ? null : column === "nested" ? NO_CANDIDATE : gap));
+    }
+  }
+  for (const s of SPELLINGS) {
+    const unread = contract.canonicalStep(s).op === null ? { code: "INVALID_STEP", id: null } : null;
+    const line = record.spellings[spelled(s)];
+    for (const name of ["pls", "plsda", "knn", "cls"]) for (const column of ["fit", "cv"]) compare(`${spelled(s)} | ${name}, ${column}`, line[`${name} ${column}`], unread ?? refusalAt(raw([s], name), column), /^groupcenter$/i.test(s.op) ? /Mode must be one of/ : /oplec$/i.test(s.op) && BY_DATA.OPLEC);
+    compare(`${spelled(s)}, plsdaPathSearch`, line.plsdaPathSearch, unread ?? thrown(plan([s], "plsdaPathSearch")));
+  }
+  for (const [route, line] of Object.entries(unrecorded)) {
+    for (const [s, { token }] of Object.entries(line)) {
+      const through = contract.ROUTES[route].through;
+      compare(`${s}, ${route}`, token, through ? viaPls(steps(s), through) : plan(steps(s), route), through && BY_DATA[s]);
+    }
+  }
+  check(`every cell is as declared: ${count.runs} run, ${count.declared} are refused with the declared code, id and words, ${count.data} by these data (OPLEC, GroupCenter within)`, !wrong.length, wrongOnes(wrong));
+}
+
+{
+  // What the reasons say, for whoever reads them: the page, and the packages that open the refusals.
+  const wrong = [];
+  for (const [route, r] of Object.entries(contract.ROUTES)) {
+    if (!r.refuse || route === "build") continue;
+    for (const [name, make] of Object.entries(STEPS)) {
+      if (!make || name === "Augment") continue;
+      const step = make();
+      const { refusal } = contract.planOf(r.model === undefined ? { steps: [step, MODELS.pls()] } : [step], route);
+      if (!refusal) continue;
+      // Every route that refits refuses a held model because it is fitted; a view of sport() is refitted with its model.
+      if (HOLDS_FITTED_MODEL.includes(name) && (r.refits || route === "sportView") && refusal.reason !== "fitted-model") wrong.push(`${name}, ${route}: the reason is "${refusal.reason}", not "fitted-model"`);
+      if (name === "SpectralBandFeatures" && refusal.opens && refusal.opens !== "A4") wrong.push(`${name}, ${route}: opens with ${refusal.opens}, not with A4 (compositions)`);
+      if (contract.declared(step).response !== "numeric" && refusal.reason === "no-response") wrong.push(`${name}, ${route}: refused for want of references it does not learn from`);
+    }
+  }
+  for (const name of Object.keys(MODELS).filter((name) => name !== "ensemble")) {
+    const fitted = await pw.pipeline(MODELS[name]()).fit(full);
+    const has = typeof fitted.regressionInfluence === "function";
+    const taken = contract.planOf({ steps: fitted.steps }, "deletionRefit").refusal === null;
+    if (has !== taken) wrong.push(`${name}: a fitted pipeline has ${has ? "a" : "no"} deletion refit, the table ${taken ? "takes" : "refuses"} the model`);
+    fitted.dispose?.();
+  }
+  check("the reasons are the step's own: a fitted model, references it learns from, features (A4); the deletion refit takes the models that have one", !wrong.length, wrongOnes(wrong));
+}
+{
+  // What preprocess() returns, as README says: a promise for these steps, a dataset for the others.
+  const PROMISED = ["MinMaxScaler", "VastScaler", "PoissonScaler", "BlockScaler", "FeatureModeScaler", "PQN", "SubsetSNV", "CenteredVectorNormalizer", "ConstantBaseline", "ReferenceBaseline", "GroupCenter", "FittedImputer"];
+  const wrong = [];
+  for (const [name, make] of Object.entries(STEPS)) {
+    if (!make || !record.routes[name].preprocess || record.routes[name].preprocess.startsWith("!")) continue;
+    const returned = pw.preprocess(full, [make()]);
+    const promised = PROMISED.includes(contract.canonicalStep(make()).op);
+    if (!(returned instanceof (promised ? Promise : pw.Dataset))) wrong.push(`${name}: ${promised ? "a dataset" : "a promise"}`);
+    await returned;
+  }
+  check(`preprocess() returns a promise for the ${PROMISED.length} steps fitted in the extras module, also once it is loaded, and a dataset for the others`, !wrong.length, wrongOnes(wrong));
+}
+
+// The reasons in docs/PORTING.md: a table made from the declaration, between two markers.
+{
+  const WHY = {
+    augmenter: "an augmenter is applied to the calibration data first, with pw.augmentation.augment",
+    "fitted-model": "the step holds a model fitted on all its rows, so held-out rows would have been seen",
+    labels: "the step learns from a numeric response, and a classifier is fitted on class labels (or, for a selector, none is refitted there)",
+    "no-response": "the step learns from reference values, which the route does not have",
+    columns: "the step changes the number of variables, or chooses them anew in every refit",
+    rows: "the step reads the rows' groups or missing values, which do not reach it there",
+    features: "the step's output is a table of features, not spectra",
+    chain: "the route runs the start module's plain steps, and this one is fitted in the engine's chain",
+  };
+  const doc = `${root}docs/PORTING.md`;
+  const [START, END] = ["<!-- refusals: written by tools/check_contract.mjs --write -->", "<!-- end of refusals -->"];
+  const models = Object.entries(MODELS).filter(([name, make]) => make && !name.includes("(simpls)") && !name.includes("(dspls)"));
+  const groups = new Map();
+  /** Every step a route refuses, once per reason: the models it is before, together. */
+  for (const [route, r] of Object.entries(contract.ROUTES)) {
+    if (!r.refuse) continue;
+    const alone = r.model !== undefined;
+    for (const [name, make] of Object.entries(STEPS)) {
+      if (name === NONE || name === "Augment") continue;
+      for (const [model, last] of alone ? [["", null]] : models) {
+        const t = alone ? [make()] : { steps: [make(), last()] };
+        const about = { got: "", k: 0, what: "" };
+        if (route !== "build" && !alone && contract.planOf(t, "build").refusal) continue;
+        const { refusal } = contract.planOf(t, route, about);
+        if (!refusal || refusal.reason === "model") continue;
+        const why = [refusal.reason, refusal.upstream ? "refused too" : "runs", refusal.opens ?? "stays refused"].join(" | ");
+        const key = `${route} | ${why}`;
+        if (!groups.has(key)) groups.set(key, { route, why, steps: new Map() });
+        const { steps } = groups.get(key);
+        steps.set(name, [...(steps.get(name) ?? []), model]);
+      }
+    }
+  }
+  const merged = new Map();
+  for (const { route, why, steps } of groups.values()) {
+    // The steps refused before the same models, together.
+    const byModels = new Map();
+    for (const [name, before] of steps) byModels.set(before.join(", "), [...(byModels.get(before.join(", ")) ?? []), name]);
+    for (const [before, names] of byModels) {
+      const key = [names.join(", "), before.split(", ").length === models.length ? "any model it reaches" : before || "its own model or none", why].join(" | ");
+      merged.set(key, [...(merged.get(key) ?? []), route]);
+    }
+  }
+  const table = [
+    START,
+    "",
+    "Refused pairs of a step and a route, from `web/contract.js`. \"build\" is `pw.pipeline(...)`; a pair it refuses is not listed again for the routes behind it. A name in brackets is an option of the step.",
+    "",
+    ...Object.entries(WHY).map(([reason, text]) => `- ${reason}: ${text}`),
+    "",
+    "| Where | Steps | Before | Reason | In PATworks | Opens with |",
+    "|---|---|---|---|---|---|",
+    ...[...merged].map(([key, routes]) => `| ${routes.join(", ")} | ${key} |`),
+    "",
+    END,
+  ].join("\n");
+  const text = readFileSync(doc, "utf8");
+  const [from, to] = [text.indexOf(START), text.indexOf(END) + END.length];
+  const written = from >= 0 && text.slice(from, to) === table;
+  if (flags.includes("--write") && !written) writeFileSync(doc, from >= 0 ? text.slice(0, from) + table + text.slice(to) : `${text.trimEnd()}\n\n## Steps a route refuses, and why\n\n${table}\n`);
+  else check(`docs/PORTING.md gives these reasons (${merged.size} rows; --write writes them)`, written);
+}
+
+// ------------------------------------------------------------ 4. the same as before
 
 const goldenFile = root + "tools/fixtures/contract_golden.json";
+const recorded = new Set(tokens);
 const golden = existsSync(goldenFile) ? JSON.parse(readFileSync(goldenFile, "utf8")) : { cells: {}, refusals: {} };
 /** The file: per section the columns once, then one line of tokens per row, so that a change shows as the rows it touches. */
 const columnsOf = (rows) => [...new Set(Object.values(rows).flatMap((row) => Object.keys(row)))];
 const unpack = (section) => Object.fromEntries(Object.entries(golden.cells[section]?.rows ?? {}).map(([row, line]) => [row, Object.fromEntries(line.split(" ").map((token, k) => [golden.cells[section].columns[k], token]))]));
-const say = (token, table) => (token === undefined ? "no such cell" : token.startsWith("!") ? `refused, ${table[token.slice(1)]?.code}: ${table[token.slice(1)]?.message.slice(0, 150)}` : `ran, ${token}`);
 const changed = [];
 for (const section of new Set([...Object.keys(record), ...Object.keys(golden.cells)])) {
   const before = unpack(section);
@@ -517,7 +908,7 @@ if (flags.includes("--write")) {
           return [section, { columns, rows: Object.fromEntries(Object.entries(rows).map(([row, line]) => [row, columns.map((c) => line[c]).join(" ")])) }];
         }),
       ),
-      refusals: Object.fromEntries(Object.entries(refusals).sort(([a], [b]) => (a < b ? -1 : 1))),
+      refusals: Object.fromEntries(Object.entries(refusals).filter(([key]) => recorded.has(`!${key}`)).sort(([a], [b]) => (a < b ? -1 : 1))),
     },
     null,
     1,

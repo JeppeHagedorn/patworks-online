@@ -3,6 +3,8 @@
 // this file only slices arrays, calls the module and times it. It has no DOM
 // dependency, so tools/check_wasm.mjs runs the same code under Node.
 
+import { BATCH_UNITS, batchScores, bestByUnit, equalBatchScales } from "./batches.js";
+
 const now = () => performance.now();
 
 /** Array of rows -> { data: Float64Array (row-major), rows, cols }. */
@@ -871,6 +873,37 @@ export function keptRanges(axis, excluded) {
   return runs;
 }
 
+/** Folds made by the caller (whole batches), checked: one number per row of the model, 0 to K - 1, every fold with rows. */
+function suppliedFolds(ids, n) {
+  if (ids.length !== n) throw new Error(`${ids.length} fold numbers for ${n} calibration rows of the model.`);
+  const used = new Set(ids);
+  if (used.size < 2) throw new Error("Cross-validation needs at least two folds.");
+  for (let fold = 0; fold < used.size; fold++) if (!used.has(fold)) throw new Error(`The folds are not numbered 0 to ${used.size - 1}: fold ${fold} has no rows.`);
+  return Uint32Array.from(ids);
+}
+
+/** The batches of settings.batches and the unit, checked; null without batches. `cal`: the codes of the rows of the model. */
+function batchSettings({ batches, unit }, nAll, nTest, included) {
+  if (!batches) {
+    if (unit !== undefined) throw new Error("A scoring unit needs batches.");
+    return null;
+  }
+  if (batches.cal.length !== nAll || batches.test.length !== nTest) throw new Error(`Batches for ${batches.cal.length} calibration and ${batches.test.length} test rows; the study has ${nAll} and ${nTest}.`);
+  // A name would become code 0 in the Uint32Array below, and with it every batch the same one.
+  for (const [side, codes] of [["calibration", batches.cal], ["test", batches.test]]) {
+    const wrong = Array.from(codes).findIndex((code) => !(Number.isInteger(code) && code >= 0 && code <= 0xffffffff));
+    if (wrong >= 0) throw new Error(`The batch of ${side} row ${wrong + 1} is ${JSON.stringify(codes[wrong])}, not a code (a whole number from 0, as batches.js batchCodes gives).`);
+  }
+  if (!BATCH_UNITS.includes(unit)) throw new Error(`Unknown scoring unit "${unit}".`);
+  return { unit, cal: Uint32Array.from(included, (i) => batches.cal[i]), test: batches.test };
+}
+
+/** The error of every component count in the three units: { batch, row, mean }, each a Float64Array. */
+function unitCurves(reference, predictions, codes) {
+  const scores = predictions.map((values) => batchScores(values.map((v, i) => v - reference[i]), codes));
+  return Object.fromEntries(BATCH_UNITS.map((unit) => [unit, Float64Array.from(scores, (s) => s[unit])]));
+}
+
 /**
  * Run the whole analysis.
  *
@@ -885,7 +918,16 @@ export function keptRanges(axis, excluded) {
  *   excluded           calibration rows (0-based) left out of every fit and
  *                      of the cross-validation; they are predicted, scored
  *                      and projected as new samples
- *   cv                 { method: "venetian"|"contiguous"|"kfold"|"loo", folds, blockSize, seed }
+ *   cv                 { method: "venetian"|"contiguous"|"kfold"|"loo", folds, blockSize, seed },
+ *                      or { foldIds }: a fold (0-based) for every
+ *                      calibration row of the model, excluded rows left out
+ *                      (whole batches: batches.js wholeBatchFolds)
+ *   batches            only for a study with batches: { cal, test }, a code
+ *                      per calibration row (excluded ones too) and per test
+ *                      row, the same code for the same batch (batches.js
+ *                      batchCodes)
+ *   unit               with batches: "batch", "row" or "mean", the error
+ *                      that chooses the number of components (batchScores)
  *   maxComponents      largest model tried (PLS latent variables or PCR
  *                      principal components)
  *   numComponents      "auto" (lowest RMSECV), "vandervoet" (the van der
@@ -901,6 +943,12 @@ export function keptRanges(axis, excluded) {
  * `excluded` marks the excluded ones (1). Out-of-fold predictions and fold
  * ids exist only for the rows that were cross-validated (NaN and -1
  * elsewhere); excludedPredicted only for the excluded rows (NaN elsewhere).
+ *
+ * With batches the result also has units = { batch, row, mean }, each
+ * { rmsec, rmsecv, rmsep, best } over the component counts, and cv.best is
+ * the count with the lowest RMSECV in the unit asked for. cv.rmsec,
+ * cv.rmsecv, pls.rmsep and pls.stats give every row the same weight in any
+ * unit. PLS-DA takes the folds; its scores stay per row, without units.
  */
 export function analyze(wasm, study, settings, extra = null) {
   const timings = {};
@@ -1038,7 +1086,8 @@ export function analyze(wasm, study, settings, extra = null) {
   };
 
   const { method, folds, blockSize, seed } = settings.cv;
-  const foldIds = wasm.makeFoldIds(n, method, folds, blockSize, seed);
+  const foldIds = settings.cv.foldIds ? suppliedFolds(settings.cv.foldIds, n) : wasm.makeFoldIds(n, method, folds, blockSize, seed);
+  const batches = batchSettings(settings, nAll, nTest, included);
   const limit = componentLimit(foldIds, p);
   let maxComponents = Math.min(settings.maxComponents, limit);
   const kind = modelKind(settings.model);
@@ -1083,11 +1132,20 @@ export function analyze(wasm, study, settings, extra = null) {
     outOfFold: outOfFold.map((row) => spread(row, null)),
   };
   cvOut.free();
+  let unitCv = null;
+  if (batches) {
+    unitCv = { ...unitCurves(y, outOfFold, batches.cal), row: cv.rmsecv };
+    cv.best = bestByUnit(unitCv)[batches.unit];
+  }
   if (settings.numComponents === "vandervoet") {
     if (!extra) throw new Error("The van der Voet rule needs the engine's extras module.");
-    const { codes, units } = replicateUnits(study.cal.groups ?? null, Array.from(included));
+    if (batches?.unit === "mean") throw new Error("The van der Voet rule has no form for the mean of the batches' errors.");
+    const { codes, units } = batches ? replicateUnits(batches.cal, Array.from(batches.cal.keys())) : replicateUnits(study.cal.groups ?? null, Array.from(included));
     const v = VAN_DER_VOET;
-    const chosen = vanDerVoetChoice(cv.rmsecv, units, (k, best) => extra.randomizationTest(y, outOfFold[k], outOfFold[best], n, 1, codes ?? new Uint32Array(0), "squared", v.tail, v.numPermutations, v.seed)[0]);
+    // Every batch equal: the test compares sums over rows, so each row's error is scaled to its batch's share.
+    const scales = batches?.unit === "batch" ? equalBatchScales(batches.cal) : null;
+    const scaled = scales ? (values) => values.map((value, i) => value * scales[i]) : (values) => values;
+    const chosen = vanDerVoetChoice(batches ? unitCv[batches.unit] : cv.rmsecv, units, (k, best) => extra.randomizationTest(scaled(y), scaled(outOfFold[k]), scaled(outOfFold[best]), n, 1, codes ?? new Uint32Array(0), "squared", v.tail, v.numPermutations, v.seed)[0]);
     cv.vanDerVoet = { ...chosen, components: chosen.index + 1, grouped: Boolean(codes) };
   }
   lap("crossValidation");
@@ -1118,6 +1176,14 @@ export function analyze(wasm, study, settings, extra = null) {
     crossValidation: statistics(y, outOfFold[numComponents - 1]),
     test: nTest ? statistics(yTest, predicted[numComponents - 1]) : null,
   };
+  let unitResult = null;
+  if (batches) {
+    const unitC = { ...unitCurves(y, fitted, batches.cal), row: cv.rmsec };
+    const rmsep = Float64Array.from(testMetrics, (m) => m[0]);
+    const unitP = nTest ? { ...unitCurves(yTest, predicted, batches.test), row: rmsep } : { batch: rmsep, row: rmsep, mean: rmsep };
+    const best = bestByUnit(unitCv);
+    unitResult = Object.fromEntries(BATCH_UNITS.map((unit) => [unit, { rmsec: unitC[unit], rmsecv: unitCv[unit], rmsep: unitP[unit], best: best[unit] }]));
+  }
   // PCR: the share of the y variance its calibration fit explains is its
   // calibration R² (as PLS's explainedY), one increment per component.
   const r2Cal = kind === "pcr" ? fitted.map((row) => wasm.regressionMetrics(y, row)[1]) : null;
@@ -1217,6 +1283,7 @@ export function analyze(wasm, study, settings, extra = null) {
     excluded: Uint8Array.from({ length: nAll }, (_, i) => (out.has(i) ? 1 : 0)),
     excludedNotes: outNotes,
     cv,
+    ...(unitResult ? { units: unitResult } : {}),
     pls,
     pca,
     outliers,

@@ -647,7 +647,9 @@ without a visit to the site. Saved analysis files are the durable record.
 ## From code
 
 `web/patworks.js` is the public API the page's code panel writes against; it
-runs in a browser and under Node with the same engine:
+runs in a browser and under Node with the same engine. What each pipeline step
+and model needs, and which of them every fitting function takes, is declared in
+one table, `web/contract.js`; `docs/PORTING.md` lists what is refused and why.
 
 ```js
 const pw = await import("./patworks.js");
@@ -1216,9 +1218,12 @@ those rows as its reference, the scalers their means and SDs, so MSC of one
 row alone returns that row, and the same scan gives different numbers in
 different runs. To apply a calibration's fitted preprocessing to new
 spectra, use the fitted pipeline (`fitted.predict`, `fitted.diagnostics`),
-not `preprocess`. A model step, a selector that needs references or
-anything but a list of steps is refused (`INVALID_OPTION`), an unknown step
-is `INVALID_STEP`; the engine's preprocessor is freed after each call.
+not `preprocess`. With a step fitted in the extras module (the ten scaler
+steps such as `pw.pqn()`, `pw.groupCenterStep()`, `pw.fittedImputerStep()`)
+it returns a promise of the dataset, always: `await` it. A model step, a
+selector that needs references or anything but a list of steps is refused
+(`INVALID_OPTION`), an unknown step is `INVALID_STEP`; the engine's
+preprocessor is freed after each call.
 
 ## Calibration transfer: DS, PDS, SST
 
@@ -6032,6 +6037,7 @@ node tools/check_wasm.mjs
 ```
 
 ```bash
+node tools/check_batches.mjs
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
@@ -6103,11 +6109,19 @@ node tools/check_glucose.mjs
   every route of the public API (about 17,000 cells, on small synthetic
   spectra): where `crossValidate` runs, it equals refitting the pipeline by
   hand on every fold, bit for bit (to 1e-12 for `pls({ algorithm })` with
-  "simpls" or "dspls"); and each cell gives the result (of a
-  cross-validation also its warnings and the names of the held-out groups),
-  or the refusal, recorded in `tools/fixtures/contract_golden.json`. A change that
-  means to alter cells records them with `--write`, which prints each one;
-  `--pairs` tries every pair of steps, `--time` prints timings on beer.
+  "simpls" or "dspls"); and each cell gives the result (of a cross-validation
+  also its warnings and the names of the held-out groups), or the refusal,
+  recorded in `tools/fixtures/contract_golden.json`. A change that means to
+  alter cells records them with `--write`, which prints each one.
+  Independently of that record and of the table: a classifier's result does not
+  change when the numeric references are shuffled, each count of
+  `plsdaPathSearch` scores as the pipeline refitted by hand, and a view of
+  `sport()` equals its step before the model. Every refusal is the one
+  `web/contract.js` declares, whose facts about the steps are tested by
+  behaviour and against the engine
+  (`crates/patworks-core/tests/fixtures/step_facts.json`); `--write` also
+  writes the reasons into `docs/PORTING.md`. `--pairs` tries every pair of
+  steps, `--time` prints timings on beer.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (also while the extras load), extras of another build are
@@ -6144,6 +6158,20 @@ node tools/check_glucose.mjs
   of the readers) and compares every value, block choice, timestamp,
   coordinate and sample column and every error code; then the limits, every
   truncated prefix of several files and thousands of mutated copies.
+- `tools/check_batches.mjs` checks what the page's fit (`analyze()` in
+  `web/analysis.js`) does with batches, which `web/batches.js` reads and
+  scores. The page itself has no controls for them yet. Whole-batch folds equal
+  those of `pw.makeSplits` on 300 random designs. RMSEC, RMSECV and RMSEP of
+  every component count, with every batch equal, every row equal and as the
+  mean of the batches' errors, equal `pw.evaluate(..., { by: "group" })` within
+  1e-12, on batches of unequal size, where the three differ. The number of
+  components each of the three chooses is pinned on beer with made-up batches.
+  The van der Voet rule with every batch equal tests the difference of the
+  equal-batch mean squared errors: an adaptation of PATworks' rule, which adds
+  up errors over rows. Then batch labels from a table, from a pattern in the
+  sample ids and from runs of rows, with what each refuses. Without batches,
+  the fit gives the same bits whether its folds are named or handed over, its
+  result has no new field, and beer's RMSEP is 0.7921665930.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
@@ -6315,7 +6343,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -7345,8 +7373,9 @@ identifiers. Indices and fold numbers are 0-based.
     still means "to the end"); normalizationReport's `step` (PATworks' `Step`
     is the 1-based pipeline position) and its band-set `indices`.
     FeatureModeScaler's `mode` stays a 1-based dimension number.
-  - The ten steps' fitting code is in the extras module: `pw.preprocess`
-    with one of them returns a promise (other steps: a dataset).
+  - The ten steps' fitting code is in the extras module, as GroupCenter's and
+    FittedImputer's is: `pw.preprocess` with one of the twelve always returns
+    a promise, also once that module is loaded (with other steps: a dataset).
   - Not ported: the fitted properties of the scalers as JS values (they are
     in the Rust `Fit`), GroupCenter's `MetadataField` (groups are passed as
     `dataset.groups` or `{ groups }`), VSN in reports. The inverse

@@ -20,11 +20,15 @@
 //   - a page view names an element that exists in web/index.html or
 //     web/monitor.html, or a declaration of web/plot.js;
 //   - no row planned, waiting or excluded is an export of patworks.js under
-//     its own name (as intervalPLSSearch was, once).
+//     its own name (as intervalPLSSearch was, once);
+//   - every file of the repository that README or docs/ names exists.
+// The table of refused steps at its end is written and compared by
+// tools/check_contract.mjs; here only its form is checked, so that no row of
+// a function can hide in it.
 //
 //   node tools/check_porting.mjs
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -52,6 +56,8 @@ const kind = (status) => status.replace(/^planned, wave (?:9|1[0-5])$/, "planned
 
 const HEADER = "| Capability | Status | Value | Browser | Note |";
 const SEPARATOR = "|---|---|---|---|---|";
+/** The table of refused steps (tools/check_contract.mjs), between its two markers. */
+const REFUSALS = { start: "<!-- refusals: written by tools/check_contract.mjs --write -->", end: "<!-- end of refusals -->", header: "| Where | Steps | Before | Reason | In PATworks | Opens with |", separator: "|---|---|---|---|---|---|" };
 /**
  * The rows of the document's tables; names are PATworks' calls without
  * "patworks.". A line belongs to a table when it has a "|" or follows one that
@@ -68,11 +74,15 @@ function readTables(text) {
   const vias = [];
   let section = "";
   let inTable = false;
+  let refusals = false;
   for (const line of text.split("\n")) {
+    if (line === REFUSALS.start || line === REFUSALS.end) refusals = line === REFUSALS.start;
     if (line.startsWith("## ")) section = line.slice(3).trim().replace(/^patworks\.?/, "");
     inTable = line.includes("|") || (inTable && line.trim() !== "" && !line.startsWith("#"));
     if (!inTable || line === HEADER || line === SEPARATOR) continue;
     const cells = line.split("|").map((cell) => cell.trim());
+    // A refusal has six cells and no name in backticks.
+    if (refusals && (line === REFUSALS.header || line === REFUSALS.separator || (cells.length === 8 && !cells[0] && !cells[7] && !line.includes("`")))) continue;
     if (cells.length !== 7 || cells[0] || cells[6] || !/^`[^`]+`$/.test(cells[1])) {
       unreadable.push(line.slice(0, 80));
       continue;
@@ -137,6 +147,13 @@ function coverage(text) {
   };
 }
 
+// 0. The files that the documentation names in code marks.
+const missingFiles = [];
+for (const file of ["README.md", "docs/PORTING.md", "docs/SCRIPT_RECIPES.md"]) {
+  for (const [, path] of read(file).matchAll(/`((?:tools|web|crates|docs)\/[\w./-]+)`/g)) if (!existsSync(root + path)) missingFiles.push(`${file}: ${path}`);
+}
+check("every file under tools/, web/, crates/ and docs/ that README and docs/ name exists", missingFiles, []);
+
 // 1. The rows, PATworks' functions and the counts.
 const { rows } = readTables(doc);
 const found = coverage(doc);
@@ -180,6 +197,8 @@ const faults = {
   "a parenthesis that does not close": [(text) => text.replace(savgol, savgol.replace("`SavGol`", "`SavGol (UnicornFilter`")), (f) => f.inParentheses, ["`SavGol (UnicornFilter`"]],
   "a table more, of names without backticks": [(text) => `${text}\n## ghosts\n\n${HEADER}\n${SEPARATOR}\n| patworks.ghosts.Unicorn | ported | - | - | x |\n`, (f) => f.unreadable, ["| patworks.ghosts.Unicorn | ported | - | - | x |"]],
   "a table more, of names in backticks": [(text) => `${text}\n## ghosts\n\n${HEADER}\n${SEPARATOR}\n| \`Unicorn\` | ported | - | - | x |\n`, (f) => f.notInPatworks, ["ghosts.Unicorn"]],
+  "a function's row among the refused steps": [(text) => text.replace(`\n${REFUSALS.end}`, () => `| \`UnicornFilter\` | ported | – | – | x |\n\n${REFUSALS.end}`), (f) => f.notInPatworks, ["Steps a route refuses, and why.UnicornFilter"]],
+  "a refusal outside its markers": [(text) => `${text}\n${REFUSALS.header}\n`, (f) => f.unreadable, [REFUSALS.header.slice(0, 80)]],
   "an exclusion without its reason": [(text) => text.replace(autoencoder, "| `Autoencoder` | excluded | low | hard |  |"), (f) => f.withoutNote, ["decomposition.Autoencoder: excluded"]],
   "a planned row that lost its wave": [(text) => text.replace(designSpace, designSpace.replace("| planned, wave 11 |", "| planned |")), (f) => f.withoutWave, ["doe.designSpaceMC"]],
   "a function called ported that is nowhere": [(text) => text.replace(autoencoder, autoencoder.replace("| excluded |", "| ported |")), (f) => f.notFindable, ["decomposition.Autoencoder"]],

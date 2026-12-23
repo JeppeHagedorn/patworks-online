@@ -9,6 +9,7 @@ import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearest
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
 import { asciiMinus, acceptMinusSign } from "./analysis.js";
+import { digest32 } from "./batches.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
@@ -311,16 +312,6 @@ function select(item) {
 }
 
 // ---------------------------------------------------------------- blind mode
-
-/** A short digest of a text (FNV-1a, 32 bits), to keep log keys short. */
-function digest32(text) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16).padStart(8, "0");
-}
 
 /** The curation of the model on screen: excluded ids in study order, and the kept ranges (null: the whole window). */
 function shownCuration() {
@@ -6366,7 +6357,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 9;
+const OFFLINE_PROTOCOL = 10;
 
 async function registerOffline() {
   const status = $("offline-status");
