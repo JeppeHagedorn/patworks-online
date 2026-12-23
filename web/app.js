@@ -7738,7 +7738,7 @@ async function fitWithoutRule(instead) {
 }
 
 /** Show another study: reset the settings, restore its stored state, refit. */
-async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
+async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched = null } = {}) {
   while (openings.size) await Promise.allSettled(openings);
   // A file whose split was chosen in this page opens with that split (the latest of its split entries).
   const resumed = activeSplitStudy({ study: next, dataset, info: nextInfo });
@@ -7807,6 +7807,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false } = {}) {
   // rest of the chain is kept; the page says why, as for a link.
   const outside = preprocessAxisProblem(state.preprocess, study.axis, info().axisUnit ?? "");
   if (outside) state.preprocess = preprocessToken({ ...parsePreprocess(state.preprocess), scatter: { method: "snv" } });
+  // The blind mode box, and the banner and card of the split, are of this study from now on: with its result they would move what is below them.
+  updateBlind();
+  splitShown();
+  onSwitched?.();
   let fitted = await setWindow(state.from, state.to);
   // As at the start: without the engine's extras module the study still opens, with the lowest RMSECV.
   const ruleLeft = fitted === false && study === next ? await fitWithoutRule(`${info().name} is shown with the lowest RMSECV`) : "";
@@ -8858,7 +8862,8 @@ function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
 }
 
 /**
- * Apply a split (from the card: { blind, reason, confirmSeen, file }). Its
+ * Apply a split (from the card: { blind, reason, confirmSeen, file, said };
+ * said(message): once it is stored, before the page fits it). Its
  * record is written first (its "split applied" entry, the exclusions carried
  * over, its blind-mode entry once test results were seen, its blind state),
  * then the split on screen, if any, is left (in its own record, ordered
@@ -8867,7 +8872,7 @@ function splitLeftEntries(from, seq, at, seen, to, reason, again = false) {
  * calibration rows would remain, when test results were seen and the person
  * did not confirm, and when it cannot be stored.
  */
-async function applySplit(def, { blind = true, reason = "", confirmSeen = false, file = null } = {}) {
+async function applySplit(def, { blind = true, reason = "", confirmSeen = false, file = null, said = null } = {}) {
   if (outdated) return splitRefusal(`Not applied: ${OUTDATED}`);
   const waits = splitWaits(!result);
   if (waits) return splitRefusal(`Not applied: ${waits}; try again in a moment. Nothing changed.`);
@@ -8979,20 +8984,18 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     studyRecords.delete(key);
     const next = splitStudy(base, split, { at, testSeen: seen, chosenAgain: again, previewed, file });
     leaveOpenedText();
-    await switchStudy(next.study, next.dataset, next.info, { keep: true });
-    return {
-      ok: true,
-      message:
-        `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
-        `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}${openedText()}`,
-    };
+    const message = () =>
+      `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
+      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}${openedText()}`;
+    await switchStudy(next.study, next.dataset, next.info, { keep: true, onSwitched: () => said?.(message()) });
+    return { ok: true, message: message() };
   } finally {
     setSplitBusy(false);
   }
 }
 
 /** Back to the file's own roles: "split left" in the split's record (and its blind-mode entry once test results were seen). */
-async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
+async function restoreFileRoles({ reason = "", confirmSeen = false, said = null } = {}) {
   const from = info();
   if (!from.split) return splitRefusal("The file's roles are in use.");
   if (outdated) return splitRefusal(`Not restored: ${OUTDATED}`);
@@ -9017,8 +9020,9 @@ async function restoreFileRoles({ reason = "", confirmSeen = false } = {}) {
     });
     if (refused) return splitRefusal(`Not restored: ${refused}`);
     leaveOpenedText();
-    await switchStudy(base.study, base.dataset, base.info, { keep: true });
-    return { ok: true, message: `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.${openedText()}` };
+    const message = () => `The file's roles are back${seen ? "; logged as changed after test results were seen" : "; logged as chosen again after an earlier split"}.${openedText()}`;
+    await switchStudy(base.study, base.dataset, base.info, { keep: true, onSwitched: () => said?.(message()) });
+    return { ok: true, message: message() };
   } finally {
     setSplitBusy(false);
   }

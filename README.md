@@ -401,6 +401,11 @@ Safari. Known cases in which a result moves the buttons, not a complete list:
 - a message comes or goes: this browser's storage is full, a fit failed, or a
   longer line about the offline copy (it could not be updated, or it is from an
   earlier version and lacks files);
+- with *Calibration and test* open, a split applied or the file's roles restored
+  where a model had been locked: the card then says at its foot which model it
+  opened with, one to four lines more (the rest of the card, the banner of a
+  split and the blind mode box change as soon as the split is stored, before the
+  fit);
 - another kind of view, or longer notes in the tiles than there is room for: a
   switch to or from PLS-DA, a note that the numerical rank of the rows a fold trains on allows fewer components, an
   RPD of 100 000 or more, an error of 100 times the span of the reference

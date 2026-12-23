@@ -337,7 +337,8 @@ export function attachSplitCard(host) {
     refresh();
     let outcome;
     try {
-      outcome = await run();
+      // (`said`: once the change is stored, before its fit. The page has refreshed the card by then, without the proposal.)
+      outcome = await run((message) => setStatus(message, true));
     } catch (error) {
       outcome = { ok: false, message: `Failed: ${error.message}` };
     } finally {
@@ -352,9 +353,10 @@ export function attachSplitCard(host) {
   $("split-apply").addEventListener("click", () => {
     if (!proposal) return;
     const { def, file } = proposal;
-    act(() => host.apply(def, { blind: $("split-blind").checked, reason: $("split-reason").value, confirmSeen: $("split-confirm").checked, file }));
+    const [blind, reason, confirmSeen] = [$("split-blind").checked, $("split-reason").value, $("split-confirm").checked];
+    act((said) => host.apply(def, { blind, reason, confirmSeen, file, said }));
   });
-  $("split-restore").addEventListener("click", () => act(() => host.restore({ reason: $("split-reason").value, confirmSeen: $("split-confirm").checked })));
+  $("split-restore").addEventListener("click", () => act((said) => host.restore({ reason: $("split-reason").value, confirmSeen: $("split-confirm").checked, said })));
   for (const id of ["split-method", "split-test", "split-space", "split-components", "split-solver", "split-scale"]) {
     $(id).addEventListener("change", () => {
       // Another choice: the proposal on screen no longer answers it.

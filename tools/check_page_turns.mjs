@@ -323,6 +323,68 @@ section("a split against exclusions and files", async () => {
   }
 });
 
+section("a split applied or left, and its result", async () => {
+  const WIDTHS = [375, 744, 1024, 1194];
+  const card = (page) => page.evaluate(() => ({ proposal: !document.getElementById("split-proposal").hidden, banner: !document.getElementById("split-banner").hidden, line: document.getElementById("split-line").textContent, status: document.getElementById("split-status").textContent }));
+  /** Where the buttons that exclude are at every width. */
+  const places = async (page) => {
+    const found = [];
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 1000 });
+      found.push(await page.evaluate(() => ["exclude-id-button", "exclude-range-button"].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().y + scrollY)).join()));
+    }
+    return found;
+  };
+  for (const [name, open] of [["beer", null], ["a file with a test set", openSpectra]]) {
+    const context = await newContext();
+    const page = await openPage(context, "/?lv=2");
+    if (open) await open(page);
+    const steps = [
+      ["a split applied, its test set blind", () => propose(page, 7), "split-apply"],
+      ["another split applied, its test set shown", async () => {
+        await propose(page, 6);
+        await page.uncheck("#split-blind");
+      }, "split-apply"],
+      ["the file's roles restored", () => page.check("#split-confirm"), "split-restore"],
+    ];
+    for (const [what, prepare, press] of steps) {
+      await prepare();
+      await page.fill("#split-reason", "why");
+      await slow(page, { hold: true });
+      await click(page, press);
+      await page.waitForFunction(() => /^(Split applied|The file's roles are back)/.test(document.getElementById("split-status").textContent), null, { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(100);
+      const [asked, before, fitting] = [await card(page), await places(page), await page.evaluate(() => [Boolean(document.body.dataset.busy), document.getElementById("tile-rmsecv").textContent])];
+      await slow(page);
+      await idle(page);
+      await page.waitForTimeout(60);
+      const [came, after] = [await card(page), await places(page)];
+      check(`${name}, ${what}: the card says so while the model is fitted, and the result moves no button at ${WIDTHS.join(", ")} px`, [fitting, asked.proposal, asked, before], [[true, "–"], false, came, after]);
+    }
+    await context.close();
+  }
+  {
+    // One that is refused at the last moment is still there to be applied.
+    const context = await newContext();
+    const { page, key } = await withSplit(context);
+    await propose(page, 7);
+    const held = await holder(context, key);
+    await click(page, "split-apply");
+    await page.waitForTimeout(150);
+    const waiting = await card(page);
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+    });
+    await held.release();
+    const status = await splitSaid(page);
+    const now = await card(page);
+    check("a split that cannot be stored: the proposal stays, and nothing says that it was applied", [waiting.proposal, /^Not applied/.test(status) || status, now.proposal, now.line === waiting.line, await inUse(page)], [true, true, true, true, key]);
+    await context.close();
+  }
+});
+
 // ---------------------------------------------------------------- Lock and blind mode off
 section("Lock, or blind mode off, before the log is free or the fit is done", async () => {
   const outcome = async (page) => [await text(page, "tile-rmsep"), await page.isChecked("#blind")];
