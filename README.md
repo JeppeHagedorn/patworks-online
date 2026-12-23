@@ -6032,6 +6032,7 @@ node tools/check_wasm.mjs
 ```
 
 ```bash
+node tools/check_batches.mjs
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
@@ -6144,6 +6145,18 @@ node tools/check_glucose.mjs
   of the readers) and compares every value, block choice, timestamp,
   coordinate and sample column and every error code; then the limits, every
   truncated prefix of several files and thousands of mutated copies.
+- `tools/check_batches.mjs` checks what the page's fit (`analyze()` in
+  `web/analysis.js`) does with batches, which `web/batches.js` reads and
+  scores. The page itself has no controls for them yet. Whole-batch folds
+  equal those of `pw.makeSplits` on 300 random designs. RMSEC, RMSECV and
+  RMSEP of every component count, with every batch equal, every row equal and
+  as the mean of the batches' errors, equal `pw.evaluate(..., { by: "group" })`
+  within 1e-12. The number of components each of the three chooses is pinned on
+  beer with made-up batches. The van der Voet rule with every batch equal
+  tests the difference of the equal-batch mean squared errors: an adaptation
+  of PATworks' rule, which adds up errors over rows. Then batch labels from a
+  table, from a pattern in the sample ids and from runs of rows, with what
+  each refuses. Without batches the fit gives the same bits as before.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in
@@ -6315,7 +6328,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `classify.js` (the PLS-DA view, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

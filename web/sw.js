@@ -18,7 +18,8 @@ const PREFIX = "patworks-online:copy:";
 // 6: the Calibration transfer card (transfer-card.js, transfer-worker.js).
 // 7: the Monitoring view (monitor.html and its files).
 // 8: the Calibration and test card (split-card.js). 9: the classification view (classify.js, PLS-DA).
-const PROTOCOL = 9;
+// 10: batches (batches.js).
+const PROTOCOL = 10;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -29,6 +30,7 @@ const ASSETS = [
   "boot.js",
   "app.js",
   "analysis.js",
+  "batches.js",
   "prep-card.js",
   "plot.js",
   "patworks.js",
