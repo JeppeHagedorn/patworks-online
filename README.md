@@ -6845,6 +6845,7 @@ node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 node tools/check_combinations.mjs
 node tools/check_held_arguments.mjs
+node tools/check_long_data.mjs
 ```
 
 ```bash
@@ -6962,6 +6963,11 @@ node tools/check_glucose.mjs
   after the call. Both results must be the same. It also reads the source: a
   function whose body waits must run on copies, and each that does must have a
   call in the list.
+- `tools/check_long_data.mjs` gives the validations, searches and diagnostics
+  150,000 rows (and one call 150,000 variables): an array as long as the data
+  spread into the arguments of a function overflows the stack, in Safari from
+  65,536 values. It also reads the source of `web/`: every spread into
+  Math.max, Math.min or push must be in a list with what keeps it short.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
   and class of PATworks has one row and every row names one that exists, no
   line of a table is one it cannot read or hides a name in parentheses, its Summary line counts the table's

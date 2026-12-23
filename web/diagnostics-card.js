@@ -25,6 +25,7 @@
 //   register(chart)       adds the chart to the page's linked charts
 // }
 
+import { greatest } from "./fit-core.js";
 import { Chart, marker, padded } from "./plot.js";
 import { computeSampleDiagnostics } from "./sample-diagnostics.js";
 import * as pw from "./patworks.js";
@@ -295,7 +296,7 @@ export function attachDiagnosticsCard(host) {
   function leverageLines() {
     const l = shown.out.limits;
     const n = l.numTraining;
-    const scale = Math.max(...plotted().map((row) => Math.abs(row.leverage)).filter(finite), 1e-300);
+    const scale = Math.max(greatest(plotted().map((row) => Math.abs(row.leverage)).filter(finite)), 1e-300);
     const exact = plotted().every((row) => !finite(row.leverage) || !finite(row.t2) || Math.abs(row.leverage - 1 / n - row.t2 / (n - 1)) <= 1e-9 * scale);
     if (!exact || n < 2) return [];
     const excluded = plotted().some((row) => row.role === "excluded");
@@ -310,8 +311,8 @@ export function attachDiagnosticsCard(host) {
     const lines = leverageLines();
     const lev = [...points.map((row) => row.leverage), ...lines.map((line) => line.value)].filter(finite);
     const res = points.map((row) => Math.abs(row.studentizedResidual)).filter(finite);
-    const reach = Math.max(shown.out.limits.studentized || 0, ...res) * 1.12 || 1;
-    return [[0, Math.max(...lev, 0) * 1.08 || 1], [-reach, reach]];
+    const reach = Math.max(shown.out.limits.studentized || 0, greatest(res)) * 1.12 || 1;
+    return [[0, Math.max(greatest(lev), 0) * 1.08 || 1], [-reach, reach]];
   }
 
   const critical = () => getComputedStyle(document.documentElement).getPropertyValue("--critical").trim() || "#dc3c3d";

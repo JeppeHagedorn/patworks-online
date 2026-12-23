@@ -394,8 +394,7 @@ function modelText() {
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
 function outcomeRange() {
-  const values = testHidden() ? [...study.cal.y] : [...study.cal.y, ...study.test.y];
-  return [Math.min(...values), Math.max(...values)];
+  return extent(testHidden() ? [study.cal.y] : [study.cal.y, study.test.y]);
 }
 
 const EXPOSURE_KINDS = new Set([
@@ -2390,8 +2389,7 @@ async function excludeRangeNow(range, text) {
     const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
     // Only a range that takes variables out of the model is a decision.
     if (JSON.stringify(keptRanges(windowAxis, excludedRanges)) === JSON.stringify(kept)) {
-      const lo = Math.min(...windowAxis);
-      const hi = Math.max(...windowAxis);
+      const [lo, hi] = extent([windowAxis]);
       return range[1] < lo || range[0] > hi ? `${text} lies outside the window; nothing was excluded.` : `${text} is already excluded; nothing changed.`;
     }
     return keptCount < MIN_WINDOW_COLUMNS ? `${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.` : "";
@@ -3010,8 +3008,8 @@ function batchRequest() {
     ruleLeft,
     count,
     rows: labels.length,
-    smallest: Math.min(...sizes),
-    largest: Math.max(...sizes),
+    smallest: extent([sizes])[0],
+    largest: extent([sizes])[1],
     digest: batchDigest(study.cal.groups),
     name: info().batches.name ?? "batch",
     testBatches: study.test.groups ? new Set(study.test.groups).size : 0,
@@ -3044,7 +3042,7 @@ async function batchFolds(batch, { of = study, excluded = state.excluded, folds 
   if (batch.whole) {
     // A large batch leaves few rows to train on, which limits the number of components.
     const sizes = numbers.map((fold) => ids.reduce((sum, id) => sum + (id === fold), 0));
-    const largest = sizes.indexOf(Math.max(...sizes));
+    const largest = sizes.indexOf(extent([sizes])[1]);
     out.limited = { batches: batchesIn(numbers[largest]), rows: labels.length - sizes[largest] };
     // PLS-DA: a class that only the batches held out have is never trained on there (the engine says nothing).
     if (truth) {
@@ -5380,7 +5378,7 @@ async function openAnalysisNow(file) {
   state.excluded = cleanExcluded(s.excluded, unknown).map((entry) => exclusionOf(entry.id, base.excluded) ?? entry);
   if (unknown.length) ignored.push(`excluded (${unknown.slice(0, 5).join(", ")}${unknown.length > 5 ? ", …" : ""})`);
   if (Object.hasOwn(s, "excludedRanges") && !Array.isArray(s.excludedRanges)) ignored.push("excludedRanges");
-  const [axisLo, axisHi] = [Math.min(...study.axis), Math.max(...study.axis)];
+  const [axisLo, axisHi] = extent([study.axis]);
   const offAxis = [];
   state.excludedRanges = cleanRanges(s.excludedRanges).filter((r) => (r[1] >= axisLo && r[0] <= axisHi) || !offAxis.push(r));
   if (offAxis.length) ignored.push(`excludedRanges (${offAxis.slice(0, 3).map(([a, c]) => `${a}–${c}`).join(", ")}: outside the spectra)`);
@@ -7181,7 +7179,7 @@ function renderRegression(cv, pls) {
 
   const flagged = outlierPoints();
   const o = result.outliers;
-  const finiteMax = (values) => Math.max(0, ...values.filter(Number.isFinite));
+  const finiteMax = (values) => Math.max(0, extent([values.filter(Number.isFinite)])[1]);
   charts.outliers.setDomain(
     [0, finiteMax([o.limits.t2, o.limits.t2Calibration, ...sets.flatMap((set) => Array.from(flagged[set].x))]) * 1.08 || 1],
     [0, finiteMax([o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))]) * 1.08 || 1],

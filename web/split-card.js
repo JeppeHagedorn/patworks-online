@@ -5,6 +5,7 @@
 // The card holds no state of its own beyond the proposal on screen: app.js
 // decides whether a split may be applied (see its split section).
 
+import { greatest, least } from "./fit-core.js";
 import { marker, padded, readTheme } from "./plot.js";
 
 const $ = (id) => document.getElementById(id);
@@ -158,8 +159,8 @@ export function attachSplitCard(host) {
     ctx.clearRect(0, 0, width, height);
     const pts = scores.points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
     if (!pts.length) return;
-    const [x0, x1] = padded(Math.min(...pts.map((p) => p.x)), Math.max(...pts.map((p) => p.x)));
-    const [y0, y1] = padded(Math.min(...pts.map((p) => p.y)), Math.max(...pts.map((p) => p.y)));
+    const [x0, x1] = padded(least(pts.map((p) => p.x)), greatest(pts.map((p) => p.x)));
+    const [y0, y1] = padded(least(pts.map((p) => p.y)), greatest(pts.map((p) => p.y)));
     const m = { l: 34, r: 8, t: 8, b: 26 };
     const sx = (v) => m.l + ((v - x0) / (x1 - x0 || 1)) * (width - m.l - m.r);
     const sy = (v) => height - m.b - ((v - y0) / (y1 - y0 || 1)) * (height - m.t - m.b);

@@ -917,11 +917,11 @@ function stackDatasets(list, options) {
     const records = Array.isArray(d.source?.spectra) ? d.source.spectra : null;
     const base = spectra.length;
     if (records && d.sourceRows.every((r) => Number.isInteger(r) && r >= 0 && r < records.length)) {
-      spectra.push(...records);
-      sourceRows.push(...d.sourceRows.map((r) => base + r));
+      for (const record of records) spectra.push(record);
+      for (const r of d.sourceRows) sourceRows.push(base + r);
     } else {
       for (let i = 0; i < d.rows; i++) spectra.push(null);
-      sourceRows.push(...d.ids.map((_, i) => base + i));
+      for (let i = 0; i < d.rows; i++) sourceRows.push(base + i);
     }
   }
   // Axis names are labels of one axis (the values and unit agree): the first
@@ -3001,7 +3001,7 @@ function foldName(dataset, { split, foldIds, names }, k, { training = false, quo
   if (quote) held = held.map((id) => (/^[\w.-]+$/.test(id) ? id : JSON.stringify(id)));
   if (held.length === 1) return `${without}${held[0]}`;
   const rows = `${held.slice(0, 3).join(", ")}${held.length > 3 ? `, … ${held.length} rows` : ""}`;
-  return `${training ? "of " : ""}fold ${k + 1} of ${Math.max(...foldIds) + 1} (${without}${rows})`;
+  return `${training ? "of " : ""}fold ${k + 1} of ${core.greatest(foldIds) + 1} (${without}${rows})`;
 }
 
 /** What failed in a fold, for the front of a message: its training rows, or predicting the rows it holds out. */
@@ -3042,7 +3042,7 @@ function leakWarnings(dataset, { split, foldIds, names, splits }, what = "this e
 
 /** The folds of fold ids as { trainIndices, testIndices }, one at a time (leave-one-out of many rows would fill the memory). */
 function* foldDesign(foldIds) {
-  const count = Math.max(...foldIds) + 1;
+  const count = core.greatest(foldIds) + 1;
   for (let k = 0; k < count; k++) {
     const trainIndices = [];
     const testIndices = [];
@@ -9035,7 +9035,7 @@ function workflowFolds(dataset, options) {
   const { method, folds, blockSize, seed, foldIds: given } = options;
   const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed, foldIds: given }, names.length);
   const foldIds = splitFoldIds(dataset, split, names);
-  const numFolds = Math.max(...foldIds) + 1;
+  const numFolds = core.greatest(foldIds) + 1;
   return { split, foldIds, names, warnings: leakWarnings(dataset, { split, foldIds, names }), numFolds };
 }
 
@@ -9191,13 +9191,13 @@ async function cvScores(scoring, y, predicted, foldIds, weights) {
     return { score: pooled, pooledScore: pooled, meanScore, foldScores };
   }
   const pooled = scoring.aggregation === "pooled";
-  const numFolds = Math.max(...foldIds) + 1;
+  const numFolds = core.greatest(foldIds) + 1;
   const order = [];
   const foldScores = [];
   for (let k = 0; k < numFolds; k++) {
     const rows = [];
     foldIds.forEach((f, i) => f === k && rows.push(i));
-    order.push(...rows);
+    for (const i of rows) order.push(i);
     const w = weights && Float64Array.from(rows, (i) => weights[i]);
     if (w && !w.some((v) => v > 0)) {
       if (!pooled) throw workflowError("patworks:modelSelection:InvalidWeights", "Every test split needs positive total weight.");
@@ -9742,7 +9742,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     const truth = Float64Array.from(testRows, (i) => dataset.y[i]);
     const score = aggregation === "pooled" && w && !w.some((v) => v > 0) ? NaN : await scoreRows(foldScoring, truth, predicted, w, aggregation === "pooled");
     testRows.forEach((i, j) => (oof[i] = predicted[j]));
-    order.push(...testRows);
+    for (const i of testRows) order.push(i);
     folds.push({
       fold: k,
       trainIds: train.ids.slice(),
@@ -10744,8 +10744,8 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     const values = Float64Array.from(p.values);
     splitPredictions.push(new Predictions(testIndices.map((i) => dataset.ids[i]), values, dataset.responseName, dataset.responseUnit));
     foldScores.push(await score(testIndices, values, aggregation === "pooled"));
-    pooledRows.push(...testIndices);
-    pooledValues.push(...values);
+    for (const i of testIndices) pooledRows.push(i);
+    for (const v of values) pooledValues.push(v);
   };
   const em = emLog(design.splits.length);
   const onError = (error, _, k) => {
@@ -10986,7 +10986,7 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
   ranked.forEach((r, k) => (rows[r].rank = k + 1));
   let bestIndex = optimal;
   if (settings.scoreTolerance !== undefined) {
-    const fewest = Math.min(...ranked.filter((r) => Math.abs(rows[r].selectionScore - rows[optimal].selectionScore) <= settings.scoreTolerance).map((r) => rows[r].numComponents));
+    const fewest = core.least(ranked.filter((r) => Math.abs(rows[r].selectionScore - rows[optimal].selectionScore) <= settings.scoreTolerance).map((r) => rows[r].numComponents));
     bestIndex = bestAt[components.indexOf(fewest)];
   }
   const max = Math.max(...components);
@@ -11240,7 +11240,7 @@ export function summarizeWorkflow(...args) {
       calibrationSamples: nCal,
       externalTestSamples: test ? test.rows : 0,
       distinctCalibrationGroups: numGroups,
-      xAxisSpan: axis.length ? [Math.min(...axis), Math.max(...axis)] : [],
+      xAxisSpan: axis.length ? [core.least(axis), core.greatest(axis)] : [],
       xAxisUnits: o.axisUnits ?? calibration.axisUnit ?? "",
       responseUnits: o.responseUnits ?? calibration.responseUnit ?? "",
     };
@@ -11408,7 +11408,7 @@ export function plsPathSearch(...args) {
     let best = optimal;
     if (tolerance !== undefined) {
       const within = rows.filter((r) => r.status === "passed" && Math.abs(r.score - rows[optimal].score) <= tolerance);
-      const fewest = Math.min(...within.map((r) => r.components));
+      const fewest = core.least(within.map((r) => r.components));
       best = null;
       rows.forEach((r, k) => {
         if (r.status === "passed" && r.components === fewest && (best === null || better(r.score, rows[best].score))) best = k;
@@ -12237,9 +12237,7 @@ function runLatentBootstrap(kind, loop, steps, components, scale, dataset, setti
   if (dataset.groups && settings.groups === undefined) {
     const sizes = new Map();
     for (const g of dataset.groups) sizes.set(g, (sizes.get(g) ?? 0) + 1);
-    // A loop, not Math.max(...sizes): spreading 10^5 arguments overflows the stack.
-    let largest = 0;
-    for (const size of sizes.values()) if (size > largest) largest = size;
+    const largest = core.greatest(sizes.values());
     if (largest > 1) {
       result.warnings = [
         ...result.warnings,
@@ -12740,7 +12738,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
   const classes = classMetric(requireClasses(dataset, "PLS-DA cross-validation"), dataset.classes, "accuracy").classOrder;
   checkInput(plan, dataset);
   checkFlat(pre, dataset);
-  const numFolds = Math.max(...foldIds) + 1;
+  const numFolds = core.greatest(foldIds) + 1;
   if (!plan.model.path) {
     const labels = new Array(dataset.rows).fill(null);
     const em = emLog(numFolds);
@@ -13594,7 +13592,7 @@ async function crossValidateNative(template, dataset, options, plan) {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
     warnings,
-    numFolds: Math.max(...foldIds) + 1,
+    numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     scoring,
     model: template.steps[template.steps.length - 1].op,
@@ -13719,7 +13717,7 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
     warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...groupSpellingWarnings(dataset, names)],
-    numFolds: Math.max(...foldIds) + 1,
+    numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
     rmse,
@@ -14009,7 +14007,7 @@ Object.assign(FittedPipeline.prototype, {
     if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
     const missing = order.filter((i) => !Number.isFinite(dataset.y[i])).map((i) => dataset.ids[i]);
     if (missing.length) throw new PatworksError("NON_FINITE", `Every training row needs a finite reference value: ${missing.join(", ")}.`, { ids: missing });
-    order.push(...[...dataset.ids.keys()].filter((i) => !training[i]));
+    training.forEach((own, i) => own || order.push(i));
     const p = X.length / dataset.rows;
     const block = (positions) => {
       const out = new Float64Array(positions.length * p);
@@ -15128,7 +15126,7 @@ export function challengeModel(...args) {
       const probe = plan.probe();
       if (probe.length) {
         const probed = await challengePredict(model, withX(probe));
-        const tolerance = 1e-9 * Math.max(1, ...Array.from(original, Math.abs).filter(Number.isFinite));
+        const tolerance = 1e-9 * Math.max(1, core.greatest(Array.from(original, Math.abs).filter(Number.isFinite)));
         if (probed.length !== n || probed.some((v, i) => !(Math.abs(v - original[i]) <= tolerance) && !(Number.isNaN(v) && Number.isNaN(original[i])))) {
           throw vfail("patworks:validation:RequiredChannelsInfluence", "The predictions change when channels outside requiredChannels change: the procedure uses them. Declare every channel it uses as required.");
         }
@@ -15444,7 +15442,7 @@ function studyIdentifiers(values, name, allowMissing) {
 function acquisitionOrder(values) {
   if (values.every((v) => v instanceof Date || v === null || v === undefined) && values.some((v) => v instanceof Date)) {
     const times = values.map((v) => (v instanceof Date ? v.getTime() / 1000 : NaN));
-    const first = Math.min(...times.filter(Number.isFinite));
+    const first = core.least(times.filter(Number.isFinite));
     return times.map((t) => (Number.isFinite(t) ? t - first : NaN));
   }
   if (!values.every((v) => typeof v === "number" || v === null || v === undefined)) {
@@ -15820,7 +15818,8 @@ export function writeSpectralPrecisionReport(assessment, options = {}) {
   for (const name of shownTables) {
     const e = list.find((t) => t.name === name);
     if (!e || !e.table || !e.table.rows.length) continue;
-    html.push(`<h2>${e.title}</h2>`, ...htmlTable(e.table));
+    html.push(`<h2>${e.title}</h2>`);
+    for (const line of htmlTable(e.table)) html.push(line);
   }
   html.push("<h2>Evidence and settings</h2><ul>");
   const files = {};
@@ -17737,7 +17736,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
     warnings: leakWarnings(dataset, { split, foldIds, names }),
-    numFolds: Math.max(...foldIds) + 1,
+    numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
     rmse,
@@ -19779,7 +19778,7 @@ function trainingOrder(dataset, trainingRows) {
   const order = [...dataset.ids.keys()].filter((i) => training[i]);
   if (!order.length) throw new PatworksError("NO_TRAINING_ROWS", trainingRows === undefined ? 'No row has the role "calibration"; give trainingRows.' : "trainingRows selects no row.");
   const n = order.length;
-  order.push(...[...dataset.ids.keys()].filter((i) => !training[i]));
+  training.forEach((own, i) => own || order.push(i));
   return { training, order, n };
 }
 
@@ -21088,7 +21087,7 @@ function describeScreeningStep(step, axis) {
       // (formatShortLabel tests isnumeric).
       const feats = Array.isArray(r.Features) && r.Features.every((v) => typeof v === "number") ? r.Features : [];
       if (feats.length > 1 && feats.every((v, i) => i === 0 || v - feats[i - 1] === 1)) {
-        label = axis && Math.max(...feats) < axis.length ? `Interval[${g4(axis[feats[0]])}..${g4(axis[feats[feats.length - 1]])}](${feats.length})` : `Interval[${feats[0]}:${feats[feats.length - 1]}]`;
+        label = axis && core.greatest(feats) < axis.length ? `Interval[${g4(axis[feats[0]])}..${g4(axis[feats[feats.length - 1]])}](${feats.length})` : `Interval[${feats[0]}:${feats[feats.length - 1]}]`;
       } else label = feats.length ? `IndexSel(${feats.length} vars)` : "IndexSel";
       break;
     }
@@ -21735,7 +21734,7 @@ const CLASS_SCREEN = {
     const units = grouped ? splitCodes(groups === true ? dataset.groups : groups, dataset.rows, "Groups") : null;
     const members = new Map();
     dataset.classes.forEach((label, i) => members.set(label, (members.get(label) ?? new Set()).add(units ? units[i] : i)));
-    const smallest = Math.min(...Array.from(members.values(), (rows) => rows.size));
+    const smallest = core.least(Array.from(members.values(), (rows) => rows.size));
     const numFolds = folds === undefined ? Math.max(2, Math.min(5, smallest)) : resolveSplit(dataset.rows, { folds }).folds;
     // blockSize belongs to venetian blinds: makeSplits says so.
     const design = await makeSplits(dataset, { method: "stratified", labels: true, numFolds, blockSize, seed, ...(grouped ? { groups } : {}) });

@@ -51,7 +51,7 @@ export function mapLayout(entries, width) {
   const size = ({ rows, excluded }) => rows + excluded;
   const total = (list) => list.reduce((sum, entry) => sum + size(entry), 0);
   const longest = Math.max(total(cal), total(test));
-  const scale = Math.max(width / longest, Math.min(NARROWEST / Math.min(...entries.map(size)), WIDEST / longest));
+  const scale = Math.max(width / longest, Math.min(NARROWEST / entries.reduce((least, entry) => Math.min(least, size(entry)), Infinity), WIDEST / longest));
   const place = (list) => {
     let x = 0;
     return list.map((entry) => {
