@@ -842,6 +842,27 @@ rows × q matrix, then `predict`, `predictAll`, `coef` (q × p), `intercept`,
 `scores`, `weights`, `loadings`, `yLoadings`, `transform` and `outliers`.
 A dataset carries one response, so `pipeline()` has no PLS2 model.
 
+Two calls for many predictions at once:
+
+```js
+const path = await fitted.predictPath(test);              // pls() and pcr(): one fit, every count
+path.values[k - 1];                                       // as a fit with k components predicts
+const p = await fitted.predict(test, { onError: "row" }); // a bad spectrum does not stop the others
+p.failed;                                                 // [{ id, row, code, message }]
+```
+
+`predictPath` (PATworks' `predictAllComponents`) gives the predictions with 1 to
+all components of a fitted model, the same bits as a fit with each count; for
+`plsda()` it gives `labels` per count. After a fit with `missingX: "em"` the
+counts share the gaps that this fit filled. `fitted.explainedX` and
+`explainedY` of a `pls()` pipeline are the shares of the calibration variance
+per component. `predict` refuses a dataset with a row it cannot predict (a flat
+spectrum before SNV, a gap). With `onError: "row"`, in every fitted pipeline
+and in `predictPath`, the other rows are predicted as if the bad ones were not
+there; those have NaN (a label is null) and an entry in `failed`. Errors that
+are about no row, such as another axis, are thrown as before, and so is the
+option itself behind `savgol({ dimension: 1 })`, which works across the rows.
+
 `crossValidate` refits MSC, EMSC, the scalers and a Whittaker lambda
 chosen on the calibration rows inside every training fold;
 `fitted.predict` applies the steps fitted on the calibration rows. A
@@ -6687,6 +6708,7 @@ node tools/check_scalers.mjs
 node tools/check_grid.mjs
 node tools/check_contract.mjs
 node tools/check_open_recipe.mjs
+node tools/check_predict_path.mjs
 node tools/check_missing.mjs
 ```
 
@@ -6758,6 +6780,11 @@ node tools/check_glucose.mjs
   PATworks' weighted RMSECV and two NumPy references are reached through
   opened recipes. Then every refusal, limits on size and depth, and 10,000
   random edits: one that adds or takes away an option must be refused.
+- `tools/check_predict_path.mjs` compares `predictPath` and the explained
+  variance of `pls()` with PATworks' values and the Python references, with a
+  fit of its own for every count (665 models, bit for bit) and with the page's
+  fit, and `onError: "row"` in every model with the prediction of the good rows
+  alone.
 - `tools/check_split.mjs` checks that the start and extras modules behave as
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),

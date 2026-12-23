@@ -167,6 +167,8 @@ jobs:
         run: node tools/check_screen_plsda.mjs
       - name: openRecipe gives back the pipeline of every recipe, bit for bit, and refuses damaged and hostile files
         run: node tools/check_open_recipe.mjs
+      - name: predictPath, explained variance and row-by-row prediction against PATworks, separate fits and the page
+        run: node tools/check_predict_path.mjs
       - name: The engine's start and extras modules behave as one
         run: node tools/check_split.mjs
       - name: docs/PORTING.md agrees with itself and the public API

@@ -2312,6 +2312,64 @@ class Predictions {
   }
 }
 
+/** predict()'s option onError taken off its other options: [whether it is "row", the others]. */
+function errorOption(what, options) {
+  if (!isPlainObject(options) || !("onError" in options)) return [false, options];
+  const { onError, ...others } = options;
+  if (onError !== "error" && onError !== "row") throw new PatworksError("INVALID_OPTION", `onError of ${what} must be "error" or "row"; got ${shown(onError)}.`);
+  return [onError === "row", others];
+}
+
+/** What a prediction holds per row: the field and its number of values per row. */
+const ROW_VALUES = {
+  values: () => 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components, decision: (r) => r.decisionColumns,
+  probabilities: (r) => r.classes.length, squaredMahalanobis: (r) => r.classes.length, q: (r) => r.classes.length, t2: (r) => r.classes.length, reducedQ: (r) => r.classes.length, reducedT2: (r) => r.classes.length,
+};
+
+/**
+ * onError: "row" of predict() and predictPath(): `run(data)` of the rows of
+ * `dataset` that can be predicted, bit for bit as without the others. The
+ * others get NaN (null for a label or a list) and an entry in `failed`:
+ * [{ id, row, code, message }], each with the error of that row alone. An error
+ * that is about no row (another axis, an option) is thrown as ever.
+ */
+async function rowsApart(fitted, dataset, what, run) {
+  const mixing = fitted.steps.flatMap((step) => [step, ...(step.views ?? []).flat()]).find((step) => declared(step).mixesRows);
+  if (mixing) throw new PatworksError("INVALID_OPTION", `onError: "row" of ${what} needs steps that treat each spectrum on its own; ${mixing.op} works across the rows, so leaving one out would change the others.`);
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what} needs a dataset.`);
+  const rows = dataset.ids.map((_, i) => i);
+  const data = dataset.take(rows); // the caller may change its own while this waits
+  const done = (result, failed) => Object.freeze(Object.assign(Object.create(Object.getPrototypeOf(result)), result, { failed }));
+  const aboutRows = (error) => error instanceof PatworksError && error.details?.ids?.length > 0;
+  try {
+    return done(await run(data), []);
+  } catch (error) {
+    if (!aboutRows(error)) throw error;
+  }
+  const good = [];
+  const failed = [];
+  for (const row of rows) {
+    try {
+      await run(data.take([row]));
+      good.push(row);
+    } catch (error) {
+      if (!aboutRows(error)) throw error;
+      failed.push({ id: data.ids[row], row, code: error.code, message: error.message });
+    }
+  }
+  const result = await run(data.take(good));
+  const spread = (values, width) => {
+    const all = ArrayBuffer.isView(values) ? new values.constructor(rows.length * width).fill(NaN) : Array(rows.length * width).fill(null);
+    good.forEach((row, k) => {
+      for (let j = 0; j < width; j++) all[row * width + j] = values[k * width + j];
+    });
+    return all;
+  };
+  const path = what === "predictPath()";
+  const wide = Object.entries(ROW_VALUES).filter(([field]) => field in result);
+  return done({ __proto__: Object.getPrototypeOf(result), ...result, ids: data.ids, ...Object.fromEntries(wide.map(([field, width]) => [field, path ? result[field].map((values) => spread(values, 1)) : spread(result[field], width(result))])) }, failed);
+}
+
 // The diagnostics run in the extras module, on the fitted model rebuilt
 // there from its state (PlsModel.state() / fromState(): every field copied,
 // so the same model bit for bit, and no refit). The state is read when the
@@ -2364,6 +2422,9 @@ class FittedPipeline {
       // PATworks keeps the requested count when the data support fewer
       // components and repeats the last stable coefficients; say so.
       this.maxStableComponents = model.maxStableComponents;
+      // Share of the X and y variance of the calibration rows, per component.
+      this.explainedX = Float64Array.from(model.explainedX);
+      this.explainedY = Float64Array.from(model.explainedY);
       if (this.maxStableComponents === 0) {
         this.warnings.push("No component could be extracted (for example a constant response); the model predicts the training mean.");
       } else if (this.maxStableComponents < components) {
@@ -2510,8 +2571,44 @@ class FittedPipeline {
    * (projection to the model plane) or "error". Rows without gaps are
    * predicted as without the option. The result has `warnings` when the
    * observed variables of a row do not determine all its scores.
+   *
+   * A row that cannot be predicted (a flat spectrum before SNV, a gap without
+   * missingX) refuses the call and is named. With { onError: "row" } the
+   * others are predicted all the same, bit for bit as without it; its value is
+   * NaN and `failed` says why: [{ id, row, code, message }]. The same option
+   * in every other fitted pipeline.
    */
   async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data, others));
+    this.#checkAxis(dataset);
+    const given = estimatorRows(this, dataset, "predict()", others);
+    const { values, warnings } = await predictedValues(this, given);
+    return new Predictions(given.ids, values, this.responseName, this.responseUnit, warnings);
+  }
+
+  /**
+   * The predictions with every number of components, 1 to the model's, from
+   * this one fit (PATworks' predictAllComponents): `values[k]` holds those of
+   * k + 1 components, the same bits as a fit with that count predicts. pls()
+   * and pcr(); options as predict(). After a fit with missingX: "em" the counts
+   * share the gaps this fit filled, where a fit with fewer components fills
+   * them otherwise. Returns { ids, components, values, responseName,
+   * responseUnit }, with `warnings` and `failed` as predict().
+   */
+  async predictPath(dataset, options = {}) {
+    const [apart, others] = errorOption("predictPath()", options);
+    if (this.modelType === "mlr") throw new PatworksError("UNSUPPORTED_MODEL", "predictPath() needs a model with components, pls() or pcr(); mlr() has none.");
+    if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data, others));
+    this.#checkAxis(dataset);
+    const given = estimatorRows(this, dataset, "predictPath()", others);
+    const { X, ids, gaps } = given;
+    const { components, responseName, responseUnit } = this;
+    const { values, warnings } = gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model.predictAll(X, ids.length)), warnings: [] } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
+    return Object.freeze({ ids, components, values: rowsOf2(values, components, ids.length), responseName, responseUnit, ...(warnings.length ? { warnings } : {}) });
+  }
+
+  #checkAxis(dataset) {
     if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (!sameAxis(dataset.axis, this.axis)) {
       throw new PatworksError(
@@ -2520,9 +2617,6 @@ class FittedPipeline {
           `these data have ${dataset.cols}, ${dataset.axis[0]}–${dataset.axis[dataset.cols - 1]} ${dataset.axisUnit}.`,
       );
     }
-    const given = estimatorRows(this, dataset, "predict()", options);
-    const { values, warnings } = await predictedValues(this, given);
-    return new Predictions(given.ids, values, this.responseName, this.responseUnit, warnings);
   }
 
   /**
@@ -12291,14 +12385,14 @@ class FittedClassifier {
    * (minus the distances, or with two classes the distance to the first
    * class minus that to the second: one column) and the scores. `missingX`
    * as in predict() of a pls() pipeline, for a plsda() with no step before
-   * it ("tsr" needs a fit with missingX: "em").
+   * it ("tsr" needs a fit with missingX: "em"); { onError: "row" } as there
+   * too, with null for the label of a row that cannot be classified.
    */
   async predict(dataset, options = {}) {
-    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-    if (!sameAxis(dataset.axis, this.axis)) {
-      throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
-    }
-    const given = estimatorRows(this, dataset, "predict()", options);
+    const [apart, others] = errorOption("predict()", options);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data, others));
+    this.#checkAxis(dataset);
+    const given = estimatorRows(this, dataset, "predict()", others);
     const rows = given.ids.length;
     // Rows with gaps go through the missing-values handle, which predicts the others as the model does.
     const run = (method) =>
@@ -12317,6 +12411,33 @@ class FittedClassifier {
       scores: Float64Array.from(run("transform").values),
       ...(warnings.length ? { warnings } : {}),
     });
+  }
+
+  /**
+   * The labels with every number of components, 1 to the model's, from this
+   * one fit (PATworks' predictClassPath): `labels[k]` holds those of k + 1
+   * components, as a fit with that count gives them. Complete spectra only.
+   * Returns { ids, components, labels, classes, className }; { onError: "row" }
+   * as in predict().
+   */
+  async predictPath(dataset, options = {}) {
+    const [apart, others] = errorOption("predictPath()", options);
+    onlyOptions("predictPath() of a plsda() pipeline", others, []);
+    if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data));
+    this.#checkAxis(dataset);
+    const { X, ids, gaps } = estimatorRows(this, dataset, "predictPath()", { missingX: this.steps.length > 1 ? undefined : "error" });
+    if (gaps !== null) throw new PatworksError("NON_FINITE", "predictPath() of plsda() takes complete spectra.");
+    const { components, classes, className } = this;
+    const path = engineCall("PREDICT_FAILED", () => this.model.predictClassPath(X, ids.length));
+    const labels = Array.from({ length: components }, (_, a) => Array.from(path.subarray(a * ids.length, (a + 1) * ids.length), (k) => classes[k]));
+    return Object.freeze({ ids, components, labels, classes: classes.slice(), className });
+  }
+
+  #checkAxis(dataset) {
+    if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    if (!sameAxis(dataset.axis, this.axis)) {
+      throw new PatworksError("AXIS_MISMATCH", `The model was fitted on ${this.axis.length} variables; these data have ${dataset.cols}.`);
+    }
   }
 
   async diagnostics() {
@@ -13188,7 +13309,10 @@ class FittedNativeClassifier {
    * constant) and `squaredMahalanobis` (to every class mean), rows x
    * classes, row-major.
    */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const n = dataset.rows;
     const base = { ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType };
@@ -13436,7 +13560,10 @@ class FittedNeighborRegression {
   }
 
   /** Predictions for every row of `dataset`: the weighted mean response of its neighbours. */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)));
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
@@ -17363,7 +17490,10 @@ class FittedMixturePipeline {
   }
 
   /** The concentration of `component` for every row of `dataset`. */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const detail = this.#run(dataset);
     const { X, cols } = detail.concentrations;
     const values = Float64Array.from({ length: dataset.rows }, (_, i) => X[i * cols + this.component]);
@@ -18321,9 +18451,12 @@ class FittedRegressor {
   }
 
   /** Predict every row of `dataset` (on the training axis). */
-  async predict(dataset) {
+  async predict(dataset, options = {}) {
+    const [apart, others] = errorOption("predict()", options);
+    onlyOptions("predict()", others, []);
+    if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
-    const values = Float64Array.from(this.#viewed(dataset, () => this.model.predict(X, dataset.rows)));
+    const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
   }
 
