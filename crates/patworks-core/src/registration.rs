@@ -28,7 +28,7 @@ fn invalid(id: &'static str, message: impl Into<String>) -> Error {
 
 /// MATLAB `linspace(a, b, n)` for n >= 2: `a + (0:n-1) .* (b - a) ./ (n - 1)`,
 /// the last value exactly `b`.
-fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
+pub(crate) fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
     let n1 = (n - 1) as f64;
     let mut out: Vec<f64> = (0..n).map(|k| a + (k as f64) * (b - a) / n1).collect();
     out[0] = a;
