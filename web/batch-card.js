@@ -114,6 +114,7 @@ export function attachBatchCard(host) {
         legend("batch-key-both", "map-both", "Batch on both sides"),
       ]),
     ]),
+    element("p", { class: "hint", id: "batch-map-more", hidden: "" }),
     element("div", { class: "split-map", id: "batch-map" }),
     element("p", { class: "batch-detail", id: "batch-detail", "aria-live": "polite" }),
     element("details", { id: "batch-table-panel" }, [
@@ -159,6 +160,7 @@ export function attachBatchCard(host) {
   function select(entry, focus = false) {
     selected = entry && keyOf(entry) !== selected ? keyOf(entry) : null;
     drawMap();
+    if (focus) reveal();
     drawDetail();
     drawTable();
     if (focus && entry) [...$("table-batches").querySelectorAll("button")].find((button) => button.dataset.key === keyOf(entry))?.focus();
@@ -181,6 +183,29 @@ export function attachBatchCard(host) {
     return x > last.x + last.w + 8 ? null : (list.find((column) => x < column.x + column.w) ?? last).entry;
   }
 
+  /** Say so when a part of the map is out of view: its last row is the test set. */
+  function sayMore() {
+    const box = $("batch-map");
+    const down = box.scrollHeight > box.clientHeight + 1;
+    const sideways = box.scrollWidth > box.clientWidth + 1;
+    $("batch-map-more").hidden = !layout || !(down || sideways);
+    if (!layout) return;
+    const ways = [...(down ? [`down to see every fold${layout.tests.length ? " and the test set" : ""}`] : []), ...(sideways ? ["sideways to see every batch"] : [])];
+    const text = `The map is larger than its frame: scroll it ${ways.join(", and ")}.`;
+    if ($("batch-map-more").textContent !== text) $("batch-map-more").textContent = text;
+  }
+  /** Scroll the map to the batch chosen in the table, when it is out of view. */
+  function reveal() {
+    const box = $("batch-map");
+    const column = layout && [...layout.columns, ...layout.tests].find(({ entry }) => keyOf(entry) === selected);
+    if (!column) return;
+    const { x, w, entry } = column;
+    if (x + w <= box.scrollLeft || x >= box.scrollLeft + box.clientWidth - LABELS) box.scrollLeft = x;
+    // A test batch is in the last row; of a calibration batch, the first fold that holds it out.
+    const top = entry.set === "test" ? layout.testAt : NAMES + layout.folds.indexOf(entry.parts[0]?.[0]) * layout.pitch;
+    if (top < box.scrollTop || top + layout.bar > box.scrollTop + box.clientHeight) box.scrollTop = top - NAMES;
+  }
+
   function drawMap() {
     const box = $("batch-map");
     const folds = new Set(shown.entries.flatMap((entry) => entry.parts.map(([fold]) => fold))).size;
@@ -188,6 +213,7 @@ export function attachBatchCard(host) {
     if (box.hidden) {
       box.replaceChildren();
       layout = null;
+      sayMore();
       return;
     }
     const scrolled = box.scrollLeft;
@@ -246,6 +272,7 @@ export function attachBatchCard(host) {
     svg.addEventListener("pointerleave", host.hideTip);
     box.replaceChildren(names, svg);
     box.scrollLeft = scrolled;
+    sayMore();
   }
 
   // ------------------------------------------------------------ the table
@@ -293,7 +320,8 @@ export function attachBatchCard(host) {
   let drawnAt = 0;
   new ResizeObserver(() => {
     const width = card.clientWidth;
-    if (!shown || card.hidden || width === drawnAt) return;
+    if (!shown || card.hidden) return;
+    if (width === drawnAt) return sayMore(); // (the map's height follows the window's)
     drawnAt = width;
     drawMap();
     sayWide();

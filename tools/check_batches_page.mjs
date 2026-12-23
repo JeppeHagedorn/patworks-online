@@ -77,6 +77,12 @@ const giveReason = async (page, reason) => {
   await page.click("#batch-anyway");
   await idle(page);
 };
+/** Lock the model on screen (blind mode on first). */
+const lock = async (page) => {
+  await tick(page, "blind", true);
+  await page.click("#reveal");
+  await idle(page);
+};
 
 /** Batches B1, B2, ... of these sizes, one after another. */
 const inRuns = (sizes) => sizes.flatMap((size, b) => Array(size).fill(`B${b + 1}`));
@@ -486,6 +492,72 @@ const byGroup = async (page, content) =>
   await p.context().close();
 }
 {
+  // The new worker after a stop gets the batches the page went back to. The van der Voet rule under "No batches" is the
+  // fit that reads them there: the same steps with and without the stop, on saved batches of two rows.
+  const pairs = async (p) => {
+    await openCsv(p, FILE);
+    await tick(p, "batch-whole", false);
+    await choose(p, "cv-method", "venetian");
+    await giveReason(p, "one tank");
+    const saved = await save(p);
+    for (const id of Object.keys(saved.batches.labels)) saved.batches.labels[id] = id.startsWith("T") ? "Q1" : `P${Math.floor(Number(id.slice(1)) / 2)}`;
+    return saved;
+  };
+  const voetByRow = async (p) => {
+    await choose(p, "batch-source", "none");
+    await giveReason(p, "tray numbers");
+    await choose(p, "lv", "vandervoet");
+  };
+  /** The next fit is stopped; the one after it is not. */
+  const stopOne = (p) => p.evaluate(() => {
+    globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 });
+    const before = globalThis.patworksPage.engine().timeouts;
+    const wait = setInterval(() => {
+      if (globalThis.patworksPage.engine().timeouts === before) return;
+      clearInterval(wait);
+      globalThis.patworksPage.slowWorker();
+    }, 5);
+  });
+  const scores = async (p) => [(await numbers(p)).lv, await text(p, "tile-rmsecv"), await text(p, "tile-rmsep")];
+  const kept = [];
+  for (const stopped of [false, true]) {
+    const p = await openPage();
+    await openSaved(p, await pairs(p));
+    if (stopped) {
+      await tick(p, "batch-whole", true);
+      await stopOne(p);
+      await p.click("#batch-keep");
+      await idle(p);
+      check("Keep batches whole, stopped as too slow", [/Too slow for this device/.test(await text(p, "error")), await p.evaluate(() => globalThis.patworksPage.engine().timeouts)], [true, 1]);
+    }
+    await voetByRow(p);
+    kept.push(await scores(p));
+    if (stopped) check("... then van der Voet with No batches: the model of the same steps without the stop, which its saved file gives again", [kept[1], /^Opened/.test(await openSaved(p, await save(p))), await scores(p)], [kept[0], true, kept[0]]);
+    await p.context().close();
+  }
+  {
+    // A file with other batches, refused as too slow by a locked study: neither its model nor its test result shows.
+    const p = await openPage();
+    const saved = await pairs(p);
+    await tick(p, "blind", true);
+    await voetByRow(p);
+    await lock(p);
+    const says = async () => [await scores(p), await p.evaluate(() => globalThis.patworksPage.state().exposures.map((entry) => [entry.how, entry.key]))];
+    const locked = await says();
+    check("(those batches would give another model)", locked[0][0] !== kept[0][0]);
+    await stopOne(p);
+    check("a locked study, and a file refused as too slow: said", /could not be fitted, so nothing was changed\.$/.test(await openSaved(p, saved)));
+    check("... the locked model with its own test result, and nothing new in its log", await says(), locked);
+    await choose(p, "lv", "auto");
+    await choose(p, "lv", "vandervoet");
+    check("... also when it is fitted again", await scores(p), locked[0]);
+    const logged = (await says())[1]; // (with the lowest RMSECV's model, seen just now)
+    const unexplained = { ...saved, batches: { ...saved.batches, reason: null } };
+    check("... and after a file refused for its split, with the worker running", [/was not opened: its cross-validation puts .* Nothing was changed\.$/.test(await openSaved(p, unexplained)), await says()], [true, [locked[0], logged]]);
+    await p.context().close();
+  }
+}
+{
   const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, serviceWorkers: "block" });
   await context.route("**/batch-card.js", (route) => route.abort());
   const p = await openPage({}, context);
@@ -510,12 +582,35 @@ const byGroup = async (page, content) =>
     const [table, map] = ["batch-table-panel", "batch-map"].map((id) => document.getElementById(id));
     return { open: table.open, first: table.getBoundingClientRect().top < map.getBoundingClientRect().top, map: !map.hidden, scrolls: map.scrollWidth > map.clientWidth, sideways: document.documentElement.scrollWidth > innerWidth, rows: document.querySelectorAll("#table-batches tbody tr").length };
   });
+  /** What is said of the parts of the map out of view (null: nothing), and whether the test row is in view. */
+  const outOfView = () => p.evaluate(() => {
+    const [more, map, row] = [document.getElementById("batch-map-more"), document.getElementById("batch-map"), document.querySelector("path.map-test")];
+    return [more?.getClientRects().length ? more.textContent : null, row && row.getBoundingClientRect().bottom <= map.getBoundingClientRect().bottom + 1];
+  });
+  const DOWN = "The map is larger than its frame: scroll it down to see every fold and the test set.";
+  await openCsv(p, FILE);
+  await p.waitForSelector("#chart-batches");
+  check("five folds: the whole map in view, nothing said", await outOfView(), [null, true]);
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "loo");
+  await giveReason(p, "one tank");
+  await p.setViewportSize({ width: 768, height: 700 });
+  await p.waitForFunction(() => document.getElementById("batch-map-more")?.hidden === false, null, { timeout: 5000 }).catch(() => {});
+  check("40 folds in a low window: the test row is out of view, and that is said", await outOfView(), [DOWN, false]);
+  await p.click("#batch-table-panel summary");
+  await p.click('#table-batches button[data-key="test:T2"]');
+  check("... a test batch chosen in the table: the map scrolls to it", await outOfView(), [DOWN, true]);
+  await p.setViewportSize({ width: 768, height: 1024 });
+  await p.waitForFunction(() => document.getElementById("batch-map-more")?.hidden !== false, null, { timeout: 5000 }).catch(() => {});
+  check("... in a higher window: all of it, and nothing said", await outOfView(), [null, true]);
   await openCsv(p, many(60), "sixty.csv");
   await p.waitForSelector("#chart-batches");
   check("60 batches: the map first", await seen(), { open: false, first: false, map: true, scrolls: false, sideways: false, rows: 0 });
   await openCsv(p, many(120), "many.csv");
   check("120 batches: the table first, open; the map scrolls inside the card", await seen(), { open: true, first: true, map: true, scrolls: true, sideways: false, rows: 120 });
+  check("... which is said", (await outOfView())[0], "The map is larger than its frame: scroll it sideways to see every batch.");
   await choose(p, "cv-method", "loo");
+  check("... one at a time: nothing of a map to scroll", (await outOfView())[0], null);
   check("... one at a time, 120 folds: no map, said; the table has all", [(({ map, rows, sideways }) => [map, rows, sideways])(await seen()), /^No map: 120 folds are too many rows to read; the table has every batch\./.test(await text(p, "batch-map-hint"))], [[false, 120, false], true]);
   await p.context().close();
 }
@@ -669,12 +764,6 @@ section("Studies this browser has seen before");
   await context.close();
 }
 
-/** Lock the model on screen (blind mode on first). */
-const lock = async (page) => {
-  await tick(page, "blind", true);
-  await page.click("#reveal");
-  await idle(page);
-};
 /** The exposures logged for the study on screen, without the times. */
 const exposures = (page) => page.evaluate(() => globalThis.patworksPage.state().exposures.map(({ how, key }) => `${how} ${key}`));
 section("A locked study after one with batches");

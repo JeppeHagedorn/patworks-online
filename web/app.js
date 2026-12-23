@@ -2473,8 +2473,14 @@ class Superseded extends Error {}
 /** A request the worker did not finish within watchdogMs: stopped, never computed on the page instead. */
 class TooSlow extends Error {}
 
+/** The study on screen, as the worker takes it. */
+const studyMessage = () => ({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
+/** Send it to the worker (a new study, other batches); one that is still starting gets it when it is ready (startEngine). */
+const sendStudy = () => engine.worker?.postMessage(studyMessage());
+
 function startEngine() {
   return new Promise((resolve) => {
+    let sent;
     let worker;
     try {
       worker = new Worker(new URL("engine-worker.js", import.meta.url), { type: "module" });
@@ -2495,9 +2501,10 @@ function startEngine() {
     worker.onmessage = ({ data }) => {
       if (data?.type !== "ready") return fail();
       clearTimeout(timer);
-      // The study may have changed while the worker started: send the one on
-      // screen (messages are handled in order, so it arrives before any fit).
-      if (data.studyKey !== study.info.key) worker.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
+      // The study may have changed while the worker started, or only its batches
+      // (which keep its key): send the one on screen (messages are handled in
+      // order, so it arrives before any fit).
+      if (study !== sent) worker.postMessage(studyMessage());
       engine.worker = worker;
       worker.onmessage = onEngineMessage;
       worker.onerror = (event) => {
@@ -2506,7 +2513,8 @@ function startEngine() {
       };
       resolve(true);
     };
-    worker.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
+    sent = study;
+    worker.postMessage(studyMessage());
   });
 }
 
@@ -2603,9 +2611,6 @@ function analyzeHere(settings) {
   const current = study;
   return extra.then((glue) => ({ ...analyze(wasm, current, settings, glue), where: "page" }));
 }
-
-/** The study on screen, for the worker (its first message, a new study, other batches). */
-const sendStudy = () => engine.worker?.postMessage({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
 
 function runAnalysis(settings, mine) {
   // While a fresh worker starts after a timeout, requests wait for it.
@@ -3521,10 +3526,8 @@ async function compute() {
         state.classes = result.request.classes ?? null;
         if (result.request.batch) Object.assign(state, result.request.batch.settings);
         // So do the batches it was fitted with, when others were asked for (Keep batches whole, a saved analysis).
-        if (result.fittedOn.study !== study) {
-          ({ study, dataset: studyDataset } = result.fittedOn);
-          sendStudy();
-        }
+        // (The worker was stopped; the one that is starting gets this study when it is ready.)
+        ({ study, dataset: studyDataset } = result.fittedOn);
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
         // request's window; it follows the reverted settings instead.
