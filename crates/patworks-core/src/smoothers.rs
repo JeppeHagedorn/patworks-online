@@ -2969,6 +2969,20 @@ impl FittedSmoother {
         }
     }
 
+    /// SpectralBandFeatures' `OutputNames` (`BAND_measure`, band after band);
+    /// empty for the other steps.
+    pub fn feature_names(&self) -> Vec<String> {
+        match &self.step {
+            Smoother::SpectralBandFeatures {
+                names, measures, ..
+            } => names
+                .iter()
+                .flat_map(|n| measures.iter().map(move |m| format!("{n}_{}", m.name())))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Number of output columns.
     pub fn output_columns(&self) -> usize {
         match (&self.step, &self.state) {
@@ -3534,18 +3548,11 @@ impl FittedSmoother {
                 m.push(("PathLengths", list(path_lengths)));
             }
             State::Bands { axis, supports } => {
-                let Smoother::SpectralBandFeatures {
-                    names, measures, ..
-                } = &self.step
-                else {
-                    unreachable!()
-                };
-                let mut out_names = Vec::new();
-                for name in names {
-                    for measure in measures {
-                        out_names.push(Value::String(format!("{name}_{}", measure.name())));
-                    }
-                }
+                let out_names = self
+                    .feature_names()
+                    .into_iter()
+                    .map(Value::String)
+                    .collect();
                 m.push(("OutputNames", Value::Array(out_names)));
                 m.push(("InputAxis", list(axis)));
                 m.push((

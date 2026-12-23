@@ -577,6 +577,15 @@ impl Filter {
         Value::Object(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
+    /// Whether the step brings nuisance spectra (`XExternal`, `XReference`).
+    pub fn has_nuisance_spectra(&self) -> bool {
+        match self {
+            Filter::Epo { external, .. } => external.is_some(),
+            Filter::Glsw(g) => g.external.is_some() || g.reference.is_some(),
+            _ => false,
+        }
+    }
+
     /// Keep the columns `positions` of the nuisance matrices that are
     /// `width` wide: a selection of `width` input variables before this
     /// step (PATworks' `Selector.transformMetadata` cuts `XExternal`, and
