@@ -410,6 +410,50 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
   );
 }
 {
+  // New rows that a step cannot correct: named by id, as a query row in a bootstrap.
+  const [n, p] = [14, 8];
+  const y = Float64Array.from({ length: n }, (_, i) => 1 + 0.4 * Math.sin(i * 1.7));
+  const spectra = (prefix, rows, change) => {
+    const X = Float64Array.from({ length: rows * p }, (_, k) => {
+      const [i, j] = [Math.floor(k / p), k % p];
+      return (1 + 0.2 * Math.cos(i * 0.8)) * (y[i] * (1 + Math.sin(j * 0.9)) + 2 - 0.2 * j) + 0.02 * Math.sin(i * 7 + j * 3);
+    });
+    if (change) for (let k = change.row * p; k < (change.row + 1) * p; k++) X[k] = change.of(X[k]);
+    return new pw.Dataset({ X, y: y.slice(0, rows), axis: Float64Array.from({ length: p }, (_, j) => j), ids: Array.from({ length: rows }, (_, i) => prefix + i), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i) });
+  };
+  const paths = spectra("cal-", n);
+  const flipped = spectra("new-", 5, { row: 3, of: (v) => -v });
+  const level = spectra("new-", 5, { row: 1, of: () => 2 });
+  const template = pw.pipeline(pw.oplec({ numComponents: 2 }), pw.pls({ components: 1 }));
+  const named = (r, code, id, text) => r.error?.code === code && r.error.details?.ids?.join() === id && text.test(r.error.message) && !/undefined:|undefined\.|0-based|counted from 0/.test(r.error.message);
+  const shown = (r) => `${r.error?.code}: ${r.error?.message} ${JSON.stringify(r.error?.details)}`;
+  const pathModel = await template.fit(paths);
+  const predicted = await outcome(() => pathModel.predict(flipped));
+  check("OPLEC + PLS predict: NON_FINITE_OUTPUT names the new row it cannot correct", named(predicted, "NON_FINITE_OUTPUT", "new-3", /\brow new-3\b/), shown(predicted));
+  pathModel.dispose();
+  const draws = { numBootstraps: 50, method: "percentile" };
+  const lost = await outcome(() => pw.bootstrapPLS(template, paths, { ...draws, queryX: flipped }));
+  check("bootstrapPLS, OPLEC: the error names the row of queryX, not a calibration row", named(lost, "NON_FINITE_OUTPUT", "new-3", /query row new-3\b/), shown(lost));
+  for (const [name, step] of [["SNV", pw.snv()], ["MSC", pw.msc()]]) {
+    const flat = await outcome(() => pw.bootstrapPLS(pw.pipeline(step, pw.pls({ components: 1 })), paths, { ...draws, queryX: level }));
+    check(`bootstrapPLS, ${name}: FLAT_SPECTRUM names the flat row of queryX`, named(flat, "FLAT_SPECTRUM", "new-1", new RegExp(`^${name} is undefined for flat query spectra: new-1\\.$`)), shown(flat));
+  }
+  // Two blocks, the second without new-0 and in another order: the engine's row
+  // number counts the samples both have, not the rows of either block.
+  for (const [name, step, block, code, id, text] of [
+    ["OPLEC", pw.oplec({ numComponents: 2 }), flipped, "NON_FINITE_OUTPUT", "new-3", /\brow new-3\b/],
+    ["SNV", pw.snv(), level, "FLAT_SPECTRUM", "new-1", /^SNV is undefined for flat spectra: new-1\.$/],
+  ]) {
+    const blocks = await pw.multiBlockRegressor({ estimator: pw.pls({ components: 1 }), preprocessing: { a: [step] }, join: "inner" }).fit({ a: paths, b: paths });
+    const other = block.take([4, 3, 2, 1]);
+    const joined = await outcome(() => blocks.transform({ a: block, b: other }));
+    check(`multiBlockRegressor transform, ${name} in one block: ${code} names the sample`, named(joined, code, id, text), shown(joined));
+    const asked = await outcome(() => blocks.predict({ a: block, b: other }));
+    check(`multiBlockRegressor predict, ${name}: the same`, asked.error?.message === joined.error?.message && asked.error?.code === code, shown(asked));
+    blocks.dispose();
+  }
+}
+{
   // Review round 1: refusals outside the supported paths, and FittedAxis without an axis.
   const classed = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => (i < 20 ? "low" : "high")) });
   const template = pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.plsda({ components: 2 }));

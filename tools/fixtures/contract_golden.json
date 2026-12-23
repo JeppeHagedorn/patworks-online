@@ -1860,7 +1860,7 @@
     "OPLEC": "3d9bd8f2 b76ab46d b4bfc763 2ee7c8cb 03a0a661 5e4df9a1 40fa5a14 12bb2fa0 07efef0f 411186b9 fe7cb11e 9ace48e7 26e2b29a f58cd1ae 5b1ad0a8 04d97752 6470156e 57835349",
     "CARSSelector": "18c4de7d 4aa18803 50b91f45 !e4c0b70d a53ab6b5 858af60b 321f32a8 !b9dd4501 !117664aa !b168af21 !42ddf5bf !67d60637 !fb9093e0 !7df896ee d3c2b8f1 b368b4aa 1294beeb d5483d66",
     "CARSSelector(groups)": "b229fb67 71c117a5 daaaf07a !6c70a548 eedf8358 115a2f5e 866bf136 !b9dd4501 !117664aa !b168af21 66f0c894 !67d60637 !fb9093e0 !9982eb45 bf21fc0a 02f825b9 6c300bd8 5429a914",
-    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !7fcb90a0 !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac",
+    "SPASelector": "92691886 71c5b34e 6e179d20 6fb58f1a 9ea36a93 cf801a0e 17505004 !b9dd4501 !e38ca5cb !b168af21 !b168af21 17bf93ac 79d5ad5e 7be6c7e4 8d3796ce 012f9244 9aa99190 17bf93ac",
     "OSC": "2e0e6ff5 31aaff01 1f4d64b9 56324b4d 49ed59dd 39becdb4 df410432 ba491858 3eb6a736 f8f25663 c637caa7 1641e9d0 !fb9093e0 b73498ed b0fbc193 c50027dd acbb5e3e 856cb5fd",
     "EPO": "77fb0813 127949ee 3ef9bb5a b7261e83 75472cce ea466ad7 52729b50 e3d3fb14 81c15d6e 05cb505c 2a873a7a 4ad50e4a cd4eed38 5d436ba2 d4f95b4f 6678fba7 d52618c0 259ffdeb",
     "GLSW(grouped)": "3a5e45e2 ed1c0362 5df7ad93 6aa234e4 a7ae5ac9 a1da4ea6 b3bb060a 0c1668be 7443ca63 3692a664 f5e56c77 b3b9f174 65d86f6f e66f2525 9695c18e 11e6403c 1be60e89 7833b080",
@@ -3271,11 +3271,6 @@
    "id": null,
    "message": "OSC is not available in simca(): it learns its directions from a numeric response, and a simca() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm() and sport() pipelines."
   },
-  "7fcb90a0": {
-   "code": "INVALID_STEP",
-   "id": null,
-   "message": "OPLEC cannot correct row r16: its estimated path-length factor is not positive. (patworks:preprocessing:NonPositivePathLength)"
-  },
   "818b9b87": {
    "code": "INVALID_STEP",
    "id": null,
@@ -4275,6 +4270,11 @@
    "code": "COMPONENTS_UNAVAILABLE",
    "id": null,
    "message": "Split 1 of 3: pls() with 8 components needs at least that many calibration rows and variables; these give min(5, 26) = 5. {\"split\":0}"
+  },
+  "e38ca5cb": {
+   "code": "NON_FINITE_OUTPUT",
+   "id": null,
+   "message": "OPLEC cannot correct row r16: its estimated path-length factor is not positive. (patworks:preprocessing:NonPositivePathLength)"
   },
   "e391b282": {
    "code": "UNSUPPORTED_PIPELINE",

@@ -2034,16 +2034,19 @@ export function resolveSteps(steps) {
 }
 
 /** A preprocessing error from the engine, with the offending rows' ids. */
-function preprocessError(error, dataset) {
+function preprocessError(error, dataset, query) {
   const message = error?.message ?? String(error);
-  const row = /row (\d+) \(0-based\)/.exec(message);
-  const ids = row ? [dataset.ids[Number(row[1])]] : undefined;
-  const text = row ? message.replace(/row \d+ \(0-based\)/, `row ${ids[0]}`) : message;
+  // A row of the query spectra (a bootstrap's queryX) has a form of its own, so
+  // that it is not taken for a calibration row (Error::in_query in the engine).
+  const asked = query && /query row (\d+) \(counted from 0\)/.exec(message);
+  const row = asked || /row (\d+) \(0-based\)/.exec(message);
+  const ids = row ? [(asked ? query : dataset).ids[Number(row[1])]] : undefined;
+  const text = row ? message.replace(row[0], `${asked ? "query " : ""}row ${ids[0]}`) : message;
   if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
-    const step = /^(\w+) is undefined/.exec(message)?.[1] ?? "SNV";
-    return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat spectra: ${ids?.join(", ")}.`, { ids });
+    const step = /(\w+) is undefined for a flat/.exec(message)?.[1] ?? "SNV";
+    return new PatworksError("FLAT_SPECTRUM", `${step} is undefined for flat ${asked ? "query " : ""}spectra: ${ids?.join(", ")}.`, { ids });
   }
-  if (/patworks:preprocessing:NonFiniteOutput/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
+  if (/patworks:preprocessing:(NonFiniteOutput|NonPositivePathLength)/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   // An orthogonal filter's error: its typed code, the PATworks id in details.id.
   return filterError(text) ?? new PatworksError("INVALID_STEP", text);
 }
@@ -8813,10 +8816,10 @@ const UNCERTAINTY_CODES = {
 const uncertaintyError = (id, message) => new PatworksError(UNCERTAINTY_CODES[id] ?? "INVALID_OPTION", `${message} (${id})`, { id });
 
 /** An engine error of these tools, typed by its identifier. */
-function uncertaintyFailure(error, fallback, dataset) {
+function uncertaintyFailure(error, fallback, dataset, query) {
   if (error instanceof PatworksError) return error;
   const message = error?.message ?? String(error);
-  if (dataset && /patworks:preprocessing:/.test(message)) return preprocessError(error, dataset);
+  if (dataset && /patworks:preprocessing:/.test(message)) return preprocessError(error, dataset, query);
   const id = /\((patworks:[\w:]+|MATLAB:[\w:]+)\)$/.exec(message)?.[1];
   if (id && UNCERTAINTY_CODES[id]) return new PatworksError(UNCERTAINTY_CODES[id], message, { id });
   return metricsError(error, fallback);
@@ -10833,7 +10836,7 @@ function runLatentBootstrap(kind, loop, steps, components, scale, dataset, setti
       xengine().latentBootstrap(kind, engineSteps(steps), dataset.X, dataset.rows, dataset.cols, kind === "pls" ? dataset.y : new Float64Array(0), Float64Array.from(dataset.axis), components, scale, JSON.stringify(settings), query ? query.X : new Float64Array(0), query ? query.rows : 0),
     );
   } catch (error) {
-    const failure = uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset);
+    const failure = uncertaintyFailure(error, "BOOTSTRAP_FAILED", dataset, query);
     if (failure.details?.id === "patworks:modelSelection:MemoryLimit") {
       const id = ` (${failure.details.id})`;
       const text = failure.message.endsWith(id) ? failure.message.slice(0, -id.length) : failure.message;
@@ -17657,7 +17660,8 @@ class FittedMultiBlock {
         try {
           X = Float64Array.from(chainRows(b.handle, X, { rows: retained.length, groups: null }));
         } catch (error) {
-          throw regressorError(error, "PREDICT_FAILED");
+          // The engine numbers the aligned rows, which are the retained ids.
+          throw /patworks:preprocessing:/.test(error?.message) ? preprocessError(error, { ids: retained }) : regressorError(error, "PREDICT_FAILED");
         }
       }
       return Float64Array.from(X, (v) => v / b.scale);
