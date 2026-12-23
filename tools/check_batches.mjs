@@ -7,6 +7,8 @@
 //   - the number of components each unit chooses on beer with made-up batches;
 //   - whole-batch folds against pw.makeSplits, on random designs;
 //   - which batches a split divides, or puts in calibration and test;
+//   - the split map (web/batch-card.js mapLayout, batches.js batchTable)
+//     against the role of every row in every fold, on random designs;
 //   - labels from a table, a pattern (hostile ones in linear time) and runs;
 //   - the van der Voet rule on equal-batch errors: what it tests is the
 //     difference of the equal-batch mean squared errors;
@@ -28,7 +30,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { analyze, compareCandidate, curveVanDerVoet, candidateCurve, leaderboard, studyFromDataset } from "../web/analysis.js";
-import { BATCH_UNITS, batchCodes, batchDigest, batchScores, batchesFromPattern, batchesFromRuns, batchesFromTable, bestByUnit, digest32, equalBatchScales, leakedBatches, sharedBatches, wholeBatchFolds } from "../web/batches.js";
+import { BATCH_UNITS, batchCodes, batchDigest, batchScores, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, bestByUnit, digest32, equalBatchScales, errorsOf, leakedBatches, sharedBatches, wholeBatchFolds } from "../web/batches.js";
+import { mapLayout } from "../web/batch-card.js";
 import { readBatchTable, readReferenceTable, readSpectraCsv } from "../web/csv.js";
 import { extra, start as wasm } from "./wasm_modules.mjs";
 
@@ -420,6 +423,73 @@ console.log("\nColumns that could hold the batches, named by the readers");
   check("a CSV with a batch column the reader does not know", same(caught(() => readSpectraCsv(csv("BatchID", "fat"))), ["AMBIGUOUS_RESPONSE", { columns: ["BatchID", "fat"] }]), caught(() => readSpectraCsv(csv("BatchID", "fat"))));
   check("... beside one it knows: that one is named too", same(caught(() => readSpectraCsv(csv("lot", "fat", "protein"))), ["AMBIGUOUS_RESPONSE", { columns: ["fat", "protein"], group: "lot" }]));
   check("a reference table: the same", same(caught(() => readReferenceTable("id,BatchID,fat\na,1,2.5\nb,1,3.5\n")), ["AMBIGUOUS_RESPONSE", { columns: ["BatchID", "fat"] }]) && same(caught(() => readReferenceTable("id,lot,fat,protein\na,1,2.5,3\nb,1,3.5,4\n")), ["AMBIGUOUS_RESPONSE", { columns: ["fat", "protein"], group: "lot" }]));
+}
+
+console.log("\nThe split map");
+{
+  // Against the roles of every row in every fold, counted here from their definition.
+  let seed = 11;
+  const random = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const wrong = [];
+  let divided = 0;
+  for (let design = 0; design < 200; design++) {
+    const n = 4 + random(60);
+    const batches = 1 + random(12);
+    const numFolds = 2 + random(Math.min(12, n - 2));
+    const calibration = Array.from({ length: n }, () => `B${random(batches)}`);
+    const test = Array.from({ length: random(20) }, () => `B${random(16)}`);
+    const whole = design % 2 && new Set(calibration).size >= 2;
+    const ids = whole ? wholeBatchFolds(wasm, calibration, "loo") : Uint32Array.from({ length: n }, (_, i) => i % numFolds);
+    const foldIds = Array.from(ids, (id) => (random(9) ? id : -1)); // some rows excluded
+    if (!foldIds.some((id) => id >= 0)) continue;
+    const entries = batchTable({ calibration, foldIds, test });
+    const map = mapLayout(entries, 700);
+    const boxes = Object.fromEntries(Object.entries(map.paths).map(([kind, path]) => [kind, [...path.matchAll(/M([\d.]+) ([\d.]+)h([\d.]+)/g)].map((m) => m.slice(1).map(Number))]));
+    const inside = (kind, y, { x, w }) => boxes[kind].filter(([left, top]) => Math.abs(top - y) <= 1.01 && left >= x - 0.06 && left < x + w - 0.06);
+    const folds = [...new Set(foldIds.filter((id) => id >= 0))].sort((a, b) => a - b);
+    const rowsOf = (kind, y, column) => inside(kind, y, column).reduce((sum, [, , w]) => sum + w, 0) / map.scale;
+    if (!same(map.folds, folds)) wrong.push([design, "folds"]);
+    folds.forEach((fold, row) => {
+      const y = 18 + row * map.pitch;
+      let shared = 0;
+      for (const column of map.columns) {
+        const mine = foldIds.filter((_, i) => calibration[i] === column.entry.batch);
+        const count = { held: mine.filter((id) => id === fold).length, train: mine.filter((id) => id >= 0 && id !== fold).length, excluded: mine.filter((id) => id < 0).length };
+        // (A gap of 2 px at the end of the batch, so within that of the count.)
+        for (const kind of ["held", "train", "excluded"]) if (count[kind] ? Math.abs(rowsOf(kind, y, column) - count[kind]) > 2.2 / map.scale : rowsOf(kind, y, column) > 0) wrong.push([design, fold, column.entry.batch, kind, count[kind], rowsOf(kind, y, column)]);
+        if (count.held && count.train) shared++;
+        if (inside("both", y, column).length !== Number(count.held > 0 && count.train > 0)) wrong.push([design, fold, column.entry.batch, "outline"]);
+      }
+      divided += shared;
+    });
+    // The table: every row once, in the batches that leakedBatches and sharedBatches name.
+    const cal = entries.filter((entry) => entry.set === "cal");
+    const tested = entries.filter((entry) => entry.set === "test");
+    const kept = calibration.filter((_, i) => foldIds[i] >= 0);
+    const ok =
+      same(cal.flatMap((entry) => entry.index).sort((a, b) => a - b), foldIds.flatMap((id, i) => (id < 0 ? [] : [i]))) &&
+      same(cal.filter((entry) => entry.split).map((entry) => entry.batch).sort(), leakedBatches(foldIds, calibration).sort()) &&
+      same(tested.filter((entry) => entry.shared).map((entry) => entry.batch), sharedBatches(kept, test)) &&
+      same(tested.flatMap((entry) => entry.index).sort((a, b) => a - b), test.map((_, i) => i)) &&
+      entries.every((entry) => entry.index.every((i) => (entry.set === "cal" ? calibration : test)[i] === entry.batch)) &&
+      cal.reduce((sum, entry) => sum + entry.excluded, 0) === n - kept.length;
+    if (!ok) wrong.push([design, "table"]);
+  }
+  check(`200 random designs, ${divided} batches divided by a fold: every batch's rows trained on, held out and left out in every fold; the outlines; the table`, !wrong.length && divided > 100, wrong.slice(0, 5));
+  check("whole batches: a staircase", (() => {
+    const labels = inRuns([2, 3, 5]);
+    const map = mapLayout(batchTable({ calibration: labels, foldIds: wholeBatchFolds(wasm, labels, "loo") }), 100);
+    return same(map.columns.map(({ entry, x }) => [entry.batch, entry.parts[0][0], x]), [["B1", 0, 0], ["B2", 1, 20], ["B3", 2, 50]]) && map.paths.both === "";
+  })());
+  const labels = inRuns([2, 3, 5, 10, 20]);
+  const r = fit(labels, "batch");
+  const errors = Array.from(r.y, (y, i) => r.cv.outOfFold[3][i] - y);
+  const each = batchTable({ calibration: labels, foldIds: r.cv.foldIds }).map((entry) => errorsOf(errors, entry.index));
+  const data = withBatches(beer, [...labels, ...testLabels]).role("calibration");
+  const { byGroup } = await pw.evaluate(data, { ids: data.ids, values: r.cv.outOfFold[3] }, { by: "group" });
+  const close = (a, b) => Math.abs(a - b) <= 1e-12 * Math.abs(b);
+  check("RMSECV and bias of every batch: pw.evaluate's by group", same(byGroup.map((g) => g.group), ["B1", "B2", "B3", "B4", "B5"]) && each.every((e, k) => close(e.rmse, byGroup[k].rmse) && Math.abs(e.bias - byGroup[k].bias) <= 1e-12), [each, byGroup]);
+  check("the errors by batch give the page's three scores", close(Math.sqrt(each.reduce((s, e) => s + e.rmse ** 2, 0) / 5), r.units.batch.rmsecv[3]) && close(each.reduce((s, e) => s + e.rmse, 0) / 5, r.units.mean.rmsecv[3]) && close(Math.sqrt(each.reduce((s, e, k) => s + [2, 3, 5, 10, 20][k] * e.rmse ** 2, 0) / 40), r.units.row.rmsecv[3]), each);
 }
 
 console.log("\nPLS-DA takes the folds");

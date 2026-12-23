@@ -9,6 +9,8 @@
 //   - saved analyses, also those without batches and those that were edited;
 //   - studies this browser has seen before: their own design, and never the
 //     test results of another model;
+//   - the split map, the table under it and the batches in the files, against
+//     pw.evaluate by group, also with more than 60 batches or 100 folds;
 //   - a column of batches the reader cannot tell, a split chosen in the page,
 //     exclusions, one batch, a batch per row, PLS-DA;
 //   - Model checks and Compare in the unit chosen, and Monitoring;
@@ -141,6 +143,13 @@ const partition = (ids) => {
   return ids.map((id) => codes.set(id, codes.get(id) ?? codes.size).get(id)).join();
 };
 
+/** Export one kind: { name, text }. */
+const exported = async (page, kind) => {
+  await page.evaluate(() => (document.getElementById("export-panel").open = true));
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click(`[data-export="${kind}"]`)]);
+  return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
+};
+
 // ---------------------------------------------------------------- beer
 section("Beer: nothing of this shows");
 const page = await openPage();
@@ -153,6 +162,10 @@ await choose(page, "lv", "4");
   check("the tiles as ever", [await text(page, "tile-rmsec-note"), await text(page, "tile-rmsecv-note"), await text(page, "tile-rpdcv"), await text(page, "tile-rmsep-note")], ["% Plato, calibration fit", "% Plato, 5 venetian blinds", "RPDCV 2.06 (SD/RMSE)", "% Plato, 20 test beers"]);
   check("the 32 px design controls as ever", await page.$eval("#cv-method", (e) => e.getBoundingClientRect().height), 32);
 }
+{
+  const files = [await exported(page, "predictions"), await exported(page, "outliers")].map((file) => file.text.split("\n")[0]);
+  check("no Batches card (nor its module), no batch in the files or the list of files", [await visible(page, "batch-card"), await page.evaluate(() => performance.getEntriesByType("resource").some(({ name }) => /batch-card/.test(name))), files.filter((head) => /batch/.test(head)), await visible(page, "export-batches"), /batch/.test(await text(page, "csv-hint"))], [false, false, [], false, false]);
+}
 await choose(page, "cv-method", "contiguous");
 await type(page, "cv-folds", 7);
 
@@ -161,12 +174,6 @@ section("A study with batches of 2, 3, 5, 10 and 20 rows");
 check("opened: says that batches are kept whole", /5 groups|8 groups/.test(await openCsv(page, FILE)) && /The cross-validation keeps batches whole: one batch at a time\./.test(await text(page, "file-status")));
 check("the controls: the column, whole, every batch equal, one at a time", await page.evaluate(() => [document.getElementById("batch-source").selectedOptions[0].text, document.getElementById("batch-whole").checked, document.getElementById("batch-unit").value, document.getElementById("cv-method").selectedOptions[0].text]), ['Column "batch"', true, "batch", "One batch at a time"]);
 check("the line under them: rows, batches, sizes", /^40 calibration samples in 5 batches \(2–20 each\)\./.test(await text(page, "batch-line")));
-/** Export one kind: { name, text }. */
-const exported = async (page, kind) => {
-  await page.evaluate(() => (document.getElementById("export-panel").open = true));
-  const [download] = await Promise.all([page.waitForEvent("download"), page.click(`[data-export="${kind}"]`)]);
-  return { name: download.suggestedFilename(), text: readFileSync(await download.path(), "utf8") };
-};
 /**
  * Where the page writes an error in a unit, against the errors of every unit
  * (numbers().units): the tiles, the chart's curves, every cell of the table,
@@ -325,6 +332,115 @@ check("van der Voet, every batch equal: said to be adapted", [voet.lv, /by group
 await choose(page, "batch-unit", "mean");
 check("... with the mean of batch errors: the lowest RMSECV, and why", [(await numbers(page)).lv, /the van der Voet rule has no form for the mean of batch errors/.test(await text(page, "tile-lv-note")), await page.$eval("#lv", (e) => e.value)], [9, true, "auto"]);
 await choose(page, "batch-unit", "batch");
+
+// ---------------------------------------------------------------- the split map
+section("The split map, and the batches in the files");
+/** A CSV file's rows as { header: cell } (no cell here holds a comma). */
+const records = ({ text: content }) => {
+  const [head, ...rows] = content.trim().split("\n").map((line) => line.split(","));
+  return rows.map((row) => Object.fromEntries(head.map((name, k) => [name, row[k]])));
+};
+const batchesOf = (page) => page.evaluate(() => globalThis.patworksPage.batches());
+/** The errors of a study's batches from pw.evaluate(..., { by: "group" }) of the predictions on screen, by set. */
+const byGroup = async (page, content) =>
+  page.evaluate(async ([content, n]) => {
+    const pw = await import("/patworks.js");
+    const data = pw.datasets.fromCSV(content);
+    const out = {};
+    for (const [set, role, values] of [["cal", "calibration", n.outOfFold], ["test", "test", n.testPredictions]]) {
+      const all = data.role(role);
+      const rows = set === "cal" ? all.select(all.ids.filter((id) => !n.excludedIds.includes(id))) : all;
+      for (const { group, n: count, rmse, bias } of (await pw.evaluate(rows, { ids: rows.ids, values }, { by: "group" })).byGroup) out[`${set}:${group}`] = [count, rmse, bias];
+    }
+    return out;
+  }, [content, await numbers(page)]);
+{
+  const p = await openPage();
+  // T2's rows are of batch B2 here: a test batch that is also in calibration. "=B3" would be a formula in a spreadsheet.
+  const named = (label) => (label === "B3" ? "=B3" : label);
+  const study = csv({ batch: (i, role) => named(role === "calibration" ? labels[i] : testLabel(i) === "T2" ? "B2" : testLabel(i)) });
+  await openCsv(p, study);
+  await p.waitForSelector("#chart-batches");
+  const agrees = async () => {
+    const { entries } = await batchesOf(p);
+    const wanted = await byGroup(p, study);
+    const list = records(await exported(p, "batches"));
+    const wrong = entries.filter((entry, k) => {
+      const [count, rmse, bias] = wanted[`${entry.set}:${entry.batch}`];
+      const line = list[k];
+      return !(entry.rows === count && close2(entry.rmse, rmse) && Math.abs(entry.bias - bias) <= 1e-12 && line.batch === entry.batch.replace("=", "'=") && Number(line.rmse_pct_plato) === entry.rmse && Number(line.bias_pct_plato) === entry.bias && Number(line.rows) === count && Number(line.excluded_rows) === entry.excluded && line.error === (entry.set === "cal" ? "RMSECV" : "RMSEP"));
+    });
+    return [entries.length, list.length, Object.keys(wanted).length, wrong.map((entry) => entry.batch)];
+  };
+  check("every batch's error: pw.evaluate's, and the Batches file's", await agrees(), [8, 8, 8, []]);
+  const { map, entries } = await batchesOf(p);
+  check("whole batches: one held out per fold, none outlined; three test batches, one of them outlined as in calibration too", [map.folds, map.drawn, entries.slice(0, 5).map((entry) => entry.parts), entries.slice(5).map((entry) => [entry.batch, entry.shared])], [5, { train: 20, held: 5, excluded: 0, test: 3, both: 1 }, SIZES.map((size, k) => [[k, size]]), [["T1", false], ["B2", true], ["T3", false]]]);
+  const widths = map.columns.map(({ w }) => w / map.columns[0].w);
+  check("as wide as their rows", widths.every((w, k) => Math.abs(w - [...SIZES, 2, 5, 13][k] / 2) < 1e-9));
+  const tap = async (key) => {
+    await p.evaluate(() => document.getElementById("batch-card").scrollIntoView());
+    const { x, y } = (await batchesOf(p)).map.columns.find((column) => column.key === key);
+    await p.mouse.click(x, y);
+    return text(p, "batch-detail");
+  };
+  const shown = (key) => entries.find((entry) => `${entry.set}:${entry.batch}` === key);
+  check("a tap: the batch, its rows, fold and error", (await tap("cal:B4")).startsWith(`Batch B4, calibration: 10 samples; held out in fold 4. RMSECV ${shown("cal:B4").rmse.toFixed(3)} % Plato`));
+  check("... a test batch that calibration has too", [(await tap("test:B2")).includes(`5 samples. RMSEP ${shown("test:B2").rmse.toFixed(3)}`), /not an error for a new batch/.test(await text(p, "batch-detail"))], [true, true]);
+  await p.click("#batch-table-panel summary");
+  await p.waitForSelector("#table-batches button");
+  check("the table: every batch, with the chosen one marked", await p.$$eval("#table-batches tbody tr", (rows) => rows.map((row) => [...row.cells].slice(0, 5).map((cell) => cell.textContent).join(" ") + (row.className ? ` ${row.className}` : ""))), ["B1 Calibration 2 0 1", "B2 Calibration 3 0 2", "=B3 Calibration 5 0 3", "B4 Calibration 10 0 4", "B5 Calibration 20 0 5", "T1 Test 2 0 –", "B2 Test 5 0 – selected", "T3 Test 13 0 –"]);
+  await p.click('#table-batches button[data-key="cal:B5"]');
+  check("... which its buttons choose too, keeping the focus", [(await batchesOf(p)).selected, await p.evaluate(() => document.activeElement?.dataset.key)], ["cal:B5", "cal:B5"]);
+  {
+    const [predictions, outliers] = [records(await exported(p, "predictions")), records(await exported(p, "outliers"))];
+    const wanted = [...labels, ...beer.test.y.map((_, i) => (testLabel(i) === "T2" ? "B2" : testLabel(i)))].map((label) => named(label).replace("=", "'="));
+    check("the predictions and the outliers end in the batch of every row; formulas are guarded", [predictions, outliers].map((list) => [Object.keys(list[0]).pop(), JSON.stringify(list.map((row) => row.batch)) === JSON.stringify(wanted)]), [["batch", true], ["batch", true]]);
+  }
+  await p.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  for (const id of ["C1", "C2", "C10"]) {
+    await p.selectOption("#exclude-id", id);
+    await p.click("#exclude-id-button");
+    await idle(p);
+  }
+  await tick(p, "batch-whole", false);
+  await choose(p, "cv-method", "venetian");
+  await type(p, "cv-folds", 4);
+  check("refused: the map still shows the model on screen", (await batchesOf(p)).entries.filter((entry) => entry.split).length, 0);
+  await giveReason(p, "one tank");
+  {
+    const now = await batchesOf(p);
+    const folds = (await numbers(p)).batch.foldIds;
+    const kept = labels.filter((_, i) => ![0, 1, 9].includes(i));
+    const counted = ["B2", "B3", "B4", "B5"].reduce((sum, label) => sum + new Set(folds.filter((_, i) => kept[i] === label)).size, 0);
+    check("by row with a reason: the batches outlined in every fold that holds them out; a batch all of whose rows are excluded comes last", [now.map.drawn.both, now.entries[4].batch, now.entries[4].rows, now.entries[4].excluded, now.entries.filter((entry) => entry.split).length], [counted + 1, "B1", 0, 2, 4]);
+    const list = records(await exported(p, "batches"));
+    check("... and in the file: the folds of the predictions file, and what is on both sides", [list.filter((row) => row.split_across_folds === "1").length, list.filter((row) => row.shared_with_calibration === "1").map((row) => row.batch), JSON.stringify(list.filter((row) => row.set === "calibration" && row.rows !== "0").map((row) => row.folds)) === JSON.stringify(now.entries.slice(0, 4).map((entry) => [...new Set(folds.filter((_, i) => named(kept[i]) === entry.batch))].sort((a, b) => a - b).map((fold) => fold + 1).join(" "))), list.find((row) => row.batch === "B1").rmse_pct_plato], [4, ["B2"], true, ""]);
+    const wanted = await byGroup(p, study);
+    check("... each error still pw.evaluate's", now.entries.filter((entry) => entry.rows).every((entry) => close2(entry.rmse, wanted[`${entry.set}:${entry.batch}`][1])));
+  }
+  await p.context().close();
+}
+{
+  // Many batches, on 20 made-up points.
+  const many = (batches) => {
+    const axis = Array.from({ length: 20 }, (_, j) => 1100 + 10 * j);
+    const row = (i) => [`s${i}`, `B${1 + (i % batches)}`, (5 + Math.sin(i) + 0.2 * Math.cos(7 * i)).toFixed(4), ...axis.map((_, j) => (1 + 0.3 * Math.sin(i) * Math.sin(j / 3) + 0.1 * Math.cos(5 * i + j) + 0.05 * Math.sin(11 * i * j)).toFixed(5))];
+    return [["id", "batch", "fat", ...axis].join(","), ...Array.from({ length: 2 * batches }, (_, i) => row(i).join(","))].join("\n");
+  };
+  const p = await openPage({ viewport: { width: 768, height: 1024 } });
+  const seen = () => p.evaluate(() => {
+    const [table, map] = ["batch-table-panel", "batch-map"].map((id) => document.getElementById(id));
+    return { open: table.open, first: table.getBoundingClientRect().top < map.getBoundingClientRect().top, map: !map.hidden, scrolls: map.scrollWidth > map.clientWidth, sideways: document.documentElement.scrollWidth > innerWidth, rows: document.querySelectorAll("#table-batches tbody tr").length };
+  });
+  await openCsv(p, many(60), "sixty.csv");
+  await p.waitForSelector("#chart-batches");
+  check("60 batches: the map first", await seen(), { open: false, first: false, map: true, scrolls: false, sideways: false, rows: 0 });
+  await openCsv(p, many(120), "many.csv");
+  check("120 batches: the table first, open; the map scrolls inside the card", await seen(), { open: true, first: true, map: true, scrolls: true, sideways: false, rows: 120 });
+  await choose(p, "cv-method", "loo");
+  check("... one at a time, 120 folds: no map, said; the table has all", [(({ map, rows, sideways }) => [map, rows, sideways])(await seen()), /^No map: 120 folds are too many rows to read; the table has every batch\./.test(await text(p, "batch-map-hint"))], [[false, 120, false], true]);
+  await p.context().close();
+}
 
 // ---------------------------------------------------------------- too slow, exclusions
 section("A fit that is too slow, and exclusions");
@@ -568,6 +684,7 @@ section("Test rows of calibration batches, one batch, a batch per row");
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 5 ? "alpha" : "omega") : "N") }), "alpha.csv");
   check("a large batch limits the components: said under the count", /training without batch omega leaves 5 rows/.test(await text(p, "tile-lv-note")));
   await openCsv(p, csv({ batch: (i, role) => (role === "calibration" ? (i < 1 ? "x" : "y") : "N") }), "unfit.csv");
+  check("... which has no map of batches either", [await visible(p, "batch-card"), await p.evaluate(() => globalThis.patworksPage.batches())], [false, null]);
   check("... and not under a study that cannot be fitted", [await text(p, "tile-lv"), await text(p, "tile-lv-note")], ["–", ""]);
   await openCsv(p, FILE);
   await tick(p, "batch-whole", false);
@@ -613,6 +730,13 @@ section("20 and 21 batches; blind; quick changes; offline");
   }
   await openCsv(p, FILE);
   await choose(p, "lv", "4");
+  await p.waitForSelector("#chart-batches");
+  await p.click("#batch-table-panel summary");
+  await p.click('#table-batches button[data-key="test:T2"]');
+  // The errors of the test batches too, as the table and the line under the map write them.
+  const ofBatches = (await batchesOf(p)).entries.filter((entry) => entry.set === "test").flatMap(({ rmse, bias }) => [String(rmse), String(bias).replace("-", ""), rmse.toFixed(4), Math.abs(bias).toFixed(4)]);
+  const drawn = await text(p, "batch-card");
+  const readable = ofBatches.filter((v) => drawn.includes(v)).length;
   const rmseps = Object.values((await numbers(p)).units).map((unit) => String(unit.rmsep));
   await tick(p, "blind", true);
   const ran = await runCode(p);
@@ -624,6 +748,11 @@ section("20 and 21 batches; blind; quick changes; offline");
   }
   const everything = [await p.evaluate(() => document.documentElement.textContent), JSON.stringify(await save(p)), JSON.stringify((await numbers(p)) ?? ""), ...files].join("\n");
   check("blind: no RMSEP of any unit on the page, in what its code printed, or in any file", [/^Same results/.test(ran), files.length >= 6, rmseps.length, rmseps.filter((v) => everything.includes(v.slice(0, 8)))], [true, true, 3, []]);
+  check("... nor the error of any test batch, which the table showed before; the batches themselves stay", [readable, await (async () => {
+    // Ten characters of each at full precision anywhere (eight meet another number by chance), and none as written in the card.
+    const card = await text(p, "batch-card");
+    return ofBatches.filter((v) => (v.length > 6 ? everything.includes(v.slice(0, 10)) : card.includes(v)));
+  })(), /^Batch T2, test set: 5 samples\. RMSEP hidden \(blind\)\.$/.test(await text(p, "batch-detail")), (await p.$$eval("#table-batches tbody tr", (rows) => rows.slice(5).map((row) => row.cells[5].textContent + row.cells[6].textContent))).join()], [6, [], true, "hiddenhidden,hiddenhidden,hiddenhidden"]);
   // Quick changes: the last choice wins.
   await p.evaluate(() => {
     const set = (id, value) => {
@@ -646,6 +775,8 @@ section("20 and 21 batches; blind; quick changes; offline");
   await idle(p);
   await openCsv(p, FILE);
   await choose(p, "cv-method", "kfold");
+  await p.waitForSelector("#chart-batches");
+  check("offline: the map of the batches", (await p.evaluate(() => globalThis.patworksPage.batches().map.columns.length)) >= 6);
   check("offline: shuffled batches, whose folds the engine's extras make", [/\|kfold\|/.test((await numbers(p)).batch.key), (await numbers(p)).batch.leaked], [true, null]);
   await context.close();
 }
@@ -925,6 +1056,16 @@ section("PLS-DA");
   check("whole batches, no unit to choose", [/one batch at a time \(5\)/.test(await text(p, "ctile-cv-ba-note")), await visible(p, "batch-unit")], [true, false]);
   check("a class that only the batch held out has: said, by name", /Without batch B2, no training row is of class "rare": that fold cannot predict it\./.test(await text(p, "batch-line")));
   check("Run it here", /^Same results/.test(await runCode(p)));
+  {
+    await p.waitForSelector("#chart-batches");
+    const [list, predictions] = [records(await exported(p, "batches")), records(await exported(p, "predictions"))];
+    const right = (batch, role) => String(predictions.filter((row) => row.batch === batch && row.role === role && row.correct === "1").length);
+    check("the batches: rows whose class is right, as the predictions file counts them; no error", [list.map((row) => row.correct), "rmse" in list[0], await visible(p, "batch-card")], [list.map((row) => right(row.batch, row.set)), false, true]);
+    await tick(p, "blind", true);
+    const blind = records(await exported(p, "batches"));
+    check("... blind: none for the test batch", [blind.find((row) => row.set === "test").correct, blind[0].correct], ["", list[0].correct]);
+    await tick(p, "blind", false);
+  }
   const saved = await save(p);
   check("saved: classes and batches; opened again", [saved.requires, saved.batches.scores, /all 60 saved class predictions match/.test(await openSaved(p, saved))], [["classes", "batches"], null, true]);
   await tick(p, "batch-whole", false);
@@ -938,8 +1079,11 @@ for (const [width, height] of [[768, 1024], [1024, 768]]) {
   const p = await openPage({ viewport: { width, height }, hasTouch: true });
   await openCsv(p, csv({ "Production batch of the plant": (i, role) => (role === "calibration" ? labels[i] : "N") }), "long.csv", "Production batch of the plant");
   await tick(p, "batch-whole", false);
+  await p.waitForSelector("#chart-batches");
+  await p.click("#batch-table-panel summary");
+  await p.waitForSelector("#table-batches button");
   const found = await p.evaluate(() => ({
-    small: ["#cv-method", "#cv-folds", "#batch-source", 'label[for="batch-whole"]', "#batch-unit", "#batch-reason", "#batch-anyway", "#batch-keep"].filter((id) => !(document.querySelector(id).getBoundingClientRect().height >= 44)),
+    small: ["#cv-method", "#cv-folds", "#batch-source", 'label[for="batch-whole"]', "#batch-unit", "#batch-reason", "#batch-anyway", "#batch-keep", "#batch-table-panel summary", "#batch-download", "#table-batches button"].filter((id) => !(document.querySelector(id).getBoundingClientRect().height >= 44)),
     sideways: document.documentElement.scrollWidth > innerWidth,
   }));
   check(`${width} px: every control 44 px high, nothing sideways`, found, { small: [], sideways: false });

@@ -145,6 +145,11 @@ export function attachClassView(host) {
   const truthOf = (set, index) => (set === "cal" ? C().truth[index] : hidden() ? null : C().testTruth[index]);
   /** Predicted class of a row with the count in use (null: none). */
   const predictedOf = (set, index, k = lv()) => (set === "cal" ? C().calibration[k - 1][index] : C().test[k - 1][index]);
+  /** Whether a row's class is predicted right, at the count in use (null: not known, as the test set while blind). */
+  const agrees = (set, index) => {
+    const [truth, predicted] = [truthOf(set, index), predictedOf(set, index)];
+    return truth === null || predicted === null ? null : truth === predicted;
+  };
 
   /** Colour of a sample by its true class (grey where hidden). */
   function colour(set, index, theme) {
@@ -758,7 +763,7 @@ export function attachClassView(host) {
 
   /** Export: Predictions for PLS-DA: the regression columns (empty where they mean nothing), then the classes. */
   function predictionsCsv() {
-    const { cell, num, text } = host.csv;
+    const { cell, num, text, withBatches } = host.csv;
     const k = lv();
     const blind = hidden();
     const tag = host.unitTag();
@@ -779,7 +784,7 @@ export function attachClassView(host) {
       }
       return [cell(host.idOf("cal", i)), "calibration", i + 1, R().cv.foldIds[i] + 1, num(R().y[i]), "", "cross-validation", "", "", "0", "", ...empty6, ...classCells(truth, predicted)];
     });
-    return text(header, rows);
+    return text(...withBatches(header, rows));
   }
 
   /** The results a saved analysis keeps (while blind, without the test metrics). */
@@ -854,5 +859,5 @@ export function attachClassView(host) {
     };
   }
 
-  return { update, clear, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
+  return { update, clear, agrees, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
 }

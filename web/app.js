@@ -9,7 +9,7 @@ import { oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearest
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
 import { asciiMinus, acceptMinusSign } from "./analysis.js";
-import { BATCH_UNITS, batchCodes, batchDigest, digest32, leakedBatches, sharedBatches, wholeBatchFolds } from "./batches.js";
+import { BATCH_UNITS, batchCodes, batchDigest, batchTable, digest32, errorsOf, leakedBatches, sharedBatches, wholeBatchFolds } from "./batches.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
 import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
@@ -3217,6 +3217,96 @@ function bindBatchControls() {
   });
 }
 
+// ------------------------------------------------------------ the split map and the errors by batch
+
+/**
+ * The batches of the model on screen, one entry per batch and set
+ * (batches.js batchTable), with its error { rmse, bias } at the count in use
+ * (NaN for the test set while it is blind) or, for PLS-DA, `correct`, the
+ * rows whose class is predicted right (null while blind). For the Batches card and its CSV.
+ */
+function batchEntries() {
+  const k = result.pls.numComponents - 1;
+  const classes = classMode();
+  const minus = (predicted, y) => Array.from(y, (value, i) => predicted[i] - value);
+  const errors = classes ? {} : { cal: minus(result.cv.outOfFold[k], result.y), ...(testHidden() ? {} : { test: minus(result.pls.predicted[k], result.yTest) }) };
+  return batchTable({ calibration: study.cal.groups, foldIds: result.cv.foldIds, test: study.test.groups ?? [] }).map((entry) => ({
+    ...entry,
+    ...(errors[entry.set] ? errorsOf(errors[entry.set], entry.index) : { rmse: NaN, bias: NaN }),
+    correct: classes && !(entry.set === "test" && testHidden()) ? entry.index.filter((i) => classView.agrees(entry.set, i)).length : null,
+  }));
+}
+
+/** What the Batches card (batch-card.js) shows; null without a result or without batches. */
+function batchCardData() {
+  const batch = result?.request?.batch;
+  if (!batch || !study.cal.groups) return null;
+  const entries = batchEntries();
+  const classes = classMode();
+  // (Other batches than the file's own: those count for the rule too, but the map is of the ones in use.)
+  const shared = entries.filter((entry) => entry.set === "test" && entry.shared).length;
+  const own = [
+    batch.leaked?.column ? `${leakedCount(batch.leaked)} are split across folds, which this does not show` : "",
+    batch.shared && batch.shared.count > shared ? `of the file's own column, ${batch.shared.count} of ${plural(batch.shared.of, "test batch", "test batches")} ${batch.shared.count === 1 ? "is" : "are"} also in calibration` : "",
+  ].filter(Boolean);
+  const divided = batch.leaked && !batch.leaked.column;
+  const k = result.pls.numComponents - 1;
+  return {
+    entries,
+    numFolds: result.cv.numFolds,
+    key: info().key,
+    words: [designTile(), ...own].map((text) => `${capital(text)}.`).join(" "),
+    note: classes
+      ? `Correct: the rows whose class the ${components(k + 1)} model predicts right; calibration rows from the models that did not see them.`
+      : `With ${components(k + 1)}. Folds: those that hold rows of the batch out. Error: the root mean squared error of the batch's rows${hasTest() ? ", RMSECV in calibration and RMSEP in the test set" : " (RMSECV)"}; ${divided ? "in cross-validation each row is predicted by a model trained on other rows of its batch" : "in cross-validation each row is predicted by a model that did not see its batch"}.` +
+        (unitOf() ? ` The mean of the calibration batches' errors is the mean of batch errors (${fixed(result.units.mean.rmsecv[k], 4)}); the root of the mean of their squares is the error with every batch equal (${fixed(result.units.batch.rmsecv[k], 4)}).` : ""),
+    noun: info().noun,
+    nouns: info().nouns,
+    unit: U(),
+    hidden: testHidden(),
+    classes,
+  };
+}
+
+let batchCard = null;
+let batchCardLoading = null;
+/** Bring the Batches card up to date; its module is loaded with the first study that has batches. */
+function updateBatchCard() {
+  if (batchCard) return batchCard.update();
+  if (!result?.request?.batch) return;
+  batchCardLoading ??= import("./batch-card.js")
+    .then(({ attachBatchCard }) => {
+      batchCard = attachBatchCard({ data: batchCardData, tip: showTip, hideTip, fillTable, fixed, signed, withUnit, download: (status) => exportFile("batches", status) });
+    })
+    .then(updateBatchCard)
+    .catch((error) => {
+      $("batch-card").textContent = `The map of the batches could not load (${error?.message ?? error}). Reload the page while online.`;
+      $("batch-card").hidden = !result?.request?.batch;
+    })
+    .finally(() => (batchCardLoading = null));
+}
+
+/** The batch of every row of allRows() as a last column, in a study with batches. */
+function withBatches(header, rows) {
+  const { batch } = displayed();
+  if (!batch) return [header, rows];
+  return [[...header, "batch"], allRows().map(([set, i], k) => [...rows[k], csvCell(study[set].groups[i])])];
+}
+
+/** One row per batch and set: its rows and folds, its error at the count in use, and what the split does to it. */
+function batchesCsv() {
+  const tag = unitTag();
+  const classes = classMode();
+  const names = { cal: ["calibration", "RMSECV"], test: ["test", "RMSEP"] };
+  // The fold numbers are those of the predictions file (from 1).
+  const header = ["batch", "set", "rows", "excluded_rows", "folds", "split_across_folds", "shared_with_calibration", ...(classes ? ["correct"] : ["error", `rmse${tag}`, `bias${tag}`])];
+  return csvText(header, batchEntries().map((entry) => [
+    csvCell(entry.batch), names[entry.set][0], entry.rows, entry.excluded, entry.parts.map(([fold]) => fold + 1).join(" "),
+    entry.set === "cal" ? flag(entry.split) : "", entry.set === "test" ? flag(entry.shared) : "",
+    ...(classes ? [entry.correct ?? ""] : [names[entry.set][1], num(entry.rmse), num(entry.bias)]),
+  ]));
+}
+
 /**
  * Ask which column of a table holds the batches, where the reader cannot
  * tell. Resolves to its header, or null (cancelled).
@@ -4720,7 +4810,7 @@ function predictionsCsv() {
     }
     return [csvCell(idOf("cal", i)), "calibration", i + 1, result.cv.foldIds[i] + 1, num(result.y[i]), num(oof[i]), "cross-validation", num(oof[i] - result.y[i]), "", "0", "", ...stats];
   });
-  return csvText(header, rows);
+  return csvText(...withBatches(header, rows));
 }
 
 /** The outlier panel as a table: T², Q and DModX of every row, with its limits and ratios. */
@@ -4735,7 +4825,7 @@ function outliersCsv() {
       [beyondFlag(o.t2, o.t2Limit), beyondFlag(o.q, o.qLimit)].includes("1") ? "1" : [beyondFlag(o.t2, o.t2Limit), beyondFlag(o.q, o.qLimit)].includes("0") ? "0" : "",
     ];
   });
-  return csvText(header, rows);
+  return csvText(...withBatches(header, rows));
 }
 
 /** Column of the study's spectra (1-based) of each model variable. */
@@ -4844,6 +4934,7 @@ function statisticsCsv() {
 const EXPORTS = {
   statistics: { name: "statistics", make: () => statisticsCsv(), type: "text/csv" },
   predictions: { name: "", make: () => predictionsCsv(), type: "text/csv" },
+  batches: { name: "batches", make: () => batchesCsv(), type: "text/csv" },
   outliers: { name: "outliers", make: () => outliersCsv(), type: "text/csv" },
   coefficients: { name: "coefficients-vip", make: () => coefficientsCsv(), type: "text/csv" },
   "pca-scores": { name: "pca-scores", make: () => pcaScoresCsv(), type: "text/csv" },
@@ -4851,8 +4942,7 @@ const EXPORTS = {
   recipe: { name: "recipe", make: () => JSON.stringify(currentRecipe(), null, 2) + "\n", type: "application/json", extension: "json" },
 };
 
-function exportFile(kind) {
-  const status = $("export-status");
+function exportFile(kind, status = $("export-status")) {
   if (!result) {
     status.textContent = "Still computing; try again in a moment.";
     return;
@@ -5191,6 +5281,7 @@ function finishUpdate() {
   diagnosticsCard?.update();
   modelChecks?.refresh();
   splitShown();
+  updateBatchCard();
   transferCard?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
@@ -5420,7 +5511,7 @@ function classHost() {
     files: () => Object.fromEntries(attachedFiles),
     // The code panel's text: what Run it here runs.
     shownCode: () => $("code").textContent,
-    csv: { cell: csvCell, num, flag, text: csvText },
+    csv: { cell: csvCell, num, flag, text: csvText, withBatches },
   };
 }
 
@@ -6642,6 +6733,7 @@ function clearDisplay() {
   classView?.clear();
   updateSelection();
   diagnosticsCard?.update();
+  updateBatchCard();
   for (const chart of Object.values(charts)) chart.render();
 }
 let ledeHtml = "";
@@ -6679,7 +6771,8 @@ function setStudyText() {
   $("tile-rmsep-note").textContent = nTest ? `${unitPrefix}${nTest} test ${i.nouns}` : "no test set";
   $("ramp-unit").textContent = i.unit;
   $("share-title").textContent = `Which test ${i.nouns} drive the error`;
-  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits, at full precision (as Export: Predictions).`;
+  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits${i.batches ? ", batch" : ""}, at full precision (as Export: Predictions).`;
+  $("export-batches").hidden = !i.batches;
   for (const button of document.querySelectorAll(".beer-only")) button.hidden = !i.bundled;
   const full = $("preset-full");
   full.dataset.from = String(study.axis[0]);
@@ -7315,7 +7408,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 10;
+const OFFLINE_PROTOCOL = 11;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -8509,6 +8602,8 @@ async function start(saved) {
     // The Sample diagnostics card: what it shows, at full precision.
     diagnostics: () => diagnosticsCard?.inspect() ?? null,
     // The split chosen in the page (null: the file's roles), and what the split card proposes.
+    // The Batches card: every batch with its rows, folds and error, and where it is drawn.
+    batches: () => batchCard?.inspect() ?? null,
     split: () => ({ key: info().key, split: info().split ? splitRecord() : null, card: splitCard?.inspect() ?? null, seen: familySeen() }),
     // The numbers on screen at full precision, and the study they belong to.
     // PLS-DA: what the classification view shows, at full precision (null otherwise).

@@ -326,6 +326,38 @@ footer strong { color: var(--ink); font-weight: 600; }
 .batch-refusal .row { flex-wrap: wrap; }
 .batch-refusal button { height: 44px; }
 .batch-refusal input { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 0 8px; height: 44px; flex: 1 1 240px; min-width: 0; max-width: 520px; }
+/* The Batches card: the map scrolls inside it, the folds' names stay at its left. */
+.split-map { display: flex; overflow: auto; max-height: 75vh; position: relative; }
+.split-map svg { flex: none; display: block; font: 11px var(--font); }
+.split-map text { fill: var(--ink-2); }
+.split-map .map { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.map-folds { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+path.map-train { fill: var(--series-1); opacity: 0.4; }
+path.map-held { fill: url(#map-held); }
+path.map-excluded { fill: url(#map-excluded); }
+path.map-test { fill: url(#map-test); }
+path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
+.split-map .held { fill: var(--series-2); }
+.split-map .test { fill: var(--series-3); }
+.split-map .gap { fill: var(--surface); }
+.split-map .excluded { fill: var(--ink-2); }
+.map-selected { fill: none; stroke: var(--ink); stroke-width: 2; }
+.key.map-train { background: var(--series-1); opacity: 0.4; }
+.key.map-held { background: repeating-linear-gradient(135deg, var(--series-2) 0 3px, var(--surface) 3px 4.5px); }
+.key.map-excluded { background: repeating-linear-gradient(45deg, var(--ink-2) 0 1px, var(--surface) 1px 3.5px); }
+.key.map-test { background: radial-gradient(circle, var(--surface) 1.2px, var(--series-3) 1.6px) 0 0 / 5px 5px; }
+.key.map-both { background: none; border: 2px solid var(--critical); }
+.batch-card.table-first #batch-table-panel { order: 1; }
+.batch-card.table-first .split-map { order: 2; }
+.batch-card.table-first .batch-detail { order: 3; }
+.batch-detail { margin: 0; min-height: 1.45em; overflow-wrap: anywhere; }
+.batch-card summary { line-height: 44px; }
+.batch-table { max-height: 60vh; overflow: auto; }
+.batch-table td { padding-top: 0; padding-bottom: 0; }
+.batch-table td button.row-id { height: 44px; min-width: 44px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+.batch-table td:last-child { white-space: normal; min-width: 9em; }
+.batch-table th:nth-child(2), .batch-table td:nth-child(2), .batch-table th:last-child, .batch-table td:last-child { text-align: left; }
+#batch-download { height: 44px; }
 .ask-actions button, #outdated-reload { height: 44px; }
 .log-pages { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .log-pages button { height: 44px; }
