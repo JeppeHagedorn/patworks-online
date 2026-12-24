@@ -911,6 +911,45 @@ section("a message, and the red words of a split", async () => {
   const inSplits = await said();
   await goTo("model");
   check("a saved analysis with a split: the message names the stage of the card, stays when the person goes there, and is gone in the next", [/ Calibration and test in stage 3 Splits now offers that split/.test(offered), inSplits === offered, await said()], [true, true, null]);
+  // A message that names a stage waits for that one, whatever is on screen on the way, or for its Close.
+  for (const size of SIZES) {
+    const upright = size.height > size.width;
+    await page.setViewportSize(size);
+    const told = async () => {
+      for (const stage of ["model", "data"]) await goTo(stage);
+      await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
+      await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
+      await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent) && "message" in document.documentElement.dataset, null, { timeout: 30000 });
+      await page.waitForTimeout(2100);
+    };
+    await told();
+    const ways = [];
+    if (upright) { // (the way there by touch: the group leads to its stage that was on screen last)
+      await page.tap("#stage-nav .stage-groups a >> text=Build");
+      await at(page, "model");
+    } else await goTo("model");
+    ways.push(await said());
+    await goTo("explore");
+    ways.push(await said());
+    await page.tap("#view-page");
+    await at(page, null);
+    await page.tap("#view-stages");
+    await at(page, "explore");
+    ways.push(await said());
+    await goTo("model");
+    await page.tap(upright ? '#stage-nav .listed ul a[href="#stage=splits"]' : '#stage-nav a[href="#stage=splits"]');
+    await at(page, "splits");
+    ways.push(await said());
+    await goTo("model");
+    check(`${size.width} x ${size.height}: a message that names a stage is there in each one on the way, after a visit to one page too, and in that stage; and gone in the next`, [ways.map((text) => text === offered), await said()], [[true, true, true, true], null]);
+    await told();
+    await goTo("explore");
+    await page.tap("#status-close");
+    const closed = [await said()];
+    for (const stage of ["model", "splits"]) (await goTo(stage), closed.push(await said()));
+    check(`${size.width} x ${size.height}: ... and its Close closes it for good`, closed, [null, null, null]);
+  }
+  await page.setViewportSize(SIZES[0]);
 
   // A split after its file's test results were seen: in red, whatever the stage. (In one page the button of the card says it.)
   const rows = Array.from({ length: 24 }, (_, i) => [`S${i + 1}`, i % 4 === 3 ? "test" : "calibration", (5 + ((i * 7) % 11) / 2).toFixed(2)]);

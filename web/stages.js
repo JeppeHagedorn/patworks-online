@@ -145,7 +145,7 @@ export function attachStages(host) {
   bar.append(make("div", { id: "bar-words" }, says, toMessage), make("div", { id: "bar-end" }, lock));
   document.querySelector("main").after(bar);
   // The line that says what became of a file or a press stands over the page, just above the bar, so that it moves nothing: from
-  // the moment it is written until the next one, its Close, or another stage.
+  // the moment it is written until the next one, its Close, or another stage; if it names a stage, until that one was on screen.
   const message = $("file-status");
   const close = make("button", { id: "status-close", type: "button" }, "×");
   close.setAttribute("aria-label", "Close the message");
@@ -171,6 +171,7 @@ export function attachStages(host) {
   const lastOf = new Map(); // the stage of each group that was on screen last: where its tab leads
   const openedHere = new Set(); // panels opened with a stage
   let toldAt = 0; // when the message came
+  let sends = new Set(); // the stages it names that were not on screen since
   // How far each stage was scrolled, and its settings. (Read while the address is still that of the stage: Back can scroll before it says so.)
   const at = new Map([[PAGE, scrollY]]);
   const sideAt = new Map();
@@ -207,8 +208,10 @@ export function attachStages(host) {
     now = next;
     if (next === PAGE) return showPage();
     const stage = STAGES.find(({ id }) => id === next);
-    // The message was for the stage it was said in. It stays when it sends to this one, or has only just come.
-    if (!message.textContent.includes(` in stage ${listName(stage)}`) && performance.now() - toldAt > 2000) delete root.dataset.message;
+    // The message was for the stage it was said in. It stays when it sends to this one, or to one not yet on screen, or has only just come.
+    if (sends.size) root.dataset.message = ""; // (as before a visit to one page)
+    const here = sends.delete(next);
+    if (!here && !sends.size && performance.now() - toldAt > 2000) delete root.dataset.message;
     root.dataset.view = "stages";
     root.dataset.stage = next;
     history.scrollRestoration = "manual";
@@ -347,6 +350,7 @@ export function attachStages(host) {
   const tell = () =>
     whenReleased(() => {
       toldAt = performance.now();
+      sends = new Set(STAGES.filter((stage) => stage.id !== now && message.textContent.includes(` in stage ${listName(stage)}`)).map(({ id }) => id));
       if (now !== PAGE && message.textContent.trim()) root.dataset.message = "";
       else delete root.dataset.message;
     });
@@ -355,6 +359,7 @@ export function attachStages(host) {
   new ResizeObserver(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px")).observe(message);
   if (now === null) tell(); // (written while this was loading)
   close.addEventListener("click", () => {
+    sends.clear();
     delete root.dataset.message;
     title.focus({ preventScroll: true });
   });

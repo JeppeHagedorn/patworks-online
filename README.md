@@ -115,6 +115,9 @@ page* goes back. Nothing is fitted again and nothing is lost by it.
 - A split chosen after test results had been seen says so in red under the title of
   every stage, as the *Calibration/test* button does in one page. A message that
   sends to a card in another stage names it ("under Batches in stage 3 Splits").
+- What became of a file or a press is said over the page, just above the bar, until the
+  next stage or its Close (×). If it names a stage it stays until that one has been on
+  screen, also when the way there leads through others.
 
 A new card needs the names of its stages in `data-stages` in `index.html`;
 `tools/check_stages.mjs` fails without them. Which view a page opens in for the
