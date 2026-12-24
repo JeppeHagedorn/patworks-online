@@ -934,6 +934,13 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   check("analysis: ... with a column of batches they are charted, and the code panel, with the batches written out, prints the same", [batchChart?.ids.length > 0, batchCode.some((l) => l === `RMSECV ${batchFile.results.rmsecv.toFixed(4)}`), batchCode.some((l) => l.startsWith(`flagged ${batchChart?.checks.count} of ${batchChart?.ids.length}`))], [true, true, true]);
   const [lostText, lostCal] = await openStepped("batches-lost", batchFile, (f) => delete f.batches.labels.C7);
   check("analysis: ... and one that names no batch for a calibration sample is refused, in words", [/Step 1 \(GroupCenter\) of the recipe centred\.json needs the batch of every calibration sample, and batches-lost\.json names none for C7\./.test(lostText), lostCal], [true, null]);
+  // A flat spectrum among the new ones: what the engine says of the recipe's SNV.
+  await openStepped("recipe-flat", recipeFile);
+  const [columns, ...drifting] = driftCsv.trim().split("\n").map((line) => line.split(","));
+  drifting[2] = drifting[2].map((cell, j) => (columns[j] !== "" && Number.isFinite(Number(columns[j])) ? "1" : cell));
+  await act(v, () => v.setInputFiles("#seq-files", csvFile("flat.csv", [columns, ...drifting].map((line) => line.join(",")).join("\n"))));
+  await act(v, () => v.click("#chart-run"));
+  check("analysis: new spectra that a step of the recipe refuses: said in words of the page, without the code of the API", await v.textContent("#chart-status"), `SNV is undefined for flat spectra: ${drifting[2][0]}.`);
   await v.close();
 }
 

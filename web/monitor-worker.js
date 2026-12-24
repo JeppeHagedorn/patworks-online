@@ -909,10 +909,7 @@ async function fitOrCached(spec) {
     lv = curve.bestComponents;
   }
   const template = pw.pipeline(...steps(), modelStep(lv));
-  // (What the API says of the steps of a recipe is said in words of the page.)
-  const said = (error) => {
-    throw recipe ? fail(plainWords(error)) : error;
-  };
+  const said = inWords(recipe);
   const cv = crossValidated ? await pw.crossValidate(template, cal, cvOptions).catch(said) : null;
   // A design that divides batches needs the reason the main page asked for.
   const divided = batches && !batches.whole ? dividedBy(Array.from(cv.foldIds)) : 0;
@@ -1075,6 +1072,11 @@ function chartOf(chartOptions, reference, values) {
   }
 }
 
+/** What the API refuses is thrown on: with the steps of a recipe in words of the page. */
+const inWords = (recipe) => (error) => {
+  throw recipe ? fail(plainWords(error)) : error;
+};
+
 /** Why new spectra cannot be charted on this calibration (diagnostics() refuses its model), in words; null when they can. */
 function noChartOn({ settings: { recipe } }) {
   if (recipe?.model.op !== "pcr" || recipe.model.fitIntercept) return null;
@@ -1115,7 +1117,8 @@ async function controlChart(job) {
   const blind = hiddenBy !== null && given;
   if (hiddenBy !== null && read.order && !read.order.ordering) refuseOrderColumn(read.order.header);
   const references = blind ? new Array(seq.rows).fill(NaN) : Array.from(seq.y);
-  const predictions = Array.from((await c.fitted.predict(seq)).values);
+  const said = inWords(c.settings.recipe);
+  const predictions = Array.from((await c.fitted.predict(seq).catch(said)).values);
   const withReferences = references.some(Number.isFinite);
   const chartOptions = { lambda: job.lambda, limitMultiplier: job.limitMultiplier, allowance: job.allowance, decisionInterval: job.decisionInterval };
   let mode;
@@ -1134,7 +1137,7 @@ async function controlChart(job) {
     mode = "none";
     values = predictions.map(() => null);
   }
-  const d = await c.fitted.diagnostics(seq, { confidence: job.confidence });
+  const d = await c.fitted.diagnostics(seq, { confidence: job.confidence }).catch(said);
   const own = await c.fitted.diagnostics(null, { confidence: job.confidence }); // the calibration rows, for the T² against Q plot
   const rule = ["ewma", "cusum"].includes(job.flagChart) ? job.flagChart : "none";
   const checks = checkRows({ predictions, t2: d.rows.map((r) => r.t2), q: d.rows.map((r) => r.q), limitT2: d.limits.t2, limitQ: d.limits.q, range: rangeOf(c.cal.y), rule, chart: charted?.chart ?? null });
