@@ -14,7 +14,7 @@
 //   - recipes that the controls cannot show: the numbers of the API bit for bit, two of them those of
 //     an independent NumPy calculation (make_recipe_reference.py); the list of steps; "Use the controls
 //     instead"; computed features; saved analyses; a locked one reopens, or says that it cannot;
-//   - refused, stopped (also after another setting was changed meanwhile), too slow, too few components, no room
+//   - refused, stopped (also after another setting was changed meanwhile, or while its exclusions wait for the log), too slow, too few components, no room
 //     for the log: settings, model, log, record and card are what they were;
 //   - a recipe in use without a result (its first fit was stopped, or its steps need batches that are gone): its
 //     steps on screen, not the controls, and what can be done;
@@ -463,6 +463,28 @@ section("a fit that fails", async () => {
   check("its steps are on screen while it is fitted, not controls that would do nothing; another count chosen then is fitted", await during("three.json", () => page.selectOption("#lv", "3")), [[true, false, true], "Opened three.json, but the settings were changed before it was fitted.", "Its settings were taken over, but its own model was not fitted.", true, ["three.json", 3, ["C1", "C2"]]]);
   await openRecipe(page, own, "first.json");
   check("... and when it is left then, the card does not say that its steps are in use", await during("left.json", () => page.click("#recipe-leave")), [[true, false, true], "Opened left.json, but the settings were changed before it was fitted.", "Its steps are not in use: they were left before its model was fitted.", false, [null, 6, ["C1", "C2"]]]);
+  // Its model is fitted, and its exclusions wait for the log, which another tab holds.
+  const holder = await context.newPage();
+  await holder.goto(`${origin}/sw.js`);
+  const waiting = async (name, change, begin = () => give(page, steps, name)) => {
+    await holder.evaluate(() => new Promise((held) => void navigator.locks.request("patworks-online:beer", () => (held(), new Promise((release) => (globalThis.release = release))))));
+    const drawn = await page.evaluate(() => globalThis.patworksPage.engine().drawn);
+    await begin();
+    await page.waitForFunction((n) => globalThis.patworksPage.engine().drawn > n, drawn);
+    await change();
+    await holder.evaluate(() => globalThis.release());
+    said = await settled(page);
+    const shown = await card(page);
+    return [said, shown?.text, shown?.undo, await page.evaluate(() => { const { recipe, cvMethod, excluded } = globalThis.patworksPage.state(); return [recipe?.name ?? null, cvMethod, excluded.map(({ id }) => id)]; })];
+  };
+  await openRecipe(page, own, "first.json");
+  check("a setting changed while its exclusions wait for the log of another tab: not said to be the recipe's, and no Undo", await waiting("waits.json", () => page.selectOption("#cv-method", "contiguous")), ["Opened waits.json, but the settings were changed before its exclusions were logged.", "Its settings were taken over, and then changed.", false, ["waits.json", "contiguous", ["C1", "C2"]]]);
+  await openRecipe(page, own, "first.json");
+  check("... its steps left meanwhile: not said to be in use", await waiting("gone.json", () => page.click("#recipe-leave")), ["Opened gone.json, but the settings were changed before its exclusions were logged.", "Its steps are not in use: they were left before its exclusions were logged.", false, [null, "venetian", ["C1", "C2"]]]);
+  await openRecipe(page, own, "first.json");
+  check("... nothing changed meanwhile: opened, with Undo", await waiting("stays.json", () => {}), ["Opened stays.json: recipe stays.json (SavGol + SNV), 1000–1800 nm, 6 LV, venetian blinds (5 folds), without C1, C2.", "recipe stays.json (SavGol + SNV), 1000–1800 nm, 6 LV, venetian blinds (5 folds), without C1, C2", true, ["stays.json", "venetian", ["C1", "C2"]]]);
+  check("... a setting changed while the exclusions of its Undo wait: the settings from before are not said to be back", (await waiting("", () => page.selectOption("#cv-method", "contiguous"), () => page.evaluate((start) => ((document.getElementById("file-status").textContent = start), document.getElementById("recipe-undo").click()), START)))[0], "stays.json is undone, and the settings were changed meanwhile.");
+  await holder.close();
   await openRecipe(page, own, "first.json");
   before = await everything(page);
   await slow({ delay: 3000, watchdog: 300 });

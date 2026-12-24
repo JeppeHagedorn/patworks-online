@@ -551,9 +551,10 @@ export function attachRecipeCard(host) {
     if (plan.split && JSON.stringify(plan.split.testIds) !== JSON.stringify(host.here().testIds)) said.unshift(`It was made with other calibration and test rows (${host.splitWords(plan.split)}). Those on screen stay.`);
     if (done.changes.length) said.push(`Opening it changed what is left out, as logged: ${host.listed(done.changes.slice(0, 6))}${done.changes.length > 6 ? ` and ${done.changes.length - 6} more` : ""}.`);
     if (done.superseded) {
-      said.push("The settings were changed before it was fitted.");
-      draw({ name, digest, text: plan.recipe && !inUse ? "Its steps are not in use: they were left before its model was fitted." : "Its settings were taken over, but its own model was not fitted.", notes: said, split: plan.split, key: null, undo: null });
-      return say(`Opened ${name}, but the settings were changed before it was fitted.`);
+      const [when, its] = done.superseded === "fitted" ? ["it was fitted", "its model was fitted"] : ["its exclusions were logged", "its exclusions were logged"];
+      said.push(`The settings were changed before ${when}.`);
+      draw({ name, digest, text: plan.recipe && !inUse ? `Its steps are not in use: they were left before ${its}.` : `Its settings were taken over, ${done.superseded === "fitted" ? "but its own model was not fitted" : "and then changed"}.`, notes: said, split: plan.split, key: null, undo: null });
+      return say(`Opened ${name}, but the settings were changed before ${when}.`);
     }
     if (plan.wanted?.folds && model.folds !== plan.wanted.folds) said.push(`It has ${plan.wanted.folds} folds; the batches here allow ${model.folds}.`);
     else if (plan.wanted?.foldIds && partition(plan.wanted.foldIds) !== partition(model.foldIds)) said.push("Its folds are not those of the batches here, so its errors were others.");
@@ -577,7 +578,7 @@ export function attachRecipeCard(host) {
         return;
       }
       draw(null);
-      say(`${name} is undone: the settings from before are back.`);
+      say(`${name} is undone${done.superseded ? ", and the settings were changed meanwhile" : ": the settings from before are back"}.`);
       host.focusLater($("recipe-open"));
     });
   }

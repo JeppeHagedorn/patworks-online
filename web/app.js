@@ -6005,7 +6005,9 @@ let expected = null;
  * words for their entries (curationTo); `components`: the model must have as
  * many; `holds`: test results of a model not seen here stay hidden until a
  * lock; `shown`: the model a study opened with, if it is that one again.
- * Resolves { ok: true, changes, superseded, undo } or { ok: false, why }.
+ * Resolves { ok: true, changes, superseded, undo } or { ok: false, why };
+ * `superseded`: the settings were changed before it was "fitted", or before
+ * its exclusions were "logged" (null: they are those asked for).
  */
 async function changeTogether({ settings, reason = null, kept = null, excluded = null, excludedRanges, log, components: count = null, holds = false, shown = openedKey }) {
   const before = { settings: modelSettings(), excluded: state.excluded, excludedRanges: state.excludedRanges, selected: state.selected, pcX: state.pcX, pcY: state.pcY, holding, openedKey, keptCount, wasShown: Boolean(result) && !testHidden() };
@@ -6063,6 +6065,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
     return { ok: false, why };
   }
   // The exclusions, in this study's lock and from the latest stored log (another tab may have decided meanwhile).
+  const drawn = revision; // (settings changed while they wait for that lock ask for another fit)
   let changes = [];
   const build = () => {
     const fresh = readRecord(info().key, { fresh: true });
@@ -6088,6 +6091,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
       return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning above)." };
     }
   }
+  const superseded = fitted === "superseded" ? "fitted" : revision !== drawn ? "logged" : null;
   followLog("opening a recipe");
   done();
   modelFollowsLog();
@@ -6100,7 +6104,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
     settings: before.settings, kept: before.keptCount, excluded: ids && before.excluded, excludedRanges: before.excludedRanges,
     holds: before.holding || !before.wasShown, shown: before.openedKey,
   };
-  return { ok: true, changes, superseded: fitted === "superseded", undo };
+  return { ok: true, changes, superseded, undo };
 }
 
 /** Stop the fit under way: the settings that asked for it are taken back by whoever asked (changeTogether). */
