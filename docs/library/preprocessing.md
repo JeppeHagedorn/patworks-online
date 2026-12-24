@@ -61,9 +61,32 @@
 - Title: Convert intensity units
 - Stage: preprocess
 - Purpose: Converts between absorbance, transmittance, reflectance and Kubelka-Munk.
-- Also called: absorbance transmittance reflectance log 1/r kubelka munk unit
+- Use it when: The file holds transmittance or reflectance. Absorbance is close to linear in the content; for scattering samples measured in reflectance use log(1/R) or Kubelka-Munk. Make it the first step.
+- Not when: The spectra are absorbance already, as many instruments export them. Values in percent must be divided by 100 first; nothing warns you. A transmittance or reflectance of zero or below has no logarithm and is refused; a negative reflectance gives Kubelka-Munk a wrong value without a word. Noise from a band that lets no light through stays noise in any unit.
+- Also called: absorbance, transmittance, reflectance, log 1/r, kubelka munk, unit, percent
 - Needs: nothing
 - Script name: convertIntensity
+- Compare with: NonNegativeClip, EMSC
+- Evidence: upstream_preprocessing.json#cases[physics_absorbance_to_transmittance]; upstream_preprocessing.json#cases[physics_transmittance_to_absorbance]; upstream_preprocessing.json#cases[physics_reflectance_to_kubelka_munk]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| inputUnit | What the spectra are now: "absorbance", "transmittance", "reflectance", "pseudoabsorbance", which is log(1/R), or "kubelka_munk" | | "transmittance" or "reflectance" |
+| outputUnit | What they become. The pairs, in both directions: absorbance and transmittance; reflectance and pseudoabsorbance; reflectance and kubelka_munk | | "absorbance", or "pseudoabsorbance" from reflectance |
+
+<!-- expect: transmittance from \d+\.\d{4} to \d+\.\d{4}; \d+\.\d % of the readings let less than 0\.1 % of the light through -->
+<!-- expect: percent read as fractions: every absorbance is 2\.000 too low -->
+```js
+// For spectra in absorbance: how much light came through, and what a forgotten division by 100 does.
+const toLight = pw.convertIntensity({ inputUnit: "absorbance", outputUnit: "transmittance" });
+const toAbsorbance = pw.convertIntensity({ inputUnit: "transmittance", outputUnit: "absorbance" });
+const light = pw.preprocess(cal, [toLight]);
+const dark = light.X.filter((v) => v < 0.001).length / light.X.length;
+print(`transmittance from ${light.X.reduce((a, b) => Math.min(a, b)).toFixed(4)} to ${light.X.reduce((a, b) => Math.max(a, b)).toFixed(4)}; ${(100 * dark).toFixed(1)} % of the readings let less than 0.1 % of the light through`);
+const percent = new pw.Dataset({ ...light, X: light.X.map((v) => 100 * v) });
+const wrong = pw.preprocess(percent, [toAbsorbance]);
+print(`percent read as fractions: every absorbance is ${(cal.X[0] - wrong.X[0]).toFixed(3)} too low`);
+```
 
 ## LinearBaseline
 
@@ -115,9 +138,30 @@
 - Title: Clip negative values
 - Stage: preprocess
 - Purpose: Sets negative values to zero, or takes their size.
-- Also called: negative zero absolute
+- Use it when: The next step cannot take negative values, such as MCR, and a baseline step left small negative ones where there is no signal.
+- Not when: A PLS or PCA model follows. It needs no positive values, and clipping turns noise around zero into a small positive signal. Never clip derivatives, SNV or mean-centred spectra: about half of their values are negative and belong there. Large negative values point to a wrong baseline or blank; correct that.
+- Also called: negative, zero, absolute, nonnegative
 - Needs: nothing
 - Script name: nonNegative
+- Compare with: MCR, AsLS, ReferenceBaseline
+- Evidence: upstream_preprocessing.json#cases[nonnegative_default]; upstream_preprocessing.json#cases[nonnegative_abs]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| mode | "zero" sets negative values to 0. "abs" takes away their sign, which raises noise around zero twice as much | | "zero" |
+
+<!-- expect: after the baseline \d+\.\d % of the readings are negative; the lowest is -?\d+\.\d % of the highest -->
+<!-- expect: clipping raises the average reading by \d+\.\d{4} -->
+```js
+// What a baseline leaves below zero, and what clipping adds.
+const flat = pw.preprocess(cal, [pw.asls({ lambda: 1e4, asymmetry: 0.01 })]);
+const clipped = pw.preprocess(flat, [pw.nonNegative()]);
+const [lowest, highest] = [flat.X.reduce((a, b) => Math.min(a, b)), flat.X.reduce((a, b) => Math.max(a, b))];
+const negative = flat.X.filter((v) => v < 0).length / flat.X.length;
+print(`after the baseline ${(100 * negative).toFixed(1)} % of the readings are negative; the lowest is ${((100 * lowest) / highest).toFixed(1)} % of the highest`);
+const average = (X) => X.reduce((a, b) => a + b, 0) / X.length;
+print(`clipping raises the average reading by ${(average(clipped.X) - average(flat.X)).toFixed(4)}`);
+```
 
 ## NorrisWilliamsDerivative
 
@@ -241,84 +285,360 @@
 - Title: Block scaling
 - Stage: preprocess
 - Purpose: Gives every block of variables the same total variance.
-- Also called: fusion block weighting multi block
-- Needs: nothing
+- Use it when: One table holds two kinds of variables, such as two spectrometers, or spectra beside temperatures and pressures. Without it the block with more variables or larger numbers decides the model.
+- Not when: You have one spectrum: a single block is divided by one number, and PLS and PCA stay the same. Equal variance is not equal information: a block that holds only noise gets as much weight as the good one. Inside a block the variables keep their own scale, so a block in mixed units needs autoscaling first.
+- Also called: fusion, block weighting, multi block, data fusion
+- Needs: blocks
 - Script name: blockScale
+- Compare with: MultiBlockRegressor, StandardScaler, SPORT
+- Evidence: scalers_patworks.json#steps[BlockScaler: noncontiguous blocks]; scalers_reference.json#steps[BlockScaler str withMean=True]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| variableGroups | The block of each variable, one label per variable; without it all are one block | | one label per variable |
+| withMean | Subtracts the calibration mean first | | true |
+
+<!-- expect: the first third holds \d+\.\d % of the variance before, 50\.0 % after -->
+```js
+// Two blocks made from your own spectra: the first third of the axis and the rest.
+const cut = Math.floor(cal.cols / 3);
+const variableGroups = Array.from(cal.axis, (_, j) => (j < cut ? "first third" : "the rest"));
+const share = async (step) => {
+  const { X } = await (await pw.fitSteps([step], cal)).transform(cal); // centred by both steps
+  const energy = (keep) => X.reduce((sum, v, k) => (keep(k % cal.cols) ? sum + v * v : sum), 0);
+  return ((100 * energy((j) => j < cut)) / energy(() => true)).toFixed(1);
+};
+print(`the first third holds ${await share(pw.meanCenter())} % of the variance before, ${await share(pw.blockScale({ variableGroups }))} % after`);
+```
 
 ## CenteredVectorNormalizer
 
 - Title: Centred vector normalisation
 - Stage: preprocess
 - Purpose: Centres each spectrum, then scales it to length one.
-- Also called: snv unit length normalization
+- Use it when: You compare spectra with each other. After this step the product of two spectra, summed over the axis, is their correlation, and the distance between them follows from it.
+- Not when: You calibrate. It is SNV divided by the square root of the number of variables, so a PLS model predicts the same; take SNV, which everyone knows. Like SNV it removes the size of the spectrum, also when the size carries the content, and a change in one strong band moves all other points.
+- Also called: snv, unit length, normalization, correlation, library search
 - Needs: nothing
 - Script name: centeredVectorNormalize
+- Compare with: SNV, VectorNormalizer, SubsetSNV, spectralDistance
+- Evidence: scalers_patworks.json#reports[report = transform: centered]; scalers_reference.json#steps[CenteredVectorNormalizer all]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| variables | The variables that give the mean and the length: numbers from 0, or true and false for each. All variables are scaled | | leave out; a stable region if one band varies much |
+| zeroScale | A spectrum without any variation: "error" refuses it, "zero" returns zeros | | "error" |
+
+<!-- expect: least alike: \S+ and \S+, correlation -?\d\.\d{4} -->
+```js
+// Which two calibration spectra are least alike?
+const { X } = await (await pw.fitSteps([pw.centeredVectorNormalize()], cal)).transform(cal);
+let least = { correlation: Infinity };
+for (let i = 0; i < cal.rows; i++) {
+  for (let k = 0; k < i; k++) {
+    let correlation = 0;
+    for (let j = 0; j < cal.cols; j++) correlation += X[i * cal.cols + j] * X[k * cal.cols + j];
+    if (correlation < least.correlation) least = { correlation, ids: `${cal.ids[k]} and ${cal.ids[i]}` };
+  }
+}
+print(`least alike: ${least.ids}, correlation ${least.correlation.toFixed(4)}`);
+```
 
 ## ConstantBaseline
 
 - Title: Offset correction
 - Stage: preprocess
 - Purpose: Subtracts the mean of a flat region from each spectrum.
-- Also called: offset shift zero baseline single point
+- Use it when: Whole spectra move up and down, and there is a region where neither the sample nor the solvent absorbs.
+- Not when: SNV, MSC or a derivative follows; they remove a constant offset themselves, so the model stays the same. When no region is free of signal, as often in NIR, the step subtracts a part of a band and puts its changes into every wavelength. For a sloping background use the straight line or detrending.
+- Also called: offset, shift, zero, baseline, single point
 - Needs: nothing
+- Compare with: LinearBaseline, PolynomialBaseline, ReferenceBaseline
+- Evidence: scalers_patworks.json#steps[upstream constant_axis]; scalers_reference.json#steps[ConstantBaseline 1050.0-1080.0 auto]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| start | One end of the flat region | axis units, or points from 0 | always give both ends; the default is the first two points only, which is noisy |
+| end | The other end, included | axis units, or points from 0 | wide enough to average the noise |
+| positionUnits | How start and end are read: axis units or points | | "auto": axis units when there is an axis |
+
+<!-- expect: lowest region: -?\d+(\.\d)? to -?\d+(\.\d)? \S+; between -?\d+\.\d{4} and -?\d+\.\d{4} was subtracted -->
+<!-- expect: spread between the spectra: \d+\.\d{4} before, \d+\.\d{4} after -->
+```js
+// Take the region where the spectra are lowest on average. Do they come closer to each other?
+const width = Math.max(2, Math.round(cal.cols / 40));
+const column = (X, j) => cal.ids.map((_, i) => X[i * cal.cols + j]);
+const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+const level = Array.from(cal.axis, (_, j) => mean(column(cal.X, j)));
+const regions = level.slice(width - 1).map((_, k) => mean(level.slice(k, k + width)));
+const first = regions.indexOf(Math.min(...regions));
+const [start, end] = [cal.axis[first], cal.axis[first + width - 1]];
+const after = await (await pw.fitSteps([pw.constantBaseline({ start, end })], cal)).transform(cal);
+const offsets = cal.ids.map((_, i) => cal.X[i * cal.cols] - after.X[i * cal.cols]);
+print(`lowest region: ${+start.toFixed(1)} to ${+end.toFixed(1)} ${cal.axisUnit || "points"}; between ${Math.min(...offsets).toFixed(4)} and ${Math.max(...offsets).toFixed(4)} was subtracted`);
+const spread = (X) => mean(level.map((_, j) => Math.sqrt(mean(column(X, j).map((v, i, list) => (v - mean(list)) ** 2))))).toFixed(4);
+print(`spread between the spectra: ${spread(cal.X)} before, ${spread(after.X)} after`);
+```
 
 ## DirectOrthogonalization
 
 - Title: DO: direct orthogonalisation
 - Stage: preprocess
-- Purpose: Removes the largest variation that is orthogonal to the response.
-- Also called: orthogonal do filter andersson
+- Purpose: Removes the largest variation in the spectra that the reference values do not explain.
+- Use it when: Particle size, temperature or another large effect fills the first components, and you want a model with fewer components that is easier to read.
+- Not when: You only want a lower error. PLS deals with such variation itself, with a few more components. DO learns from the reference values, so it must be fitted again in every fold, as a pipeline does; fitted once on all samples it makes a model look far too good. With many directions, or when the large effect follows the content, it also removes signal.
+- Also called: orthogonal, do, filter, andersson, osc
 - Needs: response
+- Compare with: OSC, OPLSFilter, EPO
+- Evidence: orthogonal_patworks.json#cases[projection_do_default]; orthogonal_reference.json#crossValidations[cv_do_1]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Directions that are removed | directions | 1 |
+
+<!-- expect: without DO: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: DO refitted in every fold: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: DO fitted once on all samples: RMSECV \d+\.\d{4} with \d+ components?, not a fair number: it has seen the samples left out -->
+```js
+// After SNV: does DO help, and what does it seem to do when it is fitted outside the cross-validation?
+const spectra = pw.preprocess(cal, [pw.snv()]); // each spectrum on its own, so this may stay outside
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), spectra, folds);
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const components = Math.max(1, Math.min(8, cal.cols - 1, cal.rows - largest - 2)); // fewer where a training set is small
+const best = async (rows, ...steps) => {
+  const cv = await pw.crossValidate(pw.pipeline(...steps, pw.pls({ components })), rows, folds);
+  return `RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`;
+};
+const step = pw.directOrthogonalization({ numComponents: 1 });
+print(`without DO: ${await best(spectra)}`);
+print(`DO refitted in every fold: ${await best(spectra, step)}`);
+const [direction] = (await pw.pipeline(step, pw.pls({ components: 1 })).fit(spectra)).filters[0].loadings;
+const removed = spectra.ids.map((_, i) => direction.reduce((sum, v, j) => sum + v * spectra.X[i * cal.cols + j], 0));
+const once = new pw.Dataset({ ...spectra, X: spectra.X.map((v, k) => v - removed[Math.floor(k / cal.cols)] * direction[k % cal.cols]) });
+print(`DO fitted once on all samples: ${await best(once)}, not a fair number: it has seen the samples left out`);
+```
 
 ## EISC
 
 - Title: EISC
 - Stage: preprocess
 - Purpose: Inverse scatter correction with wavelength terms; uses the response unless pure spectra are given.
-- Also called: extended inverted signal correction scatter
+- Use it when: Scatter changes along the axis, as with powders and whole grains, and SNV or MSC leaves a slope or a curve. The spectrum of the constituent is taken into account, so that chemical differences are not corrected away.
+- Not when: You have no reference values and no pure spectra. Without pure spectra it learns from the reference values, so it must be fitted again in every fold, as a pipeline does. A high order bends into broad bands and removes signal; try 1 before 2, and compare with EMSC, which needs no reference values.
+- Also called: extended inverted signal correction, inverse msc, scatter, pedersen
 - Needs: response
+- Compare with: EMSC, MSC, OPLEC, SNV
+- Evidence: smoothers_patworks.json#cases[eisc_known_constituent]; smoothers_reference.json#pipelines[eisc_pls_beer]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| order | Degree of the polynomial along the axis: 0 an offset, 1 also a slope, 2 also a curve | | 1 |
+| method | The spectrum that all are corrected towards: the mean or the median of the calibration | | "median" when there are outliers |
+| reference | Your own spectrum in its place | | leave out |
+| constituentSpectra | Spectra of the pure constituents, one per row; then the reference values are not used | | your pure spectra, if you have them |
+
+<!-- expect: SNV: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: EMSC, order 1: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: EISC, order 1: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: EISC, order 2: RMSECV \d+\.\d{4} with \d+ components? -->
+```js
+// Scatter corrections in front of PLS, each fitted again in every fold and with its best number of components.
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const components = Math.max(1, Math.min(8, cal.cols - 1, cal.rows - largest - 1)); // fewer where a training set is small
+const corrections = { SNV: pw.snv(), "EMSC, order 1": pw.emsc({ order: 1 }), "EISC, order 1": pw.eisc({ order: 1 }), "EISC, order 2": pw.eisc({ order: 2 }) };
+for (const [name, step] of Object.entries(corrections)) {
+  const cv = await pw.crossValidate(pw.pipeline(step, pw.pls({ components })), cal, folds);
+  print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
+}
+```
 
 ## EPO
 
 - Title: EPO
 - Stage: preprocess
 - Purpose: Removes the directions that an external disturbance, such as temperature or moisture, moves the spectra in.
-- Also called: external parameter orthogonalisation temperature moisture humidity robust interference roger
+- Use it when: You know the disturbance and can measure it: the same few samples at several temperatures, moisture levels or probes. New spectra taken under those conditions then give the same prediction. It does not use the reference values.
+- Not when: You have no such spectra; without them the step does nothing. When the disturbance looks like the content, as water and temperature do, signal goes with it: check that RMSECV does not rise much. It helps only for the conditions you measured.
+- Also called: external parameter orthogonalisation, temperature, moisture, humidity, robust, interference, roger
 - Needs: response, external spectra
+- Compare with: GLSW, TransferOrthogonalProjection, DirectOrthogonalization
+- Evidence: orthogonal_patworks.json#cases[projection_epo_grouped]; orthogonal_reference.json#crossValidations[cv_epo_2]
+- Model: crossValidate
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Directions that are removed; fewer when the spectra show fewer | directions | 1 or 2 |
+| xExternal | The spectra that show the disturbance. They must have had the steps that stand before EPO in the pipeline; best from samples you do not validate with | | a few samples under 3 or more conditions |
+| externalSampleIDs | Which sample each of these spectra is of. Only the differences within a sample are used; without the names also the differences between samples, which are signal | | always give them |
+
+<!-- expect: without EPO: 15 degrees move a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+<!-- expect: with EPO: 15 degrees move a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+```js
+// A made-up effect of temperature: every 100 degrees move the bands by one point. With real data: measure a few other samples cold and warm.
+const warmer = (rows, degrees) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => ((k + 1) % rows.cols ? v + (degrees / 100) * (rows.X[k + 1] - v) : v)) });
+const few = cal.select(cal.ids.filter((_, i) => i % Math.ceil(cal.rows / 6) === 0));
+const series = [0, 10, 20].map((degrees) => warmer(few, degrees));
+const xExternal = series.flatMap(({ X }) => few.ids.map((_, i) => Array.from(X.subarray(i * cal.cols, (i + 1) * cal.cols))));
+const epo = pw.epo({ numComponents: 2, xExternal, externalSampleIDs: series.flatMap(({ ids }) => ids) });
+for (const [name, model] of Object.entries({ without: template, with: pw.pipeline(epo, ...template.steps) })) {
+  const fitted = await model.fit(cal);
+  const [cold, warm] = [await fitted.predict(cal), await fitted.predict(warmer(cal, 15))];
+  const moved = cold.values.reduce((sum, v, i) => sum + Math.abs(warm.values[i] - v), 0) / cal.rows;
+  const { rmse } = await pw.crossValidate(model, cal, folds);
+  print(`${name} EPO: 15 degrees move a prediction by ${moved.toFixed(4)}; RMSECV ${rmse.toFixed(4)}`);
+}
+```
 
 ## FeatureModeScaler
 
 - Title: Scale one mode of a data cube
 - Stage: preprocess
 - Purpose: Centres or scales unfolded multiway data along one mode.
-- Also called: multiway tensor unfold
+- Use it when: Each row is a table laid out as one line, such as a fluorescence landscape of emission by excitation, and some levels of one mode are far stronger than the rest. The step divides each level by one number from the calibration samples, so the shape inside a level stays.
+- Not when: You have ordinary spectra. With one mode the default only takes from each spectrum its own mean. Centring takes the level of each line out of each sample by itself, and with it content that shows as intensity; choose center "none" to keep it, and centre across the samples with a mean-centring step.
+- Also called: multiway, tensor, unfold, eem, excitation emission, three-way, parafac
 - Needs: nothing
 - Script name: featureModeScale
+- Compare with: BlockScaler, MeanCenter, MultiwayPCA
+- Evidence: scalers_patworks.json#steps[FeatureModeScaler: level scales and fiber centres]; constant_reference.json#featureMode
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| featureShape | The sizes of the table, such as [emission points, excitation points]; the first runs fastest along the row. Their product is the number of variables | points | the shape of your data; without it the row is one mode |
+| mode | Which of these sizes is scaled and centred along: 1 for the first | | the one whose levels differ in strength |
+| center | Subtracts from each line along that mode its own mean or median, sample by sample | | "none" |
+| scaling | The number each level is divided by, from the calibration: root mean square, standard deviation, or the square root of the mean for counts | | "rms" |
+
+<!-- expect: the 4 levels are divided by (\d+\.\d{4}(, )?){4} -->
+```js
+// Each spectrum read as a table of 4 levels that follow each other: what is each level divided by?
+const levels = 4;
+const points = Math.floor(cal.cols / levels);
+const table4 = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from({ length: levels * points }, (_, j) => j) })]);
+const step = pw.featureModeScale({ featureShape: [points, levels], mode: 2, scaling: "rms", center: "none" });
+const scaled = await (await pw.fitSteps([step], table4)).transform(table4);
+const divisors = Array.from({ length: levels }, (_, k) => table4.X[k * points] / scaled.X[k * points]);
+print(`the ${levels} levels are divided by ${divisors.map((v) => v.toFixed(4)).join(", ")}`);
+```
 
 ## FittedImputer
 
 - Title: Fill missing readings
 - Stage: preprocess
-- Purpose: Fills gaps from the calibration rows, refitted in every fold.
-- Also called: nan missing values gaps impute imputation interpolate
+- Purpose: Fills missing readings (NaN) with calibration averages, or from the neighbouring points.
+- Use it when: Some spectra lack a few readings and the model needs all of them. Put it first in the pipeline, so that the averages come from the training samples of each fold.
+- Not when: Readings are missing because of their value, as in a saturated band: any filling is then wrong in one direction. If a region is missing in many spectra, leave the region out. An average pulls a sample towards the middle; "interpolate" fits smooth spectra with narrow gaps, and is poor for a filter instrument with a few channels.
+- Also called: nan, missing values, gaps, impute, imputation, interpolate
 - Needs: nothing
 - Script name: fittedImputerStep
+- Compare with: imputedCrossValidate, XAxisInterpolator, RangeSelector
+- Evidence: scalers_patworks.json#imputer[training means fill, observed values kept]; scalers_reference.json#imputer[FittedImputer interpolate on the axis]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| strategy | "mean" and "median": of the calibration at that point. "interpolate": a straight line between the readings on both sides, from the same spectrum; at the ends the nearest reading. "constant": fillValue | | "interpolate" for spectra, "mean" for a few channels |
+| allMissing | A point without any calibration reading, or for "interpolate" a spectrum without any: refuse it, or use fillValue | | "error" |
+| fillValue (only with strategy: "constant") | The constant; allMissing: "constant" uses it too | signal | leave out |
+
+<!-- expect: mean: typical error \d+\.\d{4} at \d+ gaps -->
+<!-- expect: median: typical error \d+\.\d{4} at \d+ gaps -->
+<!-- expect: interpolate: typical error \d+\.\d{4} at \d+ gaps -->
+```js
+// Take away 2 % of the readings, fill them, and compare with what was measured.
+const X = Float64Array.from(cal.X);
+const gaps = Array.from(X.keys()).filter((k) => (31 * Math.floor(k / cal.cols) + 17 * (k % cal.cols)) % 50 === 0);
+for (const k of gaps) X[k] = NaN;
+const gappy = new pw.Dataset({ ...cal, X });
+for (const strategy of ["mean", "median", "interpolate"]) {
+  const filled = await (await pw.fitSteps([pw.fittedImputerStep({ strategy })], gappy)).transform(gappy);
+  const squares = gaps.reduce((sum, k) => sum + (filled.X[k] - cal.X[k]) ** 2, 0);
+  print(`${strategy}: typical error ${Math.sqrt(squares / gaps.length).toFixed(4)} at ${gaps.length} gaps`);
+}
+```
 
 ## GaussianSmoother
 
 - Title: Gaussian smoothing
 - Stage: preprocess
 - Purpose: Smooths with a Gaussian window.
-- Also called: smoothing noise blur
+- Use it when: You want plain smoothing with a width in nm or cm-1, also on an axis with uneven steps.
+- Not when: Your bands are about as narrow as the window: they become lower and broader. A Gaussian band three times as wide as the window loses 5 % of its height, one just as wide 29 %. Savitzky-Golay keeps the heights better. It does not remove spikes but spreads them; use the Hampel filter first.
+- Also called: smoothing, noise, blur, kernel, low-pass
 - Needs: nothing
+- Compare with: SavGol, WhittakerFilter, LOWESSSmoother, ModifiedSincFilter
+- Evidence: smoothers_patworks.json#cases[gaussian_direct_kernel]; smoothers_reference.json#cases[gaussian_beer_nm]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| sigma | Width of the window as a standard deviation; its width at half height is 2.35 times this. Much less than the distance between two points does nothing | axis units, or points | 1 or 2 points |
+| truncate | Where the window is cut off | sigmas | 4 |
+| positionUnits | How sigma is read: axis units or points | | "index" to think in points |
+
+<!-- expect: sigma 1: removed \d+\.\d{5}, neighbours -?\d\.\d\d -->
+<!-- expect: sigma 8: removed \d+\.\d{5}, neighbours -?\d\.\d\d -->
+<!-- expect: noise gives neighbours about 0 or below; near 1, bands were removed too, and only the RMSECV can tell whether that matters -->
+```js
+// How strong may it be? What is removed should look like noise: neighbouring points unlike each other.
+let removed;
+for (const sigma of [1, 2, 4, 8]) {
+  const after = await (await pw.fitSteps([pw.gaussianSmoother({ sigma, positionUnits: "index" })], cal)).transform(cal);
+  removed = cal.X.map((v, k) => v - after.X[k]);
+  const energy = removed.reduce((sum, v) => sum + v * v, 0);
+  const alike = removed.reduce((sum, v, k) => ((k + 1) % cal.cols ? sum + v * removed[k + 1] : sum), 0) / energy;
+  print(`sigma ${sigma}: removed ${Math.sqrt(energy / removed.length).toFixed(5)}, neighbours ${alike.toFixed(2)}`);
+}
+print("noise gives neighbours about 0 or below; near 1, bands were removed too, and only the RMSECV can tell whether that matters");
+plot.line({ x: Array.from(cal.axis), ys: [Array.from(removed.subarray(0, cal.cols))], names: ["removed"], xLabel: cal.axisUnit || "axis", title: `Removed from ${cal.ids[0]} with sigma 8` });
+```
 
 ## GLSW
 
 - Title: GLSW
 - Stage: preprocess
-- Purpose: Down-weights the directions in which samples with equal response differ.
-- Also called: generalized least squares weighting clutter interference temperature day effect
-- Needs: response
+- Purpose: Shrinks, without removing them, the directions in which a measured disturbance moves the spectra.
+- Use it when: You have spectra that show the disturbance: the same samples on two instruments, on two days, or as repeat scans. It is gentler than EPO, and alpha sets how gentle. It does not use the reference values.
+- Not when: You have neither such spectra nor groups. It then shrinks the largest variation of the calibration itself, which may be your signal. In mode "grouped" everything that differs inside a group counts as disturbance: the group must be one sample, or samples of equal content, and not a batch in which the content varies. If SNV already takes most of the disturbance away, GLSW may only cost signal: compare both numbers, as the example does.
+- Also called: generalized least squares weighting, clutter, interference, temperature, day effect, instrument, calibration transfer
+- Needs: response, external spectra
+- Compare with: EPO, GroupCenter, PiecewiseDirectStandardization
+- Evidence: orthogonal_patworks.json#cases[pairedFilterRemovesOnlyMeasuredDifferenceDirections]; orthogonal_reference.json#filters[glsw_paired_covariance]
+- Time: 16 s
+- Model: crossValidate
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| alpha | Strength: smaller shrinks more | | 0.1, 0.02 and 0.005, and compare |
+| mode | Where the disturbance is: "single" in xExternal as it is; "paired" in xExternal minus xReference, row by row; "grouped" in the differences inside each group | | "paired" for two instruments, "grouped" for repeat scans |
+| normalization | "relative": alpha counts from the largest direction. "covariance": alpha is in the units of the spectra | | "relative" |
+| center | Subtracts the mean disturbance before its directions are found | | true |
+| numComponents | Most directions that are used | directions | leave out for all |
+| applyMean (only with mode: "paired") | Also subtracts the mean difference between the pairs. A pipeline takes it from every spectrum alike; it corrects an instrument only when the step is fitted alone and given the spectra of that instrument | | false |
+| xExternal | The spectra that show the disturbance. They must have had the steps that stand before GLSW in the pipeline; best from samples you do not validate with | | standards on the second instrument |
+| externalSampleIDs (only with mode: "grouped") | The group of each of these spectra; without xExternal the batches of the study are the groups | | the name of the sample |
+| xReference (only with mode: "paired") | The same samples, in the same order, without the disturbance | | standards on the first instrument |
+
+<!-- expect: without GLSW: the second instrument moves a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+<!-- expect: alpha 0\.005: the second instrument moves a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+```js
+// A second instrument made up from your own spectra: a gain that varies along the axis and an offset.
+// With real data, `there` holds the same standards, in the same order, measured on the other instrument; best not samples of the cross-validation, as here.
+const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
+const here = cal.select(cal.ids.filter((_, i) => i % 3 === 0));
+const there = second(here);
+const others = cal.select(cal.ids.filter((_, i) => i % 3 !== 0));
+const measure = async (name, filter) => {
+  const [rows, first, moved] = await Promise.all([cal, others, second(others)].map((set) => (filter ? filter.transform(set) : set)));
+  const fitted = await template.fit(rows);
+  const [a, b] = [await fitted.predict(first), await fitted.predict(moved)];
+  const shift = a.values.reduce((sum, v, i) => sum + Math.abs(b.values[i] - v), 0) / others.rows;
+  const { rmse } = await pw.crossValidate(template, rows, folds);
+  print(`${name}: the second instrument moves a prediction by ${shift.toFixed(4)}; RMSECV ${rmse.toFixed(4)}`);
+};
+await measure("without GLSW");
+// The filter comes from the pairs alone, so it is the same in every fold: fitting it once saves time. In a recipe it is the first step.
+for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw.fitSteps([pw.glsw({ alpha, mode: "paired", xReference: here, xExternal: there })], cal));
+```
 
 ## GroupCenter
 
@@ -355,41 +675,165 @@ print(`leaving whole batches out: RMSECV ${without.rmse.toFixed(4)} without, ${w
 - Title: Modified polynomial baseline
 - Stage: preprocess
 - Purpose: Fits a polynomial under the peaks by repeated clipping.
-- Also called: raman fluorescence background modpoly zhao
+- Use it when: Narrow Raman peaks stand on a broad fluorescence background without sharp bends. You choose one number, the degree.
+- Not when: The bands are as broad as the background, as in most NIR spectra: the polynomial follows the bands and takes signal away. The same happens with a high degree. When the background bends too much for a polynomial, use a penalised baseline such as arPLS.
+- Also called: raman, fluorescence, background, modpoly, i-modpoly, zhao, vancouver raman algorithm
 - Needs: nothing
+- Compare with: SNIPBaseline, ArPLS, AsLS, PolynomialBaseline
+- Evidence: smoothers_patworks.json#cases[imodpoly_recovers_polynomial]; smoothers_reference.json#cases[imodpoly_raman_order5]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| order | Degree of the polynomial | | 3 to 5 |
+| tolerance | Stops when the spread around the polynomial changes by a smaller share than this | | 0.05 |
+| maxIterations | Most rounds for one spectrum | rounds | 100 |
+
+<!-- expect: degree 3: corrected spectra from -?\d+\.\d{3} to -?\d+\.\d{3} -->
+<!-- expect: degree 5: corrected spectra from -?\d+\.\d{3} to -?\d+\.\d{3} -->
+```js
+// Values far below zero after the correction mean that the polynomial cuts through a band: try another degree, or another baseline.
+const row = (X) => Array.from(X.subarray(0, cal.cols));
+const backgrounds = [];
+for (const order of [3, 5]) {
+  const after = await (await pw.fitSteps([pw.imodpolyBaseline({ order })], cal)).transform(cal);
+  print(`degree ${order}: corrected spectra from ${after.X.reduce((a, b) => Math.min(a, b)).toFixed(3)} to ${after.X.reduce((a, b) => Math.max(a, b)).toFixed(3)}`);
+  backgrounds.push(row(cal.X.map((v, k) => v - after.X[k])));
+}
+plot.line({ x: Array.from(cal.axis), ys: [row(cal.X), ...backgrounds], names: ["measured", "degree 3", "degree 5"], xLabel: cal.axisUnit || "axis", title: `Background of ${cal.ids[0]}` });
+```
 
 ## LOWESSSmoother
 
 - Title: LOWESS smoothing
 - Stage: preprocess
 - Purpose: Smooths by local lines, with robust weights if wanted.
-- Also called: loess smoothing noise local
+- Use it when: The steps of the axis are uneven, or single wild points must not pull the curve; then set robustIterations to 2 or 3.
+- Not when: Your bands are narrow. A straight line through a band lowers its top, and with robust weights a real peak narrower than the window can be taken for a wild point. On an even axis Savitzky-Golay with degree 2 or more is faster and keeps the bands better.
+- Also called: loess, smoothing, noise, local regression, robust, cleveland, spike
 - Needs: nothing
+- Compare with: SavGol, GaussianSmoother, HampelFilter, PSplineSmoother
+- Evidence: smoothers_patworks.json#cases[lowess_reproduces_lines]; smoothers_reference.json#cases[lowess_spikes_robust3]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| span | Share of all points in each local line. The same share is a wider window after you add wavelengths. Below 4 points nothing is smoothed: 0.05 needs a spectrum of at least 70 points | | 5 to 15 points divided by the number of points |
+| robustIterations | Rounds in which points far from the curve lose weight | rounds | 0; 2 with wild points |
+| positionUnits | Whether distances are taken on the axis or counted in points | | "auto" |
+
+<!-- expect: robustIterations 0: \d+\.\d % of the spike is left -->
+<!-- expect: robustIterations 3: \d+\.\d % of the spike is left -->
+```js
+// Put a spike as high as the whole spectrum on one point, and see how much of it stays in the smoothed spectrum.
+const one = Float64Array.from(cal.X.subarray(0, cal.cols));
+const height = Math.max(...one) - Math.min(...one);
+const X = Float64Array.from(cal.X);
+X[Math.floor(cal.cols / 2)] += height;
+const spiked = new pw.Dataset({ ...cal, X });
+const span = Math.min(1, 9 / cal.cols);
+for (const robustIterations of [0, 3]) {
+  const fitted = await pw.fitSteps([pw.lowessSmoother({ span, robustIterations })], cal);
+  const [clean, hit] = [await fitted.transform(cal), await fitted.transform(spiked)];
+  const left = Math.max(...one.map((_, j) => Math.abs(hit.X[j] - clean.X[j])));
+  print(`robustIterations ${robustIterations}: ${((100 * left) / height).toFixed(1)} % of the spike is left`);
+}
+```
 
 ## MinMaxScaler
 
 - Title: Min-max scaling of variables
 - Stage: preprocess
 - Purpose: Scales each wavelength to a range from the calibration rows.
-- Also called: range normalization
+- Use it when: The variables are not a spectrum but have different units, and the method that follows wants them all in one range.
+- Not when: One extreme calibration sample may be there: it alone sets the range. For spectra, every wavelength then counts the same, those with only noise too; compare with plain mean-centring before you keep it. To scale each spectrum by itself, use "Scale to 0-1".
+- Also called: range, normalization, feature scaling, 0-1
 - Needs: nothing
 - Script name: minMaxScale
+- Compare with: RangeNormalizer, StandardScaler, VastScaler
+- Evidence: scalers_patworks.json#steps[MinMaxScaler clipped (scikit-learn)]; scalers_reference.json#crossValidation[MinMaxScaler + PLS]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| featureRange | The range the calibration samples get | | [0, 1] |
+| clip | Cuts new samples off at that range. This hides that they lie outside the calibration | | false |
+
+<!-- expect: \d+\.\d % of the later readings lie outside 0 to 1; they run from -?\d+\.\d\d to -?\d+\.\d\d -->
+```js
+// Learn the range from the first half of the samples: how much of the second half falls outside it?
+const rows = cal.ids.map((_, i) => i);
+const half = Math.floor(cal.rows / 2);
+const fitted = await pw.fitSteps([pw.minMaxScale()], cal.take(rows.slice(0, half)));
+const later = await fitted.transform(cal.take(rows.slice(half)));
+const outside = later.X.filter((v) => v < -1e-9 || v > 1 + 1e-9).length / later.X.length;
+print(`${(100 * outside).toFixed(1)} % of the later readings lie outside 0 to 1; they run from ${later.X.reduce((a, b) => Math.min(a, b)).toFixed(2)} to ${later.X.reduce((a, b) => Math.max(a, b)).toFixed(2)}`);
+```
 
 ## ModifiedSincFilter
 
 - Title: Modified-sinc smoothing
 - Stage: preprocess
-- Purpose: Smooths with a flatter pass band than Savitzky-Golay.
-- Also called: smoothing noise schmid savitzky
+- Purpose: Smooths like Savitzky-Golay, but lets almost none of the fastest noise through.
+- Use it when: You would smooth with Savitzky-Golay, and a derivative or another step that enlarges fast noise comes after it.
+- Not when: You need the derivative itself; this step only smooths. For ordinary noise the gain over Savitzky-Golay is small. The window has to be about twice as long for the same smoothing, so there are more points at the two ends that rest on extrapolation.
+- Also called: smoothing, noise, schmid, savitzky, low-pass, sinc
 - Needs: nothing
+- Compare with: SavGol, WhittakerFilter, GaussianSmoother
+- Evidence: smoothers_patworks.json#cases[sinc_kernel_symmetric_N6]; smoothers_reference.json#cases[sinc_beer_W21_N6_interp]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| window | Length of the window, an odd number. Longer smooths more | points | twice your Savitzky-Golay window |
+| n | Order, an even number, like the degree of Savitzky-Golay; higher keeps narrower bands and more noise | | 6; 4 or 2 for more smoothing |
+| alpha | Shape of the ends of the window | | 4 |
+| useCorrections | A small published correction that keeps heights better. Only for n of 6, 8 and 10 with a window of at least n + 5 points | | true |
+| paddingMode | How the spectrum goes on beyond its ends; "interp" carries on the slope | | "interp" |
+| dimension | 2 smooths along each spectrum, 1 smooths each wavelength over the samples, which makes sense only in the order of time | | 2 |
+
+<!-- expect: roughness left: Savitzky-Golay \(\d+ points\) \d+\.\d %, modified sinc \(\d+ points\) \d+\.\d % -->
+```js
+// The same order and about the same smoothing: which leaves less fast noise? Roughness is the size of the second differences.
+const points = cal.cols > 200 ? 21 : 9;
+const roughness = (X) => {
+  let sum = 0;
+  for (let k = 0; k < X.length; k++) if (k % cal.cols > 1) sum += (X[k] - 2 * X[k - 1] + X[k - 2]) ** 2;
+  return Math.sqrt(sum);
+};
+const left = async (step) => ((100 * roughness((await (await pw.fitSteps([step], cal)).transform(cal)).X)) / roughness(cal.X)).toFixed(1);
+const golay = await left(pw.savgol({ window: points, polyOrder: 6, derivative: 0 }));
+const sinc = await left(pw.modifiedSincFilter({ window: 2 * points - 1, n: 6 }));
+print(`roughness left: Savitzky-Golay (${points} points) ${golay} %, modified sinc (${2 * points - 1} points) ${sinc} %`);
+```
 
 ## normalizationReport
 
 - Title: What did the normalisation divide by?
 - Stage: preprocess
 - Purpose: Lists the divisor of every scan and flags the ones to review.
-- Also called: snv check divisor quality scan report
+- Use it when: New scans go into a routine model. SNV and the other normalisations blow up an empty cell or a probe in air until it is as large as a real spectrum; the divisor still shows it. Set the limits from the divisors of your calibration.
+- Not when: You want to know whether a spectrum looks right: a normal divisor says nothing about its shape. Look at Q residuals and T² for that. Steps that do not divide each scan by one number, such as derivatives and baselines, are refused.
+- Also called: snv, check, divisor, quality, scan report, empty cell, air
 - Needs: nothing
+- Compare with: SNV, QResiduals, sampleDiagnostics
+- Evidence: scalers_patworks.json#reports[report = transform: snv]; scalers_reference.json#reports[SNV]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| absDivisorLimits | Lowest and highest divisor that pass, without their sign | signal | none | half the lowest and twice the highest of the calibration |
+| step | Which of several steps is the normalisation, counted from 0 | | 0 | leave out for a single step |
+| fitOn | The calibration samples. MSC, EMSC and PQN learn from them; without them such a step is fitted on the scans themselves | | none | your calibration, for steps that learn |
+| scanIds | Names of the scans | | none | leave out: the sample names |
+
+<!-- expect: divisors of the calibration: \d+\.\d{3} to \d+\.\d{3} -->
+<!-- expect: \S+: outside divisor limits, divisor \d+\.\d{4} -->
+```js
+// Limits from the calibration, then the same scans with one that is almost empty.
+const calibration = await pw.normalizationReport([pw.snv()], cal);
+const divisors = calibration.scans.map((scan) => scan.divisor);
+const [low, high] = [Math.min(...divisors), Math.max(...divisors)];
+print(`divisors of the calibration: ${low.toFixed(3)} to ${high.toFixed(3)}`);
+const scans = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => (k < cal.cols ? 0.01 * v : v)) }); // the first scan at 1 % of its signal
+const report = await pw.normalizationReport([pw.snv()], scans, { absDivisorLimits: [low / 2, 2 * high] });
+for (const scan of report.scans.filter((s) => s.needsReview)) print(`${scan.scanId}: ${scan.reason}, divisor ${scan.divisor.toFixed(4)}`);
+```
 
 ## OPLEC
 
