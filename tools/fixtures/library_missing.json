@@ -29,23 +29,7 @@
    "latentDiagnostics",
    "kernelTwoSampleTest"
   ],
-  "model-selection": [
-   "crossValidate",
-   "makeSplits",
-   "plsPathSearch",
-   "selectSamples",
-   "gridSearch",
-   "nextReferenceSample",
-   "parameterGrid",
-   "plsdaPathSearch",
-   "randomSearch",
-   "sampleParameters",
-   "screeningPlan",
-   "screenPLS",
-   "screenPLSDA",
-   "selectAssayBatch",
-   "stepGrid"
-  ],
+  "model-selection": [],
   "preprocessing": [
   ],
   "compose": [
