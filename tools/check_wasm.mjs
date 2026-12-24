@@ -602,6 +602,65 @@ check(
     quoted = error.message;
   }
   check('vip({ threshold: "1" }) says the value was a string', /got "1"/.test(quoted) ? 0 : 1, 0);
+  // ... and so do the functions that took a misspelled name without a word: each names it and what it does take.
+  const csv = "id,lot,kind,note,y,1,2\na,B1,x,-,1.5,1,2\nb,B2,z,-,2.5,2,1\n";
+  const [truth, guess] = [["a", "a", "b"], ["a", "b", "b"]];
+  const scans = [[0, 1], [1, 1], [2, 3]];
+  const fetchBeer = async () => ({ ok: true, json: async () => JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")) });
+  const window = [cal.axis[0], cal.axis[cal.cols - 1]];
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  for (const [name, call, wrong, takes] of [
+    ["snv()", (o) => pw.snv(o), { ddof: 1 }, "it takes none"],
+    ["fromCSV()", (o) => pw.datasets.fromCSV(csv, { response: "y", ...o }), { grop: "lot" }, "name, response, classes, group, ignore, layout, axisName, axisUnit, delimiter"],
+    ["datasets.load()", (o) => pw.datasets.load("beer", { fetch: fetchBeer, ...o }), { fetsh: 1 }, "fetch"],
+    ["assignRoles()", (o) => cal.assignRoles({ ids: ["C1"], testIds: [] }, o), { selectd: "test" }, "selected, rest"],
+    ["resolveSplit()", (o) => pw.resolveSplit(40, o), { fold: 10 }, "method, folds, blockSize, seed, foldIds"],
+    ["movingBlockSD()", (o) => pw.movingBlockSD(cal, o), { windo: 3 }, "blockSize, statistic, relative, threshold, consecutive, maxGap, time"],
+    ["movingBlockStream()", (o) => pw.movingBlockStream(o), { time: [1] }, "blockSize, statistic, relative, threshold, consecutive, maxGap"],
+    ["classificationScore()", (o) => pw.classificationScore(truth, guess, o), { metrc: "mcc" }, "metric, weights, classOrder"],
+    ...["accuracy", "balancedAccuracy", "matthewsCorrelation", "confusionMatrix"].map((f) => [`${f}()`, (o) => pw[f](truth, guess, o), { weight: [1, 8, 1] }, "weights, classOrder"]),
+    ["classificationReport()", (o) => pw.classificationReport(truth, guess, o), { weights: [1, 8, 1] }, "classes"],
+    ["diagnostics()", (o) => fittedPls.diagnostics(cal, o), { confidense: 0.99 }, "confidence, cohort, missingX"],
+    ["recipe()", (o) => pw.recipe({ study: cal, window, template, ...o }), { validaton: { folds: 10 } }, "study, window, template, validation, evaluation"],
+  ]) {
+    const refusal = async (options) => {
+      try {
+        await call(options);
+        return "no error";
+      } catch (error) {
+        return `${error.code}: ${error.message}`;
+      }
+    };
+    const want = `INVALID_OPTION: "${Object.keys(wrong)[0]}" is not an option of ${name} (${takes}).`;
+    const [got, without] = [await refusal(wrong), await refusal({})];
+    typed(`${want.slice(16)}`, got !== want ? got : without !== "no error" ? `without it: ${without}` : 0);
+  }
+  typed("weights as a bare list in place of { weights }: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.accuracy(truth, guess, [1, 8, 1])));
+  // crossValidate hands its weights to a metric function as a bare typed array: the refusal says how to give them, not that "0" is no option.
+  const said = async (call) => Promise.resolve().then(call).then(() => "no error", (error) => `${error.code}: ${error.message}`);
+  const bareList = "INVALID_OPTION: Options of balancedAccuracy() must be an object; give a list of weights as { weights }.";
+  const twoClasses = pw.datasets.withClasses(cal, ({ reference }) => (reference < 11 ? "low" : "high"));
+  const weighted = { folds: 4, weights: twoClasses.ids.map(() => 1) };
+  for (const [what, call] of [
+    ["an array", () => pw.balancedAccuracy(truth, guess, [1, 8, 1])],
+    ["a typed array", () => pw.balancedAccuracy(truth, guess, Float64Array.of(1, 8, 1))],
+    ["by crossValidate({ weights, scoring: pw.balancedAccuracy })", () => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), twoClasses, { ...weighted, scoring: pw.balancedAccuracy })],
+  ]) {
+    const got = await said(call);
+    typed(`balancedAccuracy() given its weights as a bare list (${what}): "give a list of weights as { weights }"`, got === bareList ? 0 : got);
+  }
+  const byFunction = await said(() => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), twoClasses, { ...weighted, scoring: (t, p, weights) => pw.balancedAccuracy(t, p, { weights }) }));
+  typed("... and the same given as { weights } scores", byFunction === "no error" ? 0 : byFunction);
+  const listed = await said(() => pw.evaluate(cal, { ids: cal.ids, values: cal.y }, new Float64Array(cal.rows).fill(1)));
+  typed("evaluate: a typed array is no options object", /must be an object/.test(listed) ? 0 : listed);
+  typed("movingBlockSD of a list of rows: INVALID_OPTION, not a TypeError", await expectError("INVALID_OPTION", () => pw.movingBlockSD(scans, { blockSize: 2 })));
+  // The right names still do what they say, all of them together where they go together.
+  const named = pw.datasets.fromCSV(csv, { name: "n", response: "y", classes: "kind", group: "lot", ignore: ["note"], layout: "rows", axisName: "A", axisUnit: "nm", delimiter: "," });
+  check("fromCSV takes every option it lists", [named.name, named.responseName, named.className, named.groupName, named.axisName, named.axisUnit, named.cols].join() === "n,y,kind,lot,A,nm,2" ? 0 : 1, 0);
+  const { op, version, ...recorded } = template.describe()[0];
+  check("snv() takes back what describe() records", JSON.stringify(pw.snv(recorded)) === JSON.stringify({ op, version, ...recorded }) && op === "snv" ? 0 : 1, 0);
+  const [at95, at99] = [await fittedPls.diagnostics(cal), await fittedPls.diagnostics(cal, { confidence: 0.99 })];
+  check("diagnostics({ confidence: 0.99 }) has wider limits than 95 %", at99.limits.t2 > at95.limits.t2 && at99.limits.q > at95.limits.q ? 0 : 1, 0);
   fittedPls.dispose();
   // 4: 39 variables and an intercept on 40 rows interpolate: warned at fit and in crossValidate.
   const cols39 = Array.from({ length: 39 }, (_, k) => 20 * k);
@@ -1186,12 +1245,19 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     const bigScored = await ms(() => pw.evaluate(big, { ids: big.ids, values: Float64Array.from(big.y, (v, i) => v + Math.sin(i)) }, { by: "group" }));
     check(`evaluate by group, ${bigN} rows in one group, under 2 s (${bigScored.ms.toFixed(0)} ms)`, bigScored.ms < 2000 && bigScored.value.byGroup[0].n === bigN ? 0 : 1, 0);
   });
-  // (4) Unknown option keys are ignored, as before; sampleWeights is PATworks' name for weights.
+  // (4) The evaluation of a recipe is taken and changes nothing; sampleWeights is PATworks' name for weights; a misspelt name is refused.
   await guard("review check 4", async () => {
     const lenient = await pw.evaluate(test20, predicted20, { by: undefined, metrics: ["rmse"] });
     const alias = await pw.evaluate(test20, predicted20, { sampleWeights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
     const named = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
-    check("evaluate ignores unknown option keys (a recipe's evaluation object); sampleWeights = weights", lenient.rmse === plain.rmse && alias.sep === named.sep && alias.totalWeight === 39 && named.totalWeight === 39 ? 0 : 1, 0);
+    check("evaluate takes a recipe's evaluation object and scores as without it; sampleWeights = weights", lenient.rmse === plain.rmse && alias.sep === named.sep && alias.totalWeight === 39 && named.totalWeight === 39 ? 0 : 1, 0);
+    const recorded = await pw.evaluate(test20, predicted20, { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" });
+    check("... with every field of it", JSON.stringify(recorded) === JSON.stringify(plain) ? 0 : 1, 0);
+    const refusal = async (predictions, options) => pw.evaluate(test20, predictions, options).then(() => "no error", (error) => `${error.code}: ${error.message}`);
+    const weigths = predicted20.ids.map(() => 1);
+    typed('evaluate: "weigths" is refused, naming what it takes', (await refusal(predicted20, { weigths })) === 'INVALID_OPTION: "weigths" is not an option of evaluate() (by, weights, metrics, weighting).' ? 0 : await refusal(predicted20, { weigths }));
+    const labelled = { ids: predicted20.ids, labels: predicted20.ids.map(() => "a") };
+    typed("... and of class predictions", (await refusal(labelled, { weigths })) === 'INVALID_OPTION: "weigths" is not an option of evaluate() (weights, classOrder, metrics, weighting).' ? 0 : await refusal(labelled, { weigths }));
   });
   // (5) Numeric labels as MATLAB's string() writes them, and its distinguishable-labels error.
   await guard("review check 5", async () => {

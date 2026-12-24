@@ -478,7 +478,9 @@ export class Dataset {
    * ("calibration" by default), its test rows `rest` ("test"); other rows
    * keep theirs. Ids do not change, so a beer "T3" may become calibration.
    */
-  assignRoles(selection, { selected = "calibration", rest = "test" } = {}) {
+  assignRoles(selection, options = {}) {
+    onlyOptions("assignRoles()", options, ["selected", "rest"]);
+    const { selected = "calibration", rest = "test" } = options;
     for (const role of [selected, rest]) {
       if (typeof role !== "string" || !Object.hasOwn(ROLE_PREFIX, role)) throw new PatworksError("INVALID_OPTION", `Roles must be "calibration" or "test"; got "${role}".`);
     }
@@ -499,7 +501,9 @@ export class Dataset {
 
 export const datasets = {
   /** Load a bundled study by name ("beer"). */
-  async load(name, { fetch: get = globalThis.fetch } = {}) {
+  async load(name, options = {}) {
+    onlyOptions("datasets.load()", options, ["fetch"]);
+    const { fetch: get = globalThis.fetch } = options;
     if (!STUDIES[name]) throw new PatworksError("UNKNOWN_STUDY", `No bundled study is called "${name}".`);
     const response = await get(new URL(STUDIES[name], import.meta.url));
     if (!response.ok) throw new PatworksError("LOAD_FAILED", `${STUDIES[name]} answered HTTP ${response.status}.`);
@@ -522,8 +526,9 @@ export const datasets = {
    * column per wavelength with the wavelength as its header. Comma, semicolon
    * (with decimal comma) or tab. Missing values (empty, NA) are kept as NaN;
    * fitting refuses them by row id. See csv.js for every rule.
-   * options: { name, response, classes, ignore (headers of columns not to
-   *            read), axisName, axisUnit, delimiter }
+   * options: { name, response, classes, group (the column of batches), ignore
+   *            (headers of columns not to read), layout ("rows", or "columns"
+   *            for one spectrum per column), axisName, axisUnit, delimiter }
    */
   fromCSV(text, options = {}) {
     if (typeof text !== "string") {
@@ -535,6 +540,7 @@ export const datasets = {
       }
       throw new PatworksError("NO_TEXT", `fromCSV needs the text of a file; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : typeof text}.`);
     }
+    onlyOptions("fromCSV()", options, ["name", "response", "classes", "group", "ignore", "layout", "axisName", "axisUnit", "delimiter"]);
     try {
       return new Dataset(readSpectraCsv(text, options));
     } catch (error) {
@@ -1103,8 +1109,11 @@ function joinReferences(dataset, text, options) {
 
 // ------------------------------------------------------------------ steps
 
-/** Standard normal variate: per row, population standard deviation. */
-export function snv() {
+/** Standard normal variate: per row, population standard deviation. It takes no options. */
+export function snv(options = {}) {
+  // ddof: 0 is accepted (it is what snv() records), so that a step from
+  // describe() or a recipe round-trips through snv().
+  onlyOptions("snv()", options, options?.ddof === 0 ? ["ddof"] : []);
   return Object.freeze({ op: "snv", version: 1, ddof: 0 });
 }
 
@@ -1139,8 +1148,10 @@ const shown = (value) => (typeof value === "string" ? JSON.stringify(value) : St
  * a silent default) and non-boolean values of the `booleans` among them.
  */
 function onlyOptions(name, options, allowed, booleans = []) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
-    throw new PatworksError("INVALID_OPTION", `Options of ${name} must be an object.`);
+  const list = Array.isArray(options) || ArrayBuffer.isView(options);
+  if (options === null || typeof options !== "object" || list) {
+    // (crossValidate hands its weights as a bare list to a metric function given as `scoring`)
+    throw new PatworksError("INVALID_OPTION", `Options of ${name} must be an object${list && allowed.includes("weights") ? "; give a list of weights as { weights }" : ""}.`);
   }
   for (const key of Object.keys(options)) {
     if (!allowed.includes(key)) {
@@ -2610,7 +2621,9 @@ class FittedPipeline {
    * estimated scores and Q over its observed variables (PATworks'
    * PLS.diagnostics), so its qRatio is on the low side; its dmodx is NaN.
    */
-  async diagnostics(dataset, { confidence = 0.95, cohort = "new", missingX } = {}) {
+  async diagnostics(dataset, options = {}) {
+    onlyOptions("diagnostics()", options, ["confidence", "cohort", "missingX"]);
+    const { confidence = 0.95, cohort = "new", missingX } = options;
     if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
     if (this.modelType === "mlr") {
       throw new PatworksError(
@@ -2960,6 +2973,7 @@ const SPLIT_METHODS = ["venetian", "contiguous", "kfold", "loo", "groups"];
  * mod folds), "contiguous", "kfold" (shuffled with `seed`) or "loo".
  */
 export function resolveSplit(rows, options = {}, groupCount = 0) {
+  onlyOptions("resolveSplit()", options ?? {}, SPLIT_KEYS);
   // Predefined folds (makeSplits' FoldIDs, or a partition design's foldIds): see the model-selection completions section.
   if (options?.foldIds !== undefined || options?.method === "foldIds") return predefinedSplit(rows, options);
   const { method = "venetian", folds = 5, blockSize = 1, seed = 0 } = options ?? {};
@@ -3272,7 +3286,7 @@ export function crossValidate(...args) {
     const plan = resolvePlan(template, "crossValidate");
     const scorer = cvScorer(template, dataset, o);
     if (scorer) scorer.folds = folds;
-    options = Object.fromEntries(SPLIT_KEYS.filter((key) => o[key] !== undefined).map((key) => [key, o[key]]));
+    options = splitOnly(o);
     if (template instanceof ClassifierPipeline) {
       const isPlsda = template.steps[template.steps.length - 1].op === "plsda";
       const classRoute = isPlsda ? crossValidateClasses : crossValidateNative;
@@ -3459,6 +3473,17 @@ export function metricDefinition(name) {
 }
 
 /**
+ * Refuse what evaluate() does not take: a misspelt `weights` would score
+ * without them. It is given the evaluation of a recipe as well, whose two
+ * fields it takes and does not use; a name without a value is passed over,
+ * and the weights keep PATworks' other name for them, in any case.
+ */
+function scoringOptions(options, allowed) {
+  const given = Object.entries(options).filter(([key, value]) => value !== undefined && !["weights", "sampleweights"].includes(key.toLowerCase()));
+  onlyOptions("evaluate()", Object.fromEntries(given), [...allowed, "metrics", "weighting"]);
+}
+
+/**
  * Score predictions against the reference values of `dataset`, matched by
  * row id, with every regression metric of patworks.metrics.evaluate:
  *
@@ -3483,7 +3508,8 @@ export function metricDefinition(name) {
  * out NaN (or infinite) and every row is still listed, as before these
  * metrics were added; a group without such values keeps finite metrics.
  * (PATworks' evaluate refuses them; regressionStatistics skips them.)
- * options (other keys are ignored):
+ * options (any other name is refused; metrics and weighting, of a recipe's
+ * evaluation, are taken and change nothing):
  *   by       "group": also score each group of the dataset (byGroup) and
  *            summarise them (rmseByGroup)
  *   weights  one nonnegative weight per prediction, in predictions.ids
@@ -3505,9 +3531,10 @@ export async function evaluate(dataset, predictions, options = {}) {
   if (!object || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number") {
     throw new PatworksError("INVALID_OPTION", "evaluate needs predictions as predict() returns them: { ids, values }, or { ids, labels } for class predictions.");
   }
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+  if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) {
     throw new PatworksError("INVALID_OPTION", 'evaluate options must be an object, e.g. { by: "group" }.');
   }
+  scoringOptions(options, ["by", "weights"]);
   const weightKeys = Object.keys(options).filter((key) => ["weights", "sampleweights"].includes(key.toLowerCase()) && options[key] !== undefined);
   if (weightKeys.length > 1) throw new PatworksError("INVALID_OPTION", `Give the weights once, not as ${weightKeys.join(" and ")}.`);
   const { by } = options;
@@ -4130,6 +4157,7 @@ export function selectSamples(...args) {
 // ------------------------------------------------------------------ monitoring
 
 const MBSD_STATISTICS = ["mean", "pooled", "max"];
+const MBSD_OPTIONS = ["blockSize", "statistic", "relative", "threshold", "consecutive", "maxGap"];
 
 function mbsdArguments({ blockSize = 10, statistic = "mean", relative = false, threshold, consecutive = 1, maxGap } = {}) {
   if (!Number.isInteger(blockSize) || blockSize < 2) throw new PatworksError("INVALID_OPTION", `blockSize must be a whole number of at least 2; got ${blockSize}.`);
@@ -4154,7 +4182,12 @@ function mbsdArguments({ blockSize = 10, statistic = "mean", relative = false, t
  * `scans` is a dataset (its rows in time order) or { X, rows, cols }.
  */
 export function movingBlockSD(...args) {
-  const run = async (scans, { time, ...options } = {}) => {
+  const run = async (scans, given = {}) => {
+    onlyOptions("movingBlockSD()", given, [...MBSD_OPTIONS, "time"]);
+    if (typeof scans?.X?.length !== "number" || !Number.isInteger(scans.rows)) {
+      throw new PatworksError("INVALID_OPTION", "movingBlockSD needs scans in time order: a dataset, or { X, rows, cols } with the scans one after the other in X.");
+    }
+    const { time, ...options } = given;
     const args = mbsdArguments(options);
     const X = scans.X;
     const rows = scans.rows;
@@ -4187,7 +4220,8 @@ export function movingBlockSD(...args) {
 }
 
 /** The same rule for scans as they arrive: `push(scan, time)` returns the block it completes, or null. */
-export function movingBlockStream({ ...options } = {}) {
+export function movingBlockStream(options = {}) {
+  onlyOptions("movingBlockStream()", options, MBSD_OPTIONS);
   const args = mbsdArguments(options);
   const stream = engineCall("MONITORING_FAILED", () => new engine.MbsdStream(args.blockSize, args.statistic, args.relative, args.threshold, args.consecutive, args.maxGap));
   return {
@@ -4268,6 +4302,7 @@ function refuseFunctions(where, value) {
  */
 export function recipe(options) {
   if (!isPlainObject(options)) throw new PatworksError("INVALID_OPTION", "recipe() takes one options object: { study, window, template, validation, evaluation }.");
+  onlyOptions("recipe()", options, ["study", "window", "template", "validation", "evaluation"]);
   const { study, window, template, validation = {} } = options;
   let { evaluation } = options;
   if (!(study instanceof Dataset)) {
@@ -4321,7 +4356,7 @@ export function recipe(options) {
       rows: fitRows,
       ...asLists(validation),
       // Splits are a design of their own: no method made these folds.
-      ...(validation.splits === undefined ? resolveSplit(fitRows, validation, fitting.groupNames().length) : {}),
+      ...(validation.splits === undefined ? resolveSplit(fitRows, splitOnly(validation), fitting.groupNames().length) : {}),
       ...(validation.method === "groups" ? { groupColumn: fitting.groupName, groups: fitting.groupNames() } : {}),
       ...(classifier ? { scoring } : {}),
     },
@@ -9536,6 +9571,8 @@ function workflowOptions(name, options, allowed) {
 }
 
 const SPLIT_KEYS = ["method", "folds", "blockSize", "seed", "foldIds"];
+/** The split options among `options`, for resolveSplit, which refuses any other. */
+const splitOnly = (options) => Object.fromEntries(SPLIT_KEYS.filter((key) => options[key] !== undefined).map((key) => [key, options[key]]));
 const wholeNumber = (value, name, min, max) => {
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new PatworksError("INVALID_OPTION", `${name} must be a whole number from ${min} to ${max}; got ${shown(value)}.`);
@@ -11386,7 +11423,7 @@ const foldSplits = (foldIds) => [...foldDesign(foldIds)];
 /** The design of plsdaPathSearch: split options, foldIds, or `splits` (any makeSplits design). */
 function plsdaPathSplits(dataset, options, names) {
   if (options.splits === undefined) {
-    const split = resolveSplit(dataset.rows, options, names.length);
+    const split = resolveSplit(dataset.rows, splitOnly(options), names.length);
     return { split, foldIds: splitFoldIds(dataset, split, names), design: null };
   }
   for (const key of ["method", "folds", "blockSize", "seed", "foldIds"]) {
@@ -11914,7 +11951,7 @@ export function plsPathSearch(...args) {
     }
     const grid = candidates.flatMap((steps, c) => components.map((a) => ({ candidate: c, components: a })));
     const factory = (p) => pipeline(...candidates[p.candidate], pls({ components: p.components, scale: modelOptions.scale ?? false }));
-    const splitOptions = Object.fromEntries(SPLIT_KEYS.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+    const splitOptions = splitOnly(o);
     // Gaps as gridSearch takes them, for recipes that start with an imputer (PATworks' plsPathSearch refuses them).
     if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
       const plan = workflowFolds(dataset, splitOptions);
@@ -13222,7 +13259,7 @@ async function crossValidateClasses(template, dataset, options, plan) {
   const last = template.steps[template.steps.length - 1];
   const scoring = classScoring(options.scoring ?? "balancedAccuracy");
   const names = dataset.groupNames();
-  const split = resolveSplit(dataset.rows, options, names.length);
+  const split = resolveSplit(dataset.rows, splitOnly(options), names.length);
   requireClasses(dataset, "crossValidate of plsda()");
   const foldIds = splitFoldIds(dataset, split, names);
   const components = Array.from({ length: last.components }, (_, a) => a + 1);
@@ -13469,9 +13506,10 @@ export function plsdaPathSearch(...args) {
   return viaCopies(run, this, args);
 }
 
+const METRIC_OPTIONS = ["weights", "classOrder"];
+
 /** Weights and class order of the metric functions, checked. */
-function metricOptions(options, count, name) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", `${name} options must be an object.`);
+function metricOptions(options, count) {
   const { weights, classOrder } = options;
   let w = new Float64Array(0);
   if (weights !== undefined) {
@@ -13505,11 +13543,12 @@ function classLabelList(value, name) {
  * and an undefined MCC are NaN.
  */
 export function classificationScore(truth, predicted, options = {}) {
+  onlyOptions("classificationScore()", options, ["metric", ...METRIC_OPTIONS]);
   requireEngine();
   const t = classLabelList(truth, "truth");
   const p = classLabelList(predicted, "predicted");
-  const { metric = "accuracy" } = options ?? {};
-  const { w, order } = metricOptions(options, t.length, "classificationScore");
+  const { metric = "accuracy" } = options;
+  const { w, order } = metricOptions(options, t.length);
   let out;
   try {
     out = JSON.parse(engine.classificationMetric(labelJSON(t), labelJSON(p), String(metric), w, order));
@@ -13525,16 +13564,22 @@ export function classificationScore(truth, predicted, options = {}) {
   };
 }
 
+/** classificationScore by one metric, for the function `name`, which takes its other options. */
+function scoreBy(metric, name, truth, predicted, options) {
+  onlyOptions(name, options ?? {}, METRIC_OPTIONS);
+  return classificationScore(truth, predicted, { ...options, metric });
+}
+
 /** Share of samples assigned to their true class (patworks.metrics.accuracy). */
-export const accuracy = (truth, predicted, options = {}) => classificationScore(truth, predicted, { ...options, metric: "accuracy" }).value;
+export const accuracy = (truth, predicted, options = {}) => scoreBy("accuracy", "accuracy()", truth, predicted, options).value;
 /** Mean recall over the classes with members (patworks.metrics.balancedAccuracy). */
-export const balancedAccuracy = (truth, predicted, options = {}) => classificationScore(truth, predicted, { ...options, metric: "balancedAccuracy" }).value;
+export const balancedAccuracy = (truth, predicted, options = {}) => scoreBy("balancedAccuracy", "balancedAccuracy()", truth, predicted, options).value;
 /** Matthews correlation, Gorodkin's R_K for several classes; NaN when undefined (patworks.metrics.matthewsCorrelation). */
-export const matthewsCorrelation = (truth, predicted, options = {}) => classificationScore(truth, predicted, { ...options, metric: "mcc" }).value;
+export const matthewsCorrelation = (truth, predicted, options = {}) => scoreBy("mcc", "matthewsCorrelation()", truth, predicted, options).value;
 
 /** Counts (or summed weights) of predicted against true classes: { counts (rows: true), classes } (patworks.metrics.confusionMatrix). */
 export function confusionMatrix(truth, predicted, options = {}) {
-  const s = classificationScore(truth, predicted, { ...options, metric: "accuracy" });
+  const s = scoreBy("accuracy", "confusionMatrix()", truth, predicted, options);
   return { counts: s.confusionMatrix, classes: s.classOrder };
 }
 
@@ -13556,7 +13601,7 @@ function notAssigned(labels) {
  */
 export function classificationReport(truth, predicted, options = {}) {
   requireEngine();
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "classificationReport options must be an object.");
+  onlyOptions("classificationReport()", options, ["classes"]);
   const t = classLabelList(truth, "truth");
   const p = Array.isArray(predicted) ? predicted : classLabelList(predicted, "predicted");
   const membership = p.length > 0 && p.every((row) => Array.isArray(row));
@@ -13597,8 +13642,9 @@ export function classificationReport(truth, predicted, options = {}) {
  * `membershipReport` (every class model judged on its own).
  */
 async function evaluateClasses(dataset, predictions, options) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
+  if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
   if (options.by !== undefined) throw new PatworksError("INVALID_OPTION", "Scoring by group is for numeric predictions; class predictions are scored as a whole.");
+  scoringOptions(options, ["weights", "classOrder"]);
   if (!Array.isArray(predictions.ids) || !predictions.labels || typeof predictions.labels.length !== "number" || predictions.labels.length !== predictions.ids.length) {
     throw new PatworksError("INVALID_OPTION", "Class predictions need ids and one label per id ({ ids, labels }, as predict() returns them).");
   }
@@ -14076,7 +14122,7 @@ function nativeScores(truth, labels) {
 async function crossValidateNative(template, dataset, options, plan) {
   const scoring = classScoring(options.scoring ?? "accuracy");
   const names = dataset.groupNames();
-  const split = resolveSplit(dataset.rows, options, names.length);
+  const split = resolveSplit(dataset.rows, splitOnly(options), names.length);
   const truth = requireClasses(dataset, `crossValidate of ${template.steps[template.steps.length - 1].op}()`);
   checkInput(plan, dataset);
   const foldIds = splitFoldIds(dataset, split, names);
