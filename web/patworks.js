@@ -1148,8 +1148,10 @@ const shown = (value) => (typeof value === "string" ? JSON.stringify(value) : St
  * a silent default) and non-boolean values of the `booleans` among them.
  */
 function onlyOptions(name, options, allowed, booleans = []) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
-    throw new PatworksError("INVALID_OPTION", `Options of ${name} must be an object.`);
+  const list = Array.isArray(options) || ArrayBuffer.isView(options);
+  if (options === null || typeof options !== "object" || list) {
+    // (crossValidate hands its weights as a bare list to a metric function given as `scoring`)
+    throw new PatworksError("INVALID_OPTION", `Options of ${name} must be an object${list && allowed.includes("weights") ? "; give a list of weights as { weights }" : ""}.`);
   }
   for (const key of Object.keys(options)) {
     if (!allowed.includes(key)) {
@@ -3529,7 +3531,7 @@ export async function evaluate(dataset, predictions, options = {}) {
   if (!object || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number") {
     throw new PatworksError("INVALID_OPTION", "evaluate needs predictions as predict() returns them: { ids, values }, or { ids, labels } for class predictions.");
   }
-  if (options === null || typeof options !== "object" || Array.isArray(options)) {
+  if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) {
     throw new PatworksError("INVALID_OPTION", 'evaluate options must be an object, e.g. { by: "group" }.');
   }
   scoringOptions(options, ["by", "weights"]);
@@ -13114,7 +13116,7 @@ export function classificationReport(truth, predicted, options = {}) {
  * `membershipReport` (every class model judged on its own).
  */
 async function evaluateClasses(dataset, predictions, options) {
-  if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
+  if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
   if (options.by !== undefined) throw new PatworksError("INVALID_OPTION", "Scoring by group is for numeric predictions; class predictions are scored as a whole.");
   scoringOptions(options, ["weights", "classOrder"]);
   if (!Array.isArray(predictions.ids) || !predictions.labels || typeof predictions.labels.length !== "number" || predictions.labels.length !== predictions.ids.length) {

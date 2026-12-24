@@ -636,6 +636,23 @@ check(
     typed(`${want.slice(16)}`, got !== want ? got : without !== "no error" ? `without it: ${without}` : 0);
   }
   typed("weights as a bare list in place of { weights }: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.accuracy(truth, guess, [1, 8, 1])));
+  // crossValidate hands its weights to a metric function as a bare typed array: the refusal says how to give them, not that "0" is no option.
+  const said = async (call) => Promise.resolve().then(call).then(() => "no error", (error) => `${error.code}: ${error.message}`);
+  const bareList = "INVALID_OPTION: Options of balancedAccuracy() must be an object; give a list of weights as { weights }.";
+  const twoClasses = pw.datasets.withClasses(cal, ({ reference }) => (reference < 11 ? "low" : "high"));
+  const weighted = { folds: 4, weights: twoClasses.ids.map(() => 1) };
+  for (const [what, call] of [
+    ["an array", () => pw.balancedAccuracy(truth, guess, [1, 8, 1])],
+    ["a typed array", () => pw.balancedAccuracy(truth, guess, Float64Array.of(1, 8, 1))],
+    ["by crossValidate({ weights, scoring: pw.balancedAccuracy })", () => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), twoClasses, { ...weighted, scoring: pw.balancedAccuracy })],
+  ]) {
+    const got = await said(call);
+    typed(`balancedAccuracy() given its weights as a bare list (${what}): "give a list of weights as { weights }"`, got === bareList ? 0 : got);
+  }
+  const byFunction = await said(() => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), twoClasses, { ...weighted, scoring: (t, p, weights) => pw.balancedAccuracy(t, p, { weights }) }));
+  typed("... and the same given as { weights } scores", byFunction === "no error" ? 0 : byFunction);
+  const listed = await said(() => pw.evaluate(cal, { ids: cal.ids, values: cal.y }, new Float64Array(cal.rows).fill(1)));
+  typed("evaluate: a typed array is no options object", /must be an object/.test(listed) ? 0 : listed);
   typed("movingBlockSD of a list of rows: INVALID_OPTION, not a TypeError", await expectError("INVALID_OPTION", () => pw.movingBlockSD(scans, { blockSize: 2 })));
   // The right names still do what they say, all of them together where they go together.
   const named = pw.datasets.fromCSV(csv, { name: "n", response: "y", classes: "kind", group: "lot", ignore: ["note"], layout: "rows", axisName: "A", axisUnit: "nm", delimiter: "," });
