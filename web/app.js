@@ -5,7 +5,7 @@
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
-import { canonicalStep } from "./contract.js";
+import { canonicalStep, declared } from "./contract.js";
 import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
@@ -174,6 +174,11 @@ function keptRecipe(kept, digest = kept?.digest) {
   } catch {
     return null;
   }
+}
+/** The step of a recipe that needs the batch of every sample, in a study without batches: { op, name: "step 1 (GroupCenter)" }, or null. */
+function stepWithoutBatches(recipe, of = study) {
+  const k = recipe && !of.cal.groups ? recipe.steps.findIndex((step) => declared(step).rows.length > 0) : -1;
+  return k < 0 ? null : { op: recipe.steps[k].op, name: `step ${k + 1} (${recipe.steps[k].op})` };
 }
 /** The same setting? A recipe is known by its digest (it may have been copied). */
 const sameSetting = (a, b) => a === b || (typeof a?.digest === "string" && a.digest === b?.digest);
@@ -3550,7 +3555,7 @@ function hadGivenBatches({ settings }) {
   return answer;
 }
 /** Do its settings still give the very same model? */
-const isStill = (model) => sameModelKey(model.entry.key, keyNow(model)) && !hadGivenBatches(model);
+const isStill = (model) => sameModelKey(model.entry.key, keyNow(model)) && !stepWithoutBatches(model.settings.recipe) && !hadGivenBatches(model);
 /**
  * The model a locked study opens with: the one locked last, if it can still be built. Else, as the exclusions or the batches
  * are others now, those settings without what is excluded now, if that model was seen here too (with the same count, or
@@ -3570,9 +3575,10 @@ function modelToOpen() {
   }
   return shown.findLast(isStill) ?? (canFit(lock) ? lock : null);
 }
-/** Whether the settings of a logged model can be fitted at all: a recipe takes no excluded variables. */
+/** Whether the settings of a logged model can be fitted at all: a recipe takes no excluded variables, and its steps may need batches. */
 const canFit = ({ settings }) => {
   if (!settings.recipe) return true;
+  if (stepWithoutBatches(settings.recipe)) return false;
   const [a, b] = [settings.from, settings.to].map((value) => nearestIndex(study.axis, value));
   return keptRanges(study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), state.excludedRanges) === null;
 };
@@ -3703,7 +3709,7 @@ function whyNotLocked(lock) {
   const first = opened?.key != null && sameModelKey(opened.key, modelKey());
   if (first && opened.linked) return WHY.address;
   if (isStill(lock)) return first && opened.failed ? WHY.unfitted : WHY.chosen;
-  if ((lock.settings.whole && !info().batches) || hadGivenBatches(lock)) return WHY.given;
+  if ((lock.settings.whole && !info().batches) || stepWithoutBatches(lock.settings.recipe) || hadGivenBatches(lock)) return WHY.given;
   const curation = (key) => key.split("|").filter((part) => /^(x\d+|r):/.test(part)).join("|");
   if (curation(lock.entry.key) !== curation(keyNow(lock))) return WHY.exclusions;
   return lock.settings.whole ? WHY.batches : WHY.unbuilt;
@@ -4310,7 +4316,24 @@ function refreshBusy() {
  * screen, false when it could not be fitted, "superseded" when newer
  * settings overtook it.
  */
-async function compute() {
+function compute() {
+  return (latestFit = fitSettings());
+}
+let latestFit = null; // what compute() resolved to last, or will
+/**
+ * What became of a fit once those that overtook it are over too: true, false (it, or the newest of them, could not be fitted or was
+ * stopped), "superseded" (the newest is on screen).
+ */
+async function outcomeOf(fit) {
+  let fitted = await fit;
+  if (fitted !== "superseded") return fitted;
+  for (let newest = null; newest !== latestFit; ) {
+    newest = latestFit;
+    fitted = await newest;
+  }
+  return fitted === false ? false : "superseded";
+}
+async function fitSettings() {
   // Only canonical tokens are fitted, keyed and saved (see canonicalPreprocess).
   state.preprocess = canonicalPreprocess(state.preprocess) ?? "snv";
   const first = nearestIndex(study.axis, state.from);
@@ -4361,6 +4384,7 @@ async function compute() {
     modelChecks?.refresh(); // the settings now differ from the model shown
     transferCard?.refresh();
     recipeCard?.refresh();
+    if (recipe || stepsDrawn) showRecipeInUse();
   });
   const request = {
     preprocess: chainOf(state).token,
@@ -4393,6 +4417,11 @@ async function compute() {
     };
   } else if (recipe && ranges) {
     refuse = () => showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${rangesText(state.excludedRanges, state.from, state.to)} ${state.excludedRanges.length === 1 ? "is" : "are"} excluded here. Restore ${state.excludedRanges.length === 1 ? "it" : "them"} under Curation, or use the controls instead (under Preprocessing).`);
+  } else if (stepWithoutBatches(recipe)) {
+    refuse = () => {
+      fitError = `${stepWithoutBatches(recipe).name} needs the batch of every sample, and ${info().name} has no batches here.`;
+      showError("The model could not be fitted.", ` The recipe ${recipe.name} is in use: its ${fitError} Give the batches under Cross-validation, or use the controls instead (under Preprocessing).`);
+    };
   } else if (left < MIN_WINDOW_COLUMNS) {
     refuse = () => showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
   } else if (isClassifier(state.model) && !classesUsable(classes)) {
@@ -4455,7 +4484,7 @@ async function compute() {
     if (isRecipeModel(state.model)) await loadRecipeViews();
     if (recipe) offerStop(mine);
     next = await runAnalysis(settings, mine);
-    const problem = expected?.revision === mine ? expected.problem(next) : "";
+    const problem = expected?.revision === mine || expected?.stopped ? expected.problem(next) : "";
     if (problem) throw new Error(problem);
   } catch (error) {
     await released();
@@ -4492,6 +4521,16 @@ async function compute() {
       const fittedCuration = result?.request ? curationKey(result.request.excluded, result.request.excludedRanges) : null;
       requestedCuration = fittedCuration;
       const behind = fittedCuration !== null && fittedCuration !== curationKey(state.excluded, state.excludedRanges);
+      if (!result && recipe) {
+        // (No result to go back to: the recipe stays in use, and its steps are on screen.)
+        showError(
+          stopped ? "Stopped." : "Too slow for this device.",
+          ` The recipe ${recipe.name} is in use, and its model was not fitted${stopped ? "" : `: ${error.message.replace(/\.$/, "")}`}. The page shows no result yet. ${stopped ? "" : "Try fewer folds (not leave-one-out) or a narrower window. "}You can also use the controls instead (under Preprocessing).`,
+          { id: "refit", label: "Fit it again", run: () => compute() },
+        );
+        fitError = error.message;
+        return false;
+      }
       showError(
         stopped ? "Stopped." : "Too slow for this device.",
         stopped
@@ -4510,7 +4549,7 @@ async function compute() {
     fitError = error.message;
     // A batch that holds nearly every row leaves too few to train on.
     const few = batch?.limited && batch.limited.rows < 4 ? ` Without ${batch.limited.batches.length === 1 ? "batch" : "batches"} ${idList(batch.limited.batches, "batches")}, ${plural(batch.limited.rows, "row")} ${batch.limited.rows === 1 ? "is" : "are"} left to train on.` : "";
-    showError("The model could not be fitted.", ` ${error.message}${few} Change the settings above and it will be fitted again.`);
+    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings above, or use the controls instead (under Preprocessing).` : "Change the settings above and it will be fitted again."}`);
     if (batch && !result) syncControls();
     else if (batch) syncBatchControls();
     return false;
@@ -4780,6 +4819,7 @@ function checkedModel() {
     lv,
     lvAuto: shown.lv === "auto",
     lvKept: Boolean(shown.kept), // (it came from the log, without its rule)
+    lvRecipe: ofRecipe(shown, lv),
     // How the count was chosen: "auto" (lowest RMSECV), "vandervoet" or a number set by hand.
     lvRule: shown.lv,
     rows: result.nIncluded,
@@ -4803,7 +4843,8 @@ function checkedModel() {
     modelPreCode: chain.steps(ranges).map((s) => s.code),
     modelStep,
     keptRanges: ranges,
-    computed: Boolean(result.features), // (features that the steps of a recipe compute, not places of the spectra)
+    recipe: Boolean(chain.recipe),
+    fewer: Boolean(chain.recipe && result.kept), // (the steps of a recipe keep some of the variables)
     axisLabel: info().axisUnit ? `${capital(info().axisName)} (${info().axisUnit})` : capital(info().axisName),
     cv: cvOptions(),
     cvCode: cvCode(shown),
@@ -5527,7 +5568,9 @@ async function openAnalysisNow(file) {
     }
     if (Object.hasOwn(s, "recipe")) {
       try {
-        recipe = (await loadRecipeCard()).read(s.recipe);
+        // (With the batches it will have here: those of the file, else the study's own, as below.)
+        const groups = Boolean(fileBatches) || (info().batches?.byId ? Boolean(info().batches.read.labels) : Boolean(study.cal.groups));
+        recipe = (await loadRecipeCard()).read(s.recipe, { groups });
         if (recipe.kind !== s.model) throw new Error("its model is not that of its steps");
       } catch (error) {
         status.textContent = `${file.name} was not opened: the steps of its recipe cannot be used here: ${error?.message ?? error}${/[.!?]$/.test(error?.message ?? "") ? "" : "."} Nothing changed.`;
@@ -5651,7 +5694,8 @@ async function openAnalysisNow(file) {
   // Other tabs' changes wait until the file's changes are stored (or it is refused).
   let fitted;
   try {
-    fitted = await fitting;
+    // (A recipe has a Stop: it also ends the fit of settings changed meanwhile, and then all of the file goes back.)
+    fitted = await (recipe ? outcomeOf(fitting) : fitting);
   } catch (error) {
     holdWrites = false;
     throw error;
@@ -5885,7 +5929,9 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
       revision,
       problem: ({ pls }) => (count !== null && pls.numComponents !== count ? `it needs ${components(count, pls.model)}, and these rows allow ${pls.maxComponents}.` : ""),
     };
-    fitted = await fitting;
+    // (Settings changed meanwhile are fitted in its place: when that fit fails or is stopped, all of it goes back too.)
+    fitted = await outcomeOf(fitting);
+    if (expected.stopped) [fitted, fitError] = [false, expected.stopped];
   } catch (error) {
     fitError = error.message;
   }
@@ -5959,7 +6005,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
 function stopFit() {
   if (!expected) return;
   const problem = "its fit was stopped.";
-  expected.problem = () => problem;
+  Object.assign(expected, { stopped: problem, problem: () => problem });
   if (engine.worker && engine.waiting.size) stopWorker(Stopped, problem);
 }
 
@@ -6023,6 +6069,15 @@ function useControls() {
   return compute().then(() => focusLater($("pre-spikes")));
 }
 
+/** What follows from the settings alone, before their result comes or without one: the steps of a recipe or the controls, never those that are not in use. */
+function showRecipeInUse() {
+  if (!result) return syncControls();
+  showPreprocessing(state.preprocess, state.model, windowContext());
+  showRecipeSteps();
+  syncClassControls();
+  if (isRecipeModel(state.recipe?.kind)) noCount();
+}
+
 let stepsDrawn = ""; // the recipe whose steps are drawn
 /** The steps of the recipe in use, in the place of the preprocessing controls, which cannot show them. */
 function showRecipeSteps() {
@@ -6069,6 +6124,7 @@ function recipeHost() {
       // Batches a design can hold out whole; and whether the person set them aside.
       batches: ["batches", "none"].includes(batchSituation()?.kind) && batchSituation().count > 1,
       batchesOff: batchSituation()?.kind === "none",
+      unit: state.batchUnit,
       groups: Boolean(study.cal.groups),
     }),
     limits: { components: MAX_COMPONENTS, folds: MAX_FOLDS, columns: MIN_WINDOW_COLUMNS, ranges: 100, methods: CV_LABELS },
@@ -6081,8 +6137,10 @@ function recipeHost() {
     settingsKey,
     /** The model on screen: its words and folds. */
     warnings: () => result?.notes ?? [],
+    recipe: () => state.recipe,
     model: () => result && { text: modelText(), design: designWords(), foldIds: includedValues(result.cv.foldIds), folds: result.cv.numFolds, whole: Boolean(displayed().batch?.whole), hidden: hasTest() && heldBack() },
     batchDesign: (method) => BATCH_CV_LABELS[method],
+    unitWords: (unit) => UNIT_LABELS[unit],
     change: changeTogether,
     stop: stopFit,
     canStop: () => Boolean(engine.worker),
@@ -6718,6 +6776,10 @@ function syncControls() {
     const rules = state.recipe ? [] : state.model === "plsda" ? [["auto", best]] : [["auto", best], ["vandervoet", "van der Voet rule"]];
     $("lv").replaceChildren(...rules.map(([value, text]) => new Option(text, value)), ...Array.from({ length: state.recipe?.model.components ?? MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1))));
     $("lv").value = String(state.lv);
+    if (state.recipe || $("lv").disabled) {
+      $("lv").disabled = false;
+      $("lv").setAttribute("aria-label", state.model === "pcr" ? "Number of principal components" : "Number of latent variables");
+    }
     return;
   }
   const { cv, pls } = result;
@@ -9857,13 +9919,19 @@ function bindTransfer() {
 
 // ---------------------------------------------------------------- sample diagnostics card
 
+/** Why the model on screen, which only a recipe brings, has no sample diagnostics; null when it can have them. */
+const noDiagnostics = () =>
+  isRecipeModel(result?.pls.model) ? `Not made: these diagnostics are of PLS and PCR models; the page has none of ${MODEL_NAMES[result.pls.model]}.`
+    : result?.pls.model === "pcr" && result.outliers.none ? "Not made: these diagnostics need a PCR with an intercept, and the model of this recipe has none."
+      : null;
+
 /** What the Sample diagnostics card (diagnostics-card.js) reads from and does through the page. */
 function diagnosticsHost() {
   return {
     // No model for the card while PLS-DA is on screen (the library has no diagnostics of PLS-DA; the card is hidden).
-    result: () => (classMode() || isRecipeModel(result?.pls.model) ? null : result),
+    result: () => (classMode() || noDiagnostics() ? null : result),
     // Why there are none, with a model that only a recipe brings.
-    none: () => (isRecipeModel(result?.pls.model) ? `Not made: these diagnostics are of PLS and PCR models; the page has none of ${MODEL_NAMES[result.pls.model]}.` : null),
+    none: noDiagnostics,
     hidden: () => testHidden(),
     studyKey: () => info().key,
     dataset: () => studyDataset,

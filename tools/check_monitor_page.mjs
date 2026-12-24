@@ -822,6 +822,23 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   };
   const recipeFile = await saveRecipe(pw.pls({ components: 4, scale: false }));
   const classFile = await saveRecipe(pw.plsda({ components: 3 }));
+  // A recipe whose step reads the batch of every row, with batches that are in no column of the file: they were given in the workbench.
+  await stepped.setInputFiles("#spectra-open", csvFile("beer-study.csv", beerCsv));
+  await stepped.waitForFunction(() => /^Opened beer-study\.csv/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy);
+  await stepped.click("#batch-offer");
+  await stepped.selectOption("#batch-source", "runs");
+  await stepped.fill("#batch-given", "5");
+  await stepped.waitForFunction(() => /^12 batches/.test(document.getElementById("batch-preview").textContent));
+  await stepped.click("#batch-apply");
+  await stepped.waitForFunction(() => globalThis.patworksPage.numbers()?.batch && !document.body.dataset.busy);
+  const centred = pw.recipe({
+    study: beer, window: [400, 2250],
+    template: pw.pipeline(pw.step("GroupCenter", { unseenGroup: "centroid" }), pw.pls({ components: 3 })), validation: { method: "venetian", folds: 5 },
+  });
+  await stepped.setInputFiles("#recipe-open", { name: "centred.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(centred)) });
+  await stepped.waitForFunction(() => /^Opened centred\.json/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 60000 });
+  const [batchDownload] = await Promise.all([stepped.waitForEvent("download"), stepped.click("#analysis-save")]);
+  const batchFile = JSON.parse(readFileSync(await batchDownload.path(), "utf8"));
   await stepped.close();
   const openStepped = async (label, file, change = () => {}) => {
     const f = structuredClone(file);
@@ -858,6 +875,31 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     recipeRefusals.map(([text, fitted], k) => [[/cannot fit \(the steps of its recipe\)/, /cannot fit \(the steps of its recipe\)/, /the steps of its recipe cannot be used here: .*Magic/, /its model is not that of its recipe/, /it needs PLS-DA\.$/][k].test(text) || text, fitted]),
     Array(5).fill([true, null]),
   );
+  // Its batches come from the file: for the fit, and in the code.
+  await openStepped("batches", batchFile);
+  await act(v, () => v.setInputFiles("#cal-files", csvFile("beer-study.csv", beerCsv)));
+  const batchCal = await v.evaluate(() => window.patworksMonitor.calibration);
+  check(
+    "analysis: a recipe whose step reads batches that were given in the workbench: fitted with those saved, and reproduced to the last bit",
+    [batchFile.requires, batchCal?.settings.lv, batchCal?.rmsecv === batchFile.results.rmsecv, batchCal?.reproduction?.maxDifference],
+    [["batches", "recipe"], 3, true, 0],
+  );
+  await act(v, () => v.setInputFiles("#seq-files", csvFile("sequence.csv", driftCsv)));
+  await act(v, () => v.click("#chart-run"));
+  check("analysis: ... new spectra without batches are refused, in words", [await v.evaluate(() => window.patworksMonitor.chart.calibration.settings.recipe.name), /Step 1 \(GroupCenter\) of the recipe centred\.json needs the batch of every new spectrum too, and .*sequence\.csv.* has none\. Open them as a table with a column of batches\./.test(await v.evaluate(() => document.body.innerText))], ["steps.json", true]);
+  const withBatches = driftCsv.split("\n").map((line, i) => (line ? line.replace(/^([^,]*),/, i ? `$1,B${1 + (i % 3)},` : "$1,batch,") : line)).join("\n");
+  await act(v, () => v.setInputFiles("#seq-files", csvFile("batched.csv", withBatches)));
+  await act(v, () => v.click("#chart-run"));
+  const batchChart = await v.evaluate(() => window.patworksMonitor.chart);
+  const batchCode = await v.evaluate(async (files) => {
+    const lines = [];
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)(files, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+    return lines;
+  }, { "beer-study.csv": beerCsv, "batched.csv": withBatches }).catch((error) => [error.message]);
+  check("analysis: ... with a column of batches they are charted, and the code panel, with the batches written out, prints the same", [batchChart?.ids.length > 0, batchCode.some((l) => l === `RMSECV ${batchFile.results.rmsecv.toFixed(4)}`), batchCode.some((l) => l.startsWith(`flagged ${batchChart?.checks.count} of ${batchChart?.ids.length}`))], [true, true, true]);
+  const [lostText, lostCal] = await openStepped("batches-lost", batchFile, (f) => delete f.batches.labels.C7);
+  check("analysis: ... and one that names no batch for a calibration sample is refused, in words", [/Step 1 \(GroupCenter\) of the recipe centred\.json needs the batch of every calibration sample, and batches-lost\.json names none for C7\./.test(lostText), lostCal], [true, null]);
   await v.close();
 }
 

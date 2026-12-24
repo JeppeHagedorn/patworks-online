@@ -1898,6 +1898,8 @@ function chartCode() {
   const job = chartJob();
   const excluded = s.excluded ?? [];
   const chartOptions = `{ lambda: ${job.lambda}, limitMultiplier: ${job.limitMultiplier}, allowance: ${job.allowance}, decisionInterval: ${job.decisionInterval} }`;
+  // (The batches that a step of a recipe reads, where the file does not have them.)
+  const rows = c?.givenBatches ? "rows" : "cal";
   const lines = [
     `// Prediction control chart, as the Monitoring view computes it.`,
     ...needsLine([...study.needs, ...(seq?.needs ?? [])]),
@@ -1907,8 +1909,9 @@ function chartCode() {
     ...(study.lines ?? []),
     `const data = study.window(${s.from}, ${s.to});`,
     excluded.length
-      ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst cal = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
-      : `const cal = data.role("calibration");`,
+      ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst ${rows} = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
+      : `const ${rows} = data.role("calibration");`,
+    ...(c?.givenBatches ? [oneLine(`// The batches of the saved analysis, one per calibration row (${s.batches.name}): a step of the recipe reads them.`), `const cal = new pw.Dataset({ ...rows, groups: [${c.givenBatches.map(codeString).join(", ")}], groupName: ${codeString(s.batches.name)} });`] : []),
     `const template = pw.pipeline(${[...calls.map(callCode), model].join(", ")});`,
     ...(s.batches?.whole ? [oneLine(`// The folds of the saved analysis, one per calibration row: they keep whole batches (${s.batches.name}) together.`), `const foldIds = [${s.batches.foldIds.join(", ")}];`] : []),
     ...(crossValidated ? [`const cv = await pw.crossValidate(template, cal, ${cv});`] : []),

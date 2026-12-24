@@ -14,6 +14,7 @@ import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
 import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
 import { leakedBatches } from "./batches.js";
+import { declared } from "./contract.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
 // __patworksTestOnlyMonitorWorker): a slow engine start, or one that fails.
@@ -856,7 +857,7 @@ async function fitOrCached(spec) {
   // Unknown ids among the excluded are ignored and named, as the workbench does.
   const ignoredExclusions = settings.excluded.filter((id) => !all.ids.includes(id));
   const out = new Set(settings.excluded.filter((id) => all.ids.includes(id)));
-  const cal = out.size ? all.select(all.ids.filter((id) => !out.has(id))) : all;
+  let cal = out.size ? all.select(all.ids.filter((id) => !out.has(id))) : all;
   if (!Array.from(cal.y).some(Number.isFinite)) throw fail("The calibration spectra have no reference values.");
   const ranges = keptRanges(Array.from(data.axis), settings.excludedRanges);
   // The steps of a recipe have their own choice of variables, and none are left out beside them.
@@ -868,6 +869,18 @@ async function fitOrCached(spec) {
   const batches = settings.batches;
   // The batches with rows on both sides of the folds `ids`, by the labels saved.
   const batchLabels = batches && cal.ids.map((id) => (Object.hasOwn(batches.labels, id) ? String(batches.labels[id]) : id));
+  // A step of a recipe that reads the batch of every row gets the saved ones, wherever they came from (a column of the file, or given in the main page).
+  const reader = recipe ? recipe.steps.findIndex((step) => declared(step).rows.length > 0) : -1;
+  const batchStep = reader < 0 ? null : `Step ${reader + 1} (${recipe.steps[reader].op}) of the recipe ${recipe.name}`;
+  let givenBatches = null; // the labels, when the file read here does not have them: the code writes them
+  if (batchStep) {
+    const without = batches ? cal.ids.filter((id) => typeof batches.labels[id] !== "string" || !Object.hasOwn(batches.labels, id)) : cal.ids;
+    if (without.length) throw fail(`${batchStep} needs the batch of every calibration sample, and ${spec.analysis.name} names none for ${without.slice(0, 5).join(", ")}${without.length > 5 ? ` and ${without.length - 5} more` : ""}.`);
+    if (JSON.stringify(cal.groups) !== JSON.stringify(batchLabels)) {
+      givenBatches = batchLabels;
+      cal = new pw.Dataset({ ...cal, groups: batchLabels, groupName: batches.name });
+    }
+  }
   const dividedBy = (ids) => (new Set(batchLabels).size > 1 ? leakedBatches(ids, batchLabels).length : 0);
   if (batches?.whole) {
     if (batches.foldIds.length !== cal.rows) throw fail(`${spec.analysis.name} holds the folds of ${batches.foldIds.length} calibration rows, and ${cal.rows} are in the model here.`);
@@ -944,6 +957,9 @@ async function fitOrCached(spec) {
       read,
       axis: [cal.axis[0], cal.axis[cal.cols - 1]],
       stepsCode: calls,
+      // (Some steps read batches only when they are fitted.)
+      batchStep: batchStep && declared(recipe.steps[reader]).rows.some(({ at }) => at !== "fit") ? batchStep : null,
+      givenBatches,
       analysisName: spec.analysis?.name ?? null,
       savedVersion: saved?.version ?? null,
       warnings: [...(cv?.warnings ?? []), ...(fitted.warnings ?? [])],
@@ -988,6 +1004,7 @@ function calibrationOut(c) {
     plan: c.read?.plan ?? null,
     preprocessText: c.settings.recipe ? `the steps of the recipe ${c.settings.recipe.name} (${c.settings.recipe.steps.map(({ op }) => (op === "snv" ? "SNV" : op)).join(", ") || "none"})` : describePreprocess(c.settings.preprocess),
     stepsCode: c.stepsCode,
+    givenBatches: c.givenBatches,
     warnings: c.warnings,
   };
 }
@@ -1072,6 +1089,7 @@ async function controlChart(job) {
       "AXIS_MISMATCH",
     );
   }
+  if (c.batchStep && !seq.groups) throw fail(`${c.batchStep} needs the batch of every new spectrum too, and ${read.what} has none. Open them as a table with a column of batches.`);
   const units = [seq.axisUnit, c.cal.axisUnit].map((u) => (u ?? "").trim());
   if (units[0] && units[1] && units[0].toLowerCase() !== units[1].toLowerCase()) {
     throw fail(`The sequence's axis is in ${units[0]}; the calibration's in ${units[1]}.`, "AXIS_MISMATCH");

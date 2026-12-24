@@ -257,6 +257,9 @@ function variablesOf({ window, ranges, recorded, same, here, limits, axisRange }
   return { ...found, excludedRanges };
 }
 
+/** How a recipe weighs its errors, as the page's unit of them (batches.js BATCH_UNITS). */
+const UNIT_OF = { "equal-batch": "batch", "equal-row": "row", "mean-batch": "mean" };
+
 /** The cross-validation of a recipe as the page's design: { settings, reason, notes, unused, wanted }. */
 function designOf(r, same, here, { limits, batchDesign }) {
   const v = r.validation;
@@ -282,7 +285,9 @@ function designOf(r, same, here, { limits, batchDesign }) {
   if (!paged && v.blockSize !== undefined && v.blockSize !== 1) outside(`Its venetian blinds take ${brief(v.blockSize)} samples at a time; here it is one.`);
   if (cvMethod === "kfold" && !(Number.isInteger(seed ?? 0) && (seed ?? 0) <= 4294967295)) outside(`Its folds are shuffled with the seed ${brief(seed)}, and the page goes to 4294967295.`);
   const settings = { cvMethod, ...(cvMethod === "loo" ? {} : { folds }), ...(cvMethod === "kfold" ? { seed: seed ?? 0 } : {}) };
-  const unit = paged && ["batch", "row", "mean"].includes(v.unit) ? { batchUnit: v.unit, batchUnitOf: null } : {};
+  // (A script's recipe says it beside its folds, where "equal-row" is what every recipe says.)
+  const asked = paged ? v.unit : UNIT_OF[r.evaluation.weighting] === "row" ? null : UNIT_OF[r.evaluation.weighting];
+  const unit = ["batch", "row", "mean"].includes(asked) ? { batchUnit: asked, batchUnitOf: null } : {};
   if (!here.batches) {
     if (whole) notes.push(`It keeps batches whole, and ${here.name} has no batches here: single rows are left out instead, so the error can be too low for a new batch. Batches can be set under Cross-validation.`);
     return { settings, reason: null, notes, unused };
@@ -324,7 +329,7 @@ const BY_SMOOTHNESS = new Set(["AsLS", "ArPLS", "AirPLS", "WhittakerFilter"]);
 
 /**
  * What opening the recipe `r` (pw.openRecipe) of the file `name` sets on the study `here`:
- * { same, controls, settings, reason, excluded, excludedRanges, components,
+ * { same, known: it says which spectra it was made from, controls, settings, reason, excluded, excludedRanges, components,
  * notes, split, wanted }. Throws RecipeRefusal when it does not go with it.
  */
 export function planOf(r, here, host, name = "a recipe") {
@@ -334,7 +339,7 @@ export function planOf(r, here, host, name = "a recipe") {
   const theirs = r.study.name ? host.clipped(r.study.name, 80) : null;
   // Another unit first: nothing else in the file means the same then.
   const units = [input.axisUnit, here.axisUnit].map((unit) => short(unit ?? "", 20));
-  if (!same && units[0] && units[1] && unitKey(input.axisUnit) !== unitKey(here.axisUnit)) refuse("RECIPE_AXIS", `Its positions are in ${units[0]}, and the axis of ${here.name} is in ${units[1]}.`);
+  if (units[0] && units[1] && unitKey(input.axisUnit) !== unitKey(here.axisUnit)) refuse("RECIPE_AXIS", `Its positions are in ${units[0]}, and the axis of ${here.name} is in ${units[1]}.`);
   let controls;
   let recipe = null; // in the place of the controls, which cannot show it
   try {
@@ -388,6 +393,14 @@ export function planOf(r, here, host, name = "a recipe") {
 
   const design = designOf(r, same, here, host);
   notes.push(...design.notes);
+  // Errors in a unit that is not the one they are given in here.
+  const { weighting } = r.evaluation;
+  const weighs = weighting === undefined ? "row" : Object.hasOwn(UNIT_OF, weighting) ? UNIT_OF[weighting] : null;
+  const source = design.settings.batchSource ?? (here.batchesOff ? "none" : "column");
+  const unit = here.batches && source !== "none" && !isClassifier(controls.model) ? (design.settings.batchUnit ?? here.unit) : "row";
+  if (weighs !== "row" && weighs !== unit) {
+    notes.push(`It weighs its errors otherwise (${weighs ? host.unitWords(weighs) : `“${short(weighting, 40)}”`}). Here: ${host.unitWords(unit)}${weighs && !here.batches ? `, as ${here.name} has no batches` : ""}.`);
+  }
   // Samples left out belong to their own study; there, those that are not calibration rows now stay as they are.
   let excluded = null;
   if (same) {
@@ -412,7 +425,7 @@ export function planOf(r, here, host, name = "a recipe") {
   notes.push(...r.notes.filter((note) => !/^(It names no window|It records no folds|Its author had seen)/.test(note)));
   if (r.filled.length) notes.push(`Filled in, as the file leaves it out: ${r.filled.join("; ")}.`);
   return {
-    same, controls, components: controls.components, excluded, excludedRanges: variables.excludedRanges, reason: design.reason, wanted: design.wanted ?? null, split: same ? split : null, notes,
+    same, known: Boolean(r.study.sha256), controls, components: controls.components, excluded, excludedRanges: variables.excludedRanges, reason: design.reason, wanted: design.wanted ?? null, split: same ? split : null, notes,
     recipe,
     settings: { ...(recipe ? {} : { preprocess: controls.token }), recipe, model: controls.model, ...classes, from: variables.from, to: variables.to, lv: controls.components, ...design.settings },
   };
@@ -531,19 +544,21 @@ export function attachRecipeCard(host) {
       return not(done.why);
     }
     const model = host.model();
-    const said = [...(plan.recipe ? ["The controls cannot show all of its steps. They are listed under Preprocessing, as the recipe has them."] : []), ...(isRecipeModel(plan.recipe?.kind) ? [`Of ${nameOf(plan.recipe.kind)}, the page shows ${isClassifier(plan.recipe.kind) ? "the predicted classes, class scores and confusion matrices" : "the predictions and errors"}. A card that stays empty says why.`] : []), ...plan.notes, ...host.warnings()];
+    // (Settings changed while it was fitted can have put the controls, or nothing of it, in its place.)
+    const inUse = plan.recipe && host.recipe() === plan.recipe;
+    const said = [...(inUse ? ["The controls cannot show all of its steps. They are listed under Preprocessing, as the recipe has them."] : []), ...(inUse && isRecipeModel(plan.recipe.kind) ? [`Of ${nameOf(plan.recipe.kind)}, the page shows ${isClassifier(plan.recipe.kind) ? "the predicted classes, class scores and confusion matrices" : "the predictions and errors"}. A card that stays empty says why.`] : []), ...plan.notes, ...host.warnings()];
     if (plan.split && JSON.stringify(plan.split.testIds) !== JSON.stringify(host.here().testIds)) said.unshift(`It was made with other calibration and test rows (${host.splitWords(plan.split)}). Those on screen stay.`);
     if (done.changes.length) said.push(`Opening it changed what is left out, as logged: ${host.listed(done.changes.slice(0, 6))}${done.changes.length > 6 ? ` and ${done.changes.length - 6} more` : ""}.`);
     if (done.superseded) {
       said.push("The settings were changed before it was fitted.");
-      draw({ name, digest, text: "Its settings were taken over, but its own model was not fitted.", notes: said, split: plan.split, key: null, undo: null });
+      draw({ name, digest, text: plan.recipe && !inUse ? "Its steps are not in use: they were left before its model was fitted." : "Its settings were taken over, but its own model was not fitted.", notes: said, split: plan.split, key: null, undo: null });
       return say(`Opened ${name}, but the settings were changed before it was fitted.`);
     }
     if (plan.wanted?.folds && model.folds !== plan.wanted.folds) said.push(`It has ${plan.wanted.folds} folds; the batches here allow ${model.folds}.`);
     else if (plan.wanted?.foldIds && partition(plan.wanted.foldIds) !== partition(model.foldIds)) said.push("Its folds are not those of the batches here, so its errors were others.");
     if (plan.reason) said.push(`Its cross-validation splits batches across folds. Its reason: ${short(plan.reason, 200)}.`);
     draw({ name, digest, text: model.text, notes: said, split: plan.split, key: host.settingsKey(), undo: done.undo });
-    say(`Opened ${name}: ${model.text}.${plan.same ? "" : " It was made from other spectra; the Recipe card says what to know."}${model.hidden ? " The test results of this model were not seen here, so they are hidden: the blind mode box says why." : ""}`);
+    say(`Opened ${name}: ${model.text}.${plan.same ? "" : ` ${plan.known ? "It was made from other spectra" : "It does not say which spectra it was made from"}; the Recipe card says what to know.`}${model.hidden ? " The test results of this model were not seen here, so they are hidden: the blind mode box says why." : ""}`);
   }
 
   /** The one Undo: the settings and exclusions from before the recipe. */
@@ -565,12 +580,12 @@ export function attachRecipeCard(host) {
     });
   }
 
-  /** The recipe that a saved analysis holds ({ name, steps, model }), read as a recipe file is; throws when it cannot be used here. */
-  function read(saved) {
+  /** The recipe that a saved analysis holds ({ name, steps, model }), read as a recipe file is; throws when it cannot be used here. `groups`: whether the study has batches once that analysis is open. */
+  function read(saved, { groups }) {
     const { name, steps, model } = saved ?? {};
     if (typeof name !== "string" || !Array.isArray(steps)) throw new Error("they cannot be read");
     try {
-      return recipeOf(host.pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })), host.clipped(name, 80), host.here(), host);
+      return recipeOf(host.pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })), host.clipped(name, 80), { ...host.here(), groups }, host);
     } catch (error) {
       throw new Error(plainWords(error));
     }

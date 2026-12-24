@@ -1019,13 +1019,15 @@ leave a single variable.
 
 - **One change, or none.** Refused, stopped (*Stop* on the card), too slow, or
   without room for its log entries: settings, model, logs and the card of the
-  recipe before stay as they were, and the line under the buttons says why. If
-  these rows allow fewer components than the recipe has, it is refused, not
-  fitted with fewer.
+  recipe before stay as they were, and the line under the buttons says why. That
+  also holds when another setting was changed while the recipe was being fitted:
+  *Stop* takes both back. If these rows allow fewer components than the recipe
+  has, it is refused, not fitted with fewer.
 - **Other spectra** (another SHA-256, or none in the file): it opens, with notes
   on what differs: the name of the spectra, the reference value, a window whose
   points lie elsewhere, and what a filter of 15 points covers here. Positions in
-  another axis unit are refused; where one side does not state its unit, the
+  another axis unit are refused, also in a recipe that names these very spectra;
+  where one side does not state its unit, the
   card asks to check it. Cut points for classes are refused for another
   reference value. Excluded samples, batches, calibration and test rows and folds
   given sample by sample belong to the recipe's own spectra: they are not used,
@@ -1035,12 +1037,18 @@ leave a single variable.
   number of components (up to the recipe's) can still be changed; the model and
   the excluded variables cannot. *Use the controls instead* brings the controls back
   as they were. Where the steps compute features (PCA, bands), the coefficients, VIP and
-  the *As modelled* view are per feature, by name, and interval PLS is not possible. The key of the model in the
+  the *As modelled* view are per feature, by name. Interval PLS is not possible then,
+  nor with steps that keep only some of the variables, and says so. The key of the model in the
   blind-mode log ends in a digest of the steps and the model (`p:`), and the browser
   keeps the steps of logged models, so a locked one opens again with them. If
   they are gone, the page says so, holds the test results back, and takes them from
   the recipe file when that is opened again. Saved analyses hold the steps, and
   the monitoring view fits PLS and PCR with them.
+- **Without a result** (the first fit was stopped or failed), a recipe in use stays
+  listed, and the page says so, with *Fit it again* where that can help. A step that
+  needs batches (`GroupCenter`) cannot be fitted once batches given in the page are
+  gone: a study locked with such a recipe then opens with the controls, holds the
+  test results back and says why.
 - **Models the page has no control for** open with less to see, and every card
   that stays empty says why. MLR, k-NN regression, Huber PLS, kernel PLS, locally
   weighted PLS, LS-SVM, SPORT, CLS and PACLS: predicted against measured,
@@ -1055,7 +1063,7 @@ leave a single variable.
   counts as wrong. Such a model has one setting, the recipe's: there is no curve
   over a number of components and none to choose, and its key in the log leaves
   the count empty. T² and Q, *Sample diagnostics*, *Model checks* and *Calibration
-  transfer* are of PLS and PCR. *Use the controls instead* gives PLS (or PLS-DA for
+  transfer* are of PLS and PCR (the diagnostics of a PCR with an intercept only). *Use the controls instead* gives PLS (or PLS-DA for
   a classifier) with the number of components it chooses.
 - **A long fit** of a recipe in use, after a changed setting, shows a *Stop* at the
   bottom edge after one second. Stopped, the result from before stays with its
@@ -1066,6 +1074,8 @@ leave a single variable.
   recipe had others, the card offers to show them in *Calibration/test*.
 - **Batches**: a whole-batch design needs batches here; without them single rows
   are left out, with a note. On other spectra with batches these are kept whole.
+  Errors that the recipe weighs by batch are given so where there are batches;
+  otherwise the card says how they are given here.
 - **Blind mode**: hidden test results stay hidden. After a lock, the test results
   of a recipe's model that was not seen here are held back until you lock it.
   The blind-mode log in a recipe is not taken over.
@@ -3835,7 +3845,10 @@ blind-mode or curation logs.
   and every saved cross-validated prediction is compared (a file whose
   predictions are not all numbers is not compared). A refit that does not
   reproduce the file is flagged on the calibration, on the chart and in the
-  chart's CSV. The sequence (a CSV, or instrument files with an optional
+  chart's CSV. Where a step of a recipe reads the batch of every sample
+  (`GroupCenter`), the calibration rows get the batches that the file holds,
+  also those given in the page, and the sequence needs a column of batches of its
+  own. The sequence (a CSV, or instrument files with an optional
   reference table) is predicted on the calibration's window and axis (never
   resampled; axis units that differ are refused).
   - **Which predictions to trust** (`patworks.app.Predict`). Each new row is
