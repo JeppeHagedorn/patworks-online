@@ -42,7 +42,7 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 - Stage: studies
 - Purpose: Puts a slope and bias correction behind a fitted model.
 - Use it when: You want the correction of correctBias as one model: it takes spectra, predicts with the model inside, which stays as it is, and corrects the result. Its statistics hold the line, the residuals and the weight of each new sample. A weight near 0 with "robust" points to a wrong reference value: have it measured again before you leave it out.
-- Not when: See correctBias: it learns from the reference values of the new samples, so judge it on others. Do not count on "robust" when a slope is fitted: the line is fitted against the reference values, and a wrong one far outside the others pulls the line to itself, and then looks right. In the example compare the weight it gets with and without a slope. Plot prediction against reference first.
+- Not when: See correctBias: it learns from the reference values of the new samples, so judge it on others, and correct a slope only for the reasons given there. Do not count on "robust" when a slope is fitted: the line is fitted against the reference values, and a wrong one far outside the others pulls the line to itself, and then looks right. In the example compare the weight it gets with and without a slope. Plot prediction against reference first.
 - Also called: slope, bias, offset, adjust, recalibrate, robust, outlier, wrong reference value
 - Needs: response, second instrument
 - Script name: biasCorrected
@@ -51,7 +51,7 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
-| useSlope | true corrects slope and bias, false the bias only | | false below about ten samples |
+| useSlope | true corrects slope and bias, false the bias only | | false, with many samples too: see correctBias |
 | method | "robust" gives samples far from the line less weight | | "robust" if a reference value may be wrong, with useSlope: false |
 | minSamples | A slope from fewer samples gives a warning; it is still fitted | samples | 10 |
 | maxIterations (only with method: "robust") | Most rounds of weighing | rounds | leave out |
@@ -61,17 +61,19 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 <!-- expect: bias only, robust: error of the others \d+\.\d{4}; weight of the wrong one 0\.\d\d -->
 <!-- expect: slope and bias, robust: error of the others \d+\.\d{4}; weight of the wrong one [01]\.\d\d -->
 ```js
-// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration.
+// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration; of fewer than 8, every third.
 // The second instrument is made up from your own spectra: a gain that varies along the axis and an offset.
 const second = (rows, y = rows.y) => new pw.Dataset({ ...rows, y, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
 const divide = (unit) => {
   const turn = [...new Set(unit)];
-  return [[0, 1], [2], [3]].map((places) => cal.take(cal.ids.map((_, i) => i).filter((i) => places.includes(turn.indexOf(unit[i]) % 4))));
+  const place = (k) => (turn.length >= 8 ? [0, 0, 1, 2][k % 4] : k === turn.length - 1 ? 0 : k % 3); // the last of a few belongs to the calibration
+  return [0, 1, 2].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => place(turn.indexOf(unit[i])) === part)));
 };
 const batches = whole ? divide(cal.groups) : [];
-const enough = batches.length > 0 && batches.every((part) => part.rows > 2);
+const enough = new Set(batches[0]?.groups).size > 1 && batches.every((part) => part.rows > 1);
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes every error look too good");
 const [calibration, few, judges] = (enough ? batches : divide(cal.ids)).map((part, k) => (k === 2 ? second(part) : part));
+if (few.rows < 3) print(`of ${few.rows} new values nobody can tell which one is wrong`);
 const fitted = await pw.pipeline(pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2)) })).fit(calibration);
 // One reference value is wrong: too high by twice the range of the calibration.
 const wrong = few.y.map((v, i) => (i === 1 ? v + 2 * (Math.max(...calibration.y) - Math.min(...calibration.y)) : v));
@@ -91,7 +93,7 @@ for (const useSlope of [false, true]) {
 - Title: CLS: classical least squares
 - Stage: studies
 - Purpose: Finds the amounts in a mixture from the pure spectra of everything in it.
-- Use it when: The signals add up, as in solutions, gases and many blends, and you know the spectrum of everything that absorbs. It then needs no calibration samples and no reference values. Amounts come out as multiples of the pure spectra. For fractions that sum to one take "iot", and with it estimateScale if path length, packing or density varies. In a pipeline it gives one component; fitCLS gives all of them at once, and can also learn their spectra from samples of known composition.
+- Use it when: The signals add up, as in solutions, gases and many blends, and you know the spectrum of everything that absorbs. Then it needs no reference values. Amounts come out as multiples of the pure spectra. "iot" gives fractions that sum to one; with pure spectra of one path length they are shares of that path, so close to % by volume, not by weight, and nothing warns. For weight multiply each by its density and divide by the sum. In a pipeline it gives one component; fitCLS gives all.
 - Not when: Something is missing from pureSpectra: a substance, a baseline, a band that moves with temperature. Its signal is then shared out among the components, and "iot" still gives fractions that sum to one. Look at Q, which rises, though only with more channels than components. SNV and MSC are wrong here: after them the signals no longer add up. Give a derivative to the pure spectra too. Without pureSpectra it learns one spectrum from the reference values and knows of nothing else that varies; use PLS.
 - Also called: classical least squares, beer lambert, indirect, iot, pure component, mixture, unmixing, k matrix, fractions
 - Needs: pure spectra
@@ -101,9 +103,9 @@ for (const useSlope of [false, true]) {
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | algorithm | "ls" leaves the amounts free, "cnnls" allows none below zero, "iot" also makes them sum to one. "snnls" and "nnls" keep spectra that are learned from being negative; "stepwise" and "stepwisennls" leave out components a spectrum does not need | | | "iot" for whole mixtures, else "cnnls" |
-| pureSpectra | One spectrum for each component, after the same preprocessing as the samples. Left out, one is learned from the reference values | | none | your pure spectra |
+| pureSpectra | One spectrum for each component, after the same preprocessing as the samples. For fractions by weight divide each by the density of its material, and set estimateScale. Left out, one is learned from the reference values; fitCLS learns all from samples of known composition | | none | your pure spectra |
 | component | Which row of pureSpectra the pipeline reports, counted from 0 | | | |
-| estimateScale (only with algorithm: "iot") | true lets each spectrum have a size of its own, for another path length or packing | | | true if the path length is not fixed |
+| estimateScale (only with algorithm: "iot") | true lets each spectrum have a size of its own, for another path length or packing. It does not turn volume into weight | | | true if the path length is not fixed |
 | nonnegativeComponents | true or false for each component: false lets one that is no substance, such as a baseline, be negative. For "cnnls", "nnls" and "stepwisennls" | | none | leave out |
 | stepwiseConfidence | For "stepwise" and "stepwisennls": how sure a component must be before it is taken in | | | 0.95 |
 | conditionTolerance | For "iot": refuses pure spectra that are more alike than this | | | leave out |
@@ -148,8 +150,8 @@ for (const [name, path, more] of [["known mixtures", 1, 0], ["path 10 % longer",
 - Title: Correct slope and bias
 - Stage: studies
 - Purpose: Estimates slope and bias on a few new references and corrects the predictions.
-- Use it when: A model goes to another instrument, season or raw material, the new spectra keep their shape, and a few new samples have reference values. It fits a line, prediction against reference, and corrects every later prediction with it. The model stays as it is. With few samples correct the bias only, and only if it is larger than chance explains; the example prints both.
-- Not when: The new samples are few or alike in content: a slope then follows their errors and can do great harm. The predictions scatter more than before: a line cannot mend that. The error on the samples of the correction is too good, for they made the line; judge on others. The spectra stay as they were, so T² and Q go on warning. Correcting again and again hides drift; note every correction.
+- Use it when: A model goes to another instrument, season or raw material, the new spectra keep their shape, and a few new samples have reference values. A line, prediction against reference, then corrects every later prediction. Correct the bias only, if it is larger than chance explains. A slope below 1 is normal: a model with errors shows one when nothing has changed, however many samples you take. Correct it only if it is clearly further from 1 than on the old instrument and other samples gain by it.
+- Not when: The new samples are few or alike in content: a slope then follows their errors and can do great harm. Scans of one sample count as one. The predictions scatter more than before: a line cannot mend that. The error on the samples of the correction is too good, for they made the line; judge on others. The spectra stay as they were, so T² and Q go on warning. Correcting again and again hides drift; note every correction.
 - Also called: slope, bias, offset, adjust, update, recalibrate, new batch, skew, monitoring of a calibration
 - Needs: response, second instrument
 - Compare with: BiasCorrectedRegressor, PiecewiseDirectStandardization, DynamicOrthogonalProjection, DomainInvariantPLS
@@ -157,37 +159,46 @@ for (const [name, path, more] of [["known mixtures", 1, 0], ["path 10 % longer",
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| useSlope | true corrects slope and bias, false the bias only | | true | false below about ten samples |
+| useSlope | true corrects slope and bias, false the bias only | | true | false, with many samples too |
 | method | "robust" gives samples far from the line less weight | | "least-squares" | "least-squares" |
 | minSamples | A slope from fewer samples gives a warning; it is still fitted | samples | 3 | 10 |
 | maxIterations (only with method: "robust") | Most rounds of weighing | rounds | 100 | leave out |
 | tolerance (only with method: "robust") | It stops when the line changes by less than this | | 1e-10 | leave out |
 
-<!-- expect: \d+ samples of the second instrument have reference values; judged on \d+ others -->
-<!-- expect: bias of those samples -?\d+\.\d{4}; chance alone explains up to \d+\.\d{4} -->
+<!-- expect: (samples|batches) of the second instrument with reference values: \d+; others that judge: \d+ -->
+<!-- expect: their bias -?\d+\.\d{4}; what chance alone explains: (up to \d+\.\d{4}|unknown, fewer than 3) -->
+<!-- expect: their slope (-?\d+\.\d\d|unknown); on the first instrument (-?\d+\.\d\d|unknown) -->
 <!-- expect: error of the others \d+\.\d{4}; bias corrected \d+\.\d{4}; slope and bias corrected \d+\.\d{4} -->
 ```js
-// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration.
+// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration; of fewer than 8, every third.
 // The second instrument is made up from your own spectra: a gain that varies along the axis, an offset, and half a point of shift.
 const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * ((k + 1) % rows.cols ? (v + rows.X[k + 1]) / 2 : v)) });
 const divide = (unit) => {
   const turn = [...new Set(unit)];
-  return [[0, 1], [2], [3]].map((places) => cal.take(cal.ids.map((_, i) => i).filter((i) => places.includes(turn.indexOf(unit[i]) % 4))));
+  const place = (k) => (turn.length >= 8 ? [0, 0, 1, 2][k % 4] : k === turn.length - 1 ? 0 : k % 3); // the last of a few belongs to the calibration
+  return [0, 1, 2].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => place(turn.indexOf(unit[i])) === part)));
 };
 const batches = whole ? divide(cal.groups) : [];
-const enough = batches.length > 0 && batches.every((part) => part.rows > 2);
+const enough = new Set(batches[0]?.groups).size > 1 && batches.every((part) => part.rows > 1);
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes every error look too good");
-const [calibration, few, judges] = (enough ? batches : divide(cal.ids)).map((part, k) => (k ? second(part) : part));
+const [calibration, before, others] = enough ? batches : divide(cal.ids); // as the first instrument sees them
+const [few, judges] = [before, others].map(second);
 const fitted = await pw.pipeline(pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2)) })).fit(calibration);
 const errors = async (model, rows) => (await model.predict(rows)).values.map((v, i) => v - rows.y[i]);
 const rmse = async (model) => Math.sqrt((await errors(model, judges)).reduce((sum, e) => sum + e * e, 0) / judges.rows).toFixed(4);
 const found = await errors(fitted, few);
-const bias = found.reduce((sum, e) => sum + e, 0) / few.rows;
-const sd = Math.sqrt(found.reduce((sum, e) => sum + (e - bias) ** 2, 0) / (few.rows - 1));
-const more = 1 / (few.rows - 1);
-const t = 1.96 + 2.37 * more + 2.82 * more ** 2 + 2.56 * more ** 3; // Student's t for 95 %, near enough from 3 samples on
-print(`${few.rows} samples of the second instrument have reference values; judged on ${judges.rows} others`);
-print(`bias of those samples ${bias.toFixed(4)}; chance alone explains up to ${((t * sd) / Math.sqrt(few.rows)).toFixed(4)}`);
+const mean = (list) => list.reduce((sum, v) => sum + v, 0) / list.length;
+const one = (rows) => (whole ? rows.groups : rows.ids); // scans of one batch count as one: their errors are alike
+const each = [...new Set(one(few))].map((name) => mean(found.filter((_, i) => one(few)[i] === name)));
+const n = each.length;
+const sd = Math.sqrt(each.reduce((sum, e) => sum + (e - mean(each)) ** 2, 0) / (n - 1));
+const more = 1 / (n - 1);
+const t = 1.96 + 2.37 * more + 2.82 * more ** 2 + 2.56 * more ** 3; // Student's t for 95 %, near enough from 3 on
+print(`${whole ? "batches" : "samples"} of the second instrument with reference values: ${n}; others that judge: ${new Set(one(judges)).size}`);
+print(`their bias ${mean(each).toFixed(4)}; what chance alone explains: ${n < 3 ? "unknown, fewer than 3" : `up to ${((t * sd) / Math.sqrt(n)).toFixed(4)}`}`);
+// With real data take the cross-validated predictions of the calibration for the first instrument.
+const slope = async (rows) => (n < 3 ? "unknown" : (await pw.correctBias(fitted, rows)).model.slope.toFixed(2));
+print(`their slope ${await slope(few)}; on the first instrument ${await slope(before)}`);
 const [offset, line] = [await pw.correctBias(fitted, few, { useSlope: false }), await pw.correctBias(fitted, few)];
 print(`error of the others ${await rmse(fitted)}; bias corrected ${await rmse(offset.model)}; slope and bias corrected ${await rmse(line.model)}`);
 ```
@@ -198,7 +209,7 @@ print(`error of the others ${await rmse(fitted)}; bias corrected ${await rmse(of
 - Stage: studies
 - Purpose: Fits PLS so that unlabelled spectra from the new conditions look the same to it.
 - Use it when: You have spectra from the new instrument, season or plant but no reference values for them. It learns from the calibration, its references, and the new spectra without references; no sample need be measured twice. Compare it with regularization 0, which only gives each set its own mean: on the beer spectra that is nearly all of the gain.
-- Not when: The new spectra have another mean content than the calibration: the model predicts the calibration's mean content for their mean spectrum, and that difference becomes a bias of every prediction. It cannot see this without references; measure a few. So never fit it again on the latest spectra of a process: a real change of the mean content would vanish. The size of the penalty depends on the units of the spectra, so 1 can mean nothing for absorbance.
+- Not when: The new spectra have another mean content than the calibration: the model predicts the calibration's mean content for their mean spectrum, and that difference becomes a bias of every prediction. Only references show it; measure a few. So never fit it again on the latest spectra of a process: a real change of content would vanish. The size of the penalty depends on the units of the spectra and of the response: 1 can mean nothing for absorbance, and 1000 something else for % than for mg/g.
 - Also called: domain adaptation, unlabelled, unsupervised, transfer, shift, domain invariant, nikzad
 - Needs: response, second instrument
 - Compare with: PLS, correctBias, DynamicOrthogonalProjection
@@ -208,22 +219,23 @@ print(`error of the others ${await rmse(fitted)}; bias corrected ${await rmse(of
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | components | Latent variables | components | as many as your PLS model has |
-| regularization | Weight of the penalty on directions whose variance differs between the two sets, in the units of the spectra | | 0, then factors of 10 until something changes |
+| regularization | Weight of the penalty on directions whose variance differs between the two sets; what a number means depends on the units of the spectra and of the response | | 0, then factors of 10 until something changes |
 | preprocessing | Steps before the model, fitted on the calibration and applied to both sets | | the steps of your PLS model |
 
 <!-- expect: mean content: calibration -?\d+\.\d{4}, new spectra -?\d+\.\d{4} -->
 <!-- expect: PLS as it is: error \d+\.\d{4} -->
 <!-- expect: di-PLS, regularization 0: error \d+\.\d{4} -->
 ```js
-// Every fourth sample is new and has no reference value, every fourth judges, the rest is the calibration.
+// Every fourth sample is new and has no reference value, every fourth judges, the rest is the calibration; of fewer than 8, every third.
 // The second instrument is made up from your own spectra: a gain that varies along the axis and an offset.
 const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
 const divide = (unit) => {
   const turn = [...new Set(unit)];
-  return [[0, 1], [2], [3]].map((places) => cal.take(cal.ids.map((_, i) => i).filter((i) => places.includes(turn.indexOf(unit[i]) % 4))));
+  const place = (k) => (turn.length >= 8 ? [0, 0, 1, 2][k % 4] : k === turn.length - 1 ? 0 : k % 3); // the last of a few belongs to the calibration
+  return [0, 1, 2].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => place(turn.indexOf(unit[i])) === part)));
 };
 const batches = whole ? divide(cal.groups) : [];
-const enough = batches.length > 0 && batches.every((part) => part.rows > 2);
+const enough = new Set(batches[0]?.groups).size > 1 && batches.every((part) => part.rows > 1);
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes every error look too good");
 const [calibration, few, judges] = (enough ? batches : divide(cal.ids)).map((part, k) => (k ? second(part) : part));
 const components = Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2));
@@ -242,7 +254,7 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 - Title: PACLS: CLS with extra shapes
 - Stage: studies
 - Purpose: CLS that also fits the shapes of interferents, of drift, and of what the calibration leaves over.
-- Use it when: A calibrated CLS model meets something new whose spectrum you can measure: a solvent, water vapour, the drift between repeated scans of one sample. Put that shape in augmentation; the calibration samples need not be measured again. In a pipeline without pureSpectra it learns one analyte's spectrum from the reference values and numResidualComponents shapes from what is left over. fitPACLS takes known amounts of several components, or pure spectra.
+- Use it when: A calibrated CLS model meets something new whose spectrum you can measure: a solvent, water vapour, a drift. Put that shape in augmentation; the calibration samples need not be measured again. The shape must hold nothing of the analyte: from repeated scans of one sample subtract their mean first, or the analyte is fitted away without a warning. In a pipeline without pureSpectra it learns one analyte's spectrum from the reference values and numResidualComponents shapes from what is left over. fitPACLS takes known amounts of several components, or pure spectra.
 - Not when: The shape looks like the analyte's spectrum: only noise then tells them apart, and the amounts scatter. The number of residual shapes is a guess: on beer one shape gives four times the error of none, and four shapes less than half of it. Let the cross-validation choose; it learns the shapes anew in every fold. With pureSpectra the residual shapes change nothing in a pipeline, and a warning says so. PLS is the usual choice when references cover what varies.
 - Also called: prediction augmented classical least squares, augmented, interference, interferent, drift, haaland, hybrid
 - Needs: response
@@ -252,8 +264,8 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| augmentation | Spectra of interferents or drift, one row each; their amounts are fitted beside the analyte's | | none | what you know to disturb |
-| numAugmentationComponents | Keeps only this many main directions of augmentation, for many noisy scans of one disturbance; left out, all rows count as they are | directions | none | leave out for clean spectra, 1 or 2 for repeated scans |
+| augmentation | Spectra of interferents or drift, one row each; their amounts are fitted beside the analyte's. For a drift: repeated scans of one sample, each less the mean of them | | none | what you know to disturb |
+| numAugmentationComponents | Keeps only this many main directions of augmentation, for many noisy scans of one disturbance; left out, all rows count as they are | directions | none | leave out for clean spectra, 1 or 2 for repeated scans less their mean |
 | numResidualComponents | Shapes taken from what the analyte's spectrum leaves over in the calibration | shapes | | 0 to 8, by cross-validation |
 | pureSpectra | Known pure spectra; the reference values are then not used | | none | leave out |
 | component | Which row of pureSpectra the pipeline reports, counted from 0 | | | |
@@ -264,22 +276,30 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 <!-- expect: error of the other half \d+\.\d{4}; with a band of something new \d+\.\d{4}; with its shape in augmentation \d+\.\d{4} -->
 ```js
 // How many shapes from what is left over? With PLS on the same spectra beside it.
-const error = async (model) => (await pw.crossValidate(pw.pipeline(model), cal, folds)).rmse;
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
-const least = Math.min(...Array.from(foldIds, (own) => foldIds.filter((fold) => fold !== own).length)); // rows of the smallest training set
-const most = Math.min(4, cal.cols - 1, least - 1);
-let [lowest, best] = [Infinity, 0];
-for (let shapes = 0; shapes <= most; shapes++) {
-  const rmse = await error(pw.pacls({ numResidualComponents: shapes }));
-  if (rmse < lowest) [lowest, best] = [rmse, shapes];
-  print(`${shapes} shape${shapes === 1 ? "" : "s"}: RMSECV ${rmse.toFixed(4)}`);
-}
+const atMost = (ids) => Math.min(4, cal.cols - 1, ...ids.map((own) => ids.filter((fold) => fold !== own).length - 1)); // fewer than the smallest training set has rows
+const errors = async (rows, design, ids) => {
+  const list = [];
+  for (let shapes = 0; shapes <= atMost(ids); shapes++) list.push((await pw.crossValidate(pw.pipeline(pw.pacls({ numResidualComponents: shapes })), rows, design)).rmse);
+  return list;
+};
+const most = atMost(Array.from(foldIds));
+(await errors(cal, folds, Array.from(foldIds))).forEach((rmse, shapes) => print(`${shapes} shape${shapes === 1 ? "" : "s"}: RMSECV ${rmse.toFixed(4)}`));
 const pls = await pw.crossValidate(pw.pipeline(pw.pls({ components: most })), cal, folds);
 print(`PLS with 1 to ${most} components: RMSECV ${Math.min(...pls.rmsecv).toFixed(4)} at best`);
 // Half of the samples, or of the batches where they are kept whole, make the model. A made-up band of something new lies over the others.
-const unit = whole ? cal.groups : cal.ids;
+let unit = whole ? cal.groups : cal.ids;
+if (new Set(unit).size < 2) {
+  print("a single batch: its samples are divided one by one, which makes the errors look too good");
+  unit = cal.ids;
+}
 const turn = [...new Set(unit)];
-const [half, others] = [0, 1].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part)));
+const [mine, rest] = [0, 1].map((part) => cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part));
+const [half, others] = [cal.take(mine), cal.take(rest)];
+// The number of shapes is chosen again on that half: the reference values of the others may not help to choose it.
+const own = mine.map((i) => foldIds[i]); // the folds on screen
+const found = await errors(half, { foldIds: own }, own); // none, if the half lies in a single fold
+const best = Math.max(0, found.indexOf(Math.min(...found)));
 const middle = Array(cal.cols).fill(0); // the mean spectrum
 cal.X.forEach((v, k) => (middle[k % cal.cols] += v / cal.rows));
 const height = 0.1 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
@@ -328,7 +348,11 @@ const middle = Array(p).fill(0); // the mean spectrum
 cal.X.forEach((v, k) => (middle[k % p] += v / cal.rows));
 const height = 0.01 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
 const analyteSpectrum = middle.map((_, j) => height * Math.exp(-(((j - 0.4 * p) / Math.max(1, p / 20)) ** 2)));
-const unit = whole ? cal.groups : cal.ids; // every second sample, or batch where batches are kept whole, is judged
+let unit = whole ? cal.groups : cal.ids; // every second sample, or batch where batches are kept whole, is judged
+if (new Set(unit).size < 2) {
+  print("a single batch: its samples are divided one by one, which makes the errors look too good");
+  unit = cal.ids;
+}
 const turn = [...new Set(unit)];
 const [noise, others] = [0, 1].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part)));
 const add = (rows, amount) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => v + amount(Math.floor(k / p)) * analyteSpectrum[k % p]) });
@@ -367,9 +391,15 @@ for (const [name, regularization, spectra] of cases) {
 // A second instrument made up from your own spectra: a gain that varies along the axis and an offset.
 // With real data, `there` holds the same samples in the same order, measured on the other instrument.
 const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.97 + (0.06 * (k % rows.cols)) / rows.cols) * v) });
-const unit = whole ? cal.groups : cal.ids; // every third sample, or batch where batches are kept whole, is measured on both
-const turn = [...new Set(unit)];
-const [here, others] = [true, false].map((both) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === both)));
+const divide = (unit) => {
+  const turn = [...new Set(unit)];
+  return [true, false].map((both) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === both)));
+};
+let [here, others] = divide(whole ? cal.groups : cal.ids); // every third sample, or batch where batches are kept whole, is measured on both
+if (whole && (here.rows < 3 || !others.rows)) {
+  print("too few batches: the samples are divided one by one, which makes every error look too good");
+  [here, others] = divide(cal.ids);
+}
 const there = second(here);
 const error = (rows) => Math.sqrt(others.X.reduce((sum, v, k) => sum + (v - rows.X[k]) ** 2, 0) / others.X.length).toFixed(4);
 print(`error of the other samples against the first instrument: ${error(second(others))} before; after CCA with`);
@@ -456,22 +486,24 @@ for (const [name, func] of Object.entries(functions)) {
 | numComponents | Directions that are removed; at most one for each new sample | directions | 2, then compare |
 | kernelScale | How close in content a calibration sample must be to count, as an SD. Too wide, and the content itself is removed. Left out, 1.06 SD of the references / n^(1/5) | response | leave out, then half of it |
 
-<!-- expect: \d+ calibration samples, \d+ new ones with reference values, judged on \d+ others -->
+<!-- expect: (samples|batches): \d+ for the calibration, \d+ new with reference values, \d+ that judge -->
 <!-- expect: without DOP: error \d+\.\d{4} -->
 <!-- expect: 1 direction: error \d+\.\d{4} -->
 ```js
-// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration.
+// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration; of fewer than 8, every third.
 // The new conditions are made up from your own spectra: a gain that varies along the axis, an offset, and half a point of shift.
 const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * ((k + 1) % rows.cols ? (v + rows.X[k + 1]) / 2 : v)) });
 const divide = (unit) => {
   const turn = [...new Set(unit)];
-  return [[0, 1], [2], [3]].map((places) => cal.take(cal.ids.map((_, i) => i).filter((i) => places.includes(turn.indexOf(unit[i]) % 4))));
+  const place = (k) => (turn.length >= 8 ? [0, 0, 1, 2][k % 4] : k === turn.length - 1 ? 0 : k % 3); // the last of a few belongs to the calibration
+  return [0, 1, 2].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => place(turn.indexOf(unit[i])) === part)));
 };
 const batches = whole ? divide(cal.groups) : [];
-const enough = batches.length > 0 && batches.every((part) => part.rows > 2);
+const enough = new Set(batches[0]?.groups).size > 1 && batches.every((part) => part.rows > 1);
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes every error look too good");
 const [calibration, few, judges] = (enough ? batches : divide(cal.ids)).map((part, k) => (k ? second(part) : part));
-print(`${calibration.rows} calibration samples, ${few.rows} new ones with reference values, judged on ${judges.rows} others`);
+const count = (rows) => new Set(whole ? rows.groups : rows.ids).size; // scans of one batch count as one
+print(`${whole ? "batches" : "samples"}: ${count(calibration)} for the calibration, ${count(few)} new with reference values, ${count(judges)} that judge`);
 const model = pw.pipeline(pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2)) }));
 const error = async (filter) => {
   const { values } = await (await model.fit(await filter.transform(calibration))).predict(await filter.transform(judges));
@@ -490,7 +522,7 @@ for (let numComponents = 1; numComponents <= Math.min(3, few.rows, cal.cols - 2)
 - Stage: studies
 - Purpose: Turns a spectrum measured at any known temperature into the one at a reference temperature.
 - Use it when: The temperature of every spectrum is known, and bands move or widen with it. It learns how the components change with temperature from a designed set: a few samples, each measured at every one of three or more temperatures. It uses no reference values. Any other measured quantity will do in place of temperature: pressure, flow, moisture. EPO and GLSW need no thermometer for new spectra but only remove fixed directions.
-- Not when: The temperature is not measured, or not that of the sample: the example shows what an error of 5 degrees costs. The samples of the design must show everything that varies later, and the design must span the temperatures of use; outside it the curve is a guess. Prepare solutions afresh or keep them closed: evaporation during the design would be learned as temperature. Correct the calibration spectra too, unless they were all taken at the reference temperature.
+- Not when: The calibration samples can be measured over the temperatures of use: one model for all is simpler, needs no thermometer and can be as good. The temperature is not measured, or not that of the sample: the example shows what an error of 5 degrees costs. The design must show everything that varies later, at all temperatures of use; outside them the curve is a guess. Keep solutions closed: evaporation would be learned as temperature. Correct the calibration spectra too, unless taken at the reference temperature.
 - Also called: loading space standardization, temperature, pressure, moisture, external influence, chen, morris, martin
 - Needs: temperatures
 - Compare with: EPO, GLSW, DynamicOrthogonalProjection
@@ -519,9 +551,15 @@ const at = (rows, degrees) => {
     return rows.X[k - j + left] + (place - left) * (rows.X[k - j + left + 1] - rows.X[k - j + left]);
   });
 };
-const unit = whole ? cal.groups : cal.ids; // every third sample, or batch where batches are kept whole, is in the design
-const turn = [...new Set(unit)];
-const [few, others] = [true, false].map((design) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === design)));
+const divide = (unit) => {
+  const turn = [...new Set(unit)];
+  return [true, false].map((design) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === design)));
+};
+let [few, others] = divide(whole ? cal.groups : cal.ids); // every third sample, or batch where batches are kept whole, is in the design
+if (whole && (few.rows < 3 || !others.rows)) {
+  print("too few batches: the samples are divided one by one, which makes every error look too good");
+  [few, others] = divide(cal.ids);
+}
 const levels = [20, 30, 40, 50];
 const sampleIds = levels.flatMap(() => few.ids);
 const temperature = levels.flatMap((degrees) => few.ids.map(() => degrees));
@@ -688,12 +726,15 @@ if (b === undefined || b - a <= 2 * half) {
 <!-- expect: shifts found where there are none: typically \d+\.\d{3} points, \d+ of \d+ at the limit|\d channels are too few -->
 <!-- expect: after half a point of shift: typically \d+\.\d{3} points more or less than before|\d channels are too few -->
 ```js
-if (cal.cols < 5) {
-  print(`${cal.cols} channels are too few: maxShift is cut off at both ends, and 3 channels must be left`);
+const step = Math.abs(cal.axis[cal.cols - 1] - cal.axis[0]) / (cal.cols - 1); // one point; on an uneven axis, the mean
+// maxShift is cut off at both ends of the axis, and 3 channels must be left.
+const left = (shift) => cal.axis.filter((v) => Math.min(Math.abs(v - cal.axis[0]), Math.abs(v - cal.axis[cal.cols - 1])) > 1.01 * shift).length;
+const maxShift = [2, 1.5, 0.75].map((points) => points * step).find((shift) => left(shift) >= 3);
+if (!maxShift) {
+  print(`${cal.cols} channels are too few: a shift is cut off at both ends of the axis, and 3 channels must be left`);
 } else {
-  const step = Math.abs(cal.axis[cal.cols - 1] - cal.axis[0]) / (cal.cols - 1);
   const named = (X) => new pw.Dataset({ ...cal, X, axisUnit: cal.axisUnit || "axis units" }); // the axis must have a unit
-  const registration = await pw.spectralRegistration({ maxShift: Math.min(2, (cal.cols - 3) / 2) * step }).fit(named(cal.X));
+  const registration = await pw.spectralRegistration({ maxShift }).fit(named(cal.X));
   const found = await registration.register(named(cal.X)); // nothing has shifted here
   const typical = (values) => (values.map(Math.abs).sort((a, b) => a - b)[Math.floor(values.length / 2)] / step).toFixed(3);
   const limit = found.atBoundary.filter(Boolean).length;
@@ -744,9 +785,15 @@ if (cal.cols < 5) {
 // A second instrument made up from your own spectra: a gain that varies along the axis and an offset.
 // With real data, `there` holds the same samples in the same order, measured on the other instrument.
 const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
-const unit = whole ? cal.groups : cal.ids; // every third sample, or batch where batches are kept whole, is measured on both
-const turn = [...new Set(unit)];
-const [here, others] = [true, false].map((both) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === both)));
+const divide = (unit) => {
+  const turn = [...new Set(unit)];
+  return [true, false].map((both) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === both)));
+};
+let [here, others] = divide(whole ? cal.groups : cal.ids); // every third sample, or batch where batches are kept whole, is measured on both
+if (whole && (here.rows < 3 || !others.rows)) {
+  print("too few batches: the samples are divided one by one, which makes every error look too good");
+  [here, others] = divide(cal.ids);
+}
 const there = second(here);
 const none = { transform: (rows) => rows };
 for (const [name, top] of [["without TOP", null], ['"means"', { basis: "means" }], ['"differences"', { basis: "differences" }]]) {
@@ -886,7 +933,7 @@ for (const [factor, other] of [["Temperature", "Supplier"], ["Supplier", "Temper
 | avoidDuplicates (only with family: "d-optimal") | Every setting at most once | | true | true |
 | maxCandidates | Refuses a longer list of settings | settings | 50000 | 50000 |
 | blocks | Day or batch of each run; the order is random inside a block | | none | one label per run |
-| hardToChange | Factors changed seldom, such as a temperature | | none | names of the factors |
+| hardToChange | Factors changed seldom, such as a temperature. Runs at one setting then share its error: see fitResponseSurface before you trust an interval | | none | names of the factors |
 | randomize | Runs in random order | | true | true |
 
 <!-- expect: 18 runs, 10 effects can be estimated -->
@@ -904,7 +951,7 @@ table(pw.doe.planRunSheet(plan).runs);
 - Stage: studies
 - Purpose: Estimates where all quality limits are met with a stated probability.
 - Use it when: You have fitted the results of a plan and must say which settings are safe, not only which are best. For each setting it draws results of a future run, with the scatter left over and the doubt about the model, and counts how often all limits are met at once. Put responses measured on the same runs into one model: their errors are then drawn together. Confirm the chosen region with runs of your own, near its edge too.
-- Not when: The model does not follow the data: the probabilities are only as good as its shape and its residual SD, and that needs spare runs; with none left over it is refused. A setting whose mean just meets a limit fails about every second time, so do not draw the region from the means. Settings are taken as held exactly; if yours wander, stay further inside. The whole rectangle is judged, also corners a constraint kept out of the plan.
+- Not when: The model does not follow the data: the probabilities are only as good as its shape and its residual SD; with no spare runs it is refused. They also take each run to have its own error: do not trust them if a factor was set only now and then (hardToChange). A setting whose mean just meets a limit fails about every second time. Settings are taken as held exactly; if yours wander, stay further inside. The whole rectangle is judged, also corners a constraint kept out of the plan.
 - Also called: qbd, ich q8, monte carlo, probability, proven acceptable range, specification, robust, operating region
 - Needs: plan
 - Compare with: desirability, fitResponseSurface, design
@@ -1037,7 +1084,7 @@ table(pw.doe.planRunSheet(plan).runs);
 - Stage: studies
 - Purpose: Fits a plane or a curved surface to the results of a plan, and predicts other settings with their error.
 - Use it when: The runs of a plan are done and you want to know what each factor does, and the result at settings you did not run. Take "quadratic" if a best setting may lie inside the ranges; the plan must allow it, as a central composite does. Compare the residual SD with the SD of repeated runs: much larger means that the shape is wrong. Predictions come with an interval, for the mean or for one new run.
-- Not when: The results are in the order you made the runs: they must stand in the order of plan.physicalRuns, and nothing warns; doe.joinSpectra sorts them by RunID. With as many terms as runs nothing is left over: the fit is perfect and proves nothing, and there is no SD and no interval. A difference between days or batches is not fitted; add it as a factor. Coefficients are per half range, not per unit. Settings outside the ranges are refused.
+- Not when: The results are in the order you made the runs: they must stand in the order of plan.physicalRuns, and nothing warns; doe.joinSpectra sorts them. With as many terms as runs the fit is perfect and proves nothing: there is no SD and no interval. Differences between days are not fitted; add them as a factor. A factor set only now and then (hardToChange) gives runs that share an error: intervals are then too narrow, without a warning; use a mixed model. Coefficients are per half range, not per unit.
 - Also called: rsm, quadratic, doe, interaction, regression, optimum, lack of fit, polynomial
 - Needs: plan
 - Compare with: design, designSpaceMC, desirability, MLR

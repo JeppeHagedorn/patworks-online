@@ -5,9 +5,9 @@
 - Title: Moving-block SD: blend end point
 - Stage: predict
 - Purpose: Finds when the spectra of a blend stop changing.
-- Use it when: Scans of a blender, or of anything that should settle, come in the order of time. The value is the SD within the last few scans, averaged over the wavelengths; it falls to the noise of repeated scans when the scans look alike. It needs no calibration and no reference values. Take the threshold from scans of a uniform blend or of a sample that stands still, with the same preprocessing, block and statistic, before you look at the batch you judge.
+- Use it when: Scans of a blender, or of anything that should settle, come in the order of time. The value is the SD within the last few scans, averaged over the wavelengths; it falls, and stays low, when the scans look alike. It needs no calibration and no reference values. Take the threshold beforehand from uniform blends that kept moving past the probe, with the same preprocessing, block and statistic. A sample that stands still shows only the noise of the instrument, and a moving blend hardly gets that low.
 - Not when: You want to know whether the content is right. Powder that sticks to the window or stands still in front of it gives the lowest value of all; check with a calibration or with samples. A slow drift stays hidden, because a block sees only its own few scans. A band of a few wavelengths is lost in the mean: narrow the range, or follow the largest SD. No step may learn from the whole run, as MSC does. The threshold on the page belongs to its example.
-- Also called: mbsd blending homogeneity uniformity mixing end point
+- Also called: mbsd, blending, homogeneity, uniformity, mixing, end point
 - Needs: order of time
 - On the page: monitor.html#blend-card
 - Compare with: variogram, BatchMonitor, SNV
@@ -20,7 +20,7 @@
 - Purpose: Finds the scans that belong to each sample, and tells when its result was known.
 - Use it when: Samples are taken from a process that is scanned all the time, and each must get its spectrum: for a calibration, or to compare predictions with the laboratory. Each sample gets the scans of its own run in a window around its time, less the time the material needs from the probe to the valve (lag). values gives their mean for each sample. causal lists which results were already known at any moment, so that an update in hindsight uses no later one.
 - Not when: You do not know the lag. It does not look for it, and with a wrong one each sample gets the spectrum of other material without a warning. A lag chosen because it fits best makes the error on those samples too good; choose it on other runs. A window longer than the content stays the same mixes different contents. A sample with too few scans still gets a mean: use only those that are adequate. Clocks that differ do not show.
-- Also called: synchronise synchronize time stamp join lag reference delay grab sample
+- Also called: synchronise, synchronize, time stamp, join, lag, reference delay, grab sample
 - Needs: order of time
 - Compare with: replayReferenceRun, movingBlockSD, kalmanFilter
 - Evidence: monitoring_patworks.json#alignment.impulse; monitoring_patworks.json#alignment.causal; monitoring_reference.json#alignment
@@ -65,8 +65,8 @@ table(matched.map((row) => {
 - Stage: predict
 - Purpose: Compares a new set of spectra with those of the calibration, or of good batches.
 - Use it when: A new batch, delivery or month of spectra has no reference values, and you ask whether the calibration covers it. It learns from the old spectra only. For each new spectrum, Q rises with something never seen, T² with more of what is known. For each wavelength it gives how far the mean moved, in SDs, and the PSI, which compares the whole distribution.
-- Not when: You ask whether the predictions are right: only samples measured in the laboratory tell. The limits come from leaving out one spectrum, not one batch: with many scans of few batches, good new batches exceed them far too often. A 99 % limit needs about 100 old spectra. PSI is above 0.2 for nearly every good batch of a few dozen spectra: set its flag from good batches of that size. It knows no order of time; for the course of finished batches see MultiwayPCA.
-- Also called: mspc golden batch process psi population stability drift shift new spectra
+- Not when: You ask whether the predictions are right: only the laboratory tells. The limits come from leaving out one spectrum or a few, not one batch: with many scans of few batches, good new ones exceed them far too often. Those by "resubstitution" are tighter still. A 99 % limit needs about 100 old spectra. PSI is above 0.2 for nearly every good batch of a few dozen spectra: set its flag from such batches. It knows no order of time; for the course of finished batches see MultiwayPCA.
+- Also called: mspc, golden batch, process, psi, population stability, drift, shift, new spectra
 - Needs: nothing
 - On the page: monitor.html#batch-card
 - Compare with: MultiwayPCA, kernelTwoSampleTest, HotellingT2, QResiduals
@@ -87,7 +87,7 @@ table(matched.map((row) => {
 - Purpose: Gives the Kalman filter a drifting level, or a level with a trend, for times that are not even.
 - Use it when: The values come at uneven times, as laboratory results do. "randomWalk" is a level that wanders: q is the variance it gains in one unit of time. Start with (the change you expect in a time T)² / T. "constantVelocity" adds a rate: q is the variance that the rate gains in one unit of time, and H is [[1, 0]]. The unit is that of your times, and seconds for dates.
 - Not when: The steps are even: a number for F and one for Q do. "constantVelocity" goes on along its last rate through a gap: when the rise ends unseen, its forecast is far off, and further than it states; "randomWalk" stays where it was. Neither knows where a process will settle. For that write F and Q as functions of the time between two values, and give them to the filter in place of model.
-- Also called: random walk constant velocity trend irregular uneven times
+- Also called: random walk, constant velocity, trend, irregular, uneven times
 - Needs: order of time
 - Compare with: kalmanFilter
 - Evidence: monitoring_patworks.json#kalman.irregular; monitoring_reference.json#kalman.constantVelocity; monitoring_reference.json#kalman.randomWalk
@@ -123,7 +123,7 @@ plot.line({ x: times, ys: [truth, ...ys], names: ["true", "randomWalk", "constan
 - Purpose: Shows what a run could have predicted at each moment, when laboratory results update the calibration as they arrive.
 - Use it when: A finished run was scanned against its own first scan, you have the pure spectra (library), and you ask what live monitoring would have told. Each scan becomes the change in absorbance since the reference scan; least squares gives the amounts; a line turns them into contents. The line learns from laboratory values of this same run: samples with the role "calibration" fit it again, each only after its availableTime. So judge by samples with the role "evaluation", which never touch it.
 - Not when: You want to replay your own PLS model: it knows only library spectra and a line. The spectra must be intensities; absorbances give wrong contents without a warning. What the library lacks goes into the amounts, and no Q tells you. The first new line replaces yours altogether: when its few samples are alike in content, it follows their errors and can do great harm. An error of the reference scan shifts every prediction until the line is new. One run says little about the next.
-- Also called: online recalibration adaptive bioprocess fermentation hindsight audit
+- Also called: online, recalibration, adaptive, bioprocess, fermentation, hindsight, audit
 - Needs: order of time, pure spectra
 - Compare with: alignMeasurements, CLS, correctBias
 - Evidence: adaptation_patworks.json#referenceRun[fixedReferenceAndAssaysAreTraceable]; adaptation_patworks.json#referenceRun[futureValuesCannotChangeEarlierOutputs]; adaptation_reference.json#referenceRun
@@ -174,8 +174,8 @@ plot.line({ x: hours, ys: [hours.map(product), ...ys.slice(0, 2)], names: ["true
 - Title: Control chart of residuals
 - Stage: predict
 - Purpose: Finds slow drift between the model and the laboratory, sooner than the single errors show it.
-- Use it when: You compare the model with laboratory values now and then during routine use. The chart learns the usual mean and SD of the errors (prediction minus reference) from a first period in which the model was known to be good; on the page these are the residuals of the calibration. EWMA and CUSUM then add up small errors in one direction.
-- Not when: The rows are not in the order of time: the chart reads them in the order of the file. A bias that was already there in the first period counts as normal; in a script, fit(residuals, { target: 0 }) shows it. Learned from fewer than about 50 errors the limits give too many false alarms, and so do errors that resemble the one before. An alarm does not say what changed: the model, the instrument, the samples or the laboratory. Measure again before you correct.
+- Use it when: You compare the model with laboratory values now and then during routine use. The chart learns the usual mean and SD of the errors (prediction minus reference) from a first period in which the model was known to be good. EWMA and CUSUM then add up small errors in one direction. The page takes 0 as the mean and the SD of the cross-validated residuals of the calibration; where routine errors are larger than these, it alarms too often.
+- Not when: The rows are not in the order of time: the chart reads them in the order of the file. A bias that was already there in the first period counts as normal, unless the mean is taken as 0, in a script by fit(residuals, { target: 0 }). Fewer than about 50 errors give limits with too many false alarms, and so do errors that resemble the one before. An alarm does not say what changed: the model, the instrument, the samples or the laboratory. Measure again before you correct.
 - Also called: spc, drift, alarm, maintenance, ewma, cusum, shewhart
 - Needs: response, order of time
 - On the page: monitor.html#chart-card
@@ -210,7 +210,7 @@ plot.line({ x: residuals.slice(half).map((_, k) => k + 1), ys: [column(run.ewma)
 - Purpose: Tells noise, cycles and trends in a process apart, and how often to sample it.
 - Use it when: You have one value at even steps, such as a prediction for each scan or an assay for each sample. For each distance the variogram is half the mean squared difference of two values that far apart. Carried back to distance zero it is the nugget: measurement, preparation, unevenness on a small scale. systematic is the squared error of samples taken at that interval. With reference values in the order they were taken it shows whether neighbours are alike; folds that separate neighbours then give too low an error.
 - Not when: You have fewer than about 60 values, or uneven steps: it counts steps, not time. Distances near half the series rest on few pairs. At the length of a cycle the variogram is low, because such values are alike; but there a sample always meets the same phase, and its error is as large as without a plan. So choose the interval by systematic, and below half the cycle. The range has no meaning with a cycle or a trend. An error that all values share does not show.
-- Also called: sampling interval time correlation cyclic period gy theory of sampling nugget sill range autocorrelation esbensen
+- Also called: sampling interval, time, correlation, cyclic, period, gy, theory of sampling, nugget, sill, range, autocorrelation, esbensen
 - Needs: response, order of time
 - Compare with: movingBlockSD, assessSpectralPrecision, kalmanFilter
 - Evidence: adaptation_patworks.json#variogram[errorVariancesMatchNumericalIntegration]; adaptation_reference.json#variogram
