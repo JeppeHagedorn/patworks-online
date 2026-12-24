@@ -118,7 +118,7 @@ console.log("\nThe source of web/");
 const SHORT = {
   "analysis.js": { "asScored(t, labels)": "the true labels and the assigned ones: two lists", labels: "the same two lists" },
   "app.js": {
-    curations: "the stored logs of a study", "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
+    "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
     parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence", summary: "the parts of a sentence",
     'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
     "choices.map(([value, text]) => new Option(text, value))": "the ways to give batches", "rules.map(([value, text]) => new Option(text, value))": "the rules for a number of components",
@@ -170,6 +170,7 @@ const SHORT = {
   },
   "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
   "recipe-views.js": { nodes: "what a line held, as written in the page" },
+  "records.js": { curations: "the stored logs of a study" },
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "patworks.js": {
