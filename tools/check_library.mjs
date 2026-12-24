@@ -183,6 +183,10 @@ const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicate
 /** A script that shows a default where the example cannot: it calls the function twice, and the options of the second call are refused with the default. */
 const SHOWN_BY = {
   "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);",
+  // Four runs, of which one is measured twice.
+  "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
+    const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);
+    print(await pw.doe.joinSpectra(plan, [...ids, ids[0]], [[1], [2], [3], [4], [5]], {}).then(({ X }) => X.join(), (error) => error.message));`,
   "correctBias.minSamples": "print((await pw.correctBias(await pw.pipeline(pw.pls({ components: 2 })).fit(cal), cal.take([0, 1, 2]))).model.warnings.length);",
   // Two bands of 100 points on an axis in mm, each with a small neighbour, and a window around each.
   ...Object.fromEntries(
@@ -469,6 +473,11 @@ const ON_BEER = {
   CLS: ["path 10 % longer: fractions off by up to 0.108, Q x 4270; with estimateScale 0.001, Q x 1", "5 % of something else: fractions off by up to 0.067, Q x 833; with estimateScale 0.015, Q x 122"],
   PACLS: ["0 shapes: RMSECV 2.5115", "1 shape: RMSECV 10.4799", "4 shapes: RMSECV 1.0774", "with a band of something new 15.8783; with its shape in augmentation 0.8845"],
   SBC: ["regularization 0: error 0.638", "regularization 0.0001: error 0.048, stated 0.0000", "analyte varies in the noise spectra: error 3.925"],
+  asca: ["Temperature: 23.0 % of the variation", "Supplier: 0.7 % of the variation"],
+  designSpaceMC: ["at 53 % of the settings; a future run does with 90 % probability at 39 %", "with only 43 %", '"mean" instead of "predictive": 46 %'],
+  desirability: ["equal importance: Temperature 42, pH 6.6: yield 90.1, impurity 1.01, score 0.64", "impurity counts three times: Temperature 34, pH 6.8"],
+  fitResponseSurface: ["Temperature 55, pH 6.4: 91.8; the mean lies between 91.2 and 92.4, one new run between 90.3 and 93.3"],
+  joinSpectra: ["joined by RunID: 0.302 per half range of Temperature, 0.003 of pH; as measured: -0.150 and -0.001"],
   MultiwayPCA: ["half as fast: T² x 20.0, Q x 7.7", "a pause of 4 steps: T² x 0.3, Q x 3.6", "a new band at the end: T² x 0.0, Q x 2.7"],
   CanonicalCorrelationTransfer: ["0.0569 before", "3 components: error 0.0168, of which 0.0168 is lost"],
   TransferOrthogonalProjection: ['"means": the second instrument moves a prediction by 0.0115; RMSECV 1.1376', "by 0.0082; RMSECV 0.8406"],
@@ -654,7 +663,98 @@ const leftOfNewBand = async (method) => {
   const transfer = await method.fit({ primary: here, secondary: second(here) });
   return (await added((rows) => transfer.transform(second(rows)))) / (await added((rows) => rows));
 };
+/** Two factors, and a plan for them. */
+const twoFactors = async (options) => {
+  const factors = pw.doe.factorSchema(["T", "pH"], { bounds: [[20, 80], [4, 8]] });
+  return { factors, plan: await pw.doe.design(factors, options) };
+};
+const refused = (call) => call().then(() => false, () => true);
 const SAYS = {
+  asca: {
+    says: /The plan is not balanced, or has more than two factors; it is refused\. The share alone proves nothing: a factor that does nothing gets one too, by chance.*no test is built in.*20, 40 and 60 degrees are three groups, not a line/s,
+    was: [/The share alone proves nothing.*?by chance\./, "A share above 0 proves an effect."],
+    shown: async () => {
+      const text = await printed("asca", "beer");
+      const row = (i) => [Math.sin(i * i), Math.cos(3 * i * i), Math.sin(5 * i)];
+      const table = (levels) => levels.map((_, i) => row(i + 1));
+      const share = async (levels) => (await pw.doe.asca(table(levels), { a: levels }, {})).summary[0].fractionOfTotal;
+      const more = { a: [1, 1, 1, 1, 2, 2, 2, 2], b: [1, 1, 2, 2, 1, 1, 2, 2], c: [1, 2, 1, 2, 1, 2, 1, 2] };
+      return (
+        numberIn(text, /Supplier: (\S+) %/) > 0 &&
+        numberIn(text, /Supplier: .*labels give (\S+) %/) > 1 &&
+        (await share([20, 20, 40, 40, 60, 60])) === (await share([20, 20, 60, 60, 40, 40])) && // which level is which does not matter
+        (await refused(() => share([1, 1, 1, 2, 2]))) &&
+        (await refused(() => pw.doe.asca(table(more.a), more, {})))
+      );
+    },
+  },
+  designSpaceMC: {
+    says: /with none left over it is refused\. A setting whose mean just meets a limit fails about every second time.*also corners a constraint kept out of the plan/s,
+    was: [/A setting whose mean just meets a limit.*?the means\./, "Draw the region from the means."],
+    shown: async () => {
+      const { factors, plan } = await twoFactors({ family: "central-composite", centerPoints: 4, model: "quadratic", constraint: (runs) => runs.map(({ T, pH }) => !(T === 80 && pH === 8)) });
+      const settings = plan.physicalRuns;
+      const surface = await pw.doe.fitResponseSurface(factors, settings, settings.map(({ T }, i) => T / 10 + 0.3 * Math.sin(5 * i)));
+      const at = (await surface.predict([{ T: 50, pH: 6 }])).prediction.X[0]; // the limit is the mean in the middle
+      const { jointProbability: P } = await pw.doe.designSpaceMC(surface, [[at, null]], { gridSize: 5, numSimulations: 20000 });
+      const none = await pw.doe.fitResponseSurface(factors, [[20, 4], [80, 4], [20, 8]].map(([T, pH]) => ({ T, pH })), [1, 2, 4]);
+      return !settings.some(({ T, pH }) => T === 80 && pH === 8) && P.X.at(-1) > 0.9 && Math.abs(P.X[12] - 0.5) < 0.02 && (await refused(() => pw.doe.designSpaceMC(none, [[0, 3]], { numSimulations: 100 })));
+    },
+  },
+  desirability: {
+    says: /one response that is not acceptable makes the whole 0\..*The score is what you declared, not a probability; it takes predictions as exact, and the best setting may lie at a limit/s,
+    was: ["not a probability; it takes predictions as exact, and", "and a probability;"],
+    shown: async () => {
+      const { overall } = await pw.doe.desirability([[95, 1.8], [87.5, 1.15]], { goals: ["maximize", "minimize"], bounds: [[80, 95], [0.5, 1.8]] });
+      const text = await printed("desirability", "beer");
+      const [equal, three] = [...text.matchAll(/Temperature (\d+)/g)].map(([, v]) => Number(v));
+      return overall[0] === 0 && Math.abs(overall[1] - 0.5) < 1e-12 && equal !== three;
+    },
+  },
+  FactorSchema: {
+    says: /Nothing is said about settings outside the ranges; they are refused, not cut off\..*they need the plan "mixture" or "d-optimal"/s,
+    was: ["they are refused, not cut off", "they are cut off"],
+    shown: async () => {
+      const mixed = pw.doe.factorSchema(["a", "b"], { types: ["mixture", "mixture"] });
+      const surface = await (async ({ factors, plan }) => pw.doe.fitResponseSurface(factors, plan.physicalRuns, plan.physicalRuns.map((_, i) => i)))(await twoFactors({}));
+      const kinds = await Promise.all(["full-factorial", "central-composite", "mixture", "d-optimal"].map((family) => refused(() => pw.doe.design(mixed, { family, ...(family === "d-optimal" && { numRuns: 4 }) }))));
+      return (await refused(() => surface.predict([{ T: 81, pH: 6 }]))) && kinds.join() === "true,true,false,false";
+    },
+  },
+  fitResponseSurface: {
+    says: /they must stand in the order of plan\.physicalRuns, and nothing warns.*there is no SD and no interval\..*Coefficients are per half range, not per unit/s,
+    was: ["and nothing warns", "or a warning follows"],
+    shown: async () => {
+      const { factors, plan } = await twoFactors({});
+      const { runs } = pw.doe.planRunSheet(plan);
+      const made = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, runs.map(({ T }) => T / 10)); // in the order they were made
+      const right = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, plan.physicalRuns.map(({ T }) => T / 10));
+      const full = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, [1, 2, 4, 9], { model: "interactions" });
+      const { lower } = await full.predict([{ T: 50, pH: 6 }]);
+      return Math.abs(right.coefficients.X[1] - 3) < 1e-9 && Math.abs(made.coefficients.X[1] - 3) > 1 && !made.warnings?.length && full.dfe === 0 && Number.isNaN(full.residualVariance[0]) && Number.isNaN(lower.X[0]);
+    },
+  },
+  joinSpectra: {
+    says: /Runs are missing or were added: both are refused\..*fitResponseSurface takes any list of runs/s,
+    was: ["both are refused", "both are left out"],
+    shown: async () => {
+      const { factors, plan } = await twoFactors({ replicates: 2 });
+      const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);
+      const join = (list) => pw.doe.joinSpectra(plan, list, list.map((_, i) => [i]));
+      const some = await pw.doe.fitResponseSurface(factors, plan.physicalRuns.slice(1), [1, 2, 3, 4, 5, 6, 7]);
+      return (await join(ids)).rows === 8 && (await refused(() => join(ids.slice(1)))) && (await refused(() => join([...ids, "another"]))) && some.dfe === 4;
+    },
+  },
+  modelMatrix: {
+    says: /All figures hold for the effects you named, and none warns of one you left out: a two-level plan looks perfect for "interactions" and says nothing of a curve/,
+    was: [/All figures hold for.*?nothing of a curve\./, "They warn of a curve."],
+    shown: async () => {
+      const { plan } = await twoFactors({ family: "full-factorial", replicates: 2, model: "interactions" });
+      const seen = await pw.doe.diagnostics(plan);
+      const curved = (await twoFactors({ family: "full-factorial", replicates: 2, model: "quadratic" })).plan.diagnostics;
+      return seen.isFullRank && Math.abs(seen.conditionNumber - 1) < 1e-9 && !seen.warnings?.length && !curved.isFullRank;
+    },
+  },
   CLS: {
     says: /Its signal is then shared out among the components, and "iot" still gives fractions that sum to one\. Look at Q, which rises, though only with more channels than components/,
     was: [/Look at Q, which rises.*?components\./, "The sum shows it."],

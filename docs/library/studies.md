@@ -807,9 +807,51 @@ for (const [name, fault] of [["half as fast", { speed: 0.5 }], ["a pause of 4 st
 
 - Title: ASCA
 - Stage: studies
-- Purpose: Splits designed spectra into the effects of the factors.
-- Also called: anova simultaneous component analysis factor effect designed experiment
+- Purpose: Splits the spectra of a designed experiment into the effect of each factor, and shows which bands it moves.
+- Use it when: You chose the settings yourself, and want to see what one or two factors do to the whole spectrum. Each combination must be measured equally often, and at least twice, or nothing is left over to compare an effect with. It gives each factor, and the two together, a share of the variation, with scores and loadings; read the bands from the loadings. It uses no reference values.
+- Not when: The plan is not balanced, or has more than two factors; it is refused. The share alone proves nothing: a factor that does nothing gets one too, by chance. Shuffle the labels, as the example does; no test is built in. Scans of one sample are not repeats of the run: average them first, or every effect looks sure. Levels count as names: 20, 40 and 60 degrees are three groups, not a line. Correct strong scatter first; it hides small effects.
+- Also called: anova simultaneous component analysis, factor effect, designed experiment, permutation, multivariate anova, manova
 - Needs: plan
+- Compare with: PCA, fitResponseSurface, joinSpectra
+- Evidence: augment_patworks.json#doe.asca; augment_reference.json#asca
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| numComponents | Scores and loadings kept for each effect; a factor with k levels has at most k - 1. The shares do not change | components | 2 | 2 |
+| scale | Divides each channel by its SD, so that weak bands count as much as strong ones, and noise too | | false | false |
+
+<!-- expect: Temperature: 23\.\d % of the variation; shuffled labels give \d\.\d % on average, and as much in [01] of 99 -->
+<!-- expect: Supplier: \d\.\d % of the variation; shuffled labels give \d\.\d % on average, and as much in \d+ of 99 -->
+```js
+// Made-up spectra of 20 runs, two factors with 5 runs in each cell: the temperature moves the first band, the supplier does nothing.
+let state = 5;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+const noise = () => random() + random() + random() - 1.5; // SD 0.5
+const plan = { Temperature: Array.from({ length: 20 }, (_, i) => (i % 2 ? 40 : 20)), Supplier: Array.from({ length: 20 }, (_, i) => (i % 4 < 2 ? "A" : "B")) };
+const X = plan.Temperature.map((degrees) => {
+  const [size, other] = [1 + 0.1 * noise(), 0.6 + 0.2 * noise()];
+  return Array.from({ length: 60 }, (_, j) => size * Math.exp(-(((j - 29.1 - 0.03 * degrees) / 5) ** 2)) + other * Math.exp(-(((j - 45) / 4) ** 2)) + 0.02 * noise());
+});
+const result = await pw.doe.asca(X, plan, {});
+table(result.summary.map(({ name, df, fractionOfTotal }) => ({ effect: name, df, "share, %": +(100 * fractionOfTotal).toFixed(1) })));
+const share = ({ summary }, factor) => 100 * summary.find(({ name }) => name === factor).fractionOfTotal;
+for (const [factor, other] of [["Temperature", "Supplier"], ["Supplier", "Temperature"]]) {
+  const own = share(result, factor);
+  const chance = [];
+  for (let k = 0; k < 99; k++) {
+    // Shuffled among the runs with the same level of the other factor: that keeps the plan balanced.
+    const labels = [...plan[factor]];
+    for (let i = labels.length - 1; i > 0; i--) {
+      const same = labels.flatMap((_, j) => (j <= i && plan[other][j] === plan[other][i] ? [j] : []));
+      const j = same[Math.floor(random() * same.length)];
+      [labels[i], labels[j]] = [labels[j], labels[i]];
+    }
+    chance.push(share(await pw.doe.asca(X, { ...plan, [factor]: labels }, {}), factor));
+  }
+  const mean = chance.reduce((a, b) => a + b, 0) / chance.length;
+  print(`${factor}: ${own.toFixed(1)} % of the variation; shuffled labels give ${mean.toFixed(1)} % on average, and as much in ${chance.filter((v) => v >= own * (1 - 1e-9)).length} of 99`);
+}
+```
 
 ## design
 
@@ -836,7 +878,7 @@ for (const [name, fault] of [["half as fast", { speed: 0.5 }], ["a pause of 4 st
 | forcedRuns | Runs that must be in the plan, such as runs already done | | none | leave out |
 | candidates | "d-optimal": the settings to choose from | | none | leave out |
 | generators | "fractional-factorial": which effects share a column, as in "a b ab" | | none | one word per factor |
-| mixtureDegree | Steps of the mixture lattice | | 3 | 3 |
+| mixtureDegree | Steps of the mixture lattice between 0 and 1; narrow bounds need more, or hardly a mixture lies within them | | 3 | 3 |
 | avoidDuplicates (only with family: "d-optimal") | Every setting at most once | | true | true |
 | maxCandidates | Refuses a longer list of settings | settings | 50000 | 50000 |
 | blocks | Day or batch of each run; the order is random inside a block | | none | one label per run |
@@ -857,47 +899,246 @@ table(pw.doe.planRunSheet(plan).runs);
 - Title: Design space
 - Stage: studies
 - Purpose: Estimates where all quality limits are met with a stated probability.
-- Also called: qbd ich q8 monte carlo probability proven acceptable range
+- Use it when: You have fitted the results of a plan and must say which settings are safe, not only which are best. For each setting it draws results of a future run, with the scatter left over and the doubt about the model, and counts how often all limits are met at once. Put responses measured on the same runs into one model: their errors are then drawn together. Confirm the chosen region with runs of your own, near its edge too.
+- Not when: The model does not follow the data: the probabilities are only as good as its shape and its residual SD, and that needs spare runs; with none left over it is refused. A setting whose mean just meets a limit fails about every second time, so do not draw the region from the means. Settings are taken as held exactly; if yours wander, stay further inside. The whole rectangle is judged, also corners a constraint kept out of the plan.
+- Also called: qbd, ich q8, monte carlo, probability, proven acceptable range, specification, robust, operating region
 - Needs: plan
+- Compare with: desirability, fitResponseSurface, design
+- Evidence: doe_patworks.json#designSpace.designSpaceJointProbabilityUsesResidualCovariance; doe_reference.json#designSpace[one response, DFE 14, predictive]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| plotFactors | The one or two factors that vary over the map; left out, the first two that are numbers | | none | the two that matter most |
+| fixedValues | Settings of the other factors, such as { Time: 30 }; left out, the middle of their range or the first label | | none | where you will run |
+| gridSize | Settings along each axis | | 41 | 21 to try, 41 for the report |
+| numSimulations | Draws for each setting. With 1000 a probability of 0.9 is good to about 0.01, with 5000 to 0.004 | | 5000 | 1000 to try, 5000 for the report |
+| mode | "predictive": one future run meets the limits. "mean": the mean of many runs does, which is a weaker claim | | "predictive" | "predictive" |
+| minProbability | Probability a setting must reach to belong to the design space | | 0.9 | what your quality rules ask |
+| responseNames | Names of the responses in the result | | none | your names |
+
+<!-- expect: the means meet both limits at 53 % of the settings; a future run does with 90 % probability at 3\d % -->
+<!-- expect: at the worst of the settings with good means it does with only 4\d % -->
+<!-- expect: "mean" instead of "predictive": 4\d % -->
+```js
+// Results of 12 runs, a faced central composite plan: yield in % and impurity in %. Limits: at least 86 and at most 1.5.
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const plan = await pw.doe.design(factors, { family: "central-composite", centerPoints: 4, model: "quadratic" });
+const results = [[79.7, 1.02], [77, 0.6], [79, 2.05], [85.8, 1.53], [81.9, 0.79], [87.4, 1.81], [85.4, 1.48], [87.9, 1.09], [92.2, 1.2], [91.4, 1.18], [91, 1.09], [91.7, 1.24]];
+const model = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, results, { model: "quadratic" }); // results in the order of plan.physicalRuns
+const limits = [[86, null], [null, 1.5]]; // null: no limit on that side
+const space = await pw.doe.designSpaceMC(model, limits, { gridSize: 21, numSimulations: 1000 });
+const { X } = space.meanPredictions;
+const good = space.gridTable.flatMap((_, i) => (X[2 * i] >= 86 && X[2 * i + 1] <= 1.5 ? [i] : [])); // settings whose means are inside
+print(`the means meet both limits at ${((100 * good.length) / space.gridTable.length).toFixed(0)} % of the settings; a future run does with 90 % probability at ${(100 * space.designSpaceFraction).toFixed(0)} %`);
+const { jointProbability: P } = space; // one row for each pH, one column for each Temperature; gridTable runs through the pH first
+const worst = Math.min(...good.map((i) => P.X[(i % P.rows) * P.cols + Math.floor(i / P.rows)]));
+print(`at the worst of the settings with good means it does with only ${(100 * worst).toFixed(0)} %`);
+const mean = await pw.doe.designSpaceMC(model, limits, { gridSize: 21, numSimulations: 1000, mode: "mean" });
+print(`"mean" instead of "predictive": ${(100 * mean.designSpaceFraction).toFixed(0)} %`);
+table([space.bestOperatingPoint]);
+```
 
 ## desirability
 
 - Title: Best settings for several goals
 - Stage: studies
-- Purpose: Weighs several responses into one number and finds the best settings.
-- Also called: optimise optimize derringer multi response
+- Purpose: Turns several responses into one score from 0 to 1, to find the settings that suit all of them.
+- Use it when: The goals pull apart, such as yield against impurity, and one setting must be chosen. For each response you say what is not acceptable (0) and what is fully good (1); the score is their geometric mean, so one response that is not acceptable makes the whole 0. Give it predictions of a response surface; doe.optimizeCandidates does that for a list of settings and returns the best.
+- Not when: You need to know how sure the result is. The score is what you declared, not a probability; it takes predictions as exact, and the best setting may lie at a limit: use designSpaceMC. Bounds, weights and importance decide as much as the data do: change them within reason and see how far the best setting moves. If all scores are 0, no setting meets all the bounds. Confirm the chosen setting with a few runs.
+- Also called: optimise, optimize, derringer, suich, multi response, trade off, optimizeCandidates, best conditions
 - Needs: plan
+- Compare with: designSpaceMC, fitResponseSurface
+- Evidence: augment_patworks.json#doe.desirability; augment_reference.json#desirability
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| goals | "maximize", "minimize" or "target", one for all responses or one for each | | "maximize" | one for each |
+| bounds | One pair for each response, the lower value first. For "maximize" the first scores 0 and the second 1, for "minimize" the other way round, for "target" both score 0 | response units | must be given | the least you accept, the best you hope for |
+| targets | For "target": the value that scores 1, between the bounds; null for the others | response units | none | your target |
+| weights | Shape of each score: above 1 only values near the good end count, below 1 nearly all acceptable values do | | none | leave out: straight lines |
+| importance | How much each response counts in the mean | | none | leave out: all the same |
+
+<!-- expect: equal importance: Temperature \d+, pH \d\.\d: yield \d\d\.\d, impurity \d\.\d\d, score 0\.\d\d -->
+<!-- expect: impurity counts three times: Temperature \d+, pH \d\.\d: yield \d\d\.\d, impurity \d\.\d\d, score 0\.\d\d -->
+<!-- expect: score 0 at \d+ of 651 settings -->
+```js
+// Results of 12 runs, a faced central composite plan: yield in % and impurity in %.
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const plan = await pw.doe.design(factors, { family: "central-composite", centerPoints: 4, model: "quadratic" });
+const results = [[79.7, 1.02], [77, 0.6], [79, 2.05], [85.8, 1.53], [81.9, 0.79], [87.4, 1.81], [85.4, 1.48], [87.9, 1.09], [92.2, 1.2], [91.4, 1.18], [91, 1.09], [91.7, 1.24]];
+const model = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, results, { model: "quadratic" }); // results in the order of plan.physicalRuns
+const settings = [];
+for (let t = 0; t <= 30; t++) for (let a = 0; a <= 20; a++) settings.push({ Temperature: 20 + 2 * t, pH: 4 + a / 5 });
+const { prediction } = await model.predict(settings);
+const goals = ["maximize", "minimize"];
+const bounds = [[80, 95], [0.5, 1.8]]; // yield: 80 is not acceptable, 95 fully good; impurity: 1.8 is not acceptable, 0.5 fully good
+for (const [name, importance] of [["equal importance", undefined], ["impurity counts three times", [1, 3]]]) {
+  const { overall } = await pw.doe.desirability(prediction, { goals, bounds, importance });
+  const best = overall.reduce((top, v, i) => (v > overall[top] ? i : top), 0);
+  const [yields, impurity] = [prediction.X[2 * best], prediction.X[2 * best + 1]];
+  print(`${name}: Temperature ${settings[best].Temperature}, pH ${settings[best].pH.toFixed(1)}: yield ${yields.toFixed(1)}, impurity ${impurity.toFixed(2)}, score ${overall[best].toFixed(2)}`);
+  if (!importance) print(`score 0 at ${overall.filter((v) => v === 0).length} of ${settings.length} settings`);
+}
+```
 
 ## FactorSchema
 
 - Title: Describe the factors
 - Stage: studies
-- Purpose: Names factors, ranges and levels for a plan.
-- Also called: doe factors levels coding
+- Purpose: Names the factors of a study, with their ranges, labels and units, for all that follows.
+- Use it when: You plan an experiment, or fit the results of one. The ranges decide the most: wide enough that an effect stands out from the noise, narrow enough that a curve of second order can follow it, and possible to run at every corner; what cannot be run goes into the constraint of the plan. A factor is a number, one of a few labels, or a part of a mixture.
+- Not when: You cannot set the factor, only watch it, such as room humidity: record it instead. Nothing is said about settings outside the ranges; they are refused, not cut off. Parts of a mixture must sum to one and cannot be changed one at a time: they need the plan "mixture" or "d-optimal", and amounts must be made fractions first. A number of levels, such as 3 speeds, is still a number if the values between them make sense.
+- Also called: doe, factors, levels, coding, range, coded units, mixture, categorical
 - Needs: plan
+- Compare with: design, fitResponseSurface
+- Evidence: augment_patworks.json#doe.factorSchema; augment_reference.json#doe.schema
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| types | "continuous" for numbers, "categorical" for labels, "mixture" for parts of a mixture, one for each factor; left out, all are numbers | | none | |
+| bounds | Lowest and highest setting of each factor, [null, null] for labels; left out, -1 to 1, and 0 to 1 for a part of a mixture | your units | none | always give them |
+| levels | For labels the list of them; for a number the settings a factorial plan uses; null for the others | your units | none | the labels |
+| units | Unit of each factor, only written on the run sheet; nothing is converted | | none | your units |
+| mixtureGroups | Name of the mixture each part belongs to, "" for the others, if there are several mixtures | | none | leave out for one mixture |
+
+<!-- expect: Dose 3 stands for 1, and Dose 2 for 0; Water stays 0\.7 -->
+<!-- expect: Dose 5: Numeric settings must be finite columns in physical bounds -->
+<!-- expect: Water 0\.5, Ethanol 0\.4: Mixture fractions in each group must sum to one -->
+<!-- expect: \d+ runs, 5 of 5 effects can be estimated -->
+```js
+// A number, a label and a mixture of two solvents.
+const factors = pw.doe.factorSchema(["Dose", "Catalyst", "Water", "Ethanol"], {
+  types: ["continuous", "categorical", "mixture", "mixture"],
+  bounds: [[1, 3], [null, null], [0.4, 0.8], [0.2, 0.6]],
+  levels: [null, ["A", "B", "C"], null, null],
+  units: ["g/L", "", "", ""],
+});
+const [high, middle] = factors.encode([{ Dose: 3, Catalyst: "A", Water: 0.7, Ethanol: 0.3 }, { Dose: 2, Catalyst: "B", Water: 0.5, Ethanol: 0.5 }]); // the units the models work in
+print(`Dose 3 stands for ${high.Dose}, and Dose 2 for ${middle.Dose}; Water stays ${high.Water}`);
+for (const [name, run] of [["Dose 5", { Dose: 5, Catalyst: "A", Water: 0.5, Ethanol: 0.5 }], ["Water 0.5, Ethanol 0.4", { Dose: 2, Catalyst: "A", Water: 0.5, Ethanol: 0.4 }]]) {
+  try {
+    factors.encode([run]);
+  } catch (error) {
+    print(`${name}: ${error.message}`);
+  }
+}
+const plan = await pw.doe.design(factors, { family: "d-optimal", numRuns: 10, mixtureDegree: 5 }); // fifths of the mixture: with the thirds it takes by itself, a single mixture lies within these bounds
+print(`${plan.physicalRuns.length} runs, ${plan.diagnostics.rank} of ${plan.diagnostics.numTerms} effects can be estimated`);
+table(pw.doe.planRunSheet(plan).runs);
+```
 
 ## fitResponseSurface
 
 - Title: Response surface
 - Stage: studies
-- Purpose: Fits a quadratic model to the results of a plan.
-- Also called: rsm quadratic doe interaction
+- Purpose: Fits a plane or a curved surface to the results of a plan, and predicts other settings with their error.
+- Use it when: The runs of a plan are done and you want to know what each factor does, and the result at settings you did not run. Take "quadratic" if a best setting may lie inside the ranges; the plan must allow it, as a central composite does. Compare the residual SD with the SD of repeated runs: much larger means that the shape is wrong. Predictions come with an interval, for the mean or for one new run.
+- Not when: The results are in the order you made the runs: they must stand in the order of plan.physicalRuns, and nothing warns; doe.joinSpectra sorts them by RunID. With as many terms as runs nothing is left over: the fit is perfect and proves nothing, and there is no SD and no interval. A difference between days or batches is not fitted; add it as a factor. Coefficients are per half range, not per unit. Settings outside the ranges are refused.
+- Also called: rsm, quadratic, doe, interaction, regression, optimum, lack of fit, polynomial
 - Needs: plan
+- Compare with: design, designSpaceMC, desirability, MLR
+- Evidence: augment_patworks.json#doe.surface; augment_reference.json#doe.coefficients
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| model | "linear": each factor alone. "interactions": also each pair together. "quadratic": also curves | | "linear" | the model of the plan |
+| terms | The effects as a table of powers, one row for each effect and one column for each factor, instead of a name | | none | leave out |
+
+<!-- expect: linear: residual SD 5\.57 with 9 spare runs -->
+<!-- expect: quadratic: residual SD 0\.55 with 6 spare runs -->
+<!-- expect: the 4 repeated runs alone: SD 0\.51 -->
+<!-- expect: Temperature 55, pH 6\.4: \d\d\.\d; the mean lies between \d\d\.\d and \d\d\.\d, one new run between \d\d\.\d and \d\d\.\d -->
+```js
+// Yields in % of 12 runs, a faced central composite plan of which the last 4 are the same run in the middle.
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const plan = await pw.doe.design(factors, { family: "central-composite", centerPoints: 4, model: "quadratic" });
+const yields = [79.7, 77, 79, 85.8, 81.9, 87.4, 85.4, 87.9, 92.2, 91.4, 91, 91.7]; // in the order of plan.physicalRuns
+let surface = null;
+for (const model of ["linear", "quadratic"]) {
+  surface = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, yields, { model });
+  print(`${model}: residual SD ${Math.sqrt(surface.residualVariance[0]).toFixed(2)} with ${surface.dfe} spare runs`);
+}
+const middle = yields.slice(-4);
+const mean = middle.reduce((a, b) => a + b, 0) / 4;
+print(`the 4 repeated runs alone: SD ${Math.sqrt(middle.reduce((sum, v) => sum + (v - mean) ** 2, 0) / 3).toFixed(2)}`);
+table(surface.termNames.map((effect, i) => ({ effect, "yield, % per half range": +surface.coefficients.X[i].toFixed(2) })));
+const at = [{ Temperature: 55, pH: 6.4 }];
+const [ofMean, ofRun] = [await surface.predict(at), await surface.predict(at, { interval: "prediction" })];
+const range = ({ lower, upper }) => `between ${lower.X[0].toFixed(1)} and ${upper.X[0].toFixed(1)}`;
+print(`Temperature 55, pH 6.4: ${ofMean.prediction.X[0].toFixed(1)}; the mean lies ${range(ofMean)}, one new run ${range(ofRun)}`);
+```
 
 ## joinSpectra
 
 - Title: Run sheet, and spectra by run
 - Stage: studies
-- Purpose: Writes the list of runs and joins spectra to them.
-- Also called: doe export plan run order randomise
+- Purpose: Writes the list of runs in the order to make them, and puts what you measured back into the order of the plan.
+- Use it when: A plan goes to the laboratory and its spectra or results come back. doe.planRunSheet gives the sheet, with a RunID for each run; doe.exportPlan writes it as CSV or JSON. Give each measurement its RunID and join by it: the runs are made in random order, but asca and fitResponseSurface expect the order of the plan. It also takes a table with one column, such as a yield.
+- Not when: Runs are missing or were added: both are refused. asca needs the whole plan, but fitResponseSurface takes any list of runs, so give it those you have. A run measured twice is refused too, unless you ask for the mean; scans of one sample are averaged that way, but a run made again is a run of its own and belongs in the plan as a replicate. Do not sort the sheet to save work: the random order keeps drift apart from the factors.
+- Also called: doe, export, plan, run order, randomise, randomize, planRunSheet, exportPlan, csv, run id, merge
 - Needs: plan
-- Script name: doe.planRunSheet
+- Compare with: design, asca, fitResponseSurface
+- Evidence: augment_patworks.json#doe.join; augment_reference.json#doe.runSheet
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| replicates | What to do with a run measured more than once: "error" refuses it, "mean" averages its spectra | | "error" | "error"; "mean" for scans of one sample |
+
+<!-- expect: joined by RunID: 0\.\d{3} per half range of Temperature, -?0\.\d{3} of pH; as measured: -?0\.\d{3} and -?0\.\d{3} -->
+<!-- expect: a run scanned twice: Choose an explicit measurement replicate policy for duplicate IDs -->
+<!-- expect: with "mean": 8 spectra, of which 1 is a mean of two -->
+```js
+// Eight runs. The made-up spectra come in the order the runs were made; the temperature raises their only band, the pH does nothing.
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const plan = await pw.doe.design(factors, { family: "full-factorial", replicates: 2 });
+const { runs } = pw.doe.planRunSheet(plan); // the sheet for the laboratory
+table(runs);
+const ids = runs.map(({ RunID }) => RunID);
+const spectra = runs.map(({ Temperature }, i) => Array.from({ length: 50 }, (_, j) => (1 + Temperature / 100) * Math.exp(-(((j - 25) / 6) ** 2)) + 0.01 * Math.sin(7 * i + j)));
+const joined = await pw.doe.joinSpectra(plan, ids, spectra);
+const effects = async (heights) => (await pw.doe.fitResponseSurface(factors, plan.physicalRuns, heights)).coefficients.X; // the mean, then each factor
+const right = await effects(runs.map((_, i) => joined.X[50 * i + 25]));
+const wrong = await effects(spectra.map((row) => row[25]));
+print(`joined by RunID: ${right[1].toFixed(3)} per half range of Temperature, ${right[2].toFixed(3)} of pH; as measured: ${wrong[1].toFixed(3)} and ${wrong[2].toFixed(3)}`);
+const [twice, both] = [[...ids, ids[0]], [...spectra, spectra[0].map((v) => v + 0.01)]];
+await pw.doe.joinSpectra(plan, twice, both, { replicates: "error" }).catch((error) => print(`a run scanned twice: ${error.message}`));
+const { rows, info } = await pw.doe.joinSpectra(plan, twice, both, { replicates: "mean" });
+print(`with "mean": ${rows} spectra, of which ${info.replicateCounts.filter((n) => n === 2).length} is a mean of two`);
+```
 
 ## modelMatrix
 
 - Title: Judge a plan before running it
 - Stage: studies
-- Purpose: Gives leverage, efficiency and correlated terms of a plan.
-- Also called: doe d-efficiency aliasing power leverage
+- Purpose: Tells which effects a plan can estimate, which it mixes up, and how sure its predictions will be.
+- Use it when: The plan is made and the runs are not. Look first whether all effects can be estimated; if not, aliasDirections names those that cannot be told apart. Then compare plans by the variance of a prediction at settings that matter to you: its root, times the SD of repeated runs, is the SD of the predicted mean. A leverage near 1 marks a run on which the model leans alone: if it goes wrong, nothing shows it.
+- Not when: You ask how small an effect the plan will find. That depends on the noise, which a plan does not know: no power is computed. All figures hold for the effects you named, and none warns of one you left out: a two-level plan looks perfect for "interactions" and says nothing of a curve. For parts of a mixture a high condition number is usual.
+- Also called: doe, d-efficiency, aliasing, alias, confounding, power, leverage, resolution, rank, diagnostics, prediction variance
 - Needs: plan
 - Script name: doe.diagnostics
+- Compare with: design, fitResponseSurface
+- Evidence: augment_reference.json#doe.diagnostics; augment_reference.json#doe.aliased
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| predictionRuns | Settings at which you want the variance of a prediction, in units of the variance of one run | | none | the middle and the corners |
+
+<!-- expect: two levels and 3 runs in the middle: 7 runs, 5 of 6 effects; cannot be told apart: Temperature\^2, pH\^2 -->
+<!-- expect: central composite: 12 runs, 6 of 6 effects; variance in the middle 0\.21, in a corner 0\.79 -->
+```js
+// Can two plans for two factors estimate curves?
+const factors = pw.doe.factorSchema(["Temperature", "pH"], { bounds: [[20, 80], [4, 8]], units: ["degC", ""] });
+const plans = [["two levels and 3 runs in the middle", { family: "full-factorial", centerPoints: 3 }], ["central composite", { family: "central-composite", centerPoints: 4 }]];
+for (const [name, options] of plans) {
+  const plan = await pw.doe.design(factors, { ...options, model: "quadratic" });
+  const found = await pw.doe.diagnostics(plan);
+  const effects = `${name}: ${plan.physicalRuns.length} runs, ${found.rank} of ${found.numTerms} effects`;
+  if (!found.isFullRank) {
+    const { X, cols } = found.aliasDirections;
+    print(`${effects}; cannot be told apart: ${found.termNames.filter((_, i) => X.slice(i * cols, (i + 1) * cols).some((v) => Math.abs(v) > 1e-9)).join(", ")}`);
+    continue;
+  }
+  const { predictionVariance } = await pw.doe.diagnostics(plan, { predictionRuns: [{ Temperature: 50, pH: 6 }, { Temperature: 80, pH: 8 }] });
+  print(`${effects}; variance in the middle ${predictionVariance[0].toFixed(2)}, in a corner ${predictionVariance[1].toFixed(2)}`);
+}
+```

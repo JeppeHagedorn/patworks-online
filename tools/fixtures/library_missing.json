@@ -129,13 +129,6 @@
    "variogram"
   ],
   "studies": [
-   "asca",
-   "designSpaceMC",
-   "desirability",
-   "FactorSchema",
-   "fitResponseSurface",
-   "joinSpectra",
-   "modelMatrix"
   ]
  },
  "first": {
