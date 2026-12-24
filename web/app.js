@@ -23,7 +23,7 @@ import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
-import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
+import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, placeOf, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 import { COPIED_BUDGET, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
 import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
 import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, lockAmong, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, shownEntries, testHidden } from "./locked-model.js";
@@ -464,6 +464,16 @@ function leaveAddress() {
   const url = new URL(location.href);
   for (const key of ["pre", "model", "classes", "from", "to", "cv", "folds", "seed", "lv", "blind"]) url.searchParams.delete(key);
   if (url.href !== location.href) history.replaceState(history.state, "", url);
+  settingsInAddress = url.search;
+}
+/**
+ * The settings in the address are read once, as the page starts, and only leaveAddress() changes them. In stages the steps
+ * before it have addresses of their own, which still name what was left: one that comes back (Back, Forward) is given those
+ * of now, or a reload there would open the settings of before the lock.
+ */
+let settingsInAddress = location.search;
+function followAddress() {
+  if (location.search !== settingsInAddress) history.replaceState(history.state, "", location.pathname + settingsInAddress + location.hash);
 }
 
 function lockAndReveal() {
@@ -1068,10 +1078,11 @@ const askedDesign = () => {
 const leakText = (leaked) => `This split (${askedDesign()}) puts ${leakedCount(leaked)} in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right.`;
 
 // A curation decision stays logged when the fit that would include it is refused: said in place of what it did.
-const CURATION_WAITS = "The last exclusion or restore is logged, but the model on screen does not include it yet: under Batches, first keep the batches whole or type why this cross-validation may split them.";
+const CURATION_WAITS = "The last exclusion or restore is logged, but the model on screen does not include it yet:";
+const curationWaitsText = () => `${CURATION_WAITS} under ${placeOf("Batches")}, first keep the batches whole or type why this cross-validation may split them.`;
 function curationWaits() {
   const shown = result?.request;
-  if (batchRefusal && shown && curationKey(shown.excluded, shown.excludedRanges) !== curationKey(state.excluded, state.excludedRanges)) curationStatus(CURATION_WAITS);
+  if (batchRefusal && shown && curationKey(shown.excluded, shown.excludedRanges) !== curationKey(state.excluded, state.excludedRanges)) curationStatus(curationWaitsText());
 }
 /**
  * Show (or, with null, hide) why a cross-validation was not used, with the
@@ -2002,12 +2013,12 @@ async function fitSettings() {
     refuse = () => {
       const [which, is, them] = [rangesText(state.excludedRanges, state.from, state.to), ...(state.excludedRanges.length === 1 ? ["is", "it"] : ["are", "them"])];
       fitError = `The recipe has its own choice of variables, and ${which} ${is} excluded as well.`;
-      showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${which} ${is} excluded here. Restore ${them} under Curation, or use the controls instead (under Preprocessing).`);
+      showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${which} ${is} excluded here. Restore ${them} under ${placeOf("Curation")}, or use the controls instead (under ${placeOf("Preprocessing")}).`);
     };
   } else if (stepWithoutBatches(recipe)) {
     refuse = () => {
       fitError = `${stepWithoutBatches(recipe).name} needs the batch of every sample, and ${info().name} has no batches here.`;
-      showError("The model could not be fitted.", ` The recipe ${recipe.name} is in use: its ${fitError} Give the batches under Cross-validation, or use the controls instead (under Preprocessing).`);
+      showError("The model could not be fitted.", ` The recipe ${recipe.name} is in use: its ${fitError} Give the batches under ${placeOf("Cross-validation")}, or use the controls instead (under ${placeOf("Preprocessing")}).`);
     };
   } else if (left < MIN_WINDOW_COLUMNS) {
     refuse = () => showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
@@ -2113,7 +2124,7 @@ async function fitSettings() {
         // (No result to go back to: the recipe stays in use, and its steps are on screen.)
         showError(
           stopped ? "Stopped." : "Too slow for this device.",
-          ` The recipe ${recipe.name} is in use, and its model was not fitted${stopped ? "" : `: ${error.message.replace(/\.$/, "")}`}. The page shows no result yet. ${stopped ? "" : "Try fewer folds (not leave-one-out) or a narrower window. "}You can also use the controls instead (under Preprocessing).`,
+          ` The recipe ${recipe.name} is in use, and its model was not fitted${stopped ? "" : `: ${error.message.replace(/\.$/, "")}`}. The page shows no result yet. ${stopped ? "" : "Try fewer folds (not leave-one-out) or a narrower window. "}You can also use the controls instead (under ${placeOf("Preprocessing")}).`,
           { id: "refit", label: "Fit it again", run: () => compute() },
         );
         fitError = error.message;
@@ -2137,7 +2148,7 @@ async function fitSettings() {
     fitError = error.message;
     // A batch that holds nearly every row leaves too few to train on.
     const few = batch?.limited && batch.limited.rows < 4 ? ` Without ${batch.limited.batches.length === 1 ? "batch" : "batches"} ${idList(batch.limited.batches, "batches")}, ${plural(batch.limited.rows, "row")} ${batch.limited.rows === 1 ? "is" : "are"} left to train on.` : "";
-    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings, or use the controls instead (under Preprocessing).` : "Change the settings and it will be fitted again."}`);
+    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings, or use the controls instead (under ${placeOf("Preprocessing")}).` : "Change the settings and it will be fitted again."}`);
     if (batch && !result) syncControls();
     else if (batch) syncBatchControls();
     return false;
@@ -2160,7 +2171,7 @@ async function fitSettings() {
   if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
-  if ($("curation-status").textContent === CURATION_WAITS) curationStatus("The model on screen includes every logged exclusion again.");
+  if ($("curation-status").textContent.startsWith(CURATION_WAITS)) curationStatus("The model on screen includes every logged exclusion again.");
   if (batch) keepDesign(batch);
   update();
   setBusy(false);
@@ -2486,7 +2497,7 @@ function fitFailed(mine) {
  */
 function bindModelChecks() {
   const panel = $("checks-panel");
-  panel.addEventListener("toggle", () => {
+  const load = () => {
     if (!panel.open || modelChecks || modelChecksLoading) return;
     $("checks-model").textContent = "Loading the checks…";
     modelChecksLoading = import("./model-checks.js")
@@ -2499,7 +2510,9 @@ function bindModelChecks() {
       .finally(() => {
         modelChecksLoading = null;
       });
-  });
+  };
+  panel.addEventListener("toggle", load);
+  load(); // (a stage opened by its address opens its panel before this listens)
 }
 
 /** The models the comparison offers, each with its largest count here (as analyze() limits it) and its code. */
@@ -3135,7 +3148,7 @@ async function openAnalysisNow(file) {
     if (!accepted) {
       status.textContent =
         `${file.name} was not opened: its copied log entries would take ${kB(copiedAfter)} of this browser's storage for ${info().name}, more than the ${kB(COPIED_BUDGET)} kept without asking, and that was declined. ` +
-        `${copiedNow && hasLocks() ? "Remove copied entries (under Curation) to make room, or open it and accept. " : "Open it again and accept to keep them. "}Nothing changed.`;
+        `${copiedNow && hasLocks() ? `Remove copied entries (under ${placeOf("Curation")}) to make room, or open it and accept. ` : "Open it again and accept to keep them. "}Nothing changed.`;
       return;
     }
   }
@@ -3492,7 +3505,7 @@ async function openAnalysisNow(file) {
   if (changed) notes.push(changed);
   if (logNote) notes.push(logNote.trim());
   if (batchNote) notes.push(batchNote);
-  if (info().batches && displayed().batch?.leaked?.of > 1) notes.push(`Its cross-validation splits batches across folds (${displayed().batch.reason}); change the design under Cross-validation to keep them whole.`);
+  if (info().batches && displayed().batch?.leaked?.of > 1) notes.push(`Its cross-validation splits batches across folds (${displayed().batch.reason}); change the design under ${placeOf("Cross-validation")} to keep them whole.`);
   // The curation was changed (by another tab, or by a decision here that waited for the log) after the file's changes were worked out: the page follows the log.
   if (curationKey(state.excluded, state.excludedRanges) !== curationKey(targetEntries, targetRanges)) {
     notes.push(`${decidedHere === decidedBefore ? "Another tab of this browser changed the exclusions since" : "The exclusions were changed since"}; the page follows its log (now ${state.excluded.length ? idList(excludedIdsOf(state.excluded)) : "none"} excluded) and fits the model again.`);
@@ -5966,7 +5979,7 @@ async function fitWithoutRule(instead) {
     return "";
   }
   const said = `The van der Voet rule could not be used; ${instead}.`;
-  showError(said, ` ${why} Choose the rule again under Latent variables to retry.`);
+  showError(said, ` ${why} Choose the rule again under ${placeOf("Latent variables")} to retry.`);
   return said;
 }
 
@@ -7252,7 +7265,7 @@ function splitFileProblem(saved, name) {
   if (Boolean(fileSplit) !== named) return `${name} was not opened: ${fileSplit ? "it carries a split but does not list it among what it requires" : "it requires a split but carries none"}. Nothing changed.`;
   const here = info().split;
   if (!fileSplit) {
-    if (here) return `${name} was saved with the file's own roles, and this page uses a split chosen here (${splitWords(here)}). Restore the file's roles (under Calibration and test), then open it again. Nothing changed.`;
+    if (here) return `${name} was saved with the file's own roles, and this page uses a split chosen here (${splitWords(here)}). Restore the file's roles (under ${placeOf("Calibration and test")}), then open it again. Nothing changed.`;
     const log = Array.isArray(saved.curation?.log) ? saved.curation.log : [];
     const exposures = Array.isArray(saved.blind?.exposures) ? saved.blind.exposures : [];
     if (log.some((entry) => String(entry?.action).startsWith("split")) || exposures.some((entry) => entry?.how === SPLIT_SEEN)) {
@@ -7265,7 +7278,7 @@ function splitFileProblem(saved, name) {
   offerFileSplit(fileSplit, name);
   return (
     `${name} was saved with a split chosen in the page (${splitWords(fileSplit)}), not ${here ? "the split in use" : "the file's roles"}. ` +
-    "Calibration and test (which is open) now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed."
+    `${stages?.now() ? placeOf("Calibration and test") : "Calibration and test (which is open)"} now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed.`
   );
 }
 
@@ -7364,6 +7377,7 @@ function splitHost() {
     },
     apply: applySplit,
     restore: restoreFileRoles,
+    bringUp,
   };
 }
 
@@ -7493,7 +7507,7 @@ function transferHost() {
  */
 function bindTransfer() {
   const panel = $("transfer-panel");
-  panel.addEventListener("toggle", () => {
+  const load = () => {
     if (!panel.open || transferCard || transferLoading) return;
     $("transfer-model").textContent = "Loading the transfer card…";
     transferLoading = import("./transfer-card.js")
@@ -7506,7 +7520,9 @@ function bindTransfer() {
       .finally(() => {
         transferLoading = null;
       });
-  });
+  };
+  panel.addEventListener("toggle", load);
+  load(); // (as in bindModelChecks)
 }
 
 // ---------------------------------------------------------------- sample diagnostics card
@@ -7626,7 +7642,10 @@ function bindStages() {
       })
       .finally(() => (stagesLoading = null));
   };
-  addEventListener("popstate", load);
+  addEventListener("popstate", () => {
+    followAddress();
+    load();
+  });
   addEventListener("hashchange", load);
   load();
 }
@@ -7642,7 +7661,9 @@ function stageFacts() {
   const shown = result && displayed();
   const notFitted = Boolean(study) && !computing && revision !== (result?.request?.revision ?? 0);
   const visible = (id) => Boolean($(id)) && !$(id).hidden;
-  const card = (stop, box, old) => (!$(stop).disabled ? "running" : !visible(box) ? "" : old ? "old" : "done");
+  // (The checks and the transfer are of PLS and PCR models: with another one on screen their cards have nothing to say.)
+  const without = classMode() || isRecipeModel(result?.pls.model);
+  const card = (stop, box, old) => (without ? "" : !$(stop).disabled ? "running" : !visible(box) ? "" : old ? "old" : "done");
   const lv = result?.pls.numComponents;
   const model = !result ? "" : isRecipeModel(shown.model) ? MODEL_NAMES[shown.model] : `${MODEL_NAMES[shown.model ?? "pls"]}, ${short(lv, shown.model ?? "pls")}`;
   const hidden = testHidden();

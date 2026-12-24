@@ -110,8 +110,11 @@ page* goes back. Nothing is fitted again and nothing is lost by it.
   two buttons, `?view=page` or `?view=stages` one of them for that visit.
 - That choice is the only thing kept (in the browser's storage). Neither view nor
   stage is written into a saved analysis, a log or a script.
-- Printed is the stage on screen, with the model after it; for everything on paper,
+- Printed is the stage on screen, with the model under its title; for everything on paper,
   go to one page first.
+- A split chosen after test results had been seen says so in red under the title of
+  every stage, as the *Calibration/test* button does in one page. A message that
+  sends to a card in another stage names it ("under Batches in stage 3 Splits").
 
 A new card needs the names of its stages in `data-stages` in `index.html`;
 `tools/check_stages.mjs` fails without them. Which view a page opens in for the
@@ -1232,7 +1235,8 @@ preprocessing and excluded variables), or their PCA scores (`components`,
 says so. *Preview* shows the proposal on the page's PCA scores (calibration
 ●, test ◆, excluded ○), the counts, the test ids and the library's warnings
 (Kennard-Stone's leftover rows are interior, so their test error is
-optimistic); nothing is fitted until *Apply this split*. While a split is in
+optimistic), further down the card, where *See the proposal* beside the button
+leads; nothing is fitted until *Apply this split*. While a split is in
 use a banner over the page says so ("This is your split of beer, chosen in
 this page, not the published split of Appendix A2: every number on this page
 is of this split"), with *Restore the file's roles…*.
@@ -1316,7 +1320,7 @@ been chosen here before (its results may have been seen), *Apply* and
 reason that is true. Test results seen: the change is logged as `split
 changed after test results were seen` in the blind-mode log of the split
 chosen (and of the split left), marked `testSeen` in its curation entries,
-and shown in red on the *Calibration/test* button and in the card, as
+and shown in red on the *Calibration/test* button (in stages: under the title of each) and in the card, as
 curation decided after seeing test results is. Only an earlier split: the
 entries say `chosenAgain` ("split chosen again after an earlier split:
 results may have been seen"), the button says "· chosen again" in red, and
@@ -7432,7 +7436,9 @@ node tools/check_glucose.mjs
   Each card and group of settings belongs to a stage, and each stage shows
   something, for beer, PLS-DA and own spectra with and without a test set.
   Links, Back, Forward and a reload show the stage of the address, never under
-  a finger. *Stages* and *One page* lose nothing and fit nothing again, and the
+  a finger; after a lock none of them brings back the settings of before it. A stage opened by its
+  address works as one gone to, and a check that ends while another stage is on screen is drawn as if it had been
+  watched. *Stages* and *One page* lose nothing and fit nothing again, and the
   view chosen last is the one a new page opens in. The list and the bar say what the cards say, and hide what the
   tiles hide; Lock… locks nothing by itself. At 320 to 1366 px no stage scrolls
   sideways, and what can be pressed is 44 px high. A recipe, a message or a

@@ -51,7 +51,14 @@ const WORDS = {
   openAnalysisNow: [
     ["storage panel under the tiles now", "storage panel now"],
     ["(see the warning above)", "(see the warning)"],
+    ['? "Remove copied entries (under Curation) to make room, or open it and accept. "', '? `Remove copied entries (under ${placeOf("Curation")}) to make room, or open it and accept. `'],
+    ["the design under Cross-validation to", 'the design under ${placeOf("Cross-validation")} to'],
   ],
+  excludeRange: [
+    ['curationStatus("Not excluded: the recipe', "curationStatus(`Not excluded: the recipe"],
+    ['instead (under Preprocessing).");', 'instead (under ${placeOf("Preprocessing")}).`);'],
+  ],
+  fitWithoutRule: [["again under Latent variables to", 'again under ${placeOf("Latent variables")} to']],
   changeTogether: [["(see the warning above)", "(see the warning)"]],
   setStudyText: [
     ["public module, with the settings above", "public module, with the page's settings"],
@@ -63,7 +70,11 @@ const WORDS = {
     ["the file's roles: every number below is", "the file's roles: every number on this page is"],
   ],
   applySplit: [["(see the warning above)", "(see the warning)"]],
-  splitFileProblem: [["(opened above the settings)", "(which is open)"]],
+  splitFileProblem: [
+    ["(under Calibration and test)", '(under ${placeOf("Calibration and test")})'],
+    ['"Calibration and test (opened above the settings) now', '`${stages?.now() ? placeOf("Calibration and test") : "Calibration and test (which is open)"} now'],
+    ['open the file again. Nothing changed."\n', "open the file again. Nothing changed.`\n"],
+  ],
 };
 /** Both together. */
 const byHandAndWords = () => Object.fromEntries([...new Set([...Object.keys(BY_HAND), ...Object.keys(WORDS)])].map((what) => [what, [...(BY_HAND[what] ?? []), ...(WORDS[what] ?? [])]]));
@@ -102,6 +113,17 @@ const SINCE = {
   stageFacts: "new: what the list of the stages and the bar say",
   stagesHost: "new: what stages.js does through the page",
   stages: "new",
+  PLACES: "new: the stages of the cards that messages send to",
+  placeOf: "new: the name of a card, in stages with its stage",
+  CURATION_WAITS: "how the message begins: the rest names the stage of Batches",
+  curationWaitsText: "new: the whole of it",
+  curationWaits: "says curationWaitsText",
+  leaveAddress: "keeps what is left, for the addresses of the steps before",
+  settingsInAddress: "new: what the address says of the settings",
+  followAddress: "new: an address of an earlier step says no other settings",
+  bindModelChecks: "loads its card also when a stage has opened it before",
+  bindTransfer: "loads its card also when a stage has opened it before",
+  splitHost: "hands over bringUp",
   stagesLoading: "new",
   bringUp: "new: focusLater, with the stage first",
   openRecipe: "shows Preprocess to who is still in the stage where the file was chosen",

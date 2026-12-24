@@ -19,6 +19,8 @@
 [data-view="stages"][data-stage="transfer"] [data-stages]:not([data-stages~="transfer"]),
 [data-view="stages"][data-stage="code"] [data-stages]:not([data-stages~="code"]) { display: none !important; }
 
+#stage-head h2:focus { outline: none; } /* (it gets the keyboard on arrival, and is no control; on paper too) */
+
 /* The layout, on a screen only: on paper the stage is printed as it comes, without the list.
    The name and the buttons on top, the stages at the left, the settings at the right, and the cards of the stage between
    them, the plot first. The three at the edges are fixed between their neighbours (top and bottom), so that no height of the
@@ -36,9 +38,9 @@
 #stage-nav h2 { font-size: 11px; font-weight: 500; line-height: 16px; color: var(--ink-2); margin: 4px 0 0 8px; }
 #stage-nav ul { list-style: none; margin: 0; padding: 0; }
 #stage-nav a { display: flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; color: var(--ink); text-decoration: none; touch-action: manipulation; }
-#stage-nav a[aria-current] { border-color: var(--accent); background: var(--wash); }
+#stage-nav li a[aria-current] { border-color: var(--accent); background: var(--wash); }
 #stage-nav b { font-size: 14px; font-weight: 600; line-height: 1.2; }
-#stage-nav a[aria-current] b { color: var(--accent); }
+#stage-nav li a[aria-current] b { color: var(--accent); }
 #stage-nav .stage-groups { display: none; }
 /* What it says of a stage, under its name; the mark has its own place, so that neither moves the other. */
 #stage-nav a { position: relative; }
@@ -49,7 +51,6 @@
 #stage-nav [data-state="old"] .stage-mark, #stage-nav .stage-groups .stage-mark { color: var(--critical); font-weight: 700; }
 #stage-head { padding-bottom: 8px; }
 #stage-head h2 { font-size: 20px; }
-#stage-head h2:focus { outline: none; } /* (it gets the keyboard on arrival, and is no control) */
 #stage-head p { color: var(--ink-2); }
 
 /* The parts of a stage, in one column: messages, the plot it is about, the settings (in portrait), the rest. */
@@ -150,10 +151,12 @@
 [data-view="stages"] .checks-card .inline select { min-width: 0; }
 #stage-nav b { font-size: clamp(11px, 3.4vw, 13px); }
 }
-/* On paper: the stage on screen, and after it the model on screen. */
+/* On paper: the stage on screen; the model stands under its title, as at the end it could be alone on a last page. */
 @media print {
+[data-view="stages"] :is(.masthead, #stage-head) { order: -2; }
+[data-view="stages"] #model-bar { order: -1; }
 #stage-nav, #status-close, #bar-lock, [data-view="stages"] .file-actions { display: none !important; }
 [data-view="stages"] main .card { break-inside: avoid; }
-[data-view="stages"] #model-bar { display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: baseline; border-top: 1px solid var(--axis); padding-top: 8px; break-inside: avoid; }
+[data-view="stages"] #model-bar { display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: baseline; border-block: 1px solid var(--axis); padding-block: 8px; break-inside: avoid; }
 #model-bar .bar-name { margin-right: 8px; }
 }

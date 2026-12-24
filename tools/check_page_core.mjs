@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { browserName, launchBrowser, root, servePage } from "./page_browser.mjs";
 import { inStages } from "./page_stages.mjs";
 import { applySplitCard, idle, openPage } from "./saved_analyses.mjs";
-import { WIDE_LETTERS, answered, movedByResults, pressWhile } from "./presses.mjs";
+import { WIDE_LETTERS, answered, movedByResults, pressWhile, resized } from "./presses.mjs";
 
 let failures = 0;
 const check = (what, actual, wanted) => {
@@ -635,10 +635,8 @@ for (const path of ["", "monitor.html"]) {
     const values = await target.evaluate((list) => list.map((id) => document.getElementById(id).value), ids);
     for (const width of sizes) {
       for (const wider of [false, true]) {
-        await target.setViewportSize({ width, height: 1000 });
         await target.evaluate((on) => void (document.getElementById("wide-letters").media = on ? "" : "not all"), wider);
-        // (In stages the header is fixed from 901 px, and what stands under it takes its new height with the next frame: before it is on screen, but a check can be quicker.)
-        if (inStages) await target.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+        await resized(target, { width, height: 1000 });
         for (const id of ids) {
           await target.evaluate((name) => globalThis.typing.begin(name), id);
           await target.keyboard.type(id === "cv-seed" ? "4294967295" : "-12500.125");

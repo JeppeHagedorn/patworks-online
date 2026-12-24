@@ -61,6 +61,20 @@ export async function pressWhile(page, selector, comes, { x = 15, y = 9, how = "
   return [still, during, click === null ? null : click - before];
 }
 
+/**
+ * Wait until what stands beside the page in stages has taken over the height of the header (a new one, after a change of
+ * size, letters or stage): stages.js measures it a frame later. A person sees nothing of it; a check can be quicker.
+ */
+export const underHeader = (page) => page.waitForFunction(() => {
+  const root = document.documentElement;
+  return root.dataset.view !== "stages" || !document.getElementById("stage-nav") || root.style.getPropertyValue("--head") === `${document.querySelector(".masthead").offsetHeight}px`;
+}, null, { timeout: 10000 });
+/** Give the page another size, and wait for that. */
+export async function resized(page, size) {
+  await page.setViewportSize(size);
+  await underHeader(page);
+}
+
 /** Letters 10 % wider than those of this machine, as a style: other fonts wrap at other places. */
 export const WIDE_LETTERS = "* { letter-spacing: 0.06em !important }";
 /** The page as wide as an iPad upright, on its side and beside another app, a phone, and a desktop. */
@@ -81,17 +95,19 @@ export async function movedByResults(page, { changes = CHANGES, widths = WIDTHS,
     for (const wider of [false, true]) {
       const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
       for (const width of wider ? wide : widths) {
-        await page.setViewportSize({ width, height: width > 1000 ? 768 : 1024 });
+        await resized(page, { width, height: width > 1000 ? 768 : 1024 });
         out.set(`${width}${wider ? " wide letters" : ""}`, await page.evaluate(([not, stages]) => {
           const seen = new Map();
           const root = document.documentElement;
           const shown = root.dataset.stage;
           for (const stage of stages ?? [null]) {
             if (stage) root.dataset.stage = stage;
-            const from = document.querySelector("main").getBoundingClientRect();
+            const main = document.querySelector("main").getBoundingClientRect();
+            const bar = document.getElementById("model-bar"); // (fixed to the window, not in the page)
             for (const element of document.querySelectorAll("main :is(button, select, input, textarea, summary, label.button, label.check, canvas), #stage-nav a, #model-bar button")) {
               if (element.offsetHeight < 3 || !element.checkVisibility() || (not && element.closest(not))) continue;
               const { x, y } = element.getBoundingClientRect();
+              const from = bar?.contains(element) ? { x: 0, y: 0 } : main;
               const words = element.id || `${element.closest("[id]")?.id ?? ""} ${element.localName} ${(element.dataset.export ?? element.dataset.from ?? element.textContent).trim().slice(0, 24)}`;
               seen.set(stage ? `${stage}: ${words}` : words, [Math.round(x - from.x), Math.round(y - from.y)]);
             }

@@ -81,6 +81,9 @@ export function spokenStatus(name, { state, text }) {
   return `${name}: ${[text, mark && text.toLowerCase() !== mark ? mark : ""].filter(Boolean).join(", ") || "not started"}`;
 }
 
+/** A stage as the list names it: "9 Predict". (Messages that send to a card name it so: placeOf in page-state.js.) */
+export const listName = ({ number, name, short = name }) => (number ? `${number} ${short}` : short);
+
 const PAGE = "page"; // what is on screen without a stage
 // The panels that are what a stage is for; closed ones are opened with it, and closed again with the last stage. (The titles
 // of the first two do not show in stages: the stage says the same.)
@@ -108,8 +111,7 @@ export function attachStages(host) {
   const lists = new Map();
   for (const group of GROUPS) {
     const items = STAGES.filter((stage) => stage.group === group).map((stage) => {
-      const name = stage.short ?? stage.name;
-      const link = make("a", { href: `#stage=${stage.id}` }, make("b", {}, stage.number ? `${stage.number} ${name}` : name), make("span", { className: "stage-says" }), make("i", { className: "stage-mark" }));
+      const link = make("a", { href: `#stage=${stage.id}` }, make("b", {}, listName(stage)), make("span", { className: "stage-says" }), make("i", { className: "stage-mark" }));
       links.set(stage.id, link);
       return make("li", {}, link);
     });
@@ -121,7 +123,10 @@ export function attachStages(host) {
   nav.setAttribute("aria-label", "Stages");
   const title = make("h2", { id: "stage-title", tabIndex: -1 });
   const asks = make("p", { id: "stage-asks" });
-  document.querySelector(".masthead").after(nav, make("div", { id: "stage-head" }, title, asks));
+  // In one page the button of the Calibration and test card says in red that a split was chosen after test results were seen (or
+  // again, or after several previews). Here its words stand under the title, in every stage, when there is something in red.
+  const roles = make("p", { id: "stage-roles", hidden: true });
+  document.querySelector(".masthead").after(nav, make("div", { id: "stage-head" }, title, asks, roles));
   // The header is the name and the buttons: the lines about the study, the engine and the offline copy stand at the end of Data.
   const about = make("div", { id: "stage-about" });
   about.dataset.stages = "data";
@@ -140,7 +145,7 @@ export function attachStages(host) {
   bar.append(make("div", { id: "bar-words" }, says, toMessage), make("div", { id: "bar-end" }, lock));
   document.querySelector("main").after(bar);
   // The line that says what became of a file or a press stands over the page, just above the bar, so that it moves nothing: from
-  // the moment it is written until the next one, or its Close.
+  // the moment it is written until the next one, its Close, or another stage.
   const message = $("file-status");
   const close = make("button", { id: "status-close", type: "button" }, "×");
   close.setAttribute("aria-label", "Close the message");
@@ -163,7 +168,9 @@ export function attachStages(host) {
   let wanted = now; // what the address asked for last
   let empty = []; // the stages without anything to show
   let group = GROUPS[0]; // in portrait: whose stages are listed
+  const lastOf = new Map(); // the stage of each group that was on screen last: where its tab leads
   const openedHere = new Set(); // panels opened with a stage
+  let toldAt = 0; // when the message came
   // How far each stage was scrolled, and its settings. (Read while the address is still that of the stage: Back can scroll before it says so.)
   const at = new Map([[PAGE, scrollY]]);
   const sideAt = new Map();
@@ -200,6 +207,8 @@ export function attachStages(host) {
     now = next;
     if (next === PAGE) return showPage();
     const stage = STAGES.find(({ id }) => id === next);
+    // The message was for the stage it was said in. It stays when it sends to this one, or has only just come.
+    if (!message.textContent.includes(` in stage ${listName(stage)}`) && performance.now() - toldAt > 2000) delete root.dataset.message;
     root.dataset.view = "stages";
     root.dataset.stage = next;
     history.scrollRestoration = "manual";
@@ -212,6 +221,7 @@ export function attachStages(host) {
       about.append(line);
     }
     group = stage.group ?? group;
+    if (stage.group) lastOf.set(group, next);
     drawList();
     drawStatus();
     openContent(true);
@@ -231,9 +241,11 @@ export function attachStages(host) {
       const listed = STAGES.filter((stage) => stage.group === name && !empty.includes(stage.id));
       const tab = tabs.get(name);
       list.hidden = tab.hidden = !listed.length;
-      if (listed.length) tab.href = `#stage=${listed[0].id}`;
+      if (listed.length) tab.href = `#stage=${(listed.find(({ id }) => id === lastOf.get(name)) ?? listed[0]).id}`;
       list.classList.toggle("listed", name === group);
       tab.classList.toggle("listed", name === group);
+      if (name === group) tab.setAttribute("aria-current", "true");
+      else tab.removeAttribute("aria-current");
     }
   }
 
@@ -268,6 +280,14 @@ export function attachStages(host) {
     put(toMessage, message ? words : "");
     toMessage.hidden = !message;
     lock.hidden = !canLock;
+    const line = $("split-line");
+    const marked = Boolean(line.querySelector(".split-late"));
+    if (marked && roles.textContent !== `Calibration/test: ${line.textContent}`) {
+      const copy = line.cloneNode(true);
+      copy.removeAttribute("id");
+      roles.replaceChildren("Calibration/test: ", copy);
+    }
+    roles.hidden = !marked;
   }
 
   /** Go where the address says, once no control is pressed. `then`: called when it is on screen, in place of giving its title the keyboard (null: neither). */
@@ -326,6 +346,7 @@ export function attachStages(host) {
   // (Shown once no control is pressed: it would come between the finger and what it presses.)
   const tell = () =>
     whenReleased(() => {
+      toldAt = performance.now();
       if (now !== PAGE && message.textContent.trim()) root.dataset.message = "";
       else delete root.dataset.message;
     });

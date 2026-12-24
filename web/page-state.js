@@ -59,6 +59,14 @@ export const hasTest = () => study.test.y.length > 0;
 
 export let outdated = false;
 
+/** Where the cards that a message sends to are, when the page is in stages: each stage as its list names it (stages.js). */
+const PLACES = {
+  Curation: "1 Data", "Calibration and test": "3 Splits", "Cross-validation": "3 Splits", Batches: "3 Splits",
+  Preprocessing: "4 Preprocess", "Latent variables": "6 Model", Classes: "6 Model",
+};
+/** The name of a card for a message; in stages with its stage: "Batches in stage 3 Splits". (Under Node there is no page.) */
+export const placeOf = (card) => (globalThis.document?.documentElement.dataset.view === "stages" ? `${card} in stage ${PLACES[card]}` : card);
+
 // What opening a study with batches, or one locked here, replaced, for the next study: the design in use before (`design`), and
 // the preprocessing, model and choice of components that the model it opened with brought with it
 // (`replaced`: [setting, before, brought]). Batches given to such a study replace its design again, until they are taken away:

@@ -4,7 +4,7 @@
 
 import { nearestIndex, keptRanges } from "./analysis.js";
 import { isPressed, released, whenReleased } from "./press.js";
-import { curationRecords, hasTest, info, operations, outdated, putOperations, refreshBusy, result, splitBusy, state, study } from "./page-state.js";
+import { curationRecords, hasTest, info, operations, outdated, placeOf, putOperations, refreshBusy, result, splitBusy, state, study } from "./page-state.js";
 import { MAX_ID, cleanReason, cleanTime, copiedSize, fullKeyOf, mergeCurationLogs, nextSeq, ownExposures, provenanceText, replayCuration, sameRange, secret, shortTime, signEntry } from "./log-entries.js";
 import { ELSEWHERE, combine, commitNow, generations, hasLocks, heldRecord, holdRecord, holdWrites, isElsewhere, putRefusedForSpace, putUnstored, readRecord, saveLogs, unstoredOwn, withStudyLock, writeMerged } from "./records.js";
 import { heldBack, testHidden } from "./locked-model.js";
@@ -282,7 +282,7 @@ async function restoreSampleNow(id, { focus = null } = {}) {
 /** Exclude the variables from `a` to `b` (axis units, snapped to the axis) inside the window. */
 export async function excludeRange(a, b) {
   if (state.recipe) {
-    curationStatus("Not excluded: the recipe in use has its own choice of variables. Narrow the window, or use the controls instead (under Preprocessing).");
+    curationStatus(`Not excluded: the recipe in use has its own choice of variables. Narrow the window, or use the controls instead (under ${placeOf("Preprocessing")}).`);
     return false;
   }
   if (!Number.isFinite(a) || !Number.isFinite(b)) {

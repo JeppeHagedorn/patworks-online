@@ -26,10 +26,11 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { launchBrowser, servePage, web } from "./page_browser.mjs";
+import { launchBrowser, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
-import { CHANGES, movedByResults, pressWhile } from "./presses.mjs";
-import { STAGES as LISTED, emptyStages, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
+import { placeOf } from "../web/page-state.js";
+import { CHANGES, movedByResults, pressWhile, resized, underHeader } from "./presses.mjs";
+import { STAGES as LISTED, emptyStages, listName, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7);
 let failures = 0;
@@ -44,10 +45,20 @@ const { origin, close } = await servePage();
 const browser = await launchBrowser();
 const errors = [];
 
-/** A page with its first model on screen and its worker running, in a browser storage of its own; `html`: what index.html is changed to. */
-async function opened(query = "/", { width = 1024, height = 768, html = null } = {}) {
+/** In the page: what stands under the header hears of its height 150 ms late, as on a busy machine. */
+const lateHeader = () => {
+  const Observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class extends Observer {
+    constructor(tell) {
+      super((entries, observer) => (entries[0].target.matches(".masthead") ? setTimeout(() => tell(entries, observer), 150) : tell(entries, observer)));
+    }
+  };
+};
+/** A page with its first model on screen and its worker running, in a browser storage of its own; `html`: what index.html is changed to; `late`: see lateHeader. */
+async function opened(query = "/", { width = 1024, height = 768, html = null, late = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, acceptDownloads: true, serviceWorkers: "block" });
   const page = await context.newPage();
+  if (late) await page.addInitScript(lateHeader);
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
   if (html) await page.route((url) => url.pathname === "/", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html(readFileSync(join(web, "index.html"), "utf8")) }));
@@ -87,7 +98,7 @@ const openedAt = async (stage, size = {}, query = "/?lv=4") => {
   return page;
 };
 /** What the page says of where it is: the view, the stage, the title, the link marked in the list, the address. */
-const where = (page) => page.evaluate(() => [document.documentElement.dataset.view ?? "page", document.documentElement.dataset.stage ?? null, document.getElementById("stage-title")?.checkVisibility() ? document.getElementById("stage-title").textContent : null, [...document.querySelectorAll('#stage-nav a[aria-current], #open-code[aria-current]')].map((link) => link.getAttribute("href")).join(), location.search + location.hash]);
+const where = (page) => page.evaluate(() => [document.documentElement.dataset.view ?? "page", document.documentElement.dataset.stage ?? null, document.getElementById("stage-title")?.checkVisibility() ? document.getElementById("stage-title").textContent : null, [...document.querySelectorAll('#stage-nav li a[aria-current], #open-code[aria-current]')].map((link) => link.getAttribute("href")).join(), location.search + location.hash]);
 const at = (page, stage) => page.waitForFunction((id) => (document.documentElement.dataset.stage ?? null) === id, stage, { timeout: 10000 });
 const SIZES = [{ width: 1024, height: 768 }, { width: 768, height: 1024 }];
 
@@ -243,6 +254,20 @@ section("the address decides", async () => {
   }
   check("each stage, opened by its address, has its cards", broken, []);
 
+  // Upright, a group leads to the stage of it that was on screen last, and says that it is the one listed.
+  await page.goto(`${origin}/?lv=4#stage=model`);
+  await loaded();
+  await page.setViewportSize(SIZES[1]);
+  const tabs = () => page.evaluate(() => [...document.querySelectorAll("#stage-nav .stage-groups a")].map((tab) => `${tab.textContent} ${tab.getAttribute("href").slice(7)}${tab.getAttribute("aria-current") === "true" ? ", current" : ""}`));
+  const before = await tabs();
+  await page.tap("#stage-nav .stage-groups a >> text=Data");
+  await at(page, "data");
+  const there = await tabs();
+  await page.tap("#stage-nav .stage-groups a >> text=Build");
+  await at(page, "model");
+  check("upright: from Model to Data and back by the groups is Model again; the group listed is marked, not by colour alone", [before, there, (await where(page))[1]], [["Data data", "Build model, current", "Judge validate", "Use predict", "Studies transfer"], ["Data data, current", "Build model", "Judge validate", "Use predict", "Studies transfer"], "model"]);
+  await page.setViewportSize(SIZES[0]);
+
   // The border between the two views: Back over it, and a reload on either side.
   await page.goto(`${origin}/?lv=5`);
   await page.reload(); // (from #stage=…)
@@ -263,6 +288,67 @@ section("the address decides", async () => {
   const back = await page.evaluate(() => ({ lines: [...document.querySelectorAll(".masthead p")].map((line) => line.id), panels: [...document.querySelectorAll("details[open]")].map((panel) => panel.id), split: document.getElementById("split-card").hidden, scrolled: scrollY, stages: ["stage-nav", "stage-head", "stage-about"].map((id) => getComputedStyle(document.getElementById(id)).display).join() }));
   check("Back over all of them: one page as it was, with the same panels open and as far down", back, { lines: plain.lines, panels: plain.panels, split: plain.split, scrolled: 900, stages: "none,none,none" });
   await page.context().close();
+});
+
+section("a locked model, Back and a reload", async () => {
+  const page = await openedAt("data");
+  const shown = () => page.evaluate(() => [location.search + location.hash, globalThis.patworksPage.numbers().lv ?? document.getElementById("tile-lv").textContent, document.getElementById("tile-rmsep").textContent]);
+  await page.evaluate(() => (location.hash = "stage=validate"));
+  await at(page, "validate");
+  await page.tap("#blind");
+  await page.evaluate(() => (location.hash = "stage=model"));
+  await at(page, "model");
+  await chosen(page, "lv", "6");
+  await page.tap("#bar-lock");
+  await at(page, "validate");
+  await page.tap("#reveal");
+  await page.waitForFunction(() => !location.search, null, { timeout: 10000 });
+  const locked = await shown();
+  const steps = [];
+  for (const [go, stage] of [["goBack", "model"], ["goBack", "validate"], ["goForward", "model"], ["goForward", "validate"]]) {
+    await page[go]();
+    await at(page, stage);
+    steps.push(await page.evaluate(() => location.search));
+  }
+  check("once a model is locked no step before it names the settings of before", [Number(locked[2]) > 0, steps], [true, ["", "", "", ""]]);
+  await page.goBack();
+  await at(page, "model");
+  await page.reload();
+  await loadedPage(page);
+  await idle(page);
+  await page.locator("#stage-nav").waitFor({ timeout: 30000 });
+  check("... so Back and a reload open the locked model, with its test results", await shown(), ["#stage=model", ...locked.slice(1)]);
+  await page.goBack(); // (a step that this document has not seen since the lock)
+  await at(page, "validate");
+  await page.goBack();
+  await at(page, "data");
+  check("... also a step first gone back to after the reload", await shown(), ["#stage=data", ...locked.slice(1)]);
+  await page.context().close();
+});
+
+section("a stage opened by its address works", async () => {
+  // The stage opens its panel while the page still reads its data, before app.js listens for that.
+  const context = await browser.newContext({ viewport: SIZES[0], hasTouch: true, serviceWorkers: "block" });
+  for (const [stage, press, came] of [
+    ["select", "ipls-run", () => !document.getElementById("ipls-result").hidden],
+    ["compare", "grid-run", () => !document.getElementById("grid-stop").disabled || !document.getElementById("grid-result").hidden],
+    ["validate", "perm-run", () => !document.getElementById("perm-stop").disabled || !document.getElementById("perm-result").hidden],
+    ["transfer", "transfer-example", () => !document.getElementById("transfer-run").disabled],
+  ]) {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/data/beer.json", async (route) => {
+      await page.locator("#stage-nav").waitFor({ timeout: 30000 });
+      await page.waitForTimeout(300);
+      await route.continue();
+    });
+    await page.goto(`${origin}/?lv=4#stage=${stage}`);
+    await loadedPage(page);
+    const pressed = await page.tap(`#${press}`, { timeout: 15000 }).then(() => page.waitForFunction(came, null, { timeout: 15000 })).then(() => "works", () => "nothing came");
+    check(`${stage}, opened by its address: a tap on ${press}`, pressed, "works");
+    await page.close();
+  }
+  await context.close();
 });
 
 section("the two buttons, and the view that is remembered", async () => {
@@ -355,9 +441,11 @@ section("on paper", async () => {
   const print = () => page.evaluate(() => {
     const seen = (id) => document.getElementById(id).checkVisibility();
     const [main, bar] = [document.querySelector("main"), document.getElementById("model-bar")].map((element) => element.getBoundingClientRect());
-    return [["stage-title", "chart-predicted", "model-bar", "stage-nav", "bar-lock", "analysis-save", "chart-spectra"].map(seen), getComputedStyle(document.getElementById("model-bar")).position, bar.top >= main.bottom, document.getElementById("tile-rmsep").textContent, [...document.querySelectorAll(".bar-value")].at(-1).textContent];
+    return [["stage-title", "chart-predicted", "model-bar", "stage-nav", "bar-lock", "analysis-save", "chart-spectra"].map(seen), getComputedStyle(document.getElementById("model-bar")).position, bar.top >= document.getElementById("stage-head").getBoundingClientRect().bottom && bar.bottom <= main.top, document.getElementById("tile-rmsep").textContent, [...document.querySelectorAll(".bar-value")].at(-1).textContent];
   });
-  check("a stage on paper: its title and cards, then the model on screen; no list, no buttons of the header, no other stage; what is hidden stays hidden", await print(), [[true, true, true, false, false, false, false], "static", true, "hidden", "hidden"]);
+  check("a stage on paper: its title, the model on screen (at the end it could stand alone on a page), the cards; no list, no buttons of the header, no other stage; what is hidden stays hidden", await print(), [[true, true, true, false, false, false, false], "static", true, "hidden", "hidden"]);
+  await page.evaluate(() => document.getElementById("stage-title").focus()); // (as on arrival)
+  check("... and the title, which has the keyboard, without a frame", await page.evaluate(() => [document.activeElement.id, getComputedStyle(document.activeElement).outlineStyle]), ["stage-title", "none"]);
   await page.context().close();
 });
 
@@ -516,7 +604,14 @@ section("the list and the bar say what the cards say", async () => {
   await page.context().close();
 
   const classes = await openedAt("model");
+  await classes.evaluate(() => (location.hash = "stage=select"));
+  await at(classes, "select");
+  await classes.waitForFunction(() => /^Checks the model/.test(document.getElementById("checks-model").textContent), null, { timeout: 60000 });
+  await classes.tap("#ipls-run");
+  await classes.waitForFunction(() => !document.getElementById("ipls-result").hidden && document.getElementById("ipls-stop").disabled, null, { timeout: 60000 });
   await asClasses(classes);
+  await classes.waitForFunction(() => document.querySelector("#model-bar .bar-value").textContent.startsWith("PLS-DA"), null, { timeout: 10000 });
+  check("PLS-DA after an interval PLS: its card is not there, so nothing is out of date", await classes.evaluate(() => [document.getElementById("check-ipls").classList.contains("stale"), document.getElementById("check-ipls").checkVisibility(), document.querySelector('#stage-nav li a[href="#stage=select"]').getAttribute("aria-label"), [...document.querySelectorAll("#stage-nav .stage-groups i")].map((mark) => mark.textContent).join("")]), [true, false, "5 Select: All variables, skipped", ""]);
   const both = await classes.evaluate(() => [[...document.querySelectorAll("#model-bar p")].map((part) => part.textContent), document.getElementById("ctile-lv").textContent, document.getElementById("ctile-cv-ba").textContent, document.getElementById("ctile-test-ba").textContent]);
   check("... under names that fit", await classes.evaluate(() => [...document.querySelectorAll(".bar-name")].filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent)), []);
   check("PLS-DA: the bar has the balanced accuracies of the tiles", both[0].slice(0, 3), [`ModelPLS-DA, ${both[1]} LV`, `Bal. acc. CV${both[2]}`, `Bal. acc. test${both[3]}`]);
@@ -524,7 +619,7 @@ section("the list and the bar say what the cards say", async () => {
 });
 
 section("in every stage: widths, heights, dialogs", async () => {
-  const page = await openedAt("data");
+  const page = await openedAt("data", { late: true });
   await page.evaluate(() => ((document.getElementById("exclude-id").value = "C7"), document.getElementById("exclude-id-button").click()));
   await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 1 && !document.body.dataset.busy, null, { timeout: 30000 });
   const wrong = [];
@@ -534,6 +629,7 @@ section("in every stage: widths, heights, dialogs", async () => {
       await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
       await at(page, stage);
       await page.waitForTimeout(120);
+      await underHeader(page);
       const found = await page.evaluate(() => {
         const out = [];
         for (const box of [document.documentElement, document.querySelector(".side"), document.getElementById("stage-nav")]) if (box.scrollWidth > box.clientWidth) out.push(`${box.id || box.className || "the page"} is ${box.scrollWidth - box.clientWidth} px too wide`);
@@ -561,6 +657,7 @@ section("in every stage: widths, heights, dialogs", async () => {
     await page.setViewportSize(size);
     await page.evaluate(() => (location.hash = "stage=data"));
     await at(page, "data");
+    await underHeader(page);
     const header = await page.evaluate(() => [document.querySelector(".masthead").offsetHeight, getComputedStyle(document.documentElement).getPropertyValue("--head")]);
     const off = await page.evaluate(() => {
       const dialog = document.getElementById("ask");
@@ -740,6 +837,38 @@ section("a plot in another stage", async () => {
   };
   const [on, off] = [await drawn("select"), await drawn("preprocess")];
   check("the coefficients of a model fitted in Preprocess are drawn when Select comes, as if they had been on screen", [on[0] > 300, off[0], off[1] === on[1]], [true, on[0], true]);
+
+  // Checks that end while their stage is not on screen. These plots choose their range as they draw.
+  const page = await openedAt("transfer");
+  const goTo = async (stage) => {
+    await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+    await at(page, stage);
+    await page.waitForTimeout(300);
+  };
+  await page.tap("#transfer-example");
+  await page.waitForFunction(() => !document.getElementById("transfer-run").disabled, null, { timeout: 60000 });
+  const runs = [["transfer", "transfer", ["chart-transfer"]], ["select", "ipls", ["chart-ipls"]], ["validate", "perm", ["chart-perm"]], ["compare", "grid", ["chart-grid-pls", "chart-grid-pcr"]]];
+  for (const again of [false, true]) {
+    // (The second run is of another window: the axes would keep the numbers of the first.)
+    if (again) await chosen(page, "window-to", "1300");
+    for (const [stage, id, plots] of runs) {
+      if (again && id !== "ipls") continue;
+      await goTo(stage);
+      await click(page, `${id}-run`);
+      await goTo("model");
+      await page.waitForFunction((name) => document.getElementById(`${name}-stop`).disabled && !document.getElementById(`${name}-result`).hidden, id, { timeout: 90000 });
+      await goTo(stage);
+      const images = () => page.evaluate((ids) => ids.map((name) => document.getElementById(name).toDataURL()), plots);
+      const first = await images();
+      await page.setViewportSize({ width: 1000, height: 768 });
+      await page.waitForTimeout(200);
+      await page.setViewportSize(SIZES[0]);
+      await page.waitForTimeout(200);
+      const next = await images();
+      check(`${plots.join(" and ")}, of a run that ended in another stage${again ? ", the second time in another window" : ""}: drawn as when drawn again`, first.map((image, k) => image === next[k] && image.length > 3000), plots.map(() => true));
+    }
+  }
+  await page.context().close();
 });
 
 section("no text names a place that only one view has", () => {
@@ -753,6 +882,76 @@ section("no text names a place that only one view has", () => {
     return [...text.matchAll(place)].map((match) => match[0]).filter((words) => !same.some((one) => one.test(words))).map((words) => `${name}: ${words}`);
   });
   check(`the texts of index.html and ${files.length - 1} modules`, [files.length > 30, found], [true, []]);
+  // A message that sends to a card says in which stage it is (placeOf). Not those that stand in the same stage, or in a script.
+  const cards = ["Curation", "Calibration and test", "Cross-validation", "Batches", "Preprocessing", "Latent variables", "Classes"];
+  const here = [/restore them under Curation/, /see the message under Batches/, /Under Batches, first keep batches whole/, /thresholds on the reference values under Classes/];
+  const bare = files.slice(1).flatMap((name) => readFileSync(join(web, name), "utf8").split("\n").filter((line) => !/^\s*(\/\/|\/?\*)/.test(line) && new RegExp(`\\bunder (${cards.join("|")})\\b`, "i").test(line) && !here.some((one) => one.test(line))).map((line) => `${name}: ${line.trim().slice(0, 120)}`));
+  check("no message sends to a card without its stage", bare, []);
+  const were = globalThis.document;
+  globalThis.document = { documentElement: { dataset: { view: "stages" } } };
+  const names = LISTED.map(listName);
+  const wrong = cards.filter((card) => !names.some((name) => placeOf(card) === `${card} in stage ${name}`));
+  globalThis.document = were;
+  check("... by a name that the list has, and in one page by its own", [wrong, placeOf("Batches")], [[], "Batches"]);
+});
+
+section("a message, and the red words of a split", async () => {
+  const page = await openedAt("data");
+  const said = () => page.evaluate(() => ("message" in document.documentElement.dataset ? document.getElementById("file-status").textContent : null));
+  const goTo = async (stage) => {
+    await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+    await at(page, stage);
+  };
+  await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
+  await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await page.waitForFunction(() => document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+  const offered = await said();
+  await page.waitForTimeout(2100); // (one that has only just come stays)
+  await goTo("splits");
+  const inSplits = await said();
+  await goTo("model");
+  check("a saved analysis with a split: the message names the stage of the card, stays when the person goes there, and is gone in the next", [/ Calibration and test in stage 3 Splits now offers that split/.test(offered), inSplits === offered, await said()], [true, true, null]);
+
+  // A split after its file's test results were seen: in red, whatever the stage. (In one page the button of the card says it.)
+  const rows = Array.from({ length: 24 }, (_, i) => [`S${i + 1}`, i % 4 === 3 ? "test" : "calibration", (5 + ((i * 7) % 11) / 2).toFixed(2)]);
+  const csv = [["id", "role", "protein", ...Array.from({ length: 40 }, (_, j) => 1100 + 10 * j)], ...rows.map(([id, role, y], i) => [id, role, y, ...Array.from({ length: 40 }, (_, j) => (0.3 + 0.02 * y * Math.exp(-(((j - 20) / 6) ** 2)) + 0.05 * ((i * 5) % 7) * Math.exp(-(((j - 32) / 5) ** 2)) + 0.001 * Math.sin(i * 13 + j * 3)).toFixed(5))])].map((cells) => cells.join(",")).join("\n");
+  await goTo("data");
+  await openSpectra(page, { name: "own.csv", mimeType: "text/csv", buffer: Buffer.from(csv) }, "own.csv");
+  await page.waitForTimeout(2100);
+  const red = () => page.evaluate(() => [...document.querySelectorAll(".split-late")].filter((words) => words.checkVisibility() && /after seeing test results/.test(words.textContent) && getComputedStyle(words).color === "rgb(220, 60, 61)").length);
+  const none = await red();
+  await goTo("splits");
+  check("a message about a file is gone in the next stage", await said(), null);
+  await page.waitForFunction(() => document.getElementById("split-replace") && !document.getElementById("split-replace").disabled, null, { timeout: 30000 });
+  await click(page, "split-replace");
+  for (const size of SIZES) {
+    await resized(page, size);
+    await page.evaluate(() => document.getElementById("split-preview").scrollIntoView({ block: "center" }));
+    const place = () => page.evaluate(() => [scrollY, ...["split-preview", "split-see", "split-solver"].map((id) => document.getElementById(id).getBoundingClientRect().y)].join());
+    const seen = () => page.evaluate(() => getComputedStyle(document.getElementById("split-see")).visibility);
+    const was = [await place(), await seen()];
+    await page.tap("#split-preview");
+    await page.waitForFunction(() => !document.getElementById("split-apply").hidden && !document.getElementById("split-preview").disabled, null, { timeout: 30000 });
+    const now = [await place(), await seen()];
+    await page.tap("#split-see");
+    await page.waitForTimeout(100);
+    const shown = await page.evaluate(() => [document.activeElement.id, ["split-from", "split-plot"].map((id) => { const box = document.getElementById(id).getBoundingClientRect(); return box.top >= 0 && box.top < document.getElementById("model-bar").getBoundingClientRect().top && document.getElementById(id).contains(document.elementFromPoint(box.x + 5, box.y + 5)); })]);
+    check(`${size.width} x ${size.height}: after Preview, See the proposal is beside it, in a place kept for it, and leads there`, [was[1], now, shown], ["hidden", [was[0], "visible"], ["split-proposal", [true, true]]]);
+    await page.selectOption("#split-method", "kennard-stone"); // (another choice: the proposal is gone)
+  }
+  await page.setViewportSize(SIZES[0]);
+  check("... and the card does not name a button that the stages do not have", await page.evaluate(() => /Calibration\/test/.test(document.getElementById("split-body").textContent)), false);
+  await page.tap("#split-preview");
+  await applySplitCard(page, { blind: false });
+  const each = [];
+  for (const stage of STAGES) {
+    await goTo(stage);
+    each.push(await red());
+  }
+  await page.tap("#view-page");
+  await at(page, null);
+  check("a split chosen after test results were seen: said in red in every stage (as in one page, once), and not before", [none, each.filter((count) => count !== 1).length, await red()], [0, 0, 1]);
+  await page.context().close();
 });
 
 section("a page made out of date by another tab", async () => {
@@ -811,7 +1010,7 @@ section("no result moves a control", async () => {
     }, changes, { stages: ["model", "select", "compare", "validate"], leave: "#split-card" }],
   ];
   for (const [name, query, prepare, list, how] of cases) {
-    const page = await opened(query);
+    const page = await opened(query, { late: Boolean(how?.stages) });
     await page.evaluate(() => ["curation-form-panel", "checks-panel", "transfer-panel"].forEach((id) => (document.getElementById(id).open = true)));
     await page.waitForFunction(() => /^Checks the model/.test(document.getElementById("checks-model").textContent) && /^Transfers the model/.test(document.getElementById("transfer-model").textContent), null, { timeout: 60000 });
     await prepare(page);
