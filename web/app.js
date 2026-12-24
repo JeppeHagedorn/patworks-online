@@ -5894,7 +5894,7 @@ async function openAnalysisNow(file) {
   // One write: the blind state the file sets, its log entries, its changes,
   // and what was shown meanwhile; or the file is not opened.
   let committed;
-  const drawn = revision; // (settings changed while they wait for that lock ask for another fit)
+  const drawn = { revision, key: settingsKey() }; // (settings can be changed while they wait for that lock)
   try {
     committed = await commitLogs(build);
     await released(); // (with the lock given back)
@@ -5913,7 +5913,7 @@ async function openAnalysisNow(file) {
   // tab's change made the log differ from what was fitted), and a change
   // another tab stored meanwhile is followed.
   holdWrites = false;
-  const superseded = fitted === "superseded" ? "it was fitted" : revision !== drawn ? "its changes were stored" : null;
+  const superseded = fitted === "superseded" ? "it was fitted" : changedSince(drawn) ? "its changes were stored" : null;
   followLog("opening a saved analysis");
   if (changes.length) $("curation-status").textContent = ""; // (what it said of a decision from before can be undone now)
   modelFollowsLog();
@@ -6016,6 +6016,12 @@ const modelSettings = (from = state) => Object.fromEntries(MODEL_SETTINGS.map((k
 /** All that a model on this page follows from, as text: equal for the same settings, exclusions, rows and batches. */
 const settingsKey = () => JSON.stringify([info().key, { ...modelSettings(), recipe: state.recipe?.digest ?? null }, curationKey(state.excluded, state.excludedRanges), study.cal.groups ? batchDigest(study.cal.groups) : null]);
 
+/**
+ * Did the settings of the model on screen change after `asked` ({ revision, key: settingsKey() }, once it was drawn)? Not when they
+ * were changed back: that model, or the same one fitted again, is on screen (while another still is, they count as changed).
+ */
+const changedSince = (asked) => revision !== asked.revision && !(settingsKey() === asked.key && [asked.revision, revision].includes(result?.request.revision));
+
 // What the result of the fit under way must be to be drawn: { revision, problem(result): why it is not, or "" }; null: anything.
 let expected = null;
 
@@ -6087,7 +6093,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
     return { ok: false, why };
   }
   // The exclusions, in this study's lock and from the latest stored log (another tab may have decided meanwhile).
-  const drawn = revision; // (settings changed while they wait for that lock ask for another fit)
+  const drawn = { revision, key: settingsKey() }; // (settings can be changed while they wait for that lock)
   let changes = [];
   const build = () => {
     const fresh = readRecord(info().key, { fresh: true });
@@ -6113,7 +6119,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
       return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning above)." };
     }
   }
-  const superseded = fitted === "superseded" ? "fitted" : revision !== drawn ? "logged" : null;
+  const superseded = fitted === "superseded" ? "fitted" : changedSince(drawn) ? "logged" : null;
   followLog("opening a recipe");
   done();
   modelFollowsLog();

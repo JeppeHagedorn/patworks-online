@@ -483,6 +483,28 @@ section("a fit that fails", async () => {
   check("... its steps left meanwhile: not said to be in use", await waiting("gone.json", () => page.click("#recipe-leave")), ["Opened gone.json, but the settings were changed before its exclusions were logged.", "Its steps are not in use: they were left before its exclusions were logged.", false, [null, "venetian", ["C1", "C2"]]]);
   await openRecipe(page, own, "first.json");
   check("... nothing changed meanwhile: opened, with Undo", await waiting("stays.json", () => {}), ["Opened stays.json: recipe stays.json (SavGol + SNV), 1000–1800 nm, 6 LV, venetian blinds (5 folds), without C1, C2.", "recipe stays.json (SavGol + SNV), 1000–1800 nm, 6 LV, venetian blinds (5 folds), without C1, C2", true, ["stays.json", "venetian", ["C1", "C2"]]]);
+  const twice = (first, second = {}) => async () => {
+    const { drawn } = await page.evaluate(() => globalThis.patworksPage.engine());
+    await slow(first);
+    await page.selectOption("#cv-method", "contiguous");
+    if (!first.delay) await page.waitForFunction((n) => globalThis.patworksPage.engine().drawn > n, drawn);
+    await slow(second);
+    await page.selectOption("#cv-method", "venetian");
+    if (!second.delay) await page.waitForFunction((n) => globalThis.patworksPage.engine().drawn > n + 1, drawn);
+  };
+  const itsOwn = "recipe back.json (SavGol + SNV), 1000–1800 nm, 6 LV, venetian blinds (5 folds), without C1, C2";
+  for (const [what, change] of [["the model of the recipe still on screen", twice({ delay: 900 }, { delay: 900 })], ["both fits over", twice({})]]) {
+    await openRecipe(page, own, "first.json");
+    const got = await waiting("back.json", change);
+    await slow({});
+    check(`... a setting changed and changed back meanwhile, ${what}: they are the recipe's, with Undo`, [...got, (await card(page)).undo], [`Opened back.json: ${itsOwn}.`, itsOwn, true, ["back.json", "venetian", ["C1", "C2"]], true]);
+  }
+  await openRecipe(page, own, "first.json");
+  const between = await waiting("between.json", twice({}, { delay: 900 }));
+  await slow({});
+  check("... and with the model of the other setting on screen, which is not said to be the recipe's", between.slice(0, 3), ["Opened between.json, but the settings were changed before its exclusions were logged.", "Its settings were taken over, and then changed.", false]);
+  await openRecipe(page, own, "first.json");
+  await waiting("stays.json", () => {});
   check("... a setting changed while the exclusions of its Undo wait: the settings from before are not said to be back", (await waiting("", () => page.selectOption("#cv-method", "contiguous"), () => page.evaluate((start) => ((document.getElementById("file-status").textContent = start), document.getElementById("recipe-undo").click()), START)))[0], "stays.json is undone, and the settings were changed meanwhile.");
   await holder.close();
   await openRecipe(page, own, "first.json");

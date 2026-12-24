@@ -1215,8 +1215,8 @@ section("a control pressed while the calibration and test rows change, or anothe
     check(`a sample excluded ${where} once the changes of an opened analysis are logged: the page follows, and says who changed it`, [says(said, where === "here" ? /\. The exclusions were changed since; the page follows its log \(now C7, C9 excluded\)/ : /\. Another tab of this browser changed the exclusions since; the page follows its log \(now C7, C9 excluded\)/), (await excluded(page)).sort()], [true, ["C7", "C9"]]);
     await page.context().close();
   }
-  for (const drawnBefore of [false, true]) {
-    // Fitted and drawn, its changes wait for the log, and a setting is changed; the log comes free before that fit is over, or after it.
+  for (const [drawnBefore, back] of [[false], [true], [false, true]]) {
+    // Fitted and drawn, its changes wait for the log, and a setting is changed; the log comes free before that fit is over, or after it (or once the setting is changed back).
     const page = await open(1024);
     const curated = await savedAs("/?lv=6&pre=msc", (author) => exclude(author, "C7").then(() => author.waitForFunction(() => globalThis.patworksPage.state().excluded.length)));
     const log = await holder(page.context(), "beer");
@@ -1226,13 +1226,15 @@ section("a control pressed while the calibration and test rows change, or anothe
     await page.waitForFunction((count) => globalThis.patworksPage.engine().drawn > count, drawn);
     await slow(page, drawnBefore ? {} : { hold: true });
     await page.selectOption("#cv-method", "contiguous");
+    if (back) await page.selectOption("#cv-method", "venetian");
     if (drawnBefore) await page.waitForFunction((count) => globalThis.patworksPage.engine().drawn > count + 1, drawn);
     await log.release();
     await page.waitForFunction(() => /^Opened saved\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
     const said = await text(page, "file-status");
     await slow(page);
     await idle(page);
-    check(`a setting changed while the changes of an opened analysis wait for the log of another tab, whose fit is ${drawnBefore ? "over" : "still under way"} when it comes free: no prediction is said to match, then or later`, [said, (await text(page, "file-status")) === said, await page.evaluate(() => globalThis.patworksPage.state().cvMethod), await excluded(page)], ["Opened saved.json, but the settings were changed before its changes were stored; nothing was compared. Opening it changed the curation, as logged: excluded C7.", true, "contiguous", ["C7"]]);
+    if (back) check("... a setting changed and changed back meanwhile: they are the file's, and its predictions are compared", [says(said, /^Opened saved\.json: all 60 saved predictions match/), (await text(page, "file-status")) === said, await page.evaluate(() => globalThis.patworksPage.state().cvMethod)], [true, true, "venetian"]);
+    else check(`a setting changed while the changes of an opened analysis wait for the log of another tab, whose fit is ${drawnBefore ? "over" : "still under way"} when it comes free: no prediction is said to match, then or later`, [said, (await text(page, "file-status")) === said, await page.evaluate(() => globalThis.patworksPage.state().cvMethod), await excluded(page)], ["Opened saved.json, but the settings were changed before its changes were stored; nothing was compared. Opening it changed the curation, as logged: excluded C7.", true, "contiguous", ["C7"]]);
     await page.context().close();
   }
   {
