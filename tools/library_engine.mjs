@@ -22,7 +22,7 @@ export async function loadEngine() {
 
 // ------------------------------------------------------------------ studies
 
-/** A made-up study: three bands, one of which follows the response; always the same for the same arguments. */
+/** A made-up study: three bands, one of which follows the response; always the same for the same arguments. `batches` is their number, taken in turn, or the size of each: then they follow each other, and test rows are of a new one. */
 export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, test = 0, falling = true, seed = 1, negative = false } = {}) {
   let state = seed;
   const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
@@ -31,11 +31,12 @@ export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, 
   const band = (centre, width) => axis.map((_, j) => Math.exp(-0.5 * ((j / cols - centre) / width) ** 2));
   const [A, B, C] = [band(0.3, 0.05), band(0.6, 0.1), band(0.8, 0.07)];
   const [y, X, labels, groups, ids, roles] = [[], [], [], [], [], []];
+  const inTurn = Array.isArray(batches) ? batches.flatMap((size, k) => Array(size).fill(k)) : null;
   for (let i = 0; i < rows + test; i++) {
     const content = 5 + 5 * uniform();
     const other = 1 + uniform();
     const kind = classes ? i % classes : 0;
-    const batch = batches ? i % batches : 0;
+    const batch = inTurn ? inTurn[i] ?? batches.length : batches ? i % batches : 0;
     const scale = 0.9 + 0.2 * uniform();
     const offset = 0.1 * uniform();
     y.push(content + (classes ? 0 : 0.05 * normal()));
@@ -273,6 +274,39 @@ export async function runWith(pw, code, given, name, options) {
   }
   const changed = second === undefined ? { ...pw, [first]: watched(pw[first]) } : { ...pw, [first]: { ...pw[first], [second]: watched(pw[first][second]) } };
   return { ...(await run(changed, code, given)), calls };
+}
+
+/**
+ * Run an example and note every call of a function of patworks.js in it,
+ * also of one that a function of the example makes later. Returns run()'s
+ * result and `seen`: [{ name, args }], as they were given. `add` (name =>
+ * options, or nothing) gives calls these options too.
+ */
+export async function runSeen(pw, code, given, add = () => null) {
+  const seen = [];
+  const watched = (name, f) =>
+    function (...args) {
+      seen.push({ name, args });
+      const more = add(name);
+      return f.apply(this, more ? withOptions(args, more) : args);
+    };
+  const all = (owner, before = "") =>
+    Object.fromEntries(
+      Object.entries(owner).map(([key, value]) => {
+        if (typeof value === "function" && !/^class/.test(String(value))) return [key, watched(before + key, value)];
+        return [key, !before && plain(value) ? all(value, `${key}.`) : value];
+      }),
+    );
+  return { ...(await run(all(pw), code, given)), seen };
+}
+
+/** The options object of a call: its last argument, where that is one. */
+export const optionsIn = (args) => (plain(args.at(-1)) ? args.at(-1) : {});
+
+/** The names of the options a function takes, from its refusal when the example gives it an unknown one; none where it does not say. */
+export async function namesOf(pw, code, given, name) {
+  const { calls } = await runWith(pw, code, given, name, { __x: 1 });
+  return namesIn(calls.find((call) => call.error)?.error.message ?? "")?.map(camel) ?? [];
 }
 
 // ------------------------------------------------------------------ options

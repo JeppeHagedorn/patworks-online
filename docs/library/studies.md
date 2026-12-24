@@ -238,7 +238,7 @@ print(`error against the first instrument: before ${error(second.select(others))
 | numRuns | Runs in all; needed for "d-optimal" and "latin-hypercube" | runs | none | terms + 4 |
 | centerPoints | Extra runs in the middle; they show the noise and any curvature | runs | 0 | 3 |
 | model | The effects you want to estimate | | "linear" | "quadratic" |
-| numStarts | Tries of the D-optimal search | | 10 | 100 |
+| numStarts (only with family: "d-optimal") | Tries of the search | | 10 | 100 |
 | terms | The effects as a table of powers, instead of a name | | none | leave out |
 | constraint | A function that keeps the runs you can do | | none | leave out |
 | replicates | The whole plan this many times | | 1 | 1 |
@@ -246,7 +246,7 @@ print(`error against the first instrument: before ${error(second.select(others))
 | candidates | "d-optimal": the settings to choose from | | none | leave out |
 | generators | "fractional-factorial": which effects share a column, as in "a b ab" | | none | one word per factor |
 | mixtureDegree | Steps of the mixture lattice | | 3 | 3 |
-| avoidDuplicates | "d-optimal": every setting at most once | | true | true |
+| avoidDuplicates (only with family: "d-optimal") | Every setting at most once | | true | true |
 | maxCandidates | Refuses a longer list of settings | settings | 50000 | 50000 |
 | blocks | Day or batch of each run; the order is random inside a block | | none | one label per run |
 | hardToChange | Factors changed seldom, such as a temperature | | none | names of the factors |

@@ -64,14 +64,17 @@
 | --- | --- | --- | --- | --- |
 | numResamples | Random splits | splits | 250 | 250 |
 | sampleFraction | Share of the samples that trains the model in each split | | 0.8 | 0.8 |
-| groups | Keeps the scans of a batch together | | none | true when samples were scanned more than once |
+| groups | Keeps the scans of a batch together; needs at least 4 batches | | none | true when samples were scanned more than once |
 | thresholdZ | How far from the middle a sample must lie to be flagged | robust SD | 3 | 3 |
 
 <!-- expect: \d+ of \d+ samples stand out -->
 ```js
 // Error of every sample over 250 random splits: high mean = suspicious reference, high spread = pulls the model.
-const map = await pw.mccvOutlierMap(template, cal, { groups: whole });
+const batches = new Set(cal.groups).size;
+const groups = whole && batches >= 4; // fewer cannot be split again and again
+const map = await pw.mccvOutlierMap(template, cal, { groups });
 print(`${map.flaggedIds.length} of ${cal.rows} samples stand out${map.flaggedIds.length ? `: ${map.flaggedIds.join(", ")}` : ""}`);
+if (whole && !groups) print(`Samples were drawn one by one: whole batches need at least 4 of them, and there are ${batches}. A batch that is wrong as a whole can then stay hidden.`);
 table(map.rows.slice().sort((a, b) => b.meanAbsError - a.meanAbsError).slice(0, 5).map((r) => ({ id: r.id, "mean error": +r.meanAbsError.toFixed(3), "SD of error": +r.errorSD.toFixed(3), verdict: r.category })));
 plot.scatter({ x: map.rows.map((r) => r.meanAbsError), y: map.rows.map((r) => r.errorSD), labels: map.rows.map((r) => r.id), xLabel: "mean absolute error", yLabel: "SD of the error", title: "Outlier map" });
 ```

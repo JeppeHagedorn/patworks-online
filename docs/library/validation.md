@@ -72,7 +72,7 @@ table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3
 - Stage: validate
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
 - Use it when: There are few samples or many wavelengths, and a low error could be luck.
-- Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough.
+- Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
 - Also called: chance, overfitting, y scrambling, randomisation, p-value, significance
 - Needs: response
 - On the page: check-perm
@@ -85,16 +85,21 @@ table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3
 | numPermutations | Shuffles; the smallest possible p-value is 1 / (shuffles + 1) | | 199 | 199; 999 for a report |
 | cv | How the samples are divided, and the score that is compared | | { "method": "venetian", "folds": 5 } | as your model |
 | direction | Whether a high or a low score is good | | "auto" | follows the score |
-| groups | Shuffles whole batches: scans of one sample stay together | | none | true when samples were scanned more than once |
+| groups | Shuffles whole batches: scans of one sample stay together. The batches must be of equal size, or the test is refused. With fewer than 7 there are too few orders for a low p: 3 batches have 6, so p stays near 1/6 or above | | none | true with 7 or more batches of equal size |
 | exchangeabilityBlocks | Shuffles only within these blocks, for example within a day | | none | one label per sample |
 | permutations | Your own shuffles instead of random ones | | none | leave out |
 | returnPermutations | Keeps the shuffles used | | false | false |
 
-<!-- expect: observed RMSECV \d+\.\d{4}, p = 0\.\d{3} \(99 shuffles, smallest possible 0\.010\) -->
+<!-- expect: observed RMSECV \d+\.\d{4}, p = [01]\.\d{3} \(99 shuffles of (single samples|whole batches), smallest possible 0\.010\) -->
+<!-- expect: Every shuffle keeps the settings of the model on screen -->
 ```js
 // The model on screen against 99 shuffles of the reference values.
-const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: whole });
-print(`observed RMSECV ${test.observedStatistic.toFixed(4)}, p = ${test.pValue.toFixed(3)} (99 shuffles, smallest possible 0.010)`);
+const sizes = [...new Set(cal.groups)].map((batch) => cal.groups.filter((other) => other === batch).length);
+const batches = whole && sizes.length >= 7 && new Set(sizes).size === 1; // as the page: at least 7 batches, all of one size
+const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: batches });
+print(`observed RMSECV ${test.observedStatistic.toFixed(4)}, p = ${test.pValue.toFixed(3)} (99 shuffles of ${batches ? "whole batches" : "single samples"}, smallest possible 0.010)`);
+if (whole && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
+print("Every shuffle keeps the settings of the model on screen. If you picked its number of components from the RMSECV curve, p comes out too low; choosing it again in every shuffle is the honest test.");
 ```
 
 ## assessSpectralPrecision
@@ -190,9 +195,9 @@ print(`observed RMSECV ${test.observedStatistic.toFixed(4)}, p = ${test.pValue.t
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | cvPredictions | Cross-validated predictions; without them the error of the references is too small | response | none | always give them |
-| multiplier | Factor from noise to limit; null works it out from alpha and beta | | 3.3 | 3.3 |
-| alpha | Allowed share of false alarms | | 0.05 | 0.05 |
-| beta | Allowed share of missed samples | | 0.05 | 0.05 |
+| multiplier | Factor from noise to limit; null works it out from alpha and beta, which do nothing otherwise | | 3.3 | 3.3 |
+| alpha (only with multiplier: null) | Allowed share of false alarms | | 0.05 | 0.05 |
+| beta (only with multiplier: null) | Allowed share of missed samples | | 0.05 | 0.05 |
 | loqFactor | Quantification limit divided by detection limit | | 10 / 3.3 | 10 / 3.3 |
 | spectralVariance | Noise variance of the preprocessed spectra | squared signal | none | leave out |
 | blankSpectra | Spectra of blanks, to estimate that noise from | | none | your blanks |

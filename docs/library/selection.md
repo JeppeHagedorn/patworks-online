@@ -89,7 +89,7 @@
 - Needs: response
 - Compare with: selectionStability, MCUVESelector, IntervalPLSSelector
 - Evidence: selectors_reference.json#beer.cars
-- Time: 7 s
+- Time: 8 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -99,21 +99,27 @@
 | numFolds | Folds of the inner cross-validation | folds | 5 |
 | sampleFraction | Share of the samples drawn in each round | | 0.8 |
 | seed | Start of the random draws; try a few | | 2300 |
-| groupField | Name of the batch column: draws whole batches | | the batch column |
+| groupField | Name of the batch column: draws whole batches. Every training set, also inside a cross-validation, must hold at least 2 | | the batch column |
 | returnSamples | Keeps the samples drawn in each round | | false |
 
 <!-- expect: kept \d+ of \d+ -->
-<!-- expect: chosen in every fold: RMSECV \d+\.\d{4}; full spectrum \d+\.\d{4} -->
+<!-- expect: chosen in every fold: RMSECV \d+\.\d{4} with [12] components?; full spectrum \d+\.\d{4} with 3, at best \d+\.\d{4} with \d+ -->
 ```js
 // Which wavelengths does CARS keep, and does the model gain when they are chosen again in every fold?
-const components = 3;
-const groupField = whole ? cal.groupName : ""; // whole batches are drawn when they are kept whole
-const cars = await pw.carsSelect(pw.preprocess(cal, [pw.snv()]), { numComponents: components, groupField });
+const validated = (...steps) => pw.crossValidate(pw.pipeline(pw.snv(), ...steps), cal, folds);
+const { foldIds } = await validated(pw.pls({ components: 1 }));
+const training = [...new Set(foldIds)].map((fold) => cal.ids.flatMap((_, i) => (foldIds[i] === fold ? [] : [i]))); // the rows of each training set
+const byBatch = whole && training.every((rows) => new Set(rows.map((i) => cal.groups[i])).size > 1); // whole batches are drawn when they are kept whole; that takes 2 of them
+const settings = { numComponents: 3, groupField: byBatch ? cal.groupName : "" };
+const cars = await pw.carsSelect(pw.preprocess(cal, [pw.snv()]), settings);
 const kept = Array.from(cars.selected.axis, (a) => +a.toFixed(1));
 print(`kept ${kept.length} of ${cal.cols}: ${kept.slice(0, 20).join(", ")}${kept.length > 20 ? ", ..." : ""}`);
-const full = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), cal, folds);
-const inside = await pw.crossValidate(pw.pipeline(pw.snv(), pw.carsSelector({ numComponents: components, groupField }), pw.pls({ components: Math.min(components, 2) })), cal, folds);
-print(`chosen in every fold: RMSECV ${inside.rmse.toFixed(4)}; full spectrum ${full.rmse.toFixed(4)}`);
+const full = await validated(pw.pls({ components: Math.min(10, cal.cols, ...training.map((rows) => rows.length - 1)) }));
+let components = 2;
+const chosen = () => validated(pw.carsSelector(settings), pw.pls({ components }));
+const inside = await chosen().catch(() => ((components = 1), chosen())); // 1 where a fold keeps a single wavelength
+print(`chosen in every fold: RMSECV ${inside.rmse.toFixed(4)} with ${components} component${components > 1 ? "s" : ""}; full spectrum ${full.rmsecv[2].toFixed(4)} with 3, at best ${Math.min(...full.rmsecv).toFixed(4)} with ${full.bestComponents}`);
+if (whole && !byBatch) print("CARS drew samples one by one: a fold leaves fewer than 2 whole batches to draw from. Its choice can then follow a batch.");
 ```
 
 ## CovSelSelector

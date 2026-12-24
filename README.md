@@ -7100,8 +7100,9 @@ node tools/check_glucose.mjs
   `tools/extract_library_defaults.py`) and, where the engine does not print
   one, with what leaving it out does; tries every choice and lowest value;
   runs each example on every study it fits, on the page's designs of
-  cross-validation and with every model; and plants faults that it must
-  find. Entries without their advice are in
+  cross-validation, with few and with unequal batches kept whole, and with
+  every model; watches that what it calls is given the folds and the batches
+  on screen; and plants faults that it must find. Entries without their advice are in
   `tools/fixtures/library_missing.json`, which only shrinks. The page does
   not show the Library yet.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in

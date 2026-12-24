@@ -3,7 +3,7 @@
 Each method of the engine has one entry in this folder: 209 when it began. A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
     node tools/build_library.mjs                build library-list.json and library-data.json
-    node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints
+    node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
     node tools/check_library.mjs                everything, as before a release
     node tools/check_library.mjs --time         how long the examples take on 786 spectra of 2729 points
 
@@ -44,7 +44,7 @@ The heading is the name in PATworks (`docs/PORTING.md`). An entry that is not wr
 | Evidence | Stored results in `crates/patworks-core/tests/fixtures/`, as `file.json#key.key[name]`, or `check_doe.mjs[a text in that script] what it shows`. Several with `; ` between them |
 | Time | Only above 5 s in `--time`: `28 s` |
 
-Status, what is missing, option names, defaults, choices, lowest values and the level of the evidence are never written. The build refuses them.
+Status, what is missing (without the names of work packages in `docs/PORTING.md`), option names, defaults, choices, lowest values and the level of the evidence are never written. The build refuses them.
 
 ## The options
 
@@ -55,7 +55,8 @@ Status, what is missing, option names, defaults, choices, lowest values and the 
 
 - Every option of the method, or, for a method with a control on the page, no table at all.
 - "Start with" is a sensible first value, which is not always the default.
-- "only with" is for an option that has no effect unless another one has that value. The check tries it.
+- "only with" is for an option that has no effect unless another one has that value; the value may be `null`. The check tries it, and finds an option without it that does nothing. A result that only repeats the option does not count.
+- Where a method needs a least number of batches, or batches of equal size, say so in the row of `groups` or `groupField`.
 - Some functions do not tell their defaults. The build then asks for a column `Default` before "Start with": `0.05`, `"auto"`, `true`, `10 / 3.3`, `none`, or `must be given`. The check compares it with PATworks' source and with what the function does.
 
 ## The example
@@ -75,9 +76,11 @@ It runs in the Script cell on the study, the model and the cross-validation on s
 | `cal` | the calibration samples |
 | `fresh` | the test spectra as new ones, without reference values or classes; only with "Needs: new spectra" |
 | `template` | the preprocessing and model on screen, not fitted |
-| `folds` | the cross-validation on screen. An example that cross-validates uses it, so that batches are never split by accident |
-| `whole` | true when batches are kept whole |
+| `folds` | the cross-validation on screen. Every cross-validation in the example is given it, so that batches are never split by accident |
+| `whole` | true when batches are kept whole. A function with an option `groups` or `groupField`, because it draws or shuffles samples, is then told to keep them together |
 | `print`, `table`, `plot`, `save` | the output of the Script cell |
+
+The check watches these calls, on studies of 2 to 8 batches of equal and of unequal size. If a method cannot take so few whole batches, or batches of unequal size, let the example take single samples and print why, with the words "one by one": see `mccvOutlierMap` and `permutationTest`. An example never stops with an error for this reason.
 
 It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
 

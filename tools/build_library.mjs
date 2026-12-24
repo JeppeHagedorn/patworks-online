@@ -19,7 +19,7 @@
 //   n name (in PATworks, or `here`: of this port only), j name in a script,
 //   s stage, at place on the page, need what the study must have, t title,
 //   p purpose, q search words; rest: a row of PORTING.md that is not
-//   available, its status, section and reason.
+//   available, its status, section and, where the row gives one, reason.
 // library-data.json: { version, e: { n: { st, miss, todo, w, x, see, ev, by, m, sec, o, c } } }
 //   st status, miss what is missing, todo the advice is not written yet, w use
 //   it when, x not when, see compare with, ev levels of the evidence, by what
@@ -287,8 +287,15 @@ function modelsOf(entry, wrong) {
   });
 }
 
+/** The name of a work package of this port ("package A10", with the wave it was made in), which tells a user nothing. */
+const PACKAGE = "(?:wave \\d+, )?package [A-Z]\\d+(?:, wave \\d+)?";
 /** A note of PORTING.md for the page: without code marks and the names of work packages. */
-const inWords = (note) => note.replace(/`/g, "").replace(/\s*\(package [^)]*\)/g, "").replace(/^package A\d+[.,;:]\s*/, "");
+const inWords = (note) =>
+  note
+    .replace(/`/g, "")
+    .replace(new RegExp(`\\s*\\(${PACKAGE}\\)`, "g"), "")
+    .replace(new RegExp(`[,;] ${PACKAGE}(?=[).,;]|$)`, "g"), "")
+    .replace(new RegExp(`^${PACKAGE}(?:[.,;:]\\s*|$)`), "");
 const LONG = 10;
 const shortened = (value) => (Array.isArray(value) && value.length > LONG ? { from: value[0], to: value.at(-1), count: value.length } : value);
 /** Drop what is not there, so that the files hold no empty field. */
@@ -431,7 +438,9 @@ export async function build(sources, ctx, { only = null } = {}) {
   }
   for (const name of ONLY_HERE) if (!all.has(name)) faults.push(`${name}: no entry in docs/library`);
 
-  const rest = ctx.rows.filter((row) => !row.available).map((row) => ({ n: row.title, s: row.status, m: row.section, r: inWords(row.note) }));
+  const rest = ctx.rows.filter((row) => !row.available).map((row) => ({ n: row.title, s: row.status, m: row.section, r: inWords(row.note) || undefined }));
+  const named = /\bpackages? [A-Z]\d+/;
+  for (const { n, r = "" } of [...rest, ...built.map(([n, { data }]) => ({ n, r: data.miss }))]) if (named.test(r)) faults.push(`docs/PORTING.md, ${n}: "${named.exec(r)[0]}" would reach the page: write it as "(package A10, wave 12)" or first in the note, and it is left out`);
   const lines = (items) => items.map((item) => JSON.stringify(item)).join(",\n");
   return {
     entries,
