@@ -10691,7 +10691,7 @@ export async function nestedValidate(search, dataset, options = {}) {
     }
     checkDrawn(dataset, result.bestEstimator, plan.foldIds);
     checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
-    if (k === 0) warnings.push(...innerPlan.warnings.map((text) => `Inner folds: ${text}`));
+    if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
     const predicted = (await result.bestEstimator.predict(test)).values;
     warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
     // "auto": the metric the search optimised, when it names one.
