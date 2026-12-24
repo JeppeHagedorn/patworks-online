@@ -64,7 +64,7 @@
 | --- | --- | --- | --- | --- |
 | numResamples | Random splits | splits | 250 | 250 |
 | sampleFraction | Share of the samples, or of the batches, that trains the model in each split. At least 2 must be left out: with 1, a sample always meets the same model, and the SD of its error is only rounding | | 0.8 | 0.8; with 4 to 7 whole batches 1 - 2 / batches |
-| groups | Keeps the scans of a batch together; needs at least 4 batches, and with fewer than 8 a smaller sampleFraction, so that 2 are left out | | none | true when samples were scanned more than once |
+| groups | Keeps the scans of a batch together: true for the batches of the data, the name of another column of the samples, or a label for each sample. Needs at least 4 batches, and with fewer than 8 a smaller sampleFraction, so that 2 are left out | | none | true when samples were scanned more than once |
 | thresholdZ | How far from the middle a sample must lie to be flagged | robust SD | 3 | 3 |
 
 <!-- expect: \d+ of \d+ samples stand out -->

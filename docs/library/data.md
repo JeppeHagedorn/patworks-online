@@ -5,17 +5,16 @@
 - Title: Leave out samples and ranges
 - Stage: data
 - Purpose: Excludes a sample or a wavelength range with a reason, and keeps the log.
-- Also called: exclude remove delete outlier sample mask wavelength log reason audit
+- Also called: exclude remove delete outlier sample mask wavelength log reason audit plan
 - Needs: nothing
 - On the page: selection-text
-- Script name: none
 
 ## SpectralData
 
 - Title: Dataset
 - Stage: data
-- Purpose: Holds spectra, axis, response, ids, roles, batches and classes, and cuts them together.
-- Also called: spectraldata container table rows subset window select ids
+- Purpose: Holds spectra, axis, response, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
+- Also called: spectraldata container table rows subset window select ids column metadata temperature operator time join sort order average replicates withSamples withGroups where
 - Needs: nothing
 - Script name: Dataset
 
@@ -149,8 +148,8 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 
 - Title: Read a table or workbook
 - Stage: data
-- Purpose: Reads CSV, TSV and Excel files with one spectrum per row.
-- Also called: import open file csv xlsx excel text
+- Purpose: Reads CSV, TSV and Excel files with one spectrum per row, repeat scans of one sample too, and keeps every other column with its sample.
+- Also called: import open file csv xlsx excel text metadata column repeated ids replicates
 - Needs: files
 - On the page: spectra-open
 - Script name: datasets.fromTable
@@ -159,8 +158,8 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 
 - Title: Read your own CSV
 - Stage: data
-- Purpose: Reads one row per sample with wavelengths as column names.
-- Also called: import open file csv excel text own data
+- Purpose: Reads one row per sample with wavelengths as column names, and keeps other columns with their samples when you ask for them.
+- Also called: import open file csv excel text own data metadata column temperature operator
 - Needs: files
 - On the page: spectra-open
 
@@ -168,8 +167,8 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 
 - Title: Join a reference table
 - Stage: data
-- Purpose: Adds responses, roles, batches and classes to spectra by id.
-- Also called: lab values reference merge
+- Purpose: Adds responses, roles, batches, classes and other columns to spectra by id.
+- Also called: lab values reference merge metadata column
 - Needs: files
 - On the page: spectra-open
 

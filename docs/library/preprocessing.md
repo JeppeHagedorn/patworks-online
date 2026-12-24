@@ -1474,7 +1474,7 @@ for (const [name, step] of Object.entries(steps)) {
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | method | "darks" gives the read noise from scans without light; "photonTransfer" gives the gain from scans with light | | "darks" | "darks", then "photonTransfer" |
-| groups (only with method: "photonTransfer") | Which scans are repeats at one light level: a name for each scan | | none | a name for each level |
+| groups (only with method: "photonTransfer") | Which scans are repeats at one light level: a name for each scan, or the name of a column of the samples that says it | | none | a name for each level |
 | dark (only with method: "photonTransfer") | The dark signal, one value per channel; it is subtracted first | counts | none | meanDark of the "darks" result |
 | readVariance (only with method: "photonTransfer") | The read noise squared, if it is known. Without it both numbers are fitted | counts squared | none | readVariance of the "darks" result |
 | threshold | Leaves out channels that lie further than this from the others, such as a cosmic ray | robust SDs | 5 | 5 |
@@ -1520,7 +1520,7 @@ print(`dark signal left in: gain ${without.gain.toFixed(2)}`);
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| groups | Which scans are of one sample: a name for each scan, or true for the groups of the data | | must be given | the sample names |
+| groups | Which scans are of one sample: a name for each scan, the name of a column of the samples that says it, or true for the groups of the data | | must be given | "SampleID", the column that fromTable makes with repeatedIds: "number" |
 | method | "pair" for two scans, "replicates" for three or more; "auto" takes the one that fits. "ubs" is an older rule for two scans | | "auto" | "auto" |
 | threshold | How far one scan must be above the others to be a hit | noise SDs | 5 | 5 |
 | gain | Counts per electron | counts | 1 | from estimateDetectorNoise |

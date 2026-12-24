@@ -19,7 +19,7 @@
 | method | "joint" counts for several responses; the same as "marginal" for one | | "marginal" |
 | calibrationFraction | Share of the calibration samples set aside to set the width | | 0.25; more with few samples |
 | seed | Which samples are set aside | | 2300 |
-| groups | Keeps the scans of a batch together | | true when samples were scanned more than once |
+| groups | Keeps the scans of a batch together: true for the batches of the data, the name of another column of the samples, or a label for each sample | | true when samples were scanned more than once |
 
 <!-- expect: \d+ (samples|batches) set the width: every prediction \+- \d+\.\d{3} at \d+ % coverage -->
 ```js
@@ -89,8 +89,8 @@ table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3
 | numPermutations | Shuffles; the smallest possible p-value is 1 / (shuffles + 1) | | 199 | 199; 999 for a report |
 | cv | How the samples are divided, and the score that is compared | | { "method": "venetian", "folds": 5 } | as your model |
 | direction | Whether a high or a low score is good | | "auto" | follows the score |
-| groups | Shuffles whole batches: scans of one sample stay together. The batches must be of equal size, or the test is refused. With fewer than 7 there are too few orders for a low p: 3 batches have 6, so p stays near 1/6 or above | | none | true with 7 or more batches of equal size |
-| exchangeabilityBlocks | Shuffles only within these blocks, for example within a day | | none | one label per sample |
+| groups | Shuffles whole batches: scans of one sample stay together. true for the batches of the data, or the name of another column of the samples. The batches must be of equal size, or the test is refused. With fewer than 7 there are too few orders for a low p: 3 batches have 6, so p stays near 1/6 or above | | none | true with 7 or more batches of equal size |
+| exchangeabilityBlocks | Shuffles only within these blocks, for example within a day: a label for each sample, or the name of a column of the samples | | none | "Day", if that is such a column |
 | permutations | Your own shuffles instead of random ones | | none | leave out |
 | returnPermutations | Keeps the shuffles used | | false | false |
 

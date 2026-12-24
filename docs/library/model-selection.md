@@ -13,8 +13,8 @@
 
 - Title: Make folds
 - Stage: splits
-- Purpose: Builds folds by group, class, time or at random.
-- Also called: cross validation design group batch stratified holdout time series venetian
+- Purpose: Builds folds by group, class, time or at random; for time a column of the samples can give the order.
+- Also called: cross validation design group batch stratified holdout time series venetian chronological order lot
 - Needs: nothing
 - On the page: batch-controls
 
