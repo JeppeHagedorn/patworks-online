@@ -509,7 +509,7 @@ export class Dataset {
     return this.take(rows);
   }
 
-  /** The rows in the order of the column `name`: numbers and times by value, text in natural order (R2 before R10), equal entries as they stand. */
+  /** The rows in the order of the column `name`: numbers and times by value, text in natural order (R2 before R10; numbers in one unit by value), equal entries as they stand. INVALID_ORDER for text with dates that this order gets wrong. */
   sortBy(name) {
     return this.take(rowOrder(this, name).rows);
   }
@@ -591,7 +591,13 @@ export class Dataset {
       const labels = labelColumns(table).map((column) => ({ ...column, name: column.name.normalize("NFC") })).filter(({ name }) => !["id", "role"].includes(name) && !tableColumn(table, name));
       const taken = labels.filter(({ name }) => name !== key.normalize("NFC") && mine.includes(name));
       if (!table.samples && !labels.some(({ name }) => name !== key.normalize("NFC") && !mine.includes(name))) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
-      given = { ids: table.ids, columns: [...labels.filter((column) => !taken.includes(column)), ...(table.samples?.columns ?? [])] };
+      // The groups "1.1" and "1.10" may stand in its samples as numbers, where they are one entry: then the labels are brought, except as the key of numbers.
+      const columns = (table.samples?.columns ?? []).map((column) => {
+        const label = labelColumns(table).find(({ name }) => name.normalize("NFC") === column.name);
+        const asNumbers = own.type !== "text" && [column.name, nameAndUnit(column.name).name].includes(key.normalize("NFC"));
+        return label && !asNumbers && !saysAlike(label.values, column) ? { ...label, name: column.name } : column;
+      });
+      given = { ids: table.ids, columns: [...labels.filter((column) => !taken.includes(column)), ...columns] };
       left = taken.map(({ name }) => `The ${name} of the joined dataset is left out: this dataset has a column of that name.`);
     }
     const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids));
@@ -735,6 +741,12 @@ function noColumn(dataset, name) {
 
 const tableColumn = (dataset, name) => dataset.samples?.columns.find((column) => column.name === name.normalize("NFC"));
 const sameLabels = (labels, column) => labels.every((label, i) => String(label) === entryLabel(column, i));
+/** Whether a column says what the labels say: each entry is its label ("2.0" for 2, or a time in another form), and no two labels have become one number. */
+function saysAlike(labels, column) {
+  const { type, values } = column;
+  const read = (label) => (type === "number" ? Number(label.replace(",", ".")) : type === "time" ? readTime(label)?.at : undefined);
+  return labels.every((label, i) => String(label) === entryLabel(column, i) || read(String(label)) === values[i]) && (type !== "number" || new Set(labels).size === new Set(values).size);
+}
 
 /** Refuse a column with a missing entry, naming the rows. */
 function requireEntries(dataset, column) {
@@ -11280,17 +11292,22 @@ function centre(values, median) {
   return a === b ? a : a / 2 + b / 2;
 }
 
-/** The rows of `dataset` in the order of the column called `name`: { name, rows, cutTies(splits) }, the last a warning where equal entries lie on both sides of a cut. */
-function rowOrder(dataset, name) {
+/**
+ * The rows of `dataset` in the order of the column called `name` (`time`: as
+ * an order in time): { name, rows, warnings(splits) }: that the column is
+ * text, and where equal entries lie on both sides of a cut.
+ */
+function rowOrder(dataset, name, time = false) {
   const column = findColumn(dataset, name);
   requireEntries(dataset, column);
-  const rows = samplesCall(() => orderOf(column));
+  const rows = samplesCall(() => orderOf(column, time));
+  const byText = column.type === "text" ? [`${column.name} is text, ordered from ${shown(column.values[rows[0]])} to ${shown(column.values[rows.at(-1)])}: check that this is the order in time.`] : [];
   const cutTies = (splits) => {
     const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (column.values[trainIndices.at(-1)] === column.values[testIndices[0]] ? [{ k, text: entryText(column, testIndices[0]) }] : []));
     if (!tied.length) return [];
     return [`Split${tied.length > 1 ? "s" : ""} ${someOf(tied.map(({ k, text }) => `${k + 1} (${text})`))}: the last training rows and the first test rows have the same ${column.name}, so which came first is not known; they stand as in the dataset.`];
   };
-  return { name: column.name, rows, cutTies };
+  return { name: column.name, rows, warnings: (splits) => [...byText, ...cutTies(splits)] };
 }
 
 /** A whole number option of makeSplits (its arguments block). */
@@ -11379,8 +11396,8 @@ function splitDesign(design, n) {
  * gapIndices? ("group-time"), repeat?, fold? (numRepeats > 1) }],
  * testCounts, isPartition, foldIds } with 0-based rows, folds and repeats;
  * foldIds (the split that tests each row) only for a partition, else null;
- * with orderBy also orderBy (the column) and warnings (equal entries on both
- * sides of a cut).
+ * with orderBy also orderBy (the column) and warnings (a column of text, with
+ * its first and last entry; equal entries on both sides of a cut).
  * Pass { foldIds: design.foldIds } to crossValidate and the searches, or
  * { splits: design } to crossValidate for any design.
  */
@@ -11438,7 +11455,7 @@ export function makeSplits(...args) {
     if (o.orderBy !== undefined) {
       if (!["time", "group-time"].includes(method)) throw new PatworksError("INVALID_OPTION", `orderBy puts the rows in order for method "time" or "group-time"; method "${method}" does not use it.`);
       if (!dataset) throw new PatworksError("INVALID_OPTION", "orderBy names a column of a dataset; give makeSplits the dataset, not a row count.");
-      order = rowOrder(dataset, o.orderBy);
+      order = rowOrder(dataset, o.orderBy, true);
     }
     // The design is made on the rows in that order.
     const ordered = (codes) => (order && codes ? stableCodes(order.rows.map((row) => codes[row])) : codes);
@@ -11511,7 +11528,7 @@ export function makeSplits(...args) {
       testCounts: out.testCounts,
       isPartition,
       foldIds,
-      ...(order ? { orderBy: order.name, warnings: order.cutTies(splits) } : {}),
+      ...(order ? { orderBy: order.name, warnings: order.warnings(splits) } : {}),
     });
   };
   return viaExtras(run, this, args);

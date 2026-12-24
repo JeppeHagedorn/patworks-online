@@ -425,8 +425,18 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
     ["hours of which one is not noted", ["9:05", "13:00", "not noted"], "hours", '"not noted"'],
     ["numbers of which one is not noted", ["0.5", "0.25", "not noted"], "some entries are numbers", '"not noted"'],
     ["a time zone in some of them", ["2026-01-31T14:05Z", "2026-01-31 14:05 late"], "time zone"],
+    ["months before their years", ["11/2025", "12/2025", "01/2026"], '"01/2026" would come before "11/2025"', "2025-12"], ["", ["12.2025", "01.2026"], "against their years"], ["", ["Q4 2025", "Q1 2026"], "against their years"], ["", ["W50 2025", "W2 2026"], "against their years"], ["", ["KW 50/2025", "KW 2/2026"], "against their years"], ["", ["28 listopada 2025", "9 stycznia 2026"], "against their years"],
+    ["... of which one is not noted", ["11/2025", "not noted"], "some entries are dates"],
+    ["days without a year", ["28.11.", "12.12.", "09.01."], '"28.11."', "which number is the day"], ["", ["31012026", "15022026"], "which number is the day"],
+    ["days as English says them", ["28th November", "9th January"], '"28th November"', "name of a month"], ["", ["2nd of May"], "month"], ["", ["May 2nd"], "month"],
+    ["months in other languages", ["28 novembre", "9 janvier"], "month"], ["", ["1er f\u00e9vr. 2026"], "month"], ["", ["2. M\u00e4rz"], "month"], ["", ["2. Ma\u0308rz"], "month"], ["", ["Januar 2026", "Februar 2026"], "month"], ["", ["4 de enero de 2026"], "month"], ["", ["enero", "febrero"], "months or days"],
+    ["numbers with a unit of which one is not noted", ["0.5 h", "0.25 h", "not noted"], '"0.25 h"', '"not noted"'],
+    ["times in several units", ["30 min", "1 h", "2 h"], "several units"], ["", ["0.5 mg", "0.25 mg", "1 g"], "several units"],
+    ["a comma that may be either mark", ["1,200", "900"], '"1,200"', "decimal mark"],
   ]) refused(`${what || "..."}${what ? "" : ` ${values.join(", ")}`} cannot be ordered`, () => ordered(...values), "INVALID_ORDER", "When is text", ...words);
   same("... names, codes, hours of the day and dates with more behind them can", [ordered("R10", "R2", "Mar", "May"), ordered("1.10", "1.2b", "1.1"), ordered("13:00", "9:05"), ordered("2026-01-31 run 10", "2026-01-31 run 2", "2026-01-05"), ordered("Set 10", "Set 2", "Decanter 3"), ordered("5 ampoules", "10 ampoules")], [["Mar", "May", "R2", "R10"], ["1.1", "1.2b", "1.10"], ["9:05", "13:00"], ["2026-01-05", "2026-01-31 run 2", "2026-01-31 run 10"], ["Decanter 3", "Set 2", "Set 10"], ["5 ampoules", "10 ampoules"]]);
+  same("... text that is numbers throughout goes by value, in one unit too", [ordered("0.5", "0.25", "0.125"), ordered("0.5 h", "0.25 h", "1.5 h", "1.25 hours"), ordered("-5 \u00b0C", "-10 \u00b0C"), ordered("1e-3", "1e-5"), ordered("0,5", "0,25"), ordered("1234567890123456789", "1234567890123456788")], [["0.125", "0.25", "0.5"], ["0.25 h", "0.5 h", "1.25 hours", "1.5 h"], ["-10 \u00b0C", "-5 \u00b0C"], ["1e-5", "1e-3"], ["0,25", "0,5"], ["1234567890123456788", "1234567890123456789"]]);
+  same("... names that only look like dates can", [ordered("Plot 2 Maize 2020", "Plot 1 Maize 2020"), ordered("10 Marl 2021", "2 Marl 2021"), ordered("Plot 1900 Maize 2020", "Plot 1899 Maize 2020"), ordered("1-10-2", "1-2-10"), ordered("1.2.10", "1.2.9"), ordered("Set 10", "Set 2"), ordered("Mars 10", "Mars 2"), ordered("Lot 1.10", "Lot 1.2"), ordered("Riesling 2019", "Merlot 2021"), ordered("1/10", "1/2"), ordered("10/2025", "2/2025"), ordered("2026-Q1", "2025-Q4")], [["Plot 1 Maize 2020", "Plot 2 Maize 2020"], ["2 Marl 2021", "10 Marl 2021"], ["Plot 1899 Maize 2020", "Plot 1900 Maize 2020"], ["1-2-10", "1-10-2"], ["1.2.9", "1.2.10"], ["Set 2", "Set 10"], ["Mars 2", "Mars 10"], ["Lot 1.2", "Lot 1.10"], ["Merlot 2021", "Riesling 2019"], ["1/2", "1/10"], ["2/2025", "10/2025"], ["2025-Q4", "2026-Q1"]]);
   same("... text that is moments throughout goes by the moment", [ordered("2026-01-31T15:00", "2026-01-31 16:00", "2026-01-31"), ordered("2026-01-31T15:30+01:00", "2026-01-31T15:00Z")], [["2026-01-31", "2026-01-31T15:00", "2026-01-31 16:00"], ["2026-01-31T15:30+01:00", "2026-01-31T15:00Z"]]);
 
   const table = "Name;T (°C);Seen\nS5;1,5;2026-01-02\nS1;2,5;2026-01-01\nS1 ;;\n";
@@ -444,6 +454,15 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   const asDataset = pw.datasets.fromCSV(file, { response: "y", samples: true });
   same("... its groups and classes too", [five.join(asDataset)].map((d) => [d.groupName, ...["Batch", "Class", "Op"].map((name) => d.column(name).values)]), [["Run", ["b1", null, null, "b2", null], ["x", null, null, "y", null], ["k", null, null, "l", null]]]);
   same("... which give way to a column that is there, and that is said", [made([[1, 2], [3, 4]], { groups: ["p", "q"], groupName: "Batch" }).join(asDataset)].map((d) => [d.column("Batch").values, d.column("Class").values, d.source.notes]), [[["p", "q"], ["x", null], ["The Batch of the joined dataset is left out: this dataset has a column of that name.", "1 of 2 rows are not in the table joined by id (S2)."]]]);
+  // The groups "1.1" and "1.10" are one number, 1.1, in the table's samples.
+  const lots = pw.datasets.fromTable("SampleID,Lot,1,2\nS1,1.1,1,2\nS2,1.10,3,4\nS3,1.2,5,6\n", { group: "Lot" });
+  const plain = made([[1, 2], [3, 4], [5, 6]]);
+  same("... lots 1.1 and 1.10, which its samples hold as one number, stay two", [plain.join(lots)].map((d) => [d.column("Lot").values, d.average({ by: "Lot" }).ids, d.source.notes]), [[["1.1", "1.10", "1.2"], ["1.1", "1.10", "1.2"], undefined]]);
+  same("... classes too", plain.join(new pw.Dataset({ ...lots, groups: null, groupName: null, classes: lots.groups, className: "Lot" })).column("Lot").values, ["1.1", "1.10", "1.2"]);
+  const kinds = (cells) => plain.join(pw.datasets.fromTable(`SampleID,Lot,1,2\n${cells.map((cell, i) => `S${i + 1},${cell},1,2`).join("\n")}\n`, { group: "Lot" })).column("Lot");
+  same("... numbers and times under which nothing is lost stay what they are", [["2.0", "10", "2.0"], ["2026-01-31T14:05", "2026-01-30", "2026-01-31T14:05"]].map((cells) => kinds(cells).type), ["number", "time"]);
+  same("... as the key: by the labels for labels, by value for numbers", [["1.1", "1.10", "1.2"], [1.2, 1.1, 1.3]].map((values, k) => made([[1, 2], [3, 4], [5, 6]], { samples: [{ name: "Lot", values }] }).join((k ? pw.datasets.fromTable("SampleID,Lot,1,2\na,1.10,1,2\nb,1.2,3,4\n", { group: "Lot" }) : lots).withSamples([{ name: "B", values: k ? ["x", "y"] : ["x", "y", "z"] }]), { key: "Lot" }).column("B").values), [["x", "y", "z"], ["y", "x", null]]);
+  refused("... but two lots that are one number are no key for numbers", () => made([[1, 2]], { samples: [{ name: "Lot", values: [1.1] }] }).join(lots.withSamples([{ name: "B", values: ["x", "y", "z"] }]), { key: "Lot" }), "DUPLICATE_KEY", '"1.1" twice in Lot');
   refused("... a dataset without information", () => five.join(made([[1, 2]])), "INVALID_OPTION", "no information per sample");
   refused("... other entries under the name of the groups", () => five.join({ columns: [{ name: "id", values: ["S1"] }, { name: "Run", values: ["z"] }] }), "COLUMN_EXISTS", "Run");
   refused("... no such column in the table", () => five.join({ columns: [{ name: "B", values: [1] }] }, { key: "T" }), "NO_COLUMN", 'The table has no column "T"');
@@ -759,6 +778,13 @@ console.log("\nThe name of a column where labels are taken\n");
   await failing("a row without a time", () => pw.makeSplits(none, { method: "time", orderBy: "One" }), "MISSING_LABEL", cal.ids[4]);
   await failing("text of days nobody can order", () => order("Day", cal.ids.map((_, i) => `${1 + (i % 28)}/02/2026`)), "INVALID_ORDER", "1/02/2026", "2026-01-31");
   await failing("text of times with and without a zone", () => order("When", cal.ids.map((_, i) => `2026-01-31 14:0${i % 9}${i % 2 ? "Z" : ""}`)), "INVALID_ORDER", "time zone");
+  // The months of 40 rows, ten rows each, in the order they were measured.
+  const quarters = (...names) => cal.ids.map((_, i) => names[Math.floor(i / 10)]);
+  for (const names of [["11/2025", "12/2025", "01/2026", "02/2026"], ["Q3 2025", "Q4 2025", "Q1 2026", "Q2 2026"], ["Q3 25", "Q4 25", "Q1 26", "Q2 26"], ["W50 2025", "W51 2025", "W2 2026", "W3 2026"], ["28.11.", "12.12.", "09.01.", "06.02."], ["28/11", "12/12", "09/01", "06/02"], ["28th November", "12th December", "9th January", "6th February"], ["Autumn 2025", "Winter 2025", "Spring 2026", "Summer 2026"], [11.2025, 12.2025, 1.2026, 2.2026], [28112025, 12122025, 9012026, 6022026]])
+    await failing(`... ${names.join(", ")}`, () => order("When", quarters(...names)), "INVALID_ORDER", "When");
+  same("... numbers that are no months", [(await order("Density", quarters(1.2010, 1.2034, 1.1950, 1.3))).warnings.length, (await order("pH", quarters(7.2012, 6.1985, 3.5, 2))).warnings.length], [1, 1]);
+  const told = async (...names) => (await pw.makeSplits(cal.withSamples([{ name: "When", values: quarters(...names) }]), { method: "time", orderBy: "When", numFolds: 3, initialTrainSize: 10, testSize: 10 })).warnings;
+  same("a column of text is always said, with its first and last entry", [await told("Tag 3", "Tag 10", "Tag 1", "Tag 2"), await told(3, 10, 1, 2)], [['When is text, ordered from "Tag 1" to "Tag 10": check that this is the order in time.'], []]);
   await failing("another method", () => pw.makeSplits(cal, { method: "venetian", orderBy: "At" }), "INVALID_OPTION", "orderBy", "venetian");
   await failing("no dataset", () => pw.makeSplits(40, { method: "time", orderBy: "At" }), "INVALID_OPTION", "dataset");
   await failing("no such column", () => pw.makeSplits(cal, { method: "time", orderBy: "Time" }), "NO_COLUMN", "Time");

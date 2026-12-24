@@ -52,36 +52,100 @@ export function entryLabel(column, i) {
 }
 
 // Text that says a time in a way natural order gets wrong. One such entry is
-// enough: the others would be put around it. (No lookbehind: older Safari.)
-// 05/03/2026 anywhere in an entry, 5/3/26 anywhere, 5.3.26 or 5-3-26 at its start
-const DAY_OR_MONTH = /(^|\D)\d{1,2}[./-]\d{1,2}[./-]\d{4}(\D|$)|(^|\D)\d{1,2}\/\d{1,2}\/\d{2}(\D|$)|^\d{1,2}[./-]\d{1,2}[./-]\d{2}(\D|$)/;
-// 31-Jan-2026, 31Jan26, Jan 2026: a month's name beside a number; 31. januar 2026: in other languages only in a date with its year
-const MONTH = "(jan(uary?)?|feb(ruary?)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|o[ck]t(ober)?|nov(ember)?|de[cz](ember)?)";
-const ANY_MONTH = "(jan|feb|f[eé]v|m[aä]r|mrt|apr|avr|abr|ma[iyjg]|jui?n|jui?l|giu|lug|aug|ago|ao[uû]|sep|set|o[ckt]t|out|nov|de[czs]|di[cz]|ene|gen)\\p{L}*";
+// enough: the others would be put around it. No list of forms is complete, so
+// makeSplits() says by itself when it went by text. (No lookbehind: older Safari.)
+// 05/03/2026 anywhere in an entry, 5/3/26 anywhere, 28.11. at its start
+const DAY_OR_MONTH = /(^|\D)\d{1,2}[./-]\d{1,2}[./-]\d{4}(\D|$)|(^|\D)\d{1,2}\/\d{1,2}\/\d{2}(\D|$)|^(0?[1-9]|[12]\d|3[01])\. ?(0?[1-9]|1[0-2])\.(\s|$)/;
+// 5.3.26 and 5-3-26 at its start, unless another entry (1-10-2) shows that these are codes
+const THREE = /^\d{1,2}([.-])\d{1,2}\1(\d+)(\D|$)/;
+const DAY_MONTH = /^\d{1,2}[/-]\d{1,2}$/;
+// 31012026 (tested where every entry is one)
+const PACKED = /^((0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])|(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01]))(19|20)\d\d$/;
+// The names of months, accents taken off: English with its short forms, then
+// German, French, Italian, Spanish, Portuguese, Dutch and Scandinavian ones,
+// whole (their short forms only between a day and a year: "set" and "out" are words).
+const MONTH = "jan(?:uary?)?|feb(?:ruary?)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?";
+const OTHER_MONTH =
+  "januari?|janner|janvier|gennaio|enero|janeiro|februari?|feber|fevrier|febbraio|febrero|fevereiro|marz|maerz|maart|marts?|marzo|marco|avril|aprile|abril|mai|mei|maj|maggio|mayo|maio|juni|juin|giugno|junio|junho|juli|juillet|luglio|julio|julho|" +
+  "augustus|augusti|aout|agosto|septembre|settembre|septiembre|setiembre|setembro|octobre|ottobre|octubre|outubro|novembre|noviembre|novembro|desember|decembre|dicembre|diciembre|dezembro";
+const SHORT_MONTH = "janv|gen|ene|fevr?|mrz|mrt|avr|abr|mag|giu|lug|juil|ago|sett?|out|ott|dic|des";
 const GAP = "[-./, ]*";
-const YEAR = "(19|20)\\d\\d";
-const NAMED_MONTH = new RegExp(`\\d${GAP}${MONTH}(\\P{L}|$)|(^|\\P{L})${MONTH}${GAP}(\\d{1,2}|${YEAR})(\\D|$)|\\d${GAP}${ANY_MONTH}${GAP}${YEAR}(\\D|$)|(^|\\P{L})${ANY_MONTH}${GAP}\\d{1,2}[-./, ]+${YEAR}(\\D|$)`, "iu");
-const ONLY_NAME = new RegExp(`^(${MONTH}|(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?)\\.?$`, "i");
+const YEAR = "(?:19|20)\\d\\d";
+const DAY = `\\d(?:st|nd|rd|th|er|e|[ºª°])?${GAP}(?:(?:of|de|den|the)[-./ ]+)?`;
+const NAMED_MONTH = new RegExp(
+  `${DAY}(?:${MONTH}|${OTHER_MONTH})(?:\\P{L}|$)|(?:^|\\P{L})(?:${MONTH})${GAP}(?:the )?(?:\\d{1,2}|${YEAR})(?:\\D|$)|(?:^|\\P{L})(?:${OTHER_MONTH})${GAP}(?:\\d{1,2}[-./, ]+)?${YEAR}(?:\\D|$)|${DAY}(?:${SHORT_MONTH})${GAP}(?:del? )?${YEAR}(?:\\D|$)`,
+  "iu",
+);
+const ONLY_NAME = new RegExp(`^(${MONTH}|${OTHER_MONTH}|(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?)\\.?$`, "i");
 const HALF_DAY = /\d\s*[ap]\.?m\.?(\P{L}|$)/iu;
 // Dates that natural order gets right (2026-01-31, 2026-1-5, 20260131) and hours, when every entry begins with one
 const YEAR_FIRST = /^(\d{4}([-./])\d{1,2}\2\d{1,2}|(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01]))(\D|$)/;
 const HOUR = /^\d{1,2}:\d\d(\D|$)/;
-const NUMBER = /^[+-]?\d+([.,]\d+)?$/;
+// 12/2025, Q4 2025, KW 50/2025; Q4 25 only as an order in time ("W1-10" is a code too)
+const PERIOD = /^((q|h|kw|cw|wk?|week|quarter)[. ]*\d{1,2}[-./ ]+|(0?[1-9]|1[0-2])[-/ ])(19|20)\d\d$/i;
+const SHORT_PERIOD = /^(?:q|kw|cw|wk|week|quarter)[. ]*\d{1,2}[-./' ]+(\d\d)$/i;
+const MONTH_YEAR = /^(0?[1-9]|1[0-2])\.(19|20)\d\d$/;
+const QUANTITY = /^([+-]?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?)\s*(\D*)$/i;
+const CLOCK = [/^ms$/, /^s(ec(ond)?s?)?$/, /^min(ute)?s?$/, /^h(rs?|ours?)?$/, /^d(ays?)?$/, /^w(ks?|eeks?)?$/, /^months?$/, /^y(rs?|ears?)?$/];
 
-/** Why text cannot be put in order, or null; `natural` compares two entries. */
-function noOrder(values, natural) {
-  const quoted = (value) => `"${value}"`;
-  const such = (pattern) => values.find((value) => pattern.test(value));
-  const date = such(DAY_OR_MONTH);
+const quoted = (value) => `"${value}"`;
+
+/**
+ * The year in an entry, or null: the one it begins with, else the last ("Plot
+ * 1900 Maize 2020"). When names count too (not `time`), only one behind
+ * another number, as in "12/2025".
+ */
+function yearIn(value, time) {
+  const m = /^()((?:19|20)\d\d)(?:\D|$)/.exec(value) ?? /^(.*\D)((?:19|20)\d\d)(?:\D|$)/s.exec(value);
+  if (m) return time || /\d/.test(m[1]) ? Number(m[2]) : null;
+  const short = time && SHORT_PERIOD.exec(value);
+  return short ? 2000 + Number(short[1]) : null;
+}
+
+/** The first two entries of `sorted` whose years go back, or null; `year`: the year of an entry, or null. */
+function yearsBack(sorted, year) {
+  let last = null;
+  for (const value of sorted) {
+    const now = year(value);
+    if (now === null) continue;
+    if (last && now < last.now) return [last.value, value];
+    last = { value, now };
+  }
+  return null;
+}
+
+/** "0.25 h" as { value, size: 0.25, unit: "h" (one for "h" and "hours"), clock (which unit of time, or -1) }; null when it is no number with a unit or without one. */
+function quantity(value) {
+  const m = QUANTITY.exec(value);
+  if (!m) return null;
+  const unit = m[2].trim().replace(/\.$/, "");
+  const clock = CLOCK.findIndex((pattern) => pattern.test(unit.toLowerCase()));
+  return { value, size: Number(m[1].replace(",", ".")), unit: clock < 0 ? unit : clock, clock };
+}
+
+/** Why text cannot be put in order, or null; `natural` compares two entries, `time`: the order is one in time, so that names with years are none. */
+function noOrder(written, natural, time) {
+  const values = written.map((value) => value.normalize("NFD").replace(/\p{M}/gu, ""));
+  const such = (test) => {
+    const at = values.findIndex(test);
+    return at < 0 ? undefined : written[at];
+  };
+  const has = (pattern) => such((value) => pattern.test(value));
+  const codes = values.some((value) => ![undefined, 2, 4].includes(THREE.exec(value)?.[2].length));
+  const date =
+    has(DAY_OR_MONTH) ??
+    (codes ? undefined : such((value) => THREE.exec(value)?.[2].length === 2)) ??
+    (values.every((value) => PACKED.test(value)) && !values.every((value) => YEAR_FIRST.test(value)) ? written[0] : undefined) ??
+    (time && values.every((value) => DAY_MONTH.test(value)) && has(/\/|^0\d-|-0\d$/) ? written[0] : undefined);
   if (date !== undefined) return `entries such as ${quoted(date)} do not say which number is the day (write 2026-01-31)`;
-  const month = such(NAMED_MONTH);
+  const month = has(NAMED_MONTH);
   if (month !== undefined) return `entries such as ${quoted(month)} hold the name of a month (write 2026-01-31)`;
-  if (values.every((value) => ONLY_NAME.test(value))) return `the entries are names of months or days, such as ${quoted(values[0])} (write 2026-01-31)`;
-  const half = such(HALF_DAY);
+  if (values.every((value) => ONLY_NAME.test(value))) return `the entries are names of months or days, such as ${quoted(written[0])} (write 2026-01-31)`;
+  const half = has(HALF_DAY);
   if (half !== undefined) return `entries such as ${quoted(half)} are hours with AM or PM (write 14:05, or 2026-01-31 14:05)`;
-  for (const [what, pattern, alike] of [["dates", YEAR_FIRST, YEAR_FIRST], ["hours", HOUR, /^\d+:\d/]]) {
-    const one = such(pattern);
-    const other = values.find((value) => !alike.test(value));
+  for (const [what, pattern, alike] of [["dates", YEAR_FIRST, YEAR_FIRST], ["dates", PERIOD, new RegExp(YEAR)], ["hours", HOUR, /^\d+:\d/]]) {
+    const one = has(pattern);
+    const other = such((value) => !alike.test(value));
     if (one !== undefined && other !== undefined) return `some entries are ${what} (${quoted(one)}) and some are not (${quoted(other)})`;
   }
   const marks = new Map(values.map((value) => [YEAR_FIRST.exec(value)?.[2] ?? "", value]));
@@ -89,33 +153,75 @@ function noOrder(values, natural) {
   const zoned = values.find((value) => readTime(value)?.zone === "given");
   const plain = values.find((value) => readTime(value)?.zone !== "given");
   if (zoned !== undefined && plain !== undefined) return "some entries have a time zone and some have none";
-  // A number column with one entry that is none: "0.25" would come after "0.5".
-  const numbers = values.filter((value) => NUMBER.test(value));
-  if (numbers.length < values.length) {
-    const size = (value) => Number(value.replace(",", "."));
-    numbers.sort(natural);
-    const wrong = numbers.findIndex((value, k) => k > 0 && size(numbers[k - 1]) > size(value));
-    if (wrong > 0) return `some entries are numbers (${quoted(numbers[wrong])}) and some are not (${quoted(values.find((value) => !NUMBER.test(value)))})`;
+  const sorted = written.slice().sort(natural);
+  const months = values.every((value) => MONTH_YEAR.test(value));
+  const back = yearsBack(sorted, (value) => (!months && QUANTITY.test(value) ? null : yearIn(value, time)));
+  if (back) return `${quoted(back[0])} would come before ${quoted(back[1])}, against their years (write the year first: 2025-12, 2025-Q4)`;
+  // Numbers: "0.25 h" would come after "0.5 h". Numbers in one unit throughout are left to byValue().
+  const numbers = sorted.map(quantity).filter(Boolean);
+  const units = new Map(numbers.map((number) => [number.unit, number.value]));
+  const several = `the numbers are in several units (${[...units.values()].slice(0, 2).map(quoted).join(", ")})`;
+  if (units.size > 1 && numbers.every(({ clock }) => clock >= 0)) return several;
+  if (units.size > 1 || numbers.length < sorted.length) {
+    const largest = new Map();
+    const wrong = numbers.find(({ size, unit }) => {
+      const before = largest.get(unit) ?? size;
+      largest.set(unit, Math.max(before, size));
+      return before > size;
+    });
+    const other = written.find((value) => !quantity(value));
+    if (wrong) return other === undefined ? several : `some entries are numbers (${quoted(wrong.value)}) and some are not (${quoted(other)})`;
   }
   return null;
+}
+
+/** The sizes of text that is numbers throughout, all in one unit or none; null for other text. Throws `refuse` where 1,200 beside 900 may be either. */
+function byValue(values, refuse) {
+  const numbers = values.map(quantity);
+  if (!numbers.every((number) => number && number.unit === numbers[0].unit)) return null;
+  const commas = values.filter((value) => value.includes(","));
+  if (commas.length && commas.every((value) => /^[+-]?[1-9]\d{0,2},\d{3}(\D|$)/.test(value))) {
+    const thousands = values.map((value, i) => numbers[i].size * (value.includes(",") ? 1000 : 1));
+    const rows = values.map((_, i) => i).sort((a, b) => numbers[a].size - numbers[b].size);
+    if (rows.some((row, k) => k > 0 && thousands[rows[k - 1]] > thousands[row])) throw refuse(`entries such as ${quoted(commas[0])} do not say whether the comma is a decimal mark`);
+  }
+  return numbers.map(({ size }) => size);
+}
+
+/** Why numbers are no order in time, or null: 12.2025 and 1.2026, or 31012026, read as numbers. */
+function noTime(values) {
+  const all = (text, pattern) => values.every((v) => Number(text(v)) === v && pattern.test(text(v)));
+  const month = (v) => v.toFixed(4);
+  const day = (v) => String(v).padStart(8, "0");
+  const back = all(month, MONTH_YEAR) ? yearsBack(values.slice().sort((a, b) => a - b), (v) => Number(month(v).slice(-4))) : null;
+  if (back) return `entries such as ${month(back[0])} and ${month(back[1])} are a month and a year (write 2025-12)`;
+  return all(day, PACKED) && !all(day, YEAR_FIRST) && new Set(values).size > 1 ? `entries such as ${day(values[0])} do not say which number is the day (write 2026-01-31)` : null;
 }
 
 /**
  * The positions of the rows in the order of a column without missing entries:
  * numbers and times by value, text in natural order ("R2" before "R10",
- * whatever the language of the device). Equal entries keep their order.
- * INVALID_ORDER for text with dates or times that this order gets wrong.
+ * whatever the language of the device), or by value when it is numbers or
+ * moments throughout. Equal entries keep their order. INVALID_ORDER for text
+ * with dates or times that this order gets wrong; `time`: the order is to be
+ * one in time, not one of names, so more is refused.
  */
-export function orderOf({ name, type, values }) {
+export function orderOf({ name, type, values }, time = false) {
   const rows = values.map((_, i) => i);
-  if (type !== "text") return rows.sort((a, b) => values[a] - values[b] || a - b);
+  const refuse = (kind, why) => new SampleError("INVALID_ORDER", `${name} ${kind}: ${why}, so they cannot be put in order.`, { column: name });
+  if (type !== "text") {
+    const why = time && type === "number" ? noTime(values) : null;
+    if (why) throw refuse("holds numbers", why);
+    return rows.sort((a, b) => values[a] - values[b] || a - b);
+  }
   // Text of a script that is dates and times throughout goes by the moment.
   const times = values.map(readTime);
   if (times.every(Boolean) && new Set(times.map(({ zone }) => zone)).size === 1) return rows.sort((a, b) => times[a].at - times[b].at || a - b);
   const natural = new Intl.Collator("en", { numeric: true }).compare;
-  const why = noOrder(values, natural);
-  if (why) throw new SampleError("INVALID_ORDER", `${name} is text: ${why}, so they cannot be put in order.`, { column: name });
-  return rows.sort((a, b) => natural(values[a], values[b]) || (values[a] < values[b] ? -1 : values[a] > values[b] ? 1 : a - b));
+  const why = noOrder(values, natural, time);
+  if (why) throw refuse("is text", why);
+  const sizes = byValue(values, (what) => refuse("is text", what));
+  return rows.sort((a, b) => (sizes ? sizes[a] - sizes[b] : 0) || natural(values[a], values[b]) || (values[a] < values[b] ? -1 : values[a] > values[b] ? 1 : a - b));
 }
 
 const frozenColumn = ({ name, type, unit, values, text, zone }) =>

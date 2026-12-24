@@ -5087,23 +5087,39 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
   too) puts the rows in the order of a column first; without it they count as
   they stand in the file. The splits are still positions in `data`. Numbers
-  and times go by value, text in natural order (`R2` before `R10`), equal
-  entries as they stand; `warnings` says when equal entries lie on both sides
-  of a cut. Text with dates or times that this order gets wrong is
-  `INVALID_ORDER`, and one such entry is enough: `01/02/2026`, the name of a
-  month (`31-Jan-2026`), AM and PM, dates or numbers beside an entry that is
-  none (`not noted`), times with and without a zone. Write dates as
-  `2026-01-31 14:05`. Not in PATworks.
+  and times go by value, and so does text that is numbers throughout, in one
+  unit or none (`0.25 h` before `0.5 h`); other text goes in natural order
+  (`R2` before `R10`), equal entries as they stand. `warnings` always says when
+  the column is text, with its first and last entry, and when equal entries
+  lie on both sides of a cut. Not in PATworks.
+- **`INVALID_ORDER`** is text with dates or times that this order is known to
+  get wrong, and one such entry is enough: `01/02/2026` and `28.11.`; the name
+  of a month beside a number (`31-Jan-2026`, `28th November`; English, German,
+  French, Italian, Spanish, Portuguese, Dutch and Scandinavian names); AM and
+  PM; dates or numbers beside an entry that is none (`not noted`); times with
+  and without a zone; numbers in several units (`30 min`, `2 h`). Also entries
+  whose years come out of order when a number stands before the year
+  (`12/2025`, `01/2026`; `Q4 2025`; `W50 2025`). `orderBy`, an order in time,
+  refuses more than `sortBy`: any years out of order (`Winter 2025`,
+  `Spring 2026`), days and months such as `28/11`, and numbers that are a month
+  and a year (12.2025, 1.2026). No list of forms is complete: look at the
+  warning, and write `2026-01-31 14:05`, or the year first (`2025-12`,
+  `2025-Q4`). A number column of days and months (28.11, 9.01) cannot be told
+  from other numbers. Some names are refused that are no dates: `1 May` for a
+  person called May, codes such as `1-2-10` unless another one (`1-10-2`) shows
+  that they are none, `1/2` in `orderBy`, and a number from 1900 to 2099 behind
+  another number, which counts as a year. Add a column of numbers for those.
 - **`data.join(table, { key: "id" })`** adds the columns of a table whose key
   column has this dataset's entries: another dataset (its `samples`, groups
   and classes), `{ columns }`, or the text of a CSV file. Numbers match by value, times as
-  moments, all else as written (`"1.10"` is not `"1.1"`). Rows without a match
+  moments, all else as written (`"1.10"` is not `"1.1"`). Groups or classes `1.1` and
+  `1.10` that the other dataset's samples hold as one number come as text. Rows without a match
   get missing entries, and `source.notes` names them. A key twice in the
   table is `DUPLICATE_KEY`.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
   of a list, or for which a function `(value, { id, position, text })` is true.
   No row is `EMPTY`: a dataset has at least one. **`data.sortBy("Time")`**
-  orders the rows as `orderBy` does.
+  orders the rows as `orderBy` does, by name too; it adds no warning.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
   reference values that are there. `by` is `"SampleID"` unless given. The rest
