@@ -1374,6 +1374,35 @@ section("the recipes kept beside the log", async () => {
   check("... and the recipe once there is room for it too", await kept(page), [["waits.json", 3]]);
   await context.close();
 
+  // The same when another tab makes a little room: first a log entry that waits for it, then the recipe.
+  const room = (page, more) => page.evaluate((chars) => {
+    const total = () => Object.entries(localStorage).reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+    globalThis.setItem ??= Storage.prototype.setItem;
+    globalThis.most = total() + chars;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === localStorage && total() - (this.getItem(key)?.length ?? -key.length) + value.length > globalThis.most) throw new DOMException("full", "QuotaExceededError");
+      globalThis.setItem.call(this, key, value);
+    };
+  }, more);
+  const leave = async (page) => {
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    await idle(page);
+  };
+  for (const [how, act] of [["left", leave]]) {
+    [page, locked, context] = await lock(waiting, "waits.json");
+    await lose();
+    await room(page, 0);
+    await choose(page, "lv", "2");
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")).exposures.length);
+    const full = [await stored(), await log(page), await kept(page)];
+    await room(page, itsRoom + 100);
+    await act(page);
+    check(`a log entry and a recipe wait for room, a little is made, and the page is ${how}: the entry is stored`, [full, await stored(), await kept(page)], [[1, 2, []], 2, []]);
+    await room(page, 1e6);
+    await act(page);
+    check("... and the recipe once there is room for it too", [await stored(), await kept(page)], [2, [["waits.json", 3]]]);
+    await context.close();
+  }
   // Every logged model asks for its recipe at every redraw: a large one is read, and checked against its digest, once.
   context = await newContext();
   await context.addInitScript(() => {

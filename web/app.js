@@ -5670,9 +5670,9 @@ function bindControls() {
   const retry = () => {
     if (failedWrites.size && study?.info) saveLogs();
     retryHeldElsewhere();
-    keepWaiting();
     if (owedBlind.size) flushOwedBlind();
     keepUnstored();
+    keepWaiting(); // (last: what the logs need of the room is theirs, and keepUnstored waits for no lock)
   };
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
   window.addEventListener("pagehide", retry);

@@ -40,8 +40,10 @@ const BY_HAND = {
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
   OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
 };
-/** Changed since the move, on purpose: by declaration, why. */
-const SINCE = {};
+/** Changed since the move, on purpose, or new: by declaration, why. */
+const SINCE = {
+  bindControls: "as the page is left, log entries are stored before a recipe that waits for room",
+};
 
 let failures = 0;
 const check = (what, wrong) => {
@@ -241,6 +243,10 @@ function compared(old, files, { byHand = BY_HAND, since = SINCE } = {}) {
     const put = /^const (put\w+) = \(value\) => \(([\w$]+) = value\);$/.exec(x.text);
     if (put && variables.has(put[2]) && put[1] === putOf(put[2])) continue;
     if (HANDED.test(x.text) || isHanded(x, now) || /^connect[A-Z]\w*\(/.test(x.text)) continue;
+    if (since[x.names[0]]) {
+      named.add(x.names[0]);
+      continue;
+    }
     wrong.added.push(`${x.file}:${x.line} ${x.text.slice(0, 80).split("\n")[0]}`);
   }
   for (const what of [...Object.keys(byHand), ...Object.keys(since)]) if (!named.has(what)) wrong.unused.push(what);
