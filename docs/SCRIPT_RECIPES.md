@@ -869,6 +869,8 @@ A small file of beer spectra with three more columns, written in the script and 
 <!-- expect: T3: 23 °C, Bo, 2026-01-31 09:45 -->
 <!-- expect: after stack, SNV and select, T3 is still at 23 °C -->
 <!-- expect: same predictions with and without the columns: true -->
+<!-- expect: RMSECV, one operator left out at a time: 0\.[0-9]{4} \(007, Ann, Bo\) -->
+<!-- expect: split 1: trained up to 2026-01-31 [0-9:]+, tested from 2026-01-31 [0-9:]+ -->
 
 ```js
 const pw = await import("./patworks.js"); await pw.load();
@@ -898,7 +900,17 @@ const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
 const [a, b] = [await (await template.fit(cal)).predict(test), await (await template.fit(beer.role("calibration"))).predict(beer.role("test"))];
 print(`same predictions with and without the columns: ${a.values.every((v, i) => v === b.values[i])}`);
 
-// 4. Out again as a CSV file with the columns
+// 4. Leave one operator out at a time, and train on the past only: name the column
+const byOperator = await pw.crossValidate(template, cal.withGroups("Operator"), { method: "groups" });
+print(`RMSECV, one operator left out at a time: ${byOperator.rmse.toFixed(4)} (${cal.withGroups("Operator").groupNames().join(", ")})`);
+const inTime = await pw.makeSplits(cal, { method: "time", numFolds: 3, orderBy: "Measured" });
+const when = (rows) => Array.from(rows, (i) => cal.column("Measured").text(i)).sort();
+const { trainIndices, testIndices } = inTime.splits[0];
+print(`split 1: trained up to ${when(trainIndices).at(-1)}, tested from ${when(testIndices)[0]}`);
+const forward = await pw.crossValidate(template, cal, { splits: inTime });
+print(`RMSECV, later samples from earlier ones: ${forward.rmse.toFixed(4)}`);
+
+// 5. Out again as a CSV file with the columns
 print(pw.datasets.toCSV(moved, { samples: true }).split("\n")[0].split(",").slice(0, 7).join(","));
 ```
 

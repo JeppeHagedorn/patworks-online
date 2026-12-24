@@ -38,6 +38,37 @@ export function entryText({ type, values, text }, i) {
   return type === "time" ? text[i] : String(value);
 }
 
+/**
+ * The entry of a column at row `i` as a label. A moment has one text however
+ * it was written: "2026-01-31", "2026-01-31 14:05", with a Z (UTC) when the
+ * column has time zones.
+ */
+export function entryLabel(column, i) {
+  const { type, values, zone } = column;
+  if (type !== "time" || isMissing(values[i])) return entryText(column, i);
+  const [day, clock] = new Date(values[i]).toISOString().slice(0, -1).split("T");
+  const short = clock.replace(/(:00)?\.000$/, "");
+  return zone === "given" ? `${day} ${short}Z` : short === "00:00" ? day : `${day} ${short}`;
+}
+
+/**
+ * The positions of the rows in the order of a column without missing entries:
+ * numbers and times by value, text in natural order ("R2" before "R10",
+ * whatever the language of the device). Equal entries keep their order.
+ * INVALID_ORDER for text that is dates or times nobody can put in order.
+ */
+export function orderOf({ name, type, values }) {
+  const rows = values.map((_, i) => i);
+  if (type !== "text") return rows.sort((a, b) => values[a] - values[b] || a - b);
+  const fail = (why) => {
+    throw new SampleError("INVALID_ORDER", `${name} is text: ${why}, so they cannot be put in order.`, { column: name });
+  };
+  if (values.every((value) => readTime(value))) fail("some entries have a time zone and some have none");
+  if (values.every((value) => /^\d{1,2}[./-]\d{1,2}[./-](\d{4}|\d{2})(\D|$)/.test(value))) fail(`entries such as "${values[0]}" do not say which number is the day (write 2026-01-31)`);
+  const natural = new Intl.Collator("en", { numeric: true }).compare;
+  return rows.sort((a, b) => natural(values[a], values[b]) || (values[a] < values[b] ? -1 : values[a] > values[b] ? 1 : a - b));
+}
+
 const frozenColumn = ({ name, type, unit, values, text, zone }) =>
   Object.freeze({ name, type, unit, values: Object.freeze(values), ...(type === "time" ? { text: Object.freeze(text), zone } : {}) });
 

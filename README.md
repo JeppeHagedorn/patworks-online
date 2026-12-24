@@ -2007,8 +2007,10 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   paper runs a chain from every start and validates K; tune `numVariables`
   and `startIndex` with a grid.
 - **Groups.** `groupField` (CARS, MC-UVE) names the dataset's groups
-  (`dataset.groupName`, "group" by default): whole groups are drawn, and
-  CARS puts each group in one inner fold. Inside `crossValidate` each fold's
+  (`dataset.groupName`, "group" by default) or another column of the dataset:
+  whole groups are drawn, and CARS puts each group in one inner fold. The
+  steps of one pipeline share one column of groups; two are refused, and
+  `withGroups()` makes one the dataset's. Inside `crossValidate` each fold's
   selector sees the groups of its training rows.
 - **Where selector steps run.** In `pls()`, `pcr()` and `mlr()` pipelines
   (fit, predict, `crossValidate`, `gridSearch`, `nestedValidate`,
@@ -2657,7 +2659,7 @@ models and pipelines. One response each, as everywhere in the API.
   pipelines) on the same rows and averages them: equal weights, fixed
   `weights` (normalised), the inverse of each member's out-of-fold MSE
   (`cvWeighting`, `numWeightFolds` 3 shuffled folds from `seed` 2300, whole
-  groups with `groups: true`) or the `method: "median"`.
+  groups with `groups: true` or the name of a column) or the `method: "median"`.
 
 In the workflows, a pipeline ending with one of the five pipeline models,
 or a `predictionEnsemble`, is cross-validated by refitting it (its
@@ -5055,6 +5057,26 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   one value per row: numbers and booleans, text, or dates (`type: "time"` reads
   text). A name that is there is `COLUMN_EXISTS` unless `{ replace: true }`.
   `data.withoutSamples(names)` takes them away.
+- **Name a column wherever labels are taken**: `groups: "Batch"`,
+  `specimenIds: "Lot"`, `exchangeabilityBlocks`, `calibrationGroups`, `labels` of
+  `makeSplits`, `groupField` of the selectors, `withClasses(data, "Site")`. It
+  gives what the list of its entries gives; `groups: true` still means the
+  dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
+  five rows. Text is always a name: `groupCenter`, `bootstrapPLS`,
+  `bootstrapPCA`, `mccvOutlierMap`, `selectionStability`, `summarizeWorkflow`
+  and `pairedClassifierComparison` used to read text of as many letters as rows
+  as one label per letter.
+- **`data.withGroups("Batch")`** makes a column the dataset's groups, which is
+  what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
+  per-batch scores read. The groups that were there stay as a column. Two
+  entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
+- **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
+  too) puts the rows in the order of a column first; without it they count as
+  they stand in the file. The splits are still positions in `data`. Numbers
+  and times go by value, text in natural order (`R2` before `R10`), equal
+  entries as they stand; `warnings` says when equal entries lie on both sides
+  of a cut. Text that nobody can put in order (`01/02/2026`, or times with and
+  without a zone) is `INVALID_ORDER`. Not in PATworks.
 - **`stack`** matches columns by name; what a dataset lacks is missing. A
   column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
@@ -5067,8 +5089,9 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   field for it.
 
 `node tools/check_samples.mjs` compares with PATworks' own test of stacking and
-follows one column through every function above on rows in a shuffled order;
-every comparison is exact.
+follows one column through every function above on rows in a shuffled order.
+It calls each function that takes labels with a name, with the list and with
+`true`; every comparison is exact.
 
 ## Your own spectra (Excel workbooks and importSpectra)
 
@@ -5821,7 +5844,8 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   (Rust `split_designs`): `method` "kfold" (default; "random" the same),
   "group", "stratified", "venetian", "contiguous", "loo", "predefined",
   "holdout", "time", "group-time"; `numFolds` (5), `seed` (2300), `groups`,
-  `labels` (or `classes`; `true` takes a dataset's groups or classes),
+  `labels` (or `classes`; `true` takes a dataset's groups or classes, a name
+  a column of it), `orderBy` (a column that gives the order in time),
   `numRepeats`, `foldIds` ("predefined": any labels; otherwise 0 = free,
   k = lock the row in fold k, 1-based as PATworks), `blockSize`,
   `testFraction`, `initialTrainSize`, `testSize`, `gap`. It returns
@@ -5909,7 +5933,7 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   (`pw.groupCenterStep`, either mode), GLSW grouped and a selector with
   `groupField` get the RMSECV crossValidate gives on the same folds. A
   dataset without groups fails those pipelines only (with PATworks' id);
-  another name in `groupField` is an `INVALID_OPTION` of the call. A VIPSelector or SRSelector stage option, which holds
+  a `groupField` that names no column is an `INVALID_OPTION` of the call. A VIPSelector or SRSelector stage option, which holds
   a PLS model fitted on every row, is refused as in crossValidate and the
   other searches (`CV_FAILED`, `patworks:modelSelection:FittedTemplate`;
   PATworks' checkScreeningStep only checks IsFitted).
@@ -6080,8 +6104,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   with `lower` and `upper`: half-width the `ceil((m + 1) × coverage)`-th
   smallest of the `m` scores, infinite when that rank exceeds `m` (below 19
   scores at 0.95: beer's 40 rows at the defaults give 10 scores, an
-  unbounded interval, as in PATworks). `groups: true` keeps each group of
-  the dataset on one side and scores a calibration group by its largest
+  unbounded interval, as in PATworks). `groups: true` (or the name of a
+  column) keeps each group of the dataset on one side and scores a calibration group by its largest
   residual; `method: "joint"` scales by the training responses' SD (the
   same interval for one response). `evaluate()` scores the result as any
   predictions; `score(dataset, { weights })` is the point model's R²;
@@ -8130,9 +8154,9 @@ identifiers. Indices and fold numbers are 0-based.
   *Variable selection: CARS, MCUVE, SPA*). The distributions match; the
   selected variables for a given seed do not. CARS and MC-UVE take one
   response in JavaScript (MC-UVE's Rust `McuveSelector` takes several, as
-  PATworks). `groupField` names the dataset's groups (a dataset has one
-  group column), not any Metadata field, and is not checked with
-  `isvarname`. PATworks' fold-Gram engine for the CARS RMSECV and batched
+  PATworks). `groupField` names the dataset's groups or a column of
+  `dataset.samples`, one for all steps of a pipeline (PATworks: any Metadata
+  field per step), and is not checked with `isvarname`. PATworks' fold-Gram engine for the CARS RMSECV and batched
   PLS1 for MC-UVE are not ported: each fit is exact (PATworks' fast paths
   agree with exact fits to about 10⁻¹²). `ReturnSamples` rows are 0-based
   and also given as ids. CARS's per-variable `scores` (rounds survived) and

@@ -345,6 +345,175 @@ console.log("\nStacking\n");
   same("... otherwise there are none, as before", [classes(a(null, named(["x", "y"])), b()), classes(a(null, named(["x", "y"])), b(null, named(["x", "y"], "kind"))), classes(a(null, named([1, 2])), b(null, named(["1", "2"])))], [[null, null], [null, null], [null, null]]);
 }
 
+console.log("\nThe name of a column where labels are taken\n");
+{
+  // 40 rows in the shuffled order: ten batches of four, five labs of two batches, and columns with missing entries.
+  const { withClasses } = pw.datasets;
+  const batch = cal.ids.map((id) => `b${Number(id.slice(1)) % 10}`);
+  const lab = cal.ids.map((id) => 1 + (Number(id.slice(1)) % 5));
+  const without = (...rows) => batch.map((b, i) => (rows.includes(i) ? null : b));
+  const none = cal.withSamples([{ name: "Batch", values: batch }, { name: "Lab", values: lab }, { name: "Seven", values: without(3, 11, 12, 20, 21, 30, 31) }, { name: "One", values: without(4) }]);
+  const own = none.withGroups("Batch");
+  const byLab = none.withGroups("Lab");
+  // Groups put in place of others through a spread: the name says what they are now.
+  const digit = cal.ids.map((_, i) => `x${i % 4}`);
+  const spread = new pw.Dataset({ ...own, groups: digit });
+  /** What a call gives, as text: without its time, its place in the engine, and what it says of the dataset's own groups. */
+  const outcome = async (run) => {
+    try {
+      return said(await run()).replace(/"__wbg_ptr":\d+|"seconds":[^,}]+|,?"prepGroupNames":\[[^\]]*\]|"warnings":\["\d+ of \d+ groups \((?:Batch|Lab)\) have rows in more than one fold[^\]]*\]/g, (text) => (text.startsWith('"warnings"') ? '"warnings":[]' : ""));
+    } catch (error) {
+      return `${error instanceof pw.PatworksError ? error.code : "not a PatworksError"}: ${error.message}`;
+    }
+  };
+  /** Two results that differ, from shortly before the place where they do. */
+  const apart = (got, want) => { let k = 0; while (k < got.length && got[k] === want[k]) k++; return `got  ${got.slice(Math.max(0, k - 80), k + 120)}\n         want ${want.slice(Math.max(0, k - 80), k + 120)}`; };
+  const line = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  const fitted = await line.fit(none);
+  const classed = withClasses(none, (row) => (row.reference > 12 ? "high" : "low"));
+  const cv = await pw.crossValidate(line, none, { method: "venetian", folds: 5 });
+  const cvB = await pw.crossValidate(pw.pipeline(pw.pls({ components: 2 })), none, { method: "venetian", folds: 5 });
+  const cvClass = await Promise.all([2, 3].map((components) => pw.crossValidate(pw.pipeline(pw.plsda({ components })), classed, { method: "venetian", folds: 5 })));
+  const [near, far] = [3, 7].map((m) => Float64Array.from(cal.y, (v, i) => v + ((i % m) - (m - 1) / 2) / 10));
+  // One reference per batch, for the functions that want replicates to agree.
+  const agree = (d) => new pw.Dataset({ ...d, y: Float64Array.from(batch, (b) => Number(b.slice(1))) });
+  const list = (d, groups) => (groups === true ? d.groups : groups); // where true is not taken
+  const foldIds = lab.map((v) => v - 1); // a batch lies in one lab
+  const statistic = async (d) => d.y[0] + 2 * d.y[1];
+  const quick = { numPermutations: 20, direction: "minimize" };
+  /** name: [the call on `d` with `groups` (true, a list or a name), the error of true without groups: null where true is not taken]. */
+  const takers = {
+    "makeSplits(), groups": [(d, groups) => pw.makeSplits(d, { method: "group", numFolds: 5, groups }), "INVALID_OPTION"],
+    "makeSplits(), labels": [(d, groups) => pw.makeSplits(d, { method: "stratified", numFolds: 4, labels: list(d, groups) }), null],
+    "groupCenter()": [async (d, groups) => { const f = await pw.groupCenter().fit(d, { groups: list(d, groups) }); return [(await f.transform(d, { groups: list(d, groups) })).X, (await f.inverseTransform(d, { groups: list(d, groups) })).X, f.describe()]; }, null],
+    "permutationTest(), groups": [(d, groups) => pw.permutationTest(statistic, d, { ...quick, groups }), "NO_GROUPS"],
+    "permutationTest(), exchangeabilityBlocks": [(d, groups) => pw.permutationTest(statistic, d, { ...quick, exchangeabilityBlocks: list(d, groups) }), null],
+    "randomizationTest()": [(d, groups) => pw.randomizationTest(d, near, far, { groups, numPermutations: 99 }), "NO_GROUPS"],
+    "kernelTwoSampleTest()": [(d, groups) => pw.kernelTwoSampleTest(d.take(d.ids.map((_, i) => i).filter((i) => lab[i] < 4)), d.take(d.ids.map((_, i) => i).filter((i) => lab[i] > 3)), typeof groups === "string" ? { referenceSpecimenIds: groups, newSpecimenIds: groups, numPermutations: 99 } : { referenceSpecimenIds: list(d, groups).filter((_, i) => lab[i] < 4), newSpecimenIds: list(d, groups).filter((_, i) => lab[i] > 3), numPermutations: 99 }), null],
+    "regressionStatistics(), specimenIds": [(d, groups) => pw.regressionStatistics(agree(d), near, { specimenIds: list(d, groups) }), null],
+    "pairedModelComparison(), specimenIds": [(d, groups) => pw.pairedModelComparison(agree(d), { ids: d.ids, values: near }, { ids: d.ids, values: far }, { specimenIds: groups }), "NO_GROUPS"],
+    "pairedModelComparison(), batches": [(d, groups) => pw.pairedModelComparison(d, { ids: d.ids, values: near }, { ids: d.ids, values: far }, { batches: groups }), "NO_GROUPS"],
+    "pairedClassifierComparison()": [(d, groups) => pw.pairedClassifierComparison(...cvClass, { dataset: withClasses(d, batch.map(() => "high")), specimenIds: list(d, groups) }), null],
+    "plsPathSearch()": [(d, groups) => pw.plsPathSearch([[]], [1, 2], d, { groups, foldIds }), "INVALID_OPTION"],
+    "plsdaPathSearch()": [(d, groups) => pw.plsdaPathSearch([[]], [1, 2], withClasses(d, classed.classes), { groups, foldIds }), "INVALID_OPTION"],
+    "screenPLS()": [(d, groups) => pw.screenPLS({ prep: [null, pw.snv()] }, [1, 2], d, { groups }), "INVALID_OPTION"],
+    "summarizeWorkflow()": [(d, groups) => pw.summarizeWorkflow(fitted, d, { groups }), "INVALID_OPTION"],
+    "bootstrapPLS()": [(d, groups) => pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2 })), d, { groups, resample: "groups", numBootstraps: 50 }), "NO_GROUPS"],
+    "bootstrapPCA()": [(d, groups) => pw.bootstrapPCA({ components: 2 }, d, { groups, resample: "groups", numBootstraps: 50 }), "NO_GROUPS"],
+    "mccvOutlierMap()": [(d, groups) => pw.mccvOutlierMap(2, d, { groups, numResamples: 20 }), "NO_GROUPS"],
+    "selectionStability()": [(d, groups) => pw.selectionStability((train) => [0, 1 + (Math.round(train.y[0]) % 5)], d, { numResamples: 6, groups }), "INVALID_OPTION"],
+  };
+  for (const [name, [run, code]] of Object.entries(takers)) {
+    const want = await outcome(() => run(none, batch));
+    const wrong = [];
+    const expects = async (what, d, groups, ok, against = "") => {
+      const text = await outcome(() => run(d, groups));
+      if (!ok(text)) wrong.push(`${what}: ${apart(text, against)}`);
+    };
+    for (const [what, d, groups] of [["the name", none, "Batch"], ["the name of the dataset's groups", own, "Batch"], ["true", own, true], ["the name beside other groups", byLab, "Batch"]]) await expects(what, d, groups, (text) => text === want && /^[{[]/.test(text), want);
+    const replaced = await outcome(() => run(none, digit));
+    await expects("the name of groups that were replaced", spread, "Batch", (text) => text === replaced, replaced);
+    if (code) await expects("true without groups", none, true, (text) => text.startsWith(`${code}: `) && /true needs a (reference )?dataset with groups/.test(text));
+    await expects("40 letters", none, "b".repeat(cal.rows), (text) => text.startsWith('NO_COLUMN: There is no column "bbb'));
+    await expects("a missing entry", none, "One", (text) => text === `MISSING_LABEL: 1 row has no One (${cal.ids[4]}); every row needs one here.`);
+    check(`${name}: the name of a column = its list${code ? " = true" : ""}`, !wrong.length, wrong.join("\n         "));
+  }
+  const failing = async (what, run, code, ...words) => { const text = await outcome(run); check(what, text.startsWith(`${code}: `) && words.every((word) => text.includes(word)), text.slice(0, 400)); };
+  await failing("seven missing entries: five rows are named", () => pw.makeSplits(none, { method: "group", numFolds: 3, groups: "Seven" }), "MISSING_LABEL", "7 rows have no Seven (", "and 2 more)");
+  await failing("a name without a dataset", () => pw.makeSplits(40, { method: "group", groups: "Batch" }), "INVALID_OPTION", "name of a column", "Batch");
+  same("numbers and times of a column: the splits of the list", await pw.makeSplits(none, { method: "group", numFolds: 5, groups: "Lab" }), await pw.makeSplits(none, { method: "group", numFolds: 5, groups: lab }));
+  const moments = pw.datasets.withClasses(none, batch).withSamples([{ name: "Seen", type: "time", values: cal.ids.map((_, i) => (i % 2 ? "2026-01-31T14:05Z" : "2026-01-31 15:05+01:00")) }]);
+  same("one moment written in two ways is one group", [new Set(moments.withGroups("Seen").groups)].map((set) => [...set]), [["2026-01-31 14:05Z"]]);
+
+  // Two parts of a dataset, and models that keep their groups.
+  {
+    const run = async (d, groups) => { const f = await pw.splitConformal(line, { coverage: 0.8, groups }).fit(d); return f.predict(test); };
+    const want = await outcome(() => run(own, true));
+    check("splitConformal(): the name of a column = true", want.startsWith("{") && [await outcome(() => run(none, "Batch")), await outcome(() => run(byLab, "Batch"))].every((text) => text === want) && (await outcome(() => run(none, false))) !== want, apart(await outcome(() => run(byLab, "Batch")), want));
+    const parts = async (d, options, more) => { const f = await pw.splitConformal(line, { coverage: 0.8, ...options }).fitCalibration(d.take([...foldIds.keys()].filter((i) => lab[i] < 4)), d.take([...foldIds.keys()].filter((i) => lab[i] > 3)), more); return f.predict(test); };
+    const wanted = await outcome(() => parts(own, { groups: true }));
+    check("... and with a calibration set of its own", wanted.startsWith("{") && (await outcome(() => parts(none, { groups: "Batch" }))) === wanted && (await outcome(() => parts(none, {}, { calibrationGroups: "Batch" }))) === (await outcome(() => parts(own, {}, { calibrationGroups: true }))), wanted.slice(0, 300));
+    await failing("... groups on both sides", () => pw.splitConformal(line, { coverage: 0.8, groups: "Batch" }).fitCalibration(none.take([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]), none.take([20, 21, 22, 23, 24, 25, 26, 27, 28, 29])), "GROUP_LEAKAGE", "disjoint");
+    await failing("... no such column", () => run(none, "Batches"), "NO_COLUMN", "Batches");
+    const team = async (d, groups) => { const f = await pw.predictionEnsemble([pw.pls({ components: 2 }), pw.pls({ components: 4 })], { cvWeighting: true, groups }).fit(d); return [f.memberWeights, (await f.predict(test)).values]; };
+    const members = await outcome(() => team(own, true));
+    check("predictionEnsemble(): the name of a column = true", members.startsWith("[") && (await outcome(() => team(none, "Batch"))) === members && (await outcome(() => team(byLab, "Batch"))) === members, members.slice(0, 300));
+  }
+
+  console.log("\nSelectors that draw whole groups: groupField\n");
+  const uve = (groupField = "Batch") => pw.mcuveSelector({ topK: 9, numResamples: 20, numComponents: 2, groupField });
+  const cars = (groupField = "Batch") => pw.carsSelector({ numIterations: 6, numComponents: 2, groupField });
+  const chain = (...steps) => pw.pipeline(...steps, pw.pls({ components: 2 }));
+  const rounded = async (f) => [(await f.predict(test)).values ?? (await f.predict(test))];
+  for (const [name, step] of [["mcuveSelector", uve], ["carsSelector", cars]]) {
+    const routes = {
+      "fit()": async (d, field) => { const f = await chain(pw.snv(), step(field)).fit(d); return rounded(f); },
+      "crossValidate()": async (d, field) => (await pw.crossValidate(chain(step(field)), d, { method: "venetian", folds: 4 })).predictions ?? (await pw.crossValidate(chain(step(field)), d, { method: "venetian", folds: 4 })),
+      "gridSearch()": (d, field) => pw.gridSearch(({ k }) => pw.pipeline(step(field), pw.pls({ components: k })), [{ k: 1 }, { k: 2 }], d, { method: "venetian", folds: 4 }),
+      "screenPLS()": (d, field) => pw.screenPLS({ sel: [null, step(field)] }, [1, 2], d, { method: "venetian", folds: 4 }),
+      "mccvOutlierMap()": (d, field) => pw.mccvOutlierMap(chain(step(field)), d, { numResamples: 20 }),
+      "splitConformal()": async (d, field) => rounded(await pw.splitConformal(chain(step(field)), { coverage: 0.8 }).fit(d)),
+    };
+    for (const [route, run] of Object.entries(routes)) {
+      const want = await outcome(() => run(own, "Batch"));
+      const got = [await outcome(() => run(none, "Batch")), await outcome(() => run(byLab, "Batch"))];
+      check(`${name} in ${route}: a column = the dataset's groups`, /^[{[]/.test(want) && got.every((text) => text === want), got.map((text) => apart(text, want)).join("\n         "));
+    }
+  }
+  same("... and another column gives another draw", (await outcome(async () => rounded(await chain(uve("Lab")).fit(own)))) === (await outcome(async () => rounded(await chain(uve("Batch")).fit(own)))), false);
+  await failing("... a name that is not there", () => chain(uve("Lot")).fit(own), "INVALID_OPTION", 'groupField "Lot" is not this dataset\'s groups (they are called "Batch").', "Its columns are");
+  await failing("... with no groups either", () => chain(cars("Lot")).fit(none), "NO_GROUPS", "Supply row-aligned training group labels (Lot): this dataset has no groups.", "Its columns are");
+  await failing("... two columns in one pipeline", () => chain(uve("Lab"), cars("Batch")).fit(none), "INVALID_OPTION", '"Lab"', '"Batch"', "withGroups()");
+  await failing("... a column beside a step that reads the groups", () => chain(pw.groupCenterStep(), uve("Lab")).fit(own), "INVALID_OPTION", "GroupCenter", '"Lab"', "withGroups()");
+
+  console.log("\nwithGroups() and withClasses() by name\n");
+  const at = (d) => ({ groups: d.groups?.slice(0, 3) ?? null, name: d.groupName, columns: d.samples?.names ?? null });
+  same("withGroups(): text of the entries, under the column's name", at(none.withGroups("Lab")), { groups: lab.slice(0, 3).map(String), name: "Lab", columns: none.samples.names });
+  check("... the dataset itself is as it was", none.groups === null && own.X === none.X && said(own.samples.columns) === said(none.samples.columns));
+  const named = new pw.Dataset({ ...cal, samples: null, groups: digit, groupName: "digit" }).withSamples([{ name: "Lab", values: lab }]);
+  same("... the groups that were there stay as a column", [at(named.withGroups("Lab")), named.withGroups("Lab").column("digit").values], [{ groups: lab.slice(0, 3).map(String), name: "Lab", columns: ["Lab", "digit"] }, digit]);
+  same("... and back again", at(named.withGroups("Lab").withGroups("digit")), { groups: digit.slice(0, 3), name: "digit", columns: ["Lab", "digit"] });
+  same("... under a free name when other entries have theirs", at(spread.withGroups("Lab")), { groups: lab.slice(0, 3).map(String), name: "Lab", columns: [...none.samples.names, "Batch_1"] });
+  same("... a column keeps its type when it is also the groups", [none.withGroups("Lab").column("Lab").type, spread.column("Batch").values.slice(0, 3)], ["number", digit.slice(0, 3)]);
+  refused("... a row without an entry", () => none.withGroups("One"), "MISSING_LABEL", cal.ids[4]);
+  refused("... no such column", () => none.withGroups("Lot"), "NO_COLUMN", "Lot");
+  refused("... no name", () => none.withGroups(), "INVALID_OPTION");
+  same("{ method: \"groups\" } then leaves one out", await outcome(() => pw.crossValidate(line, own, { method: "groups" })), await outcome(() => pw.crossValidate(line, new pw.Dataset({ ...none, groups: batch, groupName: "Batch" }), { method: "groups" })));
+  same("withClasses(): the entries of a column, under its name", [withClasses(none, "Batch")].map((d) => [d.classes, d.className])[0], [batch, "Batch"]);
+  same("... whole numbers stay numbers; { name } gives another name", [withClasses(none, "Lab", { name: "lab" })].map((d) => [d.classes, d.className])[0], [lab, "lab"]);
+  same("... the classes that were there stay as a column", withClasses(classed, "Lab").column("class").values, classed.classes);
+  refused("... a row without an entry", () => withClasses(none, "One"), "MISSING_LABEL", cal.ids[4]);
+  refused("... letters", () => withClasses(none, "b".repeat(40)), "NO_COLUMN");
+
+  console.log("\nSplits in the order of time: orderBy\n");
+  // `data` stands shuffled; At says when each row was measured.
+  const when = (row) => cal.column("At").values[row];
+  const inOrder = cal.take(cal.ids.map((_, i) => i).sort((a, b) => when(a) - when(b)));
+  const ids = (d, { splits }) => splits.map(({ trainIndices, testIndices, gapIndices }) => [trainIndices, testIndices, gapIndices ?? []].map((rows) => Array.from(rows, (i) => d.ids[i])));
+  const design = { method: "time", numFolds: 4, initialTrainSize: 12, testSize: 6, gap: 2 };
+  const byTime = await pw.makeSplits(cal, { ...design, orderBy: "At" });
+  check("no training row is later than a test row", byTime.splits.every(({ trainIndices, testIndices }) => Math.max(...Array.from(trainIndices, when)) < Math.min(...Array.from(testIndices, when))));
+  const sorted = await pw.makeSplits(inOrder, design);
+  same("the splits of the dataset put in order, by id", [ids(cal, byTime), byTime.orderBy, byTime.warnings], [ids(inOrder, sorted), "At", []]);
+  same("... and how often each row is tested", cal.ids.map((id, i) => [id, byTime.testCounts[i]]), cal.ids.map((id) => [id, sorted.testCounts[inOrder.ids.indexOf(id)]]));
+  check("... without the option the rows count as they stand, and nothing is added", !("orderBy" in sorted) && !("warnings" in sorted) && said(ids(cal, await pw.makeSplits(cal, design))) !== said(ids(cal, byTime)));
+  const runs = cal.withSamples([{ name: "Run", values: cal.ids.map((_, i) => `R${1 + Math.floor((shuffled.length && when(i) - ms(2026, 0, 1)) / 86400000 / 8)}`) }]);
+  const ofRuns = await pw.makeSplits(runs, { method: "group-time", numFolds: 2, groups: "Run", orderBy: "At" });
+  check("group-time: whole runs, the later ones tested", ofRuns.splits.every(({ trainIndices, testIndices }) => Math.max(...Array.from(trainIndices, when)) < Math.min(...Array.from(testIndices, when)) && !Array.from(trainIndices).some((i) => Array.from(testIndices).some((k) => runs.column("Run").values[i] === runs.column("Run").values[k]))));
+  same("... ordered by the run names: R2 before R10", ids(runs, await pw.makeSplits(runs, { method: "group-time", numFolds: 2, groups: "Run", orderBy: "Run" })).map((parts) => parts.map((part) => part.slice().sort())), ids(runs, ofRuns).map((parts) => parts.map((part) => part.slice().sort())));
+  await failing("... batches that come back later", () => pw.makeSplits(none, { method: "group-time", numFolds: 2, groups: "Batch", orderBy: "At" }), "INVALID_SPLIT", "In the order of At", "InvalidGroupTimeOrder");
+  const days = cal.withSamples([{ name: "Day", type: "time", values: cal.ids.map((_, i) => `2026-01-0${1 + Math.floor(((7 * i) % 40) / 10)}`) }]);
+  const tied = await pw.makeSplits(days, { method: "time", numFolds: 3, initialTrainSize: 15, testSize: 5, orderBy: "Day" });
+  check("equal times on both sides of a cut are said", tied.warnings.length === 1 && tied.warnings[0].startsWith("Splits 1 (2026-01-02), 3 (2026-01-03): "), said(tied.warnings));
+  const order = (name, values, type) => pw.makeSplits(cal.withSamples([{ name, values, ...(type ? { type } : {}) }]), { method: "time", orderBy: name });
+  await failing("a row without a time", () => pw.makeSplits(none, { method: "time", orderBy: "One" }), "MISSING_LABEL", cal.ids[4]);
+  await failing("text of days nobody can order", () => order("Day", cal.ids.map((_, i) => `${1 + (i % 28)}/02/2026`)), "INVALID_ORDER", "1/02/2026", "2026-01-31");
+  await failing("text of times with and without a zone", () => order("When", cal.ids.map((_, i) => `2026-01-31 14:0${i % 9}${i % 2 ? "Z" : ""}`)), "INVALID_ORDER", "time zone");
+  await failing("another method", () => pw.makeSplits(cal, { method: "venetian", orderBy: "At" }), "INVALID_OPTION", "orderBy", "venetian");
+  await failing("no dataset", () => pw.makeSplits(40, { method: "time", orderBy: "At" }), "INVALID_OPTION", "dataset");
+  await failing("no such column", () => pw.makeSplits(cal, { method: "time", orderBy: "Time" }), "NO_COLUMN", "Time");
+}
+
 console.log("\nCSV files, and datasets without a table\n");
 {
   const { toCSV, fromCSV } = pw.datasets;

@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, readSpectraCsv, readReferenceTable } from "./csv.js";
-import { entryText, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { entryLabel, entryText, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -466,6 +466,19 @@ export class Dataset {
     return new Dataset({ ...this, samples: this.samples && withoutColumns(this.samples, found) });
   }
 
+  /**
+   * A copy whose groups are the column called `name`, which is what { method:
+   * "groups" }, groupCenterStep() and per-batch scores read. Groups that were
+   * there stay as a column of `samples`. Every row needs an entry
+   * (MISSING_LABEL).
+   */
+  withGroups(name) {
+    const column = findColumn(this, name);
+    const groups = entryLabels(this, column).map(String);
+    const before = this.groups ? labelColumns(this)[0] : null;
+    return new Dataset({ ...this, groups, groupName: column.name, samples: samplesWithLabels(this, before, column.name) });
+  }
+
   /** The distinct groups in a stable order (natural sort), or [] without groups. */
   groupNames() {
     if (!this.groups) return [];
@@ -577,7 +590,11 @@ function findColumn(dataset, name) {
   if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
   const key = name.normalize("NFC");
   const labels = labelColumns(dataset).find((column) => column.name.normalize("NFC") === key);
-  if (labels) return labels;
+  if (labels) {
+    // The same column in the table knows its type and unit too.
+    const typed = tableColumn(dataset, key);
+    return typed && sameLabels(labels.values, typed) ? typed : labels;
+  }
   const column = dataset.samples?.column(key);
   if (column) return column;
   if (key === "id" || key === "role") return { name: key, type: "text", unit: "", values: Object.freeze((key === "id" ? dataset.ids : dataset.roles).slice()) };
@@ -592,6 +609,51 @@ function noColumn(dataset, name) {
     `There is no column ${shown(name)}. The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and role() keep it, a new Dataset with other ids does not."}`,
     { columns },
   );
+}
+
+const tableColumn = (dataset, name) => dataset.samples?.columns.find((column) => column.name === name.normalize("NFC"));
+const sameLabels = (labels, column) => labels.every((label, i) => String(label) === entryLabel(column, i));
+
+/** Refuse a column with a missing entry, naming the rows. */
+function requireEntries(dataset, column) {
+  const missing = dataset.ids.filter((_, i) => entryText(column, i) === "");
+  if (missing.length) {
+    throw new PatworksError("MISSING_LABEL", `${missing.length} row${missing.length > 1 ? "s have" : " has"} no ${column.name} (${someOf(missing)}); every row needs one here.`, { column: column.name, ids: missing });
+  }
+}
+
+/** The entries of a column as labels, none missing: numbers and text as they are, times as text (one text per moment). */
+function entryLabels(dataset, column) {
+  requireEntries(dataset, column);
+  return column.type === "time" ? column.values.map((_, i) => entryLabel(column, i)) : column.values;
+}
+
+/**
+ * The labels an option asks for: a name (text) gives that column, one entry
+ * per row and none missing; anything else is returned as it is, for the
+ * caller to check. (A name must never be read as a list of its letters.)
+ */
+function namedLabels(dataset, given, what) {
+  if (typeof given !== "string") return given;
+  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what}: ${shown(given)} is read as the name of a column, which only a dataset has; give one label per row instead.`);
+  const own = labelColumns(dataset).find((column) => column.name.normalize("NFC") === given.normalize("NFC"));
+  return own ? own.values : entryLabels(dataset, findColumn(dataset, given));
+}
+
+/** namedLabels, and true for the dataset's groups (`code`: the error without any). */
+function labelsOf(dataset, given, what, code = "NO_GROUPS") {
+  if (given !== true) return namedLabels(dataset, given, what);
+  if (!dataset?.groups) throw new PatworksError(code, `${what}: true needs a dataset with groups.`);
+  return dataset.groups;
+}
+
+/** The samples of `dataset` with `labels` (its groups or classes, as labelColumns gives them) among them, for when the column `next` takes their place. */
+function samplesWithLabels(dataset, labels, next) {
+  if (!labels || labels.name.normalize("NFC") === next) return dataset.samples;
+  const there = tableColumn(dataset, labels.name);
+  if (there && sameLabels(labels.values, there)) return dataset.samples;
+  const name = freeName(labels.name, new Set(["id", "role", next, ...(dataset.samples?.names ?? [])]));
+  return withColumns(dataset.samples, samplesCall(() => sampleTable([{ name, values: labels.values }], dataset.ids)));
 }
 
 /** `dataset` with the columns of `added`, a table of its rows. `hint`: how to avoid a name that is there already. */
@@ -622,7 +684,7 @@ export const datasets = {
   fromJSON(json) {
     return Dataset.fromStudy(json);
   },
-  /** A copy with class labels (a list, or a function of each row; see datasetWithClasses). */
+  /** A copy with class labels (a list, a function of each row, or the name of a column; see datasetWithClasses). */
   withClasses(dataset, labels, options) {
     return datasetWithClasses(dataset, labels, options);
   },
@@ -2047,9 +2109,9 @@ export function fitSteps(...args) {
 const GROUP_CENTER_DEFAULTS = { mode: "within", pooledScale: false, unseenGroup: "error" };
 const GROUP_CENTER_CHOICES = { mode: ["within", "centroid"], unseenGroup: ["error", "centroid"] };
 
-/** The group labels of a call: `groups` given, else the dataset's own. */
+/** The group labels of a call: `groups` given (a list, the name of a column, or true), else the dataset's own. */
 function groupLabels(dataset, groups, what) {
-  const labels = groups ?? dataset.groups;
+  const labels = labelsOf(dataset, groups, "groups") ?? dataset.groups;
   if (labels === null || labels === undefined) return null;
   const list = Array.from(labels);
   if (list.length !== dataset.rows || !(list.every((g) => typeof g === "string" && g !== "") || list.every((g) => typeof g === "number" && Number.isFinite(g)))) {
@@ -2073,7 +2135,8 @@ class GroupCenterTemplate {
 
   /**
    * Learn each group's mean (and the pooled scale) from the rows of
-   * `dataset`; `groups`: one label per row (default dataset.groups).
+   * `dataset`; `groups`: one label per row, or the name of a column
+   * (default dataset.groups).
    */
   fit(...args) {
     const run = async function (dataset, { groups } = {}) {
@@ -2160,7 +2223,8 @@ class FittedGroupCenter {
  * "centroid" minus the centroid of the group means; pooledScale divides by
  * the pooled within-group standard deviation; unseenGroup "centroid" lets a
  * group absent from calibration use the centroid. Groups are given
- * explicitly, as dataset.groups or { groups }, at fit and at transform.
+ * explicitly, as dataset.groups or { groups } (a list, or the name of a
+ * column that both datasets have), at fit and at transform.
  */
 export const groupCenter = (options = {}) => new GroupCenterTemplate(options);
 
@@ -4077,7 +4141,9 @@ export function regressionStatistics(...args) {
       if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of regressionStatistics (${STATISTICS_OPTIONS.join(", ")}).`);
       if (value === undefined || value === null) continue;
       if (LABEL_OPTIONS.includes(name)) {
-        const labels = labelList(value, name, name === "responseNames" ? observed.cols : observed.rows);
+        // (Text is one label, as before, for one row: a column is named where there are more.)
+        const list = name !== "responseNames" && reference instanceof Dataset && observed.rows > 1 ? namedLabels(reference, value, name) : value;
+        const labels = labelList(list, name, name === "responseNames" ? observed.cols : observed.rows);
         if (labels) resolved[name] = labels;
       } else if (name === "confidence") {
         if (typeof value !== "number" || !(value > 0 && value < 1)) throw new PatworksError("INVALID_OPTION", `confidence must be a number between 0 and 1 (exclusive); got ${value}.`);
@@ -7199,8 +7265,8 @@ export function kernelTwoSampleTest(...args) {
     let counts = [Array(a.rows).fill(1), Array(b.rows).fill(1)];
     if (useIds) {
       const coded = [
-        [o.referenceSpecimenIds, a.rows],
-        [o.newSpecimenIds, b.rows],
+        [namedLabels(reference, o.referenceSpecimenIds, "referenceSpecimenIds"), a.rows],
+        [namedLabels(incoming, o.newSpecimenIds, "newSpecimenIds"), b.rows],
       ].map(([labels, rows]) => {
         const c = adaptationLabelCodes(labels, rows, "specimen IDs", "patworks:monitoring:KernelSpecimens");
         if (!c.codes) throw adaptationFail("patworks:monitoring:KernelSpecimens", `Supply one specimen ID per row (${rows} rows, ${c.size} IDs).`);
@@ -10517,9 +10583,11 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  *   direction              "auto" (from the returned scoring), "minimize"
  *                          or "maximize" (required for a bare number)
  *   seed                   of the shuffles (MATLAB's mt19937ar; default 2300)
- *   exchangeabilityBlocks  one label per row: shuffle within blocks only
- *   groups                 one label per row, or true for the dataset's
- *                          groups: whole groups move together
+ *   exchangeabilityBlocks  one label per row, or the name of a column:
+ *                          shuffle within blocks only
+ *   groups                 one label per row, the name of a column, or true
+ *                          for the dataset's groups: whole groups move
+ *                          together
  *   permutations           row orders to use instead (0-based, one list of
  *                          all rows each)
  *   returnPermutations     keep the row orders used (default false)
@@ -10548,15 +10616,8 @@ export function permutationTest(...args) {
     if (!dataset.y.every(Number.isFinite)) throw workflowError("patworks:modelSelection:ResponseSize", "Y must contain finite responses or labels in sample rows.");
     const exchangeId = "patworks:modelSelection:PermutationExchangeability";
     const labelMessage = "Group/block labels must contain one finite nonmissing label per row.";
-    const blocks = labelCodes(o.exchangeabilityBlocks, n, "exchangeabilityBlocks", exchangeId, labelMessage);
-    let groupLabels = o.groups;
-    if (groupLabels === true) {
-      if (!dataset.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
-      groupLabels = dataset.groups;
-    } else if (groupLabels === false) {
-      groupLabels = undefined;
-    }
-    const groups = labelCodes(groupLabels, n, "groups", exchangeId, labelMessage);
+    const blocks = labelCodes(namedLabels(dataset, o.exchangeabilityBlocks, "exchangeabilityBlocks"), n, "exchangeabilityBlocks", exchangeId, labelMessage);
+    const groups = labelCodes(o.groups === false ? undefined : labelsOf(dataset, o.groups, "groups"), n, "groups", exchangeId, labelMessage);
     requireEngine();
 
     let supplied = null;
@@ -10742,9 +10803,9 @@ const RANDOMIZATION_OPTIONS = ["groups", "loss", "tail", "numPermutations", "see
  * least as extreme as the observed mean difference. `reference`,
  * `predictionsA` and `predictionsB` are numbers, a dataset (its y) or
  * predictions, one response. options:
- *   groups           one label per sample naming its independent unit, or
- *                    true for the reference dataset's groups: replicate
- *                    scans flip together
+ *   groups           one label per sample naming its independent unit, the
+ *                    name of a column of the reference dataset, or true for
+ *                    its groups: replicate scans flip together
  *   loss             "squared" (default; compares RMSE) or "absolute" (MAE)
  *   tail             "both" (default), "left" (B smaller error) or "right"
  *   numPermutations  random patterns (default 1999, at least 99)
@@ -10770,12 +10831,8 @@ export function randomizationTest(...args) {
     if (withIds.some((m) => m.ids.some((id, i) => id !== withIds[0].ids[i]))) {
       throw new PatworksError("SHAPE_MISMATCH", "The reference and the predictions carry different ids, or the same ids in a different order; compare the same rows in the same order.");
     }
-    let labels = o.groups;
-    if (labels === true) {
-      if (!(reference instanceof Dataset) || !reference.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
-      labels = reference.groups;
-    }
-    const groups = labelCodes(labels, y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
+    if (o.groups === true && !(reference instanceof Dataset && reference.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
+    const groups = labelCodes(labelsOf(reference, o.groups, "groups"), y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
     const loss = o.loss ?? "squared";
     const tail = o.tail ?? "both";
     const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
@@ -10927,13 +10984,11 @@ const flag = (value, name) => {
 /**
  * Labels as text, one per row (strings, finite numbers or true/false, as
  * PATworks' identifiers: numbers written as "%.17g"); `true` takes the
- * dataset's groups.
+ * dataset's groups, a name that column.
  */
 function rowLabels(value, dataset, rows, name, id) {
-  if (value === true) {
-    if (!dataset?.groups) throw new PatworksError("NO_GROUPS", `${name}: true needs a dataset with groups.`);
-    return dataset.groups.slice();
-  }
+  if (value === true) return labelsOf(dataset, value, name).slice();
+  value = namedLabels(dataset, value, name);
   const list = value !== null && typeof value === "object" && typeof value.length === "number" ? Array.from(value) : null;
   const kinds = new Set(list?.map((v) => typeof v));
   if (!list || list.length !== rows || kinds.size !== 1 || !["string", "number", "boolean"].includes([...kinds][0]) || list.some((v) => (typeof v === "number" && !Number.isFinite(v)) || (typeof v === "string" && !v.trim()))) {
@@ -10973,7 +11028,7 @@ function sortedCodes(list) {
 //   await pw.crossValidate(template, cal, { foldIds: design.foldIds });   // a partition
 //   await pw.crossValidate(template, cal, { splits: await pw.makeSplits(cal.rows, { method: "time" }) });
 
-const MAKE_SPLITS_OPTIONS = ["method", "numFolds", "blockSize", "foldIds", "groups", "labels", "classes", "seed", "testFraction", "numRepeats", "initialTrainSize", "testSize", "gap"];
+const MAKE_SPLITS_OPTIONS = ["method", "numFolds", "blockSize", "foldIds", "groups", "labels", "classes", "seed", "testFraction", "numRepeats", "initialTrainSize", "testSize", "gap", "orderBy"];
 const MAKE_SPLITS_METHODS = ["kfold", "random", "group", "stratified", "contiguous", "venetian", "loo", "predefined", "holdout", "time", "group-time"];
 
 /** A split error with its PATworks id (INVALID_SPLIT; aliases INVALID_OPTION). */
@@ -11009,6 +11064,19 @@ function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitS
     if (!codes.has(v)) codes.set(v, codes.size);
     return codes.get(v);
   });
+}
+
+/** The rows of `dataset` in the order of the column called `name`: { name, rows, cutTies(splits) }, the last a warning where equal entries lie on both sides of a cut. */
+function rowOrder(dataset, name) {
+  const column = findColumn(dataset, name);
+  requireEntries(dataset, column);
+  const rows = samplesCall(() => orderOf(column));
+  const cutTies = (splits) => {
+    const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (column.values[trainIndices.at(-1)] === column.values[testIndices[0]] ? [{ k, text: entryText(column, testIndices[0]) }] : []));
+    if (!tied.length) return [];
+    return [`Split${tied.length > 1 ? "s" : ""} ${someOf(tied.map(({ k, text }) => `${k + 1} (${text})`))}: the last training rows and the first test rows have the same ${column.name}, so which came first is not known; they stand as in the dataset.`];
+  };
+  return { name: column.name, rows, cutTies };
 }
 
 /** A whole number option of makeSplits (its arguments block). */
@@ -11069,7 +11137,7 @@ function splitDesign(design, n) {
  * Port of patworks.modelSelection.makeSplits: training and test rows of
  * every split of a design over the rows 0..n-1 (`n` a row count, or a
  * dataset: then `groups: true` and `labels: true` take its groups and
- * classes). options (PATworks' names in camelCase; MATLAB's capitals too):
+ * classes, and text names a column of it). options (PATworks' names in camelCase; MATLAB's capitals too):
  *   method          "kfold" (default; "random" the same), "group" (needs
  *                   groups), "stratified" (needs labels), "venetian",
  *                   "contiguous", "loo", "predefined" (foldIds), "holdout",
@@ -11087,11 +11155,18 @@ function splitDesign(design, n) {
  *   blockSize       "venetian": rows per blind (default 1)
  *   testFraction    "holdout": share of rows or groups tested (default 0.2)
  *   initialTrainSize, testSize, gap   "time" and "group-time" windows
+ *   orderBy         "time" and "group-time", which take the rows as they
+ *                   stand for their order in time: the name of the column of
+ *                   a dataset (times, numbers, or text such as run names) to
+ *                   put them in order by first. The rows of the splits are
+ *                   still positions in the dataset as given. Not in PATworks.
  * Returns { method, numFolds (the folds drawn per repeat; null for
  * "holdout"), seed, splits: [{ trainIndices, testIndices,
  * gapIndices? ("group-time"), repeat?, fold? (numRepeats > 1) }],
  * testCounts, isPartition, foldIds } with 0-based rows, folds and repeats;
- * foldIds (the split that tests each row) only for a partition, else null.
+ * foldIds (the split that tests each row) only for a partition, else null;
+ * with orderBy also orderBy (the column) and warnings (equal entries on both
+ * sides of a cut).
  * Pass { foldIds: design.foldIds } to crossValidate and the searches, or
  * { splits: design } to crossValidate for any design.
  */
@@ -11131,7 +11206,7 @@ export function makeSplits(...args) {
     const initialTrainSize = timeSize(o.initialTrainSize, "initialTrainSize");
     const testSize = timeSize(o.testSize, "testSize");
     const fromDataset = (value, name, own) => {
-      if (value !== true) return value;
+      if (value !== true) return namedLabels(dataset, value, name);
       if (!dataset) throw new PatworksError("INVALID_OPTION", `${name}: true takes the dataset's ${own}; give makeSplits a dataset, or one label per row.`);
       const got = own === "groups" ? dataset.groups : dataset.classes;
       if (!got) throw new PatworksError("INVALID_OPTION", `${name}: true needs a dataset with ${own}.`);
@@ -11145,8 +11220,16 @@ export function makeSplits(...args) {
       }
       labels = classes;
     }
-    const groupCodes = splitCodes(fromDataset(o.groups, "groups", "groups"), n, "Groups");
-    const labelCodes = splitCodes(labels, n, "Labels");
+    let order = null;
+    if (o.orderBy !== undefined) {
+      if (!["time", "group-time"].includes(method)) throw new PatworksError("INVALID_OPTION", `orderBy puts the rows in order for method "time" or "group-time"; method "${method}" does not use it.`);
+      if (!dataset) throw new PatworksError("INVALID_OPTION", "orderBy names a column of a dataset; give makeSplits the dataset, not a row count.");
+      order = rowOrder(dataset, o.orderBy);
+    }
+    // The design is made on the rows in that order.
+    const ordered = (codes) => (order && codes ? stableCodes(order.rows.map((row) => codes[row])) : codes);
+    const groupCodes = ordered(splitCodes(fromDataset(o.groups, "groups", "groups"), n, "Groups"));
+    const labelCodes = ordered(splitCodes(labels, n, "Labels"));
     let foldCodes = null;
     let foldLocks = null;
     if (o.foldIds !== undefined && o.foldIds !== null && !(Array.isArray(o.foldIds) && !o.foldIds.length)) {
@@ -11180,7 +11263,17 @@ export function makeSplits(...args) {
         ),
       );
     } catch (error) {
+      if (order && /InvalidGroupTimeOrder/.test(error?.message ?? "")) {
+        const id = "patworks:modelSelection:InvalidGroupTimeOrder";
+        throw splitError(id, `In the order of ${order.name} the rows of one group are not together: another group lies between them. "group-time" needs one run of rows per group; "time" splits by row.`);
+      }
       throw splitEngineError(error);
+    }
+    if (order) {
+      const placed = (list) => list.map((k) => order.rows[k]);
+      const testCounts = new Array(n);
+      out.testCounts.forEach((count, k) => (testCounts[order.rows[k]] = count));
+      out = { ...out, testCounts, splits: out.splits.map((s) => ({ ...s, train: placed(s.train), test: placed(s.test), ...(s.gap ? { gap: placed(s.gap) } : {}) })) };
     }
     const splits = out.splits.map((s) => ({
       trainIndices: s.train,
@@ -11204,6 +11297,7 @@ export function makeSplits(...args) {
       testCounts: out.testCounts,
       isPartition,
       foldIds,
+      ...(order ? { orderBy: order.name, warnings: order.cutTies(splits) } : {}),
     });
   };
   return viaExtras(run, this, args);
@@ -11588,14 +11682,11 @@ function plsdaPathSplits(dataset, options, names) {
   return { split: { method: "splits", numSplits: design.splits.length }, foldIds: null, design };
 }
 
-/** checkSplitGroups: no split may put one group (Groups; true for the dataset's) in training and test; `takes` names the caller's design options. */
+/** checkSplitGroups: no split may put one group (Groups; true for the dataset's, or the name of a column) in training and test; `takes` names the caller's design options. */
 function checkSplitGroups(dataset, groups, splits, takes = "foldIds or splits") {
   if (groups === undefined || groups === null || groups === false) return;
-  let codes;
-  if (groups === true) {
-    if (!dataset.groups) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
-    codes = dataset.groups;
-  } else codes = Array.from(splitCodes(groups, dataset.rows, "Groups") ?? []);
+  const labels = labelsOf(dataset, groups, "groups", "INVALID_OPTION");
+  const codes = groups === true ? labels : Array.from(splitCodes(labels, dataset.rows, "Groups") ?? []);
   splits.forEach((s, k) => {
     const test = new Set(s.testIndices.map((i) => codes[i]));
     if (s.trainIndices.some((i) => test.has(codes[i]))) {
@@ -11738,8 +11829,8 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
 }
 
 /**
- * screenPLS's folds with Groups (`groups`: one label per row, or true for
- * the dataset's): without split options, venetian folds over whole groups,
+ * screenPLS's folds with Groups (`groups`: one label per row, the name of a
+ * column, or true for the dataset's): without split options, venetian folds over whole groups,
  * min(5, groups) of them (runScreen's default); with them, an error if a
  * fold puts one group in training and test (checkSplitGroups).
  */
@@ -11749,8 +11840,7 @@ async function screenFolds(dataset, splitOptions, groups) {
   let plan;
   if (given) plan = workflowFolds(dataset, splitOptions);
   else {
-    const labels = groups === true ? dataset.groups : groups;
-    if (!labels) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+    const labels = labelsOf(dataset, groups, "groups", "INVALID_OPTION");
     const count = new Set(Array.from(splitCodes(labels, dataset.rows, "Groups") ?? [])).size;
     const design = await makeSplits(dataset.rows, { method: "venetian", numFolds: Math.min(5, count), groups: labels });
     plan = workflowFolds(dataset, { foldIds: design.foldIds });
@@ -11888,7 +11978,7 @@ function workflowMetrics(truth, predicted, label) {
  * dataset it was fitted on. options:
  *   test             an external test dataset (references needed)
  *   crossValidation  a crossValidate result (also with splits)
- *   groups           calibration group per row (true: the dataset's), counted only
+ *   groups           calibration group per row (true: the dataset's; or the name of a column), counted only
  *   confidence       of the T² and Q triage limits (0.95)
  *   responseUnits, axisUnits   recorded in data (default: the dataset's)
  *   prettyJSON       indent the JSON text (true)
@@ -11948,9 +12038,7 @@ export function summarizeWorkflow(...args) {
     };
     let numGroups = 0;
     if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
-      const g = o.groups === true ? calibration.groups : o.groups;
-      if (!g) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
-      numGroups = new Set(Array.from(g)).size;
+      numGroups = new Set(Array.from(labelsOf(calibration, o.groups, "groups", "INVALID_OPTION"))).size;
     }
     const axis = Array.from(calibration.axis);
     const data = {
@@ -12166,7 +12254,7 @@ const CONFORMAL_OPTIONS = ["coverage", "method", "calibrationFraction", "seed", 
 function conformalOptions(options) {
   const o = workflowOptions("splitConformal", options, CONFORMAL_OPTIONS);
   const groups = o.groups ?? false;
-  if (typeof groups !== "boolean") throw new PatworksError("INVALID_OPTION", "groups of splitConformal must be true (keep each group of the dataset on one side of the split) or false.");
+  if (typeof groups !== "boolean" && !(typeof groups === "string" && groups.trim())) throw new PatworksError("INVALID_OPTION", "groups of splitConformal must be true (keep each group of the dataset on one side of the split), the name of a column that says the groups, or false.");
   return Object.freeze({
     coverage: probability(o.coverage ?? 0.95, "coverage"),
     method: oneOf(o.method ?? "marginal", "method", ["marginal", "joint"]),
@@ -12191,9 +12279,9 @@ function conformalOptions(options) {
  * of the m calibration scores (infinite when that exceeds m, e.g. below 19
  * scores at 0.95). Options: coverage (0.95), method ("marginal"; "joint"
  * scales by the training responses' SD, the same interval for one
- * response), calibrationFraction (0.25), seed (2300), groups (false; true
- * keeps each group of the dataset on one side of the split and scores each
- * calibration group by its largest residual).
+ * response), calibrationFraction (0.25), seed (2300), groups (false; true,
+ * or the name of a column, keeps each group of the dataset on one side of the
+ * split and scores each calibration group by its largest residual).
  *
  * The coverage holds on average over calibration sets when the calibration
  * rows (or groups) and the new samples are exchangeable: drawn from the same
@@ -12221,10 +12309,7 @@ class ConformalTemplate {
     if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "fit needs a dataset.");
     checkInput(planOf(this.template, "splitConformal"), dataset, { response: true });
     let codes = new Uint32Array(0);
-    if (this.options.groups) {
-      if (!dataset.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
-      codes = stableCodes(dataset.groups);
-    }
+    if (this.options.groups) codes = stableCodes(labelsOf(dataset, this.options.groups, "groups"));
     await extras();
     let mask;
     try {
@@ -12244,8 +12329,9 @@ class ConformalTemplate {
   /**
    * Fit the template on `training` and calibrate on `calibration` (rows the
    * point model never sees). calibrationGroups: labels per calibration row
-   * (or true for its groups) to score whole groups; with the template's
-   * groups: true, both datasets' groups are used and must not overlap.
+   * (true for its groups, or the name of a column) to score whole groups;
+   * with groups set in the template, those of both datasets are used and must
+   * not overlap.
    */
   fitCalibration(...args) {
     return viaCopies(this.#fitCalibration, this, args);
@@ -12260,11 +12346,12 @@ class ConformalTemplate {
     if (!sameAxis(training.axis, calibration.axis)) throw uncertaintyError("patworks:estimator:FeatureMismatch", "Proper training and calibration widths must agree.");
     let calGroups = null;
     if (this.options.groups) {
-      if (!training.groups || !calibration.groups) throw new PatworksError("NO_GROUPS", "groups: true needs training and calibration datasets with groups.");
+      const { groups } = this.options;
+      if (groups === true && (!training.groups || !calibration.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs training and calibration datasets with groups.");
       if (o.calibrationGroups !== undefined) throw uncertaintyError("patworks:regression:WorkflowGroups", "Supply calibration groups directly or through the template's groups option, not both.");
-      const trainSet = new Set(training.groups);
-      if (calibration.groups.some((g) => trainSet.has(g))) throw uncertaintyError("patworks:regression:ConformalGroupLeakage", "Proper training and calibration groups must be disjoint.");
-      calGroups = calibration.groups;
+      const trainSet = new Set(labelsOf(training, groups, "groups").map(String));
+      calGroups = labelsOf(calibration, groups, "groups").map(String);
+      if (calGroups.some((g) => trainSet.has(g))) throw uncertaintyError("patworks:regression:ConformalGroupLeakage", "Proper training and calibration groups must be disjoint.");
     } else if (o.calibrationGroups !== undefined) {
       calGroups = rowLabels(o.calibrationGroups, calibration, calibration.rows, "calibrationGroups", "patworks:regression:WorkflowGroups");
     }
@@ -12866,11 +12953,7 @@ function bootstrapSettings(kind, o, dataset) {
   }
   let labels = null;
   if (o.groups !== undefined && o.groups !== null && o.groups !== false) {
-    let list = o.groups;
-    if (list === true) {
-      if (!dataset.groups) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
-      list = dataset.groups;
-    }
+    const list = labelsOf(dataset, o.groups, "groups");
     const values = list && typeof list.length === "number" ? Array.from(list) : null;
     const kinds = new Set(values?.map((v) => typeof v));
     if (!values || values.length !== dataset.rows || kinds.size !== 1 || !["string", "number", "boolean"].includes([...kinds][0]) || values.some((v) => (typeof v === "number" && !Number.isFinite(v)) || v === "")) {
@@ -12983,7 +13066,7 @@ function runLatentBootstrap(kind, loop, steps, components, scale, dataset, setti
  *   resample        "samples", "groups" (whole groups), "moving-block"
  *                   (circular blocks of consecutive rows), "wild-rademacher"
  *                   or "wild-mammen" (responses yhat + v e)
- *   groups          one label per row, or true for the dataset's groups
+ *   groups          one label per row, the name of a column, or true for the dataset's groups
  *   blockLength     rows per block (default round(n^(1/3)), 2..n-1)
  *   queryX          a dataset of new spectra on the same axis
  *   quantities      any of "loadings", "weights", "reg", "vip", "scores"
@@ -13109,22 +13192,30 @@ function checkClasses(classes, rows) {
  * row, called with { id, role, reference, group, position } (reference is
  * the numeric response y). null removes them. options: { name } names the
  * labels (a non-empty string, default "class").
+ * `labels` may be the name of a column (Dataset.column): its entries become
+ * the classes, under its name; a number column must hold whole numbers.
+ * Classes that were there stay as a column of `samples`.
  */
 function datasetWithClasses(dataset, labels, options = {}) {
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "withClasses needs a dataset.");
   onlyOptions("withClasses()", options, ["name"]);
-  const { name = "class" } = options;
+  const column = typeof labels === "string" ? findColumn(dataset, labels) : null;
+  const { name = column?.name ?? "class" } = options;
   if (typeof name !== "string" || name === "") throw new PatworksError("INVALID_OPTION", `name of withClasses() must be a non-empty string; got ${shown(name)}.`);
+  if (column) {
+    const before = dataset.classes ? labelColumns(dataset).at(-1) : null;
+    return new Dataset({ ...dataset, classes: Array.from(entryLabels(dataset, column)), className: name, samples: samplesWithLabels(dataset, before, name.normalize("NFC")) });
+  }
   if (labels === null) return new Dataset({ ...dataset, classes: null, className: null });
   const list =
     typeof labels === "function"
       ? dataset.ids.map((id, position) =>
           labels({ id, role: dataset.roles[position], reference: dataset.y[position], group: dataset.groups?.[position] ?? null, position }),
         )
-      : labels && typeof labels.length === "number" && typeof labels !== "string"
+      : labels && typeof labels.length === "number"
         ? Array.from(labels)
         : null;
-  if (!list) throw new PatworksError("INVALID_OPTION", "withClasses needs a list of labels or a function of each row.");
+  if (!list) throw new PatworksError("INVALID_OPTION", "withClasses needs a list of labels, a function of each row, or the name of a column.");
   return new Dataset({ ...dataset, classes: list, className: name });
 }
 
@@ -15308,7 +15399,7 @@ export function pairedClassifierComparison(...args) {
       const dataset = options.dataset;
       let specimens = null;
       if (options.specimenIds !== undefined) {
-        specimens = Array.from(options.specimenIds ?? [], (s) => (typeof s === "number" ? matlabNumberLabel(s) : String(s)));
+        specimens = Array.from(namedLabels(dataset, options.specimenIds, "specimenIds") ?? [], (s) => (typeof s === "number" ? matlabNumberLabel(s) : String(s)));
         if (specimens.length !== dataset?.rows) throw vfail("patworks:metrics:PairIdentity", "Supply one specimen id per row of options.dataset.");
       }
       baseline = validationEvidence(a, dataset, specimens);
@@ -15536,8 +15627,8 @@ const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joi
  * p) components per split, a pipeline refits every step on each training
  * subset (a step that reads the dataset's groups gets those of the subset);
  * a split that cannot be fitted is skipped (failedSplits).
- * `groups`: true (the dataset's groups) or one label per row (at least 4
- * groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
+ * `groups`: true (the dataset's groups), the name of a column or one label
+ * per row (at least 4 groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
  * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
  * than PATworks draws.
  *
@@ -15583,8 +15674,7 @@ export function mccvOutlierMap(...args) {
     }
     let groups = null;
     if (options.groups !== undefined && options.groups !== null && options.groups !== false) {
-      const labels = options.groups === true ? dataset.groups : Array.from(options.groups, (g) => (typeof g === "number" ? matlabNumberLabel(g) : String(g)));
-      if (!labels) throw new PatworksError("NO_GROUPS", "groups: true needs a dataset with groups.");
+      const labels = Array.from(labelsOf(dataset, options.groups, "groups"), (g) => (typeof g === "number" ? matlabNumberLabel(g) : String(g)));
       if (labels.length !== dataset.rows) throw vfail("patworks:outliers:GroupMismatch", `Groups must have one entry per sample (${dataset.rows}).`);
       const codes = new Map();
       groups = labels.map((g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
@@ -17278,7 +17368,7 @@ function variableSelectorStep(name, op, options, allowed, booleans) {
   onlyOptions(`${name}()`, options, allowed, booleans);
   requireFiniteNumbers(`${name}()`, options);
   if (options.groupField !== undefined && typeof options.groupField !== "string") {
-    throw new PatworksError("INVALID_OPTION", `groupField of ${name}() must be the name of the dataset's groups (text), or "" for rows.`);
+    throw new PatworksError("INVALID_OPTION", `groupField of ${name}() must be the name of a column of the dataset (text), or "" for rows.`);
   }
   return Object.freeze({ op, version: 1, ...options });
 }
@@ -17296,8 +17386,8 @@ function variableSelectorStep(name, op, options, allowed, booleans) {
  * seeds the private stream (the same seed gives the same rounds here, not
  * PATworks' rounds: MATLAB's randperm(n, k) is not reproduced, for any
  * sampleFraction);
- * `groupField` (the dataset's groupName) draws whole groups and puts each in
- * one inner fold; `returnSamples` keeps the rows drawn per round. In
+ * `groupField` (the name of a column: the dataset's groups or another) draws
+ * whole groups and puts each in one inner fold; `returnSamples` keeps the rows drawn per round. In
  * crossValidate it is refitted on every training fold.
  */
 export function carsSelector(options = {}) {
@@ -17329,26 +17419,48 @@ export function spaSelector(options = {}) {
 }
 
 /**
- * The rows' group codes (groupCodes) for selector steps with a groupField,
- * which must name the dataset's groups; undefined when no step draws groups.
+ * The rows' group codes (as groupCodes) for selector steps with a groupField:
+ * the dataset's groups, or another column; undefined when no step draws
+ * groups. The steps of a chain get one list of codes, so a second column, or
+ * a step that reads the dataset's groups beside another column, is refused.
  */
 function selectorGroupCodes(steps, dataset) {
-  const grouped = [];
+  const own = dataset.groups ? (dataset.groupName ?? "group") : null;
+  const columns = new Map();
+  let drawn = false;
+  let ownReader = null;
   walkSteps(steps, (step) => {
     const s = canonicalStep(step);
-    if (s.groupField && declared(s).item === "selector") grouped.push(s);
+    const { item, rows } = declared(s);
+    if (!s.groupField || item !== "selector") {
+      if (rows.length && item !== "composite") ownReader ??= s.op;
+      return;
+    }
+    const { op, groupField: field } = s;
+    drawn = true;
+    if (field === own) {
+      ownReader ??= op;
+      return;
+    }
+    let column;
+    try {
+      column = findColumn(dataset, field);
+    } catch (error) {
+      if (error.code !== "NO_COLUMN") throw error;
+      const id = op === "MCUVESelector" ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
+      const known = dataset.samples ? ` Its columns are ${someOf(error.details.columns)}.` : "";
+      if (!own) throw new PatworksError("NO_GROUPS", `Supply row-aligned training group labels (${field}): this dataset has no groups.${known} (${id})`, { id });
+      throw new PatworksError("INVALID_OPTION", `groupField "${field}" is not this dataset's groups (they are called "${own}").${known} (${id})`, { id });
+    }
+    columns.set(column.name, { op, column });
   });
-  if (!grouped.length) return undefined;
-  for (const { op, groupField: field } of grouped) {
-    const id = op === "MCUVESelector" ? "patworks:featureSelection:MonteCarloGroups" : "patworks:featureSelection:CARSGroups";
-    if (!dataset.groups) {
-      throw new PatworksError("NO_GROUPS", `Supply row-aligned training group labels (${field}): this dataset has no groups. (${id})`, { id });
-    }
-    if (field !== (dataset.groupName ?? "group")) {
-      throw new PatworksError("INVALID_OPTION", `groupField "${field}" is not this dataset's groups (they are called "${dataset.groupName ?? "group"}"). (${id})`, { id });
-    }
+  if (!drawn) return undefined;
+  if (!columns.size) return groupCodes(dataset);
+  const [[name, { op, column }], other] = columns;
+  if (other || ownReader) {
+    throw new PatworksError("INVALID_OPTION", `Steps that are fitted together read one column of groups: ${op} reads "${name}", ${other ? `${other[1].op} "${other[0]}"` : `${ownReader} the dataset's groups${own ? ` ("${own}")` : ""}`}. Make one column the groups of the dataset with withGroups(), and name it in every groupField.`);
   }
-  return groupCodes(dataset);
+  return stableCodes(entryLabels(dataset, column));
 }
 
 /** A number of the engine's selector JSON: null is NaN, "Infinity" / "-Infinity" infinite. */
@@ -18713,15 +18825,15 @@ function withoutNuisance(step, matrices) {
 }
 
 /**
- * chainPayload with the rows' group codes: the selectors' groupField is
- * checked against the dataset's groups first (NO_GROUPS / INVALID_OPTION, as
- * crossValidate's), then every step gets the dataset's groups (selectors
- * draw by them only when their groupField is set; GLSW mode "grouped"
- * without xExternal groups the rows by them).
+ * chainPayload with the rows' group codes: of the column the selectors'
+ * groupField names (looked up first: NO_GROUPS / INVALID_OPTION, as
+ * crossValidate's), else of the dataset's groups (selectors draw by them only
+ * when their groupField is set; GLSW mode "grouped" without xExternal groups
+ * the rows by them).
  */
 function chainPayloadWithGroups(steps, dataset) {
-  selectorGroupCodes(steps, dataset);
-  return { ...chainPayload(steps, dataset), codes: groupCodes(dataset) };
+  const codes = selectorGroupCodes(steps, dataset) ?? groupCodes(dataset);
+  return { ...chainPayload(steps, dataset), codes };
 }
 
 /** Fit a chain (selectors, filters; its chainPayloadWithGroups) on `dataset` with the responses `y`: the extras module's SupervisedPreprocessor. */
@@ -19870,8 +19982,8 @@ class FittedMultiBlock {
  * Members are model steps or pipelines (two or more); fit(dataset) fits each
  * on the same rows. Options: method ("mean" | "median"), weights (fixed,
  * nonnegative), cvWeighting (weights 1/MSE of out-of-fold predictions over
- * numWeightFolds = 3 shuffled folds, seed 2300; with groups: true whole
- * groups of the dataset stay together).
+ * numWeightFolds = 3 shuffled folds, seed 2300; with groups: true, or the
+ * name of a column, whole groups of the dataset stay together).
  */
 export function predictionEnsemble(members, options = {}) {
   const f = "predictionEnsemble()";
@@ -19892,7 +20004,7 @@ export function predictionEnsemble(members, options = {}) {
     weights = Object.freeze(scaled.map((v) => v / total));
   }
   regressorFlag(f, "cvWeighting", o.cvWeighting);
-  regressorFlag(f, "groups", o.groups);
+  if (typeof o.groups !== "string") regressorFlag(f, "groups", o.groups);
   if ((o.cvWeighting && weights) || (method === "median" && (o.cvWeighting || weights))) {
     throw regressorFailure("patworks:regression:EnsembleWeights", "Choose median, fixed weights or CV weights without contradictory settings.");
   }
@@ -19924,12 +20036,13 @@ class EnsembleTemplate {
     let cvErrors = null;
     let weightFoldIds = null;
     if (o.cvWeighting) {
-      const names = o.groups ? dataset.groupNames() : [];
+      const grouped = typeof o.groups === "string" ? dataset.withGroups(o.groups) : dataset;
+      const names = o.groups ? grouped.groupNames() : [];
       if (o.groups && !names.length) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
       const units = o.groups ? names.length : dataset.rows;
       if (units < 2) throw regressorFailure("patworks:regression:EnsembleGroups", "Weight validation needs at least two samples/groups.");
       const unitFolds = engineCall("INVALID_SPLIT", () => engine.makeFoldIds(units, "kfold", Math.min(o.numWeightFolds, units), 1, o.seed));
-      weightFoldIds = o.groups ? Array.from(dataset.groups, (g) => unitFolds[names.indexOf(g)]) : Array.from(unitFolds);
+      weightFoldIds = o.groups ? Array.from(grouped.groups, (g) => unitFolds[names.indexOf(g)]) : Array.from(unitFolds);
       cvErrors = [];
       for (const m of this.members) {
         const values = await outOfFold(m, dataset, weightFoldIds);
@@ -21433,8 +21546,7 @@ export function selectionStability(...args) {
     const xAxis = stabilityAxis(meta.metadata, p, dataset.axis);
     // unwrapData: a dataset's axis is the metadata's XAxis unless one is given.
     const contextMetadata = meta.metadata.xAxis === undefined && meta.metadata.XAxis === undefined ? Object.freeze({ ...meta.metadata, xAxis: Object.freeze(xAxis.slice()) }) : meta.metadata;
-    const groupLabels = o.groups === true ? dataset.groups : o.groups === false ? null : o.groups ?? null;
-    if (o.groups === true && !dataset.groups) throw new PatworksError("INVALID_OPTION", "groups: true needs a dataset with groups.");
+    const groupLabels = o.groups === false ? null : labelsOf(dataset, o.groups, "groups", "INVALID_OPTION");
     const groups = groupLabels ? selectionLabelCodes(groupLabels, n, "Groups", "patworks:modelSelection:StabilityGroups").codes : null;
     const bands = o.bandGroups !== undefined ? selectionLabelCodes(o.bandGroups, p, "BandGroups", "patworks:modelSelection:StabilityBandGroups") : null;
     let resamples;
@@ -22209,8 +22321,8 @@ async function runScreen(task, stages, components, dataset, options = {}) {
   // Groups (model-selection completions section): venetian folds on them by default, else checked.
   const folds = await namingSplitSeed(() => task.folds(dataset, splitOptions, o.groups), o.splitSeed);
   const nComp = counts.length;
-  // A groupField that names other groups is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
-  if (dataset.groups) selectorGroupCodes([...checked], dataset);
+  // A groupField that names no column is a mistake of the call; without any groups each such pipeline fails, as in runScreen.
+  const drawn = dataset.groups || dataset.samples ? selectorGroupCodes([...checked], dataset) : undefined;
   const { json, data: nuisance, shapes } = chainPayload(pipes.map((pipe) => pipe.steps), dataset, true);
   let screen;
   try {
@@ -22222,7 +22334,7 @@ async function runScreen(task, stages, components, dataset, options = {}) {
       model,
       weights: weights ?? new Float64Array(0),
       // GroupCenter, GLSW and the selectors with a groupField read the rows' groups (sliced per fold in the engine, as runScreen slices Metadata).
-      groups: pipes.some((pipe) => pipe.steps.some((s) => declared(s).rows.length)) ? groupCodes(dataset) : new Uint32Array(0),
+      groups: pipes.some((pipe) => pipe.steps.some((s) => declared(s).rows.length)) ? (drawn ?? groupCodes(dataset)) : new Uint32Array(0),
       nuisance: [nuisance, shapes],
     });
   } catch (error) {
