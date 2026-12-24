@@ -360,28 +360,42 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
-/// PATworks `HampelFilter.applyFilter` on one row: the moving median and
-/// median absolute deviation over `window` variables (`movmedian` and
-/// `movmad` with `Endpoints="shrink"`), a value replaced by the median when
-/// it lies more than `max(min_deviation, threshold * 1.4826 * MAD)` from it.
+/// PATworks `HampelFilter.applyFilter` on one row: a value replaced by the
+/// local median where [`hampel_points`] finds it.
 pub fn hampel(row: &[f64], window: usize, threshold: f64, min_deviation: f64, out: &mut [f64]) {
+    out.copy_from_slice(row);
+    hampel_points(row, window, threshold, min_deviation, |j, centre, _| {
+        out[j] = centre;
+    });
+}
+
+/// The points of one row that the Hampel filter replaces, in order, as
+/// `found(column, local median, robust standard deviation)`: the moving
+/// median and median absolute deviation over `window` variables (`movmedian`
+/// and `movmad` with `Endpoints="shrink"`), and a point further than
+/// `max(min_deviation, threshold * 1.4826 * MAD)` from the median.
+pub fn hampel_points(
+    row: &[f64],
+    window: usize,
+    threshold: f64,
+    min_deviation: f64,
+    mut found: impl FnMut(usize, f64, f64),
+) {
     // 1 / Phi^-1(0.75), as in PATworks.
     const SCALE: f64 = 1.482602218505602;
     let half = window / 2;
     let p = row.len();
-    let mut buffer = Vec::with_capacity(window);
+    let mut buffer = Vec::with_capacity(window.min(p));
     for j in 0..p {
-        let (lo, hi) = (j.saturating_sub(half), (j + half).min(p - 1));
+        let (lo, hi) = (j.saturating_sub(half), j.saturating_add(half).min(p - 1));
         buffer.clear();
         buffer.extend_from_slice(&row[lo..=hi]);
         let centre = median(&mut buffer);
         buffer.iter_mut().for_each(|v| *v = (*v - centre).abs());
         let sigma = SCALE * median(&mut buffer);
-        out[j] = if (row[j] - centre).abs() > min_deviation.max(threshold * sigma) {
-            centre
-        } else {
-            row[j]
-        };
+        if (row[j] - centre).abs() > min_deviation.max(threshold * sigma) {
+            found(j, centre, sigma);
+        }
     }
 }
 

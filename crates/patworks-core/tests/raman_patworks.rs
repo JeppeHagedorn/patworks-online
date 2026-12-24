@@ -3,6 +3,7 @@
 //! independent NumPy reference on other data (raman_reference.json,
 //! tools/make_raman_reference.py).
 
+use patworks_core::baselines::{hampel, hampel_points};
 use patworks_core::cosmic_rays::{repair_group, GroupRepair, Method, Options};
 use patworks_core::detector_noise::{darks, transfer, Transfer, TransferOptions};
 use serde_json::Value;
@@ -859,4 +860,55 @@ fn detector_noise_refusals() {
         dark(&[1.0, f64::NAN], 2, 1, 9.0),
         "patworks:preprocessing:DetectorNoiseNonFinite"
     );
+}
+
+/// The band PATworks' test shows the filter cutting, and every point the
+/// NumPy reference finds; the step gives the same values.
+#[test]
+fn hampel_points_are_what_the_filter_replaces() {
+    let fixture = &load("raman_patworks.json")["hampel"];
+    let (x, _, p) = matrix(&fixture["X"]);
+    for case in load("raman_reference.json")["hampel"].as_array().unwrap() {
+        let row = case["row"].as_u64().unwrap() as usize;
+        let spectrum = &x[row * p..(row + 1) * p];
+        let o = &case["options"];
+        let window = o["window"].as_u64().unwrap_or(7) as usize;
+        let (threshold, least) = (
+            o["threshold"].as_f64().unwrap_or(3.0),
+            o["minDeviation"].as_f64().unwrap_or(0.0),
+        );
+        let mut filtered = spectrum.to_vec();
+        let mut found = Vec::new();
+        hampel_points(spectrum, window, threshold, least, |j, centre, sigma| {
+            filtered[j] = centre;
+            found.push((j, centre, sigma));
+        });
+        let mut step = vec![0.0; p];
+        hampel(spectrum, window, threshold, least, &mut step);
+        assert_eq!(step, filtered);
+        let expected = case["replaced"].as_array().unwrap();
+        assert_eq!(found.len(), expected.len());
+        for ((j, centre, sigma), e) in found.iter().zip(expected) {
+            assert_eq!(*j as u64, e["column"].as_u64().unwrap());
+            close(
+                "median",
+                *centre,
+                e["localMedian"].as_f64().unwrap(),
+                1e-15,
+                0.0,
+            );
+            close(
+                "sigma",
+                *sigma,
+                e["robustSigma"].as_f64().unwrap(),
+                1e-14,
+                0.0,
+            );
+        }
+        if row == 0 {
+            let apex = fixture["column"].as_u64().unwrap() as usize;
+            assert!(spectrum[apex] - step[apex] > fixture["cutByMoreThan"].as_f64().unwrap());
+            assert!(found.len() as u64 > fixture["replacedMoreThan"].as_u64().unwrap());
+        }
+    }
 }

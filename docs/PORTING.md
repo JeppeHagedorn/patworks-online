@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 149 ported, 55 partly ported, 0 in progress, 31 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 379).
+Summary: 151 ported, 55 partly ported, 0 in progress, 29 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 379).
 
 The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -41,7 +41,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `AsLS` | ported | high | easy |  |
 | `BandNormalizer` | ported | medium | easy |  |
 | `EMSC` | ported | high | easy | more design terms than variables refused (TooManyTerms) |
-| `HampelFilter` | ported | medium | easy | transform; despike details not returned |
+| `HampelFilter` | ported | medium | easy | transform as the step `pw.hampel()`; `despike` with every replaced point as `pw.hampelDespike()` |
 | `IndexSelector` | ported | core | easy |  |
 | `IntensityConverter` | ported | medium | easy |  |
 | `LinearBaseline` | ported | low | easy |  |
@@ -71,7 +71,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `DirectOrthogonalization` | partly ported | medium | moderate | `pw.directOrthogonalization`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines, `plsdaPathSearch` and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit pls/pcr/mlr candidates with it per fold; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); directions beyond the residual's rank removed as zero (PATworks: arbitrary) |
 | `EISC` | ported | low | moderate | one response column; without `constituentSpectra` refused before the classifiers and in `plsdaPathSearch` (`INVALID_STEP`: class labels, as PATworks) |
 | `EPO` | partly ported | high | moderate | `pw.epo` with `xExternal` / `externalSampleIDs` as step options (PATworks' fit metadata; no legacy `SampleIDs` fallback); pipeline step refitted on every training fold, the external spectra whole in each; in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines (fit, predict, crossValidate refitting it per fold) and refitted on every replicate of `bootstrapPLS` / `bootstrapPCA` (wave 8); in `plsdaPathSearch` candidates, `screenPLS` and `screenPLSDA`, and alone in `fitSteps` (wave 10); in `batchMonitor`, refitted in every held-out fit (`gridSearch`, `nestedValidate` and `permutationTest` refit pls/pcr/mlr candidates with it per fold); `preprocess()` refuses it (`INVALID_OPTION`); allowed in `selectSamples` steps (learns no references) |
-| `estimateDetectorNoise` | planned, wave 11 | low | moderate | package A6. Reads repeated dark spectra, or repeat scans of a stable material, given as their own matrix |
+| `estimateDetectorNoise` | ported | low | moderate | `pw.estimateDetectorNoise()`: methods "darks" and "photonTransfer"; the result is the `noiseModel` of `pw.removeCosmicRays()` |
 | `FeatureModeScaler` | ported | low | easy | pw.featureModeScale; fiberCenters and inverseTransform (with the centres) on `pw.fitSteps([step])` |
 | `FittedImputer` | partly ported | medium | easy | a fitted object (pw.fittedImputer) and a pipeline step (pw.fittedImputerStep, refitted per fold; in `fitSteps` too): as the first step before any model it lets fit, predict and crossValidate take NaN spectra, and so the transform, score and predictionDiagnostics (PATworks Pipeline transform/score/diagnostics) and latentDiagnostics (every cohort) of fitted pls()/pcr()/mlr() pipelines; sampleDiagnostics, studentizedResiduals, regressionInfluence, cooksDistance, modelContributions, plsInnerRelations and limitOfDetection refuse NaN (NON_FINITE), as their PATworks functions (finite matrices only); as the first step also in gridSearch, randomSearch, nestedValidate, plsPathSearch, plsdaPathSearch, screenPLS, permutationTest, splitConformal, predictionEnsemble (in every member) and selectSamples on NaN spectra, refitted in each of their fits (PATworks takes them in the first three, and in permutationTest when X is a SpectralData, not a plain matrix); the interval searches, mccvOutlierMap, the deletion refit and batchMonitor take the step on complete spectra; missing: bootstrapPLS and bootstrapPCA (refused, UNSUPPORTED_PIPELINE; wave 10, package A3) |
 | `GaussianSmoother` | ported | low | easy |  |
@@ -89,7 +89,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `PQN` | ported | medium | easy | pw.pqn; dilutionFactors and inverseTransform (factors) on `pw.fitSteps([step])`, also through normalizationReport |
 | `PSplineSmoother` | ported | low | easy | Lambda=0 on a singular system: dense LU fallback (arbitrary numbers, as MATLAB's `\`) |
 | `ReferenceBaseline` | ported | medium | easy | index End exclusive and 0-based; pw.referenceBaseline |
-| `removeCosmicRays` | planned, wave 11 | medium | moderate | package A6. Compares repeat scans of one group row by row, so it is a repair before modelling (in PATworks too), not a pipeline step |
+| `removeCosmicRays` | ported | medium | moderate | `pw.removeCosmicRays()`: pair, replicates and ubs. Compares the repeat scans of one group, so it is a repair before modelling (in PATworks too), not a pipeline step. The ten full matrices are typed lists and `inspect(row)`; without `Aggregate` |
 | `SIMCADerivative` | ported | medium | easy |  |
 | `SNIPBaseline` | ported | medium | easy |  |
 | `SpectralBandFeatures` | partly ported | medium | easy | a pipeline step, and on its own with `pw.fitStep`; missing: no intensity units, so no FeatureUnits on a pipeline's output and no BandUnits check (mixed units in a band) |

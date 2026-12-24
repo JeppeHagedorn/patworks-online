@@ -171,6 +171,7 @@ await held("exportBundle", "exportBundle()", () => [plain, study(every(4, 0)), {
 
 console.log("\nNew rows, designs and files\n");
 const { augmentation: A } = pw;
+await held("removeCosmicRays", "removeCosmicRays() with onProgress", () => [study(), { groups: true, method: "replicates", gain: 0.001, onProgress: () => {} }], pw.removeCosmicRays);
 await held("augmentDataset", "augmentation.augment()", () => [study(), [A.addNoise({ scale: 0.01, seed: 1 }), A.baselineShift({ scale: 0.01, seed: 2 })], { copies: 2 }], A.augment);
 for (const [name, make] of [["addNoise", () => A.addNoise({ scale: 0.01, seed: 1 })], ["scatterShift", () => A.scatterShift({ multiplicativeScale: 0.02, additiveScale: 0.01, seed: 2 })]]) {
   await held("AugmenterTemplate.fitTransform", `fitTransform() of ${name}()`, () => [study()], (d) => make().fitTransform(d));
