@@ -30,7 +30,7 @@ use crate::columns::constant_columns;
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
-use crate::snv::is_flat_at;
+use crate::snv::{deviation, is_flat_at};
 
 /// The step names of this module, in PATworks' spelling.
 pub const NAMES: &[&str] = &[
@@ -1288,12 +1288,10 @@ fn vast(x: &Mat, center: Location, scaling: Dispersion, decay: f64) -> Result<St
 pub(super) fn mean_and_sample_std(row: &[f64], indices: &[usize]) -> (f64, f64) {
     let m = indices.len() as f64;
     let mean = indices.iter().map(|&j| row[j]).sum::<f64>() / m;
-    let ss: f64 = indices
-        .iter()
-        .map(|&j| (row[j] - mean) * (row[j] - mean))
-        .sum();
-    let flat = is_flat_at(row, indices);
-    (mean, if flat { 0.0 } else { (ss / (m - 1.0)).sqrt() })
+    if is_flat_at(row, indices) {
+        return (mean, 0.0);
+    }
+    (mean, deviation(indices.iter().map(|&j| row[j]), mean, m - 1.0))
 }
 
 /// CenteredVectorNormalizer on one row, in place: centre on the mean at

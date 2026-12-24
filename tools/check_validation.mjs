@@ -600,6 +600,20 @@ section("API contract");
   await expectError("disposed model", () => pw.challengeModel(fitted, test, "gain", [0.01], { limit: 1 }), "patworks:validation:UnfittedModel");
   await expectError("mccv with too few groups", () => pw.mccvOutlierMap(2, cal, { groups: cal.ids.map((_, i) => `g${i % 3}`) }), "patworks:outliers:TooFewGroups");
   await expectError("mccv with too few splits", () => pw.mccvOutlierMap(2, cal, { numResamples: 10 }), "MATLAB:validators:mustBeGreaterThanOrEqual");
+  {
+    // MSC reads the flat spectrum in every split, in training or held out: no map, rather than one of inliers.
+    const flatOne = (at) => new pw.Dataset({ ids: cal.ids, X: cal.X.map((v, k) => (Math.floor(k / cal.cols) === at ? 0.25 : v)), y: cal.y, axis: cal.axis });
+    const msc = pw.pipeline(pw.msc(), pw.pls({ components: 2 }));
+    const words = `No split could be fitted, so there is no map. The first of 20: MSC is undefined for flat spectra: ${cal.ids[7]}.`;
+    const e = (await outcome(() => pw.mccvOutlierMap(msc, flatOne(7), { numResamples: 20 }))).error;
+    check(`mccv when every split fails: "${words}"`, e?.code === "FLAT_SPECTRUM" && e.message === words && String(e.details?.ids) === cal.ids[7], `${e?.code}: ${e?.message}`);
+    // Before SNV, first in the chain, the spectrum is refused before the first split.
+    const first = (await outcome(() => pw.mccvOutlierMap(pw.pipeline(pw.snv(), pw.pls({ components: 2 })), flatOne(7), { numResamples: 20 }))).error;
+    check("mccv with a flat spectrum before SNV: refused by its id", first?.code === "FLAT_SPECTRUM" && first.message === `SNV is undefined for flat spectra: ${cal.ids[7]}.`, `${first?.code}: ${first?.message}`);
+    // Not only flat spectra: more components than the variables of a step before the model.
+    const few = (await outcome(() => pw.mccvOutlierMap(pw.pipeline(pw.pca({ numComponents: 2 }), pw.pls({ components: 3 })), cal, { numResamples: 20 }))).error;
+    check("mccv with more components than variables: why", few?.details?.id === "patworks:regression:TooManyComponents" && /The first of 20: 3 components are more than/.test(few.message), `${few?.code} ${few?.details?.id}: ${few?.message}`);
+  }
   await expectError("detection labels", () => pw.detectionPerformance([1, 2], [0.1, 0.2]), "patworks:metrics:DetectionLabels");
   await expectError("distance axes", () => pw.spectralDistance(test, datasetOf([[1, 2]], "Z")), "patworks:metrics:DistanceWidth");
   await expectError("paired names", () => pw.pairedClassifierComparison([], [], { modelNames: ["A", "A"] }), "patworks:metrics:PairNames");

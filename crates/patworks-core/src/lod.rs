@@ -289,8 +289,8 @@ pub fn limit_of_detection(
     let multiplier = match options.multiplier {
         Some(k) => k,
         None => {
-            crate::specfun::norm_ppf(1.0 - options.alpha)
-                + crate::specfun::norm_ppf(1.0 - options.beta)
+            // From the upper tail itself: 1 - 1e-20 is 1.
+            -crate::specfun::norm_ppf(options.alpha) - crate::specfun::norm_ppf(options.beta)
         }
     };
     if !(multiplier.is_finite() && multiplier > 0.0) {

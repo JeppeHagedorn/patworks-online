@@ -1719,7 +1719,8 @@ print(`Without an imputer: ${last.status} (${last.errorId})`);
 The beer model (SNV + 4 LV) as Python source with its applicability limits, and a bundle whose `verify.py` repeats the 20 test beers. The script prints what is in it; `print(bundle["Calibration.py"])` prints the source itself. Only the probes' spectra are in the bundle, no calibration row.
 
 <!-- expect: Calibration\.py: \d+ kB, 926 values in, 1 out -->
-<!-- expect: limits at 95 % of 40 calibration beers: T2 [\d.]+, Q [\d.e-]+, leverage [\d.]+ -->
+<!-- expect: limits at 95 % of 40 calibration beers: T2 11\.70 \(F-prediction\), Q [\d.e-]+ \(Jackson-Mudholkar\), leverage [\d.]+ \(calibration-percentile\) -->
+<!-- expect: the page has the same T2 and Q limits: true -->
 <!-- expect: files: Calibration\.py, verify\.py, reference\.tsv, manifest\.json, README\.md -->
 <!-- expect: def predict\(row\): -->
 <!-- expect: refused: Step 1 \(EMSC\) cannot be exported -->
@@ -1733,7 +1734,9 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
 const { files: bundle, report } = await pw.exportBundle(fitted, test, { calibration: cal, modelID: "beer-snv-4lv" });
 const source = bundle["Calibration.py"], d = report.domain;
 print(`Calibration.py: ${Math.round(source.length / 1000)} kB, ${report.numFeaturesIn} values in, ${report.numOutputs} out`);
-print(`limits at ${100 * d.confidence} % of ${d.calibrationRows} calibration beers: T2 ${d.t2Limit.toFixed(2)}, Q ${d.qLimit.toExponential(2)}, leverage ${d.leverageLimit.toFixed(3)}`);
+print(`limits at ${100 * d.confidence} % of ${d.calibrationRows} calibration beers: T2 ${d.t2Limit.toFixed(2)} (${d.t2LimitRule}), Q ${d.qLimit.toExponential(2)} (${d.qLimitRule}), leverage ${d.leverageLimit.toFixed(3)} (${d.leverageLimitRule})`);
+const { limits } = await fitted.diagnostics(test);
+print(`the page has the same T2 and Q limits: ${limits.t2 === d.t2Limit && limits.q === d.qLimit}`);
 print(`files: ${Object.keys(bundle).join(", ")}`);
 print("In Python: import Calibration; Calibration.assess(row)   Verify: python3 verify.py");
 print(source.split("\n").filter((line) => line.startsWith("def ")).join("\n"));

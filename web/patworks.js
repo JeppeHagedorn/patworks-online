@@ -2644,6 +2644,9 @@ class FittedPipeline {
    * A new row with gaps (missingX as predict()) has `numMissing`, T² of its
    * estimated scores and Q over its observed variables (PATworks'
    * PLS.diagnostics), so its qRatio is on the low side; its dmodx is NaN.
+   *
+   * Without a limit (too few calibration rows, or none that vary around the
+   * model) no row is `beyond` it; `warnings` says so per measure and why.
    */
   async diagnostics(dataset, options = {}) {
     onlyOptions("diagnostics()", options, ["confidence", "cohort", "missingX"]);
@@ -2713,7 +2716,8 @@ class FittedPipeline {
       row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
       return row;
     });
-    return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(gapped?.warnings.length ? { warnings: gapped.warnings } : {}) };
+    const warnings = [...undefinedLimits(this, limits, own), ...(gapped?.warnings ?? [])];
+    return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(warnings.length ? { warnings } : {}) };
   }
 
   /**
@@ -15392,6 +15396,15 @@ Object.assign(FittedPipeline.prototype, {
 
 const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joint-outlier"];
 
+/** An error of the splits, the steps' own with their code and the sample's id. When every split failed, its words stay before those of the first failure. */
+function mccvError(error, dataset) {
+  const message = error?.message ?? String(error);
+  const [none, cause] = /^(No split could be fitted.*? The first of \d+: )(.*)$/s.exec(message)?.slice(1) ?? ["", message];
+  const plain = new Error(cause);
+  const typed = STEP_ERROR.test(cause) ? preprocessError(plain, dataset, null, "MCCV_FAILED") : validationError(none ? plain : error, "MCCV_FAILED");
+  return none ? new PatworksError(typed.code, none + typed.message, typed.details) : typed;
+}
+
 /**
  * Find samples that predict badly whichever samples train the model
  * (patworks.outliers.mccvOutlierMap; Cao et al. 2010): `numResamples`
@@ -15407,7 +15420,8 @@ const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joi
  * ending with pls(), pcr() or mlr(); a plain PLS fits min(A, n_train - 1,
  * p) components per split, a pipeline refits every step on each training
  * subset (a step that reads the dataset's groups gets those of the subset);
- * a split that cannot be fitted is skipped (failedSplits).
+ * a split that cannot be fitted is skipped (failedSplits), and when none can,
+ * the error is that of the first.
  * `groups`: true (the dataset's groups) or one label per row (at least 4
  * groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
  * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
@@ -15462,8 +15476,14 @@ export function mccvOutlierMap(...args) {
       groups = labels.map((g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
     }
     const request = { numResamples, sampleFraction, groups, thresholdZ, seed };
+    let result;
+    try {
+      result = xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads);
+    } catch (error) {
+      throw mccvError(error, dataset);
+    }
     return unpack(
-      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads)),
+      result,
       (v, codes) => {
         const [n, B, meanCutoff, sdCutoff, pooledRMSE, failedSplits, numTrainUnits, numUnits] = v;
         let at = 8;
@@ -20238,6 +20258,34 @@ function checkModelData(fitted, dataset, what, response = false) {
 
 // ---------------------------------------------------------------- methods of fitted pls(), pcr(), mlr() pipelines
 
+/**
+ * A sentence for each of T², Q and DModX that has no limit in diagnostics()
+ * (PATworks warns patworks:outliers:UndefinedDecision when it labels rows):
+ * a comparison with NaN is false, so such a row looks accepted.
+ */
+function undefinedLimits(fitted, limits, own) {
+  const a = fitted.components;
+  const width = fitted.xMean.length;
+  const n = fitted.calibration.rows;
+  const [rows, many] = [`the ${n} calibration rows`, a > 1];
+  const said = (what, why, so) => `${what} is undefined: ${why}, so ${so}. (patworks:outliers:UndefinedDecision)`;
+  const out = [];
+  if (!Number.isFinite(own ? limits.t2Calibration : limits.t2)) {
+    const why = fitted.maxStableComponents === 0 ? "no component could be extracted" : `${rows} are too few for ${a} component${many ? "s" : ""}`;
+    out.push(said("The T² limit", why, "no sample is flagged by T²"));
+  }
+  const exact = Number.isNaN(limits.q);
+  const residue = `${a} component${many ? "s leave" : " leaves"} no residual variation in ${rows}`;
+  if (exact) out.push(said("The Q limit", residue, "no sample is flagged by Q"));
+  if (!Number.isFinite(limits.dmodx)) {
+    const why = a >= width ? `${a} component${many ? "s" : ""} describe${many ? "" : "s"} all ${width} variables` : `${rows} leave no degree of freedom beside ${a} component${many ? "s" : ""}`;
+    out.push(said("The DModX limit", why, "no sample is beyond it"));
+  } else if (exact) {
+    out.push(said("DModX", residue, "its values mean nothing"));
+  }
+  return out;
+}
+
 const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "referenceSD", "rpd", "numSamples"];
 
 Object.assign(FittedPipeline.prototype, {
@@ -22744,14 +22792,23 @@ function monitoringError(error, fallback = "MONITORING_FAILED") {
 
 const failWith = (id, message) => monitoringError(new Error(`${message} (${id})`));
 
-/** `chainOf`: the spectra a chain of steps runs on, whose errors are typed as in a pipeline. */
-function monitoringCall(run, chainOf) {
+/**
+ * `data`: the spectra the steps run on, whose ids a flat spectrum's error
+ * names. `chained`: other errors of the steps are typed as in a pipeline too.
+ */
+function monitoringCall(run, data, chained = false) {
   requireEngine();
   try {
     return run();
   } catch (error) {
     const typed = monitoringError(error);
-    if (chainOf && /^patworks:(?!monitoring:|estimator:)/.test(typed.details?.id ?? "")) throw preprocessError(error, { ...chainOf, ids: chainOf.ids ?? [] }, null, "FIT_FAILED");
+    const id = typed.details?.id ?? "";
+    // Rows without ids keep the engine's words, "row 5 (0-based)".
+    const flat = id === "patworks:preprocessing:FlatSpectrum";
+    if (data && (flat ? data.ids : chained && /^patworks:(?!monitoring:|estimator:)/.test(id))) {
+      const own = preprocessError(error, { ...data, ids: data.ids ?? [] }, null, "FIT_FAILED");
+      throw new PatworksError(own.code, own.message, { id, ...own.details });
+    }
     throw typed;
   }
 }
@@ -22898,7 +22955,8 @@ export function batchMonitor(options = {}) {
         const { json, data: nuisance, shapes } = chainPayload(settings.preprocessing, { ...data, axis: data.axis ?? [] });
         const model = monitoringCall(
           () => xengine().BatchMonitorModel.fit(json, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution", groupCodes(data), nuisance, shapes),
-          chained && data,
+          data,
+          chained,
         );
         return monitoringCall(() => new FittedBatchMonitor(model, settings, data, stepWarnings(settings.preprocessing, data)));
       };
@@ -22988,7 +23046,7 @@ class FittedBatchMonitor {
     const data = spectraInput(batch, "The new spectra");
     this.#check(data);
     monitorFiniteSpectra(data, "The new spectra");
-    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows, fittedGroupCodes(this.groupNames, data.groups)), this.#chained && data), data.ids);
+    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows, fittedGroupCodes(this.groupNames, data.groups)), data, this.#chained), data.ids);
   }
 
   /**
@@ -23015,7 +23073,7 @@ class FittedBatchMonitor {
         const m = monitorMatrixInput([spectrum], "The spectrum");
         const data = { X: Float64Array.from(m.data), rows: 1, cols: m.cols, ids: id === undefined ? null : [id] };
         monitorFiniteSpectra(data, "The new spectra");
-        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X, fittedGroupCodes(names, group === undefined ? null : [group])), chained && data);
+        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X, fittedGroupCodes(names, group === undefined ? null : [group])), data, chained);
         const out = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
         if (id !== undefined) out.id = id;
         return { ...out, alarm: out.qExceeded || out.t2Exceeded };
@@ -24337,6 +24395,7 @@ const EXPORT_CODES = {
   ExportCalibrationMissing: "NOT_CALIBRATION",
   NonconvergedEM: "NONCONVERGED_EM",
   ExportDomain: "UNSUPPORTED_MODEL",
+  ExportLimit: "UNSUPPORTED_MODEL",
   NoExportSchema: "INVALID_OPTION",
   InfluenceCalibrationOnly: "NOT_CALIBRATION",
 };
@@ -24367,17 +24426,19 @@ function exportFilename(filename) {
   return filename;
 }
 
-const EXPORT_OPTIONS = ["language", "calibration", "confidence", "allowTrainingData", "allowNonconvergedEM"];
+const EXPORT_OPTIONS = ["language", "calibration", "confidence", "limitMethod", "allowTrainingData", "allowNonconvergedEM"];
 
 function exportOptions(what, options, more) {
   onlyOptions(what, options, [...EXPORT_OPTIONS, ...more], ["allowTrainingData", "allowNonconvergedEM"]);
-  const { language = "python", confidence = 0.95, allowTrainingData = false, allowNonconvergedEM = false, calibration } = options;
+  const { language = "python", confidence = 0.95, limitMethod = "parametric", allowTrainingData = false, allowNonconvergedEM = false, calibration } = options;
   if (typeof language === "string" && language.toLowerCase() === "java") throw exportFail("UnsupportedExport", "Java source is not ported: language is \"python\".");
   if (typeof language !== "string" || language.toLowerCase() !== "python") throw new PatworksError("INVALID_OPTION", `language must be "python"; got ${shown(language)}.`);
   checkConfidence(confidence);
-  if (calibration === undefined && confidence !== 0.95) throw exportFail("ExportCalibration", "Supply calibration with confidence.");
+  if (limitMethod !== "parametric" && limitMethod !== "percentile") throw new PatworksError("INVALID_OPTION", `limitMethod must be "parametric" or "percentile"; got ${shown(limitMethod)}.`);
+  // (a default that is written out asks for nothing, as in PATworks)
+  if (calibration === undefined && (confidence !== 0.95 || limitMethod !== "parametric")) throw exportFail("ExportCalibration", "Supply calibration with confidence or limitMethod.");
   if (calibration !== undefined && !(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "calibration must be a dataset: the rows the model was fitted on, unprocessed and in fit order.");
-  return { confidence, allowTrainingData, allowNonconvergedEM, calibration };
+  return { limits: { confidence, percentile: limitMethod === "percentile" }, allowTrainingData, allowNonconvergedEM, calibration };
 }
 
 /** PATworks' class names of a fitted pipeline's steps, for the manifest. */
@@ -24532,12 +24593,12 @@ const EXPORT_TOLERANCE = 1e-10;
  * unprocessed rows: those given, or those of the fit), give it to `use`, and
  * free it.
  */
-function withExportProgram(fitted, stages, calibration, own, confidence, probes, use) {
+function withExportProgram(fitted, stages, calibration, own, limits, probes, use) {
   return withExtrasModel(fitted, (model) => {
     let program;
     try {
       program = model.exportProgram(stages, fitted.axis.length);
-      if (calibration) model.exportDomain(program, calibration.X, calibration.rows, confidence, probes.X, probes.rows);
+      if (calibration) model.exportDomain(program, calibration.X, calibration.rows, limits.confidence, limits.percentile, probes.X, probes.rows);
       model.exportCheck(program, own.X, own.raw, own.rows, EXPORT_TOLERANCE, EXPORT_TOLERANCE);
       return use(program);
     } catch (error) {
@@ -24554,8 +24615,17 @@ function withExportProgram(fitted, stages, calibration, own, confidence, probes,
  * filename (default "Calibration.py": a Python module name, checked),
  * language "python", calibration (the rows of the fit, unprocessed and in
  * fit order: adds assess() with T², Q and leverage limits; pls() and pcr()
- * only), confidence (default 0.95: the percentile of those limits),
+ * only), confidence of those limits (default 0.95), limitMethod,
  * allowTrainingData, allowNonconvergedEM. Returns { source, report }.
+ *
+ * limitMethod "parametric" (the default) gives assess() the T² and Q limits
+ * of fitted.diagnostics() for a new spectrum (F prediction limit and
+ * Jackson-Mudholkar), so both flag the same spectra; "percentile" takes them
+ * from the calibration rows' own distances. The leverage limit is a
+ * percentile with either. A parametric limit that is undefined (no residual
+ * variation left, or a pcr() without intercept) is refused
+ * (UNSUPPORTED_MODEL, patworks:io:ExportLimit). report.domain names each
+ * limit and its rule.
  *
  * Steps that can be exported: snv, msc, savgol, norrisWilliams, meanFilter,
  * meanCenter, standardScale, paretoScale, vastScaler, blockScaler, a
@@ -24582,11 +24652,11 @@ function withExportProgram(fitted, stages, calibration, own, confidence, probes,
 export async function exportModel(fitted, options = {}) {
   const what = "exportModel()";
   options = stable(options); // read again after an await
-  const { confidence, calibration, ...allowed } = exportOptions(what, options, ["filename"]);
+  const { limits, calibration, ...allowed } = exportOptions(what, options, ["filename"]);
   const filename = exportFilename(options.filename ?? "Calibration.py");
   const stages = exportStages(fitted, what, allowed);
   const rows = calibration ? exportCalibration(fitted, calibration) : null;
-  return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), confidence, { X: new Float64Array(0), rows: 0 }, (program) => ({
+  return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
     source: program.python(),
     report: exportReport(program, fitted, filename),
   }));
@@ -24602,11 +24672,18 @@ function exportCase(rows) {
 
 const EXPORT_DOMAIN_COLUMNS = ["T2", "Q", "Leverage", "T2Limit", "QLimit", "LeverageLimit", "T2Flag", "QFlag", "LeverageFlag", "OutsideDomain"];
 
+/** Where the T² and Q limits of assess come from, for the receiver (exportBundle's limitNote). */
+const EXPORT_LIMIT_NOTES = {
+  parametric:
+    "The T2 limit is the F prediction limit and the Q limit the Jackson-Mudholkar limit that PATworks Online applies to new samples (limitMethod \"parametric\"). The leverage limit is a calibration percentile. The limits do not guarantee future coverage.",
+  percentile: "The limits are calibration percentiles (limitMethod \"percentile\"), not the parametric limits that PATworks Online shows. Calibration percentiles give no guarantee of future coverage.",
+};
+
 /** exportBundle's instructions(): fixed text and numbers only. */
 function exportReadme(manifest) {
   const inputs = manifest.MissingInputs ? "inputs (finite, or NaN for a missing channel, which the fitted imputer fills)" : "finite inputs";
   const note = manifest.Domain
-    ? "Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. Calibration percentiles give no guarantee of future coverage. Accepted TSV rows append the diagnostic columns named in manifest.json."
+    ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
     : "This export has no domain limits. Export with calibration to enable assess on latent models.";
   return `${[
     "# PATworks calibration",
@@ -24654,7 +24731,7 @@ function exportReadme(manifest) {
 export async function exportBundle(fitted, probes, options = {}) {
   const what = "exportBundle()";
   [probes, options] = stable([probes, options]); // read again after an await
-  const { confidence, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
+  const { limits, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
   const { modelID = "unassigned", absTol = 1e-10, relTol = 1e-10, metadata } = options;
   if (typeof modelID !== "string" || modelID === "" || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(modelID)) {
     throw new PatworksError("INVALID_OPTION", `modelID must be nonempty text; got ${shown(modelID)}.`);
@@ -24710,7 +24787,7 @@ export async function exportBundle(fitted, probes, options = {}) {
   }
   const { values } = await fitted.predict(probeSet);
   if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
-  return withExportProgram(fitted, stages, rows, own, confidence, probeInput, (program) => {
+  return withExportProgram(fitted, stages, rows, own, limits, probeInput, (program) => {
     // What verify.py will do, run here with the exported arithmetic before anything is returned.
     const refuse = (i, what, got, expected) => {
       throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);

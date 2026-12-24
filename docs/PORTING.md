@@ -20,10 +20,6 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 **Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
-- Exact ranks for conformal, jackknife+ and `BatchMonitor` limits; class distances of `PLSDA` taken directly; small error rates in `limitOfDetection`.
-- Neighbours beside a very distant row; `randomizationTest` and the Q limits in extreme units; a warning where a limit is undefined.
-- `exportModel`, `exportBundle`: `LimitMethod`, with the limits of `HotellingT2` and `QResiduals` as the new default.
-- `datasets.load("glucose")` returns 728 different spectra of 37 batches; the glucose check still groups by the five sets of the file.
 - `PCAImputer`, a new step (wave 12).
 
 ## patworks
@@ -261,7 +257,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `DModX` | ported | high | easy | PCA, PLS, PLS2, PCR (with intercept); workset factor; JS `fitted.diagnostics()` |
 | `HotellingT2` | ported | core | easy | prediction and calibration limits; PCA, PLS, PLS2, PCR (with intercept); JS `fitted.diagnostics()`; page outlier panel |
 | `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept); in JS a column of `fitted.regressionInfluence()` for MLR, PCR and PLS |
-| `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; JS `fitted.diagnostics()`; page outlier panel |
+| `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff and scaling in extreme units; JS `fitted.diagnostics()`, whose `warnings` name an undefined limit (T² and DModX too); page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of any steps and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); steps that read the rows' groups get those of each split (PATworks passes the metadata of all rows, so such splits fail there); no NJobs, Metadata |
 | `OneClassSVM` | planned, wave 14 | low | hard | package A14. No random numbers, checked by its optimality conditions |
@@ -321,7 +317,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `readSPC` | ported | high | easy | `pw.datasets.fromSPC` (`web/spc.js`); the page opens SPC files with a reference table, the script cell hands them to scripts as bytes |
 | `FeatureSchema` | ported | high | easy | `pw.featureSchema()`: strict or reorder, axisTolerance, names, axis and units; a fitted object with transform and transformMetadata, not a pipeline step (datasets carry axis and unit; names and per-variable units through metadata); NaN passes fit and transform unchanged |
 | `importSpectra` | ported | high | easy | `pw.datasets.importSpectra` (async): one file, the reader by extension or `method` (jcamp, spc, opus, mrspectra, table, text: a tidy table told from a plain numeric matrix by its header, CSV or `.xlsx`), MissingVariables after JCAMP-DX/SPC/OPUS, the Metadata overlay, SortByTime, MaxBytes, the retired engine, SHA-256 in `source.import`; returns a Dataset; the page opens the five instrument formats, tables and workbooks from code only |
-| `exportModel / exportBundle` | partly ported | high | moderate | `pw.exportModel`, `pw.exportBundle` (in PATworks since 432f9a3): PLS, PCR and MLR pipelines as Python source after SNV, MSC, SavGol, NorrisWilliams, MeanFilter, MeanCenter, Standard/Pareto/Vast/BlockScaler, GroupCenter (centroid), Range/IndexSelector, every fitted selector and a leading FittedImputer; T², Q, leverage limits from the percentiles of the calibration rows (b882c28 added `LimitMethod`: its default writes the limits of the diagnostics instead, wave 11), manifest, probes and verify.py, the training-data guard, the refusal of a PLS whose imputation did not converge (`allowNonconvergedEM`); returned as text, not written to disk. Not yet scheduled: Java, PCA, SVR, SVM and LS-SVM, EMSC, EISC, PQN and the other row steps, FeatureSchema alignment, several responses |
+| `exportModel / exportBundle` | partly ported | high | moderate | `pw.exportModel`, `pw.exportBundle` (in PATworks since 432f9a3): PLS, PCR and MLR pipelines as Python source after SNV, MSC, SavGol, NorrisWilliams, MeanFilter, MeanCenter, Standard/Pareto/Vast/BlockScaler, GroupCenter (centroid), Range/IndexSelector, every fitted selector and a leading FittedImputer; T², Q and leverage limits (`limitMethod`: those of `diagnostics()` for a new spectrum, or percentiles of the calibration rows), manifest, probes and verify.py, the training-data guard, the refusal of a PLS whose imputation did not converge (`allowNonconvergedEM`); returned as text, not written to disk. Not yet scheduled: Java, PCA, SVR, SVM and LS-SVM, EMSC, EISC, PQN and the other row steps, FeatureSchema alignment, several responses |
 | `readMRSpectra` | ported | medium | easy | `pw.datasets.fromMRSpectra` (`web/mrspectra.js`): `{ name, bytes, json }` per file, MissingVariables; opened by the page with its sidecar and a reference table |
 | `readOPUS` | ported | high | easy | `pw.datasets.fromOPUS` (`web/opus.js`): Block, SingleChannel, timestamps, every block and parameter section in `source`; opened by the page (the automatic block) with a reference table, handed to scripts as bytes |
 | `readTable` | partly ported | core | easy | `pw.datasets.fromTable` (CSV/TSV/TXT text, `web/table.js`) and `pw.datasets.fromXLSX` (`.xlsx`/`.xlsm` workbooks, the workbook section of `web/table.js`, a named or numbered sheet): SpectraColumns, SampleIDColumn, MetadataColumns, Role and group columns, dates as ISO text, TRUE/FALSE-only spectrum and response columns refused (MATLAB logical). Missing: several ResponseColumns (one response per dataset; datasets with several responses are a cross-cutting change left for later); no MATLAB table input (no such thing in JS) or legacy `.xls` |
@@ -406,7 +402,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it (glucose since b882c28: 728 spectra of 37 batches, each spectrum once) |
+| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it (glucose is not hosted; `tools/check_glucose.mjs` runs it as b882c28 loads it, 728 spectra of 37 batches) |
 | `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files, so it needs a MAT reader |
 | `loadCoffee` | planned, wave 13 | – | – | package A13 |
 | `loadFermentationTest` | planned, wave 13 | – | – | package A13 |

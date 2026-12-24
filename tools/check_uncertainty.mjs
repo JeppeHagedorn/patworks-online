@@ -826,7 +826,7 @@ if (existsSync(glucosePath)) {
   console.log(`    ${ms(t0)} ms  glucose ${g.rows} x ${g.cols}: split conformal, SNV + PLS 12, rows held out (${conf.calibrationCount} scores, width at 0.95 ${conf.interval().width.toFixed(3)})`);
   t0 = performance.now();
   const runs = await pw.splitConformal(template, { groups: true }).fit(g);
-  console.log(`    ${ms(t0)} ms  glucose: the same with whole runs held out (${runs.calibrationCount} run score of 5 runs: ${runs.interval().unbounded ? "unbounded at 0.95, as PATworks" : runs.interval().width.toFixed(3)})`);
+  console.log(`    ${ms(t0)} ms  glucose: the same with whole sets held out (${runs.calibrationCount} set score of 5 sets: ${runs.interval().unbounded ? "unbounded at 0.95, as PATworks" : runs.interval().width.toFixed(3)})`);
   runs.dispose();
   const fitted = await template.fit(g);
   t0 = performance.now();
@@ -836,7 +836,7 @@ if (existsSync(glucosePath)) {
   t0 = performance.now();
   const boot = await pw.bootstrapPLS(template, g, { numBootstraps: 50, method: "percentile", quantities: ["reg", "vip"] });
   console.log(`    ${ms(t0)} ms  glucose: bootstrapPLS, 50 draws, percentile, coefficients and VIP (OOB RMSE ${boot.oobPrediction.rmse.toFixed(3)})`);
-  check("glucose runs finish with every replicate valid", boot.numValid === 50 && Number.isFinite(lod.lodMax));
+  check("glucose: both finish with every replicate valid", boot.numValid === 50 && Number.isFinite(lod.lodMax));
   conf.dispose();
 } else {
   console.log("    glucose: local-data/glucose.json missing, skipped");

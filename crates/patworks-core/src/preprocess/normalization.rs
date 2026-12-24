@@ -18,7 +18,7 @@ use super::{near_zero, vector_norm, Fitted, State, Step};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::pipeline::Preprocessing;
-use crate::snv::{is_flat, undefined_slope};
+use crate::snv::{deviation, is_flat, undefined_slope};
 
 /// The variables each scan's divisor was read from.
 #[derive(Clone, Debug, PartialEq)]
@@ -208,11 +208,7 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
                     if is_flat(row) {
                         return 0.0;
                     }
-                    (row.iter()
-                        .map(|v| (v - mean[i]) * (v - mean[i]))
-                        .sum::<f64>()
-                        / p as f64)
-                        .sqrt()
+                    deviation(row.iter().copied(), mean[i], p as f64)
                 })
                 .collect();
             divide(&mut y, &mean, &spread);

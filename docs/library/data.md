@@ -89,8 +89,35 @@
 - Title: Model as a Python file
 - Stage: predict
 - Purpose: Writes a fitted model as a small Python program with its limits.
+- Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
+- Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one.
 - Also called: export deploy python hand over numpy code
 - Needs: response
+- Model: pls, pcr
+- Evidence: export_patworks.json#limits; export_reference.json#cases.LimitsBeerPCR
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| calibration | The samples the model was fitted on, unchanged and in the same order. Adds assess(), which returns T², Q and leverage with their limits and says when a spectrum lies beyond one | | none | cal |
+| limitMethod | Where the T² and Q limits come from. "parametric": the limits this page applies to new spectra, so that both flag the same ones. "percentile": the distances of the calibration samples themselves | | "parametric" | "parametric"; "percentile" for a PCR without intercept |
+| confidence | Share of spectra like the calibration samples that should stay below each limit | | 0.95 | 0.95 |
+| filename | Name of the file, which is also the name to import in Python | | "Calibration.py" | a name of your own, such as "beer_model.py" |
+| language | The language of the program; only Python so far | | "python" | leave out |
+| allowTrainingData | Accepts a program that holds single calibration spectra. No model that can be written here needs it | | false | leave out |
+| allowNonconvergedEM | Writes a model whose gaps were filled by a calculation that stopped too early | | false | false: fill the gaps in another way |
+
+<!-- expect: \d+ lines of Python for spectra of \d+ points -->
+<!-- expect: T2 [\d.]+ \(F-prediction\), Q [\d.e+-]+ \(Jackson-Mudholkar\), leverage [\d.]+ \(calibration-percentile\) -->
+```js
+// The model on screen as a Python file, with the limits that this page uses for new spectra.
+const fitted = await template.fit(cal);
+const { source, report } = await pw.exportModel(fitted, { calibration: cal, filename: "my_model.py" });
+save(report.file, source);
+const d = report.domain;
+print(`${report.file}: ${source.split("\n").length} lines of Python for spectra of ${report.numFeaturesIn} points`);
+print(`Limits at ${100 * d.confidence} %: T2 ${d.t2Limit.toFixed(2)} (${d.t2LimitRule}), Q ${d.qLimit.toExponential(2)} (${d.qLimitRule}), leverage ${d.leverageLimit.toFixed(3)} (${d.leverageLimitRule})`);
+print("In Python: import my_model; my_model.predict(spectrum), or my_model.assess(spectrum) for the limits as well");
+```
 
 ## readMRSpectra
 

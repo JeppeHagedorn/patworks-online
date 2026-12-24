@@ -18,11 +18,11 @@ interactive plots.
 | Is WebAssembly the same as native? | The same checks pass through the built `.wasm` module with the same differences. |
 | Is it fast enough to be interactive? | On beer (40 × 926), SNV + 5-fold CV of 10 latent variables + PLS + PCA takes about 20 ms; a 115-variable window takes about 2 ms. |
 | Does it reproduce the handoff's first calculation? | Yes. SNV, full range, 4-LV PLS1: RMSECV 1.1864142820, RMSEP 0.7921665930, bias +0.0042708778, R² 0.8946486220, and T1 + T2 carry 70.32 % of the squared test error, as in Appendix A2. Row-level predictions agree with the handoff's independent deflation oracle to 3.0e-14 % Plato. |
-| A larger real study? | Glucose (786 × 2729, five runs held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus run-weighted RMSE reversal of Appendix A3 is reproduced, also through the public API with the runs as groups. About 0.5 s in WebAssembly under Node. |
+| A larger real study? | Glucose (786 rows × 2729, its five sets held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus set-weighted RMSE reversal of Appendix A3 is reproduced, also through the public API with the sets as groups. About 0.5 s in WebAssembly under Node. The sets are not separate runs: PATworks 1.2.0 found 728 different spectra of 37 batches in the file, with the same 22 batches in sets 1 and 2. With each batch left out in turn (SNV, 12 LV) the RMSECV is 3.07 g/L, as an independent NumPy calculation gives it (see *Build and test*). |
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
-| How big is it? | The page starts with 673 kB of WebAssembly (250 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2832 kB (984 kB gzipped) and 606 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); repeat scans (`pw.removeCosmicRays`, `pw.estimateDetectorNoise`, `pw.hampelDespike`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. Both are downloaded once and kept for offline use: installing the offline copy downloads 1233 kB of gzipped WebAssembly and 63 kB of gzipped bindings (sizes of 2026-12-24). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.9-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module; the wave-11 repeat scans 80 kB of the extras (26 kB gzipped) and nothing in the start module. |
+| How big is it? | The page starts with 680 kB of WebAssembly (253 kB gzipped) and 114 kB of generated bindings; the rest of the engine, 2850 kB (992 kB gzipped) and 607 kB of bindings, loads when a script needs it. The extras module holds: diagnostics; workflows; PLS-DA; SIMCA, k-NN and discriminant analysis; the interval searches; the orthogonal filters; bootstraps (refitting filters and smoothers), conformal intervals and limit of detection, the paired-comparison report; CARS, MC-UVE and SPA; CLS, PACLS and MCR; transfer; the monitoring models; sample selection; regression statistics; the baselines and smoothers of `pw.fitStep` and pipelines; the regressors of `pw.huberPls`, `pw.kernelPls`, `pw.lssvm` and the like; SBC, di-PLS, multi-block and ensembles; the selection workflows: screenPLS, CovSel and rPLS, selectionStability, randomSearch, nextReferenceSample; the validation group: challengeModel, spectral distances, detection, McNemar, contributions, MCCV maps, spectral precision, uncertainty propagation; the adaptation group: TOP, DOP, CCA, LSS, spectral registration, variogram, kernel two-sample test, net analyte signal, reference-run replay; augmentation, MultiwayPCA, DOE and FeatureSchema; the scaler steps (minMaxScale, vastScale, pqn and the like), normalizationReport, GroupCenter and FittedImputer; the scalers' inverse transforms and the GroupCenter, FittedImputer, VIPSelector and SRSelector steps; makeSplits designs, crossValidate of any design, the path searches and summarizeWorkflow; the wave-8 model completions (`pw.pca`, the other PLS algorithms, sampleDiagnostics of PLS-DA and KernelPLS, SIMCA class contributions); the Python export (`pw.exportModel`, `pw.exportBundle`); experimental plans and the design space (`pw.doe.design`, `pw.doe.designSpaceMC`); repeat scans (`pw.removeCosmicRays`, `pw.estimateDetectorNoise`, `pw.hampelDespike`); missing values inside PLS and PLS-DA; the steps in branches (`pw.columnTransformer`, `pw.featureUnion`, `pw.pca` and band features in a pipeline) and `pw.screenPLSDA`. Both are downloaded once and kept for offline use: installing the offline copy downloads 1245 kB of gzipped WebAssembly and 64 kB of gzipped bindings (sizes of 2026-12-24). No runtime dependencies. Built for size (opt-level "s", one shared copy of each sort). When the engine was split, on 2026-12-17 (commit a705cf9, an extras module of 975 kB, 350 kB gzipped), that gave no measurable loss of speed and the same numbers bit for bit as the single opt-level 3 module of 1271 kB (481 kB gzipped) it replaced; the page's first result arrived about 25 % sooner on a slow connection, and a script that needs the rest first about 10–15 % later; see [BENCHMARKS.md](BENCHMARKS.md#module-size). These load timings have not been measured again since the extras grew 2.9-fold; the page's first view still loads only the start module. Size history, at opt-level 3: the start module was 122 kB before the preprocessing steps. Since then: the JSON reading and number formatting that step specifications and error messages need; sample selection 35 kB; PCR, MLR, VIP/SR and the PLS2 binding about 80 kB; regression statistics about 70 kB; baselines about 75 kB; calibration transfer about 55 kB; model-selection workflows about 60 kB; PLS-DA about 100 kB; influence and sample diagnostics about 130 kB; the PLS family about 150 kB; process monitoring about 115 kB. At opt-level "s": CARS, MC-UVE and SPA 49 kB of the extras (16 kB gzipped) and 11 kB of the start module, which parses selector steps for `resolveChainSteps` (behind `pw.resolveSteps`); the baselines, smoothers, EISC, OPLEC and band features 154 kB of the extras (52 kB gzipped) and 43 kB of the start module (14 kB gzipped), which reads their options for `describe()`; the wave-7 regressors 107 kB of the extras (38 kB gzipped); the selection workflows 86 kB of the extras (29 kB gzipped) and 4 kB of the start module (CovSel and rPLS steps for `describe()`); the validation group 297 kB of the extras (103 kB gzipped); the adaptation group 137 kB of the extras (48 kB gzipped); augmentation, MultiwayPCA, DOE and FeatureSchema 101 kB of the extras (35 kB gzipped); the scalers, normalizationReport, GroupCenter and FittedImputer 108 kB of the extras (34 kB gzipped) and 22 kB of the start module (7 kB gzipped; the steps parse there, their fitting is in the extras only); the wave-8 uncertainty and filter completions 4 kB of the extras (2 kB gzipped); the wave-8 preprocessing completions (inverse transforms, GroupCenter / FittedImputer / VIPSelector / SRSelector steps) 29 kB of the extras (9 kB gzipped) and 12 kB of the start module (4 kB gzipped: the new chain steps parse there for `describe()`); the wave-8 model-selection completions 23 kB of the extras (8 kB gzipped); the wave-8 model completions 90 kB of the extras (29 kB gzipped) and 3 kB of the start module (1 kB gzipped: rebuilding a PLS model fitted in the extras); the wave-9 metrics kernel and RPD 7 kB of the extras (4 kB gzipped) and 2 kB of the start module (2 kB gzipped); the wave-9 missing-data completions 4 kB of the extras (1 kB gzipped); the wave-9 Python export 80 kB of the extras (27 kB gzipped) and 7 kB of the start module (3 kB gzipped); wave 10's missing values inside PLS and PLS-DA 41 kB of the extras (16 kB gzipped) and 16 kB of the start module (4 kB gzipped), 13 kB of it for the row that every engine error carries since; keeping an error's fields behind one pointer then took 116 kB off the extras (38 kB gzipped) and 43 kB off the start module (11 kB gzipped); the bindings of the missing values 50 kB of the extras (14 kB gzipped) and less than 0.1 kB of the start module; the steps in branches and `pw.screenPLSDA` 14 kB of the extras (4 kB gzipped); the wave-11 plans and design space 104 kB of the extras (38 kB gzipped) and nothing in the start module; the wave-11 repeat scans 80 kB of the extras (26 kB gzipped) and nothing in the start module. |
 | Where does it stop scaling? | Nowhere yet at spectroscopy sizes, but PCA is the slowest part. At the glucose study's shape (786 × 2729), in Chromium on one core of a shared cloud VM: SNV and the derivatives tens of ms, a 5-fold CV curve of 10 LV 0.3–0.5 s, PCA of 6 components about 1 s (8.9 s before its leading-triplet route). WebAssembly runs up to about 4× slower than native Rust; native PLS is 1–3× slower than ikpls on NumPy, the preprocessing is on par with SciPy, and PCA matches LAPACK's full SVD but is 13× slower than scikit-learn's default solver for few components. [BENCHMARKS.md](BENCHMARKS.md) has the method, all workloads and why only factor-of-1.5 ratios are claimed. Run [`bench.html`](https://jeppehagedorn.github.io/patworks-online/bench.html) on your own device to compare it. The baseline and Raman steps on glucose, one pass through WebAssembly under Node: most under 0.25 s, AsLS 0.45 s, the Whittaker GCV or CV search about 1 s, AirPLS at lambda 10¹⁰ about 3 s and ArPLS about 4 s (about 40 reweightings per spectrum, each a factorisation and a solve); a 10-fold CV with a Whittaker lambda chosen on the calibration rows takes 1.7 s, as the search is done once rather than in every fold. `Solver="sparse"` (a pivoted LU) is slower than the default "banded": AsLS 1.0 s, AirPLS 0.26 s, ArPLS 6.6 s on glucose (1.3× the first port of these steps, 1.8–2.4× "banded"). |
 
 Not verified: MATLAB itself was not run. Parity with PATworks rests on its
@@ -1342,6 +1342,14 @@ as a ratio to its limit; the limits are:
   linear percentile of the calibration rows;
 - **DModX** (SIMCA) with its F limit, calibration rows with the workset
   correction √(N/(N − A − 1)).
+
+A limit can be undefined: too few calibration rows for the components, or none
+that vary around the model. No row is then `beyond` it, which does not mean
+that it is accepted, and the result's `warnings` say so for each of T², Q and
+DModX, with the reason ("The Q limit is undefined: 3 components leave no
+residual variation in the 12 calibration rows, so no sample is flagged by Q.
+(patworks:outliers:UndefinedDecision)"). The Q limits hold for spectra in any
+unit from 10⁻¹⁰⁰ to 10¹⁰⁰.
 
 For a `pcr()` pipeline the model space is the PCA of the preprocessed
 calibration spectra the regression uses (its scores, score variances
@@ -2869,7 +2877,13 @@ its range is at most p·2.2·10⁻¹⁶ of it (p channels; PATworks' rule). A
 constant 0.1 is caught too, whose computed mean is rounded. The last two look
 only at their `variables` and take `zeroScale: "zero"` to get zeros instead.
 PATworks warns and returns NaN; here the call stops, or with `onError: "row"`
-leaves that row out.
+leaves that row out. The rule does not depend on the unit of the spectra,
+from 10⁻³⁰⁰ up. (MSC and EMSC need values between about 10⁻¹⁴ and 10⁸ or
+more, as PATworks: outside, at 10⁻¹⁵ or 10¹⁴ for example, MSC refuses its
+reference, and EMSC drops it and gives wrong values.)
+A scan without contrast is not always refused behind `detrend()`, and never
+behind an asymmetric least squares baseline (`asls()`, `arpls()`,
+`airpls()`): these leave rounding there, which SNV then takes for contrast.
 
 MSC and EMSC with `weights` read only the channels whose weight is not 0, so
 a spectrum that is flat there is refused ("MSC is undefined for spectrum C3:
@@ -3074,7 +3088,9 @@ options (camelCase), defaults, rules and error identifiers:
   branches too, on the subset's references and `dataset.groups`) on `numResamples` random subsets of `sampleFraction` of
   the rows or `groups`, records each left-out row's error, and flags rows
   above median + `thresholdZ` × 1.4826 MAD in mean absolute error
-  ("y-error-suspect"), error SD ("leverage-sensitive") or both.
+  ("y-error-suspect"), error SD ("leverage-sensitive") or both. When no split
+  can be fitted it fails with the first cause and the sample's id; PATworks
+  returns a map in which every sample is an inlier.
 
 Random numbers: PATworks draws the MCCV splits and the challenge noise from
 local `mrg32k3a` substreams with MATLAB's `randn`; neither is reproduced
@@ -3803,7 +3819,8 @@ a.availability;  // per prediction time: the reference values already usable, an
   `min(numComponents, n − 1, p)` components, histogram bins at the
   calibration quantiles, and empirical limits. With `limitMethod:
   "crossvalidated"` (default) the Q and T² limits are the
-  ⌈c(n + 1)⌉-th smallest of the held-out distances, each row scored by a
+  ⌈c(n + 1)⌉-th smallest of the held-out distances (the smallest rank k with
+  k/(n + 1) ≥ c, so 0.55 of 99 is the 55th), each row scored by a
   preprocessing, standardisation and PCA fitted without it (leave-one-out
   up to 200 rows, else 20 interleaved folds); `"resubstitution"` takes the
   ⌈cn⌉-th in-sample distance. PATworks' fallbacks (too few rows for a
@@ -5235,9 +5252,9 @@ dataset's groups (`dataset.groups`, `dataset.groupNames()`), and:
 
 Checked against the handoff: the hand example of Appendix A1.5 (pooled √3,
 equal-batch √2, mean batch RMSE 1, and duplicating a batch moves the pooled
-score only), and the glucose study of A3 through the API (each of five runs
-held out, 12 LV): pooled RMSE prefers raw spectra (2.9655 against 2.9954)
-while both run-weighted summaries prefer SNV (`tools/check_glucose.mjs`).
+score only), and the glucose study of A3 through the API (each of its five
+sets held out, 12 LV): pooled RMSE prefers raw spectra (2.9655 against 2.9954)
+while both set-weighted summaries prefer SNV (`tools/check_glucose.mjs`).
 
 ```js
 const data = pw.datasets.fromCSV(files["runs.csv"]);            // with a "run" column
@@ -5456,8 +5473,8 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
   (replicates flip together), every sign pattern when there are few units
   (`exact`), otherwise `numPermutations` (1999) random patterns on MATLAB's
-  stream from `seed`. The Rust `permutation::randomization_test` takes
-  several responses.
+  stream from `seed`. The errors may be in any unit (1e-200 to 1e200). The
+  Rust `permutation::randomization_test` takes several responses.
 
 Long runs take `onProgress({ stage, done, total })`, called after each
 cross-validation, outer fold or shuffle (and awaited); in the page the API
@@ -6092,7 +6109,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   absolute residuals; `fitCalibration(training, calibration)` takes your
   own split. `predict(dataset, { coverage })` returns the point predictions
   with `lower` and `upper`: half-width the `ceil((m + 1) × coverage)`-th
-  smallest of the `m` scores, infinite when that rank exceeds `m` (below 19
+  smallest of the `m` scores (the smallest rank k with k/(m + 1) ≥ coverage,
+  without the rounding of the product), infinite when that rank exceeds `m` (below 19
   scores at 0.95: beer's 40 rows at the defaults give 10 scores, an
   unbounded interval, as in PATworks). `groups: true` keeps each group of
   the dataset on one side and scores a calibration group by its largest
@@ -6492,8 +6510,9 @@ classes are coded as 0/1 indicator responses (one column per class, in
 sorted order) and fitted by PLS2 (IKPLS algorithm 1 or 2, mean-centred;
 `scale: true` autoscales X and the indicators); each class's centroid is the
 mean of its calibration scores, and a row is assigned to the class whose
-centroid is nearest in plain Euclidean distance over the score columns. As
-in PATworks, the predicted indicators are not used (no largest-Ŷ or 0.5
+centroid is nearest in plain Euclidean distance over the score columns,
+taken from the differences, so that classes close together stay apart far
+from the mean of the scores. As in PATworks, the predicted indicators are not used (no largest-Ŷ or 0.5
 rule), the scores are not whitened, class sizes are ignored and ties go to
 the first class in sorted order. `probabilities` are the softmax of minus
 the distances, not calibrated probabilities; `decision` is minus the
@@ -6705,7 +6724,11 @@ metrics; `pw.knnRegression()` ends a regression pipeline.
   or 1/d² votes (a zero distance takes all the weight), neighbours at equal
   distance in calibration order and tied votes to the class of the nearest
   neighbour. `probabilities` are the vote shares; `fitted.neighbors(data)`
-  gives each row's nearest calibration ids and distances.
+  gives each row's nearest calibration ids and distances. Rows close together
+  beside a very distant one keep their order and distances where rounding would
+  otherwise be as large as the distance; just above that threshold, which is
+  PATworks', a distance can be off by about 1 % (seen with a row 10⁷ to 10⁸
+  times further away).
   `pw.knnRegression(...)` (`regression.KNN`, same options) predicts the
   weighted mean response.
 - `pw.discriminantAnalysis({ type = "linear", pooling = 0, regularization
@@ -6922,7 +6945,8 @@ fails when a number differs by more than `absTol` + `relTol` x |expected|
 | `filename` (exportModel) | `<identifier>.py`; names of the modules the source imports and Python keywords are refused |
 | `language` | `"python"`; `"java"` is refused as not ported |
 | `calibration` | the pipeline's own calibration rows, in order: adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
-| `confidence` | the percentile of the calibration rows' own T², Q and leverage used as limits (0.95) |
+| `limitMethod` | the T² and Q limits of `assess`: `"parametric"` (default), those `fitted.diagnostics()` and the page apply to a new spectrum, or `"percentile"`, from the calibration rows' own distances. Needs `calibration` |
+| `confidence` | the confidence of the three limits (0.95). Needs `calibration` |
 | `modelID` (exportBundle) | text for the manifest |
 | `absTol`, `relTol` (exportBundle) | the tolerance written into `verify.py` |
 | `allowTrainingData` | PATworks' disclosure guard: without it a model that must carry training spectra (nonlinear LS-SVM) is refused as `TRAINING_DATA_EXPORT`. The port exports no such model yet, so with it the answer is `UNSUPPORTED_EXPORT` |
@@ -6993,7 +7017,9 @@ turn either way: within 1e-9 of the limit, for Q plus (64 x 2.2e-16)² times
 the row's squared distance from the model's centre, below which Q is rounding
 alone. The calibration rows themselves are such probes whenever
 `confidence` x (n - 1) is a whole number (at 0.95: n = 21, 41, 61, ...),
-because each limit is then exactly one row's own value: use other rows.
+because a limit that is a percentile is then exactly one row's own value
+(leverage's always, T² and Q's with `limitMethod: "percentile"`): use other
+rows.
 Probes change neither the source nor the limits.
 
 **What leaves the device's memory.** Fitted numbers (coefficients, means,
@@ -7005,27 +7031,52 @@ numbers filled in, and only `manifest.json` carries text of yours
 (`modelID`, the axis unit), JSON-quoted. A mean or a loading can still tell
 something about the calibration set; for a set of one or two rows, a lot.
 
-**Limits.** The three limits are percentiles of the calibration rows
-themselves, not of new rows, and the source says so: about 5 % of rows like
-the calibration set exceed each, and more exceed one of the three. They are
-not the F and Jackson–Mudholkar limits of `fitted.diagnostics()`. The source
-has no axis check: it trusts that column j is the training column j
-(`manifest.json` lists the axis).
+**Limits.** By default the T² limit is the F prediction limit and the Q limit
+Jackson–Mudholkar's, the very numbers of `fitted.diagnostics()`, so the
+exported program and the page flag the same new spectra by T² and Q. They assume normal scores
+and residuals. The leverage limit is always the percentile of the calibration
+rows' own leverages. With `limitMethod: "percentile"` T² and Q are such
+percentiles too. The two differ in both directions: on the 20 test beers after
+SNV + PCR(3) the parametric limits (T² 9.27, Q 0.1021) flag 1 by T² and 4 by
+Q, the percentiles (11.22, 0.0922) 0 and 6, as in PATworks. About 5 % of the
+calibration rows exceed each limit, and more exceed one of the three. Of new
+rows of the same kind more do, the more so the fewer calibration rows there
+are, and above all with percentiles, which know only the calibration rows.
 
-Checked by `tools/check_export.mjs` (264 checks), which executes the
+The source holds `LIMIT_METHOD`, `CONFIDENCE` and a comment with each limit
+and its rule; `report.domain` and `manifest.json` name them as `limitMethod`,
+`t2LimitRule`, `qLimitRule` and `leverageLimitRule`; `verify.py` stops when the
+source carries another rule than the one it was exported with. An undefined
+parametric limit is refused (`UNSUPPORTED_MODEL`,
+`patworks:io:ExportLimit`): as many components as leave no residual variation,
+or a PCR without intercept, which `limitMethod: "percentile"` still exports.
+
+A file exported before PATworks 1.2.0 was taken over keeps working, with the
+limits written in it: percentiles. An export made again from the same model
+has the new T² and Q limits; `limitMethod: "percentile"` gives the old ones.
+`report.domain.method` is gone.
+
+The source has no axis check: it trusts that column j is the training column
+j (`manifest.json` lists the axis).
+
+Checked by `tools/check_export.mjs` (490 checks), which executes the
 generated Python: PATworks' analytical T², Q and leverage and its flags
 (AbsTol 1e-12, their test's; PATworks asserts them for a PCA, checked here
 on a PCR of the same matrix, which has the same scores), its executed
 pipelines and controls (a corrupted reference and an unguarded copy must
-fail), an independent NumPy/SciPy computation of 17 pipelines (predictions,
-T², Q, leverage and limits within 1e-10 + 1e-10 relative), 72 MLR fits on
-few channels, 24 scaled derivatives of beer and 120 pipelines on baselines of
+fail), an independent NumPy/SciPy computation of 22 pipelines (predictions,
+T², Q, leverage and the limits of both methods within 1e-10 + 1e-10
+relative), PATworks' ExportLimitTest (both methods' flags on samples between
+the two limits and on the 20 test beers, the closed form of the parametric
+limits, the refusals; the limits equal those of `fitted.diagnostics()` within
+1e-13), 72 MLR fits on few channels, 24 scaled derivatives of beer and 120 pipelines on baselines of
 10 and 1e6 (the ill-conditioned are refused, the others predict new rows
-within the tolerance), hostile names, and the beer example, whose RMSEP in Python is 0.7921665930. On 786 x 2729
-synthetic spectra (SNV, derivative, 10 LV) the source is about 150 kB and
-takes 0.4–0.6 s, or 0.5–0.8 s with limits, and a bundle with 20 probes and
-limits 0.6–0.8 s (Node 22, a busy 4-core server); most of that is running the
-program on the calibration rows.
+within the tolerance), hostile names, and the beer example, whose RMSEP in
+Python is 0.7921665930. On 786 x 2729 synthetic spectra (SNV, derivative, 10
+LV) the source is about 150 kB and takes 0.4–0.5 s of processor time, 0.6 s
+with percentile limits and 2.0–2.7 s with the parametric ones, also as a
+bundle with 20 probes (Node 22): the Q limit needs the variances of the
+residuals, as in `fitted.diagnostics()`, which takes 1.5–1.8 s there.
 <!-- wave 9 export: end -->
 
 ## Checking on an iPad
@@ -7147,6 +7198,7 @@ node tools/check_predict_path.mjs
 node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 node tools/check_constant.mjs
+node tools/check_ranks.mjs
 node tools/check_combinations.mjs
 node tools/check_held_arguments.mjs
 node tools/check_long_data.mjs
@@ -7574,6 +7626,13 @@ node tools/check_glucose.mjs
   chains of the page on beer: none may leave a channel of rounding. Flat
   spectra, on all channels or only on the weighted ones, must be refused by
   name on every route, and weighted MSC and EMSC equal NumPy's.
+- `tools/check_ranks.mjs` runs PATworks' tests of exact ranks
+  (`splitConformal`, `batchMonitor`), of PLS-DA classes close together and far
+  from the mean, of `limitOfDetection` with error rates down to 1e-20, of the
+  neighbours of stored rows and beside a very distant row, of
+  `randomizationTest` and the Q limits in extreme units, and of undefined
+  limits (`ranks_patworks.json`), and SciPy's multipliers
+  (`ranks_reference.json`).
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -7587,9 +7646,18 @@ node tools/check_glucose.mjs
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
-- `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
-  module. It needs the PATworks checkout once, to write `local-data/` (not
-  committed) with `tools/convert_glucose.py`.
+- `tools/check_glucose.mjs` runs the glucose study through the module: the
+  786 rows with the five sets held out (Appendix A3), and the 728 different
+  spectra with the 37 real batches held out (RMSECV 3.0685 g/L at 12 LV,
+  7.4221 at 4 LV; `tools/make_glucose_reference.py`). It needs the PATworks
+  checkout once, to write `local-data/` (not committed) with
+  `tools/convert_glucose.py`; a `local-data/` from before the batches were
+  added must be written again. It also shows what a shared batch does. Set 2
+  predicted from the other sets, which hold the same batches, has an RMSEP of
+  2.45 g/L; 2.93 when the batch being predicted is left out of the training
+  rows; 7.30 from the 16 batches that are not in set 2 at all. Only the first
+  step, about 0.5 g/L, is the shared batch; the step to 7.30 comes from
+  training without the 21 other batches of that kind.
 - Benchmarks (see [BENCHMARKS.md](BENCHMARKS.md)): `examples/bench.rs`
   (native), `tools/bench_wasm.mjs` (Node), `tools/bench_browser.mjs`
   (Chromium, through `web/bench.html`), `tools/bench_python.py` (NumPy,
@@ -9158,6 +9226,13 @@ identifiers. Indices and fold numbers are 0-based.
   with exact zeros for the centred constant channels and where a derivative or
   a baseline is 0; norms with decimal arithmetic). Both are read by the engine's tests and by
   `tools/check_constant.mjs`.
+- `crates/patworks-core/tests/fixtures/ranks_patworks.json` is transcribed from
+  PATworks b882c28 (ConformalExpansionTest, BatchMonitorTest, PLSModelTest,
+  CalibrationTransferDiagnosticsTest, KNNAndDiscriminantTest,
+  RandomizationTestTest, AuditNumericsFixesTest, OutliersTest) by
+  `tools/extract_ranks_fixtures.py`, and
+  `ranks_reference.json` beside it is written by `tools/make_ranks_reference.py`
+  (SciPy). Both are read by the engine's tests and by `tools/check_ranks.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
   beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a
   fixed-seed generator (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.

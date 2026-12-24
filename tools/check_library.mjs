@@ -174,6 +174,10 @@ const NOT_SHOWN = {
   "design.mixtureDegree": "needs factors that are parts of a mixture",
   "permutationTest.direction": "of an error only a low score is good: minimize is what auto finds, and maximize is refused",
   "design.maxCandidates": "a limit on the size of a list, which no small study reaches",
+  "exportModel.filename": "free text, of which this check knows no other value; tools/check_export.mjs tries names",
+  "exportModel.language": "it has one choice",
+  "exportModel.allowTrainingData": "no model of this port needs it (tools/check_export.mjs)",
+  "exportModel.allowNonconvergedEM": "needs a model whose gaps were filled and did not converge (tools/check_missing.mjs)",
 };
 /** What else an option needs before it can be shown, beside its "only with". */
 const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };

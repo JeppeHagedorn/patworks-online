@@ -92,9 +92,35 @@ pub(crate) fn exact_mean(x: &Mat, mut mean: Vec<f64>, constant: &[bool]) -> Vec<
     mean
 }
 
+/// `patworks.internal.coverageRank`: the smallest rank `k` with
+/// `k / (n + 1) >= coverage`, `n + 1` when no rank among `n` values reaches
+/// it. The ceiling of the product is one too many where the product rounds
+/// above the integer it equals in decimal: 0.55 * 100 is 55.000000000000007.
+pub(crate) fn coverage_rank(n: usize, coverage: f64) -> usize {
+    let total = n as f64 + 1.0;
+    let rank = (total * coverage).floor();
+    let short = rank / total < coverage;
+    rank as usize + usize::from(short)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_coverage_that_a_rank_reaches_has_that_rank() {
+        // Every k / (n + 1) has rank k and the next double rank k + 1.
+        for n in 1..=2000 {
+            for k in 1..=n {
+                let c = k as f64 / (n + 1) as f64;
+                assert_eq!(coverage_rank(n, c), k, "{k} of {n}");
+                assert_eq!(coverage_rank(n, c.next_up()), k + 1, "above {k} of {n}");
+            }
+        }
+        assert_eq!(coverage_rank(99, 0.55), 55);
+        assert_eq!(coverage_rank(18, 0.95), 19); // 18.05: none of 18 reaches it
+        assert_eq!(coverage_rank(99, 1e-300), 1);
+    }
 
     #[test]
     fn constant_columns_have_scale_one_and_small_real_variation_is_kept() {

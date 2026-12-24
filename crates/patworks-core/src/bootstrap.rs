@@ -1370,15 +1370,14 @@ fn megabytes(bytes: f64) -> String {
     }
 }
 
-/// `jackknifePlusRanks`: 1-based ranks, (0, 0) when they do not exist.
+/// `jackknifePlusRanks`: 1-based ranks, (0, 0) when they do not exist. The
+/// upper one comes from the confidence itself, since 1 - 0.9975 is not 0.0025.
 pub fn jackknife_plus_ranks(n: usize, confidence: f64) -> (usize, usize) {
-    let alpha = 1.0 - confidence;
-    let lower = (alpha * (n as f64 + 1.0) * (1.0 + 4.0 * f64::EPSILON)).floor();
-    if lower < 1.0 {
-        return (0, 0);
+    let upper = crate::columns::coverage_rank(n, confidence);
+    match n + 1 - upper {
+        0 => (0, 0),
+        lower => (lower, upper),
     }
-    let lower = lower as usize;
-    (lower, n + 1 - lower)
 }
 
 // ------------------------------------------------------------------ run
@@ -2442,26 +2441,28 @@ mod tests {
     #[test]
     fn jackknife_plus_ranks_match_patworks_cases() {
         let cases = [
-            (18, 95, 0, 0),
-            (19, 95, 1, 19),
-            (39, 95, 2, 38),
-            (8, 90, 0, 0),
-            (9, 90, 1, 9),
-            (18, 90, 1, 18),
-            (19, 90, 2, 18),
-            (29, 90, 3, 27),
-            (39, 90, 4, 36),
-            (4, 80, 1, 4),
-            (9, 80, 2, 8),
-            (14, 80, 3, 12),
-            (19, 80, 4, 16),
-            (98, 99, 0, 0),
-            (99, 99, 1, 99),
-            (199, 99, 2, 198),
+            (18, 95.0, 0, 0),
+            (19, 95.0, 1, 19),
+            (39, 95.0, 2, 38),
+            (8, 90.0, 0, 0),
+            (9, 90.0, 1, 9),
+            (18, 90.0, 1, 18),
+            (19, 90.0, 2, 18),
+            (29, 90.0, 3, 27),
+            (39, 90.0, 4, 36),
+            (4, 80.0, 1, 4),
+            (9, 80.0, 2, 8),
+            (14, 80.0, 3, 12),
+            (19, 80.0, 4, 16),
+            (98, 99.0, 0, 0),
+            (99, 99.0, 1, 99),
+            (199, 99.0, 2, 198),
+            (399, 99.75, 1, 399),
+            (398, 99.75, 0, 0),
         ];
         for (n, c, lo, hi) in cases {
             assert_eq!(
-                jackknife_plus_ranks(n, c as f64 / 100.0),
+                jackknife_plus_ranks(n, c / 100.0),
                 (lo, hi),
                 "n = {n}, C = {c}"
             );

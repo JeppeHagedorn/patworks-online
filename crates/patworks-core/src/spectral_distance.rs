@@ -120,7 +120,7 @@ pub(crate) fn ldexp(mut x: f64, mut e: i32) -> f64 {
 }
 
 /// PATworks `rowNorm`: the 2-norm of a row scaled by its largest magnitude.
-fn row_norm(row: &[f64]) -> f64 {
+pub(crate) fn row_norm(row: &[f64]) -> f64 {
     let mut scale = row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     if scale == 0.0 || scale.is_infinite() {
         scale = 1.0;

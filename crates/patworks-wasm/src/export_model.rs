@@ -5,7 +5,7 @@
 //! `web/patworks.js` checks the arguments and writes the manifest.
 
 use super::{js_error, matrix_of, JsError, MlrModel, PcrModel, PlsModel};
-use patworks_core::export_model::{model_stages, verifier, Domain, Final, Program};
+use patworks_core::export_model::{model_stages, verifier, Domain, Final, LimitMethod, Program};
 use patworks_core::json::Value;
 use patworks_core::outliers::Latent;
 use patworks_core::preprocess::portable::decode;
@@ -75,14 +75,18 @@ macro_rules! domain_methods {
         #[wasm_bindgen]
         impl $model {
             /// Give `program` the limits of the calibration rows `x` and
-            /// the verification columns of `probes` (both model input).
+            /// the verification columns of `probes` (both model input); T2
+            /// and Q as `percentile` of those rows, or else the limits of a
+            /// new sample.
             #[wasm_bindgen(js_name = exportDomain)]
+            #[allow(clippy::too_many_arguments)]
             pub fn export_domain(
                 &self,
                 program: &mut ExportProgram,
                 x: &[f64],
                 rows: f64,
                 confidence: f64,
+                percentile: bool,
                 probes: &[f64],
                 probe_rows: f64,
             ) -> Result<(), JsError> {
@@ -91,6 +95,11 @@ macro_rules! domain_methods {
                     Latent::$variant(&self.0),
                     &matrix_of(x, rows, width)?,
                     confidence,
+                    if percentile {
+                        LimitMethod::Percentile
+                    } else {
+                        LimitMethod::Parametric
+                    },
                     &matrix_of(probes, probe_rows, width)?,
                 )
                 .map_err(js_error)?;
@@ -153,7 +162,7 @@ impl ExportProgram {
     pub fn verifier(&self, rows: usize, abs_tol: f64, rel_tol: f64) -> Result<String, JsError> {
         verifier(
             self.program.width,
-            self.domain.is_some(),
+            self.domain.as_ref(),
             self.program.accepts_missing(),
             rows,
             abs_tol,

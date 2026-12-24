@@ -159,6 +159,9 @@ jobs:
       # wave 11: channels that repeat one value, values that are 0 by definition, flat spectra
       - name: Constant channels, exact zeros and flat spectra, against PATworks and NumPy
         run: node tools/check_constant.mjs
+      # wave 11: limits that are order statistics, rows close together, small error rates, extreme units, undefined limits
+      - name: Exact ranks, distances, small error rates, extreme units and undefined limits, against PATworks and SciPy
+        run: node tools/check_ranks.mjs
       # wave 9: PATworks' own independent references, in six numerical regimes
       - name: The engine against PATworks' independent grid
         run: node tools/check_grid.mjs
@@ -247,7 +250,7 @@ jobs:
           git -C "$RUNNER_TEMP/patworks" sparse-checkout set "+patworks/+datasets/data/studies"
           python -m pip install --quiet numpy scipy
           python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
-      - name: Glucose, each run held out, through WebAssembly
+      - name: Glucose, each set and each batch held out, through WebAssembly
         run: node tools/check_glucose.mjs
 
   # The core of the page in WebKit, the engine Safari is built on. This is

@@ -351,6 +351,18 @@ console.log("Flat spectra: scatter corrections and row normalisers");
   const { noisy, shape } = rounded;
   const good = [shape, shape.map((v) => 2 * v), shape.map((v) => v * v)];
   close("SNV beside a flat spectrum", (await run({ step: "SNV" }, good, [shape]))[0], rounded.snv, rounded.absTol);
+  // In units whose squares are no doubles a spectrum with contrast is not flat.
+  for (const unit of [1e-300, 1e-170, 1e160]) {
+    const rows = good.map((r) => r.map((v) => v * unit));
+    for (const step of [{ step: "SNV" }, { step: "RangeNormalizer" }, { step: "SubsetSNV", variables: rounded.variables }, { step: "CenteredVectorNormalizer" }]) {
+      const [here, one] = [(await run(step, rows, rows)).flat(), (await run(step, good, good)).flat()];
+      close(`${nameOf(step)} in units of ${unit}: as in units of 1`, here, one, 1e-12 * Math.max(...one.map(Math.abs)));
+    }
+    says(`SNV in units of ${unit}`, await refusal(() => run({ step: "SNV" }, rows, [rows[0], noisy.map((v) => v * unit)])), "SNV is undefined for flat spectra: s2.", ["s2"]);
+  }
+  // MSC stops earlier, at PATworks' rank test of its reference beside a column of ones.
+  const small = await refusal(() => run({ step: "MSC" }, good.map((r) => r.map((v) => v * 1e-16)), [shape]));
+  check("MSC in units of 1e-16: no reference, not a flat spectrum", small.code === "INVALID_STEP" && small.message.includes("SingularReference"), `${small.code} ${small.message}`);
   const subset = { step: "SubsetSNV", variables: rounded.variables };
   // At a fit, at a prediction, in the folds of a cross-validation: by name.
   const chain = (step) => pw.pipeline(stepOf(step), pw.pls({ components: 1 }));
@@ -394,6 +406,13 @@ console.log("Flat spectra: scatter corrections and row normalisers");
   says("MSC of a spectrum uncorrelated with the reference", await refusal(() => run({ step: "MSC", Reference: described.even }, [described.odd], [described.odd])), "MSC is undefined for spectrum s1: it has no slope against the reference.", ["s1"]);
   const branches = [["a", stepOf(emsc)], ["b", pw.meanCenter()]];
   says("EMSC in a branch", await refusal(() => pw.fitSteps([pw.featureUnion(branches)], data([described.almost[2], described.X[2]]))), 'Branch "a": EMSC is undefined for spectrum s2: it has no slope against the reference, as when the baseline terms describe a spectrum completely.', ["s2"]);
+  // README, *Flat spectra*: behind these the scan is rounding, and SNV takes it; behind a linear baseline it is 0.
+  const behind = (base) => refusal(() => pw.fitSteps([base, pw.snv()], data([...good, shape.map(() => 2.7)])));
+  for (const [name, base] of Object.entries({ "detrend()": pw.detrend({ order: 1 }), "asls()": pw.asls(), "arpls()": pw.arpls(), "airpls()": pw.airpls() })) {
+    const { message } = await behind(base);
+    check(`a scan without contrast behind ${name} is not refused, as the README says`, message === "accepted", message);
+  }
+  says("... behind linearBaseline()", await behind(pw.linearBaseline()), "SNV is undefined for flat spectra: s4.", ["s4"]);
   // Norms.
   close("vectorNormalize, L100 (PATworks)", (await run(highNorm.step, highNorm.X, highNorm.X)).flat(), highNorm.X.flatMap(() => highNorm.expected), highNorm.absTol);
   for (const { lNorm, X, expected } of norms) close(`vectorNormalize, L${lNorm} at the edge of a double`, (await run({ step: "VectorNormalizer", lNorm }, X, X)).flat(), expected.flat(), 1e-15);
