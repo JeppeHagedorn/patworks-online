@@ -19,7 +19,7 @@
 - Stage: preprocess
 - Purpose: Removes a smooth background, with weights taken from the noise below the baseline.
 - Use it when: Noisy spectra have peaks on a curved background, as in Raman with fluorescence. The baseline runs through the middle of the noise, so regions without a band end near zero.
-- Not when: The bands are as broad as the background, as in most NIR spectra: signal goes with it. On very smooth spectra, or with λ too large for the bend of the background, the baseline can end far below the spectrum and leave most of it there: lower λ, or try airPLS. λ counts points: with twice as many points over the same range it must be 16 times as large.
+- Not when: The bands are as broad as the background, as in most NIR spectra: signal goes with it. With λ too large for the bend of the background, the baseline ends far below the spectrum and leaves most of it there: lower λ. On spectra with almost no noise it can do so at any λ, because the weights come from the noise: use airPLS or AsLS there. λ counts points: with twice as many points over the same range it must be 16 times as large.
 - Also called: background, fluorescence, drift, asymmetric, reweighted, raman, baek
 - Needs: nothing
 - On the page: prep-card
@@ -45,7 +45,7 @@
 - Stage: preprocess
 - Purpose: Divides each spectrum by the mean or area of a reference band.
 - Use it when: One band must be equally strong in every sample, such as an internal standard, the solvent or the polymer itself. Dividing by it takes away path length, amount of sample and power of the source.
-- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, cannot be divided by.
+- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, gives huge values without meaning, and nothing warns you.
 - Also called: internal standard, reference band, area, ratio, normalization
 - Needs: nothing
 - On the page: prep-card
@@ -104,12 +104,15 @@
 // For spectra in absorbance: how much light came through, and what a forgotten division by 100 does.
 const toLight = pw.convertIntensity({ inputUnit: "absorbance", outputUnit: "transmittance" });
 const toAbsorbance = pw.convertIntensity({ inputUnit: "transmittance", outputUnit: "absorbance" });
-const light = pw.preprocess(cal, [toLight]);
+const most = cal.X.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+if (most > 10) print(`values up to ${most.toPrecision(3)} are no absorbances: for this example the spectra are scaled down to 2`);
+const spectra = most > 10 ? new pw.Dataset({ ...cal, X: cal.X.map((v) => (2 * v) / most) }) : cal;
+const light = pw.preprocess(spectra, [toLight]);
 const dark = light.X.filter((v) => v < 0.001).length / light.X.length;
 print(`transmittance from ${light.X.reduce((a, b) => Math.min(a, b)).toFixed(4)} to ${light.X.reduce((a, b) => Math.max(a, b)).toFixed(4)}; ${(100 * dark).toFixed(1)} % of the readings let less than 0.1 % of the light through`);
 const percent = new pw.Dataset({ ...light, X: light.X.map((v) => 100 * v) });
 const wrong = pw.preprocess(percent, [toAbsorbance]);
-print(`percent read as fractions: every absorbance is ${(cal.X[0] - wrong.X[0]).toFixed(3)} too low`);
+print(`percent read as fractions: every absorbance is ${(spectra.X[0] - wrong.X[0]).toFixed(3)} too low`);
 ```
 
 ## LinearBaseline
@@ -550,7 +553,7 @@ for (const [name, step] of Object.entries(corrections)) {
 - Title: EPO
 - Stage: preprocess
 - Purpose: Removes the directions that an external disturbance, such as temperature or moisture, moves the spectra in.
-- Use it when: You know the disturbance and can measure it: the same few samples at several temperatures, moisture levels or probes. New spectra taken under those conditions then give the same prediction. It does not use the reference values.
+- Use it when: You know the disturbance and can measure it: the same few samples at several temperatures, moisture levels or probes. New spectra taken under those conditions then change the prediction much less. It does not use the reference values.
 - Not when: You have no such spectra; without them the step does nothing. When the disturbance looks like the content, as water and temperature do, signal goes with it: check that RMSECV does not rise much. It helps only for the conditions you measured.
 - Also called: external parameter orthogonalisation, temperature, moisture, humidity, robust, interference, roger
 - Needs: response, external spectra
@@ -602,10 +605,10 @@ for (const [name, model] of Object.entries({ without: template, with: pw.pipelin
 | center | Subtracts from each line along that mode its own mean or median, sample by sample | | "none" |
 | scaling | The number each level is divided by, from the calibration: root mean square, standard deviation, or the square root of the mean for counts | | "rms" |
 
-<!-- expect: the 4 levels are divided by (\d+\.\d{4}(, )?){4} -->
+<!-- expect: the [234] levels are divided by (\d+\.\d{4}(, )?){2,4} -->
 ```js
 // Each spectrum read as a table of 4 levels that follow each other: what is each level divided by?
-const levels = 4;
+const levels = Math.min(4, cal.cols);
 const points = Math.floor(cal.cols / levels);
 const table4 = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from({ length: levels * points }, (_, j) => j) })]);
 const step = pw.featureModeScale({ featureShape: [points, levels], mode: 2, scaling: "rms", center: "none" });
@@ -702,7 +705,7 @@ plot.line({ x: Array.from(cal.axis), ys: [Array.from(removed.subarray(0, cal.col
 | alpha | Strength: smaller shrinks more | | 0.1, 0.02 and 0.005, and compare |
 | mode | Where the disturbance is: "single" in xExternal as it is; "paired" in xExternal minus xReference, row by row; "grouped" in the differences inside each group | | "paired" for two instruments, "grouped" for repeat scans |
 | normalization | "relative": alpha counts from the largest direction. "covariance": alpha is in the units of the spectra | | "relative" |
-| center | Subtracts the mean disturbance before its directions are found | | true |
+| center | Subtracts the mean disturbance before its directions are found; that mean is then not shrunk. Between two instruments it is often the largest part, such as an offset or a shift of the axis, so take false. Inside a group it is the sample itself, so keep true | | false for "paired", true for "grouped" |
 | numComponents | Most directions that are used | directions | leave out for all |
 | applyMean (only with mode: "paired") | Also subtracts the mean difference between the pairs. A pipeline takes it from every spectrum alike; it corrects an instrument only when the step is fitted alone and given the spectra of that instrument | | false |
 | xExternal | The spectra that show the disturbance. They must have had the steps that stand before GLSW in the pipeline; best from samples you do not validate with | | standards on the second instrument |
@@ -728,7 +731,8 @@ const measure = async (name, filter) => {
 };
 await measure("without GLSW");
 // The filter comes from the pairs alone, so it is the same in every fold: fitting it once saves time. In a recipe it is the first step.
-for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw.fitSteps([pw.glsw({ alpha, mode: "paired", xReference: here, xExternal: there })], cal));
+// center: false, because the mean difference between the instruments must be shrunk too.
+for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw.fitSteps([pw.glsw({ alpha, mode: "paired", center: false, xReference: here, xExternal: there })], cal));
 ```
 
 ## GroupCenter
@@ -780,18 +784,18 @@ print(`leaving whole batches out: RMSECV ${without.rmse.toFixed(4)} without, ${w
 | tolerance | Stops when the spread around the polynomial changes by a smaller share than this | | 0.05 |
 | maxIterations | Most rounds for one spectrum | rounds | 100 |
 
-<!-- expect: degree 3: corrected spectra from -?\d+\.\d{3} to -?\d+\.\d{3} -->
-<!-- expect: degree 5: corrected spectra from -?\d+\.\d{3} to -?\d+\.\d{3} -->
+<!-- expect: degree [1-5]: corrected spectra from -?\d+\.\d{3} to -?\d+\.\d{3} -->
 ```js
 // Values far below zero after the correction mean that the polynomial cuts through a band: try another degree, or another baseline.
 const row = (X) => Array.from(X.subarray(0, cal.cols));
 const backgrounds = [];
-for (const order of [3, 5]) {
+const orders = [...new Set([3, 5].map((order) => Math.min(order, cal.cols - 2)))]; // fewer channels carry no higher degree
+for (const order of orders) {
   const after = await (await pw.fitSteps([pw.imodpolyBaseline({ order })], cal)).transform(cal);
   print(`degree ${order}: corrected spectra from ${after.X.reduce((a, b) => Math.min(a, b)).toFixed(3)} to ${after.X.reduce((a, b) => Math.max(a, b)).toFixed(3)}`);
   backgrounds.push(row(cal.X.map((v, k) => v - after.X[k])));
 }
-plot.line({ x: Array.from(cal.axis), ys: [row(cal.X), ...backgrounds], names: ["measured", "degree 3", "degree 5"], xLabel: cal.axisUnit || "axis", title: `Background of ${cal.ids[0]}` });
+plot.line({ x: Array.from(cal.axis), ys: [row(cal.X), ...backgrounds], names: ["measured", ...orders.map((order) => `degree ${order}`)], xLabel: cal.axisUnit || "axis", title: `Background of ${cal.ids[0]}` });
 ```
 
 ## LOWESSSmoother
@@ -933,7 +937,7 @@ for (const scan of report.scans.filter((s) => s.needsReview)) print(`${scan.scan
 - Stage: preprocess
 - Purpose: Estimates each sample's path length with help of the reference values, and divides the spectrum by it.
 - Use it when: The light travels further in one sample than in the next, SNV and MSC take a part of the composition for path length, and the contents of everything that absorbs add up to the same total in every sample. A PLS model must follow.
-- Not when: The spectra have an offset or a sloping background: the method has no term for it, so remove it first. If the contents do not add up to a constant, a path length cannot be told from a content. Many calibration samples with a path length of zero or below mean that the method does not fit your spectra; a pipeline then stops. It learns from the reference values, so it must be fitted again in every fold, as a pipeline does.
+- Not when: The spectra have an offset or a sloping background: remove it first. The contents do not add up to a constant: path length and content then look alike. Path lengths of zero or below stop a pipeline: it does not suit your spectra. Path lengths that are all positive prove nothing: on beer from 1100 to 1328 nm they are, and the error is 16 times as large. Compare RMSECV with and without the step. It learns from the reference values, so it must be fitted again in every fold.
 - Also called: optical path length estimation and correction, thickness, multiplicative, scatter, chen, morris, martin
 - Needs: response
 - Compare with: SNV, MSC, EMSC, EISC
@@ -944,20 +948,29 @@ for (const scan of report.scans.filter((s) => s.needsReview)) print(`${scan.scan
 | numComponents | How many shapes the spectra are made of; at least the number of absorbing species | components | the number of absorbing species |
 
 <!-- expect: made-up mixture: path lengths of 0\.70 to 1\.30, found within \d+\.\d % -->
-<!-- expect: your spectra: \d+ of \d+ get a path length of zero or below -->
+<!-- expect: your spectra: path lengths from -?\d+\.\d\d to -?\d+\.\d\d, \d+ of \d+ of them zero or below -->
+<!-- expect: RMSECV without OPLEC \d+\.\d{4}, with it (\d+\.\d{4}|none: ) -->
 ```js
-// First a made-up clear mixture of three species that suits the method. Then your own spectra: do they suit it too?
+// First a made-up clear mixture of three species that suits the method. Then your own spectra: is the model better with it?
+const channels = 100;
 const mixture = cal.ids.map((_, i) => [0.2 + 0.3 * ((0.618 * i) % 1), 0.2 + 0.3 * ((0.414 * i) % 1)]);
 const path = cal.ids.map((_, i) => 0.7 + (0.6 * i) / (cal.rows - 1));
-const band = (at, k) => Math.exp(-(((k % cal.cols) / cal.cols - at) ** 2) / 0.02);
+const band = (at, k) => Math.exp(-(((k % channels) / channels - at) ** 2) / 0.02);
 const spectrum = ([a, b], k) => a * band(0.2, k) + b * band(0.5, k) + (1 - a - b) * band(0.8, k);
-const made = new pw.Dataset({ ...cal, y: Float64Array.from(mixture, ([a]) => a), X: cal.X.map((_, k) => path[Math.floor(k / cal.cols)] * spectrum(mixture[Math.floor(k / cal.cols)], k)) });
-const oplec = pw.oplec({ numComponents: 3 });
-const found = (await (await pw.fitStep(oplec, made)).details(made)).pathLengths;
+const X = Float64Array.from({ length: cal.rows * channels }, (_, k) => path[Math.floor(k / channels)] * spectrum(mixture[Math.floor(k / channels)], k));
+const made = new pw.Dataset({ ...cal, axis: Float64Array.from({ length: channels }, (_, j) => j), y: Float64Array.from(mixture, ([a]) => a), X });
+const found = (await (await pw.fitStep(pw.oplec({ numComponents: 3 }), made)).details(made)).pathLengths;
 const scale = found.reduce((a, b) => a + b, 0) / path.reduce((a, b) => a + b, 0); // only their ratios can be known
 print(`made-up mixture: path lengths of 0.70 to 1.30, found within ${(100 * Math.max(...found.map((v, i) => Math.abs(v / scale / path[i] - 1)))).toFixed(1)} %`);
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const training = cal.rows - Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const oplec = pw.oplec({ numComponents: Math.max(1, Math.min(3, cal.cols - 1, training - 1)) });
 const own = (await (await pw.fitStep(oplec, cal)).details(cal)).pathLengths;
-print(`your spectra: ${own.filter((v) => !(v > 0)).length} of ${cal.rows} get a path length of zero or below`);
+print(`your spectra: path lengths from ${Math.min(...own).toFixed(2)} to ${Math.max(...own).toFixed(2)}, ${own.filter((v) => !(v > 0)).length} of ${cal.rows} of them zero or below`);
+const model = pw.pls({ components: Math.max(1, Math.min(8, cal.cols - 1, training - 2)) });
+const rmsecv = async (...steps) => Math.min(...(await pw.crossValidate(pw.pipeline(...steps, model), cal, folds)).rmsecv).toFixed(4);
+const stopped = ({ message }) => `none: ${/path-length/.test(message) ? "a path length of zero or below stops it" : message}`;
+print(`RMSECV without OPLEC ${await rmsecv()}, with it ${await rmsecv(oplec).catch(stopped)}`);
 ```
 
 ## OPLSFilter
@@ -977,17 +990,18 @@ print(`your spectra: ${own.filter((v) => !(v > 0)).length} of ${cal.rows} get a 
 | numComponents | Orthogonal components that are removed | components | one less than your PLS model has |
 
 <!-- expect: removed \d+\.\d % of the variation in the spectra -->
-<!-- expect: filter and 1 PLS component against 3 PLS components: predictions differ by at most 0\.0000 -->
+<!-- expect: filter and 1 PLS component against [23] PLS components: predictions differ by at most 0\.0000 -->
 ```js
-// After SNV: two orthogonal components out, one PLS component left. Is that another model than PLS with three?
+// After SNV: two orthogonal components out (one, if there are 3 channels), one PLS component left. Is that another model than PLS with all three?
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const filtered = await pw.pipeline(pw.oplsFilter({ numComponents: 2 }), pw.pls({ components: 1 })).fit(spectra);
-const plain = await pw.pipeline(pw.pls({ components: 3 })).fit(spectra);
+const out = Math.min(2, cal.cols - 2);
+const filtered = await pw.pipeline(pw.oplsFilter({ numComponents: out }), pw.pls({ components: 1 })).fit(spectra);
+const plain = await pw.pipeline(pw.pls({ components: out + 1 })).fit(spectra);
 const [filter] = filtered.filters;
 print(`removed ${(100 * filter.removedVarianceRatio).toFixed(1)} % of the variation in the spectra`);
 const [a, b] = [await filtered.predict(spectra), await plain.predict(spectra)];
-print(`filter and 1 PLS component against 3 PLS components: predictions differ by at most ${Math.max(...a.values.map((v, i) => Math.abs(v - b.values[i]))).toFixed(4)}`);
-plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.from(line)), names: ["first removed", "second removed"], xLabel: cal.axisUnit || "axis", title: "Loadings of what was removed" });
+print(`filter and 1 PLS component against ${out + 1} PLS components: predictions differ by at most ${Math.max(...a.values.map((v, i) => Math.abs(v - b.values[i]))).toFixed(4)}`);
+plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.from(line)), names: ["first removed", "second removed"].slice(0, out), xLabel: cal.axisUnit || "axis", title: "Loadings of what was removed" });
 ```
 
 ## OSC
@@ -1009,14 +1023,17 @@ plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.fro
 | maxIterations | Most rounds for one component; "fearn" needs none | rounds | 500 |
 | tolerance | Stops when a component changes by a smaller share than this | | 1e-6 |
 
-<!-- expect: wold: removed \d+\.\d %; its correlation with the response is 0\.000 in the samples of the fit and \d\.\d{3} in the others -->
-<!-- expect: fearn: removed \d+\.\d %; its correlation with the response is 0\.000 in the samples of the fit and \d\.\d{3} in the others -->
-<!-- expect: sjoblom: removed \d+\.\d %; its correlation with the response is \d\.\d{3} in the samples of the fit and \d\.\d{3} in the others -->
+<!-- expect: wold: removed \d+\.\d %; its correlation with the response is 0\.000 in the samples of the fit and (\d\.\d{3}|unknown) in the others -->
+<!-- expect: fearn: removed \d+\.\d %; its correlation with the response is 0\.000 in the samples of the fit and (\d\.\d{3}|unknown) in the others -->
+<!-- expect: sjoblom: removed \d+\.\d %; its correlation with the response is \d\.\d{3} in the samples of the fit and (\d\.\d{3}|unknown) in the others -->
 ```js
-// Fit on every second sample, after SNV. Is what is removed unrelated to the response in the other samples too?
+// Fit on every second sample, or every second batch where batches are kept whole, after SNV. Is what is removed unrelated to the response in the other samples too?
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const [half, others] = [0, 1].map((k) => spectra.take(cal.ids.map((_, i) => i).filter((i) => i % 2 === k)));
+const batches = whole ? cal.groups : cal.ids.map((_, i) => i);
+const turn = [...new Set(batches)];
+const [half, others] = [0, 1].map((k) => spectra.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(batches[i]) % 2 === k)));
 const correlation = (rows, weights) => {
+  if (rows.rows < 3) return "unknown"; // two samples always lie on a line
   const t = rows.ids.map((_, i) => weights.reduce((sum, w, j) => sum + w * rows.X[i * rows.cols + j], 0));
   const [u, v] = [t, Array.from(rows.y)].map((list) => list.map((x) => x - list.reduce((a, b) => a + b, 0) / list.length));
   const product = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
@@ -1071,7 +1088,7 @@ print(`noise of the strongest channels divided by that of the weakest: ${ratio(n
 - Stage: preprocess
 - Purpose: Corrects dilution: divides each spectrum by the median of its ratios to a reference spectrum.
 - Use it when: The amount or dilution of the sample changes from one to the next, as with NMR, mass or Raman spectra of extracts and body fluids, and a few strong bands change so much that the total area is no measure of it.
-- Not when: The amount itself is what you want to know; it is divided away. More than about half of the variables change with the composition: the median then follows the composition. The spectra hold an offset, a background or negative values: a ratio needs a true zero, so correct the baseline first. Derivatives and SNV spectra cannot be used.
+- Not when: The amount itself is what you want to know; it is divided away. More than about half of the variables change with the composition: the median then follows the composition. The spectra hold an offset, a background or negative values: a ratio needs a true zero, so correct the baseline first. Derivatives and SNV spectra give factors without meaning, and nothing warns you.
 - Also called: probabilistic quotient normalization, dilution, metabolomics, nmr, dieterle, urine
 - Needs: no negative values
 - Compare with: VectorNormalizer, BandNormalizer, SNV
@@ -1195,7 +1212,7 @@ print(`scaled over the whole axis: ${await after({ scaleReference: true })}`);
 <!-- expect: \d+ of \d+ points are left; the largest difference from Savitzky-Golay there is 0\.0000000 -->
 ```js
 // The same as Savitzky-Golay with degree 2 and first derivative, but for the ends?
-const width = Math.min(17, 2 * Math.floor((cal.cols - 1) / 4) + 1);
+const width = Math.max(3, Math.min(17, 2 * Math.floor((cal.cols - 1) / 4) + 1));
 const cropped = await (await pw.fitSteps([pw.simcaDerivative({ window: width })], cal)).transform(cal);
 const golay = pw.preprocess(cal, [pw.savgol({ window: width, polyOrder: 2, derivative: 1 })]);
 const half = (width - 1) / 2;
@@ -1257,7 +1274,7 @@ plot.line({ x: Array.from(cal.axis), ys: [row(cal.X), row(background), row(after
 ```js
 // Two bands: around the highest point of the mean spectrum, and in the middle of the axis.
 const level = Array.from(cal.axis, (_, j) => cal.ids.reduce((sum, _, i) => sum + cal.X[i * cal.cols + j], 0));
-const wide = Math.max(2, Math.round(cal.cols / 12));
+const wide = Math.max(Math.min(2, Math.floor((cal.cols - 1) / 2)), Math.round(cal.cols / 12)); // points to each side
 const around = (j) => {
   const middle = Math.min(Math.max(j, wide), cal.cols - 1 - wide);
   return [cal.axis[middle - wide], cal.axis[middle + wide]].sort((a, b) => a - b);
@@ -1448,7 +1465,7 @@ for (const [name, step] of Object.entries(steps)) {
 - Stage: preprocess
 - Purpose: Estimates the gain and the read noise of a detector from repeated dark scans or from scans at several light levels.
 - Use it when: Before removeCosmicRays, which needs both numbers. First "darks": two or more scans without light, at the exposure time and temperature of the samples, for the read noise. Then "photonTransfer": repeat scans of a stable material at several light levels, a weak one among them, for the gain.
-- Not when: The spectra are absorbances, normalised, smoothed or averaged: only raw counts have this noise. Give the dark signal in "dark", so that it is subtracted first; left in, it counts as light and the gain comes out too low. A lamp or laser that flickers, or a sample that bleaches or moves between the scans, makes the gain too high. A number that is too low is the dangerous side: removeCosmicRays then refuses every scan, or replaces good channels.
+- Not when: The spectra are absorbances, normalised, smoothed or averaged: only raw counts have this noise. Give the dark signal in "dark", so that it is subtracted first; left in, it counts as light: the gain comes out too low, or, when the read variance is fitted too, that one does, even below zero. A source that flickers, or a sample that bleaches or moves between the scans, makes the gain too high. Too low a number is the dangerous side: removeCosmicRays then refuses every scan, or replaces good channels.
 - Also called: raman, photon transfer, ccd, read noise, gain, electrons, counts, dark
 - Needs: repeats
 - Compare with: removeCosmicRays, PoissonScaler
@@ -1464,17 +1481,23 @@ for (const [name, step] of Object.entries(steps)) {
 | saturationLevel | Leaves out channels at or above this level; leave it out when no scan is near it | counts | none | the level at which your detector is full |
 
 <!-- expect: read noise 6\.\d\d counts \(made with 6\) -->
-<!-- expect: gain [12]\.\d\d \+- 0\.\d\d counts per electron \(made with 2\) -->
+<!-- expect: gain (1\.9|2\.0)\d \+- 0\.\d\d counts per electron \(made with 2\) -->
 <!-- expect: dark signal left in: gain 1\.\d\d -->
 ```js
 // Made-up scans of a detector with 2 counts per electron, a read noise of 6 counts and a dark signal of 300.
 const channels = 200;
-const made = (rows, X, groups = null) => new pw.Dataset({ name: "made up", axis: Float64Array.from({ length: channels }, (_, j) => 400 + 5 * j), axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", X, y: new Float64Array(rows).fill(NaN), ids: Array.from({ length: rows }, (_, i) => `scan ${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i), source: {}, ...(groups ? { groups, groupName: "level" } : {}) });
+const axis = Float64Array.from({ length: channels }, (_, j) => 400 + 5 * j);
+const about = { name: "made up", axis, axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", source: {} };
+const made = (rows, X) => {
+  const scans = Array.from({ length: rows }, (_, i) => i);
+  const none = new Float64Array(rows).fill(NaN); // no reference values
+  return new pw.Dataset({ ...about, X, y: none, ids: scans.map((i) => `scan ${i + 1}`), roles: scans.map(() => "calibration"), sourceRows: scans });
+};
 const read = (X, seed) => pw.augmentation.addNoise({ scale: 6, seed }).fitTransform(made(X.length / channels, X));
 const levels = Array.from({ length: 12 }, (_, i) => `level ${1 + Math.floor(i / 4)}`);
 const electrons = Float64Array.from({ length: 12 * channels }, (_, k) => [100, 1000, 4000][Math.floor(k / channels / 4)] * (1 + 0.3 * Math.sin((k % channels) / 20)));
-const caught = await pw.augmentation.addNoise({ distribution: "poisson", scale: 1, seed: 1 }).fitTransform(made(12, electrons));
-const lit = made(12, (await read(caught.X.map((e) => 300 + 2 * e), 2)).X, levels);
+const caught = await pw.augmentation.addNoise({ distribution: "poisson", scale: 1, seed: 10 }).fitTransform(made(12, electrons));
+const lit = await read(caught.X.map((e) => 300 + 2 * e), 2);
 const dark = await pw.estimateDetectorNoise(await read(new Float64Array(6 * channels).fill(300), 3), { method: "darks", threshold: 5 });
 print(`read noise ${dark.readNoise.toFixed(2)} counts (made with 6)`);
 const light = await pw.estimateDetectorNoise(lit, { method: "photonTransfer", groups: levels, dark: dark.meanDark, readVariance: dark.readVariance });
@@ -1488,8 +1511,8 @@ print(`dark signal left in: gain ${without.gain.toFixed(2)}`);
 - Title: Cosmic rays in repeat scans
 - Stage: preprocess
 - Purpose: Finds spikes that only one of several scans of the same sample has, and repairs them from the other scans.
-- Use it when: You have two or more raw Raman scans of each sample. A narrow band is in every scan and stays; a cosmic ray is in one. Subtract the dark signal first, and take gain and read noise from estimateDetectorNoise. They fit your scans when noiseRatio, given for each scan, is near 1. Look at the hits with detectOnly before you change anything.
-- Not when: The scans are absorbances, normalised or averaged, or of different samples: chemistry would then be repaired away. The background differs by about 20 % or more between the scans of a sample, as when fluorescence bleaches: a real narrow band can then look like a cosmic ray and is cut, a very sharp one even below 20 %. Subtracting the dark signal does not help against that, and noiseRatio does not show it. A gain or read noise set far too low refuses all scans; set a little too low, it replaces good channels. One scan alone cannot be judged, and a hit at the same place in both scans of a pair stays. Repaired scans share values, so keep all scans of a sample in one fold.
+- Use it when: You have two or more raw Raman scans of each sample. A narrow band is in every scan and stays; a cosmic ray is in one. Subtract the dark signal first, and take gain and read noise from estimateDetectorNoise. They fit your scans when noiseRatio, given for each scan, is near 1. Look at the hits with detectOnly before you change anything. Keep all scans of a sample in one fold afterwards: repaired scans share values.
+- Not when: The background changes by about 20 % or more between the scans of a sample, as when fluorescence bleaches: a real narrow band can then be cut like a cosmic ray, a very sharp one even below 20 %. Subtracting the dark signal does not help; noiseRatio does not show it. The scans are absorbances, normalised, averaged or of different samples. A noise value far too low refuses all scans; a little too low replaces good channels. A hit at one place in both scans of a pair stays.
 - Also called: raman, spike, cosmic ray, replicate, ccd, despike
 - Needs: repeats
 - Compare with: estimateDetectorNoise, HampelFilter
@@ -1523,7 +1546,9 @@ const channels = 150;
 const axis = Float64Array.from({ length: channels }, (_, j) => 400 + 10 * j);
 const scans = async (secondBackground) => {
   const X = Float64Array.from({ length: 2 * channels }, (_, k) => (k < channels ? 2000 : secondBackground) + 8000 * Math.exp(-(((axis[k % channels] - 1000) / 10) ** 2)));
-  const made = new pw.Dataset({ name: "made up", axis, axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", X, y: new Float64Array(2).fill(NaN), ids: ["scan 1", "scan 2"], roles: ["calibration", "calibration"], sourceRows: [0, 1], source: {}, groups: ["sample a", "sample a"], groupName: "sample" });
+  const about = { name: "made up", axis, axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", source: {} };
+  const rows = { ids: ["scan 1", "scan 2"], roles: ["calibration", "calibration"], sourceRows: [0, 1], groups: ["sample a", "sample a"], groupName: "sample" };
+  const made = new pw.Dataset({ ...about, ...rows, X, y: new Float64Array(2).fill(NaN) });
   const counted = await pw.augmentation.addNoise({ distribution: "poisson", scale: 1, seed: 1 }).fitTransform(made);
   counted.X[30] += 2500; // the cosmic rays
   counted.X[channels + 100] += 1800;

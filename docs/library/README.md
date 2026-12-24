@@ -34,7 +34,7 @@ The heading is the name in PATworks (`docs/PORTING.md`). An entry that is not wr
 | Title | What a person would call it |
 | Stage | data, explore, splits, preprocess, select, model, compare, validate, predict or studies |
 | Purpose | One sentence: what it does |
-| Use it when, Not when | The advice. Run the example and read what it prints on beer before you call it done; no check can tell whether advice is right |
+| Use it when, Not when | The advice, at most 90 words each, the most important warning first. Run the example and read what it prints on beer before you call it done; no check can tell whether advice is right |
 | Also called | Words a person might search for, and abbreviations |
 | Needs | What the study must have: response, classes, batches, new spectra, no negative values. What the example makes itself: files, own function, plan, blocks, pure spectra, second instrument, temperatures, repeats, external spectra. Or: nothing, order of time |
 | On the page | The id of its control in `web/index.html`, or `monitor.html#id`. Without one, the entry needs an example |
@@ -82,6 +82,10 @@ It runs in the Script cell on the study, the model and the cross-validation on s
 
 The check watches these calls, on studies of 2 to 8 batches of equal and of unequal size. A permutation test follows the page instead of `whole`: it shuffles whole batches from 7 on, all of one size, whatever the folds are. If a method cannot take so few whole batches, or batches of unequal size, let the example take single samples and print why, with the words "one by one": see `mccvOutlierMap` and `permutationTest`. A training set can hold as few as 2 samples: do not ask for more components than that, nor print the error of a third one that is not there. An example never stops with an error for these reasons.
 
+An example that fits on one part of `cal` and judges on another puts whole batches in one part when `whole` is true: see `OSC`. Copies made from the spectra, as in `Augmenter`, may train a model; the error that is printed is that of the spectra as measured.
+
+A sentence of the advice that a run can show, such as "nothing warns you", can be held by the check: see `SAYS` in `tools/check_library.mjs`.
+
 It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
 
-Keep it to what the method is about, about ten lines, and choose values from the data (`Math.round(cal.cols / 30)`), so that it runs on a study of 24 x 8 as well as on beer.
+Keep it to what the method is about, about ten lines, and choose values from the data (`Math.round(cal.cols / 30)`), so that it runs on a filter instrument with 3 channels and on raw counts as well as on beer. An example that cross-validates takes the window of a derivative from `cal.cols` too: a window that is too short decides the comparison. A line of code has at most 280 characters.

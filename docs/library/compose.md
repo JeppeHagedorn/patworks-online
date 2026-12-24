@@ -6,7 +6,7 @@
 - Stage: preprocess
 - Purpose: Makes a step from the name and option names used in MATLAB.
 - Use it when: You carry a script over from PATworks in MATLAB, or take the name of a step from a list or a table. It takes any preprocessing step that is ported, also inside branches.
-- Not when: You write a new script: pw.snv() and the like refuse a wrong name or option as soon as you make them. This one finds a wrong name or option only when the step is fitted.
+- Not when: You write a new script: pw.savgol() and the like are easier to read, and a wrong name stops the script at that line. This one finds a wrong name only when the step is fitted. A wrong option shows up only then in most of those functions too; pw.snv() and some others refuse it at once.
 - Also called: matlab, name, generic, transformer, port
 - Needs: nothing
 - Script name: step
@@ -40,7 +40,7 @@ await pw.fitSteps([pw.step("SavGolay")], cal).catch((error) => print(`a wrong na
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | distribution | "gaussian" for detector noise; "poisson" for counts, larger where the signal is larger; "exponential" for noise with rare high values. All have mean zero | | "gaussian" | "gaussian"; "poisson" for raw counts |
-| scale | Size of the noise: its SD. With "poisson" a factor, 1 for raw counts | signal | 0 | the SD of repeat scans, in one channel |
+| scale | Size of the noise: its SD. With "poisson" a factor before the square root of the signal: 1 when one count is one electron, else √gain, with the gain in counts per electron | signal | 0 | the SD of repeat scans, in one channel; for "poisson" √gain, from estimateDetectorNoise |
 | seed | Start of the random numbers. Without it every run gives other copies | | | a number, so that the result can be repeated |
 
 <!-- expect: no copies: RMSECV \d+\.\d{4} for the spectra as measured, \d+\.\d{4} for spectra with more noise -->
@@ -52,11 +52,11 @@ const change = (seed) => pw.augmentation.addNoise({ distribution: "gaussian", sc
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const parts = [...new Set(foldIds)].map((fold) => [false, true].map((held) => cal.take(cal.ids.map((_, i) => i).filter((i) => (foldIds[i] === fold) === held))));
 const components = Math.max(1, Math.min(4, cal.cols - 1, ...parts.map(([training]) => training.rows - 2)));
-for (const [name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]) {
+for (const [name, copies] of [["no copies", 0], ["3 copies of each", 3]]) {
   const squares = [0, 0];
   for (const [training, held] of parts) {
     const rows = copies ? await pw.augmentation.augment(training, [change(1)], { copies }) : training;
-    const fitted = await pw.pipeline(...steps, pw.pls({ components })).fit(rows);
+    const fitted = await pw.pipeline(pw.pls({ components })).fit(rows);
     for (const [k, spectra] of [held, await change(2).fitTransform(held)].entries()) {
       (await fitted.predict(spectra)).values.forEach((v, i) => (squares[k] += (v - held.y[i]) ** 2));
     }
@@ -91,8 +91,8 @@ plot.line({ x: Array.from(cal.axis), ys: [Array.from(first.X), Array.from((await
 
 <!-- expect: \d+ spectra and \d+ copies -->
 <!-- expect: samples as measured: RMSECV \d+\.\d{4} -->
-<!-- expect: copies kept with their original: RMSECV \d+\.\d{4} -->
-<!-- expect: copies apart from their original: RMSECV \d+\.\d{4}, which says nothing -->
+<!-- expect: copies kept with their original: RMSECV \d+\.\d{4} of the spectra as measured -->
+<!-- expect: copies apart from their original: RMSECV \d+\.\d{4} of the spectra as measured, which says nothing -->
 ```js
 // Two small changes, one after the other, in each copy; and why a copy must stay with its original.
 const range = cal.X.reduce((a, b) => Math.max(a, b)) - cal.X.reduce((a, b) => Math.min(a, b));
@@ -102,12 +102,14 @@ print(`${cal.rows} spectra and ${bigger.rows - cal.rows} copies, the first named
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const model = pw.pipeline(pw.pls({ components: Math.max(1, Math.min(8, cal.cols - 1, cal.rows - largest - 1)) }));
-const best = ({ rmsecv }) => Math.min(...rmsecv).toFixed(4);
+// Judged on the spectra as measured only: the first rows, before the copies. One column of outOfFold for each number of components.
+const error = (column) => Math.sqrt(cal.y.reduce((sum, y, i) => sum + (column[i] - y) ** 2, 0) / cal.rows);
+const best = ({ outOfFold }) => Math.min(...outOfFold.map(error)).toFixed(4);
 print(`samples as measured: RMSECV ${best(await pw.crossValidate(model, cal, folds))}`);
 const kept = bigger.ids.map((_, i) => foldIds[i % cal.rows]); // the fold of the original
-print(`copies kept with their original: RMSECV ${best(await pw.crossValidate(model, bigger, { foldIds: kept }))}`);
+print(`copies kept with their original: RMSECV ${best(await pw.crossValidate(model, bigger, { foldIds: kept }))} of the spectra as measured`);
 const apart = bigger.ids.map((_, i) => ((i % cal.rows) + Math.floor(i / cal.rows)) % 5);
-print(`copies apart from their original: RMSECV ${best(await pw.crossValidate(model, bigger, { foldIds: apart }))}, which says nothing of new samples`);
+print(`copies apart from their original: RMSECV ${best(await pw.crossValidate(model, bigger, { foldIds: apart }))} of the spectra as measured, which says nothing of new samples`);
 ```
 
 ## BaselineShift
@@ -183,11 +185,11 @@ const change = (seed) => pw.augmentation.fractionalShift({ shift: 0.5, seed });
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const parts = [...new Set(foldIds)].map((fold) => [false, true].map((held) => cal.take(cal.ids.map((_, i) => i).filter((i) => (foldIds[i] === fold) === held))));
 const components = Math.max(1, Math.min(4, cal.cols - 1, ...parts.map(([training]) => training.rows - 2)));
-for (const [name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]) {
+for (const [name, copies] of [["no copies", 0], ["3 copies of each", 3]]) {
   const squares = [0, 0];
   for (const [training, held] of parts) {
     const rows = copies ? await pw.augmentation.augment(training, [change(1)], { copies }) : training;
-    const fitted = await pw.pipeline(...steps, pw.pls({ components })).fit(rows);
+    const fitted = await pw.pipeline(pw.pls({ components })).fit(rows);
     for (const [k, spectra] of [held, await change(2).fitTransform(held)].entries()) {
       (await fitted.predict(spectra)).values.forEach((v, i) => (squares[k] += (v - held.y[i]) ** 2));
     }
@@ -228,11 +230,11 @@ const change = (seed) => pw.augmentation.gaussianBroadening({ sigma: Math.max(1,
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const parts = [...new Set(foldIds)].map((fold) => [false, true].map((held) => cal.take(cal.ids.map((_, i) => i).filter((i) => (foldIds[i] === fold) === held))));
 const components = Math.max(1, Math.min(4, cal.cols - 1, ...parts.map(([training]) => training.rows - 2)));
-for (const [name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]) {
+for (const [name, copies] of [["no copies", 0], ["3 copies of each", 3]]) {
   const squares = [0, 0];
   for (const [training, held] of parts) {
     const rows = copies ? await pw.augmentation.augment(training, [change(1)], { copies }) : training;
-    const fitted = await pw.pipeline(...steps, pw.pls({ components })).fit(rows);
+    const fitted = await pw.pipeline(pw.pls({ components })).fit(rows);
     for (const [k, spectra] of [held, await change(2).fitTransform(held)].entries()) {
       (await fitted.predict(spectra)).values.forEach((v, i) => (squares[k] += (v - held.y[i]) ** 2));
     }
@@ -271,11 +273,11 @@ const change = (seed) => pw.augmentation.indexShift({ shift: 1, seed });
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const parts = [...new Set(foldIds)].map((fold) => [false, true].map((held) => cal.take(cal.ids.map((_, i) => i).filter((i) => (foldIds[i] === fold) === held))));
 const components = Math.max(1, Math.min(4, cal.cols - 1, ...parts.map(([training]) => training.rows - 2)));
-for (const [name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]) {
+for (const [name, copies] of [["no copies", 0], ["3 copies of each", 3]]) {
   const squares = [0, 0];
   for (const [training, held] of parts) {
     const rows = copies ? await pw.augmentation.augment(training, [change(1)], { copies }) : training;
-    const fitted = await pw.pipeline(...steps, pw.pls({ components })).fit(rows);
+    const fitted = await pw.pipeline(pw.pls({ components })).fit(rows);
     for (const [k, spectra] of [held, await change(2).fitTransform(held)].entries()) {
       (await fitted.predict(spectra)).values.forEach((v, i) => (squares[k] += (v - held.y[i]) ** 2));
     }
@@ -393,20 +395,20 @@ plot.line({ x: Array.from(cal.axis), ys: [Array.from(first.X), Array.from((await
 | branches | A list of [name, step or list of steps, columns]. "passthrough" as step changes nothing. Columns: { start, end } on the axis, numbers from 0, true and false for each, or "all" | | must be given | two branches |
 | remainder | The columns no branch names: "drop" leaves them out, "passthrough" puts them behind the others as they are | | "drop" | "drop" |
 
-<!-- expect: SNV everywhere: RMSECV \d+\.\d{4} with \d+ components? -->
-<!-- expect: SNV in one half, derivative in the other: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: SNV alone: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: SNV, then a derivative in the second half: RMSECV \d+\.\d{4} with \d+ components? -->
 ```js
-// SNV on the first half of the axis, a derivative on the second; no branch names the last tenth, so it is dropped. All is fitted again in every fold.
+// After SNV: the first half of the axis as it is, a derivative on the second. No branch names the last tenth, so it is dropped; the other model leaves it out too.
 const last = cal.cols - 1 - Math.ceil(cal.cols / 10);
 const middle = Math.floor(cal.cols / 2);
 const region = (from, to) => ({ start: Math.min(cal.axis[from], cal.axis[to]), end: Math.max(cal.axis[from], cal.axis[to]) });
-const slope = pw.savgol({ window: 3, polyOrder: 2, derivative: 1 });
-const branches = pw.columnTransformer([["bands", pw.snv(), region(0, middle - 1)], ["slopes", [pw.snv(), slope], region(middle, last)]]);
+const slope = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 40)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
+const branches = pw.columnTransformer([["bands", "passthrough", region(0, middle - 1)], ["slopes", slope, region(middle, last)]]);
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const model = pw.pls({ components: Math.max(1, Math.min(6, last - 1, cal.rows - largest - 2)) });
-for (const [name, step] of [["SNV everywhere", pw.snv()], ["SNV in one half, derivative in the other", branches]]) {
-  const cv = await pw.crossValidate(pw.pipeline(step, pw.standardScale(), model), cal, folds);
+for (const [name, step] of [["SNV alone", pw.selectRange(region(0, last))], ["SNV, then a derivative in the second half", branches]]) {
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), step, pw.standardScale(), model), cal, folds);
   print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
 }
 const { features } = await pw.fitSteps([branches], cal);
@@ -424,7 +426,7 @@ table([features[0], features.at(-1)].map(({ name, branch, axis }) => ({ name, br
 - Needs: response
 - Compare with: ColumnTransformer, SPORT, PredictionEnsemble
 - Evidence: compose_patworks.json#union; compose_reference.json#cases[FeatureUnion]
-- Time: 5 s
+- Time: 7 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -437,7 +439,7 @@ table([features[0], features.at(-1)].map(({ name, branch, axis }) => ({ name, br
 <!-- expect: \d+ columns, from spectrum__\S+ to slope__\S+ -->
 ```js
 // The spectrum and its first derivative: each alone, and side by side without and with scaling.
-const slope = pw.savgol({ window: 5, polyOrder: 2, derivative: 1 });
+const slope = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 40)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
 const both = pw.featureUnion([["spectrum", "passthrough"], ["slope", slope]]);
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));

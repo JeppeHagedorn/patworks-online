@@ -157,7 +157,7 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 | backgroundCorrection | Allows a constant difference between the instruments | | true |
 | storage | How the map is kept in memory | | "dense" |
 
-<!-- expect: error against the first instrument: before \d\.\d{4}, after \d\.\d{4} -->
+<!-- expect: error against the first instrument: before \d+\.\d{4}, after \d+\.\d{4} -->
 ```js
 // A second instrument made up from your own spectra: a gain that varies along the axis and an offset.
 // With real data: `second` holds the same samples (same ids) measured on the other instrument.
