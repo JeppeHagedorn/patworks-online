@@ -577,8 +577,9 @@ const isoTime = (text) => readTime(text)?.at ?? NaN;
 // per column, over the cells that are not missing (empty, NA, NaN, N/A):
 //   text    if a cell is a whole number with a leading zero or of more than
 //           15 digits: a code, which a number would change
-//   number  if every cell is a number with the file's decimal mark; one with
-//           decimals keeps how they were written ("1.10"), with a point
+//   number  if every cell is a number with the file's decimal mark; it keeps
+//           how they were written ("1.10", "10.0"), with a point, where one has
+//           decimals or is written otherwise than its number (10)
 //   time    if every cell is a date, or date and time, as readTime reads
 //           them, all with a zone or all without
 //   text    otherwise (31/01/2026 too: day and month cannot be told apart)
@@ -592,11 +593,10 @@ function sampleColumn(name, cells, mark, unwritten) {
   if (!present.some((cell) => CODE.test(cell))) {
     const values = text.map(numberParser(mark));
     if (!values.includes(undefined)) {
-      const first = new Map();
-      const twice = values.findIndex((v, i) => !Number.isNaN(v) && (first.get(v) ?? first.set(v, text[i]).get(v)) !== text[i]);
-      const note = twice < 0 ? undefined : `${name} is read as numbers, so "${first.get(values[twice])}" and "${text[twice]}" are one entry; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").`;
-      const written = unwritten || values.every((v) => Number.isNaN(v) || Number.isInteger(v)) ? {} : { text: text.map((cell) => (MISSING.test(cell) ? "" : cell.replace(",", "."))) };
-      return { column: { ...column, type: "number", values, ...written }, note };
+      // (Any entry decides alone: "10.0" is so named beside 12.5 and beside 20.0.)
+      const names = text.map((cell) => (MISSING.test(cell) ? "" : cell.replace(",", ".")));
+      const written = unwritten || values.every((v, i) => Number.isNaN(v) || (Number.isInteger(v) && names[i] === String(v))) ? {} : { text: names };
+      return { column: { ...column, type: "number", values, ...written }, note: numberTwice(name, values, text, unwritten) };
     }
     const times = text.map((cell) => (MISSING.test(cell) ? null : readTime(cell)));
     if (times.filter(Boolean).length === present.length) {
@@ -606,6 +606,14 @@ function sampleColumn(name, cells, mark, unwritten) {
     }
   }
   return { column: textColumn(column, text) };
+}
+/** The note that two entries of a number column are one number, written in two ways; undefined when there are none. */
+export function numberTwice(name, values, text, unwritten) {
+  const first = new Map();
+  const twice = values.findIndex((v, i) => !Number.isNaN(v) && (first.get(v) ?? first.set(v, text[i]).get(v)) !== text[i]);
+  if (twice < 0) return undefined;
+  const two = `${name} is read as numbers, so "${first.get(values[twice])}" and "${text[twice]}" are one entry`;
+  return unwritten ? `${two}; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").` : `${two} for where() and sortBy(), but two as groups and for average(); if they are one, write them alike in the file.`;
 }
 const textColumn = (column, text) => ({ ...column, type: "text", values: text.map((cell) => (MISSING.test(cell) ? null : cell.normalize("NFC"))) });
 

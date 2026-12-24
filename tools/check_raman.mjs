@@ -29,6 +29,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const t0 = performance.now();
@@ -415,13 +416,22 @@ for (const [what, powers, base, wave, offset, spike, fitted] of [
   const groups = [0, 0, 1, 1, 1, 2];
   const low = await pw.removeCosmicRays(wide(8), { groups });
   const right = await pw.removeCosmicRays(wide(1), { groups });
-  const t = gather("a noise 8 times the one given: nothing repaired, ten events a scan, one warning");
+  const t = gather("a noise 8 or 2.6 times the one given: nothing repaired, at most ten events a scan, one warning");
   t.same("reasons", low.scans.map((v) => v.reason), [...new Array(5).fill("GlobalMismatch"), "IncompleteGroup"]);
   t.same("events a scan", low.scans.map((v) => low.events.filter((e) => e.row === v.row).length), [10, 10, 10, 10, 10, 0]);
   t.is("a change", low.changes.row.length === 0);
   const warned = low.warnings.filter((w) => /noise ratio/.test(w));
   t.is(`warnings ${low.warnings.join(" | ")}`, warned.length === 1 && /^5 of 6 scans differ from their group by more than the noise of gain 1 and read noise 0 \(noise ratio [78]\.\d+; the limit is 3\)/.test(warned[0]) && /the gain or the read noise is too low/.test(warned[0]));
   t.is("a warning with the right noise", !right.warnings.length);
+  // A noise 2.6 to 2.8 times the one given is under the limit of 3, but refuses the scans by the share of their channels.
+  for (const times of [2.6, 2.7, 2.8]) {
+    const r = await pw.removeCosmicRays(scans(Array.from({ length: 2 }, () => scan(2000, (j) => 2000 + 500 * Math.sin(j / 50), times))), { groups: [0, 0] });
+    const ratios = r.scans.map((v) => v.noiseRatio);
+    t.is(`${times} times: ${JSON.stringify(r.scans.map((v) => [v.reason, v.noiseRatio, v.review]))} ${r.warnings.join(" | ")}`, r.scans.every((v) => v.reason === "GlobalMismatch") && ratios.every((v) => v > 1.5 && v < 3) && r.warnings.length === 1 && /^2 of 2 scans differ .*\(noise ratio 2\.\d+; the limit is 3, but more than 5 % of the channels are over the threshold\), so nothing in them was repaired\..* the gain or the read noise is too low/.test(r.warnings[0]));
+  }
+  // Another material in part of the scan, with the right noise: refused, and no word about the noise.
+  const other = await pw.removeCosmicRays(scans([0, 1].map((k) => scan(2000, (j) => 2000 + (k && j >= 500 && j < 640 ? 400 : 0)))), { groups: [0, 0] });
+  t.is(`another material in 7 % of the channels: ${JSON.stringify(other.scans.map((v) => [v.reason, v.noiseRatio]))} ${other.warnings.join(" | ")}`, other.scans.every((v) => v.reason === "GlobalMismatch" && v.noiseRatio < 1.5) && !other.warnings.some((w) => /noise ratio/.test(w)));
   for (const row of [1, 3]) {
     const full = low.inspect(row);
     const mine = low.events.filter((e) => e.row === row);
@@ -535,6 +545,18 @@ for (const [what, run, code, id, words] of [
   }
   const typed = error?.code === code && (id === null || error.details?.id === `patworks:preprocessing:${id}`);
   check(what, typed && error.message.includes(words), `${error?.code} ${error?.details?.id}: ${error?.message}`);
+}
+
+// ----------------------------------------------- the file of these functions
+
+check("web/scans.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("scans.js"), [...atStart()].join(", "));
+{
+  const said = await without("scans.js", (away) => {
+    const two = new away.Dataset({ ...pair });
+    return Promise.all([saidBy(away.removeCosmicRays(two, { groups: same(2) })), saidBy(away.estimateDetectorNoise(two)), saidBy(away.hampelDespike(two)), saidBy(away.pipeline(away.hampel(), away.pls({ components: 1 })).fit(new away.Dataset({ ...pair, y: [1, 2] })))]);
+  });
+  check("... and where it does not load that is LOAD_FAILED", said.slice(0, 3).every((words) => words.startsWith("LOAD_FAILED: The functions for repeat scans did not load; is the device offline?")), said.join(" | "));
+  check("... and the Hampel filter as a step does not need it", said[3] === "done", said[3]);
 }
 
 console.log(`\n${failures ? `${failures} FAILED` : "all passed"} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);

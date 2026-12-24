@@ -179,6 +179,7 @@ const SHORT = {
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "patworks.js": {
+    copies: "the arguments of a call", held: "the arguments of a call",
     given: "the arguments of a call", args: "the arguments of a call", rest: "the arguments of a call", "apply: args": "the arguments of a call", "apply: copies": "the arguments of a call",
     "apply: args.map((value) => stable(value))": "the arguments of a call", engineArgs: "the arguments of a call", refit: "the arguments of a call", reads: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
     "apply: bytes.subarray(i, i + 8192)": "at most 8192 bytes", "apply: dataset.rows": "a method of the engine, not Function.apply",

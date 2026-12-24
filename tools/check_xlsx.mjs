@@ -27,11 +27,11 @@
 //
 // Exits non-zero on any failure. No WebAssembly is needed.
 
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { deflateRawSync, crc32 as zlibCrc32 } from "node:zlib";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = `${root}tools/fixtures/xlsx/`;
@@ -406,24 +406,12 @@ for (const [label, n, p, limit] of [["beer (60 x 926)", 60, 926, 5000], ["glucos
 }
 
 // The reader of workbooks is loaded with the first one: what patworks.js imports at its start does not hold it.
-const atStart = new Set();
-const follow = (file) => {
-  if (atStart.has(file)) return;
-  atStart.add(file);
-  for (const [, next] of readFileSync(`${root}web/${file}`, "utf8").matchAll(/^(?:import|export)\b[^;]*?from\s*"\.\/([^"]+)"/gm)) follow(next);
-};
-follow("patworks.js");
-check("web/workbook.js is not among the files that patworks.js starts with", atStart.has("table.js") && !atStart.has("workbook.js"), [...atStart].join(", "));
+check("web/workbook.js is not among the files that patworks.js starts with", atStart().has("table.js") && !atStart().has("workbook.js"), [...atStart()].join(", "));
 
 // Where it cannot be loaded, that is said, and not that the reader has a fault.
-const without = mkdtempSync(`${tmpdir()}/patworks-`);
-cpSync(`${root}web`, without, { recursive: true, filter: (path) => !path.endsWith("workbook.js") });
-writeFileSync(`${without}/package.json`, `{ "type": "module" }`);
-const away = await import(pathToFileURL(`${without}/patworks.js`));
 const book = { name: "lots.xlsx", bytes: bytesOf(`${dir}lots.xlsx`) };
-const notLoaded = await Promise.all([away.datasets.fromXLSX(book), away.datasets.importSpectra(book)].map((call) => call.then(() => "read", (error) => `${error.code}: ${error.message}`)));
+const notLoaded = await without("workbook.js", (away) => Promise.all([away.datasets.fromXLSX(book), away.datasets.importSpectra(book)].map(saidBy)));
 check("... and a file that does not load is LOAD_FAILED", notLoaded.every((said) => said.startsWith("LOAD_FAILED: The reader of Excel workbooks did not load")), notLoaded.join(" | "));
-rmSync(without, { recursive: true });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall xlsx and importSpectra checks passed");
 process.exit(failures ? 1 : 0);

@@ -3567,8 +3567,8 @@ const fix = await pw.removeCosmicRays(dataset, {
   `fix.dataset.average({ by: "SampleID" })` for one spectrum per sample.
 - `fix.dataset`: the repaired copy, with the repair noted in
   `source.repairs`. When nothing is replaced its `X` is the same array, except
-  with `onProgress` or before the extras module has loaded: the call then works
-  on a copy taken when it began.
+  with `onProgress` or in the first call, which loads the extras module and
+  `web/scans.js`: the call then works on a copy taken when it began.
 - `fix.scans`: one entry per row with `row, id, group, method, scale, offset,
   offsetFitted, noiseRatio, flagged, replaced, review` (channels),
   `disposition` (`unchanged`, `corrected`, `flagged` with `detectOnly`,
@@ -3597,9 +3597,18 @@ const fix = await pw.removeCosmicRays(dataset, {
   a value of the group was changed since (`STALE_HANDLE`).
 - `fix.thresholds` lists what was used; `fix.warnings` names groups with scans
   in more than one role, groups whose offset could not be fitted, and a noise
-  that looks too low.
+  that looks too low: scans with `GlobalMismatch` and a noise ratio over 1.5.
 - A noise ratio near 1 says that `gain` and the read noise are right. Far
   above 1 the limit is too low and good channels are flagged.
+- The scans of a group may differ by one scale and one offset, nothing else. A
+  background that changes while the bands stay, as when fluorescence fades
+  under the laser, is neither. If its level changes between the scans by about
+  20 % or more, a real narrow band can look like a cosmic ray and be cut; a
+  very sharp one now and then from about 10 %. That holds with several bands
+  too, and with 3 to 5 scans as with two. Often no warning says so, and the
+  noise ratio stays near 1. Subtracting the dark signal does not help. Look at
+  the events with `detectOnly` first: a hit where the other scans have a band
+  is suspect.
 - Two scans of a weak spectrum on a level background do not show whether they
   differ by a scale or by an offset. The line then goes through zero, with a
   warning. That is right for scans that differ in laser power or exposure. If
@@ -3655,7 +3664,8 @@ photon transfer) and an independent NumPy reference
 events and donors). All of these spectra are simulated; MATLAB was not run.
 In Node on a busy machine, 1,000 scans of 4,000 channels took 4 s in pairs and
 16 s as one group (not measured on an iPad). The three add 81 kB to the extras
-module (27 kB gzipped) and 9 kB gzipped to `patworks.js`.
+module (27 kB gzipped); `web/scans.js`, which loads with the first call, is
+10 kB gzipped.
 
 ## Steps in branches: ColumnTransformer, FeatureUnion, PCA and band features
 
@@ -5140,15 +5150,21 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   every entry is a date or a date and time as `2026-01-31 14:05`, all with a
   time zone or all without; otherwise `text`, `31/01/2026` included. Empty,
   `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
-  text. A time is milliseconds. Times, and numbers with decimals, also keep the
-  entries as the file has them, in `text` (`1.10`, which as a number is 1.1).
+  text. A time is milliseconds. Times also keep the entries as the file has
+  them, in `text`, and so do numbers when one of them has decimals or is not
+  written as its number is (`1.10`, which is 1.1; `10.0`, which is 10): wherever
+  such a column gives labels, they are these, with a decimal point.
   A time without a zone is a clock reading, never converted; `source.notes` says so
   when a column mixes both and is therefore text, and when two entries of a
-  number column (lots `1.1` and `1.10`) are one number.
-- **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`. It
-  looks at the groups (by `groupName`), the classes, `samples`, then `id` and
-  `role`. The unit may be left out when only one column has the name.
-  Otherwise `NO_COLUMN`, which lists the columns.
+  number column (lots `1.1` and `1.10`; amounts `20.5` and `20.50`) are one
+  number: one entry for `where` and `sortBy`, two as groups and for `average`.
+- **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`;
+  `text(i)` is the entry of row `i` as it is written. It looks at the groups
+  (by `groupName`), the classes, `samples`, then `id` and `role`. The unit may
+  be left out when only one column has the name. Of groups and classes the
+  values are the names: after `withGroups("Dose")` they are text as soon as one
+  entry is written like `20.0`, so take the numbers before (a sum of text joins
+  it). Otherwise `NO_COLUMN`, which lists the columns.
 - **`data.withSamples(columns)`** adds columns `{ name, values, unit, type }`,
   one value per row: numbers and booleans, text, or dates (`type: "time"` reads
   text). A name that is there is `COLUMN_EXISTS` unless `{ replace: true }`.
@@ -5156,8 +5172,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **Name a column wherever labels are taken**: `groups: "Batch"`,
   `specimenIds: "Lot"`, `exchangeabilityBlocks`, `calibrationGroups`, `labels` of
   `makeSplits`, `groupField` of the selectors, `withClasses(data, "Site")`. It
-  gives what the list of its entries gives; `groups: true` still means the
-  dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
+  gives what the list of its entries gives, as they are written; `groups: true`
+  still means the dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
   five rows. Text is always a name: `groupCenter`, `bootstrapPLS`,
   `bootstrapPCA`, `mccvOutlierMap`, `selectionStability`, `summarizeWorkflow`,
   `pairedClassifierComparison`, `nextReferenceSample` and `selectAssayBatch`
@@ -5166,16 +5182,47 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
   per-batch scores read. The groups that were there stay as a column. Two
   entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
-  Groups made of a number column are its numbers (lot `1.10` is `1.1`): read
-  lots with `{ group: "Lot" }`, which keeps them as written.
-  Groups are text, so `bootstrapPLS` and other methods that go through them in
-  order take `"10"` before `"2"`; the name of a number column goes by value,
-  and the same seed then draws other rows.
+  Groups made of numbers are named as the file has them: lots `1.1` and `1.10`
+  are two, and a dose `10.0` is `10.0` in every file that writes it so. Only
+  where that is not known (numbers of a script, or that Excel holds) is `1.10`
+  the group `1.1`. The names have a decimal point; `{ group: "Lot" }` keeps the
+  comma of a file with decimal commas (`1,10`), so read all files that belong
+  together in one of the two ways.
+- **One number, written in two ways** in two files (`10.0` and `10`). `stack`
+  says so in `source.notes`, as reading does within a file: one entry for
+  `where` and `sortBy`, two groups. A side that does not know how its numbers
+  were written, or has only plain whole numbers, takes the words of the other,
+  so that 10 is then the entry `10.0`. In `stack` only whole numbers can: where
+  the numbers of a script or a workbook have decimals, the column loses how
+  the other files wrote it (`1.10` is then 1.1, one group with `1.1`), and
+  `source.notes` says so; make the groups before stacking there. Groups that
+  are made already keep their names in `stack`, which says when two of them are
+  one number (`1,10` beside `1.10` too). `groupCenterStep()` compares names: a
+  model of `10.0` refuses a row of the group `10`.
+- **One label on both sides**: `splitConformal`, `nextReferenceSample` and
+  `kernelTwoSampleTest` refuse a group or specimen that both datasets have, and
+  compare numbers by value for it: `10.0` in one and `10` in the other are
+  refused, naming both, and a list of numbers is compared with a column in the
+  same way. Lots 1.1 and 1.10 may be two: where the column is the groups or
+  classes of both datasets they count as two, and `warnings` of the result
+  names them; otherwise they are refused as well. Groups that `fromCSV` read
+  with `{ group }` have no column of numbers beside them, so there `10.0` and
+  `10` are a warning too. That is for two datasets: within one, which
+  `splitConformal(…).fit(data)` splits, `10.0` and `10` are two groups, as in a
+  cross-validation.
+- **Order of the groups.** Groups are text, so `bootstrapPLS` and other methods
+  that go through them in order take `"10"` before `"2"`. The name of a column
+  of plain whole numbers (`2`, `10`) goes by value, so that the same seed draws
+  other rows than after `withGroups`. A column written `2.0`, `10.0` gives its
+  names, which are text and go in that order too: other draws from the same
+  seed, and so other limits, than for the same data written `2`, `10`.
 - **Rows that belong together** and lie on both sides of a split are said in
   `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
   entry of a column that the pipeline itself names (`groupField` of the
   selectors, `groups` of `predictionEnsemble`). `crossValidate`, the searches,
-  `splitConformal` and `bootstrapPLS` say so; `nestedValidate` refuses a
+  `splitConformal` and `bootstrapPLS` say so (`fitCalibration` of two datasets
+  counts `10.0` in one and `10` in the other as one group, and names both);
+  `nestedValidate` refuses a
   column that the chosen model names (`NESTED_GROUP_LEAKAGE`), as it refuses
   split groups.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
@@ -5221,13 +5268,22 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   moment, also with text, where an entry that is no time matches only the same
   text. Two columns of numbers match by value. All else matches as it is
   written (`"1.10"` is not `"1.1"`), groups and classes always: lots that are
-  to be told apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both
-  files. `source.notes` says when they are text on one side and numbers on the
-  other. Rows without a match get missing entries, and `source.notes` names
-  them. A key twice in the table is `DUPLICATE_KEY`, naming the two rows and
-  how each is written.
+  to be told apart as `1.1` and `1.10` are the groups in at least one of the
+  two. Only a whole number also matches by value when both sides are columns of
+  numbers, or groups, classes or averaged ids made of one: the group `10.0`
+  finds 10 in the table, unless one side has both. `source.notes` says when
+  labels are text on one side and numbers on the other, and when an entry is
+  not matched because the table writes the same number in another way (`1.10`
+  and `1.1`, ids that `average()` made of numbers too). Rows
+  without a match get missing entries, and `source.notes` names them. A key
+  twice in the table is `DUPLICATE_KEY`, naming the two rows and how each is
+  written.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
-  of a list, or for which a function `(value, { id, position, text })` is true.
+  of a list, or for which a function `(value, { id, position, text })` is true:
+  `where("Lot", (_, { text }) => text === "1.10")` tells `1.10` from `1.1`.
+  A number finds by value, also when the numbers are the groups by now:
+  `where("Dose", 30)` has the rows `30` and `30.0`, `where("Dose", "30")` then
+  only the first.
   No row is `EMPTY`: a dataset has at least one.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
@@ -5246,10 +5302,12 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
   that would read as another column, with or without its unit, gets a new name
-  (`Batch_1`), unless it
-  is the column the groups or classes came from, which is written once. Numbers
-  with decimals are written as the file had them (`1.10`). Without
-  the option the file is as before.
+  (`Batch_1`). Groups are headed by their name where `fromCSV` reads it as one
+  of groups (group, batch, run, lot), classes too (class, classe, category,
+  label), and the column they were made of is then written once, as they are
+  named. Otherwise it stands under its own name, and again as `group` or
+  `class`: `Dose` and `group` after `withGroups("Dose")`. Numbers are written as
+  the file had them (`1.10`, `10.0`). Without the option the file is as before.
 - The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
   leaves it out, so that no row gets another row's entries, and everything in
   it is frozen. A dataset without such columns has `samples: null` and no
@@ -7857,7 +7915,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand, loaded on first use), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans) and `doe-design.js` (plans of experiments and the design space), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

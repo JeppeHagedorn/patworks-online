@@ -10,13 +10,14 @@
 //   type     "number" (missing: NaN), "text" (missing: null) or "time"
 //            (milliseconds, missing: NaN)
 //   text     of a time column: the entries as they were written; of a number
-//            column with decimals too, when its file says it ("1.10", not 1.1)
+//            column too, when its file writes one of them otherwise than the
+//            number is ("10.0", not 10), or with decimals ("1.10", not 1.1)
 //   zone     of a time column: "given", or "none" (a clock reading, stored
 //            as if UTC and never compared with a time that has a zone)
 // Everything in it is frozen, plain lists included: a function that reads it
 // after a wait reads what it was given.
 
-import { nameAndUnit, namesIds, readTime, sampleColumns, textColumns } from "./csv.js";
+import { nameAndUnit, namesIds, numberTwice, readTime, sampleColumns, textColumns } from "./csv.js";
 
 class SampleError extends Error {
   constructor(code, message, details) {
@@ -32,19 +33,26 @@ const COLUMN_KEYS = ["name", "type", "unit", "values", "text", "zone"];
 const isList = (value) => Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
 export const isMissing = (value) => value === null || value === undefined || Number.isNaN(value) || (value instanceof Date && Number.isNaN(value.getTime()));
 
-/** The entry of a column at row `i` as text, "" when missing. */
-export function entryText({ type, values, text }, i) {
-  const value = values[i];
-  if (isMissing(value)) return "";
-  return type === "time" ? text[i] : String(value);
-}
+/** The entry of a column at row `i` as text, "" when missing: a time as it was written, and a number as its file has it ("1.10", not "1.1") where the column says so. */
+export const entryText = ({ values, text }, i) => (isMissing(values[i]) ? "" : (text?.[i] ?? String(values[i])));
 
-/** The same, and a number as its file has it: "1.10", not "1.1". */
-export const writtenText = (column, i) => (isMissing(column.values[i]) ? "" : (column.text?.[i] ?? entryText(column, i)));
+/** The number that a label is, with a decimal point or comma; NaN when it is none, or has more digits than a number tells apart. */
+export const amountOf = (label) => (/^\s*[+-]?(\d+[.,]?\d*|[.,]\d+)(e[+-]?\d+)?\s*$/i.test(label) && label.replace(/\D/g, "").length <= 15 ? Number(label.replace(",", ".")) : NaN);
 
 /**
- * The entry of a column at row `i` as a label. A moment has one text however
- * it was written: "2026-01-31", "2026-01-31 14:05", with a Z (UTC) when the
+ * The entries of number columns beside each other, as they are written. A
+ * column that does not know how takes the words of the others for the same
+ * number ("10.0" for 10), and its own where they have none.
+ */
+export function entriesTogether(columns) {
+  const words = new Map();
+  for (const { values, text } of columns) text?.forEach((entry, i) => (entry === String(values[i]) || !words.has(values[i])) && words.set(values[i], entry));
+  return columns.map((column) => column.values.map((v, i) => (column.text || isMissing(v) ? entryText(column, i) : (words.get(v) ?? String(v)))));
+}
+
+/**
+ * The entry of a column at row `i` as a label: its text, but a moment has one
+ * however it was written: "2026-01-31", "2026-01-31 14:05", with a Z (UTC) when the
  * column has time zones.
  */
 export function entryLabel(column, i) {
@@ -83,7 +91,7 @@ export function orderOf(column, as, ids, { typed, comma } = {}) {
   const sizes = typed?.values ?? (type === "number" ? values : texts.map((text) => numberIn(comma ? text.replace(",", ".") : text)));
   const byValue = (list) => by((a, b) => sign(list[a], list[b]));
   if (as === "label" && type !== "time") {
-    // A number does not know how it was written (1.10 is 1.1), and neither do groups made of numbers: the text of the column does.
+    // A number of a script or a workbook does not know how it was written (1.10 is 1.1), and neither do groups made of it: the text of the column does.
     const numbers = type === "number" ? column : typed && texts.every((text, i) => text === String(sizes[i])) ? typed : null;
     if (numbers && !numbers.text && !sizes.every(Number.isInteger)) throw refuse('holds numbers, and 1.10 as a number is 1.1, so they cannot be put in order as labels: give the column as text (in a workbook: cells formatted as text), or orderAs: "number".');
     const labels = numbers?.text ?? texts;
@@ -267,7 +275,10 @@ export function withoutColumns(table, names) {
  * column when it is the groups or classes of a dataset (`label`). Two columns
  * of times are compared by the moment, and so are times with the entries of a
  * text that are times; two columns of numbers by value, unless one is groups
- * or classes; all else as it is written. A missing entry matches nothing.
+ * or classes; all else as it is written. But labels that were made of numbers
+ * (`numbers`: that column) also match a whole number by value ("10.0" and 10),
+ * where no two entries of a side are that number: 1.10 and 1.1 may be two
+ * lots, 10.0 and 10 are not. A missing entry matches nothing.
  * Gives { table (null without other columns), lost (the ids without a match),
  * notes }.
  */
@@ -320,7 +331,7 @@ export function joined(given, key, own, ids, theirs = null) {
     const value = entry(there, i);
     if (value === "") continue;
     if (at.has(value)) {
-      const [first, second] = [at.get(value), i].map((row) => quoted((there.cells?.[row] ?? writtenText(there, row)).trim()));
+      const [first, second] = [at.get(value), i].map((row) => quoted((there.cells?.[row] ?? entryText(there, row)).trim()));
       const where = `${names[places[0]]} (rows ${at.get(value) + 1} and ${i + 1}${cells ? " below the header" : ""})`;
       refuse("DUPLICATE_KEY", `The table has ${first === second ? `${first} twice in ${where}` : `${first} and ${second}, which are one key, in ${where}`}; each key may occur once.`, { column: names[places[0]], key: written(there, i), id: "patworks:data:DuplicateKey" });
     }
@@ -328,14 +339,37 @@ export function joined(given, key, own, ids, theirs = null) {
   }
   // The same text always matches, also of times that a script gave other words for.
   if (byMoment) for (let i = 0; i < rows; i++) if (written(there, i) !== "" && !at.has(written(there, i))) at.set(written(there, i), i);
-  const positions = ids.map((_, i) => at.get(entry(own, i)) ?? (byMoment ? at.get(written(own, i)) : undefined) ?? -1);
+  // The rows by the number behind their entry and by how it is written, where a side has numbers.
+  // (Ids are text; beside ids that were made of numbers, "10" is one.)
+  const plain = (value) => (/^-?[1-9]\d{0,14}$|^0$/.test(value) ? Number(value) : NaN);
+  const [sizes, theirNumbers] = [[own, there], [there, own]].map(([column, other]) => column.numbers?.values ?? (column.type === "number" ? column.values : wanted === "id" && other.numbers ? column.values.map(plain) : []));
+  const namesOf = (numbers, side) => {
+    const column = [own, there][side];
+    const named = new Map(); // number: its names, each with its first row
+    numbers.forEach((v, i) => {
+      if (isMissing(v)) return;
+      if (!named.has(v)) named.set(v, new Map());
+      if (!named.get(v).has(written(column, i))) named.get(v).set(written(column, i), i);
+    });
+    return named;
+  };
+  const [here, inTable] = [sizes, theirNumbers].map(namesOf);
+  const whole = (v) => (Number.isInteger(v) && here.get(v).size === 1 && inTable.get(v)?.size === 1 ? [...inTable.get(v).values()][0] : undefined);
+  const positions = ids.map((_, i) => at.get(entry(own, i)) ?? (byMoment ? at.get(written(own, i)) : undefined) ?? whole(sizes[i]) ?? -1);
   const others = names.flatMap((_, j) => (j === places[0] ? [] : [j]));
   const table = others.length ? sampleTable(read(others), all).take(positions, ids) : null;
   // Labels on one side, numbers on the other, which have lost how they were written.
-  const lossy = (column) => column.type === "number" && !column.label && !column.cells;
-  const coded = (column) => (column.type === "text" || column.label) && column.values.some((value) => /^\s*(\d+[.,]\d+|0\d+)\s*$/.test(value ?? ""));
-  const [here, inTable] = lossy(there) && coded(own) ? ["text", "numbers"] : lossy(own) && coded(there) ? ["numbers", "text"] : [];
-  if (here) notes = [...notes, `${own.name} is ${here} here and ${inTable} in the table, where 1.10 is 1.1: if these are labels, make them the groups on both sides, or text.`];
+  const lossy = (column) => column.type === "number" && !column.label && !column.cells && !column.text;
+  const coded = (column) => (column.type === "text" || column.label) && column.values.some((value, i) => /^\s*(\d+[.,]\d+|0\d+)\s*$/.test(value ?? "") && !Number.isInteger(column.numbers?.values[i]));
+  const kinds = lossy(there) && coded(own) ? ["text", "numbers"] : lossy(own) && coded(there) ? ["numbers", "text"] : null;
+  if (kinds) notes = [...notes, `${own.name} is ${kinds[0]} here and ${kinds[1]} in the table, where 1.10 is 1.1: if these are labels, make them the groups on both sides, or text.`];
+  else if (positions.includes(-1) && [own, there].some((column) => column.type === "number" || column.numbers)) {
+    // One number under two names, which neither side tells apart; the side that is text is read as numbers for this only.
+    const amounts = [own, there].map((column) => column.numbers?.values ?? (column.type === "number" ? column.values : column.values.map((_, i) => amountOf(written(column, i)))));
+    const [ours, its] = amounts.map(namesOf);
+    const twice = positions.findIndex((row, i) => row < 0 && its.has(amounts[0][i]) && ![...its.get(amounts[0][i]).keys()].some((name) => ours.get(amounts[0][i]).has(name)));
+    if (twice >= 0) notes = [...notes, `${own.name} "${written(own, twice)}" here and "${[...its.get(amounts[0][twice]).keys()][0]}" in the table are one number, written in two ways. As labels they are not matched: if they are one, ${own.label && own.numbers ? "join before withGroups(), or " : ""}write them alike.`];
+  }
   return { table, lost: ids.filter((_, i) => positions[i] < 0), notes };
 }
 
@@ -345,10 +379,14 @@ export function joined(given, key, own, ids, theirs = null) {
  * order, then the new ones; missing where a dataset has no such column. A
  * column stays what it is when all agree (one without any entry agrees with
  * all); otherwise, and for times with and without a zone, it becomes text.
+ * Whole numbers that do not know how they were written take the words of the
+ * other datasets for them. Gives { table, notes }: the columns in which one
+ * number is written in two ways, or that lost how their numbers were written,
+ * but not that of the groups (`groupName`).
  */
-export function stackTables(parts, ids) {
+export function stackTables(parts, ids, groupName) {
   const names = [...new Set(parts.flatMap(({ table }) => table?.names ?? []))];
-  if (!names.length) return null;
+  if (!names.length) return { table: null, notes: [] };
   const columns = names.map((name) => {
     const pieces = parts.map(({ table, rows }) => ({ rows, column: table?.columns.find((column) => column.name === name) ?? null }));
     const present = pieces.flatMap(({ column }) => (column ? [column] : []));
@@ -360,14 +398,23 @@ export function stackTables(parts, ids) {
     const values = [];
     // (Numbers with decimals that do not say how they were written leave none for the others.)
     const text = type === "time" || (type === "number" && present.some((column) => column.text) && present.every((column) => column.text || column.values.every((v) => isMissing(v) || Number.isInteger(v)))) ? [] : null;
+    const entries = type === "number" && text ? entriesTogether(present) : null;
     for (const { column, rows } of pieces) {
+      const own = column && entries?.[present.indexOf(column)];
       for (let i = 0; i < rows; i++) {
         const missing = !column || isMissing(column.values[i]);
-        values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? writtenText(column, i) : column.values[i]);
-        text?.push(missing ? "" : writtenText(column, i));
+        values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? entryText(column, i) : column.values[i]);
+        text?.push(missing ? "" : (own?.[i] ?? entryText(column, i)));
       }
     }
     return frozenColumn({ name, type, unit: units[0] ?? "", values, text, zone });
   });
-  return new SampleTable(ids, columns);
+  const notes = columns.flatMap(({ name, type, values, text }) => {
+    if (type !== "number" || name === groupName) return [];
+    if (text) return numberTwice(name, values, text) ?? [];
+    const known = parts.flatMap(({ table }) => table?.columns.filter((column) => column.name === name && column.text) ?? []);
+    const lost = known.flatMap((column) => column.text.filter((entry, i) => !isMissing(column.values[i]) && entry !== String(column.values[i])));
+    return lost.length ? [`${name} no longer knows how its numbers were written ("${lost[0]}" is ${Number(lost[0])}), because one of the datasets has decimals and does not say how they were written. If they are labels, make them the groups of each dataset before stacking, with withGroups().`] : [];
+  });
+  return { table: new SampleTable(ids, columns), notes };
 }
