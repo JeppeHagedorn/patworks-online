@@ -72,6 +72,9 @@ jobs:
               echo "::warning file=web/pkg/$file::The committed web/pkg/$file differs from this build of the source (Rust $RUST_VERSION, wasm-bindgen $WASM_BINDGEN_VERSION). The tested build is the one deployed; rebuild with tools/build.sh and commit web/pkg."
             fi
           done
+      # Before the checks, so that what is served is what was tested; the other jobs get it with web/pkg.
+      - name: The hashes of every file of web/, for the offline copy
+        run: node tools/stamp_build.mjs
       - name: WebAssembly against the references
         run: node tools/check_wasm.mjs
       - name: JCAMP-DX and SPC readers against their fixtures
@@ -200,7 +203,7 @@ jobs:
       - name: Every method has a Library entry that agrees with the engine, and its example runs
         run: node tools/check_library.mjs
       # wave 10: the offline copy holds every file the page can ask for
-      - name: The offline file list agrees with web/, with what its files import, and with the recorded protocols
+      - name: The offline file list agrees with web/ and the recorded protocols, and the service worker never loses its copy
         run: node tools/check_offline.mjs
       - name: app.js and its modules agree on what they give each other
         run: node tools/check_moved.mjs
@@ -224,8 +227,12 @@ jobs:
         run: node tools/check_gaps_page.mjs
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
         run: node tools/check_monitor_page.mjs
+      - name: The offline copy while a new version arrives
+        run: node tools/check_offline_page.mjs
       - name: Script-cell recipes run in the page and print their expected numbers
         run: node tools/check_recipes.mjs
+      - name: The hashes still are those of the files to publish
+        run: node tools/stamp_build.mjs --check
       - uses: actions/upload-artifact@v7
         with:
           name: wasm-build

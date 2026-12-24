@@ -6747,7 +6747,10 @@ async function registerOffline() {
     else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
       const extrasMissing = data.missing?.some((file) => file.startsWith("pkg/patworks_extra"));
-      status.textContent = data.missing?.length
+      // (A worker of an earlier version answers until this version's has saved a whole copy of its own.)
+      status.textContent = data.at && !(data.protocol >= OFFLINE_PROTOCOL)
+        ? `The offline copy in ${where} is of an earlier version, from ${time(data.at)}; this version's is saved on a visit with a network.`
+        : data.missing?.length
         ? `The offline copy in ${where} is from an earlier version and lacks ${data.missing.length} files of this one: offline, ${
             extrasMissing
               ? "the functions in the engine's extras module (diagnostics, workflows, PLS-DA, interval searches, transfer, monitoring models, sample selection, regression statistics) are"

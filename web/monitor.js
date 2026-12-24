@@ -2263,7 +2263,9 @@ async function registerOffline() {
     if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in this browser, ${time(data.at)}.`;
     else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
-      status.textContent = data.missing?.length
+      status.textContent = data.at && !(data.protocol >= OFFLINE_PROTOCOL)
+        ? `The offline copy is of an earlier version, from ${time(data.at)}; this version's is saved on a visit with a network.`
+        : data.missing?.length
         ? `The offline copy is from an earlier version and lacks ${data.missing.length} files of this one; it is updated with a network.`
         : data.at
           ? `Offline copy in this browser from ${time(data.at)}.`

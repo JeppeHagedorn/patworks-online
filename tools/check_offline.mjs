@@ -11,11 +11,21 @@
 //     registers the worker asks for that protocol (OFFLINE_PROTOCOL).
 // A file added to web/ and forgotten in one of them fails here, by name.
 //
+// And the copy is never lost: sw.js itself is run, without a browser, through
+// orders of refresh, install, activate, two pages, a version published in
+// between, failing answers, no network, and workers stopped at any step
+// (worker_orders.mjs), after the worker of protocol 17 (from git, so this
+// needs the repository's history) and after its own kind. The worker of 17
+// fails there, and so does sw.js with any one of its rules taken out.
+//
 //   node tools/check_offline.mjs
 
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stampedBuild } from "./stamp_build.mjs";
+import { EARLIER, runOrder, siteOf } from "./worker_orders.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 
@@ -130,8 +140,54 @@ const planted = {
 };
 for (const [what, [find, wanted]] of Object.entries(planted)) check(`caught: ${what}`, find(), wanted);
 
+// ---------------------------------------------------------------- the copy is never lost
+
+const RUNS = 400;
+const now = files.get("sw.js");
+const at17 = execFileSync("git", ["show", "563156d:web/sw.js"], { cwd: root, encoding: "utf8" });
+const old = (tag) => siteOf(tag, { sw: at17, protocol: 17 });
+const mine = (tag, { sw = now, protocol = 18, more = [], stamp = stampedBuild } = {}) => siteOf(tag, { sw, protocol, more, stamp });
+/** The faults of RUNS orders, each once; those of the worker of 17 (which cannot be changed) only if asked for. */
+async function orders(versions, options = {}, { earlier = false } = {}) {
+  const found = new Set();
+  for (let seed = 1; seed <= RUNS; seed++) for (const fault of (await runOrder({ versions, seed, ...options })).faults) if (earlier || !fault.endsWith(EARLIER)) found.add(fault);
+  return [...found].sort();
+}
+const more = { protocol: 19, more: ["stages.js"] };
+check(`${RUNS} orders, a version with the same files`, await orders([mine("A"), mine("B")]), []);
+check(`${RUNS} orders, two versions with more files each`, await orders([mine("A"), mine("B", more), mine("C", { protocol: 20, more: ["stages.js", "library.js"] })]), []);
+// (Set back while a version is fetched, it can keep the earlier version's whole copy until the next visit.)
+const butClock = (found) => found.filter((fault) => fault !== "a copy replaced by one of an earlier version");
+check(`${RUNS} orders, the device's clock set forward and back`, butClock(await orders([mine("A"), mine("B", more)], { clock: true })), []);
+check(`${RUNS} orders, after the worker of protocol 17, the same files`, await orders([old("A"), mine("B", { protocol: 17 })]), []);
+check(`${RUNS} orders, after the worker of protocol 17, two versions with more files`, await orders([old("A"), mine("B", more), mine("C", more)]), []);
+// Without locks (Safari before 15.4) there can be a third copy for a moment, or an unfinished one left; the last complete one still never goes.
+const without = (found) => found.filter((fault) => !["more than two complete copies", "in the end not one copy of the last version"].includes(fault));
+check(`${RUNS} orders, a browser without locks: always a complete copy`, without(await orders([mine("A"), mine("B", more)], { locks: false })), []);
+
+// The same orders find what was wrong up to protocol 17, and each rule of sw.js taken out.
+const caught = async (what, versions, wanted, options) => {
+  const all = await orders(versions, options, { earlier: true });
+  check(`caught: ${what}`, wanted.filter((fault) => !all.includes(fault)), []);
+};
+const swWithout = (from, to = "") => {
+  if (now.split(from).length !== 2) throw new Error(`sw.js no longer has ${JSON.stringify(from)} once: change tools/check_offline.mjs with it.`);
+  return { sw: now.replace(from, () => to) };
+};
+const both = (spoilt) => [mine("A", spoilt), mine("B", spoilt)];
+const NONE = "no complete copy that the active worker uses";
+const MIXED = "the active worker answers from files of two versions";
+await caught("two workers of protocol 17 delete each other's copy, and mix versions", [old("A"), old("B")], [NONE + EARLIER, MIXED + EARLIER]);
+await caught("copies under the names the worker of 17 deletes", [old("A"), mine("B", swWithout('const PREFIX = "patworks-online:version:"', 'const PREFIX = "patworks-online:copy:"'))], [NONE + EARLIER]);
+await caught("a copy deleted because it is not one's own", both(swWithout("  await tidy();\n  return time;", "  for (const other of await copies()) if (other !== name) await caches.delete(other);\n  return time;")), [NONE], { locks: false });
+await caught("two workers that store at once", both(swWithout('navigator.locks.request("patworks-online:offline-copy", run)', "run()")), [NONE]);
+await caught("an update installed without a copy of its own", [old("A"), mine("B", swWithout("if (self.registration.active) throw error;"))], ["offline, no answer for a file"]);
+await caught("no hashes published with the files", [mine("A"), mine("B", { stamp: null })], [MIXED]);
+await caught("a slow refresh of the version before, stored last", both(swWithout("const later = at < newest && newest <= now;", "const later = false;")), ["a copy replaced by one of an earlier version"]);
+await caught("a copy named by a clock that was set back", both(swWithout("const time = at > newest ? at : new Date(Date.parse(newest) + 1).toISOString();", "const time = at;")), ["in the end not one copy of the last version"], { clock: true });
+
 if (failures) {
   console.error(`${failures} check(s) failed. After adding or removing a file of web/: change ASSETS in web/sw.js, raise PROTOCOL there and OFFLINE_PROTOCOL in web/app.js and web/monitor.js by one, and record the new list under the new number in tools/fixtures/sw_protocols.json.`);
   process.exit(1);
 }
-console.log("Offline list checks passed.");
+console.log("Offline list and offline copy checks passed.");

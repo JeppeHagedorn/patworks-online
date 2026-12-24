@@ -3852,10 +3852,12 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
 }
 // The upgrade from the single-module version, whose worker (its sw.js is
 // tools/fixtures/sw_before_split.js) holds the offline copy: on the first
-// visit of this version the extras module fails to download once. The old
-// worker, still active, must not be asked to refresh (it would save a copy
-// without the extras); the new worker sees that the copy lacks files; the
-// page and patworks.js say so offline; the next online visit completes it.
+// visit of this version the extras module fails to download once. The new
+// worker is then not installed (sw.js, 2. at its top): the old one stays, with
+// its copy, and must not be asked to refresh (it would save a copy of this
+// version's files without the extras); the page and patworks.js say so
+// offline; the next online visit saves this version whole, and its worker
+// takes over.
 {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -3913,8 +3915,34 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   // 2. This version deploys; its extras module fails to download once.
   served.delete("sw.js");
   served.set("pkg/patworks_extra_bg.wasm", { status: 503 });
-  // The open page checks sw.js for an update (as the browser does on a
-  // visit), and this follows the registration until the new worker is active
+  // The open page checks sw.js for an update (as the browser does on a visit).
+  const oldCopy = (await askStatus())?.at;
+  const refused = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const old = registration.active;
+    await registration.update().catch(() => {});
+    const pending = registration.installing;
+    if (!pending) return "nothing installs";
+    await new Promise((resolve) => {
+      const settled = () => pending.state !== "installing" && resolve();
+      pending.addEventListener("statechange", settled);
+      settled();
+    });
+    return [pending.state, registration.waiting === null, registration.active === old && navigator.serviceWorker.controller === old];
+  });
+  check("upgrade: without a copy of its own the new worker is not installed; the old one stays, with its copy", [refused, (await askStatus())?.at === oldCopy], [["redundant", true, true], true]);
+  // 3. Offline: the page and patworks.js say what is missing.
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
+  await page.waitForFunction(() => /earlier version/.test(document.getElementById("offline-status").textContent), null, { timeout: 15000 });
+  check("upgrade: offline, the page says the copy is of an earlier version", /^The offline copy in this browser is of an earlier version, from .*; this version's is saved on a visit with a network\.$/.test(await page.textContent("#offline-status")), true);
+  check("upgrade: offline, a script needing the extras says they are not in the offline copy", /not available offline here/.test(await runScript(statistics)), true);
+  // 4. The next online visit saves this version's copy; offline, the extras work.
+  await context.setOffline(false);
+  served.delete("pkg/patworks_extra_bg.wasm");
+  await page.reload();
+  // This follows the registration until the new worker is active
   // and controls the page, calling update() while no new worker is installing
   // or waiting. Each wait is bounded (an update() that does not settle is
   // abandoned after 20 s and tried again; CI once saw one fail with "Not
@@ -3995,21 +4023,11 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   );
   const status = upgrade.status;
   check(
-    "upgrade: the new worker takes over and sees that the old copy lacks the extras files",
-    { protocol: status?.protocol, missing: ["pkg/patworks_extra.js", "pkg/patworks_extra_bg.wasm", "pkg/build.json"].filter((file) => !status?.missing?.includes(file)) },
+    "upgrade: with its own copy whole, the new worker takes over",
+    { protocol: status?.protocol, missing: status?.missing },
     { protocol: currentProtocol, missing: [] },
   );
   if (!status) console.log(`     upgrade: the registration: ${upgrade.state}; along the way: ${JSON.stringify(upgrade.notes)}`);
-  // 3. Offline: the page and patworks.js say what is missing.
-  await context.setOffline(true);
-  await page.reload();
-  await page.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
-  await page.waitForFunction(() => /lacks \d+ files/.test(document.getElementById("offline-status").textContent), null, { timeout: 15000 });
-  check("upgrade: offline, the page says the copy lacks files and which functions are unavailable", /extras module.*unavailable/.test(await page.textContent("#offline-status")), true);
-  check("upgrade: offline, a script needing the extras says they are not in the offline copy", /not available offline here/.test(await runScript(statistics)), true);
-  // 4. The next online visit completes the copy; offline, the extras work.
-  await context.setOffline(false);
-  served.delete("pkg/patworks_extra_bg.wasm");
   await page.reload();
   await page.waitForFunction(() => /Offline copy of this build saved/.test(document.getElementById("offline-status").textContent), null, { timeout: 30000 });
   await context.setOffline(true);
