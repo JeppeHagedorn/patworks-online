@@ -5077,6 +5077,28 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   entries as they stand; `warnings` says when equal entries lie on both sides
   of a cut. Text that nobody can put in order (`01/02/2026`, or times with and
   without a zone) is `INVALID_ORDER`. Not in PATworks.
+- **`data.join(table, { key: "id" })`** adds the columns of a table whose key
+  column has this dataset's entries: another dataset with `samples`,
+  `{ columns }`, or the text of a CSV file. Numbers match by value, times as
+  moments, all else as written (`"1.10"` is not `"1.1"`). Rows without a match
+  get missing entries, and `source.notes` names them. A key twice in the
+  table is `DUPLICATE_KEY`.
+- **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
+  of a list, or for which a function `(value, { id, position, text })` is true.
+  No row is `EMPTY`: a dataset has at least one. **`data.sortBy("Time")`**
+  orders the rows as `orderBy` does.
+- **`data.average({ by, statistic })`** makes one row of the rows with the same
+  entry: the mean or median per channel (a gap stays a gap), and of the
+  reference values that are there. `by` is `"SampleID"` unless given. The rest
+  is the first row's, and `NumReplicates` counts the rows. Calibration
+  and test rows under one entry are `MIXED_ROLES`: their average would carry
+  test data into the calibration.
+- **Repeat scans in a table**: `fromTable` and `fromXLSX` with
+  `{ repeatedIds: "number" }` read rows that share an id. `S1` twice becomes
+  `S1#1` and `S1#2`, and the column `SampleID` has `S1` for both. Without it
+  such a table is `DUPLICATE_ID`, as before. `average` is for the end of the
+  repairs; before it, validate with `withGroups("SampleID")`, so that the scans
+  of a sample stay on one side of a split.
 - **`stack`** matches columns by name; what a dataset lacks is missing. A
   column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
@@ -5088,7 +5110,26 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   it is frozen. A dataset without such columns has `samples: null` and no
   field for it.
 
-`node tools/check_samples.mjs` compares with PATworks' own test of stacking and
+**What to leave out by hand** is a plan of its own, as PATworks' `Curation`:
+
+```js
+const plan = (await pw.curation())
+  .excludeRange(1380, 1420)                                 // axis values, both ends included
+  .excludeSamples(["C7", "C12"], { reason: "air bubble" });
+const clean = plan.apply(data);
+print(plan.generateCode("data", data));                     // the same as a script
+```
+
+`includeRange` and `includeSamples` put back, `excludeRows(data, rows)` takes
+positions or true/false, `keepRows(data)` and `keepColumns(axis)` say what is
+kept. Every call gives a new plan. `excludedRanges` and `excludedSamples`
+hold it, with the reasons. An id that the dataset lacks is `UNKNOWN_ID`, and a
+plan that leaves nothing is `EMPTY`.
+
+`node tools/check_samples.mjs` compares with PATworks' own tests of stacking,
+joining, averaging and curation, and with NumPy for 60 scans of 17 samples
+(`tools/make_samples_reference.py`; averages within 1e-12, all else exact). It
+runs the scripts of `generateCode` and compares every bit with `apply`. It
 follows one column through every function above on rows in a shuffled order.
 It calls each function that takes labels with a name, with the list and with
 `true`; every comparison is exact.
@@ -7586,7 +7627,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand, loaded on first use), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

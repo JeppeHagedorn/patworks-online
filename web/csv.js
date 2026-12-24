@@ -640,6 +640,21 @@ export function sampleColumns(columns, mark) {
   return { samples, notes };
 }
 
+/** The columns of any table as text, by header: [{ name, cells }]. */
+export function textColumns(text) {
+  const rows = splitCsv(text, detectDelimiter(text));
+  if (rows.length < 2) throw new CsvError("INVALID_CSV", "A table needs a header row and at least one more row.");
+  const [{ cells: header }, ...body] = rows;
+  for (const { cells, line } of body) if (cells.length !== header.length) throw new CsvError("INVALID_CSV", `Line ${line} has ${cells.length} cells; the header has ${header.length}.`, { line });
+  const columns = header.map((name, j) => ({ name: name.trim().normalize("NFC"), cells: body.map(({ cells }) => cells[j]) })).filter(({ name }) => name !== "");
+  const twice = columns.find(({ name }, j) => columns.findIndex((other) => other.name === name) < j);
+  if (twice) throw new CsvError("INVALID_CSV", `Several columns are called "${twice.name}"; give them different names.`, { columns: [twice.name] });
+  return columns;
+}
+
+/** Whether a header is one for the ids of a table that is read beside the spectra. */
+export const namesIds = (name) => REFERENCE_ID_NAMES.has(name.toLowerCase());
+
 /** The positions of the columns { samples: [...] } lists, among `columns`; `named(j, name)` says whether column j is called so, `idNames` how a column of ids is headed. */
 function listedSamples(options, columns, header, named, idNames) {
   const given = options.samples;

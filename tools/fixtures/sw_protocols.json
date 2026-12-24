@@ -578,6 +578,7 @@
   "contract.js",
   "csv.js",
   "sample-table.js",
+  "curation-plan.js",
   "jcamp.js",
   "spc.js",
   "opus.js",

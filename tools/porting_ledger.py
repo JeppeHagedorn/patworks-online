@@ -29,14 +29,13 @@ CLOSES = {
         modelSelection.screeningPlan modelSelection.selectionStability featureSelection.CARSSelector
         featureSelection.IntervalPLSSelector""",
     11: """preprocessing.GroupCenter modelSelection.bootstrapPCA modelSelection.bootstrapPLS
-        modelSelection.plsdaPathSearch adaptation.LoadingSpaceStandardization adaptation.MetadataFunctionTransformer
-        Curation""",
+        modelSelection.plsdaPathSearch Curation""",
     12: """preprocessing.DirectOrthogonalization preprocessing.OPLSFilter preprocessing.OSC regression.PLS
         regression.KernelPLS regression.LocallyWeightedPLS regression.LSSVM regression.MultiBlockRegressor
         regression.PredictionEnsemble regression.SplitConformalRegressor modelSelection.permutationTest
         featureSelection.SRSelector featureSelection.VIPSelector featureSelection.FoldPLSSelector
         featureSelection.MCUVESelector diagnostics.plsInnerRelations diagnostics.sampleDiagnostics io.readTable
-        SpectralData""",
+        adaptation.LoadingSpaceStandardization adaptation.MetadataFunctionTransformer SpectralData""",
     13: """modelSelection.intervalPLSSearch modelSelection.multiIntervalPLSSearch modelSelection.crossValidate
         modelSelection.plsPathSearch modelSelection.gridSearch modelSelection.nestedValidate modelSelection.screenPLS
         metrics.pairedModelComparison validation.writeValidationReport diagnostics.summarizeWorkflow

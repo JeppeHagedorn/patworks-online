@@ -12,9 +12,13 @@
 //    function that gives a dataset back, and in every dataset a workflow
 //    function is called with;
 // 4. a dataset without such a table is as it was: its fields, its JSON, its
-//    CSV file.
+//    CSV file;
+// 5. joining, choosing, ordering and averaging rows, and a plan of what to
+//    leave out (web/curation-plan.js), against PATworks' own values and
+//    against NumPy (samples_reference.json, tools/make_samples_reference.py).
 //
-// Every comparison is exact: entries are moved, never computed.
+// Every comparison is exact, but for the averages: 1e-12 of the value, the
+// tolerance of PATworks' test.
 //
 //   node tools/check_samples.mjs
 //
@@ -27,6 +31,7 @@ import * as pw from "../web/patworks.js";
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
 const patworks = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/samples_patworks.json", "utf8"));
+const reference = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/samples_reference.json", "utf8"));
 const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")));
 
 let failures = 0;
@@ -61,6 +66,33 @@ console.log("\nPATworks' own values\n");
   const stacked = pw.datasets.stack(made);
   const want = expected.columns.map((column) => ({ ...column, values: column.values.map((v) => (v === null && column.type === "number" ? NaN : v)) }));
   same(`stack: columns by name, gaps where a dataset has none (${sources[1].test})`, [stacked.ids, columnsOf(stacked)], [expected.ids, want]);
+}
+
+/** A dataset of spectra written out here: [[...], ...] on the axis 1000, 1010, ... */
+const made = (X, more = {}) => new pw.Dataset({ name: "made", axis: Float64Array.from(X[0], (_, j) => 1000 + 10 * j), axisName: "Wavelength", axisUnit: "nm", responseName: "API", responseUnit: "mg", X: Float64Array.from(X.flat(), (v) => v ?? NaN), y: new Float64Array(X.length).fill(NaN), ids: X.map((_, i) => `S${i + 1}`), roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), source: {}, ...more });
+const gaps = (columns) => columns.map((column) => ({ ...column, values: column.values.map((v) => (v === null && column.type === "number" ? NaN : v)) }));
+/** Numbers within 1e-12 of their value, missing ones in the same places. */
+const close = (got, want) => got.length === want.length && Array.from(got).every((v, i) => (want[i] === null ? Number.isNaN(v) : Math.abs(v - want[i]) <= 1e-12 * Math.max(1, Math.abs(want[i]))));
+{
+  const { ids, batch, cases, refused: wrong, sources } = patworks.join;
+  const d = made(ids.map((_, i) => [i, 2 * i + 1])).withSamples([{ name: "Batch", values: batch }]);
+  for (const { key, table, expected } of cases) {
+    const joined = d.join({ columns: table }, { key });
+    same(`join by ${key} (${sources[1].test})`, [columnsOf(joined).slice(1), columnsOf(joined)[0], joined.ids, Array.from(joined.X)], [gaps(expected), columnsOf(d)[0], ids, Array.from(d.X)]);
+  }
+  for (const { key, table, code } of wrong) refused(`join refuses: ${code}`, () => d.join({ columns: table }, { key }), code);
+}
+{
+  const { X, y, columns, mean, median, bySite, sources } = patworks.average;
+  const d = made(X, { y: Float64Array.from(y, (v) => v ?? NaN), samples: columns });
+  const gives = (what, got, want) => {
+    same(`${what} (${sources[1].test})`, [got.ids, got.column("NumReplicates").values, ...(want.Batch ? [got.column("Batch").values] : [])], [want.ids, want.NumReplicates, ...(want.Batch ? [want.Batch] : [])]);
+    check("... the spectra and the reference values", close(got.X, want.X.flat()) && (!want.y || close(got.y, want.y)), said([got.X, got.y]));
+  };
+  gives("average()", d.average(), mean);
+  gives("average(), the median", d.average({ statistic: "median" }), median);
+  gives("average() of averages sums NumReplicates", d.average().average({ by: "Site" }), bySite);
+  refused("average() by a column that is not there", () => d.average({ by: "Nope" }), "NO_COLUMN");
 }
 
 console.log("\nHow a column is read\n");
@@ -343,6 +375,131 @@ console.log("\nStacking\n");
   same("class labels are kept when all have them under one name", classes(a(null, named(["x", "y"])), b(null, named(["y", "z"]))), [["x", "y", "y", "z"], "class"]);
   same("... whole numbers too", classes(a(null, named([1, 2])), b(null, named([2, 3]))), [[1, 2, 2, 3], "class"]);
   same("... otherwise there are none, as before", [classes(a(null, named(["x", "y"])), b()), classes(a(null, named(["x", "y"])), b(null, named(["x", "y"], "kind"))), classes(a(null, named([1, 2])), b(null, named(["1", "2"])))], [[null, null], [null, null], [null, null]]);
+}
+
+console.log("\nJoining, choosing, ordering and averaging rows\n");
+{
+  // The rows of samples_reference.json, drawn by NumPy.
+  const { X, y, sample, number, time, average, join, order } = reference;
+  const d = made(X, { y: Float64Array.from(y, (v) => v ?? NaN), ids: sample.map((_, i) => `row${i}`) }).withSamples([{ name: "Sample", values: sample }, { name: "Number", values: number }, { name: "Time", type: "time", values: time }]);
+  for (const statistic of ["mean", "median"]) {
+    for (const [by, names] of [["Sample", average[statistic].labels], ["Number", average[statistic].labels.map((name) => name.slice(1))]]) {
+      const got = d.average({ by, statistic });
+      const want = average[statistic];
+      check(`average by ${by}: NumPy's ${statistic}, gaps and all`, said(got.ids) === said(names) && said(got.column("NumReplicates").values) === said(want.counts) && close(got.X, want.X.flat()) && close(got.y, want.y) && names.every((_, k) => got.column("Time").text(k) === time[sample.indexOf(want.labels[k])]), said([got.ids, got.y]));
+    }
+  }
+  const joinedTo = d.join({ columns: [{ name: "Number", values: join.keys }, { name: "Temperature", values: join.temperature, unit: "°C" }] }, { key: "Number" });
+  same("join by a number: the entry of each sample, missing where the table has none", [joinedTo.column("Temperature").values, joinedTo.column("Temperature").unit], [join.expected.map((v) => v ?? NaN), "°C"]);
+  for (const [name, column] of [["number", "Number"], ["sample", "Sample"], ["time", "Time"]]) same(`sortBy a column of ${{ number: "numbers", sample: "names (R2 before R10)", time: "times" }[name]}: equal entries as they stand`, d.sortBy(column).ids, order[name].map((row) => `row${row}`));
+
+  keeps("where(), sortBy()", data.where("Row", (row) => row > 20).sortBy("At"));
+  const five = made([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]], { roles: ["calibration", "calibration", "test", "test", "calibration"], groups: ["a", "a", "b", "b", "b"], groupName: "Run" })
+    .withSamples([{ name: "Code", values: ["07", "7", null, "x", "7"] }, { name: "T", values: [1, 2, null, 2, 1.5] }, { name: "When", type: "time", values: ["2026-01-31T14:05Z", "2026-01-31T15:05+01:00", "", "2026-02-01T00:00Z", "2026-02-02T00:00Z"] }]);
+  const rows = (...call) => five.where(...call).ids.map((id) => Number(id.slice(1)));
+  same("where(): a value of text, of numbers and of times; a list; a function; id, role and groups", [rows("Code", "7"), rows("Code", 7), rows("T", 2), rows("T", [1, 1.5]), rows("When", "2026-01-31 14:05Z"), rows("When", new Date(ms(2026, 1, 1))), rows("When", (at, { text }) => text.startsWith("2026-02")), rows("T", (t, { id, position }) => t > 1 && id !== "S2" && position < 4), rows("Code", (code) => code === null), rows("id", ["S5", "S1"]), rows("role", "test"), rows("Run", "a")], [[2, 5], [2, 5], [2, 4], [1, 5], [1, 2], [4], [4, 5], [4], [3], [1, 5], [3, 4], [1, 2]]);
+  refused("... nothing found: the entries there are", () => five.where("Code", "8"), "EMPTY", 'Code "8"', "07, 7, x");
+  refused("... nothing at that moment: how to ask for a day", () => five.where("When", "2026-02-01T10:00Z"), "EMPTY", "whole day", "text.startsWith");
+  refused("... text for numbers", () => five.where("T", "2"), "INVALID_OPTION", '"2"', "number");
+  refused("... a time without the zone of the column", () => five.where("When", "2026-02-01"), "INVALID_OPTION", "time zone");
+  refused("... no time at all", () => five.where("When", "yesterday"), "INVALID_OPTION", "2026-01-31 14:05");
+  for (const nothing of [undefined, null, NaN]) refused(`... ${nothing} finds no missing entries`, () => five.where("T", nothing), "INVALID_OPTION", 'text === ""');
+  refused("... a function that gives a number", () => five.where("T", (t) => t), "INVALID_OPTION", "true or false");
+  refused("... no such column", () => five.where("Temp", 1), "NO_COLUMN", "Temp");
+  refused("sortBy(): a row without an entry", () => five.sortBy("T"), "MISSING_LABEL", "1 row has no T (S3)");
+  refused("... days nobody can put in order", () => five.withSamples([{ name: "Day", values: ["31/01/2026", "01/02/2026", "02/02/2026", "03/02/2026", "04/02/2026"] }]).sortBy("Day"), "INVALID_ORDER", "31/01/2026");
+
+  const table = "Name;T (°C);Seen\nS5;1,5;2026-01-02\nS1;2,5;2026-01-01\nS1 ;;\n";
+  refused("join(): CSV text with a key twice", () => five.join(table), "DUPLICATE_KEY", '"S1" twice in Name');
+  const text = five.join(table.replace("S1 ;;\n", "\"S2\";;\n"));
+  same("... CSV text: headed as ids are, its own decimal mark, times and units", [columnsOf(text).slice(3), text.column("T (°C)").unit], [[{ name: "T (°C)", type: "number", values: [2.5, NaN, NaN, NaN, 1.5] }, { name: "Seen", type: "time", values: [ms(2026, 0, 1), NaN, NaN, NaN, ms(2026, 0, 2)] }], "°C"]);
+  same("... rows that are not in the table are said", text.source.notes, ["2 of 5 rows are not in the table joined by id (S3, S4)."]);
+  same("... a code is compared as it is written", five.join("Code,Name\n07,seven\n7,digit", { key: "Code" }).column("Name").values, ["seven", "digit", null, null, "digit"]);
+  same("... ids that look like numbers too", made([[1, 2], [3, 4]], { ids: ["1.10", "1.1"] }).join("id,A\n1.1,x\n1.10,y").column("A").values, ["y", "x"]);
+  same("... numbers as numbers", five.join("T,B\n2.0,two\n1.50,half", { key: "T" }).column("B").values, [null, "two", null, "two", "half"]);
+  same("... moments, whatever the zone they are written in", five.join({ columns: [{ name: "When", type: "time", values: ["2026-01-31T16:05+02:00"] }, { name: "Shift", values: ["late"] }] }, { key: "When" }).column("Shift").values, ["late", "late", null, null, null]);
+  same("... another dataset, by its ids or a column", [five.join(made([[1, 2], [3, 4]], { ids: ["S4", "S9"], samples: [{ name: "B", values: [1, 2] }] })).column("B").values, five.join(made([[1, 2], [3, 4]], { groups: ["b", "a"], groupName: "Run", samples: [{ name: "B", values: [1, 2] }] }), { key: "Run" }).column("B").values], [[NaN, NaN, NaN, 1, NaN], [2, 2, 1, 1, 1]]);
+  refused("... a dataset without information", () => five.join(made([[1, 2]])), "INVALID_OPTION", "no information per sample");
+  refused("... other entries under the name of the groups", () => five.join({ columns: [{ name: "id", values: ["S1"] }, { name: "Run", values: ["z"] }] }), "COLUMN_EXISTS", "Run");
+  refused("... no such column in the table", () => five.join({ columns: [{ name: "B", values: [1] }] }, { key: "T" }), "NO_COLUMN", 'The table has no column "T"');
+  refused("... neither a table nor text", () => five.join(7), "INVALID_OPTION");
+
+  refused("average(): calibration and test rows of one sample", () => five.average({ by: "Run" }), "MIXED_ROLES", "b has calibration and test rows", "each role by itself");
+  const test3 = five.role("test").average({ by: "Run" });
+  same("... each role by itself", [test3.ids, test3.roles, test3.groups, test3.sourceRows, Array.from(test3.X)], [["b"], ["test"], ["b"], [2], [6, 7]]);
+  refused("... without a SampleID column", () => five.average(), "NO_COLUMN", "{ by }", "repeatedIds");
+  refused("... a row without an entry", () => five.average({ by: "Code" }), "MISSING_LABEL", "S3");
+  refused("... another statistic", () => five.average({ by: "id", statistic: "sum" }), "INVALID_OPTION", "median");
+  const across = five.take([0, 1, 4]).withSamples([{ name: "All", values: ["x", "x", "x"] }]).average({ by: "All" });
+  same("... rows of two runs: the first's is kept, and said", [across.groups, across.source.notes], [["a"], ["3 rows averaged to 1 (mean of the rows with the same All).", "Some averaged rows differ in Run; the first row's is kept."]]);
+
+  const scans = "SampleID,Site,1000,1010,y\nS1,a,1,2,5\nS2,b,2,3,6\nS1,c,3,6,\n";
+  const numbered = pw.datasets.fromTable(scans, { response: "y", repeatedIds: "number" });
+  same("fromTable({ repeatedIds: \"number\" }): S1#1, S1#2 and the column SampleID", [numbered.ids, columnsOf(numbered)], [["S1#1", "S2", "S1#2"], [{ name: "SampleID", type: "text", values: ["S1", "S2", "S1"] }, { name: "Site", type: "text", values: ["a", "b", "c"] }]]);
+  same("... and average() of it", [numbered.average()].map((d) => [d.ids, Array.from(d.X), Array.from(d.y), d.column("NumReplicates").values]), [[["S1", "S2"], [2, 4, 2, 3], [5, 6], [2, 1]]]);
+  same("... the column is there without repeats too", pw.datasets.fromTable(scans.replace("S1,c", "S3,c"), { repeatedIds: "number" }).column("SampleID").values, ["S1", "S2", "S3"]);
+  same("... written and read back", [pw.datasets.fromCSV(pw.datasets.toCSV(numbered, { samples: true }), { samples: ["SampleID", "Site"] })].map((d) => [d.ids, columnsOf(d)]), [[numbered.ids, columnsOf(numbered)]]);
+  refused("... without the option an id twice is refused, as before", () => pw.datasets.fromTable(scans, { response: "y" }), "DUPLICATE_ID", "line 2 and line 4", "repeatedIds");
+  same("... which \"error\" says too", caught(() => pw.datasets.fromTable(scans, { response: "y", repeatedIds: "error" })).code, "DUPLICATE_ID");
+  refused("... an id that is there already", () => pw.datasets.fromTable(scans.replace("S2,b", "S1#1,b"), { repeatedIds: "number" }), "DUPLICATE_ID", "S1#1");
+  refused("... no column of ids", () => pw.datasets.fromTable("Site,1000,1010\na,1,2\n", { repeatedIds: "number" }), "INVALID_OPTION", "sampleId");
+  refused("... another word", () => pw.datasets.fromTable(scans, { repeatedIds: true }), "INVALID_OPTION", '"number"');
+}
+
+console.log("\nA plan of what to leave out: pw.curation()\n");
+{
+  const { ranges, example, applied, falling, reasons, code } = patworks.curation;
+  const empty = await pw.curation();
+  const told = (calls, plan = empty) => calls.reduce((now, [method, ...args]) => now[method](...args), plan);
+  const steps = ([from, step, to]) => Array.from({ length: Math.round((to - from) / step) + 1 }, (_, k) => from + k * step);
+  for (const { calls, expected, axis, kept: keptRanges } of ranges) {
+    const plan = told(calls);
+    same(calls.map(([method, ...range]) => `${method}(${range.join(", ")})`).join("."), plan.excludedRanges, expected);
+    if (axis) same("... the axis values kept", steps(axis).filter((_, j) => plan.keepColumns(steps(axis))[j]), steps(axis).filter((v) => keptRanges.some(([low, high]) => v >= low && v <= high)));
+  }
+  const axis = steps(example.axis);
+  const d = made(example.ids.map((_, i) => axis.map((_, j) => i + 1 + j / 10)), { y: Float64Array.from(example.ids, (_, i) => (i + 1) / 2) }).withSamples([{ name: "Tag", values: example.ids }]);
+  const by = (dataset, rows, columns) => ({ ids: rows.map((i) => dataset.ids[i]), axis: columns.map((j) => dataset.axis[j]), X: rows.flatMap((i) => columns.map((j) => dataset.X[i * dataset.cols + j])), y: rows.map((i) => dataset.y[i]), tags: rows.map((i) => dataset.column("Tag").values[i]) });
+  const parts = (dataset) => ({ ids: dataset.ids, axis: Array.from(dataset.axis), X: Array.from(dataset.X), y: Array.from(dataset.y), tags: dataset.column("Tag").values });
+  const plan = told(applied.calls);
+  same("apply(): the rows and columns outside the plan, by hand", parts(plan.apply(d)), by(d, applied.rows, applied.columns));
+  same("... keepRows(), keepColumns()", [plan.keepRows(d), plan.apply(d).axis.join()], [d.ids.map((_, i) => applied.rows.includes(i)), applied.axis.join()]);
+  const down = made(Array.from({ length: 4 }, (_, i) => steps(falling.axis).map((_, j) => 1 + i + 4 * j)), { axis: Float64Array.from(steps(falling.axis)) }).withSamples([{ name: "Tag", values: [1, 2, 3, 4] }]);
+  same("a falling axis", [parts(told(falling.calls).apply(down)), Array.from(told([...falling.calls, falling.then]).apply(down).axis)], [by(down, [0, 1, 2, 3], falling.columns), falling.keptThen]);
+  const noted = told(reasons.calls);
+  same("reasons: replaced in place, the order kept", [noted.excludedSamples.map(({ id }) => id), noted.excludedSamples.map(({ reason }) => reason), told([reasons.then], noted).excludedSamples.map(({ id }) => id)], [reasons.ids, reasons.reasons, reasons.idsThen]);
+  const run = (script, name, value) => new Function("pw", name, `${script}\nreturn ${name}Curated;`)(pw, value);
+  const everything = (dataset) => said({ ...dataset, X: Array.from(dataset.X), axis: Array.from(dataset.axis), y: Array.from(dataset.y) });
+  for (const [k, calls] of [...code, [["excludeSamples", ["S1", "S2", "S3", "S4", "S5"], { reason: ["one\ntwo", "*/ \u2028 x", "", "", "" ] }], ["excludeRange", 1000, 1000]]].entries()) {
+    const c = told(calls);
+    check(`generateCode() ${k + 1} gives what apply() gives, with and without the dataset`, [c.generateCode("d", d), c.generateCode("d")].every((script) => everything(run(script, "d", d)) === everything(c.apply(d))), c.generateCode("d", d));
+  }
+  for (const calls of [falling.calls, [["excludeRange", 3000, 3300]], [["excludeRange", 3900, 5000], ["excludeSamples", "S2"]]]) {
+    const c = told(calls);
+    check(`... on a falling axis: ${c.excludedRanges.join(" and ")} cut`, everything(run(c.generateCode("rows", down), "rows", down)) === everything(c.apply(down)), c.generateCode("rows", down));
+  }
+  const odd = made([[1, 2], [3, 4], [5, 6]], { ids: ['S"3\\', "S 4; `x` ${1}", "ok"] });
+  check("... ids with quotes and signs", everything(run(empty.excludeSamples(odd.ids.slice(0, 2)).generateCode("odd"), "odd", odd)) === everything(odd.take([2])));
+  check("... one kept stretch of the axis is a window", told(code[2]).generateCode("cal", d).includes("const calCurated = cal.window(1000, 1050); // cut 1060 to 1090") && told(code[0]).generateCode("cal", d).includes("const calCurated = cal; // nothing left out"), told(code[2]).generateCode("cal", d));
+  const before = said(plan);
+  plan.excludeRange(1, 2).excludeSamples("S1").includeSamples("S2");
+  check("a plan is never changed, only made anew", said(plan) === before && Object.isFrozen(plan) && Object.isFrozen(plan.excludedRanges[0]) && Object.isFrozen(plan.excludedSamples[0]));
+  same("excludeRows(): positions, or true and false", [empty.excludeRows(d, [1, 4], { reason: ["a", "b"] }), empty.excludeRows(d, [false, true, false, false, true, false])].map((c) => c.excludedSamples.map(({ id, reason }) => id + reason)), [["S2a", "S5b"], ["S2", "S5"]]);
+  same("ids as numbers", empty.excludeSamples([2, 4]).apply(made([[1, 2], [3, 4], [5, 6], [7, 8]], { ids: ["1", "2", "3", "4"] })).ids, ["1", "3"]);
+  check("nothing left out: the very same dataset", empty.apply(d) === d);
+  const id = (name) => `patworks:curation:${name}`;
+  for (const [what, call, wrong, name] of [
+    ["a range without an end", () => empty.excludeRange(1, Infinity), "INVALID_OPTION", "InvalidRange"], ["... put back", () => empty.includeRange(NaN, 3), "INVALID_OPTION", "InvalidRange"],
+    ["three reasons for two ids", () => empty.excludeSamples(["S1", "S2"], { reason: ["a", "b", "c"] }), "SHAPE_MISMATCH", "Reason"], ["an id that is an object", () => empty.excludeSamples({ a: 1 }), "INVALID_OPTION", "SampleID"],
+    ["taking back what is not out", () => empty.includeSamples("S1"), "NOT_EXCLUDED", "NotExcluded"], ["an id the dataset has not", () => empty.excludeSamples("S99").apply(d), "UNKNOWN_ID", "UnknownSampleID"],
+    ["... in generateCode()", () => empty.excludeSamples("S99").generateCode("d", d), "UNKNOWN_ID", "UnknownSampleID"], ["a second scan of an id", () => empty.excludeSamples("S1", { occurrence: 2 }).apply(d), "UNKNOWN_SCAN", "UnknownScan"],
+    ["every row", () => empty.excludeSamples(d.ids).apply(d), "EMPTY", "EmptyResult"], ["the whole axis", () => empty.excludeRange(0, 5000).apply(d), "EMPTY", "EmptyResult"],
+    ["a name that is none", () => empty.generateCode("not a name"), "INVALID_OPTION", "VariableName"], ["... a word of the language", () => empty.generateCode("class"), "INVALID_OPTION", "VariableName"], ["a row that is not there", () => empty.excludeRows(d, 6), "UNKNOWN_ROW", "Rows"],
+    ["a mask of three", () => empty.excludeRows(d, [true, true, true]), "SHAPE_MISMATCH", "Rows"], ["a matrix for a dataset", () => empty.apply([[1]]), "INVALID_OPTION", "Data"], ["a misspelled option", () => empty.excludeSamples("S1", { reasons: "x" }), "INVALID_OPTION", "Options"],
+  ]) {
+    refused(`refused: ${what}`, call, wrong);
+    if (caught(call).details?.id !== id(name)) check(`${what}: its PATworks id`, false, said(caught(call).details));
+  }
 }
 
 console.log("\nThe name of a column where labels are taken\n");

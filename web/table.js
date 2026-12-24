@@ -275,9 +275,21 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
       return id;
     });
   } else ids = body.map((_, i) => String(i + 1));
+  // Repeat scans share an id in the file: S1 twice becomes S1#1 and S1#2, and the ids as written a column.
+  const written = options.repeatedIds === "number" ? ids : null;
+  if (written) {
+    if (!idColumns.length) fail("INVALID_OPTION", "repeatedIds numbers the rows of one id, and the table has no column of ids (name it with { sampleId }).");
+    const [total, met] = [new Map(), new Map()];
+    for (const id of written) total.set(id, (total.get(id) ?? 0) + 1);
+    ids = written.map((id) => {
+      if (total.get(id) === 1) return id;
+      met.set(id, (met.get(id) ?? 0) + 1);
+      return `${id}#${met.get(id)}`;
+    });
+  }
   const seen = new Map();
   ids.forEach((id, i) => {
-    if (seen.has(id)) fail("DUPLICATE_ID", `The ${idName || "id"} "${id}" appears on line ${seen.get(id)} and line ${lines[i]}; every row needs its own id (average replicate scans first, or give them their own ids).`, { id });
+    if (seen.has(id)) fail("DUPLICATE_ID", `The ${idName || "id"} "${id}" appears on line ${seen.get(id)} and line ${lines[i]}; every row needs its own id (for repeat scans of a sample read the table with { repeatedIds: "number" }, or give them their own ids).`, { id });
     seen.set(id, lines[i]);
   });
   const roles = roleName === null
@@ -306,6 +318,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
   });
   // The column read as the roles is not kept a second time when it is called "role".
   const { samples, notes } = readSampleColumns(metadata.filter((name) => !(name === "role" && name === roleName)).map((name) => ({ name, cells: body.map(({ cells }) => cells[position.get(name)]) })), markSeen ? mark : null);
+  if (written) samples.unshift({ name: "SampleID", type: "text", unit: "", values: written.map((id) => id.normalize("NFC")) });
   return {
     name: options.name ?? "imported",
     axis,

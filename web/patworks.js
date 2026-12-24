@@ -25,8 +25,8 @@
 // the calling thread. Errors are PatworksError with a stable `code`.
 
 import init, * as engine from "./pkg/patworks_wasm.js";
-import { freeName, readSpectraCsv, readReferenceTable } from "./csv.js";
-import { entryLabel, entryText, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { freeName, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
+import { entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -479,6 +479,123 @@ export class Dataset {
     return new Dataset({ ...this, groups, groupName: column.name, samples: samplesWithLabels(this, before, column.name) });
   }
 
+  /**
+   * The rows whose entry in the column `name` is `value`, or one of a list
+   * of values, or for which a function (value, { id, position, text }) gives
+   * true. Text is compared as text, numbers as numbers, times as moments.
+   * EMPTY when there is none.
+   */
+  where(name, value) {
+    const column = findColumn(this, name);
+    const list = Array.isArray(value) || ArrayBuffer.isView(value);
+    let test;
+    if (typeof value === "function") {
+      test = (entry, i) => {
+        const answer = value(entry, { id: this.ids[i], position: i, text: entryText(column, i) });
+        if (typeof answer !== "boolean") throw new PatworksError("INVALID_OPTION", `The function of where() must give true or false; it gave ${shown(answer)} for ${this.ids[i]}.`);
+        return answer;
+      };
+    } else {
+      const wanted = new Set((list ? Array.from(value) : [value]).map((one) => wantedEntry(column, one)));
+      test = (entry) => wanted.has(column.type === "text" ? entry?.normalize("NFC") : entry);
+    }
+    const rows = column.values.flatMap((entry, i) => (test(entry, i) ? [i] : []));
+    if (!rows.length) {
+      const entries = [...new Set(column.values.map((_, i) => entryText(column, i)).filter(Boolean))];
+      const asked = typeof value === "function" ? `for which the function gives true` : `with ${column.name} ${list ? someOf(Array.from(value), shown) || "in an empty list" : shown(value instanceof Date ? value.toISOString() : value)}`;
+      throw new PatworksError("EMPTY", `There is no row ${asked}. ${entries.length ? `Its entries are ${someOf(entries)}.${column.type === "time" ? " (For a whole day give a function: (time, { text }) => text.startsWith(\"2026-01-31\").)" : ""}` : `${column.name} has no entry.`}`, { column: column.name });
+    }
+    return this.take(rows);
+  }
+
+  /** The rows in the order of the column `name`: numbers and times by value, text in natural order (R2 before R10), equal entries as they stand. */
+  sortBy(name) {
+    return this.take(rowOrder(this, name).rows);
+  }
+
+  /**
+   * One row for each entry of the column `by`, in the order of their first
+   * rows: the mean (or statistic: "median") of the spectra, channel by
+   * channel (a gap gives a gap), and of the reference values that are there.
+   * The new id is that entry; everything else is the first row's, and the
+   * column NumReplicates counts the rows (it is summed when it is there
+   * already). MIXED_ROLES when one entry has calibration and test rows.
+   */
+  average(options = {}) {
+    onlyOptions("average()", options, ["by", "statistic"]);
+    const { by = "SampleID", statistic = "mean" } = options;
+    if (!["mean", "median"].includes(statistic)) throw new PatworksError("INVALID_OPTION", `statistic of average() must be "mean" or "median"; got ${shown(statistic)}.`);
+    const { columns } = noColumn(this, by).details;
+    if (options.by === undefined && !columns.includes(by)) {
+      throw new PatworksError("NO_COLUMN", 'average() puts the rows of one SampleID together, and this dataset has no such column: name the column with { by }, or read a table of repeat scans with { repeatedIds: "number" }.', { columns });
+    }
+    const column = findColumn(this, by);
+    const members = new Map();
+    entryLabels(this, column).forEach((label, i) => {
+      if (!members.has(label)) members.set(label, []);
+      members.get(label).push(i);
+    });
+    const ids = [...members.keys()].map(String);
+    const groups = [...members.values()];
+    const mixed = ids.filter((_, k) => groups[k].some((row) => this.roles[row] !== this.roles[groups[k][0]]));
+    if (mixed.length) throw new PatworksError("MIXED_ROLES", `${someOf(mixed)} ${mixed.length > 1 ? "have" : "has"} calibration and test rows; average each role by itself, or change the roles first.`, { ids: mixed });
+    const median = statistic === "median";
+    const p = this.cols;
+    const X = new Float64Array(ids.length * p);
+    groups.forEach((rows, k) => {
+      for (let j = 0; j < p; j++) X[k * p + j] = centre(rows.map((row) => this.X[row * p + j]), median);
+    });
+    const y = Float64Array.from(groups, (rows) => centre(rows.map((row) => this.y[row]).filter((v) => !Number.isNaN(v)), median));
+    const first = groups.map(([row]) => row);
+    const before = tableColumn(this, "NumReplicates");
+    if (before && before.type !== "number") throw new PatworksError("INVALID_OPTION", "The column NumReplicates counts averaged rows, and here it does not hold numbers; rename it first.");
+    const counts = groups.map((rows) => (before ? rows.reduce((sum, row) => sum + before.values[row], 0) : rows.length));
+    const samples = withColumns(this.samples?.take(first, ids) ?? null, sampleTable([{ name: "NumReplicates", type: "number", values: counts }], ids));
+    const kept = labelColumns(this).filter(({ values }) => groups.some((rows) => rows.some((row) => values[row] !== values[rows[0]])));
+    const { groups: g, classes: c } = this;
+    return new Dataset({
+      ...this,
+      X,
+      y,
+      ids,
+      roles: first.map((row) => this.roles[row]),
+      groups: g ? first.map((row) => g[row]) : null,
+      classes: c ? first.map((row) => c[row]) : null,
+      sourceRows: first.map((row) => this.sourceRows[row]),
+      samples,
+      source: withNotes(
+        this,
+        `${this.rows} rows averaged to ${ids.length} (${statistic} of the rows with the same ${column.name}).`,
+        ...kept.map(({ name }) => `Some averaged rows differ in ${name}; the first row's is kept.`),
+      ),
+    });
+  }
+
+  /**
+   * More columns about the rows, from a table whose column `key` ("id" by
+   * default) has the entries of this dataset's column of that name: another
+   * dataset with samples, { columns: [{ name, values }, ...] }, or the text of
+   * a CSV file. A row without a match has missing entries (source.notes
+   * names them); a key twice in the table is DUPLICATE_KEY, a column that is
+   * there already COLUMN_EXISTS.
+   */
+  join(table, options = {}) {
+    onlyOptions("join()", options, ["key"]);
+    const { key = "id" } = options;
+    const own = findColumn(this, key);
+    let given = table;
+    if (table instanceof Dataset) {
+      if (!table.samples) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
+      const labels = labelColumns(table).filter((column) => column.name.normalize("NFC") === key.normalize("NFC") && !tableColumn(table, key));
+      given = { ids: table.ids, columns: [...labels, ...table.samples.columns] };
+    }
+    const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids));
+    if (!added) return this;
+    const out = addSamples(this, added, false, `rename it in one of the two, or leave it out here with withoutSamples()`);
+    const all = [...notes, ...(lost.length ? [`${lost.length} of ${this.rows} rows are not in the table joined by ${own.name} (${someOf(lost)}).`] : [])];
+    return all.length ? new Dataset({ ...out, source: withNotes(this, ...all) }) : out;
+  }
+
   /** The distinct groups in a stable order (natural sort), or [] without groups. */
   groupNames() {
     if (!this.groups) return [];
@@ -606,8 +723,8 @@ function noColumn(dataset, name) {
   const more = columns.length > 20 ? `, and ${columns.length - 20} more` : "";
   return new PatworksError(
     "NO_COLUMN",
-    `There is no column ${shown(name)}. The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and role() keep it, a new Dataset with other ids does not."}`,
-    { columns },
+    `There is no column ${shown(name)}. The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and sortBy() keep it, a new Dataset with other ids does not."}`,
+    { columns, id: "patworks:data:NoColumn" },
   );
 }
 
@@ -666,8 +783,23 @@ function addSamples(dataset, added, replace, hint = "give { replace: true } to r
     }
   }
   const there = replace ? undefined : added.names.find((name) => dataset.samples?.names.includes(name));
-  if (there !== undefined) throw new PatworksError("COLUMN_EXISTS", `There is already a column "${there}"; ${hint}.`, { column: there });
+  if (there !== undefined) throw new PatworksError("COLUMN_EXISTS", `There is already a column "${there}"; ${hint}.`, { column: there, id: "patworks:data:ColumnExists" });
   return new Dataset({ ...dataset, samples: withColumns(dataset.samples, added) });
+}
+
+/**
+ * An empty plan of what to leave out of a dataset by hand (PATworks'
+ * Curation): excludeRange(low, high), includeRange(low, high),
+ * excludeSamples(ids, { reason }), excludeRows(dataset, rows, { reason }) and
+ * includeSamples(ids) each give a new plan; apply(dataset) gives the dataset
+ * without it, generateCode(name, dataset) the script that does the same, and
+ * keepRows(dataset) and keepColumns(axis) what is kept. excludedRanges and
+ * excludedSamples hold what was said. See curation-plan.js, which is loaded
+ * at the first call.
+ */
+export async function curation() {
+  const { Curation } = await import("./curation-plan.js");
+  return new Curation({ Dataset, PatworksError });
 }
 
 export const datasets = {
@@ -11064,6 +11196,33 @@ function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitS
     if (!codes.has(v)) codes.set(v, codes.size);
     return codes.get(v);
   });
+}
+
+/** A sentence about where the rows come from, for source.notes of a dataset made from `dataset`. */
+const withNotes = (dataset, ...notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
+
+/** The entry that where() compares the column with, in the column's own kind: a number, milliseconds, or text. */
+function wantedEntry(column, value) {
+  const refuse = (what) => {
+    throw new PatworksError("INVALID_OPTION", `${column.name} holds ${{ number: "numbers", text: "text", time: "times" }[column.type]}: ${what}`, { column: column.name });
+  };
+  if (isMissing(value)) refuse('rows without an entry are found by a function: (value, { text }) => text === "".');
+  if (column.type === "text") return (typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : refuse(`${shown(value)} is none.`)).normalize("NFC");
+  if (column.type === "number") return typeof value === "number" || typeof value === "boolean" ? Number(value) : refuse(`give ${shown(value)} as a number.`);
+  const time = value instanceof Date ? { at: value.getTime(), zone: "given" } : typeof value === "string" ? readTime(value.trim()) : typeof value === "number" ? { at: value, zone: column.zone } : null;
+  if (!time) refuse(`${shown(value)} is not a date and time as 2026-01-31 14:05.`);
+  if (time.zone !== column.zone) refuse(column.zone === "given" ? "they have a time zone, so give one too (2026-01-31T14:05Z)." : "they have no time zone, so give none.");
+  return time.at;
+}
+
+/** The mean of numbers, or their median, in the order given. */
+function centre(values, median) {
+  const n = values.length;
+  if (!median) return values.reduce((sum, v) => sum + v, 0) / n;
+  if (values.some(Number.isNaN)) return NaN;
+  const sorted = Float64Array.from(values).sort();
+  const [a, b] = [sorted[(n - 1) >> 1], sorted[n >> 1]];
+  return a === b ? a : a / 2 + b / 2;
 }
 
 /** The rows of `dataset` in the order of the column called `name`: { name, rows, cutTies(splits) }, the last a warning where equal entries lie on both sides of a cut. */
@@ -23911,7 +24070,7 @@ import { readTidyTable } from "./table.js";
 
 const OPUS_OPTIONS = [...IMPORT_OPTIONS, "block", "singleChannel"];
 const MRSPECTRA_OPTIONS = [...IMPORT_OPTIONS, "missingVariables"];
-const TABLE_OPTIONS = ["name", "spectra", "sampleId", "response", "responseUnit", "metadata", "role", "group", "axisName", "axisUnit", "delimiter"];
+const TABLE_OPTIONS = ["name", "spectra", "sampleId", "response", "responseUnit", "metadata", "role", "group", "axisName", "axisUnit", "delimiter", "repeatedIds"];
 
 /** Refuse options that are not an object, unknown keys, and values of the wrong type. */
 function checkReaderOptions(method, options, allowed) {
@@ -24141,7 +24300,11 @@ Object.assign(datasets, {
    * says when), and per row in source.spectra[r].samples, as numbers when the
    * whole column is numeric. PATworks' readTable; see table.js.
    * options: { name, spectra, sampleId, response, responseUnit, metadata,
-   *            role, group, axisName, axisUnit, delimiter }
+   *            role, group, axisName, axisUnit, delimiter, repeatedIds }
+   * repeatedIds: "number" reads repeat scans, rows that share an id: S1 twice
+   * becomes S1#1 and S1#2, and the column SampleID of dataset.samples has S1
+   * for both, for average() and removeCosmicRays({ groups: "SampleID" }).
+   * By default ("error") such rows are DUPLICATE_ID.
    */
   fromTable(text, options = {}) {
     if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
@@ -24150,6 +24313,7 @@ Object.assign(datasets, {
     }
     checkImportOptions({ name: options.name, axisName: options.axisName, axisUnit: options.axisUnit, responseUnit: options.responseUnit });
     if (options.sampleId !== undefined && typeof options.sampleId !== "string") throw new PatworksError("INVALID_OPTION", 'sampleId must be a column name, or "" for none.');
+    checkRepeatedIds(options);
     for (const key of ["role", "group"]) {
       if (options[key] !== undefined && options[key] !== null && (typeof options[key] !== "string" || (key === "group" && options[key] === ""))) throw new PatworksError("INVALID_OPTION", `${key} must be a column name${key === "role" ? ", or null for none" : ""}.`);
     }
@@ -24185,6 +24349,10 @@ Object.assign(datasets, {
 import { tidyTable, plainMatrix as plainTableMatrix, headerNumbers, readWorkbook, isZip, XLSX_LIMITS } from "./table.js";
 import { splitCsv, detectDelimiter } from "./csv.js";
 
+function checkRepeatedIds({ repeatedIds }) {
+  if (repeatedIds !== undefined && repeatedIds !== "error" && repeatedIds !== "number") throw new PatworksError("INVALID_OPTION", 'repeatedIds must be "error" or "number".');
+}
+
 const XLSX_OPTIONS = [...TABLE_OPTIONS.filter((key) => key !== "delimiter"), "sheet"];
 
 /** fromTable's option checks, for fromXLSX. */
@@ -24195,6 +24363,7 @@ function checkTableOptions(method, options, allowed) {
   }
   checkImportOptions({ name: options.name, axisName: options.axisName, axisUnit: options.axisUnit, responseUnit: options.responseUnit });
   if (options.sampleId !== undefined && typeof options.sampleId !== "string") throw new PatworksError("INVALID_OPTION", 'sampleId must be a column name, or "" for none.');
+  checkRepeatedIds(options);
   for (const key of ["role", "group"]) {
     if (options[key] !== undefined && options[key] !== null && (typeof options[key] !== "string" || (key === "group" && options[key] === ""))) throw new PatworksError("INVALID_OPTION", `${key} must be a column name${key === "role" ? ", or null for none" : ""}.`);
   }
@@ -24297,7 +24466,7 @@ Object.assign(datasets, {
    * source.workbook. Async (the workbook is unpacked by DecompressionStream).
    * See table.js.
    * options: { name, sheet, spectra, sampleId, response, responseUnit,
-   *            metadata, role, group, axisName, axisUnit }
+   *            metadata, role, group, axisName, axisUnit, repeatedIds }
    */
   async fromXLSX(input, options = {}) {
     checkTableOptions("fromXLSX", options, XLSX_OPTIONS);

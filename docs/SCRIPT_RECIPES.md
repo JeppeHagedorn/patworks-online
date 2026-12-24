@@ -914,6 +914,54 @@ print(`RMSECV, later samples from earlier ones: ${forward.rmse.toFixed(4)}`);
 print(pw.datasets.toCSV(moved, { samples: true }).split("\n")[0].split(",").slice(0, 7).join(","));
 ```
 
+## Repeat scans: average them, add a table, leave some out
+
+Beer again, each calibration sample scanned three times in one file (the scans are made here, with a little noise; the file repeats the id). `{ repeatedIds: "number" }` numbers the scans and keeps the id as the column `SampleID`. The scans of a sample are held out together, one bad scan and a noisy range are left out by a plan with a reason, a second table is joined by its ids, and `average()` makes one spectrum per sample.
+
+<!-- expect: ids: C1#1, C1#2, C1#3, C2#1 -->
+<!-- expect: 120 scans of 40 samples -->
+<!-- expect: kept: 119 scans, 81 channels -->
+<!-- expect: the script of the plan gives the same: true -->
+<!-- expect: averaged to 40 spectra; C2 from 2 scans, C3 from 3 -->
+<!-- expect: lager samples: 20 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = (await pw.datasets.load("beer")).window(1100, 1300).role("calibration");
+
+// 1. A file with three scans of each sample: the same id three times
+const head = ["SampleID", ...beer.axis, "Extract"].join(",");
+const lines = beer.ids.flatMap((id, i) => [1, 2, 3].map((scan) => [id, ...Array.from(beer.X.subarray(i * beer.cols, (i + 1) * beer.cols), (v, j) => (v + 2e-4 * Math.sin(7 * scan + 3 * i + j)).toFixed(6)), beer.y[i]].join(",")));
+const data = pw.datasets.fromTable([head, ...lines].join("\n"), { response: "Extract", axisUnit: "nm", repeatedIds: "number" });
+print(`ids: ${data.ids.slice(0, 4).join(", ")}`);
+const grouped = data.withGroups("SampleID");
+print(`${data.rows} scans of ${grouped.groupNames().length} samples`);
+
+// 2. The scans of a sample stay on one side of every split
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+const cv = await pw.crossValidate(template, grouped, { method: "groups" });
+print(`RMSECV, one sample left out at a time: ${cv.rmse.toFixed(4)}`);
+
+// 3. What to leave out, with the reason, and the script that does the same
+const plan = (await pw.curation()).excludeRange(1260, 1298).excludeSamples("C2#2", { reason: "air bubble" });
+const clean = plan.apply(data);
+print(`kept: ${clean.rows} scans, ${clean.cols} channels`);
+const script = plan.generateCode("data", data);
+print(script);
+const again = new Function("pw", "data", `${script}\nreturn dataCurated;`)(pw, data);
+print(`the script of the plan gives the same: ${again.ids.join() === clean.ids.join() && again.X.every((v, k) => v === clean.X[k])}`);
+
+// 4. One spectrum per sample, and a second table joined by its ids
+const mean = clean.average();
+const scans = (id) => mean.column("NumReplicates").values[mean.ids.indexOf(id)];
+print(`averaged to ${mean.rows} spectra; C2 from ${scans("C2")} scans, C3 from ${scans("C3")}`);
+const kinds = "Sample;Kind;Bottled\n" + beer.ids.map((id, i) => `${id};${i % 2 ? "Ale" : "Lager"};2026-01-${String(1 + (i % 28)).padStart(2, "0")}`).join("\n");
+const full = mean.join(kinds);
+print(`lager samples: ${full.where("Kind", "Lager").rows}`);
+const oldest = full.sortBy("Bottled").take([0, 1, 2]);
+table(oldest.ids.map((id, i) => ({ id, ...oldest.samples.row(i), Bottled: oldest.column("Bottled").text(i) })));
+```
+
 ## Readers: Excel workbooks and importSpectra
 
 Beer as an Excel workbook built in the script (a tidy table: SampleID, a Role column, a date column in a date format, the reference values and 926 spectrum columns, deflated with the browser's `CompressionStream`), read back with `pw.datasets.fromXLSX` (PATworks' `readTable` of an `.xlsx` file): the spectra come back bit for bit, the dates as ISO text, and SNV + 4-LV PLS on the workbook's calibration rows gives the test RMSEP of beer itself. Then `pw.datasets.importSpectra` (PATworks' `importSpectra`) on the same workbook (a tidy table, no response: readTable's defaults), on a plain numeric CSV (`"text"`: column names kept, axis from the `XAxis` of `metadata`) and on a JCAMP-DX file with a missing value (the variable dropped, as PATworks' `MissingVariables` "exclude").

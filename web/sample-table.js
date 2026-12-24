@@ -15,7 +15,7 @@
 // Everything in it is frozen, plain lists included: a function that reads it
 // after a wait reads what it was given.
 
-import { nameAndUnit, readTime } from "./csv.js";
+import { nameAndUnit, namesIds, readTime, sampleColumns, textColumns } from "./csv.js";
 
 class SampleError extends Error {
   constructor(code, message, details) {
@@ -29,7 +29,7 @@ class SampleError extends Error {
 const TYPES = ["number", "text", "time"];
 const COLUMN_KEYS = ["name", "type", "unit", "values", "text", "zone"];
 const isList = (value) => Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
-const isMissing = (value) => value === null || value === undefined || Number.isNaN(value) || (value instanceof Date && Number.isNaN(value.getTime()));
+export const isMissing = (value) => value === null || value === undefined || Number.isNaN(value) || (value instanceof Date && Number.isNaN(value.getTime()));
 
 /** The entry of a column at row `i` as text, "" when missing. */
 export function entryText({ type, values, text }, i) {
@@ -102,10 +102,10 @@ export class SampleTable {
     return out;
   }
 
-  /** The rows at `positions`, in that order; `ids`: their new ids (default: those they have). */
+  /** The rows at `positions`, in that order; `ids`: their new ids (default: those they have). A position below 0 gives a row of missing entries. */
   take(positions, ids = Array.from(positions, (row) => this.ids[row])) {
-    const at = (list) => Array.from(positions, (row) => list[row]);
-    return new SampleTable(ids, this.columns.map((column) => frozenColumn({ ...column, values: at(column.values), ...(column.text ? { text: at(column.text) } : {}) })));
+    const at = (list, missing) => Array.from(positions, (row) => (row < 0 ? missing : list[row]));
+    return new SampleTable(ids, this.columns.map((column) => frozenColumn({ ...column, values: at(column.values, column.type === "text" ? null : NaN), ...(column.text ? { text: at(column.text, "") } : {}) })));
   }
 }
 
@@ -212,6 +212,60 @@ export function withColumns(table, added) {
 export function withoutColumns(table, names) {
   const columns = table.columns.filter((column) => !names.includes(column.name));
   return columns.length ? new SampleTable(table.ids, columns) : null;
+}
+
+/**
+ * What join() adds to the rows `ids`, whose entries of the column `own` are
+ * looked up in the column `key` of `given`: a sample table, a list of columns
+ * or { columns } (one may be called "id"), or CSV text. Numbers are compared
+ * as numbers, all else as text; a missing entry matches nothing. Gives { table
+ * (null without other columns), lost (the ids without a match), notes }.
+ */
+export function joined(given, key, own, ids) {
+  const refuse = (code, message, details) => {
+    throw new SampleError(code, message, details);
+  };
+  let names;
+  let read; // (places, asKey): the columns there, for sampleTable()
+  let rows;
+  const notes = [];
+  if (typeof given === "string") {
+    const columns = textColumns(given);
+    names = columns.map(({ name }) => name);
+    rows = columns[0]?.cells.length ?? 0;
+    read = (at, asKey) => {
+      // (Ids and other text are compared as they are written: "1.10" is not the number 1.1.)
+      if (asKey && own.type === "text") return at.map((j) => ({ name: "key", type: "text", values: columns[j].cells.map((cell) => cell.trim()) }));
+      const made = sampleColumns(at.map((j) => columns[j]), null);
+      if (!asKey) notes.push(...made.notes);
+      return made.samples;
+    };
+  } else {
+    const columns = Array.isArray(given) ? given : given?.columns;
+    if (!isList(columns)) refuse("INVALID_OPTION", "join needs a table: a dataset with samples, { columns: [{ name, values }, ...] }, or the text of a CSV file.");
+    const all = given.ids && key === "id" ? [{ name: "id", type: "text", values: given.ids }, ...columns] : columns;
+    names = all.map((column) => (typeof column?.name === "string" ? column.name.trim().normalize("NFC") : ""));
+    rows = all[0]?.values?.length ?? 0;
+    read = (at, asKey) => at.map((j) => (asKey ? { ...all[j], name: "key" } : all[j])); // (no column of samples may be called "id")
+  }
+  const find = (test) => names.flatMap((name, j) => (test(name) ? [j] : []));
+  const wanted = key.normalize("NFC");
+  const places = [find((name) => name === wanted), find((name) => nameAndUnit(name).name === wanted), wanted === "id" ? find(namesIds) : []].find((list) => list.length) ?? [];
+  if (places.length !== 1) refuse("NO_COLUMN", `The table has ${places.length ? `several columns` : "no column"} ${wanted === "id" ? "of ids" : `"${key}"`}. Its columns are ${names.join(", ")}.`, { columns: names });
+  const all = Array.from({ length: rows }, (_, i) => String(i));
+  const [there] = sampleTable(read(places, true), all).columns;
+  const both = own.type === there.type && own.type !== "text" && own.zone === there.zone;
+  const entry = (column, i) => (isMissing(column.values[i]) ? undefined : both ? column.values[i] : entryLabel(column, i).normalize("NFC"));
+  const at = new Map();
+  for (let i = 0; i < rows; i++) {
+    const value = entry(there, i);
+    if (value === undefined) continue;
+    if (at.has(value)) refuse("DUPLICATE_KEY", `The table has "${entryText(there, i)}" twice in ${names[places[0]]}; each key may occur once.`, { column: names[places[0]], key: entryText(there, i), id: "patworks:data:DuplicateKey" });
+    at.set(value, i);
+  }
+  const positions = ids.map((_, i) => at.get(entry(own, i)) ?? -1);
+  const others = names.flatMap((_, j) => (j === places[0] ? [] : [j]));
+  return { table: others.length ? sampleTable(read(others), all).take(positions, ids) : null, lost: ids.filter((_, i) => positions[i] < 0), notes };
 }
 
 /**

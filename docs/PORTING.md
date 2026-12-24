@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 151 ported, 55 partly ported, 0 in progress, 29 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 379).
+Summary: 152 ported, 54 partly ported, 0 in progress, 29 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 379).
 
 The 379 rows name 404 of the 409 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -25,11 +25,11 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `Pipeline` | ported | core | easy |  |
 | `Transformer` | ported | core | easy | `pw.step(name, options)` and the named steps; fit and transform of steps on their own: `pw.fitSteps` |
 | `doctor` | excluded | low | hard | it looks for mixed or extra PATworks copies on the MATLAB path; there is no such path here. The page's build identity is in `web/pkg/build.json` |
-| `Curation` | partly ported | – | – | the page excludes calibration samples with a reason and axis ranges, and keeps the log (`index.html#curation`, in *Save analysis* and in the generated code); missing: an object with `apply` and `generateCode` for scripts (package A5, wave 11) |
+| `Curation` | ported | – | – | `await pw.curation()` (`web/curation-plan.js`): ranges and rows with reasons, put back again, `keepRows`, `keepColumns`, `apply` and `generateCode` (JavaScript). Ids are unique in a `Dataset`, so an occurrence other than 1 is `UNKNOWN_SCAN`. The page excludes calibration samples with a reason and axis ranges, and keeps the log (`index.html#curation`, in *Save analysis* and in the generated code) |
 | `GettingStarted` | excluded | – | – | a MATLAB walkthrough on simulated spectra; the page opens on the beer study, and docs/SCRIPT_RECIPES.md holds tested examples |
 | `inspect` | page view in part | – | – | opens the inspector of a fitted PCA or PLS model; see `inspector.PCAInspector` and `inspector.PLSInspector` below: `index.html#chart-scores`, `index.html#chart-outliers` |
 | `setup` | excluded | – | – | adds PATworks to the MATLAB path; the module is imported instead |
-| `SpectralData` | partly ported | – | – | `pw.Dataset` (spectra, axis and units, one response or class column, ids, roles, groups; `take`, `window`, `role`, `select`), its table of samples with any column (`samples`, `column`, `withSamples`, `withoutSamples`, `withGroups`; kept by the readers, `stack` and `toCSV`; named wherever labels are taken) and `pw.datasets`; missing: `join`, `average`, sorting and choosing rows by a column (package A5, wave 11), several responses (package A8, wave 12), MATLAB's indexing |
+| `SpectralData` | partly ported | – | – | `pw.Dataset` (spectra, axis and units, one response or class column, ids, roles, groups; `take`, `window`, `role`, `select`), its table of samples with any column (`samples`, `column`, `withSamples`, `withoutSamples`, `withGroups`, `join`, `where`, `sortBy`, `average`; kept by the readers, `stack` and `toCSV`; named wherever labels are taken) and `pw.datasets`; missing: several responses (package A8, wave 12), `resample`, MATLAB's indexing |
 | `version` | excluded | – | – | the version of the MATLAB copy; here `pw.API_VERSION` and `pw.buildId` |
 
 ## patworks.preprocessing
@@ -294,8 +294,8 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `checkMetadataFunction` | ported | low | easy | JavaScript `pw.checkMetadataFunction`; the 13 chemotools reference cases |
 | `DirectStandardization` | ported | high | easy | `BackgroundCorrection`; JS `pw.directStandardization().fit({ primary, secondary })`; refuses a fit without the primary standards (PATworks: identity) |
 | `DynamicOrthogonalProjection` | ported | medium | easy | `KernelScale` or Silverman's rule; JS `pw.dynamicOrthogonalProjection().fit({ primary: calibration, secondary: new samples })` |
-| `LoadingSpaceStandardization` | partly ported | medium | easy | JS `pw.loadingSpaceStandardization()`: every option but `TemperatureField` (temperatures passed per call); not a pipeline step, so not refitted inside cross-validation folds (a step needs per-row metadata, which a Dataset does not carry yet) |
-| `MetadataFunctionTransformer` | partly ported | medium | easy | JavaScript `pw.metadataFunction` (your function, or the four helper names; `Validate`); not a pipeline step (a Dataset carries no per-row metadata yet) |
+| `LoadingSpaceStandardization` | partly ported | medium | easy | JS `pw.loadingSpaceStandardization()`: every option but `TemperatureField` (temperatures passed per call); not a pipeline step, so not refitted inside cross-validation folds (a step that reads a column of `dataset.samples` comes in wave 12) |
+| `MetadataFunctionTransformer` | partly ported | medium | easy | JavaScript `pw.metadataFunction` (your function, or the four helper names; `Validate`); not a pipeline step (one that reads a column of `dataset.samples` comes in wave 12) |
 | `PiecewiseDirectStandardization` | ported | core | easy | every option, double-window pooling, through-origin maps, the unstable-window warning; coefficients always in band form (`Storage` recorded only) |
 | `PiecewiseSpectralRegistration` | ported | medium | easy | JS `pw.piecewiseSpectralRegistration()`: `register` with statuses and candidates, `transform` strict; not a pipeline step |
 | `SpectralRegistration` | ported | medium | easy | JS `pw.spectralRegistration()`, MATLAB's `fminbnd` ported; `register` with shifts; not a pipeline step |
