@@ -71,6 +71,8 @@ const holder = async (context, ...names) => {
 const slow = (page, how = {}) => page.evaluate((options) => globalThis.patworksPage.slowWorker(options), how);
 const click = (page, id) => page.evaluate((name) => document.getElementById(name).click(), id);
 const exclude = (page, id) => page.evaluate((name) => ((document.getElementById("exclude-id").value = name), document.getElementById("exclude-id-button").click()), id);
+/** Does the text hold what is wanted? The text itself when not. */
+const says = (words, pattern) => pattern.test(words) || words;
 const excluded = (page) => page.evaluate(() => globalThis.patworksPage.state().excluded.map((entry) => entry.id));
 /** The stored log entries of a study ("beer", or a record's key), without where they came from. */
 const stored = (page, key = "beer") =>
@@ -1183,6 +1185,34 @@ section("a control pressed while the calibration and test rows change, or anothe
     await idle(page);
     const logged = (await stored(page))[1].map((entry) => JSON.parse(entry)).map(({ action, id }) => `${action} ${id}`);
     check("a sample excluded in another tab, and a split asked for, while an opened analysis waits for the end of a press: the split is refused with the reason, and the file, saved without exclusions, restores the sample, as logged", [refused, logged, await excluded(page), (await inUse(page)).includes("~"), await page.evaluate(() => globalThis.patworksPage.invariant().ok)], ["Not applied: a saved analysis is being opened; try again in a moment. Nothing changed.", ["excluded C9", "restored C9"], [], false, true]);
+    await page.context().close();
+  }
+  const history = async (page) => (await stored(page))[1].map((entry) => JSON.parse(entry)).map(({ action, id, range }) => `${action} ${id ?? range.join("–")}`);
+  for (const [button, change] of [["#exclude-id-button", ["excluded C7", "restored C7"]], ["#exclude-range-button", ["variables excluded 1100–1200", "variables restored 1100–1200"]]]) {
+    // The press it waits for leaves something out itself: that decision comes while the file is fitted.
+    const page = await open(1024);
+    await page.evaluate(() => ["exclude-id", "range-from", "range-to"].forEach((id, k) => (document.getElementById(id).value = ["C7", "1100", "1200"][k])));
+    await pressWhile(page, button, () => give(page, blindFile).then(() => page.waitForTimeout(700)));
+    const said = await settled(page, "saved.json");
+    await idle(page);
+    const left = await page.evaluate(() => { const { excluded, excludedRanges } = globalThis.patworksPage.state(); return excluded.length + excludedRanges.length; });
+    check(`${change[0]} with the very press that a saved analysis waits for: the file restores it, as logged and said, and no other tab is named`, [says(said, /^Opened saved\.json: all 60 saved predictions match.* Opening it changed the curation, as logged: restored (C7|1100–1200 nm)\.$/), await history(page), left, await page.evaluate(() => globalThis.patworksPage.invariant().ok), await text(page, "curation-status")], [true, change, 0, true, ""]);
+    await page.context().close();
+  }
+  for (const where of ["here", "in another tab"]) {
+    // Its changes are logged, and what it says waits for a press; meanwhile another decision is logged: here (it waited for the same log), or in another tab.
+    const page = await open(1024);
+    const other = where === "here" ? null : await openPage(page.context());
+    const curated = await savedAs("/?lv=6&pre=msc", (author) => exclude(author, "C7").then(() => author.waitForFunction(() => globalThis.patworksPage.state().excluded.length)));
+    await pressed(page, ["beer"], async () => {
+      const { drawn } = await page.evaluate(() => globalThis.patworksPage.engine());
+      await give(page, curated);
+      await page.waitForFunction((count) => globalThis.patworksPage.engine().drawn > count, drawn);
+      if (!other) await exclude(page, "C9");
+    }, "show-test", { then: () => other && exclude(other, "C9").then(() => other.waitForFunction(() => globalThis.patworksPage.state().excluded.length > 1)) });
+    const said = await settled(page, "saved.json");
+    await idle(page);
+    check(`a sample excluded ${where} once the changes of an opened analysis are logged: the page follows, and says who changed it`, [says(said, where === "here" ? /\. The exclusions were changed since; the page follows its log \(now C7, C9 excluded\)/ : /\. Another tab of this browser changed the exclusions since; the page follows its log \(now C7, C9 excluded\)/), (await excluded(page)).sort()], [true, ["C7", "C9"]]);
     await page.context().close();
   }
   {

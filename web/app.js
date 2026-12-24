@@ -2291,6 +2291,7 @@ function curationEntries(entry, words, { seen = familySeen(), audit = familyAudi
   return { curation: stamped, exposure: blind };
 }
 
+let decidedHere = 0; // curation decisions recorded by this page itself
 /**
  * Record a curation decision: its curation entry and, once test results
  * have been seen while the blind-mode log runs (here or in another tab), its
@@ -2322,6 +2323,7 @@ function logCuration(entry, words, refusal) {
     const { curation, exposure } = curationEntries(entry, words);
     if (!curation) return false;
     const ok = commitNow({ curation: [curation], exposures: exposure ? [exposure] : [], audit: state.audit || Boolean(exposure) });
+    if (ok) decidedHere++;
     if (ok && exposure) whenReleased(updateBlind);
     return ok;
   });
@@ -5733,6 +5735,10 @@ async function openAnalysisNow(file) {
   state.excludedRanges = cleanRanges(s.excludedRanges).filter((r) => (r[1] >= axisLo && r[0] <= axisHi) || !offAxis.push(r));
   if (offAxis.length) ignored.push(`excludedRanges (${offAxis.slice(0, 3).map(([a, c]) => `${a}–${c}`).join(", ")}: outside the spectra)`);
   const excludedAfter = excludedIdsOf(state.excluded);
+  // What the file's changes lead to: kept now, as a decision made during its fit changes the state (the press the file waited for can make one).
+  const targetIds = excludedAfter;
+  const targetRanges = state.excludedRanges.map((r) => r.slice());
+  const targetEntries = state.excluded.slice();
   // The reason belongs to the design just set. (A file with batches whose design splits some and gives no reason is refused by the fit.)
   // (Saved again with the page's own reason, an older design still has the unit it came with, if that is its unit.)
   if (fileBatches?.reason) {
@@ -5850,11 +5856,10 @@ async function openAnalysisNow(file) {
   // They are worked out in this study's lock from the latest stored log (a
   // decision another tab made during the fit is part of the starting
   // point), so the replay afterwards is exactly the file's state.
-  const targetIds = excludedAfter;
-  const targetRanges = state.excludedRanges.map((r) => r.slice());
-  const targetEntries = state.excluded.slice();
   let changes = [];
+  let decidedBefore = decidedHere;
   const build = () => {
+    decidedBefore = decidedHere;
     const fresh = readRecord(info().key, { fresh: true });
     if (fresh) holdRecord(combine(fresh, heldRecord()));
     // What another tab took from the same file since is in the log now: not added twice.
@@ -5894,6 +5899,7 @@ async function openAnalysisNow(file) {
   // another tab stored meanwhile is followed.
   holdWrites = false;
   followLog("opening a saved analysis");
+  if (changes.length) $("curation-status").textContent = ""; // (what it said of a decision from before can be undone now)
   modelFollowsLog();
   if (storageChangedWhileOpening) {
     storageChangedWhileOpening = false;
@@ -5965,9 +5971,9 @@ async function openAnalysisNow(file) {
   if (logNote) notes.push(logNote.trim());
   if (batchNote) notes.push(batchNote);
   if (info().batches && displayed().batch?.leaked?.of > 1) notes.push(`Its cross-validation splits batches across folds (${displayed().batch.reason}); change the design under Cross-validation to keep them whole.`);
-  // Another tab changed the curation after the file's changes were worked out: the page follows the log.
+  // The curation was changed (by another tab, or by a decision here that waited for the log) after the file's changes were worked out: the page follows the log.
   if (curationKey(state.excluded, state.excludedRanges) !== curationKey(targetEntries, targetRanges)) {
-    notes.push(`Another tab of this browser changed the exclusions since; the page follows its log (now ${state.excluded.length ? idList(excludedIdsOf(state.excluded)) : "none"} excluded) and fits the model again.`);
+    notes.push(`${decidedHere === decidedBefore ? "Another tab of this browser changed the exclusions since" : "The exclusions were changed since"}; the page follows its log (now ${state.excluded.length ? idList(excludedIdsOf(state.excluded)) : "none"} excluded) and fits the model again.`);
   }
   let verdict;
   if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${short(savedLv)}, this one has ${short(lv)}`;
