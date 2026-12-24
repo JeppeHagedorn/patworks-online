@@ -57,9 +57,9 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 | maxIterations (only with method: "robust") | Most rounds of weighing | rounds | leave out |
 | tolerance (only with method: "robust") | It stops when the line changes by less than this | | leave out |
 
-<!-- expect: bias only, least-squares: error of the others \d+\.\d{4} -->
-<!-- expect: bias only, robust: error of the others \d+\.\d{4}; weight of the wrong one 0\.\d\d -->
-<!-- expect: slope and bias, robust: error of the others \d+\.\d{4}; weight of the wrong one [01]\.\d\d -->
+<!-- expect: bias only, least-squares: error of the others \d+\.\d{4}|nothing to correct -->
+<!-- expect: bias only, robust: error of the others \d+\.\d{4}; weight of the wrong one 0\.\d\d|nothing to correct -->
+<!-- expect: slope and bias, robust: error of the others \d+\.\d{4}; weight of the wrong one [01]\.\d\d|nothing to correct -->
 ```js
 // Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration; of fewer than 8, every third.
 // The second instrument is made up from your own spectra: a gain that varies along the axis and an offset.
@@ -77,7 +77,9 @@ if (few.rows < 3) print(`of ${few.rows} new values nobody can tell which one is 
 const fitted = await pw.pipeline(pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2)) })).fit(calibration);
 // One reference value is wrong: too high by twice the range of the calibration.
 const wrong = few.y.map((v, i) => (i === 1 ? v + 2 * (Math.max(...calibration.y) - Math.min(...calibration.y)) : v));
-for (const useSlope of [false, true]) {
+const flat = new Set(calibration.y).size < 2;
+if (flat) print("all calibration samples have the same reference value: the model predicts it for every spectrum, and there is nothing to correct");
+for (const useSlope of flat ? [] : [false, true]) {
   for (const method of ["least-squares", "robust"]) {
     const corrected = await pw.biasCorrected(fitted, { useSlope, method }).fit(second(few, wrong));
     const { values } = await corrected.predict(judges);
@@ -165,10 +167,10 @@ for (const [name, path, more] of [["known mixtures", 1, 0], ["path 10 % longer",
 | maxIterations (only with method: "robust") | Most rounds of weighing | rounds | 100 | leave out |
 | tolerance (only with method: "robust") | It stops when the line changes by less than this | | 1e-10 | leave out |
 
-<!-- expect: (samples|batches) of the second instrument with reference values: \d+; others that judge: \d+ -->
+<!-- expect: (samples|batches) of the second instrument with reference values: \d+( from (one batch|\d+ batches))?; others that judge: \d+ -->
 <!-- expect: their bias -?\d+\.\d{4}; what chance alone explains: (up to \d+\.\d{4}|unknown, fewer than 3) -->
 <!-- expect: their slope (-?\d+\.\d\d|unknown); on the first instrument (-?\d+\.\d\d|unknown) -->
-<!-- expect: error of the others \d+\.\d{4}; bias corrected \d+\.\d{4}; slope and bias corrected \d+\.\d{4} -->
+<!-- expect: error of the others \d+\.\d{4}; bias corrected \d+\.\d{4}; slope and bias corrected (\d+\.\d{4}|unknown) -->
 ```js
 // Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration; of fewer than 8, every third.
 // The second instrument is made up from your own spectra: a gain that varies along the axis, an offset, and half a point of shift.
@@ -194,13 +196,19 @@ const n = each.length;
 const sd = Math.sqrt(each.reduce((sum, e) => sum + (e - mean(each)) ** 2, 0) / (n - 1));
 const more = 1 / (n - 1);
 const t = 1.96 + 2.37 * more + 2.82 * more ** 2 + 2.56 * more ** 3; // Student's t for 95 %, near enough from 3 on
-print(`${whole ? "batches" : "samples"} of the second instrument with reference values: ${n}; others that judge: ${new Set(one(judges)).size}`);
+const count = (rows) => {
+  const batches = new Set(one(rows)).size;
+  return whole && !enough ? `${rows.rows} from ${batches === 1 ? "one batch" : `${batches} batches`}` : batches;
+};
+print(`${whole && enough ? "batches" : "samples"} of the second instrument with reference values: ${count(few)}; others that judge: ${count(judges)}`);
 print(`their bias ${mean(each).toFixed(4)}; what chance alone explains: ${n < 3 ? "unknown, fewer than 3" : `up to ${((t * sd) / Math.sqrt(n)).toFixed(4)}`}`);
+const flat = new Set(calibration.y).size < 2;
+if (flat) print("all calibration samples have the same reference value: the model predicts it for every spectrum, and a slope cannot be corrected");
 // With real data take the cross-validated predictions of the calibration for the first instrument.
-const slope = async (rows) => (n < 3 ? "unknown" : (await pw.correctBias(fitted, rows)).model.slope.toFixed(2));
+const slope = async (rows) => (n < 3 || flat ? "unknown" : (await pw.correctBias(fitted, rows)).model.slope.toFixed(2));
 print(`their slope ${await slope(few)}; on the first instrument ${await slope(before)}`);
-const [offset, line] = [await pw.correctBias(fitted, few, { useSlope: false }), await pw.correctBias(fitted, few)];
-print(`error of the others ${await rmse(fitted)}; bias corrected ${await rmse(offset.model)}; slope and bias corrected ${await rmse(line.model)}`);
+const corrected = async (useSlope) => rmse((await pw.correctBias(fitted, few, { useSlope })).model);
+print(`error of the others ${await rmse(fitted)}; bias corrected ${await corrected(false)}; slope and bias corrected ${flat ? "unknown" : await corrected(true)}`);
 ```
 
 ## DomainInvariantPLS
@@ -273,6 +281,7 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 
 <!-- expect: 0 shapes: RMSECV \d+\.\d{4} -->
 <!-- expect: PLS with 1 to \d components: RMSECV \d+\.\d{4} at best -->
+<!-- expect: one half, cross-validated by itself, chooses \d shapes? -->
 <!-- expect: error of the other half \d+\.\d{4}; with a band of something new \d+\.\d{4}; with its shape in augmentation \d+\.\d{4} -->
 ```js
 // How many shapes from what is left over? With PLS on the same spectra beside it.
@@ -296,10 +305,16 @@ if (new Set(unit).size < 2) {
 const turn = [...new Set(unit)];
 const [mine, rest] = [0, 1].map((part) => cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part));
 const [half, others] = [cal.take(mine), cal.take(rest)];
-// The number of shapes is chosen again on that half: the reference values of the others may not help to choose it.
-const own = mine.map((i) => foldIds[i]); // the folds on screen
-const found = await errors(half, { foldIds: own }, own); // none, if the half lies in a single fold
-const best = Math.max(0, found.indexOf(Math.min(...found)));
+// The number of shapes is chosen again on that half, in up to 5 folds of its own: the reference values of the others may not help to choose it.
+let parts = mine.map((i) => unit[i]);
+if (new Set(parts).size < 2) {
+  print("one half is a single batch: its samples are divided one by one to choose the number of shapes");
+  parts = half.ids;
+}
+const own = parts.map((part) => [...new Set(parts)].indexOf(part) % 5);
+const found = (await errors(half, { foldIds: own }, own)).slice(0, cal.cols - 1); // room for one more shape, in augmentation
+const best = found.indexOf(Math.min(...found));
+print(`one half, cross-validated by itself, chooses ${best} shape${best === 1 ? "" : "s"}`);
 const middle = Array(cal.cols).fill(0); // the mean spectrum
 cal.X.forEach((v, k) => (middle[k % cal.cols] += v / cal.rows));
 const height = 0.1 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
@@ -307,8 +322,7 @@ const band = middle.map((_, j) => height * Math.exp(-(((j - 0.4 * cal.cols) / Ma
 const disturbed = new pw.Dataset({ ...others, X: others.X.map((v, k) => v + (Math.floor(k / cal.cols) % 4) * band[k % cal.cols]) });
 const judged = [];
 for (const [augmentation, rows] of [[undefined, others], [undefined, disturbed], [[band], disturbed]]) {
-  const room = cal.cols - 1 - (augmentation ? 1 : 0);
-  const model = await pw.pipeline(pw.pacls({ numResidualComponents: Math.min(best, half.rows - 1, room), augmentation })).fit(half);
+  const model = await pw.pipeline(pw.pacls({ numResidualComponents: best, augmentation })).fit(half);
   const { values } = await model.predict(rows);
   judged.push(Math.sqrt(values.reduce((sum, v, i) => sum + (v - rows.y[i]) ** 2, 0) / rows.rows).toFixed(4));
 }
@@ -486,7 +500,7 @@ for (const [name, func] of Object.entries(functions)) {
 | numComponents | Directions that are removed; at most one for each new sample | directions | 2, then compare |
 | kernelScale | How close in content a calibration sample must be to count, as an SD. Too wide, and the content itself is removed. Left out, 1.06 SD of the references / n^(1/5) | response | leave out, then half of it |
 
-<!-- expect: (samples|batches): \d+ for the calibration, \d+ new with reference values, \d+ that judge -->
+<!-- expect: (samples|batches): \d+( from (one batch|\d+ batches))? for the calibration, \d+( from (one batch|\d+ batches))? new with reference values, \d+( from (one batch|\d+ batches))? that judge -->
 <!-- expect: without DOP: error \d+\.\d{4} -->
 <!-- expect: 1 direction: error \d+\.\d{4} -->
 ```js
@@ -502,8 +516,11 @@ const batches = whole ? divide(cal.groups) : [];
 const enough = new Set(batches[0]?.groups).size > 1 && batches.every((part) => part.rows > 1);
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes every error look too good");
 const [calibration, few, judges] = (enough ? batches : divide(cal.ids)).map((part, k) => (k ? second(part) : part));
-const count = (rows) => new Set(whole ? rows.groups : rows.ids).size; // scans of one batch count as one
-print(`${whole ? "batches" : "samples"}: ${count(calibration)} for the calibration, ${count(few)} new with reference values, ${count(judges)} that judge`);
+const count = (rows) => {
+  const batches = new Set(whole ? rows.groups : rows.ids).size; // scans of one batch count as one
+  return whole && !enough ? `${rows.rows} from ${batches === 1 ? "one batch" : `${batches} batches`}` : batches;
+};
+print(`${whole && enough ? "batches" : "samples"}: ${count(calibration)} for the calibration, ${count(few)} new with reference values, ${count(judges)} that judge`);
 const model = pw.pipeline(pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2)) }));
 const error = async (filter) => {
   const { values } = await (await model.fit(await filter.transform(calibration))).predict(await filter.transform(judges));

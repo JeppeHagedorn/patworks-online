@@ -172,12 +172,12 @@ function otherValues({ d, c, k }) {
 }
 /** Written defaults no call can show, each with the reason. PATworks' source stands for them. */
 const NOT_SHOWN = {
+  "replayReferenceRun.spectralWindow": "1 is the only value that is taken",
   "design.mixtureDegree": "needs factors that are parts of a mixture",
   "permutationTest.direction": "of an error only a low score is good: minimize is what auto finds, and maximize is refused",
   "correctBias.maxIterations": "the weights settle in fewer than 50 rounds on a small study",
   "BiasCorrectedRegressor.maxIterations": "as for correctBias",
   "design.maxCandidates": "a limit on the size of a list, which no small study reaches",
-  "replayReferenceRun.spectralWindow": "1 is the only value that is taken",
 };
 /** What else an option needs before it can be shown, beside its "only with". */
 const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
@@ -387,6 +387,7 @@ async function callFaults(entry, given, done) {
       const design = (name === "permutationTest" ? options.cv : options) ?? {};
       if (rows && rows.rows !== cal.rows) {
         if (whole && !design.foldIds && !design.splits && design.method !== "groups") faults.add(`pw.${name}() inside another cross-validation is given folds that can split a batch`);
+        if (whole && design.foldIds && rows.rows < cal.rows && !/one by one/.test(done.text) && new Set(rows.groups.map((group, i) => `${group}|${design.foldIds[i]}`)).size > new Set(rows.groups).size) faults.add(`pw.${name}() on a part of the study is given folds that split a batch`);
       } else if (design.method !== "groups") {
         const other = SPLIT.some((key) => (design[key] !== undefined || folds[key] !== undefined) && !same(design[key], folds[key])) || (folds.seed !== undefined && (design.splitSeed ?? design.seed) !== folds.seed);
         if (other) faults.add(`pw.${name}() is given folds of its own, which can split a batch; give it \`folds\`, the design on screen`);
@@ -527,6 +528,9 @@ const ON_LITTLE = {
   "24x5 uneven axis": { SpectralRegistration: ["5 channels are too few"] },
   "whole: 4 samples scanned 6 times": { OSC: ["is unknown in the samples of the fit and unknown in the others"], correctBias: ["with reference values: 1; others that judge: 1", "explains: unknown, fewer than 3"] },
   "whole: 7 samples scanned 4 times": { correctBias: ["with reference values: 2; others that judge: 2", "explains: unknown, fewer than 3"], DynamicOrthogonalProjection: ["batches: 3 for the calibration, 2 new with reference values, 2 that judge"] },
+  "whole: 3 batches": { correctBias: ["samples of the second instrument with reference values: 7 from 3 batches; others that judge: 7 from 3 batches"], DynamicOrthogonalProjection: ["samples: 16 from 3 batches for the calibration, 7 from 3 batches new with reference values, 7 from 3 batches that judge"] },
+  "whole: 2 batches": { PACLS: ["divided one by one to choose the number of shapes"] },
+  "whole: 2 samples scanned 6 and 2 times": { correctBias: ["; slope and bias corrected unknown"], BiasCorrectedRegressor: ["there is nothing to correct"] },
   "whole: a single scan first": { CanonicalCorrelationTransfer: ["one by one"], TransferOrthogonalProjection: ["one by one"], LoadingSpaceStandardization: ["one by one"] },
 };
 
@@ -573,6 +577,7 @@ async function pageDesigns(cal) {
     "whole batches": [{ foldIds }, true],
     "one batch at a time": [{ method: "groups" }, true],
     venetian: [{ method: "venetian", folds: 5, blockSize: 1 }, false],
+    "venetian with 2 folds": [{ method: "venetian", folds: 2, blockSize: 1 }, false], // every second sample is one fold
     "at random": [{ method: "kfold", folds: 5, seed: 7201 }, false],
     "one at a time": [{ method: "loo" }, false],
   };
@@ -597,6 +602,8 @@ async function designFaults(entry, inBatches) {
     const { foldIds } = await pw.makeSplits(study.role("calibration"), { method: "group", groups: true, numFolds: 2, seed: 7201 });
     // (SIMCA wants three rows of each class in every training set: with these batches no design that keeps them whole gives it that)
     if (kind === "classes" && SMALL.includes(name)) continue;
+    // (without one of two samples a single content is left, which CARS and others refuse; only what divides the batches itself has another way)
+    if (name === TWO && !ALONE.includes(entry.name)) continue;
     cases.push([`one batch at a time, ${name} (${sizes})`, study, { method: "groups" }, true], [`2 folds of whole batches, ${name} (${sizes})`, study, { foldIds }, true], [`venetian, ${name} (${sizes})`, study, { method: "venetian", folds: 5, blockSize: 1 }, false]);
   }
   for (const [name, study, folds, whole] of uses ? cases : cases.slice(0, 1)) {
@@ -664,6 +671,31 @@ async function judgedFaults(entry) {
   return faults;
 }
 
+/**
+ * ... and what PACLS prints as chosen was chosen: the half that makes the
+ * model compared several numbers of shapes, whatever the folds on screen, and
+ * the judged models have the best of them. With 2 venetian folds, and with 2
+ * batches, that half lies in a single fold on screen.
+ */
+async function chosenFaults(entry) {
+  const faults = [];
+  const cases = { "beer, 2 venetian folds": [all.beer, { folds: { method: "venetian", folds: 2, blockSize: 1 } }], "2 whole batches": [few.response["2 batches"], { folds: { method: "groups" }, whole: true }], beer: [all.beer, {}] };
+  for (const [name, [study, more]] of Object.entries(cases)) {
+    const given = setting(pw, study, more);
+    const { seen, error, text } = await runSeen(pw, entry.code, given);
+    if (error) {
+      faults.push(`${entry.name} on ${name}: ${error.message}`);
+      continue;
+    }
+    const compared = seen.filter(({ name, args }) => name === "crossValidate" && args[1].rows < given.cal.rows).map(({ result }) => result.rmse);
+    const used = seen.filter(({ name }) => name === "pacls").slice(-3).map(({ args }) => args[0].numResidualComponents);
+    const best = compared.indexOf(Math.min(...compared));
+    if (compared.length < 2) faults.push(`${entry.name} on ${name}: the half that makes the model compares no numbers of shapes, and ${used[0]} is taken`);
+    else if (used.some((shapes) => shapes !== best) || !text.includes(`chooses ${best} shape`)) faults.push(`${entry.name} on ${name}: ${best} shapes are best on the half that makes the model; the judged models have ${used.join()}`);
+  }
+  return faults;
+}
+
 const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 60, classes: 3, batches: 5, test: 4 }) };
 /** Batches kept whole as they come: their sizes. (With this seed CARS keeps a single wavelength in some folds.) */
 const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1], "one pair for the model": [20, 2, 2, 1], "a single scan first": [1, 5, 5], "3 pairs": [2, 2, 2] };
@@ -671,7 +703,8 @@ const SMALL = ["a large and a small batch", "a batch of two scans", "four single
 /** Examples that divide the batches into parts themselves, and so must say what they do with a single one. */
 const ALONE = ["BiasCorrectedRegressor", "correctBias", "DomainInvariantPLS", "DynamicOrthogonalProjection", "PACLS", "SBC", "CanonicalCorrelationTransfer", "LoadingSpaceStandardization", "TransferOrthogonalProjection"];
 /** Batches that are one sample each, scanned several times: every scan has the same reference value. */
-const REPEATS = { "4 samples scanned 6 times": [6, 6, 6, 6], "7 samples scanned 4 times": [4, 4, 4, 4, 4, 4, 4] };
+const TWO = "2 samples scanned 6 and 2 times";
+const REPEATS = { [TWO]: [6, 2], "4 samples scanned 6 times": [6, 6, 6, 6], "7 samples scanned 4 times": [4, 4, 4, 4, 4, 4, 4] };
 /** The components of the model on screen where they are not 3: more than all but 2 of the batches may have rows. */
 const LARGER = { "four single scans": 4, "one pair for the model": 4 };
 const few = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, classes]) => [kind, Object.fromEntries(Object.entries(FEW).map(([name, sizes]) => [name, synthetic(pw, { rows: sizes.reduce((a, b) => a + b), batches: sizes, classes, test: 4, seed: 2 })]))]));
@@ -1326,8 +1359,9 @@ check(`${Object.keys(SAYS).length} entries say what a run of the engine shows, i
 const onStudies = await total((entry) => studyFaults(entry));
 check(`${examples.length} examples on ${Object.keys(all).length} studies: ${onStudies.runs - onStudies.faults.length} of ${onStudies.runs} runs print what they say`, onStudies.faults);
 const onDesigns = await total(designFaults, inBatches);
-check(`... on the five designs of cross-validation the page writes, and with whole batches of ${Object.keys(FEW).length} other sizes: ${onDesigns.runs} runs, each cross-validation with the folds on screen, each draw told of the batches`, onDesigns.faults);
+check(`... on the designs of cross-validation the page writes, and with whole batches of ${Object.keys(FEW).length} other sizes: ${onDesigns.runs} runs, each cross-validation with the folds on screen, each draw told of the batches`, onDesigns.faults);
 check("... and the half that judges PACLS does not choose its shapes", await judgedFaults(examples.find(({ name }) => name === "PACLS")));
+check("... and the other half does, whatever the folds on screen", await chosenFaults(examples.find(({ name }) => name === "PACLS")));
 const onModels = await total(modelFaults, instrument);
 check(`... with the models they say they take, and no other: ${onModels.runs} runs`, onModels.faults);
 {
@@ -1436,6 +1470,13 @@ const planted = {
   ...Object.fromEntries([["CanonicalCorrelationTransfer", "here.rows < 3 || !others.rows", "here.rows < 3"], ["TransferOrthogonalProjection", "here.rows < 3 || !others.rows", "here.rows < 3"], ["LoadingSpaceStandardization", "few.rows < 3 || !others.rows", "few.rows < 3"], ...["PACLS", "SBC"].map((name) => [name, "new Set(unit).size < 2", "new Set(unit).size < 1"])].map((change) => [`a single batch kept whole in the example of ${change[0]}`, async () => onBatches(...change)])),
   "a shift that leaves too few of 6 channels": async () => (await studyFaults(await entryFrom("SpectralRegistration", ".find((shift) => left(shift) >= 3)", ".find((shift) => shift <= ((cal.cols - 3) / 2) * step)"))).faults,
   "shapes chosen with the reference values that judge": async () => judgedFaults(await entryFrom("PACLS", "await errors(half, { foldIds: own }, own)", "await errors(cal, folds, Array.from(foldIds))")),
+  "shapes chosen with the folds on screen": async () => chosenFaults(await entryFrom("PACLS", /const own = parts[^]*?const best = .*/, "const own = mine.map((i) => foldIds[i]);\nconst found = await errors(half, { foldIds: own }, own);\nconst best = Math.max(0, found.indexOf(Math.min(...found)));")),
+  "shapes chosen in folds that split a batch": async () => onBatches("PACLS", "indexOf(part) % 5", "indexOf(part) * 0 + 1).map((_, i) => i % 2"),
+  "one batch divided without a word to choose the shapes": async () => onBatches("PACLS", /  print\("one half is a single batch.*\n/, ""),
+  "scans of the same batches named as other batches (correctBias)": async () => onBatches("correctBias", "return whole && !enough ?", "return false ?"),
+  "scans of the same batches named as other batches (DOP)": async () => onBatches("DynamicOrthogonalProjection", "return whole && !enough ?", "return false ?"),
+  "a slope of a model made from scans of one sample": async () => onBatches("correctBias", 'flat ? "unknown" : await corrected(true)', "await corrected(true)"),
+  "a slope behind a model made from scans of one sample": async () => onBatches("BiasCorrectedRegressor", "flat ? [] : [false, true]", "[false, true]"),
   "search words that run together": async () => (await building("variogram", /- Also called: .*/, "- Also called: sampling interval time")).entries.flatMap(commaFaults),
   "the derivative of one channel, which is 0": async () => (await studyFaults(await entryFrom("ColumnTransformer", "middle === last;", "false;"))).faults,
   "a study with a single batch": async () => (await studyFaults(await entryFrom("GroupCenter", "if (batches.length < 2) print", "if (batches.length < 1) print"))).faults,
