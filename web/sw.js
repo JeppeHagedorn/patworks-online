@@ -34,6 +34,7 @@ const ASSETS = [
   "boot.js",
   "app.js",
   "page-state.js",
+  "log-entries.js",
   "analysis.js",
   "fit-core.js",
   "batches.js",

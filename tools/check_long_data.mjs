@@ -128,7 +128,6 @@ const SHORT = {
     "withBatches(header, rows)": "a header and its rows: two lists", args: "the arguments a chart gives",
     '(marks.length ? [" ", short] : [])': "two parts", "(late || again ? [warning()] : [])": "one part",
     'logList(state.exposures, blindLogText, "blind")': "the lines of one page of a log",
-    a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends",
     "engine.waiting.keys()": "the calls sent to the worker and not answered",
     "(given?.spelling ?? [])": "warnings about names",
     "pw.groupSpellingWarnings({ groupName: name }, all.sizes.map(([label]) => label))": "warnings about names",
@@ -139,6 +138,7 @@ const SHORT = {
   "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
+  "log-entries.js": { a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends" },
   "model-checks-worker.js": { counts: "numbers of components", "job.components": "numbers of components" },
   "model-checks.js": {
     counts: "the bars of a histogram, at most 40",
