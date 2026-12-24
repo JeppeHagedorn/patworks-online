@@ -611,7 +611,7 @@ check(
   const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
   for (const [name, call, wrong, takes] of [
     ["snv()", (o) => pw.snv(o), { ddof: 1 }, "it takes none"],
-    ["fromCSV()", (o) => pw.datasets.fromCSV(csv, { response: "y", ...o }), { grop: "lot" }, "name, response, classes, group, ignore, layout, axisName, axisUnit, delimiter"],
+    ["fromCSV()", (o) => pw.datasets.fromCSV(csv, { response: "y", ...o }), { grop: "lot" }, "name, response, classes, group, ignore, samples, layout, axisName, axisUnit, delimiter"],
     ["datasets.load()", (o) => pw.datasets.load("beer", { fetch: fetchBeer, ...o }), { fetsh: 1 }, "fetch"],
     ["assignRoles()", (o) => cal.assignRoles({ ids: ["C1"], testIds: [] }, o), { selectd: "test" }, "selected, rest"],
     ["resolveSplit()", (o) => pw.resolveSplit(40, o), { fold: 10 }, "method, folds, blockSize, seed, foldIds"],

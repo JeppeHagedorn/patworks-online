@@ -99,7 +99,7 @@
 | numFolds | Folds of the inner cross-validation | folds | 5 |
 | sampleFraction | Share of the samples drawn in each round | | 0.8 |
 | seed | Start of the random draws; try a few | | 2300 |
-| groupField | Name of the batch column: draws whole batches. Every training set, also inside a cross-validation, must hold at least 2 | | the batch column |
+| groupField | Name of the batch column, or of another column of the samples: draws whole batches. Every training set, also inside a cross-validation, must hold at least 2 | | the batch column |
 | returnSamples | Keeps the samples drawn in each round | | false |
 
 <!-- expect: kept \d+ of \d+ -->

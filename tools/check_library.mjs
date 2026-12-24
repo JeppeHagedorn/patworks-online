@@ -685,6 +685,23 @@ const SAYS = {
       return Math.min(...smooth) > 0.5 && (await rest(data, pw.airpls({ lambda: 1e5 }))) < 0.05 && (await rest(data, pw.asls({ lambda: 1e5, asymmetry: 0.01 }))) < 0.05 && (await rest(noisy, pw.arpls({ lambda: 1e5 }))) < 0.05 && (await rest(noisy, pw.arpls({ lambda: 1e10 }))) > 0.5;
     },
   },
+  SplitConformalRegressor: {
+    says: /\| groups \| [^|]*true for the batches of the data, or the name of another column of the samples \|/,
+    was: ["the batches of the data, or the name of another column of the samples |", "the batches of the data, the name of another column of the samples, or a label for each sample |"],
+    shown: async () => {
+      const cal = all.beer.role("calibration");
+      const scans = cal.withSamples([{ name: "SampleID", values: cal.ids.map((_, i) => `S${i >> 1}`) }]);
+      const takes = async (groups) => {
+        try {
+          await pw.splitConformal(pw.pipeline(pw.pls({ components: 2 })), { groups }).fit(scans);
+          return true;
+        } catch (error) {
+          return error.code === "INVALID_OPTION" ? false : null;
+        }
+      };
+      return (await takes("SampleID")) && (await takes(scans.column("SampleID").values)) === false;
+    },
+  },
   EPO: {
     says: /then change the prediction much less/,
     was: ["change the prediction much less", "give the same prediction"],

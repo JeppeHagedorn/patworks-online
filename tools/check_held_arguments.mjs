@@ -40,7 +40,7 @@ function change(v, seen = new Set()) {
     for (let i = 0; i < v.length; i++) v[i] = v[i] * step + 1 + (i % 3);
     return;
   }
-  const own = isPlain(v) || Array.isArray(v) || v instanceof pw.Dataset || Array.isArray(v.steps) || "values" in v || "labels" in v;
+  const own = isPlain(v) || Array.isArray(v) || v instanceof pw.Dataset || v.constructor?.name === "SampleTable" || Array.isArray(v.steps) || "values" in v || "labels" in v;
   if (!own || /^Fitted/.test(v.constructor?.name)) return;
   const fixed = Object.isFrozen(v);
   for (const key of Object.keys(v)) {
@@ -94,11 +94,12 @@ async function held(names, what, build, call, { probe = null } = {}) {
 
 const source = json("tools/fixtures/contract_data.json");
 const n = source.y.length; // 36
-/** A new copy at every call: 36 rows, with groups and classes. */
+/** A new copy at every call: 36 rows, with groups, classes and information about the samples. */
 const study = (rows = null, more = {}) => {
   const d = new pw.Dataset({
     name: "contract", X: Float64Array.from(source.X.flat()), y: Float64Array.from(source.y), axis: Float64Array.from(source.axis), axisName: "wavelength", axisUnit: "nm", responseName: "y", responseUnit: "%",
-    ids: source.y.map((_, i) => `r${i}`), roles: source.y.map(() => "calibration"), sourceRows: source.y.map((_, i) => i), groups: source.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "batch", classes: source.y.map((_, i) => (i % 2 ? "b" : "a")), ...more,
+    ids: source.y.map((_, i) => `r${i}`), roles: source.y.map(() => "calibration"), sourceRows: source.y.map((_, i) => i), groups: source.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "batch", classes: source.y.map((_, i) => (i % 2 ? "b" : "a")),
+    samples: [{ name: "Temperature (°C)", values: source.y.map((_, i) => 20 + i) }, { name: "Site", values: source.y.map((_, i) => `s${i}`) }, { name: "Time", type: "time", values: source.y.map((_, i) => `2026-01-31 14:${String(i + 10)}`) }], ...more,
   });
   return rows ? d.take(rows) : d;
 };

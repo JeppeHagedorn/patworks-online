@@ -2013,8 +2013,10 @@ own, `INVALID_STEP` / `CV_FAILED` inside a pipeline). Indices are 0-based
   paper runs a chain from every start and validates K; tune `numVariables`
   and `startIndex` with a grid.
 - **Groups.** `groupField` (CARS, MC-UVE) names the dataset's groups
-  (`dataset.groupName`, "group" by default): whole groups are drawn, and
-  CARS puts each group in one inner fold. Inside `crossValidate` each fold's
+  (`dataset.groupName`, "group" by default) or another column of the dataset:
+  whole groups are drawn, and CARS puts each group in one inner fold. The
+  steps of one pipeline share one column of groups; two are refused, and
+  `withGroups()` makes one the dataset's. Inside `crossValidate` each fold's
   selector sees the groups of its training rows.
 - **Where selector steps run.** In `pls()`, `pcr()` and `mlr()` pipelines
   (fit, predict, `crossValidate`, `gridSearch`, `nestedValidate`,
@@ -2663,7 +2665,7 @@ models and pipelines. One response each, as everywhere in the API.
   pipelines) on the same rows and averages them: equal weights, fixed
   `weights` (normalised), the inverse of each member's out-of-fold MSE
   (`cvWeighting`, `numWeightFolds` 3 shuffled folds from `seed` 2300, whole
-  groups with `groups: true`) or the `method: "median"`.
+  groups with `groups: true` or the name of a column) or the `method: "median"`.
 
 In the workflows, a pipeline ending with one of the five pipeline models,
 or a `predictionEnsemble`, is cross-validated by refitting it (its
@@ -3543,7 +3545,7 @@ the other scans of its group. They take dark-corrected counts, not absorbance.
 
 ```js
 const fix = await pw.removeCosmicRays(dataset, {
-  groups,                  // required: one text or number per row; true or a name: the dataset's own groups
+  groups,                  // required: one text or number per row; the name of a column ("SampleID"); true: the dataset's own groups
   method: "auto",          // "pair" for two scans, "replicates" for more; "ubs" must be asked for
   threshold: 5,            // limit of the standardised excess of one scan over the others
   gain: 1, readNoise: 5,   // counts per electron; the read noise as an SD (or readVariance, or sigNu, a variance)
@@ -3560,6 +3562,9 @@ const fix = await pw.removeCosmicRays(dataset, {
 
 - `groups` is always asked for. A batch may hold different specimens, and
   comparing those would "repair" chemistry.
+- Repeat scans in one table: `fromTable(text, { repeatedIds: "number" })`, then
+  `groups: "SampleID"`, and after the repair
+  `fix.dataset.average({ by: "SampleID" })` for one spectrum per sample.
 - `fix.dataset`: the repaired copy, with the repair noted in
   `source.repairs`. When nothing is replaced its `X` is the same array, except
   with `onProgress` or before the extras module has loaded: the call then works
@@ -4612,6 +4617,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
   likely sample number. `{ ignore: ["Time", "Temp"] }` leaves columns out by
   their headers, whatever they hold.
+  `{ samples: ["Time", "Temp"] }` keeps them instead, with their rows (see
+  *Information about the samples*).
 - A class column (for [PLS-DA](#classification-pls-da)) gives
   `dataset.classes` and `dataset.className`, by rules that leave every file
   read before reading exactly as before: `{ classes: "variety" }` names
@@ -4753,7 +4760,8 @@ files together:
   named differently (`batch` and `lot`) are `GROUP_MISMATCH` unless
   `{ groupName }` names them; axis names that differ (one axis, one unit,
   e.g. "Raman shift" and "Wavenumber") keep the first unless `{ axisName }`
-  is given, and every part's is in `source.axisNames`.
+  is given, and every part's is in `source.axisNames`. Class labels are kept
+  when every part has them under one name.
 
 ```js
 const spectra = pw.datasets.stack([
@@ -5077,6 +5085,7 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   (values as in a spectra CSV; without it every row is calibration and a
   `Role` column is a sample column like any other, as in PATworks); groups
   from `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
+  as a column of `dataset.samples` (see *Information about the samples*) and
   per row in `source.spectra[r].samples`, as numbers when the whole column
   is numeric, else as text. Errors follow PATworks' order and names:
   `TABLE_NO_SPECTRA`, `TABLE_COLUMN` (a named column that is not there),
@@ -5101,6 +5110,175 @@ formats and PATworks' documentation, compares every value and every
 per-row detail, and tries every truncated prefix and thousands of mutated
 copies.
 
+## Information about the samples
+
+A table often says more about a sample than its reference value: temperature,
+operator, site, time. `dataset.samples` keeps such columns, and every row keeps
+its own entries through whatever gives a dataset back: `take`, `select`,
+`role`, `window`, `assignRoles`, `stack`, `withReferences`, augmentation,
+preprocessing, transfer, folds and resamples.
+
+```js
+const data = pw.datasets.fromCSV(files["spectra.csv"], { response: "Moisture (%)", samples: true });
+data.samples.names;                    // ["Temperature (°C)", "Operator", "Time"]
+data.column("Temperature").values;     // [21.5, 22, NaN, …], unit "°C"
+data.column("Time").text(0);           // "2026-01-31 14:05"
+const more = data.withSamples([{ name: "Site", values: ["north", "south", "north"] }]);
+```
+
+- **Read it.** `fromCSV` and `withReferences` take `{ samples: ["Time",
+  "Operator"] }`, or `{ samples: true }` for every column that is not id, role,
+  response, groups or classes. Listed columns are no candidates for the
+  response or the groups; with `true` the response must still be clear, or
+  named. Without the option they do what they did: refuse columns they cannot
+  tell apart, or leave out the others when the response is named. `fromTable`,
+  `fromXLSX` and `importSpectra` of a table keep every other column without
+  being asked (`{ metadata }` chooses), as they always did in `source`.
+- **Types**, per column: `text` when an entry is a whole number with a leading
+  zero (`007`) or more than 15 digits (a code, which a number would change);
+  `number` when every entry is one, with the file's decimal mark; `time` when
+  every entry is a date or a date and time as `2026-01-31 14:05`, all with a
+  time zone or all without; otherwise `text`, `31/01/2026` included. Empty,
+  `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
+  text. A time is milliseconds. Times, and numbers with decimals, also keep the
+  entries as the file has them, in `text` (`1.10`, which as a number is 1.1).
+  A time without a zone is a clock reading, never converted; `source.notes` says so
+  when a column mixes both and is therefore text, and when two entries of a
+  number column (lots `1.1` and `1.10`) are one number.
+- **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`. It
+  looks at the groups (by `groupName`), the classes, `samples`, then `id` and
+  `role`. The unit may be left out when only one column has the name.
+  Otherwise `NO_COLUMN`, which lists the columns.
+- **`data.withSamples(columns)`** adds columns `{ name, values, unit, type }`,
+  one value per row: numbers and booleans, text, or dates (`type: "time"` reads
+  text). A name that is there is `COLUMN_EXISTS` unless `{ replace: true }`.
+  `data.withoutSamples(names)` takes them away.
+- **Name a column wherever labels are taken**: `groups: "Batch"`,
+  `specimenIds: "Lot"`, `exchangeabilityBlocks`, `calibrationGroups`, `labels` of
+  `makeSplits`, `groupField` of the selectors, `withClasses(data, "Site")`. It
+  gives what the list of its entries gives; `groups: true` still means the
+  dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
+  five rows. Text is always a name: `groupCenter`, `bootstrapPLS`,
+  `bootstrapPCA`, `mccvOutlierMap`, `selectionStability`, `summarizeWorkflow`,
+  `pairedClassifierComparison`, `nextReferenceSample` and `selectAssayBatch`
+  used to read text of as many letters as rows as one label per letter.
+- **`data.withGroups("Batch")`** makes a column the dataset's groups, which is
+  what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
+  per-batch scores read. The groups that were there stay as a column. Two
+  entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
+  Groups made of a number column are its numbers (lot `1.10` is `1.1`): read
+  lots with `{ group: "Lot" }`, which keeps them as written.
+  Groups are text, so `bootstrapPLS` and other methods that go through them in
+  order take `"10"` before `"2"`; the name of a number column goes by value,
+  and the same seed then draws other rows.
+- **Rows that belong together** and lie on both sides of a split are said in
+  `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
+  entry of a column that the pipeline itself names (`groupField` of the
+  selectors, `groups` of `predictionEnsemble`). `crossValidate`, the searches,
+  `splitConformal` and `bootstrapPLS` say so; `nestedValidate` refuses a
+  column that the chosen model names (`NESTED_GROUP_LEAKAGE`), as it refuses
+  split groups.
+- **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
+  too) puts the rows in the order of a column first; without it they count as
+  they stand in the file. The splits are still positions in `data`. Equal
+  entries stand as in the file, and `warnings` says when they lie on both
+  sides of a cut. Not in PATworks. **`data.sortBy("Time")`** gives the rows in
+  the same order.
+- **What a text means is not guessed.** Both take `orderAs` (`sortBy("Lot", {
+  orderAs: "label" })`, `makeSplits(data, { …, orderBy: "Lot", orderAs: "label"
+  })`), and refuse with `INVALID_ORDER`, saying which one to give, where it is
+  needed:
+
+  | Column | Without `orderAs` |
+  | --- | --- |
+  | times (`2026-01-31 14:05`, as read) | by the moment |
+  | numbers, not the groups or classes | by value |
+  | groups and classes, times throughout | by the moment |
+  | groups and classes, numbers throughout (with the file's decimal mark) | in order when every two stand alike as labels and by value (8, 9, 10); otherwise refused, naming two (1.9 and 1.10; 0.5 and 0.25) |
+  | text | refused |
+
+  `orderAs: "label"` is the order of names: `S2` before `S10`, `1.9` before
+  `1.10`; times go by the moment there too. A lot column without `{ group }` is
+  numbers, which go by value (`1.10` before `1.9`) unless you say `"label"`;
+  then they go as the file has them. Where that is not known, `"label"` is
+  refused: a script gave the numbers, or Excel holds them (it stores a typed
+  `1.10` as 1.1; format the cells as text). `"number"` goes by value and
+  `"time"` by the moment; an entry that is none is refused, naming the row.
+  Numbers have no unit and no marks between thousands, and a decimal point, or
+  a comma where the spectra of the file have one. Days or months stored as
+  numbers (281125; 12.2025) go by value, which is not their order in time.
+- **Dates such as `31/01/2026`**, `Jan 2026` or `Q4 2025` are text without an
+  order here, and as labels they would stand wrongly. Make times of them:
+
+  ```js
+  const iso = (text) => text?.replace(/^(\d+)\/(\d+)\/(\d+)$/, (_, d, m, y) => `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`);
+  const dated = data.withSamples([{ name: "Day", type: "time", values: data.column("Day").values.map(iso) }], { replace: true });
+  ```
+
+- **`data.join(table, { key: "id" })`** adds the columns of a table whose key
+  column has this dataset's entries: another dataset (its `samples`, groups
+  and classes), `{ columns }`, or the text of a CSV file. Times match by the
+  moment, also with text, where an entry that is no time matches only the same
+  text. Two columns of numbers match by value. All else matches as it is
+  written (`"1.10"` is not `"1.1"`), groups and classes always: lots that are
+  to be told apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both
+  files. `source.notes` says when they are text on one side and numbers on the
+  other. Rows without a match get missing entries, and `source.notes` names
+  them. A key twice in the table is `DUPLICATE_KEY`, naming the two rows and
+  how each is written.
+- **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
+  of a list, or for which a function `(value, { id, position, text })` is true.
+  No row is `EMPTY`: a dataset has at least one.
+- **`data.average({ by, statistic })`** makes one row of the rows with the same
+  entry: the mean or median per channel (a gap stays a gap), and of the
+  reference values that are there. `by` is `"SampleID"` unless given. The rest
+  is the first row's, and `NumReplicates` counts the rows. Calibration
+  and test rows under one entry are `MIXED_ROLES`: their average would carry
+  test data into the calibration.
+- **Repeat scans in a table**: `fromTable` and `fromXLSX` with
+  `{ repeatedIds: "number" }` read rows that share an id. `S1` twice becomes
+  `S1#1` and `S1#2`, and the column `SampleID` has `S1` for both. Without it
+  such a table is `DUPLICATE_ID`, as before. `average` is for the end of the
+  repairs; before it, validate with `withGroups("SampleID")`, so that the scans
+  of a sample stay on one side of a split. Without it the result carries a
+  warning.
+- **`stack`** matches columns by name; what a dataset lacks is missing. A
+  column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
+- **`toCSV(data, { samples: true })`** writes the columns after `role`. One
+  that would read as another column, with or without its unit, gets a new name
+  (`Batch_1`), unless it
+  is the column the groups or classes came from, which is written once. Numbers
+  with decimals are written as the file had them (`1.10`). Without
+  the option the file is as before.
+- The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
+  leaves it out, so that no row gets another row's entries, and everything in
+  it is frozen. A dataset without such columns has `samples: null` and no
+  field for it.
+
+**What to leave out by hand** is a plan of its own, as PATworks' `Curation`:
+
+```js
+const plan = (await pw.curation())
+  .excludeRange(1380, 1420)                                 // axis values, both ends included
+  .excludeSamples(["C7", "C12"], { reason: "air bubble" });
+const clean = plan.apply(data);
+print(plan.generateCode("data", data));                     // the same as a script
+```
+
+`includeRange` and `includeSamples` put back, `excludeRows(data, rows)` takes
+positions or true/false, `keepRows(data)` and `keepColumns(axis)` say what is
+kept. Every call gives a new plan. `excludedRanges` and `excludedSamples`
+hold it, with the reasons. An id that the dataset lacks is `UNKNOWN_ID`, and a
+plan that leaves nothing is `EMPTY`.
+
+`node tools/check_samples.mjs` compares with PATworks' own tests of stacking,
+joining, averaging and curation, and with NumPy for 60 scans of 17 samples
+(`tools/make_samples_reference.py`; averages within 1e-12, all else exact). It
+runs the scripts of `generateCode` and compares every bit with `apply`. It
+follows one column through every function above on rows in a shuffled order.
+It calls each function that takes labels with a name, with the list and with
+`true`; every comparison is exact.
+
 ## Your own spectra (Excel workbooks and importSpectra)
 
 Two more ways in, from code (the page does not open workbooks yet):
@@ -5121,7 +5299,7 @@ const d = await pw.datasets.importSpectra({ name: "run.jdx", bytes: files["run.j
 d.source.import;                               // { method: "jcamp", bytes, sha256, excludedVariables, ... }
 ```
 
-- **Workbooks** (`fromXLSX`, the workbook section of `web/table.js`): the zip
+- **Workbooks** (`fromXLSX`, `web/workbook.js`): the zip
   directory, the package and workbook relationships, the shared strings
   (rich-text runs joined, phonetic runs left out), the cell styles and the
   chosen sheet are read; the sheet's used range (from the first row and
@@ -5852,7 +6030,9 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   (Rust `split_designs`): `method` "kfold" (default; "random" the same),
   "group", "stratified", "venetian", "contiguous", "loo", "predefined",
   "holdout", "time", "group-time"; `numFolds` (5), `seed` (2300), `groups`,
-  `labels` (or `classes`; `true` takes a dataset's groups or classes),
+  `labels` (or `classes`; `true` takes a dataset's groups or classes, a name
+  a column of it), `orderBy` (a column that gives the order in time)
+  and `orderAs` (what its entries are, see *Information about the samples*),
   `numRepeats`, `foldIds` ("predefined": any labels; otherwise 0 = free,
   k = lock the row in fold k, 1-based as PATworks), `blockSize`,
   `testFraction`, `initialTrainSize`, `testSize`, `gap`. It returns
@@ -5940,7 +6120,7 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   (`pw.groupCenterStep`, either mode), GLSW grouped and a selector with
   `groupField` get the RMSECV crossValidate gives on the same folds. A
   dataset without groups fails those pipelines only (with PATworks' id);
-  another name in `groupField` is an `INVALID_OPTION` of the call. A VIPSelector or SRSelector stage option, which holds
+  a `groupField` that names no column is an `INVALID_OPTION` of the call. A VIPSelector or SRSelector stage option, which holds
   a PLS model fitted on every row, is refused as in crossValidate and the
   other searches (`CV_FAILED`, `patworks:modelSelection:FittedTemplate`;
   PATworks' checkScreeningStep only checks IsFitted).
@@ -6112,8 +6292,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   smallest of the `m` scores (the smallest rank k with k/(m + 1) ≥ coverage,
   without the rounding of the product), infinite when that rank exceeds `m` (below 19
   scores at 0.95: beer's 40 rows at the defaults give 10 scores, an
-  unbounded interval, as in PATworks). `groups: true` keeps each group of
-  the dataset on one side and scores a calibration group by its largest
+  unbounded interval, as in PATworks). `groups: true` (or the name of a
+  column) keeps each group of the dataset on one side and scores a calibration group by its largest
   residual; `method: "joint"` scales by the training responses' SD (the
   same interval for one response). `evaluate()` scores the result as any
   predictions; `score(dataset, { weights })` is the point model's R²;
@@ -6434,7 +6614,7 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
 - **nextReferenceSample** ranks pool rows by the minimum over calibration
   specimens of the X distance times the predicted-response distance ("igs";
   "gsx", "gsy"), replicate scans averaged per `calibrationGroups` and
-  `poolGroups`; ties go to the first pool row. **selectAssayBatch** averages
+  `poolGroups` (lists, or names of columns); ties go to the first pool row. **selectAssayBatch** averages
   the scans of each specimen, takes a Gaussian-process predictive variance
   (kernel on spectra centred on the calibration, the median squared
   distance as length scale, `noise` 0.01) times var(y), seeds `batchSize`
@@ -6526,7 +6706,8 @@ non-empty strings or all whole numbers, one per row: the labels PATworks'
 from a list or a function of each row (`{ id, role, reference, group,
 position }`); they follow the rows through `role()`, `select()`, `take()`,
 `window()` and `assignRoles()`; `fromCSV` and `withReferences` read them
-from a class column (see *Your own spectra (CSV)*), while `stack()` and the
+from a class column (see *Your own spectra (CSV)*), and `stack()` keeps them
+when every dataset has them under one name and of one kind; the
 instrument-file readers do not carry
 them). `y` and `groups` are untouched, so a classifier can still be
 validated by batch.
@@ -7186,6 +7367,7 @@ node tools/check_monitoring.mjs
 node tools/check_mixture.mjs
 node tools/check_uncertainty.mjs
 node tools/check_readers.mjs
+node tools/check_samples.mjs
 node tools/check_regressors.mjs
 node tools/check_augment.mjs
 node tools/check_doe.mjs
@@ -7370,6 +7552,10 @@ node tools/check_glucose.mjs
   format through `importSpectra`, against PATworks' tests of `readTable`
   and `importSpectra` and an independent openpyxl reading of the fixtures in
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
+- `tools/check_samples.mjs` follows the information about the samples
+  (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
+  that gives a dataset back, row by row, and holds `stack` to PATworks' own
+  test of it (`tools/extract_samples_fixtures.py`).
 - `tools/check_readers.mjs` reads the OPUS, MRSpectra and tidy-table
   fixtures in `tools/fixtures/readers` (written by
   `python3 -I tools/make_reader_fixtures.py`, byte by byte from public
@@ -7671,7 +7857,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand, loaded on first use), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -7910,7 +8096,16 @@ identifiers. Indices and fold numbers are 0-based.
   makes such a column text), column names as strict numbers (`1d3`,
   `1+0i` and names over 256 characters are not), and SampleIDs are kept as written (`007`, where MATLAB
   reads the number 7).
-- **Excel workbooks and importSpectra** (`table.js`, `fromXLSX`,
+- **Information about the samples** (`dataset.samples`): PATworks'
+  `Samples` table with these differences. The ids are the dataset's own
+  (`data.ids`, unique), not a `SampleID` column. Codes with leading zeros or
+  more than 15 digits stay text. Columns of two types are stacked as text
+  (`patworks:data:Samples` there), one name in two units is `UNIT_MISMATCH`,
+  and TRUE and FALSE are 1 and 0 from the start (PATworks turns them into
+  numbers once a column has gaps). A time knows whether its zone was given.
+  Class labels are stacked when every part has them (PATworks takes the first
+  part's class column, with missing labels where another has none).
+- **Excel workbooks and importSpectra** (`workbook.js`, `table.js`, `fromXLSX`,
   `importSpectra`) follow `readTable` on an Excel file and `importSpectra`
   with `patworks:io:UnsupportedImportFormat` as `UNSUPPORTED_FORMAT`,
   `NonNumericSpectra` as `NON_NUMERIC_SPECTRA`, `ImportMetadata` as
@@ -8222,9 +8417,9 @@ identifiers. Indices and fold numbers are 0-based.
   *Variable selection: CARS, MCUVE, SPA*). The distributions match; the
   selected variables for a given seed do not. CARS and MC-UVE take one
   response in JavaScript (MC-UVE's Rust `McuveSelector` takes several, as
-  PATworks). `groupField` names the dataset's groups (a dataset has one
-  group column), not any Metadata field, and is not checked with
-  `isvarname`. PATworks' fold-Gram engine for the CARS RMSECV and batched
+  PATworks). `groupField` names the dataset's groups or a column of
+  `dataset.samples`, one for all steps of a pipeline (PATworks: any Metadata
+  field per step), and is not checked with `isvarname`. PATworks' fold-Gram engine for the CARS RMSECV and batched
   PLS1 for MC-UVE are not ported: each fit is exact (PATworks' fast paths
   agree with exact fits to about 10⁻¹²). `ReturnSamples` rows are 0-based
   and also given as ids. CARS's per-variable `scores` (rounds survived) and

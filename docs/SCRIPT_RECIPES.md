@@ -861,6 +861,117 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
 
+## Information about the samples: temperature, operator, time
+
+A small file of beer spectra with three more columns, written in the script and read with `{ samples: true }`. Each column gets its type (number, text or time), the unit comes from its header, and every row keeps its entries when rows are chosen, stacked or preprocessed. The model does not change: the same calibration rows give the same prediction with and without the columns.
+
+<!-- expect: columns: Temperature \(°C\) \(number\), Operator \(text\), Measured \(time\) -->
+<!-- expect: T3: 23 °C, Bo, 2026-01-31 09:45 -->
+<!-- expect: after stack, SNV and select, T3 is still at 23 °C -->
+<!-- expect: same predictions with and without the columns: true -->
+<!-- expect: RMSECV, one operator left out at a time: 0\.[0-9]{4} \(007, Ann, Bo\) -->
+<!-- expect: split 1: trained up to 2026-01-31 [0-9:]+, tested from 2026-01-31 [0-9:]+ -->
+<!-- expect: Lot holds labels, and "1\.9" and "1\.10" do not stand alike -->
+<!-- expect: tested after the earlier lots: 1\.9 and 1\.10, then 1\.11 and 1\.12 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = (await pw.datasets.load("beer")).window(1100, 1300);
+
+// 1. A file as an instrument PC writes it: other columns beside the reference values
+const plain = pw.datasets.toCSV(beer).trim().split("\n");
+const operators = ["Ann", "Bo", "007"];
+const text = plain.map((line, i) => {
+  const [id, role, ...rest] = line.split(",");
+  const time = `2026-01-31 ${String(9 + Math.floor((i % 40) / 4)).padStart(2, "0")}:${["00", "15", "30", "45"][i % 4]}`;
+  return [id, role, ...(i ? [i % 7 ? 20 + (i % 10) + (i % 2 ? 0 : 1.5) : "", operators[i % 3], time] : ["Temperature (°C)", "Operator", "Measured"]), ...rest].join(",");
+}).join("\n");
+const data = pw.datasets.fromCSV(text, { response: "Original extract", axisUnit: "nm", samples: true });
+print(`columns: ${data.samples.columns.map((c) => `${c.name} (${c.type})`).join(", ")}`);
+table(data.ids.slice(0, 5).map((id, i) => ({ id, ...data.samples.row(i), Measured: data.column("Measured").text(i) })));
+const at = (d, id, name) => d.column(name).text(d.ids.indexOf(id));
+print(`T3: ${at(data, "T3", "Temperature")} °C, ${at(data, "T3", "Operator")}, ${at(data, "T3", "Measured")}`);
+
+// 2. The entries follow their rows
+const cal = data.role("calibration"), test = data.role("test");
+const moved = pw.preprocess(pw.datasets.stack([test, cal]), [pw.snv()]).select(["C5", "T3"]);
+print(`after stack, SNV and select, T3 is still at ${at(moved, "T3", "Temperature")} °C`);
+
+// 3. The numbers do not change
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+const [a, b] = [await (await template.fit(cal)).predict(test), await (await template.fit(beer.role("calibration"))).predict(beer.role("test"))];
+print(`same predictions with and without the columns: ${a.values.every((v, i) => v === b.values[i])}`);
+
+// 4. Leave one operator out at a time, and train on the past only: name the column
+const byOperator = await pw.crossValidate(template, cal.withGroups("Operator"), { method: "groups" });
+print(`RMSECV, one operator left out at a time: ${byOperator.rmse.toFixed(4)} (${cal.withGroups("Operator").groupNames().join(", ")})`);
+const inTime = await pw.makeSplits(cal, { method: "time", numFolds: 3, orderBy: "Measured" });
+const when = (rows) => Array.from(rows, (i) => cal.column("Measured").text(i)).sort();
+const { trainIndices, testIndices } = inTime.splits[0];
+print(`split 1: trained up to ${when(trainIndices).at(-1)}, tested from ${when(testIndices)[0]}`);
+const forward = await pw.crossValidate(template, cal, { splits: inTime });
+print(`RMSECV, later samples from earlier ones: ${forward.rmse.toFixed(4)}`);
+
+// 5. Lots: 1.10 comes after 1.9 as a label and before it as a number, so say which
+const lots = cal.withSamples([{ name: "Lot", values: cal.ids.map((_, i) => `1.${1 + (i * 7) % 12}`) }]).withGroups("Lot");
+const byLot = (orderAs) => pw.makeSplits(lots, { method: "group-time", groups: true, orderBy: "Lot", orderAs, numFolds: 2, initialTrainSize: 8, testSize: 2 });
+await byLot().catch((error) => print(error.message));
+const { splits } = await byLot("label");
+const lotsOf = (rows) => [...new Set(Array.from(rows, (i) => lots.groups[i]))].join(" and ");
+print(`tested after the earlier lots: ${splits.map(({ testIndices }) => lotsOf(testIndices)).join(", then ")}`);
+
+// 6. Out again as a CSV file with the columns
+print(pw.datasets.toCSV(moved, { samples: true }).split("\n")[0].split(",").slice(0, 7).join(","));
+```
+
+## Repeat scans: average them, add a table, leave some out
+
+Beer again, each calibration sample scanned three times in one file (the scans are made here, with a little noise; the file repeats the id). `{ repeatedIds: "number" }` numbers the scans and keeps the id as the column `SampleID`. The scans of a sample are held out together, one bad scan and a noisy range are left out by a plan with a reason, a second table is joined by its ids, and `average()` makes one spectrum per sample.
+
+<!-- expect: ids: C1#1, C1#2, C1#3, C2#1 -->
+<!-- expect: 120 scans of 40 samples -->
+<!-- expect: kept: 119 scans, 81 channels -->
+<!-- expect: the script of the plan gives the same: true -->
+<!-- expect: averaged to 40 spectra; C2 from 2 scans, C3 from 3 -->
+<!-- expect: lager samples: 20 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = (await pw.datasets.load("beer")).window(1100, 1300).role("calibration");
+
+// 1. A file with three scans of each sample: the same id three times
+const head = ["SampleID", ...beer.axis, "Extract"].join(",");
+const lines = beer.ids.flatMap((id, i) => [1, 2, 3].map((scan) => [id, ...Array.from(beer.X.subarray(i * beer.cols, (i + 1) * beer.cols), (v, j) => (v + 2e-4 * Math.sin(7 * scan + 3 * i + j)).toFixed(6)), beer.y[i]].join(",")));
+const data = pw.datasets.fromTable([head, ...lines].join("\n"), { response: "Extract", axisUnit: "nm", repeatedIds: "number" });
+print(`ids: ${data.ids.slice(0, 4).join(", ")}`);
+const grouped = data.withGroups("SampleID");
+print(`${data.rows} scans of ${grouped.groupNames().length} samples`);
+
+// 2. The scans of a sample stay on one side of every split
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+const cv = await pw.crossValidate(template, grouped, { method: "groups" });
+print(`RMSECV, one sample left out at a time: ${cv.rmse.toFixed(4)}`);
+
+// 3. What to leave out, with the reason, and the script that does the same
+const plan = (await pw.curation()).excludeRange(1260, 1298).excludeSamples("C2#2", { reason: "air bubble" });
+const clean = plan.apply(data);
+print(`kept: ${clean.rows} scans, ${clean.cols} channels`);
+const script = plan.generateCode("data", data);
+print(script);
+const again = new Function("pw", "data", `${script}\nreturn dataCurated;`)(pw, data);
+print(`the script of the plan gives the same: ${again.ids.join() === clean.ids.join() && again.X.every((v, k) => v === clean.X[k])}`);
+
+// 4. One spectrum per sample, and a second table joined by its ids
+const mean = clean.average();
+const scans = (id) => mean.column("NumReplicates").values[mean.ids.indexOf(id)];
+print(`averaged to ${mean.rows} spectra; C2 from ${scans("C2")} scans, C3 from ${scans("C3")}`);
+const kinds = "Sample;Kind;Bottled\n" + beer.ids.map((id, i) => `${id};${i % 2 ? "Ale" : "Lager"};2026-01-${String(1 + (i % 28)).padStart(2, "0")}`).join("\n");
+const full = mean.join(kinds);
+print(`lager samples: ${full.where("Kind", "Lager").rows}`);
+const oldest = full.sortBy("Bottled").take([0, 1, 2]);
+table(oldest.ids.map((id, i) => ({ id, ...oldest.samples.row(i), Bottled: oldest.column("Bottled").text(i) })));
+```
+
 ## Readers: Excel workbooks and importSpectra
 
 Beer as an Excel workbook built in the script (a tidy table: SampleID, a Role column, a date column in a date format, the reference values and 926 spectrum columns, deflated with the browser's `CompressionStream`), read back with `pw.datasets.fromXLSX` (PATworks' `readTable` of an `.xlsx` file): the spectra come back bit for bit, the dates as ISO text, and SNV + 4-LV PLS on the workbook's calibration rows gives the test RMSEP of beer itself. Then `pw.datasets.importSpectra` (PATworks' `importSpectra`) on the same workbook (a tidy table, no response: readTable's defaults), on a plain numeric CSV (`"text"`: column names kept, axis from the `XAxis` of `metadata`) and on a JCAMP-DX file with a missing value (the variable dropped, as PATworks' `MissingVariables` "exclude").
@@ -1984,6 +2095,43 @@ print(`noise ratio ${fix.scans[0].noiseRatio.toFixed(3)} (near 1 when gain and r
 // One scan over all channels: where its score is over the limit of 5.
 const seen = fix.inspect(1);
 table([199, 200, 201, 202].map((j) => ({ shift: axis[j], counts: Math.round(X[p + j]), limit: Math.round(seen.limit[j]), score: +seen.score[j].toFixed(1), flagged: seen.flagged[j] === 1, "after repair": Math.round(fix.dataset.X[p + j]) })));
+```
+
+## Raman scans from one table: repair, then average
+
+The way from a file of repeat scans to one spectrum per sample. The table repeats each sample's id; `{ repeatedIds: "number" }` numbers the scans and keeps the id as the column `SampleID`, which `removeCosmicRays` takes as its `groups` and `average` as its `by`. The scans are made up, with one cosmic ray in each of two of them. The order matters: averaging first would spread the ray over the mean.
+
+<!-- expect: scans: A#1, A#2, A#3, B#1, B#2, B#3 -->
+<!-- expect: A#2: replaced at 700 -->
+<!-- expect: B#3: replaced at 1400 -->
+<!-- expect: averaged: A \(3 scans\), B \(3 scans\) -->
+<!-- expect: at 700 cm-1, over the ray-free mean: averaged without repair [0-9]{3,4} counts, after repair -?[0-9]{1,2} counts -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const axis = Array.from({ length: 300 }, (_, j) => 400 + 5 * j);
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const signal = (height) => axis.map((v) => 2000 + height * Math.exp(-(((v - 1000) / 12) ** 2)) + 3000 * Math.exp(-(((v - 1450) / 20) ** 2)));
+
+// 1. The file: two samples with three scans each, the id repeated
+const rows = [["A", 8000], ["B", 5000]].flatMap(([id, height], s) => [0, 1, 2].map((scan) =>
+  [id, ...signal(height).map((c, j) => Math.round(c + Math.sqrt(c + 25) * noise(j + 300 * (3 * s + scan))))]));
+const clean = rows[0][61] / 3 + rows[1][61] / 3 + rows[2][61] / 3; // sample A at 700, before the ray
+rows[1][61] += 2500; rows[5][201] += 1800;
+const text = [["SampleID", ...axis], ...rows].map((row) => row.join(",")).join("\n");
+const scans = pw.datasets.fromTable(text, { axisName: "Raman shift", axisUnit: "cm-1", repeatedIds: "number" });
+print(`scans: ${scans.ids.join(", ")}`);
+
+// 2. Repair each scan by the others of its sample
+const fix = await pw.removeCosmicRays(scans, { groups: "SampleID", gain: 1, readNoise: 5 });
+for (const e of fix.events) print(`${e.id}: ${e.action} at ${e.firstAxis}`);
+
+// 3. One spectrum per sample
+const mean = fix.dataset.average({ by: "SampleID" });
+print(`averaged: ${mean.ids.map((id, i) => `${id} (${mean.column("NumReplicates").text(i)} scans)`).join(", ")}`);
+const unrepaired = scans.average({ by: "SampleID" });
+print(`at 700 cm-1, over the ray-free mean: averaged without repair ${Math.round(unrepaired.X[60] - clean)} counts, after repair ${Math.round(mean.X[60] - clean)} counts`);
 ```
 
 ## The noise of a Raman detector
