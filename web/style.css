@@ -175,7 +175,7 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .room > [data-room]::before { content: attr(data-room); display: block; white-space: pre-line; padding-bottom: 2px; }
 :is(.room.label, .room.title, .room.hint, .room.model-line, .room.note) > [data-room]::before { padding-bottom: 0; }
 /* The titles and texts of the cards, with the room for what a result can write there: in the letters of the text itself. */
-.room.title { font-size: 15px; line-height: 1.3; font-weight: 600; }
+.room.title { font-size: 15px; line-height: 1.3; font-weight: 700; } /* (as the h2 in it) */
 .room.model-line { font-size: 13px; }
 .room.note { font-size: 13px; }
 .room.note[hidden] { display: none; }

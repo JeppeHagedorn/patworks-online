@@ -13,9 +13,11 @@
 //     44 px high; a plot drawn while hidden is as if it had been on screen;
 //   - no text names a place that only one of the two views has;
 //   - a page that another tab made out of date still reloads and saves;
-//   - in one page, no result moves a control, whatever the page shows: test
-//     results hidden or shown, an excluded sample, results of the checks,
-//     classes (check_page_core tries more changes on the plain page).
+//   - no result moves a control, in one page or in any stage, whatever the page
+//     shows: test results hidden or shown, an excluded sample, results of the
+//     checks, classes (check_page_core tries more changes on the plain page).
+// The core of the page (numbers, logs, blind mode, files) is checked in stages
+// by check_page_core.mjs --view=stages.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_stages.mjs [--browser=webkit] [--only=<words of a section>]
 //
@@ -698,7 +700,7 @@ section("no result moves a control", async () => {
     }, changes],
     ["classes (PLS-DA)", "/", asClasses, forClasses],
     // Each stage, measured one after the other. The split card is left out: its own controls can still move when its picture is drawn again.
-    ["in stages, all of them", "/#stage=data", async () => {}, CHANGES, { stages: STAGES, leave: "#split-card", widths: [375, 768, 1024, 1194] }],
+    ["in stages, all of them", "/#stage=data", async () => {}, CHANGES, { stages: STAGES, leave: "#split-card", widths: [375, 507, 768, 1024, 1194] }],
     ["in stages, classes (PLS-DA)", "/#stage=data", asClasses, forClasses, { stages: STAGES.filter((id) => !["splits", "compare", "transfer"].includes(id)), widths: [768, 1024] }],
     ["in stages, blind, with the results of two checks", "/?blind=1#stage=data", async (page) => {
       for (const id of ["ipls", "grid"]) await run(page, id);

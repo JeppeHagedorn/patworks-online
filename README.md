@@ -50,9 +50,10 @@ and only then publishes it; pull requests run the same checks without
 publishing. A separate job runs the glucose check on the same build, with the
 data from the public PATworks repository. Another runs the core of the page
 (start, beer numbers, save and open, blind mode, layout at 768 and 1024 px)
-in Playwright's WebKit, and one more what crosses on the page (a press and a
-result, a lock and a fit) and what a locked study opens with. Publishing waits
-for these two as well, but not for the glucose check. WebKit on a Linux runner is not Safari on an iPad,
+in Playwright's WebKit, one more what crosses on the page (a press and a
+result, a lock and a fit) and what a locked study opens with, and a last one
+the page in stages. Publishing waits
+for these three as well, but not for the glucose check. WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
@@ -7103,6 +7104,7 @@ node tools/check_batches_page.mjs   # needs Playwright and its Chromium
 NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs
 node tools/check_offline.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
+NODE_PATH=$(npm root -g) node tools/check_page_core.mjs --view=stages
 NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs
 NODE_PATH=$(npm root -g) node tools/check_stages.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_reopen.mjs
@@ -7440,8 +7442,10 @@ node tools/check_glucose.mjs
   A decision whose log is held up while another study is opened must be stored
   nowhere.
   `--without-field-sizing` runs the same with style sheets
-  whose `field-sizing` the browser does not know, as Safari before 26.2; CI
-  runs both. `--browser=webkit` or `--browser=firefox` (or
+  whose `field-sizing` the browser does not know, as Safari before 26.2.
+  `--view=stages` runs the same with the page in stages
+  (`tools/page_stages.mjs`): before a control is used its stage is shown, and
+  the fields are measured in every stage. CI runs all three. `--browser=webkit` or `--browser=firefox` (or
   `PAGE_BROWSER`) runs it in another of Playwright's browsers;
   `check_page`, `check_monitor_page`, `check_recipes` and
   `check_saved_analyses` take the same choice, but only the last has been run

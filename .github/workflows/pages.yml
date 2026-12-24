@@ -206,6 +206,7 @@ jobs:
           npx playwright install --with-deps chromium
           node tools/check_page_core.mjs
           node tools/check_page_core.mjs --without-field-sizing
+          node tools/check_page_core.mjs --view=stages
           node tools/check_page_turns.mjs
           node tools/check_page_reopen.mjs
           node tools/check_recipe_page.mjs
@@ -257,7 +258,8 @@ jobs:
   # iPad can show them. Its first run found nine layout faults (corrected
   # since, and looked for in Chromium too, see check_page_core). It and
   # `webkit-turns` passed in the four runs of main before this was written, so
-  # `deploy` waits for both: a page that fails here is not published. The next
+  # `deploy` waits for both (and for `webkit-stages`, new with the stages of the
+  # page): a page that fails here is not published. The next
   # push of the same branch (`concurrency` above) waits for them too; hence a
   # short limit for each check (in Chromium the two take about three minutes).
   webkit:
@@ -316,15 +318,36 @@ jobs:
       - name: Recipes opened with the page's controls
         if: ${{ !cancelled() }}
         run: node tools/check_recipe_page.mjs --browser=webkit
-      # wave 11: the wrappers and names of the stages, and results that move nothing
+
+  # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.
+  webkit-stages:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-build
+          path: web/pkg
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Playwright's WebKit
+        run: |
+          npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps webkit
       - name: The page in stages, and what a result may not move
-        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: node tools/check_stages.mjs --browser=webkit
+      - name: The core of the page, in stages
+        if: ${{ !cancelled() }}
+        timeout-minutes: 12
+        run: node tools/check_page_core.mjs --browser=webkit --view=stages
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [test, webkit, webkit-turns]
+    needs: [test, webkit, webkit-turns, webkit-stages]
     runs-on: ubuntu-latest
     permissions:
       pages: write
