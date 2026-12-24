@@ -1,7 +1,8 @@
 // PATworks Online: page logic. Numerical work happens in analysis.js, which
 // calls the WebAssembly module; this file owns the controls, the linked
 // charts, the selected beer, the tables and the code panel. patworks.js is
-// the public API the code panel writes against.
+// the public API the code panel writes against. What the parts of the page
+// share is in page-state.js.
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
@@ -20,6 +21,7 @@ import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
+import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putOutdated, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 
 const MAX_COMPONENTS = 10;
 const PCA_COMPONENTS = 6;
@@ -28,53 +30,11 @@ const CV_LABELS = { venetian: "venetian blinds", contiguous: "contiguous blocks"
 
 const $ = (id) => document.getElementById(id);
 
-const state = {
-  preprocess: "snv",
-  recipe: null, // steps that the controls cannot show, in the place of the preprocessing (which then keeps what the hidden controls have) and of the model's options: see chainOf
-  model: "pls", // the model: "pls" or "pcr" (regression), "plsda" (classification; analysis.js MODELS)
-  classes: null, // PLS-DA's class definition: null, "column" or "cut:a,b,..." (analysis.js parseClasses)
-  from: 400,
-  to: 2250,
-  cvMethod: "venetian",
-  folds: 5,
-  seed: 7201,
-  lv: "auto",
-  pcX: 1,
-  pcY: 2,
-  view: "raw",
-  showTest: true,
-  selected: null, // { set: "cal" | "test", index }: follows one beer through every plot
-  // Blind mode: test outcomes stay hidden until the model is locked. Every
-  // model whose test results were then seen is logged in `exposures`, which
-  // survives "Blind again", reloads and further edits.
-  blind: false,
-  revealed: false,
-  exposures: [], // { at, how: "locked" | "seen after locking" | "blind mode switched off", model, key }
-  audit: false, // true from the first time blind mode is switched on: from then on every exposure is logged
-  script: "", // the script cell's text
-  // Curation, kept per study: calibration samples left out of the model
-  // (predicted as new samples) and variable ranges left out after the
-  // preprocessing, with a log of every decision that only grows.
-  excluded: [], // { id, reason, at }
-  excludedRanges: [], // [low, high] in axis units, inclusive
-  curationLog: [], // { at, action, id | range, reason, testSeen }
-  dragMode: "window", // what a drag across the spectra does: "window" | "exclude"
-  // A study with batches (see the batches section); unused by any other.
-  batchSource: "column", // the batches in use: "column" (the study's: its file's column, or those given in their place), or "none" (set aside: designs and scores by row)
-  batchWhole: true, // keep batches whole in the cross-validation
-  batchUnit: "batch", // the error's unit: "batch", "row" or "mean" (batches.js BATCH_UNITS)
-  batchReason: null, // { text, for }: why a design may split batches, and the design it was typed for
-  batchUnitOf: null, // the older design by row (designSignature) that brought "row" as its unit; null: the unit is the default, or a person's choice
-};
-
-let study = null;
-let result = null;
 let hover = null; // { set: "cal" | "test", index, column? }
 let hoverLv = null;
 let hoverCoef = null;
 let extractRange = [0, 1];
 let buildId = "";
-let studyDataset = null; // the same study as a patworks.js Dataset, for the recipe
 const charts = {};
 let diagnosticsCard = null; // the Sample diagnostics card (diagnostics-card.js)
 
@@ -90,15 +50,12 @@ const setName = (set) => (set === "cal" ? "Calibration" : "Test");
 // Stable ids: role letter and one-based source row (the source has no names).
 const idOf = (set, index) => study[set].ids[index];
 const beerName = (set, index) => `${setName(set)} ${study.info.noun} ${idOf(set, index)}`;
-// The study on screen: the bundled beer, or spectra opened from a file.
-const info = () => study.info;
 const U = () => study.info.unit;
 const withUnit = (value) => (U() ? `${value} ${U()}` : String(value));
 const inUnit = (label) => (U() ? `${label} (${U()})` : label);
 const axisValue = (value) => (study.info.axisUnit ? `${value} ${study.info.axisUnit}` : String(value));
 const axisRange = (from, to) => `${from}–${to}${study.info.axisUnit ? ` ${study.info.axisUnit}` : ""}`;
 const capital = capitalised;
-const hasTest = () => study.test.y.length > 0;
 /** The intensity plotted in the model view for a preprocessing token: what the last step of the chain gives. */
 function processedSignal(token) {
   const parsed = parsePreprocess(token);
@@ -826,10 +783,9 @@ function fromPreviousBuild(record) {
     curation: Array.isArray(record.curation) ? record.curation.map((e) => mark(e, e?.action === "summary")) : record.curation,
   };
 }
-let outdated = false;
 function markOutdated() {
   if (outdated) return;
-  outdated = true;
+  putOutdated(true);
   const box = $("outdated");
   if (box) box.hidden = false;
   // Every other action could need a log entry this page may not write: the
@@ -1170,13 +1126,13 @@ const sameAsStored = (stored, next) =>
  * the record just before writing (writeMerged).
  */
 async function withStudyLock(studyKey, fn) {
-  operations++;
+  putOperations(operations + 1);
   refreshBusy();
   try {
     if (navigator.locks?.request) return await navigator.locks.request(`patworks-online:${studyKey}`, async () => fn());
     return await fn();
   } finally {
-    operations--;
+    putOperations(operations - 1);
     refreshBusy();
   }
 }
@@ -2331,10 +2287,10 @@ function logCuration(entry, words, refusal) {
   // What the page then says and fits waits for the end of a press (with the lock given back).
   return logged.then(async (outcome) => {
     if (!isPressed()) return outcome;
-    operations++;
+    putOperations(operations + 1);
     refreshBusy();
     await released();
-    operations--;
+    putOperations(operations - 1);
     refreshBusy();
     return outcome;
   });
@@ -2962,11 +2918,6 @@ const BATCH_SETTINGS = ["batchSource", "batchWhole", "batchUnit", "batchReason",
 const BATCH_DEFAULTS = Object.freeze({ batchSource: "column", batchWhole: true, batchUnit: "batch", batchReason: null, batchUnitOf: null });
 const batchSettingsOf = (from = state) => Object.fromEntries(BATCH_SETTINGS.map((key) => [key, from[key]]));
 
-// What opening a study with batches, or one locked here, replaced, for the next study: the design in use before (`design`), and
-// the preprocessing, model and choice of components that the model it opened with brought with it
-// (`replaced`: [setting, before, brought]). Batches given to such a study replace its design again, until they are taken away:
-// then `outer` is what the study itself had replaced.
-let beforeBatches = null;
 const copyOfBefore = (before = beforeBatches) => before && { ...before, replaced: before.replaced.slice(), ...(before.outer ? { outer: copyOfBefore(before.outer) } : {}) };
 // Why the last fit was refused for a batch on both sides ({ leaked, of, text }), or null.
 let batchRefusal = null;
@@ -3004,11 +2955,12 @@ function setBatches(next) {
   };
   const split = info().split;
   const shown = relabel({ dataset: studyDataset, info: info() }, split ? { ...split, base: relabel(split.base) } : null);
-  study = shown.study;
-  studyDataset = shown.dataset;
+  putStudy(shown.study);
+  putStudyDataset(shown.dataset);
   sendStudy();
   return () => {
-    ({ study, dataset: studyDataset } = undo);
+    putStudy(undo.study);
+    putStudyDataset(undo.dataset);
     sendStudy();
   };
 }
@@ -3703,7 +3655,7 @@ let openedKey = null; // the model it opened with, while that is on screen, if i
 let keptCount = null; // the number of components that came from the log without its rule: neither chosen by a rule nor by the person
 /** The number of components (or its rule) of a logged model, for this study only. */
 function bringCount(lv, kept) {
-  beforeBatches ??= { design: {}, replaced: [] };
+  putBeforeBatches(beforeBatches ?? { design: {}, replaced: [] });
   const brought = beforeBatches.replaced.find(([key]) => key === "lv");
   const was = brought && brought[2] === state.lv ? brought[1] : state.lv;
   state.lv = lv;
@@ -3734,7 +3686,7 @@ function openShownModel({ linked = false, own = false, kept = false } = {}) {
     const { whole: _whole, ...settings } = pick.settings;
     const was = Object.fromEntries(Object.keys(settings).filter((key) => key !== "from" && key !== "to").map((key) => [key, state[key]]));
     Object.assign(state, settings);
-    beforeBatches = { design: {}, replaced: Object.keys(was).filter((key) => !sameSetting(state[key], was[key])).map((key) => [key, was[key], state[key]]) };
+    putBeforeBatches({ design: {}, replaced: Object.keys(was).filter((key) => !sameSetting(state[key], was[key])).map((key) => [key, was[key], state[key]]) });
   }
   bringCount(opened.rule ?? pick.settings.lv, !opened.rule && !opened.byHand);
 }
@@ -3865,7 +3817,7 @@ function openBatchDesign() {
     Object.assign(state, settings, { batchWhole: whole, batchUnit: whole ? "batch" : "row" });
   } else if (older) Object.assign(state, { cvMethod: "venetian", folds: 5, batchWhole: false, batchUnit: "row" });
   else Object.assign(state, firstDesign(situation.count));
-  beforeBatches = { design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => !sameSetting(state[key], others[key])).map((key) => [key, others[key], state[key]]) };
+  putBeforeBatches({ design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => !sameSetting(state[key], others[key])).map((key) => [key, others[key], state[key]]) });
   if (state.batchWhole) return;
   const kept = keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" }));
   if (kept) {
@@ -3907,7 +3859,7 @@ function settingsBefore(before = beforeBatches, now = state) {
 /** Leaving such a study: the settings it replaced come back. */
 function leaveBatchDesign() {
   Object.assign(state, settingsBefore());
-  beforeBatches = null;
+  putBeforeBatches(null);
 }
 
 // ------------------------------------------------------------ the controls
@@ -4202,7 +4154,7 @@ async function useBatches(next) {
   setBatches(next);
   if (next) {
     if (first) {
-      beforeBatches = { design: { cvMethod, folds, seed }, replaced: [], outer: beforeBatches };
+      putBeforeBatches({ design: { cvMethod, folds, seed }, replaced: [], outer: beforeBatches });
       state.batchUnit = "batch";
     }
     Object.assign(state, { batchSource: "column", batchWhole: true });
@@ -4213,7 +4165,7 @@ async function useBatches(next) {
     // (The study stays: what it had replaced itself comes back when it is left.)
     const outer = beforeBatches?.outer ?? null;
     if (beforeBatches) Object.assign(state, settingsBefore({ ...beforeBatches, outer: null }));
-    beforeBatches = outer;
+    putBeforeBatches(outer);
     Object.assign(state, BATCH_DEFAULTS);
   }
   return compute();
@@ -4374,7 +4326,7 @@ const batchLikeResponse = (dataset) =>
 /** Busy: flagged at once (for automated checks), shown as stale after 150 ms. */
 function setBusy(on) {
   clearTimeout(staleTimer);
-  computing = on;
+  putComputing(on);
   clearTimeout(stopTimer);
   if (!on) recipeViews?.endStop();
   if (on) staleTimer = setTimeout(() => $("app").classList.add("stale"), 150);
@@ -4383,13 +4335,6 @@ function setBusy(on) {
 }
 // Why the latest fit failed, if it did (start() says it when it leaves a setting out).
 let fitError = "";
-// Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
-let computing = false;
-let operations = 0;
-function refreshBusy() {
-  if (computing || operations) document.body.dataset.busy = "1";
-  else delete document.body.dataset.busy;
-}
 
 /**
  * Fit the model for the current settings. Resolves true when its result is on
@@ -4589,8 +4534,9 @@ async function fitSettings() {
         // So do the batches it was fitted with, when others were asked for (given in the page, Keep batches whole, a
         // saved analysis), and what they had replaced. (The worker was stopped; the one that is starting gets this
         // study when it is ready. A split waiting for its lock is then refused: see inSplitTurn.)
-        ({ study, dataset: studyDataset } = result.fittedOn);
-        beforeBatches = copyOfBefore(result.fittedOn.beforeBatches);
+        putStudy(result.fittedOn.study);
+        putStudyDataset(result.fittedOn.dataset);
+        putBeforeBatches(copyOfBefore(result.fittedOn.beforeBatches));
         reserveRoom(result.request.batch);
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
@@ -4645,11 +4591,11 @@ async function fitSettings() {
   // An exclusion or restore decided, here or in another tab, while no model was on screen: fitted with it before anything is drawn (modelFollowsLog did not).
   if (!result && !holdWrites && requestedCuration !== curationKey(state.excluded, state.excludedRanges)) return compute();
   const wasShown = Boolean(result) && !testHidden();
-  result = next;
+  putResult(next);
   result.request = request;
   result.fittedOn = fittedOn;
   if (!checkOpening()) {
-    result = null; // (nothing of it was drawn)
+    putResult(null); // (nothing of it was drawn)
     return compute();
   }
   if (wasShown && testHidden()) hideOutcomes(); // back to a model whose test results are held back
@@ -5108,7 +5054,6 @@ function updateCode() {
 
 // ---------------------------------------------------------------- script cell
 
-
 let scriptCell = null;
 // Files attached to the script cell: name -> text, or bytes (Uint8Array) for
 // SPC, OPUS, MRSpectra and other binary files. Kept in memory only (not in the browser's
@@ -5556,7 +5501,7 @@ async function openAnalysisNow(file) {
       `(the browser stores two bytes per character), more than the ${megabytes(2 * QUOTA_CHARS)} it keeps for a site, so they could never be stored here. Keep the file itself as the record. Nothing changed.`;
     return;
   }
-  operations++;
+  putOperations(operations + 1);
   refreshBusy();
   let curationMacs;
   let exposureMacs;
@@ -5577,7 +5522,7 @@ async function openAnalysisNow(file) {
     // comes in between, so its logs are held against the entries as they are after the wait. (The study and its split stay: see openings.)
     await released();
   } finally {
-    operations--;
+    putOperations(operations - 1);
     refreshBusy();
   }
   if (outdated) {
@@ -5729,7 +5674,7 @@ async function openAnalysisNow(file) {
     Object.assign(state, BATCH_DEFAULTS, { batchWhole: false, batchUnit: "row" });
   }
   // A file without batches of its own gets them, or loses them, with this analysis: the design by row that comes back later.
-  if (hadBatches !== Boolean(info().batches)) beforeBatches = hadBatches ? (beforeBatches?.outer ?? null) : { design: { cvMethod: previous.cvMethod, folds: previous.folds, seed: previous.seed }, replaced: [], outer: beforeBatches };
+  if (hadBatches !== Boolean(info().batches)) putBeforeBatches(hadBatches ? (beforeBatches?.outer ?? null) : { design: { cvMethod: previous.cvMethod, folds: previous.folds, seed: previous.seed }, replaced: [], outer: beforeBatches });
   // Curation: the file's exclusions become those on screen (a file without
   // any, such as one of version 1, had none). The starting point is the
   // replay of this browser's own entries together with the file's entries
@@ -5829,7 +5774,7 @@ async function openAnalysisNow(file) {
     if (state.showTest !== showsTest) previous.showTest = state.showTest;
     // The batches as they were, in the study, the split in use and the worker.
     undoBatches?.();
-    beforeBatches = beforeOpening;
+    putBeforeBatches(beforeOpening);
     showBatchRefusal(null);
     Object.assign(state, previous);
     // What was shown meanwhile is a true record of this browser: kept, and stored if it can be.
@@ -8323,11 +8268,6 @@ function sha256Sync(bytes) {
 }
 
 let beer = null; // the bundled study, to go back to: { study, dataset }
-// Each study's blind state and log, also in memory: a round trip through
-// another file must not lose it where storage is missing or not yet written.
-const studyRecords = new Map();
-// Each study's curation, also in memory, for the same reason.
-const curationRecords = new Map();
 
 const readStoreFor = (key) => readStore(key);
 
@@ -8504,10 +8444,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   const sameDesign = keep && !resumed && !locked;
   if (!sameDesign) leaveBatchDesign();
   const reason = sameDesign && study.info.batches ? typedReason(reasonInForce()) : null;
-  study = next;
+  putStudy(next);
   study.info = nextInfo;
-  studyDataset = dataset;
-  result = null;
+  putStudyDataset(dataset);
+  putResult(null);
   holding = false; // (openShownModel decides for this one)
   hover = null;
   // `keep`: the same file with other roles (a split chosen or left in the page) keeps the model's settings, unless it was locked with these roles.
@@ -9091,7 +9031,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 14;
+const OFFLINE_PROTOCOL = 15;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -9558,7 +9498,6 @@ function updateSplitLine() {
 
 // Splits that saved files opened here were made with (by their test ids): what they do to the batches is labelled, not asked about again.
 const offeredSplits = new Set();
-let splitBusy = false;
 const ROWS_CHANGING = "the calibration and test rows are being changed";
 /** Why the calibration and test rows cannot be changed at this moment, or "". (Without a model on screen a split can be left, not applied.) */
 const splitWaits = (noModel) =>
@@ -9566,8 +9505,8 @@ const splitWaits = (noModel) =>
 const splitRefusal = (message) => ({ ok: false, message });
 /** Mark the calibration and test rows as being changed (exclusions, restores and files are refused meanwhile), or as changed. */
 function setSplitBusy(on) {
-  splitBusy = on;
-  operations += on ? 1 : -1;
+  putSplitBusy(on);
+  putOperations(operations + (on ? 1 : -1));
   refreshBusy();
   if (on) refusedInSplit = "";
   else if (refusedInSplit && !$("curation-status").textContent) curationStatus(refusedInSplit);
@@ -10163,8 +10102,8 @@ async function start(saved) {
       // when a script first needs it (and the offline copy has it already).
       pw.load({ prefetch: false }),
     ]);
-    study = prepareStudy(json);
-    studyDataset = pw.datasets.fromJSON(json);
+    putStudy(prepareStudy(json));
+    putStudyDataset(pw.datasets.fromJSON(json));
     study.cal.ids = Array.from(study.cal.y, (_, i) => `C${i + 1}`);
     study.test.ids = Array.from(study.test.y, (_, i) => `T${i + 1}`);
     study.info = beerInfo(studyDataset);
@@ -10173,9 +10112,9 @@ async function start(saved) {
     // Beer with a split chosen in this page starts with that split (see the split section).
     const resumed = activeSplitStudy({ study, dataset: studyDataset, info: study.info });
     if (resumed) {
-      study = resumed.study;
+      putStudy(resumed.study);
       study.info = resumed.info;
-      studyDataset = resumed.dataset;
+      putStudyDataset(resumed.dataset);
     }
   } catch (error) {
     $("engine").textContent = "Not running";

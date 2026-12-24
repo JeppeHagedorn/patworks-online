@@ -2245,7 +2245,7 @@ wireCopy("batch-copy", "batch-code");
 // ================================================================== offline
 
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this view. */
-const OFFLINE_PROTOCOL = 14;
+const OFFLINE_PROTOCOL = 15;
 
 async function registerOffline() {
   const status = $("offline-status");

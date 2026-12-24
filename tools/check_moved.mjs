@@ -33,7 +33,11 @@ const from = process.argv.find((arg) => arg.startsWith("--from="))?.slice(7);
 /** The files that the code of the old app.js is in now. */
 const PARTS = ["app.js", "page-state.js", "log-entries.js", "records.js", "locked-model.js", "log-views.js", "curation.js"];
 /** Written by hand, as the mover cannot: by declaration, [as it was, as it is]. */
-const BY_HAND = {};
+const BY_HAND = {
+  setBatches: [["({ study, dataset: studyDataset } = undo);", "putStudy(undo.study);\n    putStudyDataset(undo.dataset);"]],
+  fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
+  OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
+};
 /** Changed since the move, on purpose: by declaration, why. */
 const SINCE = {};
 
