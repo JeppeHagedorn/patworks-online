@@ -23,7 +23,8 @@ const PREFIX = "patworks-online:copy:";
 // 13: the fit shared by the page and patworks.js (fit-core.js).
 // 14: the recipe card (recipe-card.js), the fit of a recipe (recipe-fit.js) and what is shown of its model (recipe-views.js).
 // 15: the code of the logs, records, locks and curation, taken out of app.js (page-state.js and the files after it in the list).
-const PROTOCOL = 15;
+// 16: the layout of the page in stages (stages.css).
+const PROTOCOL = 16;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -31,6 +32,7 @@ const ASSETS = [
   "./",
   "index.html",
   "style.css",
+  "stages.css",
   "boot.js",
   "app.js",
   "page-state.js",

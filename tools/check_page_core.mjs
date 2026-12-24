@@ -784,7 +784,7 @@ for (const path of ["", "monitor.html"]) {
       const at = [];
       for (const width of WIDTHS) {
         await target.setViewportSize({ width, height: 1000 });
-        at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y)));
+        at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector("main").getBoundingClientRect().y)));
       }
       await style?.evaluate((node) => node.remove());
       return at;
@@ -900,7 +900,7 @@ for (const path of ["", "monitor.html"]) {
     await idle(target);
     const heights = [];
     const before = await target.textContent("#tile-rmsep-note");
-    const height = () => target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y));
+    const height = () => target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector("main").getBoundingClientRect().y));
     await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
     await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
     await target.selectOption("#lv", "10");
@@ -928,7 +928,7 @@ for (const path of ["", "monitor.html"]) {
     const at = [];
     for (const width of WIDTHS) {
       await target.setViewportSize({ width, height: 1000 });
-      at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y)));
+      at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector("main").getBoundingClientRect().y)));
     }
     return at;
   };

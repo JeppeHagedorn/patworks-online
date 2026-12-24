@@ -1,0 +1,17 @@
+/* The page in stages: a wrapper for the settings, one for the cards, and what each stage shows.
+   In the one-page view the wrappers do not exist for the layout, and no rule below applies: only data-view="stages" on
+   <html> makes them count. A stage shows the parts of index.html that name it in data-stages, and those without that
+   attribute (messages); "none" is for what only the one-page view has. */
+.side, .cards { display: contents; }
+
+[data-view="stages"][data-stage="data"] [data-stages]:not([data-stages~="data"]),
+[data-view="stages"][data-stage="explore"] [data-stages]:not([data-stages~="explore"]),
+[data-view="stages"][data-stage="splits"] [data-stages]:not([data-stages~="splits"]),
+[data-view="stages"][data-stage="preprocess"] [data-stages]:not([data-stages~="preprocess"]),
+[data-view="stages"][data-stage="select"] [data-stages]:not([data-stages~="select"]),
+[data-view="stages"][data-stage="model"] [data-stages]:not([data-stages~="model"]),
+[data-view="stages"][data-stage="compare"] [data-stages]:not([data-stages~="compare"]),
+[data-view="stages"][data-stage="validate"] [data-stages]:not([data-stages~="validate"]),
+[data-view="stages"][data-stage="predict"] [data-stages]:not([data-stages~="predict"]),
+[data-view="stages"][data-stage="transfer"] [data-stages]:not([data-stages~="transfer"]),
+[data-view="stages"][data-stage="code"] [data-stages]:not([data-stages~="code"]) { display: none !important; }

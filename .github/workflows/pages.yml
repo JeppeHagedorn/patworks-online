@@ -209,6 +209,7 @@ jobs:
           node tools/check_page_turns.mjs
           node tools/check_page_reopen.mjs
           node tools/check_recipe_page.mjs
+          node tools/check_stages.mjs
           node tools/check_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         run: node tools/check_batches_page.mjs
@@ -315,6 +316,11 @@ jobs:
       - name: Recipes opened with the page's controls
         if: ${{ !cancelled() }}
         run: node tools/check_recipe_page.mjs --browser=webkit
+      # wave 11: the wrappers and names of the stages, and results that move nothing
+      - name: The page in stages, and what a result may not move
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: node tools/check_stages.mjs --browser=webkit
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

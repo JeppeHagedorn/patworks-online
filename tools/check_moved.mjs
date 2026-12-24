@@ -38,7 +38,7 @@ const BY_HAND = {
   fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
   openAnalysisNow: [["({ holding, openedKey, keptCount } = openedBefore);", "putHolding(openedBefore.holding);\n    putOpenedKey(openedBefore.openedKey);\n    putKeptCount(openedBefore.keptCount);"]],
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
-  OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
+  OFFLINE_PROTOCOL: [["= 14;", "= 16;"]], // (the offline copy has the new files)
 };
 /** Words changed since the move, so that they are true in the one-page view and in stages: by declaration, [as they were, as they are]. The rest is compared as before. */
 const WORDS = {
@@ -90,6 +90,7 @@ const SINCE = {
   modelText: "of any request",
   designWords: "of any request",
   checkedModel: "hands over the text of the settings asked for, and keepRoom",
+  markOutdated: "stops what is in the wrappers of the stages, not the wrappers",
   fitSettings: "writes the line under the preprocessing steps when a fit is asked for; room for the diagnostics' text",
   classHost: "hands over keepRoom",
   diagnosticsHost: "hands over keepRoom",
