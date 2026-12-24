@@ -630,11 +630,21 @@ console.log("\nWith selectors, orthogonal filters, smoothers and the main line's
   truth("gridSearch: OSC + huberPls (refitted per fold) beside a CARS pipeline (chain route); the score is crossValidate's RMSECV", Math.abs(Math.abs(grid.results[0].score) - huberCv.rmse) < 1e-10 && Number.isFinite(grid.results[1].score), JSON.stringify(grid.results.map((r) => [r.score, r.error?.message])));
   const conformal = await outcome(async () => (await pw.splitConformal(P(pw.snv(), pw.kernelPls({ components: 3 }))).fit(cal)).predict(test));
   truth("splitConformal of a kernelPls pipeline fits and predicts", !!conformal.value, conformal.error?.message);
+  const supporting = await P(pw.pls({ components: 2 })).fit(cal);
   for (const [what, run, id] of [
     ["a SPORT view with OSC", async () => pw.sport({ views: [[pw.osc()]] }), "patworks:regression:SpectralView"],
     ["a SPORT view with SavGol along the samples", async () => pw.sport({ views: [[], [pw.snv(), pw.savgol({ window: 5, polyOrder: 2, dimension: 1 })]] }), "patworks:regression:SpectralView"],
     ["a SPORT view with SavGol along the samples, as a recipe spells it", async () => pw.sport({ views: [[{ op: "SG", Window: 5, PolyOrder: 2, Dimension: 1 }]] }), "patworks:regression:SpectralView"],
     ["a SPORT view with SNIPBaseline", async () => pw.sport({ views: [[pw.snipBaseline()]] }), "patworks:regression:SpectralView"],
+    ...Object.entries({
+      "SavGol along the samples": pw.savgol({ window: 5, polyOrder: 2, dimension: 1 }),
+      "ModifiedSincFilter along the samples": pw.modifiedSincFilter({ window: 11, dimension: 1 }),
+      VIPSelector: pw.vipSelector(supporting),
+      SRSelector: pw.srSelector(supporting),
+    }).flatMap(([what, step]) => [
+      [`domainInvariantPls with ${what}`, async () => pw.domainInvariantPls({ preprocessing: [pw.snv(), step] }), "patworks:regression:SpectralView"],
+      [`domainInvariantPls with ${what} in a branch`, async () => pw.domainInvariantPls({ preprocessing: [pw.featureUnion([["a", pw.snv()], ["b", step]])] }), "patworks:regression:SpectralView"],
+    ]),
     ["huberPls before cls()", async () => P(pw.huberPls(), pw.cls()), null],
     ["knnRegression() before huberPls", async () => P(pw.knnRegression(), pw.huberPls()), null],
     ["splitConformal of a predictionEnsemble", async () => pw.splitConformal(ens), "patworks:regression:ConformalEstimator"],

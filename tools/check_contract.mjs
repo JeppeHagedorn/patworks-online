@@ -809,7 +809,7 @@ for (const [route, run] of Object.entries(UNRECORDED)) {
   for (const s of Object.keys(STEPS)) {
     const c = (unrecorded[route][s] = await cell(() => run(s)));
     if (!c.ok) continue;
-    if (HOLDS_FITTED_MODEL.includes(s) && !["normalizationReport", "domainInvariantPls"].includes(route)) leaking.push(`${s}, ${route}`);
+    if (HOLDS_FITTED_MODEL.includes(s) && route !== "normalizationReport") leaking.push(`${s}, ${route}`);
     if (route !== "sportView") continue;
     const before = await cell(async () => viewed(await chain(STEPS[s] ? [STEPS[s]] : [], () => pw.sport({ views: [[]], components: [1] })).fit(full)));
     if (before.token !== c.token) wrongViews.push(`${s}: ${before.ok ? "other predictions" : before.refusal.message.slice(0, 120)}`);
@@ -1145,8 +1145,11 @@ console.log("\nThe declaration (web/contract.js)\n");
       const { refusal } = contract.planOf(r.model === undefined ? { steps: [step, MODELS.pls()] } : [step], route);
       if (!refusal) continue;
       // Every route that refits refuses a held model because it is fitted; a view of sport() is refitted with its model.
-      // (Of a composite that holds one the route may name the composite first.)
-      if (HOLDS_FITTED_MODEL.includes(name) && contract.declared(step).item !== "composite" && (r.refits || route === "sportView") && refusal.reason !== "fitted-model") wrong.push(`${name}, ${route}: the reason is "${refusal.reason}", not "fitted-model"`);
+      // (Also of a composite that holds one: PATworks looks into the branches of both searches and of a view.)
+      if (HOLDS_FITTED_MODEL.includes(name) && (r.refits || ["sportView", "domainInvariantPls"].includes(route)) && refusal.reason !== "fitted-model") wrong.push(`${name}, ${route}: the reason is "${refusal.reason}", not "fitted-model"`);
+      if (!HOLDS_FITTED_MODEL.includes(name) && refusal.reason === "fitted-model") wrong.push(`${name}, ${route}: the reason is a fitted model, which it does not hold`);
+      if (contract.declared(step).rows.length === 0 && contract.declared(step).item !== "prep" && refusal.reason === "rows") wrong.push(`${name}, ${route}: refused for the rows' groups or gaps, which it does not read`);
+      if (!contract.declared(step).mixesRows && refusal.reason === "samples") wrong.push(`${name}, ${route}: refused for a filter along the samples, which it is not`);
       if (refusal.opens === "A4") wrong.push(`${name}, ${route}: opens with A4 (compositions), which is here`);
       if (contract.declared(step).response !== "numeric" && refusal.reason === "no-response") wrong.push(`${name}, ${route}: refused for want of references it does not learn from`);
     }
@@ -1218,11 +1221,13 @@ console.log("\nThe declaration (web/contract.js)\n");
 {
   const WHY = {
     augmenter: "an augmenter is applied to the calibration data first, with pw.augmentation.augment",
-    "fitted-model": "the step holds a model fitted on all its rows, so held-out rows would have been seen",
+    "fitted-model": "the step holds a model fitted on all its rows, so rows held out, or left out of a replicate, would have been seen (a view of sport() and domainInvariantPls() take unfitted steps only)",
     labels: "the step learns from a numeric response, and a classifier is fitted on class labels",
     "no-response": "the step learns from reference values, which the route does not have",
     columns: "the step changes the number of variables, or chooses them anew in every refit",
     rows: "the step reads the rows' groups or missing values, which do not reach it there",
+    samples: "the step filters along the samples, so a prediction would depend on the samples predicted with it",
+    "keeps-model": "the step keeps the model it chose the variables with, and PATworks takes no such step there outside a branch, although this one is refitted without each row",
     features: "the step's output is a table of features, not spectra",
     missing: "the step fills missing values, which the steps around it do not take",
     chain: "the route runs the start module's plain steps, and this one is fitted in the engine's chain",

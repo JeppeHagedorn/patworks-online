@@ -544,6 +544,21 @@ console.log("\nbatchMonitor after steps that are fitted in the extras module");
   ok("behind SIMCADerivative the monitor's axis is the cropped one", cropped.axis.length < p && cropped.axis.every((v) => axis.includes(v)), `${cropped.axis.length} of ${p}`);
   await throws("a wrong option of such a step, at once", () => pw.batchMonitor({ preprocessing: [pw.step("SNIPBaseline", { windowSize: -1 })] }), "INVALID_STEP");
   await throws("nuisance spectra on another axis", () => pw.batchMonitor({ preprocessing: [pw.epo({ xExternal: new pw.Dataset({ ids: ["a", "b", "c"], X: Float64Array.from(X.slice(0, 3).flat()), y: [0, 0, 0], axis: axis.map((v) => v + 1), axisUnit: "nm", roles: ["calibration", "calibration", "calibration"] }), numComponents: 1 })] }).fit(named), "AXIS_MISMATCH");
+  // SingletonGroups, word for word as a pipeline's fit gives it (PATworks warns in the fit of the step).
+  const alone = X.slice(0, 3).map((r, i) => r.map((v, j) => v + 0.1 * Math.sin(j * (i + 1))));
+  const lots = X.map((_, i) => `alone ${i}`);
+  const study = new pw.Dataset({ ids: named.ids, X: named.X, y: X.map((_, i) => i), axis, groups: lots });
+  for (const [what, steps] of [
+    ["epo()", [pw.epo({ xExternal: alone, externalSampleIDs: ["a", "b", "c"] })]],
+    ["glsw()", [pw.snv(), pw.glsw({ mode: "grouped" })]],
+    ["glsw() in a branch", [pw.featureUnion([["a", pw.glsw({ mode: "grouped" })], ["b", "passthrough"]])]],
+  ]) {
+    const monitor = await pw.batchMonitor({ numComponents: 2, preprocessing: steps }).fit({ ...named, groups: lots });
+    const fitted = await pw.pipeline(...steps, pw.pls({ components: 1 })).fit(study);
+    ok(`${what} with one row in every group: the warning of its fit`, monitor.warnings.length === 1 && monitor.warnings[0] === fitted.warnings[0] && monitor.warnings[0].includes("patworks:preprocessing:SingletonGroups"), JSON.stringify([monitor.warnings, fitted.warnings]));
+  }
+  const quiet = await pw.batchMonitor({ numComponents: 2, preprocessing: [pw.glsw({ mode: "grouped" })] }).fit(named);
+  same("and none where the groups repeat", quiet.warnings, []);
   await throws("OSC learns from reference values", () => pw.batchMonitor({ preprocessing: [pw.osc()] }), "UNSUPPORTED_PIPELINE");
 }
 

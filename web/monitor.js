@@ -1949,7 +1949,7 @@ function chartCode() {
       `const d = await fitted.diagnostics(seq, { confidence: ${job.confidence} });`,
       `print(\`T² limit \${d.limits.t2.toFixed(3)}, Q limit \${d.limits.q.toExponential(3)}; beyond: \${d.rows.filter((r) => r.beyond).map((r) => r.id).join(", ") || "none"}\`);`,
       `// 3) Which predictions to trust: each new row with the checks it fails.`,
-      `const range = [Math.min(...cal.y), Math.max(...cal.y)];`,
+      `const range = [Math.min, Math.max].map((pick) => cal.y.reduce((a, b) => pick(a, b)));`,
       `const flagged = d.rows.map((row, i) => [seq.ids[i], [`,
       `  row.t2 > d.limits.t2 && "T²", row.q > d.limits.q && "Q", (predicted[i] < range[0] || predicted[i] > range[1]) && "range",${job.flagChart !== "none" && (withRefs || process) ? ` out.${job.flagChart}Alarm[i][0] && "${job.flagChart.toUpperCase()} alarm",` : ""}`,
       `].filter(Boolean)]).filter(([, checks]) => checks.length);`,

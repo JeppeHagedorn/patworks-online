@@ -394,8 +394,7 @@ function modelText() {
 
 /** Range of the extract colour scale: calibration only while the test set is blind. */
 function outcomeRange() {
-  const values = testHidden() ? [...study.cal.y] : [...study.cal.y, ...study.test.y];
-  return [Math.min(...values), Math.max(...values)];
+  return extent(testHidden() ? [study.cal.y] : [study.cal.y, study.test.y]);
 }
 
 const EXPOSURE_KINDS = new Set([
@@ -2390,8 +2389,7 @@ async function excludeRangeNow(range, text) {
     const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
     // Only a range that takes variables out of the model is a decision.
     if (JSON.stringify(keptRanges(windowAxis, excludedRanges)) === JSON.stringify(kept)) {
-      const lo = Math.min(...windowAxis);
-      const hi = Math.max(...windowAxis);
+      const [lo, hi] = extent([windowAxis]);
       return range[1] < lo || range[0] > hi ? `${text} lies outside the window; nothing was excluded.` : `${text} is already excluded; nothing changed.`;
     }
     return keptCount < MIN_WINDOW_COLUMNS ? `${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.` : "";
@@ -3010,8 +3008,8 @@ function batchRequest() {
     ruleLeft,
     count,
     rows: labels.length,
-    smallest: Math.min(...sizes),
-    largest: Math.max(...sizes),
+    smallest: extent([sizes])[0],
+    largest: extent([sizes])[1],
     digest: batchDigest(study.cal.groups),
     name: info().batches.name ?? "batch",
     testBatches: study.test.groups ? new Set(study.test.groups).size : 0,
@@ -3044,7 +3042,7 @@ async function batchFolds(batch, { of = study, excluded = state.excluded, folds 
   if (batch.whole) {
     // A large batch leaves few rows to train on, which limits the number of components.
     const sizes = numbers.map((fold) => ids.reduce((sum, id) => sum + (id === fold), 0));
-    const largest = sizes.indexOf(Math.max(...sizes));
+    const largest = sizes.indexOf(extent([sizes])[1]);
     out.limited = { batches: batchesIn(numbers[largest]), rows: labels.length - sizes[largest] };
     // PLS-DA: a class that only the batches held out have is never trained on there (the engine says nothing).
     if (truth) {
@@ -5229,9 +5227,16 @@ async function openAnalysisNow(file) {
   try {
     curationMacs = await ownSignatures(saved.curation?.log, cleanCurationEntry, state.curationLog);
     exposureMacs = await ownSignatures(b.exposures, cleanEntry, state.exposures);
+    // The file writes to the whole page at once: not while a control is pressed (press.js). From here to its fit nothing
+    // comes in between, so its logs are held against the entries as they are after the wait. (The study and its split stay: see openings.)
+    await released();
   } finally {
     operations--;
     refreshBusy();
+  }
+  if (outdated) {
+    status.textContent = `${file.name} was not opened: ${OUTDATED}`;
+    return;
   }
   const importedCuration = importLog(state.curationLog, saved.curation?.log, { clean: cleanCurationEntry, identity: curationIdentity, from: fileName, what: "curation log", ownMacs: curationMacs });
   const importedExposures = importLog(state.exposures, b.exposures, { clean: cleanEntry, identity: exposureIdentity, from: fileName, what: "blind-mode log", ownMacs: exposureMacs });
@@ -5373,7 +5378,7 @@ async function openAnalysisNow(file) {
   state.excluded = cleanExcluded(s.excluded, unknown).map((entry) => exclusionOf(entry.id, base.excluded) ?? entry);
   if (unknown.length) ignored.push(`excluded (${unknown.slice(0, 5).join(", ")}${unknown.length > 5 ? ", …" : ""})`);
   if (Object.hasOwn(s, "excludedRanges") && !Array.isArray(s.excludedRanges)) ignored.push("excludedRanges");
-  const [axisLo, axisHi] = [Math.min(...study.axis), Math.max(...study.axis)];
+  const [axisLo, axisHi] = extent([study.axis]);
   const offAxis = [];
   state.excludedRanges = cleanRanges(s.excludedRanges).filter((r) => (r[1] >= axisLo && r[0] <= axisHi) || !offAxis.push(r));
   if (offAxis.length) ignored.push(`excludedRanges (${offAxis.slice(0, 3).map(([a, c]) => `${a}–${c}`).join(", ")}: outside the spectra)`);
@@ -5395,6 +5400,7 @@ async function openAnalysisNow(file) {
   // The file's blind state is a blind change of this page: owed to the record (and dropped if the file is refused).
   let fileBlind = null;
   const openedBefore = { holding, openedKey, keptCount };
+  const owedBefore = owedBlind.get(info().key)?.at(-1);
   keptCount = s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null;
   if (!wasHidden && b.blind === true) {
     const shows = b.revealed === true;
@@ -5424,6 +5430,7 @@ async function openAnalysisNow(file) {
   if (testHidden()) concealOutputs();
   holdWrites = true;
   updateBlind();
+  const showsTest = state.showTest;
   const fitting = setWindow(state.from, state.to);
   exposureReasons.set(revision, "shown by opening a saved analysis");
   // Other tabs' changes wait until the file's changes are stored (or it is refused).
@@ -5441,6 +5448,13 @@ async function openAnalysisNow(file) {
     ({ holding, openedKey, keptCount } = openedBefore);
     const shown = state.exposures.filter((entry) => isOwn(entry));
     const log = state.curationLog;
+    // What the person chose meanwhile (the press that this file waited for, for one) stands: test results they hid stay hidden.
+    const chosen = owedBlind.get(info().key)?.at(-1);
+    if (chosen && chosen !== owedBefore) {
+      Object.assign(previous, chosen.target, { audit: true });
+      if (isHiddenState(chosen.target) && previous.selected?.set === "test") previous.selected = null;
+    }
+    if (state.showTest !== showsTest) previous.showTest = state.showTest;
     // The batches as they were, in the study, the split in use and the worker.
     undoBatches?.();
     beforeBatches = beforeOpening;
@@ -5541,8 +5555,10 @@ async function openAnalysisNow(file) {
   // One write: the blind state the file sets, its log entries, its changes,
   // and what was shown meanwhile; or the file is not opened.
   let committed;
+  const drawn = result?.request.revision;
   try {
     committed = await commitLogs(build);
+    await released(); // (with the lock given back)
   } catch (error) {
     holdWrites = false;
     throw error;
@@ -5573,8 +5589,8 @@ async function openAnalysisNow(file) {
   const logNote = conflicts
     ? ` ${conflicts} entr${conflicts > 1 ? "ies" : "y"} of its logs differ from this browser's entries of the same time; this browser's are kept, the file's are added beside them and marked.`
     : "";
-  if (fitted === "superseded") {
-    status.textContent = `Opened ${file.name}, but the settings were changed before it was fitted; nothing was compared. ${changed}${logNote}`.trim();
+  if (fitted === "superseded" || result?.request.revision !== drawn) {
+    status.textContent = `Opened ${file.name}, but the settings were changed before ${fitted === "superseded" ? "it was fitted" : "its changes were stored"}; nothing was compared. ${changed}${logNote}`.trim();
     return;
   }
   if (testHidden()) concealOutputs();
@@ -7163,7 +7179,7 @@ function renderRegression(cv, pls) {
 
   const flagged = outlierPoints();
   const o = result.outliers;
-  const finiteMax = (values) => Math.max(0, ...values.filter(Number.isFinite));
+  const finiteMax = (values) => Math.max(0, extent([values.filter(Number.isFinite)])[1]);
   charts.outliers.setDomain(
     [0, finiteMax([o.limits.t2, o.limits.t2Calibration, ...sets.flatMap((set) => Array.from(flagged[set].x))]) * 1.08 || 1],
     [0, finiteMax([o.limits.q, ...sets.flatMap((set) => Array.from(flagged[set].y))]) * 1.08 || 1],

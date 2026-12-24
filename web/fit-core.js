@@ -15,6 +15,22 @@
 // steps     the preprocessing as the engine reads it (JSON)
 // data      { X (row-major), y, rows, cols, axis }; a Dataset is one
 
+/**
+ * The least and the greatest of `values` (an array or an iterator), as
+ * Math.min and Math.max give them: Math.max(...values) passes every value as an
+ * argument, and engines refuse that from 65,536 values (Safari) or about 1.2e5.
+ */
+export function least(values) {
+  let out = Infinity;
+  for (const v of values) out = Math.min(out, v);
+  return out;
+}
+export function greatest(values) {
+  let out = -Infinity;
+  for (const v of values) out = Math.max(out, v);
+  return out;
+}
+
 /** The regression models by their step: the engine's name for the fold loop, and the fit. */
 export const REGRESSIONS = Object.freeze({
   pls1: { engine: "pls", fit: (engine, m, X, y, rows, cols) => engine.PlsModel.fit(X, y, rows, cols, m.components, m.scale) },

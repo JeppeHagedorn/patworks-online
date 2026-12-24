@@ -18,6 +18,7 @@
 // to apply is disabled until it is run again (and while a newer fit of the
 // page is pending). Results keep a summary of that model, not its rows.
 
+import * as core from "./fit-core.js";
 import { Chart, marker, padded } from "./plot.js";
 import { VAN_DER_VOET, leaderboard } from "./analysis.js";
 import { afterPress } from "./press.js";
@@ -589,7 +590,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const { pValue, observedStatistic, nullStatistics, extremeCount, numPermutations, seed, warnings } = r.data;
     const m = r.model;
     const finite = nullStatistics.filter(Number.isFinite);
-    const least = Math.min(...finite);
+    const least = core.least(finite);
     const unit = m.unit ? ` ${m.unit}` : "";
     const smallest = 1 / (numPermutations + 1);
     const reading =
@@ -618,7 +619,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       (warnings.length ? ` ${pageWarnings(warnings).join(" ")}` : "");
     $("chart-perm").setAttribute(
       "aria-label",
-      `Histogram of the RMSECV of ${numPermutations} models fitted to shuffled reference values, from ${fixed(least)} to ${fixed(Math.max(...finite))}, with the real RMSECV ${fixed(observedStatistic)} marked.`,
+      `Histogram of the RMSECV of ${numPermutations} models fitted to shuffled reference values, from ${fixed(least)} to ${fixed(core.greatest(finite))}, with the real RMSECV ${fixed(observedStatistic)} marked.`,
     );
     permChart.render();
   }

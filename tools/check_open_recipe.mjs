@@ -215,6 +215,19 @@ section("Round trip: folds");
       check(name, false, said(error));
     }
   }
+  // JSON leaves a function out without a word, so recipe() says so.
+  const largest = (truth, predicted) => Math.max(...truth.map((t, i) => Math.abs(t - predicted[i])));
+  for (const [where, given, template = regression] of [
+    ["validation.scoring", { validation: { method: "venetian", folds: 5, scoring: largest } }],
+    ["validation.scoring", { validation: { scoring: () => 1 } }, classes],
+    ["validation.onProgress", { validation: { method: "venetian", folds: 5, onProgress() {} } }],
+    ["evaluation.metrics[1]", { evaluation: { metrics: ["rmse", largest], weighting: "equal-row" } }],
+  ]) {
+    const error = errorOf(() => pw.recipe({ study: plain, window: [1000, 1390], template, ...given }));
+    check(`a function in ${where} is refused by recipe(), which names it and the way out`, error instanceof pw.PatworksError && error.code === "INVALID_OPTION" && error.details?.option === where && error.message.startsWith(`${where} of recipe() is a function`) && (where !== "validation.scoring" || error.message.includes("selection:")), said(error));
+  }
+  const told = pw.openRecipe(JSON.stringify(pw.recipe({ study: plain, window: [1000, 1390], template: regression, validation: { method: "venetian", folds: 5, selection: "lowest largest error" } })));
+  check("what it does, said in words, is in the file", told.validation.selection === "lowest largest error" && told.notes.length === 0, JSON.stringify(told.notes));
 }
 
 // ------------------------------------------------------------ the page's recipes, earlier releases

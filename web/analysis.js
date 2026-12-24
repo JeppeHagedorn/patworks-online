@@ -347,7 +347,7 @@ export function leaderboard(candidates, rule) {
 export function componentLimit(foldIds, cols) {
   const sizes = new Map();
   for (const id of foldIds) sizes.set(id, (sizes.get(id) || 0) + 1);
-  const largestFold = Math.max(...sizes.values());
+  const largestFold = core.greatest(sizes.values());
   // One less than the smallest training set: centring uses up one degree of freedom.
   return Math.max(1, Math.min(foldIds.length - largestFold - 1, cols));
 }

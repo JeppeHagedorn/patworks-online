@@ -13,6 +13,7 @@
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
 import { preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
+import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
@@ -883,7 +884,7 @@ async function fitOrCached(spec) {
       const values = Array.from(cv.predictions.values);
       const numbers = Array.isArray(kept) && kept.every((v) => typeof v === "number" && Number.isFinite(v));
       const comparable = numbers && kept.length === values.length;
-      const diff = comparable ? Math.max(...values.map((v, i) => Math.abs(v - kept[i]))) : NaN;
+      const diff = comparable ? greatest(values.map((v, i) => Math.abs(v - kept[i]))) : NaN;
       reproduction = {
         comparable,
         why: comparable ? null : !Array.isArray(kept) ? "it holds no cross-validated predictions" : !numbers ? "its cross-validated predictions are not all numbers" : `it holds ${kept.length} cross-validated predictions for ${values.length} rows here`,
@@ -913,8 +914,8 @@ async function fitOrCached(spec) {
       studyData: data,
       savedBlind: saved ? saved.blind?.blind === true && saved.blind?.revealed !== true : false,
       yMean,
-      yMin: Math.min(...cal.y),
-      yMax: Math.max(...cal.y),
+      yMin: least(cal.y),
+      yMax: greatest(cal.y),
       reproduction,
       read,
       axis: [cal.axis[0], cal.axis[cal.cols - 1]],

@@ -539,11 +539,13 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipeline(...)`; a pair it refuses is not listed again for the routes behind it. A name in brackets is an option of the step.
 
 - augmenter: an augmenter is applied to the calibration data first, with pw.augmentation.augment
-- fitted-model: the step holds a model fitted on all its rows, so held-out rows would have been seen
+- fitted-model: the step holds a model fitted on all its rows, so rows held out, or left out of a replicate, would have been seen (a view of sport() and domainInvariantPls() take unfitted steps only)
 - labels: the step learns from a numeric response, and a classifier is fitted on class labels
 - no-response: the step learns from reference values, which the route does not have
 - columns: the step changes the number of variables, or chooses them anew in every refit
 - rows: the step reads the rows' groups or missing values, which do not reach it there
+- samples: the step filters along the samples, so a prediction would depend on the samples predicted with it
+- keeps-model: the step keeps the model it chose the variables with, and PATworks takes no such step there outside a branch, although this one is refitted without each row
 - features: the step's output is a table of features, not spectra
 - missing: the step fills missing values, which the steps around it do not take
 - chain: the route runs the start module's plain steps, and this one is fitted in the engine's chain
@@ -560,27 +562,30 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble | ColumnTransformer, FeatureUnion, FeatureUnion(y) | cls(library), pacls(library) | features | runs | stays refused |
 | gridSearch, permutationTest, splitConformal, predictionEnsemble | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls, pcr, mlr, knnRegression, cls, pacls, cls(library), pacls(library), huberPls, kernelPls, lwpls, lssvm, sport | fitted-model | refused too | stays refused |
 | bootstrapPLS | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, PCA, FeatureUnion, FeatureUnion(y) | pls | columns | refused too | stays refused |
-| bootstrapPLS | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls | fitted-model | runs | stays refused |
+| bootstrapPLS | VIPSelector, FeatureUnion(VIPSelector) | pls | fitted-model | runs | stays refused |
+| bootstrapPLS | SRSelector | pls | fitted-model | refused too | stays refused |
 | bootstrapPLS | GroupCenter(within), GroupCenter(centroid), FittedImputer | pls | rows | runs | A3 |
 | bootstrapPCA | EISC, OPLEC, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | no-response | refused too | stays refused |
 | bootstrapPCA | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, PCA, FeatureUnion, FeatureUnion(y) | its own model or none | columns | refused too | stays refused |
-| bootstrapPCA, screenPLS, screenPLSDA, batchMonitor | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
+| bootstrapPCA | VIPSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
+| bootstrapPCA | SRSelector | its own model or none | fitted-model | refused too | stays refused |
 | bootstrapPCA | GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | rows | runs | A3 |
 | bootstrapPCA, plsdaPathSearch, screenPLS, screenPLSDA, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, selectSamples, preprocess, fitSteps, sportView, normalizationReport, multiBlockRegressor, domainInvariantPls | PCA(em) | its own model or none | missing | runs | A3 |
 | plsdaPathSearch, screenPLSDA | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, FeatureUnion(y) | its own model or none | labels | refused too | stays refused |
-| plsdaPathSearch | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | refused too | stays refused |
+| plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, sportView, domainInvariantPls | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | refused too | stays refused |
+| screenPLS, screenPLSDA, batchMonitor | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
 | intervalPLSSearch, multiIntervalPLSSearch | RangeSelector, IndexSelector, SIMCADerivative, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector | its own model or none | columns | refused too | stays refused |
 | intervalPLSSearch, multiIntervalPLSSearch | SpectralBandFeatures, PCA | its own model or none | features | refused too | stays refused |
-| intervalPLSSearch, multiIntervalPLSSearch, sportView | VIPSelector, SRSelector | its own model or none | fitted-model | refused too | stays refused |
-| intervalPLSSearch, multiIntervalPLSSearch | ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | features | runs | stays refused |
+| intervalPLSSearch, multiIntervalPLSSearch | ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | features | runs | stays refused |
 | mccvOutlierMap | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | refused too | stays refused |
-| deletionRefit | FoldPLSSelector, VIPSelector, SRSelector | pls, pcr, mlr | fitted-model | refused too | stays refused |
+| deletionRefit | FoldPLSSelector | pls, pcr, mlr | keeps-model | refused too | stays refused |
+| deletionRefit | VIPSelector, SRSelector | pls, pcr, mlr | fitted-model | refused too | stays refused |
 | deletionRefit | FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | runs | stays refused |
 | batchMonitor, selectSamples, preprocess, fitSteps | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, FeatureUnion(y) | its own model or none | no-response | refused too | stays refused |
 | preprocess | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SpectralBandFeatures, SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | preprocess | PCA, ColumnTransformer, FeatureUnion | its own model or none | features | runs | stays refused |
-| sportView | SavGol(samples) | its own model or none | rows | refused too | stays refused |
-| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
+| sportView, domainInvariantPls | SavGol(samples) | its own model or none | samples | refused too | stays refused |
+| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | chain | runs | stays refused |
 | normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
 | domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |

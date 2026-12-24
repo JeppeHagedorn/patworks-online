@@ -375,7 +375,8 @@ its result comes.
 While a button, a link, a checkbox or a chart is pressed (with a finger also a
 field or a list), nothing else is written into the page: the result of a fit, what
 another tab decided, a decision whose log came free, a split applied or left (also
-one refused at the last moment), another file or beer opened, the storage warning and the
+one refused at the last moment), another file or beer opened, a saved analysis (before its
+fit, and once its changes are stored), the storage warning and the
 answers of the cards and of scripts wait until the press is over (`web/press.js`).
 They are written in the click itself, before the button does its work, so *Lock*
 locks the model you then see; a checkbox gets the state you chose, whether you
@@ -925,7 +926,9 @@ spectrum before SNV, a gap). With `onError: "row"`, in every fitted pipeline
 and in `predictPath`, the other rows are predicted as if the bad ones were not
 there; those have NaN (a label is null) and an entry in `failed`. EISC measures
 how flat a spectrum is against the strongest beside it, so it refuses a flat
-one among others and takes it alone, as PATworks does. Errors that are about no
+one among others and takes it alone, as PATworks does. With `onError: "row"`
+such a spectrum fails when it is flat beside one of its own height; one that is
+only much weaker than another (by 1e7 or so) is predicted without it. Errors that are about no
 row, such as another axis, are thrown as before, and so is the option itself
 behind `savgol({ dimension: 1 })`, which works across the rows.
 
@@ -995,7 +998,10 @@ something else than the file says. Two things are read more freely. A view of
 typed; the missing ones are filled in and named in `filled` (`describe()`
 now writes them all). And `recipe()` itself leaves a few options of models out
 at their defaults (`algorithm` of `pls()`, the missing-value options of `pls()`
-and `plsda()`, `pureSpectra` of `cls()` and `pacls()`).
+and `plsda()`, `pureSpectra` of `cls()` and `pacls()`). A recipe is text and
+cannot hold a function: `recipe()` refuses one in `validation` (a scoring of
+your own, a progress callback) or `evaluation` by name; leave it out and say in
+`validation.selection` what it does.
 
 | Code | PATworks' id | When |
 |---|---|---|
@@ -3505,7 +3511,8 @@ a.availability;  // per prediction time: the reference values already usable, an
   up to 200 rows, else 20 interleaved folds); `"resubstitution"` takes the
   ⌈cn⌉-th in-sample distance. PATworks' fallbacks (too few rows for a
   held-out residual; a held-out fit with a degenerate component) are kept,
-  with its warning text in `monitor.warnings`. `compare` gives per spectrum
+  with its warning text in `monitor.warnings`, after the SingletonGroups
+  warning of an EPO or GLSW step. `compare` gives per spectrum
   Q, T² and flags, and per variable the population stability index (PSI,
   smoothed by `pseudoCount`) and the mean shift in calibration SDs, with
   batch flags (`psiThreshold`, `meanShiftThreshold`). The flags are
@@ -6837,6 +6844,8 @@ node tools/check_predict_path.mjs
 node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 node tools/check_combinations.mjs
+node tools/check_held_arguments.mjs
+node tools/check_long_data.mjs
 ```
 
 ```bash
@@ -6934,7 +6943,9 @@ node tools/check_glucose.mjs
   variance of `pls()` with PATworks' values and the Python references, with a
   fit of its own for every count (665 models, bit for bit) and with the page's
   fit, and `onError: "row"` in every model with the prediction of the good rows
-  alone, also behind EISC and arPLS, whose refusals name the spectrum.
+  alone, also behind EISC and arPLS, whose refusals name the spectrum: with
+  spectra 1e-7 to 1e15 times as strong as the others only the flat ones may
+  fail, and four times the flat spectra may take four times the work.
 - `tools/check_one_fit.mjs` compares the page's fit (`analyze()`) with the one
   before `web/fit-core.js` (kept in `tools/page_fit_reference.mjs`, which calls
   the engine itself), on 900 random studies and settings: every value bit for
@@ -6946,6 +6957,17 @@ node tools/check_glucose.mjs
   one: diagnostics describe the model as fitted, calls read their arguments
   when made (while the extras load, and when they refit after an await),
   extras of another build are refused.
+- `tools/check_held_arguments.mjs` calls every function of the API that waits
+  (a fit in each fold, a refit, a file read) twice: once left alone, once with
+  every array, number, text, option and function it was given changed right
+  after the call. Both results must be the same. It also reads the source: a
+  function whose body waits must run on copies, and each that does must have a
+  call in the list.
+- `tools/check_long_data.mjs` gives the validations, searches and diagnostics
+  150,000 rows (and one call 150,000 variables): an array as long as the data
+  spread into the arguments of a function overflows the stack, in Safari from
+  65,536 values. It also reads the source of `web/`: every spread into
+  Math.max, Math.min or push must be in a list with what keeps it short.
 - `tools/check_porting.mjs` checks `docs/PORTING.md`: every public function
   and class of PATworks has one row and every row names one that exists, no
   line of a table is one it cannot read or hides a name in parentheses, its Summary line counts the table's
@@ -7021,7 +7043,7 @@ node tools/check_glucose.mjs
   reason and none is lost; Lock and blind mode off leave their entry also when
   the page is left before the log is free, and wait for a fit under way; and a
   control pressed while a result, another tab's change, a log that comes free (for a
-  decision or a split), another file or a
+  decision or a split), another file, a saved analysis or a
   card's worker would write to the page stays where it is and gets its click.
   With `--commit=<revision>` it runs on the page of an earlier commit, where the
   checks of what was corrected since fail.
@@ -7977,7 +7999,9 @@ identifiers. Indices and fold numbers are 0-based.
   start module's plain preprocessing steps only (no selectors, orthogonal
   filters or the steps of the baselines and smoothers section:
   `patworks:regression:SpectralView`, naming the step), and as in PATworks
-  no filter along the samples (`dimension: 1`); the five pipeline
+  no filter along the samples (`dimension: 1`); di-PLS's `preprocessing`
+  refuses such a filter too, and a step that holds a fitted model
+  (`vipSelector`, `srSelector`), also in a branch, under the same id; the five pipeline
   models take all of them before the model, each refitted per training
   fold. MultiBlockRegressor
   takes an object of named blocks (datasets or `{ X, ids }`) instead of

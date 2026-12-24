@@ -725,7 +725,7 @@ section("3. API contract and timings");
   console.log(`    beer: augment 40 -> 160 rows in ${tAugment.toFixed(1)} ms; SNV + PLS4 RMSEP ${ev.rmse.toFixed(4)} (augmented) vs ${base.rmse.toFixed(4)} (calibration only)`);
   check("augment(): a model fits on the augmented rows", Number.isFinite(ev.rmse));
   const shown = await A.addNoise({ scale: 0.01, seed: 4 }).fitTransform(test);
-  check("transform(dataset): same ids, roles, axis; source records the augmenter", shown.ids.join() === test.ids.join() && shown.axis === test.axis && shown.source.augmentation.steps[0].op === "AddNoise");
+  check("transform(dataset): same ids, roles, axis; source records the augmenter", shown.ids.join() === test.ids.join() && shown.axis.length === test.axis.length && shown.axis.every((v, j) => v === test.axis[j]) && shown.source.augmentation.steps[0].op === "AddNoise");
   // Options are checked at construction, with PATworks' ids.
   await fails("negative scale", () => A.addNoise({ scale: -1 }), "MATLAB:validators:mustBeNonnegative");
   await fails("unknown distribution", () => A.addNoise({ distribution: "uniform" }), "MATLAB:validators:mustBeMember");

@@ -1859,8 +1859,8 @@
     "SPASelector": "b4a032ea !83424b6f ec4741b0 5d4e4339 5d4e4339 73997743 1cece833 20280a2b !65d15034 12cec017 ca45f288 cab0e8b9 3c48b2f1 !cc49695c 8252e021 d245f95d",
     "CovSelSelector": "039149e6 !bec9c2a3 0d15452a !76d7233f !76d7233f !76d7233f 5fb5fb2f !20397490 !65d15034 7605af66 e7d9bf2f !74cbcd39 !749f5cc9 !96b93ddd !ddfecb18 d5908fec",
     "RecursivePLSSelector": "4c048573 !147d0d52 d4b6ec96 !13997d6a !13997d6a !13997d6a 70368351 !bca4ad29 !65d15034 b004d411 b33ca722 !b9239070 !1ae781b0 !96b93ddd !aa808ef5 b8be99de",
-    "VIPSelector": "!3c345800 !513dcbe2 !4595f289 !9a92bc46 !9a92bc46 !9a92bc46 !65a57121 !2febff9e !65d15034 !213dbb2b !2c8f2c86 !552bdf56 f4294f97 !96b93ddd cfbd5799 38f5580d",
-    "SRSelector": "!18318b96 !505b37e2 !ddefd249 !d0cd4546 !d0cd4546 !d0cd4546 !f98fe14f !c42cd13e !65d15034 !0b470ed9 !e8603d46 !b60b1f76 3c48b2f1 !96b93ddd 3af8e777 d4e8fdeb",
+    "VIPSelector": "!3c345800 !6bff52a1 !4595f289 !9a92bc46 !9a92bc46 !9a92bc46 !65a57121 !2febff9e !e17c9d82 !213dbb2b !2c8f2c86 !552bdf56 f4294f97 !96b93ddd cfbd5799 38f5580d",
+    "SRSelector": "!18318b96 !b63ecfe7 !ddefd249 !d0cd4546 !d0cd4546 !d0cd4546 !f98fe14f !c42cd13e !ad41c28c !0b470ed9 !e8603d46 !b60b1f76 3c48b2f1 !96b93ddd 3af8e777 d4e8fdeb",
     "OSC": "addbb2f4 ef0da74f 11684c83 !5d2413f7 !5d2413f7 !5d2413f7 52182350 !9a9fb573 6267eb1b f23e4f18 e93bc935 !fb4fd4e3 !97e859e7 !ab10f6e3 !8b6a9adc 80fd661a",
     "OPLSFilter": "1b1b632c 4ad2441e d0671d92 !d77346b6 !d77346b6 !d77346b6 d05b894a !bf02ccc6 7101d9b6 ec28748b 86f1b248 !839c297c !d62675f8 !ab10f6e3 !738ab1d5 41883252",
     "DirectOrthogonalization": "6f85921f 79ed0d19 a52ed460 !ab6d207c !ab6d207c !ab6d207c ef0cf897 !37c27b40 dbf6f56b 01cbfd0e 7482ae1a !62000056 !00bf5f8a !ab10f6e3 !bce78001 edc6c3f0",
@@ -1875,7 +1875,7 @@
     "ColumnTransformer": "8e418c30 3f88a77f 17b190be ef1edf1e ef1edf1e 70ea0959 b45d0520 3bb178cc !486ae723 48070b75 e42f9123 bea01beb aea13116 !3048137e 7d9fdb07 050ea9b6",
     "FeatureUnion": "cc2fa949 !8f63f73f e2dd4116 026883d5 026883d5 571b1cf3 4de3024b 2e4dccb3 !e40ab94d 5f91ce32 2123ad71 0cd43d66 bc904087 !e98a9546 492c17c1 99f2d30e",
     "FeatureUnion(y)": "56f037c2 !8a422488 a9a1bc6a !f1c1d748 !f1c1d748 !f1c1d748 0544c4a2 !97816c83 !e40ab94d 9d5621b7 92f7f4fe !98c9f2ce !7905023e !43b99d11 !6f9812b7 9ab780ed",
-    "FeatureUnion(VIPSelector)": "!37217b67 !4c2cdf57 !53e6f3f8 !419af96b !419af96b !419af96b !314f0e74 !0b94b6f1 !e40ab94d !ed73c6da !733016b9 !77db928d f4294f97 !98416b76 cfbd5799 38f5580d",
+    "FeatureUnion(VIPSelector)": "!37217b67 !f0719754 !53e6f3f8 !419af96b !419af96b !419af96b !314f0e74 !0b94b6f1 !8f87be43 !ed73c6da !733016b9 !77db928d f4294f97 !98416b76 cfbd5799 38f5580d",
     "Augment": "!224bc951 !224bc951 !224bc951 !5ff7042d !5ff7042d !5ff7042d !16aa3205 !420a0234 !d4ed45a9 !224bc951 !224bc951 !5d3e2973 !136f31be !5fdebd7b !e1d25d43 !c3568f15"
    }
   },
@@ -2910,11 +2910,6 @@
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: MCUVESelector is not available in a discriminantAnalysis() pipeline: it learns which variables to keep from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels (PATworks refuses text labels as its response), so here it would select from the dataset's reference values, which the classifier never sees. Use spaSelector (it learns no response), or select the variables first (carsSelect, mcuveSelect, covSel or recursivePLS on a response you choose) and keep them with selectFeatures. (patworks:modelSelection:NoSuccessfulCandidates)"
   },
-  "4c2cdf57": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": "patworks:modelSelection:FeatureIdentity",
-   "message": "Branch \"held\": VIPSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
-  },
   "4d08f41e": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -2965,20 +2960,10 @@
    "id": "patworks:estimator:FeatureMismatch",
    "message": "Training rows without r 0: Pure spectra must match the measured variable width. (patworks:estimator:FeatureMismatch) {\"id\":\"patworks:estimator:FeatureMismatch\"}"
   },
-  "505b37e2": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": "patworks:modelSelection:FeatureIdentity",
-   "message": "SRSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
-  },
   "5126ef3e": {
    "code": "CV_FAILED",
    "id": null,
    "message": "Branch \"b\": Every model and pipeline step must be unfitted before cross-validation: SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Use FoldPLSSelector, which is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
-  },
-  "513dcbe2": {
-   "code": "UNSUPPORTED_PIPELINE",
-   "id": "patworks:modelSelection:FeatureIdentity",
-   "message": "VIPSelector selects variables from the data, so it chooses different variables in each replicate; the bootstrap needs the same variables in every replicate (fix the variables first, e.g. selectFeatures with the columns it chose). (patworks:modelSelection:FeatureIdentity)"
   },
   "515af68e": {
    "code": "TRANSFORM_FAILED",
@@ -3159,6 +3144,11 @@
    "code": "NO_SUCCESSFUL_CANDIDATES",
    "id": "patworks:modelSelection:NoSuccessfulCandidates",
    "message": "All 1 candidates failed. First failure [UNSUPPORTED_PIPELINE]: OPLSFilter is not available in discriminantAnalysis(): it learns its directions from a numeric response, and a discriminantAnalysis() pipeline is fitted on class labels. EPO and GLSW (which learn no response) may stay; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with pls(), pcr(), mlr(), knnRegression(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls() or pacls(), with fit, predict, crossValidate, gridSearch, permutationTest and nestedValidate. (patworks:modelSelection:NoSuccessfulCandidates)"
+  },
+  "6bff52a1": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "VIPSelector is not available in bootstrapPLS: it holds a PLS model fitted on all its data, so every replicate would use a selection that has seen the rows it leaves out, and the intervals would not show how uncertain that selection is. To take the variables as given, keep them with selectFeatures."
   },
   "6c70a548": {
    "code": "INVALID_STEP",
@@ -3530,6 +3520,11 @@
    "id": "patworks:modelSelection:Preprocessing",
    "message": "Branch \"scores\": pca() before the model is not available in bootstrapPLS: its components turn from replicate to replicate, so the loadings after it cannot be compared; the bootstrap aligns the components of the model itself. Leave pca() out, or bootstrap it with bootstrapPCA. (patworks:modelSelection:Preprocessing)"
   },
+  "8f87be43": {
+   "code": "INVALID_OPTION",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Branch \"held\": Every step before intervalPLSSearch() must be unfitted: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Leave it out: the search chooses the variables. (patworks:modelSelection:FittedTemplate)"
+  },
   "900bae46": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3730,6 +3725,11 @@
    "id": null,
    "message": "SNV is undefined for flat spectra: r 35. {\"ids\":[\"r 35\"]}"
   },
+  "ad41c28c": {
+   "code": "INVALID_OPTION",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every step before intervalPLSSearch() must be unfitted: SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Leave it out: the search chooses the variables. (patworks:modelSelection:FittedTemplate)"
+  },
   "aec323e6": {
    "code": "FLAT_SPECTRUM",
    "id": null,
@@ -3809,6 +3809,11 @@
    "code": "UNSUPPORTED_PIPELINE",
    "id": "patworks:modelSelection:FittedTemplate",
    "message": "Every model and pipeline step must be unfitted in batchMonitor(): SRSelector holds a PLS model fitted on all its data, so its selection would see the held-out or calibration rows. Use spaSelector, which learns no response and is refitted on each training fold. (patworks:modelSelection:FittedTemplate)"
+  },
+  "b63ecfe7": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "SRSelector is not available in bootstrapPLS: it holds a PLS model fitted on all its data, so every replicate would use a selection that has seen the rows it leaves out, and the intervals would not show how uncertain that selection is. To take the variables as given, keep them with selectFeatures."
   },
   "b7c8aace": {
    "code": "INVALID_OPTION",
@@ -4195,6 +4200,11 @@
    "id": null,
    "message": "EISC learns from a numeric response, and a simca() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
   },
+  "e17c9d82": {
+   "code": "INVALID_OPTION",
+   "id": "patworks:modelSelection:FittedTemplate",
+   "message": "Every step before intervalPLSSearch() must be unfitted: VIPSelector holds a PLS model fitted on all its data, so its selection would see the held-out rows. Leave it out: the search chooses the variables. (patworks:modelSelection:FittedTemplate)"
+  },
   "e1d25d43": {
    "code": "UNSUPPORTED_PIPELINE",
    "id": null,
@@ -4354,6 +4364,11 @@
    "code": "INVALID_STEP",
    "id": null,
    "message": "EISC learns from a numeric response, and a knn() pipeline is fitted on class labels (PATworks refuses text labels as EISC's and OPLEC's response); use it in a regression pipeline, or give EISC constituentSpectra."
+  },
+  "f0719754": {
+   "code": "UNSUPPORTED_PIPELINE",
+   "id": null,
+   "message": "Branch \"held\": VIPSelector is not available in bootstrapPLS: it holds a PLS model fitted on all its data, so every replicate would use a selection that has seen the rows it leaves out, and the intervals would not show how uncertain that selection is. To take the variables as given, keep them with selectFeatures."
   },
   "f1c1d748": {
    "code": "UNSUPPORTED_PIPELINE",

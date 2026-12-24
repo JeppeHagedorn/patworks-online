@@ -6,6 +6,7 @@
 // report) exactly as patworks.js does; this file draws, tabulates, writes the
 // code and the exports, and checks the page against the public API.
 
+import { greatest, least } from "./fit-core.js";
 import { Chart, marker, padded, readTheme } from "./plot.js";
 import { thresholdRanges, parseClasses, oneLine } from "./analysis.js";
 import { runShownCode } from "./script-cell.js";
@@ -544,7 +545,7 @@ export function attachClassView(host) {
     const cx = Array.from({ length: C().model.length }, (_, k2) => C().centroids[k2 * w]);
     const cy = Array.from({ length: C().model.length }, (_, k2) => (w > 1 ? C().centroids[k2 * w + 1] : 0));
     const finite = (values) => values.filter(Number.isFinite);
-    const span = (list) => padded(Math.min(...list), Math.max(...list), 0.08);
+    const span = (list) => padded(least(list), greatest(list), 0.08);
     scoresChart.setDomain(span(finite([...sets.flatMap((s) => Array.from(points[s].x)), ...cx])), span(finite([...sets.flatMap((s) => Array.from(points[s].y)), ...cy])));
   }
 
