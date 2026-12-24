@@ -1329,6 +1329,51 @@ section("the recipes kept beside the log", async () => {
   check("... and before the page is left, where nothing was drawn again; nothing new is logged", [await kept(page), await log(page)], [[["once more.json", 6]], was]);
   await context.close();
 
+  // It waits for room beside a log entry of another study: little room is made, and that is the entry's.
+  const waiting = large(8, 3);
+  [page, locked, context] = await lock(waiting, "waits.json");
+  await page.evaluate(() => (document.getElementById("curation-form-panel").open = true));
+  for (const id of ["C4", "C6", "C8"]) {
+    await exclude(page, id, "a long reason to take some room in the log of this study");
+    await page.locator(`#curation-list button[data-key="restore:${id}"]`).click();
+    await page.waitForFunction(() => !globalThis.patworksPage.state().excluded.length);
+    await idle(page);
+  }
+  const itsRoom = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(":recipes:v1")).reduce((sum, [key, value]) => sum + key.length + value.length, 0));
+  await openCsv(page, csv(), "other.csv");
+  await click(page, "blind");
+  await click(page, "reveal");
+  await choose(page, "lv", "2");
+  const entries = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => /:csv.*:logs:v4$/.test(key)).map(([, value]) => JSON.parse(value).exposures.map(({ model }) => /\d+ LV/.exec(model)[0])));
+  await fill(true);
+  await choose(page, "lv", "7");
+  const before = await entries();
+  await click(page, "study-beer");
+  await lose();
+  await openRecipe(page, waiting, "waits.json");
+  const without = await kept(page);
+  // Once the summary is stored there is room for the recipe, and a little more.
+  await page.evaluate((room) => {
+    const total = () => Object.entries(localStorage).reduce((sum, [key, value]) => sum + key.length + value.length, 0);
+    let limit = 0;
+    Storage.prototype.setItem = function (key, value) {
+      const summary = !limit && key === "patworks-online:beer:logs:v4" && value.includes('"action":"summary"');
+      if (this === localStorage && !summary && total() - (this.getItem(key)?.length ?? -key.length) + value.length > limit) throw new DOMException("full", "QuotaExceededError");
+      globalThis.setItem.call(this, key, value);
+      if (summary) limit = total() + room + 100;
+    };
+  }, itsRoom);
+  await choose(page, "pc-x", "3");
+  const whileFull = await kept(page);
+  await page.locator("#storage-warning button", { hasText: "summarise this study's logs" }).click();
+  await click(page, "ask-yes");
+  await page.waitForFunction(() => /log entries are summarised/.test(document.getElementById("curation-status").textContent), null, { timeout: 20000 });
+  check("a recipe and a log entry of another study wait for room, and there is not enough for both: the entry is stored", [before, without, whileFull, await entries(), await kept(page)], [[["10 LV", "2 LV"]], [], [], [["10 LV", "2 LV", "7 LV"]], []]);
+  await fill(false);
+  await choose(page, "pc-x", "1");
+  check("... and the recipe once there is room for it too", await kept(page), [["waits.json", 3]]);
+  await context.close();
+
   // Every logged model asks for its recipe at every redraw: a large one is read, and checked against its digest, once.
   context = await newContext();
   await context.addInitScript(() => {

@@ -1663,7 +1663,6 @@ function roomFreed(message) {
   refusedForSpace = false;
   roomWanted = null;
   saveNow();
-  keepWaiting();
   // Writes of other studies that failed earlier (this page's memory of them): again, now.
   for (const key of [...failedWrites.keys()]) {
     const studyKey = /^patworks-online:(.+):logs:v4$/.exec(key)?.[1];
@@ -1679,6 +1678,7 @@ function roomFreed(message) {
     const owed = owedBlind.get(studyKey)?.length ?? 0;
     if (writeRecord(withBlindState(studyKey, stored, base), studyKey)) settleBlind(studyKey, owed);
   }
+  keepWaiting(); // (last: what the logs need of the room is theirs)
   showStorageWarning();
   updateBlind();
   curationStatus(message);
