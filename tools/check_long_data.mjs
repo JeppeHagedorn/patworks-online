@@ -195,6 +195,7 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
     "step.steps": "the steps of a chain",
   },
+  "stages.js": { children: "the parts of an element, as written there", items: "the stages of a group", "tabs.values()": "the groups of the stages", "lists.values()": "the groups of the stages" },
 };
 /** Functions whose arguments are few whatever the data: what they take. */
 const FEW = { pipeline: "the steps of a pipeline", padded: "a range: two ends", axisRange: "a range: two ends", axis: "a range: two ends", spacing: "a range: two ends", range: "a range: two ends", AsyncFunction: "the names a script can use" };

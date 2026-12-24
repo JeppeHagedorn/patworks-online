@@ -5,7 +5,11 @@
 // 1024 px, with no number field cutting off its value. tools/check_page.mjs
 // and check_monitor_page.mjs check far more, in Chromium.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_page_core.mjs [--browser=webkit] [--without-field-sizing]
+//   NODE_PATH=$(npm root -g) node tools/check_page_core.mjs [--browser=webkit] [--without-field-sizing] [--view=stages]
+//
+// --view=stages: the same checks with the page in stages (page_stages.mjs):
+// each control is used in a stage that has it, and the fields are measured in
+// every stage. What the stages have of their own is in check_stages.mjs.
 //
 // --without-field-sizing: the same checks with style sheets in which the
 // browser does not know CSS field-sizing (Safari before 26.2). In either mode
@@ -21,8 +25,9 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browserName, launchBrowser, root, servePage } from "./page_browser.mjs";
+import { inStages } from "./page_stages.mjs";
 import { applySplitCard, idle, openPage } from "./saved_analyses.mjs";
-import { answered, pressWhile } from "./presses.mjs";
+import { WIDE_LETTERS, answered, movedByResults, pressWhile, resized } from "./presses.mjs";
 
 let failures = 0;
 const check = (what, actual, wanted) => {
@@ -32,7 +37,7 @@ const check = (what, actual, wanted) => {
 };
 
 const fieldSizing = !process.argv.includes("--without-field-sizing");
-const mode = `${browserName}${fieldSizing ? "" : ", without field-sizing"}`;
+const mode = `${browserName}${fieldSizing ? "" : ", without field-sizing"}${inStages ? ", in stages" : ""}`;
 const { origin, close } = await servePage({ fieldSizing });
 const browser = await launchBrowser();
 const errors = [];
@@ -403,30 +408,44 @@ const fitted = async (target) => {
     check("fields: each takes the width of its value once it is left", never, []);
   }
 };
-// Every number field in view: is its text wider than the field? And does the page scroll sideways?
+// Every number field in view: is its text wider than the field? And does the page scroll sideways? (In stages: those of each stage.)
 const fields = (target) =>
   target.evaluate(() => {
-    const shown = [...document.querySelectorAll('input[type="number"]')].filter((field) => field.offsetParent && field.getBoundingClientRect().width);
-    // With 2 px less inside than it has: the caret takes one in WebKit.
-    const withLess = (field) => {
-      const { cssText } = field.style;
-      const width = `${field.getBoundingClientRect().width}px`;
-      const padding = parseFloat(getComputedStyle(field).paddingRight);
-      for (const [name, value] of [["field-sizing", "fixed"], ["width", width], ["min-width", width], ["max-width", width], ["padding-right", `${padding + 2}px`]]) field.style.setProperty(name, value, "important");
-      const cut = field.scrollWidth > field.clientWidth;
-      field.style.cssText = cssText;
-      return cut;
+    const measure = () => {
+      const shown = [...document.querySelectorAll('input[type="number"]')].filter((field) => field.offsetParent && field.getBoundingClientRect().width);
+      // With 2 px less inside than it has: the caret takes one in WebKit.
+      const withLess = (field) => {
+        const { cssText } = field.style;
+        const width = `${field.getBoundingClientRect().width}px`;
+        const padding = parseFloat(getComputedStyle(field).paddingRight);
+        for (const [name, value] of [["field-sizing", "fixed"], ["width", width], ["min-width", width], ["max-width", width], ["padding-right", `${padding + 2}px`]]) field.style.setProperty(name, value, "important");
+        const cut = field.scrollWidth > field.clientWidth;
+        field.style.cssText = cssText;
+        return cut;
+      };
+      const pen = document.createElement("canvas").getContext("2d");
+      const hides = (select) => {
+        const style = getComputedStyle(select);
+        pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        pen.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
+        return pen.measureText(select.selectedOptions[0]?.text ?? "").width > select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      };
+      const selects = [...document.querySelectorAll("select")].filter((select) => select.offsetParent && select.getBoundingClientRect().width);
+      return { tight: shown.filter(withLess).map((field) => `${field.id} ${field.value}`), hidden: selects.filter(hides).map((select) => select.id), shown: shown.map((field) => field.id), cut: shown.filter((field) => field.scrollWidth > field.clientWidth).map((field) => `${field.id} ${field.value}`), sideways: document.documentElement.scrollWidth > innerWidth };
     };
-    const pen = document.createElement("canvas").getContext("2d");
-    const hides = (select) => {
-      const style = getComputedStyle(select);
-      pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      pen.letterSpacing = style.letterSpacing === "normal" ? "0px" : style.letterSpacing;
-      return pen.measureText(select.selectedOptions[0]?.text ?? "").width > select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    };
-    const selects = [...document.querySelectorAll("select")].filter((select) => select.offsetParent && select.getBoundingClientRect().width);
-    return { tight: shown.filter(withLess).map((field) => `${field.id} ${field.value}`), hidden: selects.filter(hides).map((select) => select.id), count: shown.length, cut: shown.filter((field) => field.scrollWidth > field.clientWidth).map((field) => `${field.id} ${field.value}`), sideways: document.documentElement.scrollWidth > innerWidth };
+    const all = globalThis.staged ? globalThis.staged.inEach(measure) : [measure()];
+    const each = (what) => [...new Set(all.flatMap((one) => one[what]))];
+    return { tight: each("tight"), hidden: each("hidden"), count: each("shown").length, cut: each("cut"), sideways: all.some((one) => one.sideways) };
   });
+/** How far down the buttons that exclude stand, wherever the page is scrolled to. (In stages, beside the plot: in the column of the settings, which scrolls by itself.) */
+const excludeAt = async (target, ids = ["exclude-id-button"]) => {
+  if (inStages) await target.evaluate(() => globalThis.staged.go("model")); // (always the same stage: the one with the tiles, which say more or less with each result)
+  return target.evaluate((list) => {
+    const side = document.querySelector(".side");
+    const top = getComputedStyle(side).position === "fixed" ? side.getBoundingClientRect().y - side.scrollTop : document.querySelector("main").getBoundingClientRect().y;
+    return list.map((id) => Math.round(document.getElementById(id).getBoundingClientRect().y - top));
+  }, ids);
+};
 /** What makes the page scroll sideways, for the log: what ends past the right edge, and the innermost element without which it would not scroll (WebKit also counts what is clipped). */
 const culprits = (target) =>
   target.evaluate(() => {
@@ -444,8 +463,6 @@ const culprits = (target) =>
     for (let next = inner; next; next = [...inner.children].find(without)) inner = next;
     return `scroll width ${document.documentElement.scrollWidth} px of ${innerWidth}; past the edge: ${past.slice(0, 12).join(", ") || "nothing"}; innermost cause: ${name(inner)}`;
   });
-// Letters (and digits) about 10 % wider, as another browser's or device's font may have them.
-const WIDE_LETTERS = "* { letter-spacing: 0.06em !important }";
 // A larger text size: on an iPad, Safari's page zoom leaves a narrower page
 // (tried as one here), other browsers and settings enlarge the text alone.
 const LARGE_TEXT = "body { font-size: 28px } .inline-field, .inline-field input, .inline-field select, .mon-field { font-size: 26px !important }";
@@ -618,8 +635,8 @@ for (const path of ["", "monitor.html"]) {
     const values = await target.evaluate((list) => list.map((id) => document.getElementById(id).value), ids);
     for (const width of sizes) {
       for (const wider of [false, true]) {
-        await target.setViewportSize({ width, height: 1000 });
         await target.evaluate((on) => void (document.getElementById("wide-letters").media = on ? "" : "not all"), wider);
+        await resized(target, { width, height: 1000 });
         for (const id of ids) {
           await target.evaluate((name) => globalThis.typing.begin(name), id);
           await target.keyboard.type(id === "cv-seed" ? "4294967295" : "-12500.125");
@@ -637,13 +654,22 @@ for (const path of ["", "monitor.html"]) {
     }
   };
   const inView = () => target.evaluate(() => [...document.querySelectorAll('input[type="number"]')].filter((field) => field.offsetParent && !field.disabled).map((field) => field.id));
+  /** Every field not typed into yet that is on screen, in stages in each of them. */
+  const sweepAll = async () => {
+    const stages = inStages && !path ? await target.evaluate(() => globalThis.staged.inEach(() => document.documentElement.dataset.stage)) : [null];
+    for (const stage of stages) {
+      if (stage) await target.evaluate((name) => globalThis.staged.go(name), stage);
+      const ids = (await inView()).filter((id) => !typedInto.has(id));
+      if (ids.length) await sweep(ids, SIZES);
+    }
+  };
   const SIZES = [744, 768, 820, 1024];
   await target.evaluate(() => document.querySelectorAll('input[type="number"]').forEach((field) => (field.disabled = false)));
-  await sweep(await inView(), SIZES);
+  await sweepAll();
   if (!path) {
     for (const [select, value] of second) await target.selectOption(select, value);
     await atRest(target);
-    await sweep((await inView()).filter((id) => !typedInto.has(id)), SIZES);
+    await sweepAll();
   }
   const all = await target.evaluate(() => [...document.querySelectorAll('input[type="number"]')].map((field) => field.id));
   check(`fields: ${path || "index.html"}: a long value typed into each of its ${all.length} number fields moves nothing, at ${SIZES.join(", ")} px, also with letters 10 % wider`, [all.filter((id) => !typedInto.has(id)), moved.length, moved.slice(0, 12)], [[], 0, []]);
@@ -692,19 +718,32 @@ for (const path of ["", "monitor.html"]) {
   await target.evaluate(() => (document.getElementById("curation-form-panel").open = true));
   const WIDTHS = [320, 375, 507, 639, 694, 744, 768, 820, 1024, 1194];
   const places = new Map();
-  for (const [select, value] of [["#lv", "4"], ["#lv", "1"], ["#lv", "10"], ["#cv-method", "contiguous"], ["#cv-method", "loo"], ["#model", "pcr"], ["#lv", "auto"]]) {
-    await target.selectOption(select, value);
-    await idle(target);
+  /** `of`: the change whose places are compared with each other ("": with those of all changes). */
+  const measure = async (of) => {
     for (const wider of [false, true]) {
       const style = wider ? await target.addStyleTag({ content: WIDE_LETTERS }) : null;
       for (const width of wider ? WIDTHS.filter((w) => w >= 744) : WIDTHS) {
         await target.setViewportSize({ width, height: 1000 });
-        const y = await target.evaluate(() => ["exclude-id-button", "exclude-range-button"].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().y - document.querySelector("main").getBoundingClientRect().y - document.getElementById("prep-summary").offsetHeight)).join());
-        const key = `${width}${wider ? ", wide letters" : ""}`;
+        const summary = await target.evaluate(() => document.getElementById("prep-summary").offsetHeight);
+        const y = (await excludeAt(target, ["exclude-id-button", "exclude-range-button"])).map((at) => at - summary).join();
+        const key = `${of}${width}${wider ? ", wide letters" : ""}`;
         places.set(key, (places.get(key) ?? new Set()).add(y));
       }
       await style?.evaluate((node) => node.remove());
     }
+  };
+  for (const [select, value] of [["#lv", "4"], ["#lv", "1"], ["#lv", "10"], ["#cv-method", "contiguous"], ["#cv-method", "loo"], ["#model", "pcr"], ["#lv", "auto"]]) {
+    // In stages the plot stands above the buttons where the page is narrow, and its title is that of the model chosen: a press on
+    // the model may move them, its result may not. So the two places are before and after the result of the same change.
+    const of = inStages ? `${select} ${value}, ` : "";
+    if (inStages) await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+    await target.selectOption(select, value);
+    if (inStages) {
+      await measure(of);
+      await target.evaluate(() => globalThis.patworksPage.slowWorker());
+    }
+    await idle(target);
+    await measure(of);
   }
   check(`layout: no result moves the buttons that exclude, once locked, from ${WIDTHS[0]} to ${WIDTHS.at(-1)} px (iPad widths also with letters 10 % wider)`, [...places].filter(([, ys]) => ys.size > 1).map(([key, ys]) => [key, ...ys]), []);
   check("layout: ... and the log shows its latest entry", await target.evaluate(() => { const list = document.getElementById("blind-log-list"); const last = list.lastElementChild.getBoundingClientRect(); const box = list.getBoundingClientRect(); return [list.children.length >= 6, last.bottom <= box.bottom + 1]; }), [true, true]);
@@ -786,7 +825,7 @@ for (const path of ["", "monitor.html"]) {
       const at = [];
       for (const width of WIDTHS) {
         await target.setViewportSize({ width, height: 1000 });
-        at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y)));
+        at.push(...(await excludeAt(target)));
       }
       await style?.evaluate((node) => node.remove());
       return at;
@@ -857,11 +896,16 @@ for (const path of ["", "monitor.html"]) {
   const typeAndExclude = async (target, id, field, value, at) => {
     await target.selectOption("#exclude-id", id);
     await target.focus(field);
+    // (In stages the field can be in another one: going back to Exclude leaves it, and starts the fit whose result is to come during the press.)
+    if (inStages) await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
     await target.keyboard.press("ControlOrMeta+A");
     await target.keyboard.type(value);
     await target.evaluate(() => document.getElementById("exclude-id-button").scrollIntoView({ block: "center" }));
     const { posted } = await target.evaluate(() => globalThis.patworksPage.engine());
-    const pressed = await pressWhile(target, "#exclude-id-button", () => answered(target, posted), { y: at });
+    const pressed = await pressWhile(target, "#exclude-id-button", async () => {
+      if (inStages) await target.evaluate(() => globalThis.patworksPage.slowWorker());
+      await answered(target, posted);
+    }, { y: at });
     await idle(target);
     return [pressed, await target.evaluate(() => globalThis.patworksPage.state().excluded.map((entry) => entry.id))];
   };
@@ -902,7 +946,7 @@ for (const path of ["", "monitor.html"]) {
     await idle(target);
     const heights = [];
     const before = await target.textContent("#tile-rmsep-note");
-    const height = () => target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y));
+    const height = async () => (await excludeAt(target))[0];
     await target.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
     await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
     await target.selectOption("#lv", "10");
@@ -930,7 +974,7 @@ for (const path of ["", "monitor.html"]) {
     const at = [];
     for (const width of WIDTHS) {
       await target.setViewportSize({ width, height: 1000 });
-      at.push(await target.evaluate(() => Math.round(document.getElementById("exclude-id-button").getBoundingClientRect().y - document.querySelector(".tiles").parentElement.getBoundingClientRect().y)));
+      at.push(...(await excludeAt(target)));
     }
     return at;
   };
@@ -1070,6 +1114,27 @@ for (const path of ["", "monitor.html"]) {
   await target.goto(origin);
   await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
   check("layout: at half of 768 px (a page zoom of 200 %) no number field cuts off its value", (await fields(target)).cut, []);
+  await context.close();
+}
+
+{
+  // What a result writes has its room before it comes: a control under a finger stays there. (The cards at the foot are
+  // open; the Calibration/test split card is closed: what its picture moves in it is not looked at.)
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(origin);
+  await target.waitForFunction(() => globalThis.patworksPage?.engine().worker && !document.body.dataset.busy, null, { timeout: 60000 });
+  await target.evaluate(() => ["curation-form-panel", "checks-panel", "transfer-panel"].forEach((id) => (document.getElementById(id).open = true)));
+  await target.waitForFunction(() => /^Checks the model/.test(document.getElementById("checks-model").textContent) && /^Transfers the model/.test(document.getElementById("transfer-model").textContent), null, { timeout: 60000 });
+  // The words that hold a text's room are of the same letters as the text: others would take another line at some widths.
+  const letters = await target.evaluate(() => {
+    const look = (element, part) => ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "lineHeight"].map((name) => getComputedStyle(element, part)[name]).join();
+    const pairs = [...document.querySelectorAll(".room")].map((room) => [[...room.children].find((one) => !one.dataset.room), [...room.children].find((one) => one.dataset.room)]).filter(([text, held]) => text && held);
+    return [pairs.length > 15, pairs.filter(([text, held]) => look(text) !== look(held, "::before")).map(([text]) => text.id || text.className)];
+  });
+  check("layout: the room of a text is kept by words of the same letters", letters, [true, []]);
+  const moved = await movedByResults(target);
+  check("layout: no result of 14 changes of settings moves a control or a plot, at 375 to 1194 px, also with wider letters", [moved.length, moved.slice(0, 5)], [0, []]);
   await context.close();
 }
 

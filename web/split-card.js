@@ -55,6 +55,8 @@ function build(body) {
       ]),
       check("split-scale", "Scale each variable"),
       element("button", { type: "button", id: "split-preview", text: "Preview" }),
+      // (What Preview brings stands far below, after the rules. Its place is kept, so that it moves nothing.)
+      element("button", { type: "button", id: "split-see", class: "unseen", text: "See the proposal" }),
     ]),
     element("p", {
       class: "hint",
@@ -73,7 +75,7 @@ function build(body) {
     }),
     element("p", { class: "hint", id: "split-previewed", "aria-live": "polite" }),
     element("p", { class: "split-warning", id: "split-file-blind", hidden: true }),
-    element("div", { id: "split-proposal", hidden: true }, [
+    element("div", { id: "split-proposal", tabIndex: -1, hidden: true }, [
       element("p", { id: "split-from" }),
       element("canvas", { class: "split-plot", id: "split-plot", role: "img", "aria-label": "PCA scores of every row, marked by the proposed role" }),
       element("p", { id: "split-counts", "aria-live": "polite" }),
@@ -198,6 +200,7 @@ export function attachSplitCard(host) {
   function showProposal(s) {
     const box = $("split-proposal");
     box.hidden = !proposal;
+    $("split-see").classList.toggle("unseen", !proposal);
     if (!proposal) return;
     const { def } = proposal;
     const nTest = def.testIds.length;
@@ -262,9 +265,9 @@ export function attachSplitCard(host) {
     $("split-seen-text").textContent =
       (s.seenTrue
         ? "Test results of this file have been seen in this browser (on screen, here or in another tab, or in a blind-mode log of the file or one of its splits). " +
-          "Choosing the split again after seeing them flatters the model. It can still be done, on the record: the split's logs mark it as changed after test results were seen, and so does Calibration/test, in red."
+          "Choosing the split again after seeing them flatters the model. It can still be done, on the record: the split's logs mark it as changed after test results were seen, and the page says so in red."
         : "A split of this file was chosen here before, so its test results may have been seen. Choosing again can still be done, on the record: " +
-          "the split's log marks it as chosen again after an earlier split, and so does Calibration/test, in red.");
+          "the split's log marks it as chosen again after an earlier split, and the page says so in red.");
     $("split-previewed").textContent = s.previewed ? `${s.previewed} distinct split${s.previewed > 1 ? "s" : ""} of this file previewed in this browser so far.` : "";
     const fileBlind = $("split-file-blind");
     fileBlind.hidden = !s.fileBlind;
@@ -352,6 +355,7 @@ export function attachSplitCard(host) {
   }
 
   $("split-preview").addEventListener("click", preview);
+  $("split-see").addEventListener("click", () => host.bringUp($("split-proposal")));
   $("split-apply").addEventListener("click", () => {
     if (!proposal) return;
     const { def, file } = proposal;

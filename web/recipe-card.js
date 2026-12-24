@@ -19,6 +19,7 @@
 
 import { declared, planOf as contractOf } from "./contract.js";
 import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, plainWords, preprocessAxisProblem, preprocessToken } from "./analysis.js";
+import { placeOf } from "./page-state.js";
 
 /** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
@@ -188,7 +189,7 @@ export function recipeOf(r, name, here, host) {
     const does = declared(step);
     const named = `Step ${k + 1} (${step.op})`;
     if (does.mixesRows) outside(`${named} works across the samples, so what it makes of one depends on the others. The page has no such step.`);
-    if (does.rows.length && !here.groups) outside(`${named} needs the batch of every sample, and ${here.name} has no batches here. They can be set under Cross-validation.`);
+    if (does.rows.length && !here.groups) outside(`${named} needs the batch of every sample, and ${here.name} has no batches here. They can be set under ${placeOf("Cross-validation")}.`);
   }
   let why = "";
   try {
@@ -289,7 +290,7 @@ function designOf(r, same, here, { limits, batchDesign }) {
   const asked = paged ? v.unit : UNIT_OF[r.evaluation.weighting] === "row" ? null : UNIT_OF[r.evaluation.weighting];
   const unit = ["batch", "row", "mean"].includes(asked) ? { batchUnit: asked, batchUnitOf: null } : {};
   if (!here.batches) {
-    if (whole) notes.push(`It keeps batches whole, and ${here.name} has no batches here: single rows are left out instead, so the error can be too low for a new batch. Batches can be set under Cross-validation.`);
+    if (whole) notes.push(`It keeps batches whole, and ${here.name} has no batches here: single rows are left out instead, so the error can be too low for a new batch. Batches can be set under ${placeOf("Cross-validation")}.`);
     return { settings, reason: null, notes, unused };
   }
   if (same && paged && !whole) {
@@ -312,7 +313,7 @@ function classesOf(r, same, here, notes) {
     const theirs = named({ name: def.from, unit: def.unit }, "a reference value without a name");
     if (!here.response) no(`Its classes are cut points on ${theirs}, and ${here.name} has no numeric reference values.`);
     if (!same && (nameKey(def.from) !== nameKey(here.response.name) || unitKey(def.unit) !== unitKey(here.response.unit))) {
-      no(`Its classes are cut points on ${theirs}, and the reference value here is ${named(here.response)}. Choose the classes here by hand, under Classes.`);
+      no(`Its classes are cut points on ${theirs}, and the reference value here is ${named(here.response)}. Choose the classes here by hand, under ${placeOf("Classes")}.`);
     }
     return token;
   }
@@ -505,8 +506,8 @@ export function attachRecipeCard(host) {
     drawState();
   }
 
-  /** Open the recipe in `file`. Refused, not fitted or stopped: everything stays as it was, and the status line says why. */
-  async function open(file) {
+  /** Open the recipe in `file`. Refused, not fitted or stopped: everything stays as it was, and the status line says why. `begins`: called once the card is there and its model is being fitted. */
+  async function open(file, begins = () => {}) {
     const name = host.clipped(host.nameOf(file), 80);
     const not = (why, more = "") => say(`${name} was not opened: ${why.replace(/^[A-Z](?=[a-z]* )/, (c) => c.toLowerCase())}${/[.!?]$/.test(why) ? "" : "."}${more} Nothing changed.`);
     if (file.size > MAX_BYTES) return not(`it is ${(file.size / 1e6).toFixed(0)} MB, and a recipe is far smaller.`);
@@ -525,6 +526,7 @@ export function attachRecipeCard(host) {
     const before = current;
     say(`Fitting the model of ${name}…`);
     draw({ name, digest, text: "Fitting its model…", notes: [], fitting: true });
+    begins();
     let done;
     try {
       done = await host.change({
@@ -543,7 +545,7 @@ export function attachRecipeCard(host) {
     const model = host.model();
     // (Settings changed while it was fitted can have put the controls, or nothing of it, in its place.)
     const inUse = plan.recipe && host.recipe() === plan.recipe;
-    const said = [...(inUse ? ["The controls cannot show all of its steps. They are listed under Preprocessing, as the recipe has them."] : []), ...(inUse && isRecipeModel(plan.recipe.kind) ? [`Of ${nameOf(plan.recipe.kind)}, the page shows ${isClassifier(plan.recipe.kind) ? "the predicted classes, class scores and confusion matrices" : "the predictions and errors"}. A card that stays empty says why.`] : []), ...plan.notes, ...host.warnings()];
+    const said = [...(inUse ? [`The controls cannot show all of its steps. They are listed under ${placeOf("Preprocessing")}, as the recipe has them.`] : []), ...(inUse && isRecipeModel(plan.recipe.kind) ? [`Of ${nameOf(plan.recipe.kind)}, the page shows ${isClassifier(plan.recipe.kind) ? "the predicted classes, class scores and confusion matrices" : "the predictions and errors"}. A card that stays empty says why.`] : []), ...plan.notes, ...host.warnings()];
     if (plan.split && JSON.stringify(plan.split.testIds) !== JSON.stringify(host.here().testIds)) said.unshift(`It was made with other calibration and test rows (${host.splitWords(plan.split)}). Those on screen stay.`);
     if (done.changes.length) said.push(`Opening it changed what is left out, as logged: ${host.listed(done.changes.slice(0, 6))}${done.changes.length > 6 ? ` and ${done.changes.length - 6} more` : ""}.`);
     if (done.superseded) {

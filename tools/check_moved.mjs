@@ -37,8 +37,46 @@ const BY_HAND = {
   setBatches: [["({ study, dataset: studyDataset } = undo);", "putStudy(undo.study);\n    putStudyDataset(undo.dataset);"]],
   fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
-  OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
+  OFFLINE_PROTOCOL: [["= 14;", "= 18;"]], // (the offline copy has the new files)
 };
+/** Words changed since the move, so that they are true in the one-page view and in stages: by declaration, [as they were, as they are]. The rest is compared as before. */
+const WORDS = {
+  NOT_STORED: [["(see the warning above)", "(see the warning)"]],
+  fitSettings: [
+    ["${error.message} Change the settings above and", "${error.message} Change the settings and"],
+    ["change the other settings above, or", "change the other settings, or"],
+    [": \"Change the settings above and", ": \"Change the settings and"],
+  ],
+  openAnalysisNow: [
+    ["storage panel under the tiles now", "storage panel now"],
+    ["(see the warning above)", "(see the warning)"],
+    ['? "Remove copied entries (under Curation) to make room, or open it and accept. "', '? `Remove copied entries (under ${placeOf("Curation")}) to make room, or open it and accept. `'],
+    ["the design under Cross-validation to", 'the design under ${placeOf("Cross-validation")} to'],
+  ],
+  excludeRange: [
+    ['curationStatus("Not excluded: the recipe', "curationStatus(`Not excluded: the recipe"],
+    ['instead (under Preprocessing).");', 'instead (under ${placeOf("Preprocessing")}).`);'],
+  ],
+  fitWithoutRule: [["again under Latent variables to", 'again under ${placeOf("Latent variables")} to']],
+  changeTogether: [["(see the warning above)", "(see the warning)"]],
+  setStudyText: [
+    ["public module, with the settings above", "public module, with the page's settings"],
+    ["against patworks.js, with the settings above", "against patworks.js, with the page's settings"],
+  ],
+  switchStudy: [["(see the message above); change the settings and\"} press Use the settings above.", "(see its message); change the settings and\"} press Use the page's settings."]],
+  splitShown: [
+    ["of Appendix A2: every number below is", "of Appendix A2: every number on this page is"],
+    ["the file's roles: every number below is", "the file's roles: every number on this page is"],
+  ],
+  applySplit: [["(see the warning above)", "(see the warning)"]],
+  splitFileProblem: [
+    ["(under Calibration and test)", '(under ${placeOf("Calibration and test")})'],
+    ['"Calibration and test (opened above the settings) now', '`${stages?.now() ? placeOf("Calibration and test") : "Calibration and test (which is open)"} now'],
+    ['open the file again. Nothing changed."\n', "open the file again. Nothing changed.`\n"],
+  ],
+};
+/** Both together. */
+const byHandAndWords = () => Object.fromEntries([...new Set([...Object.keys(BY_HAND), ...Object.keys(WORDS)])].map((what) => [what, [...(BY_HAND[what] ?? []), ...(WORDS[what] ?? [])]]));
 /** Changed since the move, on purpose, or new: by declaration, why. */
 const SINCE = {
   bindControls: "as the page is left, log entries are stored before a recipe that waits for room",
@@ -46,7 +84,8 @@ const SINCE = {
   keepAgain: "a recipe that waits for room is written after the log entries that do",
   storeAgain: "new: what keepAgain has tried first",
   retryHeldElsewhere: "resolves once it was tried",
-  writeOthersAgain: "new: was a part of roomFreed",
+  writeOthersAgain: "new: was a part of roomFreed; what another tab removed stays removed",
+  logToBeer: "an entry that finds no room is said at once, and kept as those of a study left are",
   roomFreed: "calls writeOthersAgain for that part",
   openAnalysisNow: "a file of format 5 or above gets a sentence of its own; the gaps filled here must be those of the file; says why corrected numbers differ",
   // A file with other columns chosen (`~read-…`) is a study of its own; hidden with some, hidden with all:
@@ -61,9 +100,9 @@ const SINCE = {
   hiddenReadings: "new",
   fileRecordHidden: "asks the file with other columns too",
   switchStudy: "a file whose test set is hidden with other columns opens hidden",
-  start: "a script run is logged for the file with other columns too, while they are hidden",
+  start: "begins with bindStages; a script run is logged for the file with other columns too, while they are hidden",
   // A number that a correction of the engine changed: why
-  update: "says which limit of T² and Q a model does not have; writes the line of the study again (showLede)",
+  update: "writes the line of the study again (showLede); its texts are functions of their own",
   openedText: "says so of a model that was locked before the correction",
   // Spectra with gaps are filled along the spectrum at opening, after a question:
   withoutGaps: "new: the question, and the filling",
@@ -72,7 +111,8 @@ const SINCE = {
   openSpectra: "asks withoutGaps",
   openSpectraSet: "asks withoutGaps",
   ledeOwnGaps: "new",
-  showLede: "new: was a part of setStudyText, and says what was filled, or that the model on screen does it",
+  showLede: "new: was a part of setStudyText",
+  ledeText: "new: was a part of setStudyText, and says what was filled, or that the model on screen does it",
   setStudyText: "calls showLede for that part",
   // A recipe whose first step fills gaps gets them back, in every route that fits what is on screen:
   fillsGaps: "new",
@@ -84,9 +124,9 @@ const SINCE = {
   studyToFit: "new: was a part of studyMessage, with where the gaps were",
   studyMessage: "sends studyToFit",
   analyzeHere: "fits studyToFit",
-  checkedModel: "takes its rows from fitRows, and has the filled ones beside them",
+  checkedModel: "takes its rows from fitRows, and has the filled ones beside them; hands over the text of the settings asked for, and keepRoom",
   transferModel: "takes its test rows from fitRows",
-  diagnosticsHost: "takes its rows from fitRows",
+  diagnosticsHost: "takes its rows from fitRows; hands over keepRoom",
   gapSource: "new: the filling, in the generated code",
   OWN_GAPS: "new: what the code says of a recipe that fills them itself",
   gapsBack: "new: the code that gives rows their gaps back",
@@ -104,6 +144,48 @@ const SINCE = {
   gapsOfSpectrum: "new",
   strokeSpectrum: "breaks the line at a gap",
   hoverSpectra: "says that a value was filled",
+  // The texts of the plots and of the model have their room before a result comes:
+  reserveRoom: "for the texts of the plots too",
+  keepRoom: "new: was a part of reserveRoom",
+  reach: "new: was a part of reserveRoom",
+  asked: "new: the settings asked for last",
+  longestHints: "new: the longest texts of the plots",
+  ...Object.fromEntries(["curveTitle", "curveHint", "predictedHint", "residualHint", "pcaHint", "shareHint", "blindShareHint", "coefHint", "outliersHint"].map((name) => [name, "new: the text was written in update or showModelLabels"])), // (outliersHint also says why a limit of T² or Q is not there)
+  showModelLabels: "its texts are functions of their own",
+  shownCuration: "of any request",
+  modelText: "of any request",
+  designWords: "of any request",
+  markOutdated: "stops what is in the wrappers of the stages, not the wrappers",
+  fitSettings: "writes the line under the preprocessing steps when a fit is asked for; room for the diagnostics' text",
+  classHost: "hands over keepRoom",
+  // The page in stages:
+  bindStages: "new: loads stages.js for an address that names a stage, and remembers the view chosen",
+  lockSeen: "new: the lock in the log, read once",
+  lockedModel: "new: which model was locked last",
+  stageFacts: "new: what the list of the stages and the bar say",
+  stagesHost: "new: what stages.js does through the page",
+  stages: "new",
+  PLACES: "new: the stages of the cards that messages send to",
+  placeOf: "new: the name of a card, in stages with its stage",
+  CURATION_WAITS: "how the message begins: the rest names the stage of Batches",
+  curationWaitsText: "new: the whole of it",
+  curationWaits: "says curationWaitsText",
+  leaveAddress: "keeps what is left, for the addresses of the steps before",
+  settingsInAddress: "new: what the address says of the settings",
+  followAddress: "new: an address of an earlier step says no other settings",
+  bindModelChecks: "loads its card also when a stage has opened it before",
+  bindTransfer: "loads its card also when a stage has opened it before",
+  splitHost: "hands over bringUp",
+  stagesLoading: "new",
+  bringUp: "new: focusLater, with the stage first",
+  openRecipe: "shows Preprocess to who is still in the stage where the file was chosen",
+  recipeHost: "bringUp for the calibration and test rows",
+  bindSplitCard: "bringUp for Restore",
+  bindBatchControls: "the keyboard stays on the page when Splits is not on screen",
+  finishUpdate: "tells the stages",
+  refreshBusy: "tells the stages",
+  tellBusy: "new: whom refreshBusy tells",
+  onBusy: "new: sets tellBusy",
 };
 
 let failures = 0;
@@ -259,7 +341,7 @@ function undone(text, was, names) {
 }
 
 /** What differs between the old app.js and the files it is in now: lists, by kind; `same` and `called`: how many are there letter for letter, and but for put…(). */
-function compared(old, files, { byHand = BY_HAND, since = SINCE } = {}) {
+function compared(old, files, { byHand = byHandAndWords(), since = SINCE } = {}) {
   const before = statementsOf(old, "the old app.js").filter((one) => one.kind !== "import");
   const now = [...files].flatMap(([file, source]) => statementsOf(source, file)).filter((one) => one.kind !== "import");
   const variables = new Set(before.filter((one) => one.kind === "let").flatMap((one) => one.names));
@@ -282,6 +364,7 @@ function compared(old, files, { byHand = BY_HAND, since = SINCE } = {}) {
     }
     if (since[what]) {
       named.add(what);
+      for (const [a, b] of byHand[what] ?? []) if (one.text.split(a).length !== 2 || x.text.split(b).length !== 2) wrong.other.push(`${what}: not what is said to be written by hand`);
       continue;
     }
     let was = one.text;
@@ -370,7 +453,7 @@ if (from) {
   check("... and the same, but for the put…() of another module's variables", wrong.other);
   check("there is nothing else but these put…() and what is handed over", wrong.added);
   check("the list of what was written by hand names nothing that is not so", wrong.unused);
-  console.log(`     ${counts.same} letter for letter, ${counts.called} but for put…(), ${Object.keys(BY_HAND).length} also by hand, ${Object.keys(SINCE).length} changed since; ${counts.moved} moved out of app.js`);
+  console.log(`     ${counts.same} letter for letter, ${counts.called} but for put…(), ${Object.keys(BY_HAND).length} also by hand, ${Object.keys(WORDS).length} with other words, ${Object.keys(SINCE).length} changed since; ${counts.moved} moved out of app.js`);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nMoved code: all checks passed.");

@@ -12,9 +12,11 @@
 //   - T² and Q limits that a model does not have: which, and why;
 //   - spectra with gaps: the question, what is filled, what is refused, and
 //     that every route that fits the model on screen gets the same spectra
-//     (complete, or with their gaps when its first step fills them itself).
+//     (complete, or with their gaps when its first step fills them itself);
+//   - the texts of all this where they stand: they fit the window, name the
+//     stage they send to, and a result moves nothing with them.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_gaps_page.mjs [--browser=webkit] [--only=<words of a section>]
+//   NODE_PATH=$(npm root -g) node tools/check_gaps_page.mjs [--browser=webkit] [--view=stages] [--only=<words of a section>]
 //
 // Exits non-zero on any failure.
 
@@ -23,7 +25,10 @@ import { beforeCorrection, changedNumbers, gapWords, gapsOfParts, onlyInTest, sp
 import * as pw from "../web/patworks.js";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { synthetic } from "./page_fixtures.mjs";
+import { inStages, onScreen } from "./page_stages.mjs";
+import { movedByResults, resized } from "./presses.mjs";
 import { applySplitCard, idle } from "./saved_analyses.mjs";
+import { STAGES } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7) ?? "";
 let failures = 0;
@@ -449,6 +454,8 @@ const twoBands = (() => {
   return `${["id", "role", "made-up content (%)", ...axis].join(",")}\n${rows.map(([u, v], i) => [`B${i + 1}`, i % 4 === 3 ? "test" : "calibration", 3 * u + v, ...axis.map((_, k) => u * a[k] + v * b[k])].join(",")).join("\n")}\n`;
 })();
 const NO_Q = "No Q limit: this model leaves no residual variation.";
+/** The card that a message sends to, in the view of these checks. */
+const CURATION = inStages ? "Curation in stage 1 Data" : "Curation";
 
 section("limits that a model does not have", async () => {
   for (const viewport of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
@@ -456,6 +463,8 @@ section("limits that a model does not have", async () => {
     const context = await newContext({ viewport });
     const page = await go(context, "/?pre=none&lv=2");
     check(`${size}: beer has every limit`, /No (T²|Q) limit/.test(await page.textContent("#outliers-hint")), false);
+    const room = () => page.evaluate(() => [...document.querySelectorAll("#outliers-hint ~ [data-room]")].map((node) => /No T² limit( for the calibration)?|$/.exec(node.dataset.room)[0] + (/No Q limit/.test(node.dataset.room) ? "No Q limit" : "")));
+    check(`${size}: ... with room for the text that a result without a Q limit has; not for one without a T² limit, which its rows do not allow`, await room(), ["", "No Q limit"]);
     await openCsv(page, twoBands, "two bands.csv");
     await page.evaluate(() => { const lv = document.getElementById("lv"); lv.value = "2"; lv.dispatchEvent(new Event("change", { bubbles: true })); });
     await idle(page);
@@ -463,6 +472,10 @@ section("limits that a model does not have", async () => {
     check(`${size}: the outlier plot says that there is no Q limit, and why`, [hint.includes(NO_Q), /Q by Jackson/.test(hint), /T² for a calibration and for a new/.test(hint)], [true, false, true]);
     check(`${size}: ... and stays within the page`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
     const saved = await save(page);
+    await page.evaluate(() => { document.getElementById("exclude-id").value = "B1"; document.getElementById("exclude-id-button").click(); });
+    await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 1 && !document.body.dataset.busy, null, { timeout: 30000 });
+    await idle(page);
+    check(`${size}: ... 11 calibration rows are too few for the T² limit of 10 components: room for that too`, (await room()).filter((text) => /T²/.test(text)).sort(), ["No T² limit", "No T² limit for the calibration", "No T² limit for the calibrationNo Q limit", "No T² limitNo Q limit"]);
     const view = await watched(context);
     await view.goto(`${origin}/monitor.html`);
     await view.waitForFunction(() => globalThis.patworksMonitor);
@@ -781,6 +794,7 @@ section("gaps in the plot of the spectra", async () => {
     const raw = await redraw();
     check(`${size}: the line breaks at three points, at two with a value alone between them (a dot), and at the first point`, [...["ml9ml26", "ml19maml16", "ml38"].map((path) => raw.includes(path)), raw.filter((path) => path === "ml39").length >= 29], [true, true, true, true]);
     const tip = async (index, column) => {
+      await onScreen(page, "#chart-spectra"); // (a recipe opened goes to a stage of its own)
       const place = await page.evaluate(([i, c]) => { const { axis, cal } = globalThis.patworksPage.spectra(); return globalThis.patworksPage.at("spectra", axis[c]).x + "|" + cal[i * axis.length + c]; }, [index, column]);
       const [x, value] = place.split("|").map(Number);
       const box = await page.locator("#chart-spectra").boundingBox();
@@ -807,6 +821,78 @@ section("gaps in the plot of the spectra", async () => {
     check(`${size}: the page stays within its width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
     await context.close();
   }
+});
+
+section("the texts where they stand", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=snv&lv=4");
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+  // The longest question: gaps nobody has a value for, ones that only test spectra have, and both ends.
+  const worst = holed((lines) => {
+    for (const line of lines.slice(1)) {
+      for (const c of [0, 38, 39, 10, 12, 14, 16, 18, 20]) line[3 + c] = "";
+      if (line[1] === "calibration") for (const c of [24, 26, 28, 30, 32]) line[3 + c] = "";
+    }
+  });
+  const LONG = `exclude those ranges under ${CURATION} if the model should not use them.`;
+  const file = "made-up-spectra-of-the-second-instrument-2026-12-24.csv";
+  for (const size of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
+    const of = `${size.width}x${size.height}`;
+    await resized(page, size);
+    await onScreen(page, "#lede");
+    await page.setInputFiles("#spectra-open", asFile(worst, file));
+    await page.waitForSelector("#ask[open]", { timeout: 60000 });
+    const question = await page.evaluate(() => {
+      const [box, ...buttons] = ["ask", "ask-yes", "ask-no"].map((id) => document.getElementById(id).getBoundingClientRect());
+      const text = document.getElementById("ask-text");
+      return { said: text.textContent, inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, middle: Math.abs(box.left + box.right - innerWidth) <= 1, whole: text.scrollWidth <= text.clientWidth, buttons: buttons.every((one) => one.bottom <= box.bottom && one.height >= 44) };
+    });
+    check(`${of}: the longest question names the card, stands in the middle of the window, whole, with both buttons (as high as a finger needs in stages)`, { ...question, said: question.said.split(LONG).length - 1, buttons: question.buttons || !inStages }, { said: 2, inside: true, middle: true, whole: true, buttons: true });
+    await page.click("#ask-yes");
+    await page.waitForFunction((name) => document.getElementById("file-status").textContent.startsWith(`Opened ${name}`) && !document.body.dataset.busy, file, { timeout: 60000 });
+    await idle(page);
+    const line = await page.evaluate(() => {
+      const [text, close, bar] = ["file-status", "status-close", "model-bar"].map((id) => document.getElementById(id));
+      const box = text.getBoundingClientRect();
+      if (document.documentElement.dataset.view !== "stages") return { said: text.textContent, wide: text.scrollWidth <= text.clientWidth };
+      const on = close.getBoundingClientRect();
+      return { said: text.textContent, wide: text.scrollWidth <= text.clientWidth, shown: "message" in document.documentElement.dataset, over: box.top > innerHeight / 3 && box.bottom <= bar.getBoundingClientRect().top, all: text.scrollHeight <= text.clientHeight || getComputedStyle(text).overflowY === "auto", close: close.contains(document.elementFromPoint(on.x + 22, on.y + 22)) && on.height >= 44 };
+    });
+    check(`${of}: the status line names the card too, and fits the window${inStages ? ": over the page and above the bar, with its Close" : ""}`, { ...line, said: line.said.split(LONG).length - 1 }, { said: 2, wide: true, ...(inStages ? { shown: true, over: true, all: true, close: true } : {}) });
+    if (inStages) await page.click("#status-close");
+    await onScreen(page, "#lede");
+    check(`${of}: ... as does the line of the study${inStages ? ", at the end of Data" : ""}`, [await page.evaluate((long) => { const line = document.getElementById("lede"); return [line.textContent.split(long).length - 1, line.checkVisibility() && line.scrollWidth <= line.clientWidth, Boolean(line.closest("#stage-about"))]; }, LONG), await wide()], [[2, true, inStages], true]);
+    // Who fills the gaps changes with the result of a recipe that does it itself: nothing under that line moves then, nor when the controls are used again.
+    // (In one page the status line stands beside it, and moves what is under both when it says more.)
+    const under = () => page.evaluate(() => document.getElementById("lede").parentElement.offsetHeight);
+    const during = async (change, comes) => {
+      await page.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+      const [posted, was] = await page.evaluate(() => [globalThis.patworksPage.engine().posted, document.getElementById("lede").textContent]);
+      await change();
+      await page.waitForFunction((count) => globalThis.patworksPage.engine().posted > count, posted, { timeout: 30000 });
+      await page.waitForTimeout(100);
+      await onScreen(page, "#lede");
+      const before = [await under(), (await page.textContent("#lede")) === was];
+      await page.evaluate(() => globalThis.patworksPage.slowWorker());
+      await page.waitForFunction(comes, null, { timeout: 60000 });
+      await idle(page);
+      await onScreen(page, "#lede");
+      return [before[1], (await page.textContent("#lede")) !== was, (await under()) - before[0]];
+    };
+    const own = pw.recipe({ study: beer, window: [1110, 1470], template: pw.pipeline(pw.fittedImputerStep({ strategy: "interpolate" }), pw.snv(), pw.pls({ components: 4, scale: false })), validation: { method: "venetian", folds: 5, blockSize: 1 } });
+    own.study = { name: "x" };
+    own.input = { ...own.input, window: { from: 1110, to: 1470 }, axisUnit: null }; // (along each spectrum: some points have a value in no spectrum)
+    await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
+    const opened = await during(() => page.setInputFiles("#recipe-open", asFile(JSON.stringify(own), "mean.json")), () => /^Opened mean\.json/.test(document.getElementById("file-status").textContent));
+    const left = await during(() => page.evaluate(() => document.getElementById("recipe-leave").click()), () => globalThis.patworksPage.state().recipe === null && !document.body.dataset.busy);
+    check(`${of}: a recipe that fills the gaps itself, opened and left: the line of the study changes with the result, and nothing under it moves`, [opened, left], [[true, true, 0], [true, true, 0]]);
+    // A result without a Q limit, and one with it.
+    await openCsv(page, twoBands, "two bands.csv");
+    for (const model of ["pcr", "pls"]) await choose(page, "model", model); // (that the rank limits the components has its room once it was said)
+    const moved = await movedByResults(page, { changes: [["lv", "1"], ["lv", "2"], ["model", "pcr"], ["lv", "1"], ["model", "pls"]], widths: [size.width, 375], wide: [size.width], ...(inStages ? { stages: STAGES.map(({ id }) => id), leave: "#split-card" } : {}) });
+    check(`${of}: a model without a Q limit after one that has it, and back, moves no control`, [moved.length, moved.slice(0, 5)], [0, []]);
+  }
+  await context.close();
 });
 
 section("what is no gap, and gaps at the ends", async () => {
@@ -847,12 +933,12 @@ section("what is no gap, and gaps at the ends", async () => {
 
   // A range in the middle without a value anywhere, long enough to hide a peak, with ends.
   const hole = await asked(page, asFile(holed((lines) => { for (const line of lines.slice(1)) for (const c of [39, ...Array.from({ length: 11 }, (_, k) => 24 + k)]) line[3 + c] = ""; }), "hole.csv"));
-  check("a long range without a value anywhere is filled, and named", ["the longest gap is 11 points (1340 to 1440)", "A straight line may hide a peak there.", "1340 to 1440 has no value in any spectrum; exclude that range under Curation if the model should not use it.", "The last point of the axis has no value in any spectrum and is left out."].map((text) => hole.question.includes(text)), [true, true, true, true]);
+  check("a long range without a value anywhere is filled, and named", ["the longest gap is 11 points (1340 to 1440)", "A straight line may hide a peak there.", `1340 to 1440 has no value in any spectrum; exclude that range under ${CURATION} if the model should not use it.`, "The last point of the axis has no value in any spectrum and is left out."].map((text) => hole.question.includes(text)), [true, true, true, true]);
   check("... and Run it here fills it and leaves the end out", [/^Same results/.test(await ranCode(page)), /\.window\(1100, 1480\)/.test(await page.textContent("#code"))], [true, true]);
 
   // A point that no calibration spectrum has, and a test spectrum has: in the middle, and at the end.
   const untaught = await asked(page, asFile(holed((lines) => { for (const line of lines.slice(1)) if (line[1] === "calibration") for (const c of [30, 39]) line[3 + c] = ""; }), "untaught.csv"));
-  const UNTAUGHT = "1400, 1490 have no value in any calibration spectrum; exclude those ranges under Curation if the model should not use them.";
+  const UNTAUGHT = `1400, 1490 have no value in any calibration spectrum; exclude those ranges under ${CURATION} if the model should not use them.`;
   check("points that only test spectra have are named, in the question, the status line and the line of the study", [untaught.question, untaught.status, await page.textContent("#lede")].map((said) => said.includes(UNTAUGHT)), [true, true, true]);
   check("... and stay in the spectra", / 32 spectra of 40 points/.test(untaught.status));
 

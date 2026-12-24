@@ -23,10 +23,10 @@ import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
-import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
+import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, placeOf, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 import { COPIED_BUDGET, HIDDEN_HOW, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, fileKeyOf, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, seenExposures, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
-import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
-import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, testHidden } from "./locked-model.js";
+import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
+import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, lockAmong, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, shownEntries, testHidden } from "./locked-model.js";
 import { ask, blindLogText, connectLogViews, kB, logCsv, removeCopiedEntries, showStorageWarning, sizeOf, summaryGain, updateBlind } from "./log-views.js";
 import { NOT_STORED, OUTDATED, checkInvariant, checkShownModel, cleanExcluded, connectCuration, curationEntries, curationKey, curationLogText, curationStatus, decidedHere, decisionModel, excludeRange, excludeSample, excludedIdsOf, exclusionOf, focusLater, followLog, followStorage, invariantChecks, loadCuration, modelFollowsLog, notStored, putRefusedInSplit, putRequestedCuration, putStorageChangedWhileOpening, quoted, refusedInSplit, requestedCuration, restoreSample, setOptions, storageChangedWhileOpening, testSeen, updateCuration } from "./curation.js";
 
@@ -352,8 +352,7 @@ function select(item) {
 // ---------------------------------------------------------------- blind mode
 
 /** The curation of the model on screen: excluded ids in study order, and the kept ranges (null: the whole window). */
-function shownCuration() {
-  const shown = displayed();
+function shownCuration(shown = displayed()) {
   return { ids: excludedIdsOf(shown.excluded ?? []), ranges: shown.ranges ?? null, excludedRanges: shown.excludedRanges ?? [] };
 }
 
@@ -391,10 +390,8 @@ function rangesText(excludedRanges, from, to) {
   return listed(inside.map(([a, b]) => axisRange(Math.max(Math.min(a, b), lo), Math.min(Math.max(a, b), hi))));
 }
 
-function modelText() {
-  const shown = displayed();
-  const lv = result.pls.numComponents;
-  const { ids, ranges, excludedRanges } = shownCuration();
+function modelText(shown = displayed(), lv = result.pls.numComponents, folds = result.cv.numFolds) {
+  const { ids, ranges, excludedRanges } = shownCuration(shown);
   const variables = ranges ? ` without ${rangesText(excludedRanges, shown.from, shown.to)}` : "";
   const samples = ids.length ? `, without ${idList(ids)}` : "";
   // Log entries hold at most 300 characters.
@@ -408,7 +405,7 @@ function modelText() {
         : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
   const split = info().split ? `, ${SPLIT_NAMES[info().split.method]} split (${info().split.testIds.length} test)` : "";
   const text = `${chainOf(shown).text}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, `;
-  const design = `${designWords(shown)}${split}`;
+  const design = `${designWords(shown, folds)}${split}`;
   // With batches, a long text is cut before the design: how the batches were held out is never what is lost.
   if (shown.batch && text.length + design.length > 300) return `${text.slice(0, 297 - design.length)}…, ${design}`.slice(0, 300);
   return `${text}${design}${samples}`.slice(0, 300);
@@ -467,6 +464,16 @@ function leaveAddress() {
   const url = new URL(location.href);
   for (const key of ["pre", "model", "classes", "from", "to", "cv", "folds", "seed", "lv", "blind"]) url.searchParams.delete(key);
   if (url.href !== location.href) history.replaceState(history.state, "", url);
+  settingsInAddress = url.search;
+}
+/**
+ * The settings in the address are read once, as the page starts, and only leaveAddress() changes them. In stages the steps
+ * before it have addresses of their own, which still name what was left: one that comes back (Back, Forward) is given those
+ * of now, or a reload there would open the settings of before the lock.
+ */
+let settingsInAddress = location.search;
+function followAddress() {
+  if (location.search !== settingsInAddress) history.replaceState(history.state, "", location.pathname + settingsInAddress + location.hash);
 }
 
 function lockAndReveal() {
@@ -1095,10 +1102,11 @@ const askedDesign = () => {
 const leakText = (leaked) => `This split (${askedDesign()}) puts ${leakedCount(leaked)} in both training and test, so its error would be too low for a new batch. Keep batches whole, or type why this is right.`;
 
 // A curation decision stays logged when the fit that would include it is refused: said in place of what it did.
-const CURATION_WAITS = "The last exclusion or restore is logged, but the model on screen does not include it yet: under Batches, first keep the batches whole or type why this cross-validation may split them.";
+const CURATION_WAITS = "The last exclusion or restore is logged, but the model on screen does not include it yet:";
+const curationWaitsText = () => `${CURATION_WAITS} under ${placeOf("Batches")}, first keep the batches whole or type why this cross-validation may split them.`;
 function curationWaits() {
   const shown = result?.request;
-  if (batchRefusal && shown && curationKey(shown.excluded, shown.excludedRanges) !== curationKey(state.excluded, state.excludedRanges)) curationStatus(CURATION_WAITS);
+  if (batchRefusal && shown && curationKey(shown.excluded, shown.excludedRanges) !== curationKey(state.excluded, state.excludedRanges)) curationStatus(curationWaitsText());
 }
 /**
  * Show (or, with null, hide) why a cross-validation was not used, with the
@@ -1169,8 +1177,13 @@ const testBatchNote = (batch) => sharedNote(batch) || (batch && batch.kind !== "
 
 /** The cross-validation design in words: "venetian blinds", "every k-th batch". */
 const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS : CV_LABELS)[shown.cvMethod];
+/** The widest an error can be written: it can have two digits more than the span of the reference values (one batch far off, and a model that extrapolates to it). */
+function reach() {
+  const y = hasResponse() ? study.cal.y : [0];
+  return fixed(100 * (y.reduce((a, b) => Math.max(a, b), -Infinity) - y.reduce((a, b) => Math.min(a, b), Infinity)));
+}
 /**
- * Room in the tiles, and in the line about the batches, for what a result can
+ * Room in the tiles, in the line about the batches and in the texts of the plots, for what a result can
  * write there, whatever it is: they are at least as tall as with the longest
  * texts they can have with the settings asked for and those of the model on
  * screen. Set when a fit is asked for (and its folds are made), not when its result comes, which so
@@ -1181,6 +1194,7 @@ const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS :
  * the result, makes room with it, at once and not at the next fit.
  */
 let roomsOf = null; // the study the rooms are for
+let asked = null; // the settings asked for last, as the model's request has them
 function reserveRoom(batch) {
   const shown = result?.request;
   const has = (test) => test({ ...state, batch }) || Boolean(shown && test(shown));
@@ -1188,9 +1202,7 @@ function reserveRoom(batch) {
   const nouns = info().nouns;
   const unit = U() ? `${U()}, ` : "";
   const out = ", 99 excluded";
-  // An error can have two digits more than the span of the reference values (one batch far off, and a model that extrapolates to it).
-  const y = hasResponse() ? study.cal.y : [0];
-  const error = fixed(100 * (y.reduce((a, b) => Math.max(a, b), -Infinity) - y.reduce((a, b) => Math.min(a, b), Infinity)));
+  const error = reach();
   const byUnit = batch?.kind === "batches" ? longest(BATCH_UNITS.map((one) => [UNIT_LABELS[one], BATCH_UNITS.filter((other) => other !== one).map((other) => `${UNIT_SHORT[other]} ${error}`).join(", ")].join("; "))) : "";
   const row = batch ? ", every row equal" : "";
   const designs = [];
@@ -1229,19 +1241,27 @@ function reserveRoom(batch) {
   const line = (of, given) => batchLine({ ...of, smallest: "88" }, given);
   if (batch) texts["batch-line"] = longest([line(batch, info().batches), shown?.batch ? line(shown.batch, shownBatches()) : ""]);
   const rooms = new Map();
+  const hinted = [];
   for (const [id, text] of Object.entries(texts)) {
     const room = $(id).closest(".room");
     rooms.set(room, rooms.has(room) ? `${rooms.get(room)}\n${text}` : text);
   }
+  // Texts that have a room of their own: the longest of several.
+  for (const of of [asked, shown]) if (of && !isRecipeModel(of.model)) for (const [id, hints] of Object.entries(longestHints(of))) hinted.push([$(id).parentElement, hints]);
+  // (The line of the study, over all of the page: who fills its gaps can change with the model.)
+  if ([asked, shown].some((of) => of && recipeFillsGaps(of.recipe))) hinted.push([$("lede").parentElement, [ledeText(true), ledeText(false)]]);
   // Each text lies under the notes on its own, so that the room is that of the tallest at every width.
   const fresh = roomsOf !== info().key;
   roomsOf = info().key;
   const clear = (of) => of.querySelectorAll("[data-room]").forEach((node) => node.remove());
   if (fresh) clear(document);
   else if (!batch) clear($("batch-line").parentElement); // (hidden without batches, until "Set batches…" shows it)
-  for (const [room, text] of rooms) {
-    const held = [...room.querySelectorAll("[data-room]")];
-    if (held.some((node) => node.dataset.room === text)) continue;
+  for (const [room, text] of [...rooms, ...hinted]) keepRoom(room, text);
+}
+/** Room in `room` for a text, or for any of several. */
+function keepRoom(room, texts) {
+  for (const text of [texts].flat()) {
+    if ([...room.querySelectorAll("[data-room]")].some((node) => node.dataset.room === text)) continue;
     const node = document.createElement("i");
     node.dataset.room = text;
     room.append(node);
@@ -1257,9 +1277,9 @@ function designTile(shown = displayed()) {
   return [words, split && batch.leaked.of === 1 ? `${split}: not an error for new batches` : split].filter(Boolean).join(", ");
 }
 /** The design as the model's text says it, with the unit. */
-function designWords(shown = displayed()) {
+function designWords(shown = displayed(), numFolds = result.cv.numFolds) {
   const { batch } = shown;
-  const folds = `${cvLabel(shown)} (${result.cv.numFolds} folds)`;
+  const folds = `${cvLabel(shown)} (${numFolds} folds)`;
   return [shown.cvMethod === "loo" && !batch?.whole ? "leave-one-out" : folds, splitBatchWords(batch), batch?.kind === "batches" && !isClassifier(shown.model) ? UNIT_LABELS[batch.unit] : ""].filter(Boolean).join(", ");
 }
 
@@ -1541,7 +1561,8 @@ function bindBatchControls() {
     if (state.batchSource === "column" && state.batchWhole && info().batches?.byId) setBatches(null);
     Object.assign(state, { batchSource: "column", batchWhole: true });
     compute();
-    focusLater("cv-method");
+    if ($("cv-method").getClientRects().length) focusLater("cv-method");
+    else $("stage-title")?.focus({ preventScroll: true }); // (the refusal shows in every stage, and is gone with its button)
   });
 }
 
@@ -1969,19 +1990,6 @@ async function fitSettings() {
   };
   const fittedOn = { study, dataset: studyDataset, beforeBatches: copyOfBefore() };
   fitting = mine;
-  // What the settings alone decide is shown now, not when the result comes, which so moves nothing under a finger. (Pressing
-  // a button is also what leaves the field typed in, and so asks for a fit: then it is shown once that press is over.)
-  whenReleased(() => {
-    if (mine !== revision) return; // (a newer fit shows its own)
-    reserveRoom(batch);
-    syncBatchControls();
-    $("cv-folds").disabled = state.cvMethod === "loo";
-    $("cv-seed-label").hidden = state.cvMethod !== "kfold";
-    modelChecks?.refresh(); // the settings now differ from the model shown
-    transferCard?.refresh();
-    recipeCard?.refresh();
-    if (recipe || stepsDrawn) showRecipeInUse();
-  });
   const request = {
     preprocess: chainOf(state).token,
     ...(recipe ? { recipe, controls: state.preprocess } : {}), // (controls: what the hidden ones have)
@@ -2000,6 +2008,22 @@ async function fitSettings() {
     batch,
     ...(keptCount !== null && keptCount === state.lv ? { kept: true } : {}), // the number of components came from the log
   };
+  // What the settings alone decide is shown now, not when the result comes, which so moves nothing under a finger. (Pressing
+  // a button is also what leaves the field typed in, and so asks for a fit: then it is shown once that press is over.)
+  whenReleased(() => {
+    if (mine !== revision) return; // (a newer fit shows its own)
+    asked = request;
+    reserveRoom(batch);
+    if (!recipe) showPreprocessing(state.preprocess, state.model, windowContext()); // (the line under the steps)
+    syncBatchControls();
+    $("cv-folds").disabled = state.cvMethod === "loo";
+    $("cv-seed-label").hidden = state.cvMethod !== "kfold";
+    modelChecks?.refresh(); // the settings now differ from the model shown
+    transferCard?.refresh();
+    if (result && !isRecipeModel(state.model) && !isClassifier(state.model)) diagnosticsCard?.keepRoom(modelText(request, MAX_COMPONENTS, request.folds), request.excluded.length);
+    recipeCard?.refresh();
+    if (recipe || stepsDrawn) showRecipeInUse();
+  });
   // Settings that cannot be fitted: `refuse` says why.
   let refuse = null;
   // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
@@ -2015,17 +2039,17 @@ async function fitSettings() {
     refuse = () => {
       const [which, is, them] = [rangesText(state.excludedRanges, state.from, state.to), ...(state.excludedRanges.length === 1 ? ["is", "it"] : ["are", "them"])];
       fitError = `The recipe has its own choice of variables, and ${which} ${is} excluded as well.`;
-      showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${which} ${is} excluded here. Restore ${them} under Curation, or use the controls instead (under Preprocessing).`);
+      showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${which} ${is} excluded here. Restore ${them} under ${placeOf("Curation")}, or use the controls instead (under ${placeOf("Preprocessing")}).`);
     };
   } else if (stepWithoutBatches(recipe)) {
     refuse = () => {
       fitError = `${stepWithoutBatches(recipe).name} needs the batch of every sample, and ${info().name} has no batches here.`;
-      showError("The model could not be fitted.", ` The recipe ${recipe.name} is in use: its ${fitError} Give the batches under Cross-validation, or use the controls instead (under Preprocessing).`);
+      showError("The model could not be fitted.", ` The recipe ${recipe.name} is in use: its ${fitError} Give the batches under ${placeOf("Cross-validation")}, or use the controls instead (under ${placeOf("Preprocessing")}).`);
     };
   } else if (left < MIN_WINDOW_COLUMNS) {
     refuse = () => showError("The model could not be fitted.", ` Only ${left} variable${left === 1 ? "" : "s"} of this window ${left === 1 ? "is" : "are"} not excluded; the model needs at least ${MIN_WINDOW_COLUMNS}. Widen the window or restore excluded variables.`);
   } else if (isClassifier(state.model) && !classesUsable(classes)) {
-    refuse = () => showError("The model could not be fitted.", ` ${capital(MODEL_NAMES[state.model])} needs classes: ${hasResponse() ? "choose the class column or thresholds on the reference values under Classes" : "this study has no class column"}.`);
+    refuse = () => showError("The model could not be fitted.", ` ${capital(MODEL_NAMES[state.model])} needs classes: ${hasResponse() ? `choose the class column or thresholds on the reference values under ${placeOf("Classes")}` : "this study has no class column"}.`);
   }
   if (refuse) {
     if (isPressed()) {
@@ -2050,7 +2074,7 @@ async function fitSettings() {
       setBusy(false);
       fitFailed(mine);
       fitError = error.message;
-      showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
+      showError("The model could not be fitted.", ` ${error.message} Change the settings and it will be fitted again.`);
       return false;
     }
     if (mine !== revision) return "superseded";
@@ -2126,7 +2150,7 @@ async function fitSettings() {
         // (No result to go back to: the recipe stays in use, and its steps are on screen.)
         showError(
           stopped ? "Stopped." : "Too slow for this device.",
-          ` The recipe ${recipe.name} is in use, and its model was not fitted${stopped ? "" : `: ${error.message.replace(/\.$/, "")}`}. The page shows no result yet. ${stopped ? "" : "Try fewer folds (not leave-one-out) or a narrower window. "}You can also use the controls instead (under Preprocessing).`,
+          ` The recipe ${recipe.name} is in use, and its model was not fitted${stopped ? "" : `: ${error.message.replace(/\.$/, "")}`}. The page shows no result yet. ${stopped ? "" : "Try fewer folds (not leave-one-out) or a narrower window. "}You can also use the controls instead (under ${placeOf("Preprocessing")}).`,
           { id: "refit", label: "Fit it again", run: () => compute() },
         );
         fitError = error.message;
@@ -2150,7 +2174,7 @@ async function fitSettings() {
     fitError = error.message;
     // A batch that holds nearly every row leaves too few to train on.
     const few = batch?.limited && batch.limited.rows < 4 ? ` Without ${batch.limited.batches.length === 1 ? "batch" : "batches"} ${idList(batch.limited.batches, "batches")}, ${plural(batch.limited.rows, "row")} ${batch.limited.rows === 1 ? "is" : "are"} left to train on.` : "";
-    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings above, or use the controls instead (under Preprocessing).` : "Change the settings above and it will be fitted again."}`);
+    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings, or use the controls instead (under ${placeOf("Preprocessing")}).` : "Change the settings and it will be fitted again."}`);
     if (batch && !result) syncControls();
     else if (batch) syncBatchControls();
     return false;
@@ -2173,7 +2197,7 @@ async function fitSettings() {
   if (fitting === mine) fitting = 0;
   drawnResults++;
   showError(null);
-  if ($("curation-status").textContent === CURATION_WAITS) curationStatus("The model on screen includes every logged exclusion again.");
+  if ($("curation-status").textContent.startsWith(CURATION_WAITS)) curationStatus("The model on screen includes every logged exclusion again.");
   if (batch) keepDesign(batch);
   update();
   setBusy(false);
@@ -2209,7 +2233,7 @@ function gapSource(source, own) {
   const { axis } = study;
   const opened = `${read}${gaps.ends[0] || gaps.ends[1] ? `.window(${axis[0]}, ${axis[axis.length - 1]})` : ""}`;
   const itself = own && !info().split;
-  const said = `// ${oneLine(gapsText(itself))}`;
+  const said = `// ${oneLine(gapsText(itself, "Curation"))}`;
   if (itself) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   if (!gaps.count) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   return [...source.slice(0, -1), `const opened = ${opened};`, said, `const complete = await (await pw.fittedImputer({ strategy: "interpolate" }).fit(opened)).transform(opened);`, `const data = complete.window(${window});`];
@@ -2430,6 +2454,8 @@ function checkedModel() {
     windowFor,
     requestedWindow: [state.from, state.to],
     text: modelText(),
+    askedText: asked && !isRecipeModel(asked.model) ? modelText(asked, MAX_COMPONENTS, Math.max(asked.folds, asked.batch?.count ?? 0)) : "", // (what a result of the settings asked for can make of it, at its longest)
+    keepRoom,
     noun: info().noun,
     nouns: info().nouns,
     unit: U(),
@@ -2529,7 +2555,7 @@ function fitFailed(mine) {
  */
 function bindModelChecks() {
   const panel = $("checks-panel");
-  panel.addEventListener("toggle", () => {
+  const load = () => {
     if (!panel.open || modelChecks || modelChecksLoading) return;
     $("checks-model").textContent = "Loading the checks…";
     modelChecksLoading = import("./model-checks.js")
@@ -2542,7 +2568,9 @@ function bindModelChecks() {
       .finally(() => {
         modelChecksLoading = null;
       });
-  });
+  };
+  panel.addEventListener("toggle", load);
+  load(); // (a stage opened by its address opens its panel before this listens)
 }
 
 /** The models the comparison offers, each with its largest count here (as analyze() limits it) and its code. */
@@ -3190,7 +3218,7 @@ async function openAnalysisNow(file) {
       `${file.name} (${megabytes(file.size)}) was not opened: its log entries would need ${megabytes(2 * addedChars)} more of this browser's storage for this site, ` +
       `which (about ${megabytes(2 * QUOTA_CHARS)}) already holds ${megabytes(2 * site.total)}${site.others ? `, ${megabytes(2 * site.others)} of it kept by other pages on this address` : ""}. ` +
       (reachable
-        ? "The storage panel under the tiles now offers what makes room (the buttons after \"To make room\"); then open the file again."
+        ? "The storage panel now offers what makes room (the buttons after \"To make room\"); then open the file again."
         : "Not enough could be freed in this browser; keep the file itself as the record.") +
       " Nothing changed.";
     if (reachable) {
@@ -3214,7 +3242,7 @@ async function openAnalysisNow(file) {
     if (!accepted) {
       status.textContent =
         `${file.name} was not opened: its copied log entries would take ${kB(copiedAfter)} of this browser's storage for ${info().name}, more than the ${kB(COPIED_BUDGET)} kept without asking, and that was declined. ` +
-        `${copiedNow && hasLocks() ? "Remove copied entries (under Curation) to make room, or open it and accept. " : "Open it again and accept to keep them. "}Nothing changed.`;
+        `${copiedNow && hasLocks() ? `Remove copied entries (under ${placeOf("Curation")}) to make room, or open it and accept. ` : "Open it again and accept to keep them. "}Nothing changed.`;
       return;
     }
   }
@@ -3491,7 +3519,7 @@ async function openAnalysisNow(file) {
     putRefusedForSpace(true);
     showStorageWarning();
     await revert();
-    status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning above); nothing changed.`;
+    status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning); nothing changed.`;
     return;
   }
   // The exclusions now follow the log, the model too (refitted if another
@@ -3571,7 +3599,7 @@ async function openAnalysisNow(file) {
   if (changed) notes.push(changed);
   if (logNote) notes.push(logNote.trim());
   if (batchNote) notes.push(batchNote);
-  if (info().batches && displayed().batch?.leaked?.of > 1) notes.push(`Its cross-validation splits batches across folds (${displayed().batch.reason}); change the design under Cross-validation to keep them whole.`);
+  if (info().batches && displayed().batch?.leaked?.of > 1) notes.push(`Its cross-validation splits batches across folds (${displayed().batch.reason}); change the design under ${placeOf("Cross-validation")} to keep them whole.`);
   // The curation was changed (by another tab, or by a decision here that waited for the log) after the file's changes were worked out: the page follows the log.
   if (curationKey(state.excluded, state.excludedRanges) !== curationKey(targetEntries, targetRanges)) {
     notes.push(`${decidedHere === decidedBefore ? "Another tab of this browser changed the exclusions since" : "The exclusions were changed since"}; the page follows its log (now ${state.excluded.length ? idList(excludedIdsOf(state.excluded)) : "none"} excluded) and fits the model again.`);
@@ -3707,7 +3735,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
       putRefusedForSpace(true);
       showStorageWarning();
       await goBack();
-      return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning above)." };
+      return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning)." };
     }
   }
   const superseded = fitted === "superseded" ? "fitted" : changedSince(drawn) ? "logged" : null;
@@ -3761,8 +3789,9 @@ function loadRecipeCard() {
 }
 const recipePartMissing = (error) => `the part of the page that reads recipes could not load (${error?.message ?? error}). Reload the page while online.`;
 let openingRecipe = false;
-const openRecipe = (file) =>
-  openInTurn(file, async () => {
+const openRecipe = (file) => {
+  const from = stages?.now(); // (where it was chosen)
+  return openInTurn(file, async () => {
     const status = $("file-status");
     if (outdated) {
       status.textContent = `${file.name} was not opened: ${OUTDATED}`;
@@ -3777,11 +3806,13 @@ const openRecipe = (file) =>
     }
     openingRecipe = true;
     try {
-      await card.open(file);
+      // Its card, with the Stop of its fit, is in Preprocess: shown to who is still where the file was chosen.
+      await card.open(file, () => from && stages.now() === from && stages.go("preprocess"));
     } finally {
       openingRecipe = false;
     }
   });
+};
 
 /** Leave the recipe whose steps the controls cannot show: the preprocessing they had comes back, with its model and number of components. `seen`: the recipe that the button pressed was drawn for (stepsKey). */
 function useControls(seen) {
@@ -3889,7 +3920,7 @@ function recipeHost() {
     offerSplit: (split, name) => {
       offeredSplits.add(splitDigest(split.testIds));
       offerFileSplit(split, name);
-      focusLater($("split-title")); // (the card opens above this one)
+      bringUp("split-title"); // (the card opens above this one, or in Splits)
     },
     focusLater,
   };
@@ -4285,7 +4316,7 @@ function update() {
     updateBlind();
     classView.update();
     const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
-    $("pca-hint").textContent = `Coloured by true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}. These two components hold ${share.toFixed(1)} % of the variance of the ${modelled(shown)}.`;
+    $("pca-hint").textContent = pcaHint(share, modelled(shown));
     $("spectra-hint").textContent = spectraHint(shown);
     classView.legend($("class-legend-pca"), readTheme(document.documentElement), true);
     $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by true class${hasTest() && testHidden() ? " (test hidden)" : ""}`);
@@ -4332,33 +4363,19 @@ function update() {
   updateBlind();
 
   const corrected = correctedWord(shown);
-  $("predicted-hint").textContent =
-    `${capital(components(lv))}. Each calibration ${info().noun} is predicted by a model that did not see it.` +
-    (excludedCount ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : "");
+  $("predicted-hint").textContent = predictedHint(components(lv), excludedCount);
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
-  $("pca-hint").textContent =
-    `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${modelled(shown)}.`;
+  $("pca-hint").textContent = pcaHint(share, modelled(shown));
   {
     const flags = outlierFlags();
     const named = (set, keep = () => true) => flags[set].flatMap((f, i) => (f && keep(i) ? [idOf(set, i)] : []));
     const cal = named("cal", (i) => !isExcluded("cal", i));
     const out = named("cal", (i) => isExcluded("cal", i));
     const test = hasTest() ? named("test") : [];
-    const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
-    const finite = (key) => Number.isFinite(result.outliers.limits[key]);
-    const t2Drawn = [...(finite("t2Calibration") ? ["a calibration"] : []), ...(finite("t2") ? [`a new ${info().noun}`] : [])];
-    const drawn = [...(t2Drawn.length ? [`T² for ${t2Drawn.join(" and for ")}`] : []), ...(finite("q") ? ["Q by Jackson–Mudholkar"] : [])];
     $("outliers-hint").textContent = result.outliers.none ??
-      `The ${short(lv, pls.model, true)} ${MODEL_NAMES[pls.model]} model${pls.model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
-      undefinedLimits(result.outliers.limits, { rows: result.nIncluded, components: lv, own: true }).map((why) => `${why} `).join("") +
-      (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
-      (excludedCount ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
-      (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
-      " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
+      outliersHint({ lv, model: pls.model, limits: result.outliers.limits, rows: result.nIncluded, cal, out: excludedCount ? out : null, test: hasTest() ? test : null });
   }
-  $("coef-hint").textContent =
-    `${capital(components(lv))}, applied to ${result.features ? `the ${result.p} features that the recipe's steps compute (${featureNames()})` : shown.recipe && result.kept ? `the ${result.p} variables that the recipe keeps, ${corrected}` : `the ${corrected} spectra, ${axisRange(shown.from, shown.to)}`}.` +
-    (pls.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "");
+  $("coef-hint").textContent = coefHint(components(lv), shown, result.p);
   $("spectra-hint").textContent = spectraHint(shown);
   // A plot that this model has nothing for: its hint alone, which says so.
   for (const [id, empty] of [["chart-rmse", isRecipeModel(pls.model)], ["chart-outliers", Boolean(result.outliers.none)], ["chart-coef", !pls.coef]]) $(id).closest("section").classList.toggle("no-view", empty);
@@ -4368,15 +4385,13 @@ function update() {
   if (!test) {
     $("share-list").replaceChildren();
   } else if (hidden) {
-    $("share-hint").textContent = `Blind: which test ${info().nouns} drive the error is hidden until you lock the model.`;
+    $("share-hint").textContent = blindShareHint();
     $("share-list").replaceChildren();
   } else {
     const { residual, share: shares } = testShares();
     const ranked = shares.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
     const top = ranked[0].value + (ranked[1]?.value ?? 0);
-    $("share-hint").textContent =
-      `${capital(components(lv))}. ${idOf("test", ranked[0].index)}${ranked[1] ? ` and ${idOf("test", ranked[1].index)}` : ""} carr${ranked[1] ? "y" : "ies"} ` +
-      `${(100 * top).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${withUnit(signed(pls.biasTest[lv - 1]))}. Tap a ${info().noun} to see its spectrum.`;
+    $("share-hint").textContent = shareHint(components(lv), ranked.slice(0, 2).map(({ index }) => idOf("test", index)), top, withUnit(signed(pls.biasTest[lv - 1])));
     const list = $("share-list");
     list.replaceChildren();
     const largest = ranked[0].value || 1;
@@ -4407,9 +4422,7 @@ function update() {
       list.append(item);
     }
   }
-  $("residual-hint").textContent =
-    `Predicted minus measured, ${components(lv)}; calibration ${info().nouns} from the models that did not see them.` +
-    (hidden && test ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`);
+  $("residual-hint").textContent = residualHint(components(lv), hidden && test);
 
   finishUpdate();
 }
@@ -4417,6 +4430,60 @@ function update() {
 const correctedWord = (shown) => (chainOf(shown).raw ? "raw" : "preprocessed");
 /** What the model and the PCA see, in a sentence. */
 const modelled = (shown) => (result.features ? "features" : `${correctedWord(shown)} spectra`);
+
+// The texts of the plots, of what a result gives them: reserveRoom() gives them the longest it can.
+const curveTitle = (many) => `Choosing the ${many}`;
+const curveHint = (many, unit) => `Click a point to use that many ${many}.${unit ? ` Errors with ${{ batch: "every batch equal", row: "every row equal", mean: "the mean of the batches' errors" }[unit]}.` : ""}`;
+const predictedHint = (count, excluded) => `${capital(count)}. Each calibration ${info().noun} is predicted by a model that did not see it.${excluded ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : ""}`;
+const residualHint = (count, hidden) => `Predicted minus measured, ${count}; calibration ${info().nouns} from the models that did not see them.${hidden ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`}`;
+const pcaHint = (share, spectra) => `Coloured by ${classMode() ? `true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}` : info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${spectra}.`;
+const shareHint = (count, [first, second], share, bias) =>
+  `${capital(count)}. ${first}${second ? ` and ${second}` : ""} carr${second ? "y" : "ies"} ` + `${(100 * share).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${bias}. Tap a ${info().noun} to see its spectrum.`;
+const blindShareHint = () => `Blind: which test ${info().nouns} drive the error is hidden until you lock the model.`;
+/** `columns`: how many the model sees. */
+function coefHint(count, shown, columns) {
+  const corrected = correctedWord(shown);
+  return (
+    `${capital(count)}, applied to ${shown.recipe && result?.features ? `the ${columns} features that the recipe's steps compute (${featureNames()})` : shown.recipe && result?.kept ? `the ${columns} variables that the recipe keeps, ${corrected}` : `the ${corrected} spectra, ${axisRange(shown.from, shown.to)}`}.` +
+    (shown.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "")
+  );
+}
+/** `limits` of `rows` calibration rows; `cal`, `out`, `test`: the ids beyond them, among the calibration rows, the excluded ones (null: none is excluded) and the test rows (null: no test set). */
+function outliersHint({ lv, model, limits, rows, cal, out, test }) {
+  const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
+  const finite = (key) => Number.isFinite(limits[key]);
+  const t2Drawn = [...(finite("t2Calibration") ? ["a calibration"] : []), ...(finite("t2") ? [`a new ${info().noun}`] : [])];
+  const drawn = [...(t2Drawn.length ? [`T² for ${t2Drawn.join(" and for ")}`] : []), ...(finite("q") ? ["Q by Jackson–Mudholkar"] : [])];
+  return (
+    `The ${short(lv, model, true)} ${MODEL_NAMES[model]} model${model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
+    undefinedLimits(limits, { rows, components: lv, own: true }).map((why) => `${why} `).join("") +
+    (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
+    (out ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
+    (test ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
+    " At 95 %, about 1 in 20 is expected beyond each limit by chance."
+  );
+}
+/** The longest text each of them can have with these settings, by id: whatever number of components is chosen, and whichever samples stand out. */
+function longestHints(of) {
+  const pcr = of.model === "pcr";
+  const many = pcr ? "principal components" : "latent variables";
+  const count = components(MAX_COMPONENTS, of.model);
+  const widest = (ids) => ids.slice().sort((a, b) => b.length - a.length);
+  const beyond = (ids) => [...widest(ids).slice(0, 6), ...ids.slice(6)];
+  const error = hasResponse() ? withUnit(`−${reach()}`) : "";
+  const out = excludedIdsOf(of.excluded ?? []);
+  const hints = { "rmse-title": curveTitle(many), "rmse-hint": curveHint(many, of.batch?.kind === "batches" ? of.batch.unit : null), "pca-hint": pcaHint(88.8, `${correctedWord(of)} spectra`), "predicted-hint": predictedHint(count, out.length) };
+  hints["residual-hint"] = [residualHint(count, true), residualHint(count, false)];
+  if (hasTest()) hints["share-hint"] = [blindShareHint(), shareHint(count, widest(study.test.ids).slice(0, 2), 0.888, error)];
+  hints["coef-hint"] = coefHint(count, of, study.axis.length);
+  if (!classMode()) {
+    // Every limit, no Q limit and, where the rows can be too few for the components, no T² limit (for the calibration, or at all).
+    const rows = study.cal.ids.length - out.length;
+    const none = [{ t2: 1, t2Calibration: 1 }, ...(rows <= MAX_COMPONENTS + 1 ? [{ t2: 1 }, {}] : [])].flatMap((t2) => [{ ...t2, q: 1 }, t2]);
+    hints["outliers-hint"] = none.map((limits) => outliersHint({ lv: MAX_COMPONENTS, model: of.model, limits, rows, cal: beyond(study.cal.ids), out: out.length ? out : null, test: hasTest() ? beyond(study.test.ids) : null }));
+  }
+  return hints;
+}
 /** "pca0, pca1, pca2, …": the features that the steps of a recipe computed. */
 const featureNames = (most = 4) => `${result.features.slice(0, most).map((name) => clipped(name, 30)).join(", ")}${result.features.length > most ? ", …" : ""}`;
 /** The Spectra plot's hint. */
@@ -4447,6 +4514,7 @@ function finishUpdate() {
   updateBatchCard();
   transferCard?.refresh();
   recipeCard?.refresh();
+  stages?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -4468,9 +4536,9 @@ function showModelLabels() {
   const pcr = modelOf() === "pcr";
   const plural = pcr ? "principal components" : "latent variables";
   $("tile-lv-label").textContent = isRecipeModel(modelOf()) ? "Model" : pcr ? "Principal components" : "Latent variables";
-  $("rmse-title").textContent = `Choosing the ${plural}`;
-  $("rmse-hint").textContent = `Click a point to use that many ${plural}.${unitOf() ? ` Errors with ${{ batch: "every batch equal", row: "every row equal", mean: "the mean of the batches' errors" }[unitOf()]}.` : ""}`;
-  $("table-lv-title").textContent = `Table: errors by number of ${plural}`;
+  $("rmse-title").textContent = curveTitle(plural);
+  $("rmse-hint").textContent = curveHint(plural, unitOf());
+  $("table-lv-title").textContent = "Table: errors by number of components"; // (for PLS and PCR: a summary has no room for the longer of two)
   $("chart-rmse").setAttribute("aria-label", `RMSEC and RMSECV against the number of ${plural}`);
   $("chart-outliers").setAttribute("aria-label", `Q residual against Hotelling T² of the ${pcr ? "PCR" : "PLS"} model, with 95 % limits`);
   $("chart-coef").setAttribute("aria-label", `${pcr ? "PCR" : "PLS"} regression coefficients against wavelength`);
@@ -4671,6 +4739,7 @@ function classHost() {
     testHidden,
     hasTest,
     withUnit,
+    keepRoom,
     idOf,
     beerName,
     isExcluded,
@@ -5849,6 +5918,7 @@ function bindControls() {
     });
   }
   $("analysis-save").addEventListener("click", saveAnalysis);
+  $("predict-save").addEventListener("click", saveAnalysis);
   $("spectra-open").addEventListener("change", (event) => {
     const list = [...(event.target.files ?? [])];
     event.target.value = "";
@@ -5929,8 +5999,7 @@ function logToBeer(how, key = "beer") {
   // Stored at once, before the script runs (not behind another tab's lock), from the record read afresh
   // just before the write (writeMerged), with only this entry added: a summary or removal made elsewhere
   // stays, and the blind state is decided as for every write (a stored hide stays, blindGen never goes back).
-  // Storage full: the entry is in failedWrites, and roomFreed writes it once there is room.
-  writeMerged(
+  const written = writeMerged(
     (latest) => ({
       ...(latest ?? { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [], exposures: [] }),
       audit: true,
@@ -5938,6 +6007,12 @@ function logToBeer(how, key = "beer") {
     }),
     key,
   );
+  if (written) return;
+  // Storage full: the warning says so at once, and the entry is stored once there is room, as those of a study left are (heldElsewhere).
+  // (Of generation 0: beside a record, only this entry is this page's to add.)
+  const waiting = heldElsewhere.get(key) ?? { held: { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [], exposures: [] }, name: stored?.name ?? null };
+  heldElsewhere.set(key, { ...waiting, held: { ...waiting.held, audit: true, exposures: mergeLogs(waiting.held.exposures, [entry]) } });
+  showStorageWarning();
 }
 
 /** Placeholders while a new study is fitted: nothing of the previous one stays. */
@@ -5987,15 +6062,18 @@ function beerInfo(dataset) {
 let ledeOwnGaps = false; // whether the line of the study says that the model on screen fills the gaps itself
 /** The line of the study under the title (update() writes it again when who fills the gaps has changed). */
 function showLede() {
+  ledeOwnGaps = recipeFillsGaps(displayed().recipe);
+  if (info().bundled) $("lede").innerHTML = ledeHtml;
+  else $("lede").textContent = ledeText(ledeOwnGaps);
+}
+/** `own`: whether the model fills the gaps itself. */
+function ledeText(own) {
   const i = info();
   const nTest = study.test.y.length;
-  ledeOwnGaps = recipeFillsGaps(displayed().recipe);
-  if (i.bundled) $("lede").innerHTML = ledeHtml;
-  else {
-    $("lede").textContent =
-      `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-      `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText()}` : ""} Computed in your browser; nothing is uploaded.`;
-  }
+  return (
+    `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
+    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(own)}` : ""} Computed in your browser; nothing is uploaded.`
+  );
 }
 let textsWithBatches = false;
 /** The page's fixed texts for the study on screen (update() writes them again when its model has batches and the last had none, or the reverse). */
@@ -6031,8 +6109,8 @@ function setStudyText() {
   label("chart-scores", `PCA score plot, coloured by ${i.responseName}`);
   label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
   $("code-hint").textContent = i.bundled
-    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here runs this code, as shown, in a worker and compares every prediction with the plots."
-    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here runs this code, as shown, in a worker and compares every prediction with the plots.`;
+    ? "The same analysis written against patworks.js, the page's public module, with the page's settings and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here runs this code, as shown, in a worker and compares every prediction with the plots."
+    : `The same analysis written against patworks.js, with the page's settings and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here runs this code, as shown, in a worker and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -6063,7 +6141,7 @@ async function fitWithoutRule(instead) {
     return "";
   }
   const said = `The van der Voet rule could not be used; ${instead}.`;
-  showError(said, ` ${why} Choose the rule again under Latent variables to retry.`);
+  showError(said, ` ${why} Choose the rule again under ${placeOf("Latent variables")} to retry.`);
   return said;
 }
 
@@ -6175,16 +6253,16 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
       ? storedScript
       : result
         ? analysisCode({ relative: true })
-        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see the message above); change the settings and"} press Use the settings above.\n`,
+        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see its message); change the settings and"} press Use the page's settings.\n`,
   );
   saveExposures();
   return fitted;
 }
 
-/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that on screen fills them itself). */
-function gapsText(own = recipeFillsGaps(displayed().recipe)) {
+/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that on screen fills them itself). `curation`: how they name that card. */
+function gapsText(own = recipeFillsGaps(displayed().recipe), curation = placeOf("Curation")) {
   const { gaps, axisUnit: unit } = info();
-  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells) })[own ? "own" : "filled"];
+  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), curation })[own ? "own" : "filled"];
 }
 
 /**
@@ -6199,7 +6277,7 @@ async function withoutGaps(dataset, who) {
   const [first, last] = [gaps.ends[0], dataset.cols - gaps.ends[1]];
   if (last - first < 10) return { why: `its spectra have ${last - first} points with a value; the page needs at least 10.` };
   const untaught = onlyInTest({ roles: dataset.roles, cols: last - first, axis: dataset.axis.slice(first, last) }, gaps.cells);
-  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
+  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught, curation: placeOf("Curation") }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
   try {
     const inside = last - first < dataset.cols ? dataset.window(dataset.axis[first], dataset.axis[last - 1]) : dataset;
     if (!gaps.count) return { dataset: inside, gaps };
@@ -6733,7 +6811,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 17;
+const OFFLINE_PROTOCOL = 18;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -7105,8 +7183,8 @@ function splitShown() {
     banner.hidden = !info().split;
     if (info().split) {
       const text = info().bundled
-        ? "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number below is of this split."
-        : `This is a split of ${info().name} chosen in this page, not the file's roles: every number below is of this split.`;
+        ? "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number on this page is of this split."
+        : `This is a split of ${info().name} chosen in this page, not the file's roles: every number on this page is of this split.`;
       // Written only when it changes (the banner is a live region: a redraw must not announce it again).
       if ($("split-banner-text").textContent !== text) $("split-banner-text").textContent = text;
     }
@@ -7373,7 +7451,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     leaveOpenedText();
     const message = () =>
       `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
-      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}${openedText()}`;
+      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning)."}${openedText()}`;
     await switchStudy(next.study, next.dataset, next.info, { keep: true, onSwitched: () => said?.(message()) });
     return { ok: true, message: message() };
   } finally {
@@ -7433,7 +7511,7 @@ function splitFileProblem(saved, name) {
   if (Boolean(fileSplit) !== named) return `${name} was not opened: ${fileSplit ? "it carries a split but does not list it among what it requires" : "it requires a split but carries none"}. Nothing changed.`;
   const here = info().split;
   if (!fileSplit) {
-    if (here) return `${name} was saved with the file's own roles, and this page uses a split chosen here (${splitWords(here)}). Restore the file's roles (under Calibration and test), then open it again. Nothing changed.`;
+    if (here) return `${name} was saved with the file's own roles, and this page uses a split chosen here (${splitWords(here)}). Restore the file's roles (under ${placeOf("Calibration and test")}), then open it again. Nothing changed.`;
     const log = Array.isArray(saved.curation?.log) ? saved.curation.log : [];
     const exposures = Array.isArray(saved.blind?.exposures) ? saved.blind.exposures : [];
     if (log.some((entry) => String(entry?.action).startsWith("split")) || exposures.some((entry) => entry?.how === SPLIT_SEEN)) {
@@ -7446,7 +7524,7 @@ function splitFileProblem(saved, name) {
   offerFileSplit(fileSplit, name);
   return (
     `${name} was saved with a split chosen in the page (${splitWords(fileSplit)}), not ${here ? "the split in use" : "the file's roles"}. ` +
-    "Calibration and test (opened above the settings) now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed."
+    `${stages?.now() ? placeOf("Calibration and test") : "Calibration and test (which is open)"} now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed.`
   );
 }
 
@@ -7486,7 +7564,7 @@ function bindSplitCard() {
     // Restore needs the confirmation first (always, on a split): the focus goes to it.
     showSplitCard(true).then(() => {
       splitCard?.refresh();
-      focusLater($("split-seen").hidden ? $("split-restore") : $("split-confirm"));
+      bringUp($("split-seen").hidden ? "split-restore" : "split-confirm");
     });
   });
   updateSplitLine();
@@ -7545,6 +7623,7 @@ function splitHost() {
     },
     apply: applySplit,
     restore: restoreFileRoles,
+    bringUp,
   };
 }
 
@@ -7674,7 +7753,7 @@ function transferHost() {
  */
 function bindTransfer() {
   const panel = $("transfer-panel");
-  panel.addEventListener("toggle", () => {
+  const load = () => {
     if (!panel.open || transferCard || transferLoading) return;
     $("transfer-model").textContent = "Loading the transfer card…";
     transferLoading = import("./transfer-card.js")
@@ -7687,7 +7766,9 @@ function bindTransfer() {
       .finally(() => {
         transferLoading = null;
       });
-  });
+  };
+  panel.addEventListener("toggle", load);
+  load(); // (as in bindModelChecks)
 }
 
 // ---------------------------------------------------------------- sample diagnostics card
@@ -7724,6 +7805,7 @@ function diagnosticsHost() {
       };
     },
     modelText: () => modelText(),
+    keepRoom,
     noun: (plural = false) => (plural ? info().nouns : info().noun),
     isExcluded,
     selected: () => state.selected,
@@ -7767,6 +7849,121 @@ function attachDiagnostics() {
   );
 }
 
+// ---------------------------------------------------------------- stages (stages.js)
+
+let stages = null;
+let stagesLoading = null;
+/** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
+function bringUp(target) {
+  const element = typeof target === "string" ? $(target) : target;
+  if (!stages?.now()) focusLater(element);
+  else if (element && !element.hidden) stages.bringUp(element);
+}
+/** The page in stages, for an address that names one: its part of the page is loaded with the first. The view chosen with a button is the one the page opens in next time (boot.js). */
+function bindStages() {
+  const view = document.documentElement.dataset;
+  for (const name of ["stages", "page"]) {
+    $(`view-${name}`).addEventListener("click", () => {
+      try {
+        localStorage.setItem("patworks-online:view:v1", name);
+      } catch {
+        // Storage is full or refused: the choice lasts for this visit.
+      }
+      if (name === "stages") load(); // (the address may name one already, if it could not load before)
+    });
+  }
+  const named = () => location.hash.startsWith("#stage=");
+  const load = () => {
+    if (stages || stagesLoading || !(named() || view.view === "stages")) return;
+    stagesLoading = import("./stages.js")
+      .then(({ attachStages }) => {
+        stages = attachStages(stagesHost());
+        onBusy(stages.refresh);
+      })
+      .catch((error) => {
+        // The page as one shows everything.
+        delete view.view;
+        delete view.stage;
+        $("file-status").textContent = `The page in stages could not load (${error?.message ?? error}). Reload the page while online.`;
+      })
+      .finally(() => (stagesLoading = null));
+  };
+  addEventListener("popstate", () => {
+    followAddress();
+    load();
+  });
+  addEventListener("hashchange", load);
+  load();
+}
+let lockSeen = []; // the log, and the lock in it (a log can have thousands of entries)
+/** Which model was locked last here: "this" one, an "other", one the log no longer names ("earlier"), or "". */
+function lockedModel() {
+  if (lockSeen[0] !== state.exposures) lockSeen = [state.exposures, lockAmong(state.exposures, shownEntries(state.exposures))?.key ?? (lockedHere(state.exposures) ? null : "")];
+  const [, key] = lockSeen;
+  return key === null ? "earlier" : key && (sameModelKey(key, modelKey()) ? "this" : "other");
+}
+/** What the list of the stages and the bar say (stageStatus in stages.js): what the page and its cards say, read from them. */
+function stageFacts() {
+  const shown = result && displayed();
+  const notFitted = Boolean(study) && !computing && revision !== (result?.request?.revision ?? 0);
+  const visible = (id) => Boolean($(id)) && !$(id).hidden;
+  // (The checks and the transfer are of PLS and PCR models: with another one on screen their cards have nothing to say.)
+  const without = classMode() || isRecipeModel(result?.pls.model);
+  const card = (stop, box, old) => (without ? "" : !$(stop).disabled ? "running" : !visible(box) ? "" : old ? "old" : "done");
+  const lv = result?.pls.numComponents;
+  const model = !result ? "" : isRecipeModel(shown.model) ? MODEL_NAMES[shown.model] : `${MODEL_NAMES[shown.model ?? "pls"]}, ${short(lv, shown.model ?? "pls")}`;
+  const hidden = testHidden();
+  const ranges = shown ? shownCuration(shown).excludedRanges.length : 0;
+  const whole = shown && shown.from === study.axis[0] && shown.to === study.axis[study.axis.length - 1];
+  const lock = result && hasTest() && !hidden ? lockedModel() : "";
+  // The errors are copies of the tiles: what a tile hides, the bar cannot show.
+  const tiles = classMode() ? [["Bal. acc. CV", "ctile-cv-ba"], ["Bal. acc. test", "ctile-test-ba"]] : [["RMSEC", "tile-rmsec"], ["RMSECV", "tile-rmsecv"], ["RMSEP", "tile-rmsep"]];
+  const [words, message] =
+    visible("outdated") ? ["Updated in another tab", "outdated"]
+    : $("app").classList.contains("stale") ? (visible("recipe-card") && visible("recipe-stop") ? ["Fitting the recipe…", "recipe-stop"] : ["Fitting…"])
+    : notFitted ? ["The last change was not fitted.", visible("error") ? "error" : visible("batch-refusal") ? "batch-refusal" : null]
+    : visible("storage-warning") ? ["A message about storage", "storage-warning"]
+    : result && hasTest() && hidden ? ["Test results hidden"]
+    : lock === "this" ? ["Locked"]
+    : [""];
+  return {
+    spectra: study ? study.cal.ids.length + study.test.ids.length : 0,
+    excluded: state.excluded.length,
+    notFitted,
+    model,
+    design: !result ? "" : capitalised(shown.batch?.whole || shown.cvMethod === "loo" ? cvLabel(shown) : `${result.cv.numFolds} ${cvLabel(shown)}`),
+    chain: !result || chainOf(shown).raw ? "" : chainOf(shown).text,
+    window: !shown || (whole && !ranges) ? "" : `${axisRange(shown.from, shown.to)}${ranges ? `, ${ranges} out` : ""}`,
+    intervals: card("ipls-stop", "ipls-result", $("check-ipls").classList.contains("stale")),
+    comparison: card("grid-stop", "grid-result", $("check-grid").classList.contains("stale")),
+    transfer: card("transfer-stop", "transfer-result", visible("transfer-stale")),
+    splitWaits: visible("split-apply"),
+    test: !study || !hasTest() ? "none" : hidden ? "hidden" : "shown",
+    lock,
+    bar: { values: [["Model", model || "–"], ...tiles.map(([name, id]) => [name, $(id).textContent])], words, message, lock: !outdated && visible("reveal") },
+  };
+}
+/** What stages.js reads from and does through the page. */
+function stagesHost() {
+  return {
+    classes: () => Boolean(result) && classMode(),
+    facts: stageFacts,
+    /** Open or close the Calibration and test card; whether it was not so already. */
+    showSplit: (open) => {
+      const changes = $("split-card").hidden === open;
+      if (open && !splitCard && !result) $("split-card").hidden = false; // (what it shows comes with the first model)
+      else if (changes || (open && !splitCard)) showSplitCard(open);
+      return changes;
+    },
+    /** A stage is on screen: what can only be drawn or scrolled there. */
+    entered: (stage) => {
+      if (stage === "splits") splitCard?.refresh(); // (its picture is as wide as the card)
+      const log = $("blind-log-list");
+      if (stage === "validate" && log) log.scrollTop = log.scrollHeight;
+    },
+  };
+}
+
 // What the modules use of this page: before anything runs that calls them.
 connectRecords({ $, showBlindState, snapshot, update });
 connectLockedModel({ $, BATCH_DEFAULTS, MAX_FOLDS, MAX_LOO_BATCHES, RECIPE, UNIT_LABELS, batchSituation, designSignature, displayed, dividesOwnBatches, keptForGiven, keptRecipe, keyOf, modelKey, modelRow, sameSetting, settingsOfKey, settingsWords, splitBase, stepWithoutBatches, typedReason, unitOf });
@@ -7776,6 +7973,7 @@ connectCuration({ $, MIN_WINDOW_COLUMNS, ROWS_CHANGING, axisRange, batchShortage
 // ---------------------------------------------------------------- start
 
 async function start(saved) {
+  bindStages();
   try {
     const [json] = await Promise.all([
       fetch("data/beer.json").then((response) => {
@@ -7980,6 +8178,9 @@ async function start(saved) {
     logCsv: (which) => logCsv(which),
     logLines: (which) => (which === "blind" ? state.exposures.map(blindLogText) : state.curationLog.map((entry) => curationLogText(entry, shortTime))),
     state: () => structuredClone(state),
+    // The page in stages: the stage on screen (null: one page); and an element shown, with its stage first (`target`: its id).
+    stage: () => stages?.now() ?? null,
+    bringUp,
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, busy: Boolean(engine.busy), drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),

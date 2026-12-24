@@ -14,6 +14,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inStages, openInStages } from "./page_stages.mjs";
 
 export const root = fileURLToPath(new URL("..", import.meta.url));
 export const web = join(root, "web");
@@ -25,11 +26,12 @@ if (!BROWSERS.includes(browserName)) {
   process.exit(2);
 }
 
-/** Start the browser asked for. */
+/** Start the browser asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
 export async function launchBrowser() {
   const playwright = createRequire(import.meta.url)("playwright");
   const browser = await playwright[browserName].launch();
   if (browserName !== "chromium") console.log(`     (${browserName} ${browser.version()}, as Playwright builds it for ${process.platform}${browserName === "webkit" ? "; not Safari" : ""})`);
+  if (inStages) openInStages(browser);
   return browser;
 }
 

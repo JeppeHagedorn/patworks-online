@@ -1,7 +1,44 @@
-// Shows a diagnostic when the page's modules never start: a file failed to
+// Sets the view that the address asks for (one page or stages). And shows a
+// diagnostic when the page's modules never start: a file failed to
 // load or parse, or start-up threw. app.js reports the failures it can catch
 // itself; this covers the rest. A plain script, so it runs even when the
 // module graph fails.
+(function () {
+  if (!document.currentScript.hasAttribute("data-views")) return; // (monitor.html has one view)
+  var FIRST = "page"; // the view of a page opened for the first time: "page" or "stages"
+  // The page in stages (stages.js): the view is set before anything is drawn. A stage in the address decides, then
+  // ?view=stages or ?view=page (for this visit). Without either it is the view chosen last with the buttons, but not when
+  // the page is loaded again or returned to: then it was one page, and stays so. Stages without a stage begin with the
+  // first, and the address then says so.
+  var stage = /^#stage=(.*)$/.exec(location.hash);
+  var view = stage ? "stages" : (/[?&]view=(stages|page)(&|$)/.exec(location.search) || [])[1];
+  if (!view) {
+    var load = window.performance && performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+    view = "page";
+    if (!load || !/^(reload|back_forward)$/.test(load.type)) {
+      try {
+        view = localStorage.getItem("patworks-online:view:v1") || FIRST;
+      } catch (error) {
+        view = FIRST; // (no storage here)
+      }
+    }
+  }
+  if (view === "stages") {
+    var known = /^(data|explore|splits|preprocess|select|model|compare|validate|predict|transfer|code)$/;
+    document.documentElement.setAttribute("data-view", "stages");
+    document.documentElement.setAttribute("data-stage", stage && known.test(stage[1]) ? stage[1] : "data");
+    if (!stage) {
+      var url = new URL(location.href);
+      url.searchParams.delete("view");
+      url.hash = "stage=data";
+      try {
+        history.replaceState(history.state, "", url.href);
+      } catch (error) {
+        location.hash = "stage=data"; // (a frame may refuse the other)
+      }
+    }
+  }
+})();
 (function () {
   var shown = false;
   function box() {

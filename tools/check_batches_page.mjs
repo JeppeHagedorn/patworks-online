@@ -24,7 +24,7 @@
 //   - beer: no control, no field, today's numbers, before and after a study
 //     with batches.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_batches_page.mjs
+//   NODE_PATH=$(npm root -g) node tools/check_batches_page.mjs [--view=stages]
 //
 // The studies are the bundled beer spectra with made-up batches. Tolerances:
 // scores 1e-12 relative against pw.evaluate; everything else exact.
@@ -35,6 +35,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
 import { jcampFile } from "./page_fixtures.mjs";
+import { inStages, onScreen } from "./page_stages.mjs";
 import { answered, pressWhile } from "./presses.mjs";
 import { applySplitCard } from "./saved_analyses.mjs";
 
@@ -175,7 +176,8 @@ await choose(page, "lv", "4");
   check("RMSEP at full precision", n.rmsep.toFixed(10), "0.7921665930");
   check("no Batches controls, no batch field, no batches in the recipe or the file", [await visible(page, "batch-controls"), "batch" in n, "units" in n, /batch|weighting": "equal-batch/i.test(await text(page, "recipe")), "batches" in saved, "requires" in saved], [false, false, false, false, false, false]);
   check("the tiles as ever", [await text(page, "tile-rmsec-note"), await text(page, "tile-rmsecv-note"), await text(page, "tile-rpdcv"), await text(page, "tile-rmsep-note")], ["% Plato, calibration fit", "% Plato, 5 venetian blinds", "RPDCV 2.06 (SD/RMSE)", "% Plato, 20 test beers"]);
-  check("the 32 px design controls as ever", await page.$eval("#cv-method", (e) => e.getBoundingClientRect().height), 32);
+  await onScreen(page, "#cv-method");
+  check("the 32 px design controls as ever (44 px in stages)", await page.$eval("#cv-method", (e) => e.getBoundingClientRect().height), inStages ? 44 : 32);
 }
 {
   const files = [await exported(page, "predictions"), await exported(page, "outliers")].map((file) => file.text.split("\n")[0]);
@@ -197,6 +199,7 @@ check("the line under them: rows, batches, sizes", /^40 calibration samples in 5
 const UNITS = ["batch", "row", "mean"];
 const UNIT_WORDS = { batch: "every batch equal", row: "every row equal", mean: "mean of batch errors" };
 const wrongUnits = async (page, unit) => {
+  await onScreen(page, "#chart-rmse"); // (a plot is drawn when its stage is on screen)
   const { units, drawn, lv } = await numbers(page);
   const wrong = [];
   const same = (what, a, b) => JSON.stringify(a) === JSON.stringify(b) || wrong.push([what, a, b]);
@@ -393,6 +396,7 @@ const byGroup = async (page, content) =>
   const widths = map.columns.map(({ w }) => w / map.columns[0].w);
   check("as wide as their rows", widths.every((w, k) => Math.abs(w - [...SIZES, 2, 5, 13][k] / 2) < 1e-9));
   const tap = async (key) => {
+    await onScreen(p, "#batch-map");
     await p.evaluate(() => document.getElementById("batch-card").scrollIntoView());
     const { x, y } = (await batchesOf(p)).map.columns.find((column) => column.key === key);
     await p.mouse.click(x, y);
@@ -941,6 +945,7 @@ section("20 and 21 batches; blind; quick changes; offline");
   const ran = await runCode(p);
   const files = [];
   await p.evaluate(() => (document.getElementById("export-panel").open = true));
+  await onScreen(p, "#export-panel");
   for (const button of await p.$$(".export-list button")) {
     const [download] = await Promise.all([p.waitForEvent("download", { timeout: 3000 }).catch(() => null), (await button.isVisible()) ? button.click() : null]);
     if (download) files.push(readFileSync(await download.path(), "utf8"));
@@ -1719,6 +1724,7 @@ section("Batches given while a log is held up, a fit runs or another study opens
   await p.click("#batch-apply");
   await p.waitForFunction(() => document.activeElement.id === "batch-source", null, { timeout: 5000 }).catch(() => {});
   check("batches given: the keyboard is on Batches at once, before the result", [await focus(), await p.evaluate(() => Boolean(document.body.dataset.busy))], ["batch-source", true]);
+  await onScreen(p, "#exclude-id-button");
   await p.evaluate(() => (document.activeElement.blur(), document.getElementById("exclude-id-button").scrollIntoView({ block: "center" })));
   const at = await place();
   let waited;
