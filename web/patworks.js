@@ -24395,6 +24395,7 @@ const EXPORT_CODES = {
   ExportCalibrationMissing: "NOT_CALIBRATION",
   NonconvergedEM: "NONCONVERGED_EM",
   ExportDomain: "UNSUPPORTED_MODEL",
+  ExportLimit: "UNSUPPORTED_MODEL",
   NoExportSchema: "INVALID_OPTION",
   InfluenceCalibrationOnly: "NOT_CALIBRATION",
 };
@@ -24425,17 +24426,19 @@ function exportFilename(filename) {
   return filename;
 }
 
-const EXPORT_OPTIONS = ["language", "calibration", "confidence", "allowTrainingData", "allowNonconvergedEM"];
+const EXPORT_OPTIONS = ["language", "calibration", "confidence", "limitMethod", "allowTrainingData", "allowNonconvergedEM"];
 
 function exportOptions(what, options, more) {
   onlyOptions(what, options, [...EXPORT_OPTIONS, ...more], ["allowTrainingData", "allowNonconvergedEM"]);
-  const { language = "python", confidence = 0.95, allowTrainingData = false, allowNonconvergedEM = false, calibration } = options;
+  const { language = "python", confidence = 0.95, limitMethod = "parametric", allowTrainingData = false, allowNonconvergedEM = false, calibration } = options;
   if (typeof language === "string" && language.toLowerCase() === "java") throw exportFail("UnsupportedExport", "Java source is not ported: language is \"python\".");
   if (typeof language !== "string" || language.toLowerCase() !== "python") throw new PatworksError("INVALID_OPTION", `language must be "python"; got ${shown(language)}.`);
   checkConfidence(confidence);
-  if (calibration === undefined && confidence !== 0.95) throw exportFail("ExportCalibration", "Supply calibration with confidence.");
+  if (limitMethod !== "parametric" && limitMethod !== "percentile") throw new PatworksError("INVALID_OPTION", `limitMethod must be "parametric" or "percentile"; got ${shown(limitMethod)}.`);
+  // (a default that is written out asks for nothing, as in PATworks)
+  if (calibration === undefined && (confidence !== 0.95 || limitMethod !== "parametric")) throw exportFail("ExportCalibration", "Supply calibration with confidence or limitMethod.");
   if (calibration !== undefined && !(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "calibration must be a dataset: the rows the model was fitted on, unprocessed and in fit order.");
-  return { confidence, allowTrainingData, allowNonconvergedEM, calibration };
+  return { limits: { confidence, percentile: limitMethod === "percentile" }, allowTrainingData, allowNonconvergedEM, calibration };
 }
 
 /** PATworks' class names of a fitted pipeline's steps, for the manifest. */
@@ -24590,12 +24593,12 @@ const EXPORT_TOLERANCE = 1e-10;
  * unprocessed rows: those given, or those of the fit), give it to `use`, and
  * free it.
  */
-function withExportProgram(fitted, stages, calibration, own, confidence, probes, use) {
+function withExportProgram(fitted, stages, calibration, own, limits, probes, use) {
   return withExtrasModel(fitted, (model) => {
     let program;
     try {
       program = model.exportProgram(stages, fitted.axis.length);
-      if (calibration) model.exportDomain(program, calibration.X, calibration.rows, confidence, probes.X, probes.rows);
+      if (calibration) model.exportDomain(program, calibration.X, calibration.rows, limits.confidence, limits.percentile, probes.X, probes.rows);
       model.exportCheck(program, own.X, own.raw, own.rows, EXPORT_TOLERANCE, EXPORT_TOLERANCE);
       return use(program);
     } catch (error) {
@@ -24612,8 +24615,17 @@ function withExportProgram(fitted, stages, calibration, own, confidence, probes,
  * filename (default "Calibration.py": a Python module name, checked),
  * language "python", calibration (the rows of the fit, unprocessed and in
  * fit order: adds assess() with T², Q and leverage limits; pls() and pcr()
- * only), confidence (default 0.95: the percentile of those limits),
+ * only), confidence of those limits (default 0.95), limitMethod,
  * allowTrainingData, allowNonconvergedEM. Returns { source, report }.
+ *
+ * limitMethod "parametric" (the default) gives assess() the T² and Q limits
+ * of fitted.diagnostics() for a new spectrum (F prediction limit and
+ * Jackson-Mudholkar), so both flag the same spectra; "percentile" takes them
+ * from the calibration rows' own distances. The leverage limit is a
+ * percentile with either. A parametric limit that is undefined (no residual
+ * variation left, or a pcr() without intercept) is refused
+ * (UNSUPPORTED_MODEL, patworks:io:ExportLimit). report.domain names each
+ * limit and its rule.
  *
  * Steps that can be exported: snv, msc, savgol, norrisWilliams, meanFilter,
  * meanCenter, standardScale, paretoScale, vastScaler, blockScaler, a
@@ -24640,11 +24652,11 @@ function withExportProgram(fitted, stages, calibration, own, confidence, probes,
 export async function exportModel(fitted, options = {}) {
   const what = "exportModel()";
   options = stable(options); // read again after an await
-  const { confidence, calibration, ...allowed } = exportOptions(what, options, ["filename"]);
+  const { limits, calibration, ...allowed } = exportOptions(what, options, ["filename"]);
   const filename = exportFilename(options.filename ?? "Calibration.py");
   const stages = exportStages(fitted, what, allowed);
   const rows = calibration ? exportCalibration(fitted, calibration) : null;
-  return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), confidence, { X: new Float64Array(0), rows: 0 }, (program) => ({
+  return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
     source: program.python(),
     report: exportReport(program, fitted, filename),
   }));
@@ -24660,11 +24672,18 @@ function exportCase(rows) {
 
 const EXPORT_DOMAIN_COLUMNS = ["T2", "Q", "Leverage", "T2Limit", "QLimit", "LeverageLimit", "T2Flag", "QFlag", "LeverageFlag", "OutsideDomain"];
 
+/** Where the T² and Q limits of assess come from, for the receiver (exportBundle's limitNote). */
+const EXPORT_LIMIT_NOTES = {
+  parametric:
+    "The T2 limit is the F prediction limit and the Q limit the Jackson-Mudholkar limit that PATworks Online applies to new samples (limitMethod \"parametric\"). The leverage limit is a calibration percentile. The limits do not guarantee future coverage.",
+  percentile: "The limits are calibration percentiles (limitMethod \"percentile\"), not the parametric limits that PATworks Online shows. Calibration percentiles give no guarantee of future coverage.",
+};
+
 /** exportBundle's instructions(): fixed text and numbers only. */
 function exportReadme(manifest) {
   const inputs = manifest.MissingInputs ? "inputs (finite, or NaN for a missing channel, which the fitted imputer fills)" : "finite inputs";
   const note = manifest.Domain
-    ? "Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. Calibration percentiles give no guarantee of future coverage. Accepted TSV rows append the diagnostic columns named in manifest.json."
+    ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
     : "This export has no domain limits. Export with calibration to enable assess on latent models.";
   return `${[
     "# PATworks calibration",
@@ -24712,7 +24731,7 @@ function exportReadme(manifest) {
 export async function exportBundle(fitted, probes, options = {}) {
   const what = "exportBundle()";
   [probes, options] = stable([probes, options]); // read again after an await
-  const { confidence, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
+  const { limits, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
   const { modelID = "unassigned", absTol = 1e-10, relTol = 1e-10, metadata } = options;
   if (typeof modelID !== "string" || modelID === "" || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(modelID)) {
     throw new PatworksError("INVALID_OPTION", `modelID must be nonempty text; got ${shown(modelID)}.`);
@@ -24768,7 +24787,7 @@ export async function exportBundle(fitted, probes, options = {}) {
   }
   const { values } = await fitted.predict(probeSet);
   if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
-  return withExportProgram(fitted, stages, rows, own, confidence, probeInput, (program) => {
+  return withExportProgram(fitted, stages, rows, own, limits, probeInput, (program) => {
     // What verify.py will do, run here with the exported arithmetic before anything is returned.
     const refuse = (i, what, got, expected) => {
       throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);

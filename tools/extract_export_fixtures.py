@@ -22,7 +22,13 @@ Sources in the PATworks repository (tests/):
                              as far as the port's steps cover them, with
                              their data and probes.
   PortableExportRuntimeTest.m the tolerances (1e-10 + 1e-10 relative), the
-                             corrupted and unguarded controls.
+                             corrupted and unguarded controls, the flags of
+                             both limit rules.
+  ExportLimitTest.m, +testSupport/limitRuleExample.m
+                             LimitMethod: the example the two rules judge
+                             differently with its flags, the flag counts on the
+                             20 test beers, the closed form of both parametric
+                             limits, the models without one, the rows with gaps.
 
 The MATLAB expressions are evaluated with NumPy. Port conventions: indices
 0-based, one response, no FeatureSchema step (the axis is the dataset's).
@@ -34,6 +40,7 @@ import json
 import pathlib
 import subprocess
 import sys
+from statistics import NormalDist
 
 import numpy as np
 
@@ -167,6 +174,7 @@ def raw_pipelines(root):
         "gappedCal([7 63 140 333 1210 2004 3020]) = NaN;",
         "gappedTest(1, 5) = NaN;", "gappedTest(3, [20 21 22]) = NaN;", "gappedTest(10, 71) = NaN;",
         "zero = fit(patworks.regression.PCR(NumComponents=3, FitIntercept=false), cal, y);",
+        "'LimitMethod', \"percentile\", 'ModelID', \"zero-origin\");   % no parametric limits without an intercept",
         'patworks.preprocessing.SavGol(Window=11, PolyOrder=3, Derivative=1, PaddingMode="mirror"), ...',
         "patworks.regression.PLS(NumComponents=3)}), train.X, train.Y);",
     )
@@ -197,8 +205,8 @@ def raw_pipelines(root):
     select = {"op": "RangeSelector", "ranges": [[900, 927], [940, 970]]}
     savgol = {"op": "SavGol", "window": 9, "polyOrder": 3, "derivative": 1, "paddingMode": "interp"}
 
-    def case(name, steps, data="cal", probes="test", domain=True):
-        return {"name": name, "steps": steps, "data": data, "probes": probes, "domain": domain}
+    def case(name, steps, data="cal", probes="test", domain=True, **more):
+        return {"name": name, "steps": steps, "data": data, "probes": probes, "domain": domain, **more}
 
     return {
         "source": source, "tolerances": tolerances,
@@ -224,12 +232,70 @@ def raw_pipelines(root):
             case("MeanFilterConstant", [{"op": "MeanFilter", "window": 4, "paddingMode": "constant"}, small], probes="impulses"),
             case("GappedImputerPLS", [{"op": "FittedImputer", "strategy": "median"}, {"op": "SNV"}, pls],
                  data="gappedCal", probes="gappedTest"),
-            case("PCRZeroIntercept", [{"op": "pcr", "components": 3, "fitIntercept": False}]),
+            case("PCRZeroIntercept", [{"op": "pcr", "components": 3, "fitIntercept": False}], limitMethod="percentile"),
             case("MLR", [select, {"op": "IndexSelector", "features": [2, 11, 30, 44]}, {"op": "mlr", "fitIntercept": True}], domain=False),
         ],
         "beer": {"name": "BeerPLS", "steps": [{"op": "MSC"}, {"op": "SavGol", "window": 11, "polyOrder": 3, "derivative": 1,
                                                              "paddingMode": "mirror"}, {"op": "pls", "components": 3, "scale": False}]},
         "absTol": 1e-10, "relTol": 1e-10,
+    }
+
+
+def limits(root):
+    source = pin(
+        root, "ExportLimitTest.m", "function theTwoRulesJudgeTheseSamplesDifferently",
+        "testCase.verifyEqual(domain.T2Limit, t2.Limit, RelTol=1e-13);",
+        "testCase.verifyEqual([t2.Flags, q.Flags], logical([0 0; 0 0; 0 0; 1 1]));",
+        "testCase.verifyEqual([strict.T2Flag, strict.QFlag], logical([1 0; 0 1; 0 0; 1 1]));",
+        "final = patworks.regression.PLS(NumComponents=3, Scale=true);",
+        "final = patworks.regression.PCR(NumComponents=3);",
+        "for confidence = [0.95 0.99]",
+        "testCase.verifyEqual(sum([strict.T2Flag, values.T2Flag, strict.QFlag, values.QFlag], 1), [0 1 6 4]);",
+        "x = [3 0 0; -3 0 0; 0 2 0; 0 -2 0; 0 0 .25; 0 0 -.25; 1 0 0; -1 0 0];",
+        "z = sqrt(2)*erfinv(0.9);",
+        "testCase.verifyEqual(info.Domain.T2Limit, 2*63/(8*6)*3*(0.05^(-1/3) - 1), RelTol=1e-10);",
+        "testCase.verifyEqual(info.Domain.QLimit, 0.125/7*(1 + z*sqrt(2)/3 - 2/9)^3, RelTol=1e-10);",
+        '["F-prediction", "Jackson-Mudholkar", "calibration-percentile"]);',
+        "testCase.verifySubstring(python, \"LIMIT_METHOD = 'parametric'\");",
+        'testCase.verifySubstring(text, "Limit rule differs from the exported one");',
+        "gapped([3 50 101 177]) = NaN;",
+        "i = (1:12)';",
+        "x = [sin(i), cos(2*i), sin(3*i + 1)];",
+        "fit(patworks.regression.PLS(NumComponents=3), x, x*[1; 2; 3] + .1*cos(5*i)), ...",
+        "fit(patworks.regression.PCR(NumComponents=3), x, sin(i/2))}",
+        "LimitMethod=\"parametric\"), 'patworks:io:ExportLimit');",
+    )
+    example = pin(
+        root, "+testSupport/limitRuleExample.m", "function [model, X, y, probes] = limitRuleExample(kind)",
+        "X = 1 + sin(i/3)*cos(j/3) + .5*cos(1.7*i)*sin(j/4) + .05*sin(i*j);",
+        "y = sin(i/3) + .3*cos(1.7*i);",
+        "inside = double(model.XLoadings(:, 1)).';         % moves the first score only",
+        "outside = X(1, :) - centre - scores(1, :)*P.';",
+        "middle = (percentile + parametric)/2;",
+        "probes = centre + [steps(1)*inside; steps(2)*outside; zeros(1, 12); 10*steps(1)*inside + 10*steps(2)*outside];",
+    )
+    gapped = pin(
+        root, "+testSupport/exportCases.m", "function cases = limitRules(cases)",
+        "X(1:6:end, 101:108) = NaN;", "probes(1, 101:108) = NaN;",
+        'patworks.preprocessing.FittedImputer(Strategy="mean"), patworks.preprocessing.SNV(), ...',
+        "patworks.regression.PLS(NumComponents=3)}), X, train.Y, Metadata=meta);",
+    )
+    i, j = np.arange(1, 25.0)[:, None], np.arange(1, 13.0)
+    X = 1 + np.sin(i / 3) * np.cos(j / 3) + .5 * np.cos(1.7 * i) * np.sin(j / 4) + .05 * np.sin(i * j)
+    holes = X.flatten(order="F")
+    holes[np.array([3, 50, 101, 177]) - 1] = np.nan
+    t = np.arange(1, 13.0)
+    x = np.column_stack([np.sin(t), np.cos(2 * t), np.sin(3 * t + 1)])
+    z = NormalDist().inv_cdf(0.95)
+    return {
+        "source": source, "exampleSource": example, "gappedSource": gapped,
+        "X": rows(X), "y": (np.sin(i / 3) + .3 * np.cos(1.7 * i)).ravel().tolist(), "gapped": rows(holes.reshape(X.shape, order="F")),
+        "flags": {"parametric": [[0, 0], [0, 0], [0, 0], [1, 1]], "percentile": [[1, 0], [0, 1], [0, 0], [1, 1]]},
+        # On the 20 test beers after SNV + PCR(3) at 0.95.
+        "beerFlags": {"percentile": [0, 6], "parametric": [1, 4]},
+        "axes": {"t2": 2 * 63 / (8 * 6) * 3 * (0.05 ** (-1 / 3) - 1), "q": 0.125 / 7 * (1 + z * 2 ** .5 / 3 - 2 / 9) ** 3, "relTol": 1e-10},
+        "undefined": {"X": rows(x), "yPLS": (x @ [1, 2, 3] + .1 * np.cos(5 * t)).tolist(), "yPCR": np.sin(t / 2).tolist()},
+        "gappedBeer": {"rowStep": 6, "columns": [100, 108], "strategy": "mean", "components": 3},
     }
 
 
@@ -243,7 +309,7 @@ def main():
     fixture = {
         "patworks": head, "script": "tools/extract_export_fixtures.py",
         "axes": axes_pca(root), "bundle": bundle(root), "gapped": gapped(root),
-        "rawWidth": raw_width(root), "raw": raw_pipelines(root),
+        "rawWidth": raw_width(root), "raw": raw_pipelines(root), "limits": limits(root),
     }
     OUT.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(f"{OUT.name}: {OUT.stat().st_size} bytes")

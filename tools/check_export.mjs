@@ -6,8 +6,9 @@
 //    export_patworks.json, tools/extract_export_fixtures.py, pinned to
 //    PATworks b882c28): the T2, Q, leverage and flags of
 //    RawSpectrumExportTest (AbsTol 1e-12), the data and refusals of
-//    ExportBundleTest and ExportMissingDataTest, and the pipelines, data and
-//    controls of PortableExportRuntimeTest as far as the port covers them.
+//    ExportBundleTest and ExportMissingDataTest, the limits, flags and
+//    refusals of ExportLimitTest (both limit methods), and the pipelines, data
+//    and controls of PortableExportRuntimeTest as far as the port covers them.
 //    Every bundle's verify.py runs with its own tolerance, 1e-10 absolute
 //    plus 1e-10 relative, as PATworks' CI;
 // 2. the independent NumPy/SciPy reference export_reference.json
@@ -119,17 +120,18 @@ const fails = (what, files, text) => {
   check(`verify.py fails: ${what}`, out.status !== 0 && out.stderr.includes(text), out.stderr.trim().split("\n").pop() || out.stdout);
 };
 /** Predictions and assess() of the generated module against the NumPy reference. */
-function independent(name, source, probes, expected) {
+function independent(name, source, probes, expected, method = "parametric") {
   const out = call(source, probes.map((r) => [expected.t2 ? "assess" : "predict", list(r)]));
   if (out.some((o) => o.error)) return check(`${name}: the generated Python runs`, false, JSON.stringify(out.find((o) => o.error)));
   const values = out.map((o) => o.value);
   close(`${name}: Python predictions equal NumPy's`, values.map((v) => (expected.t2 ? v.output[0] : v[0])), expected.predictions);
   if (!expected.t2) return;
   for (const key of ["t2", "q", "leverage"]) close(`${name}: Python ${key} equals NumPy's`, values.map((v) => v[key]), expected[key]);
-  close(`${name}: the limits equal NumPy's`, [values[0].t2_limit, values[0].q_limit, values[0].leverage_limit], expected.limits);
+  const limits = expected.limits[method];
+  close(`${name}: the ${method} limits equal NumPy's`, [values[0].t2_limit, values[0].q_limit, values[0].leverage_limit], limits);
   check(
     `${name}: the flags follow`,
-    values.every((v, i) => ["t2", "q", "leverage"].every((key, k) => v[`${key}_flag`] === expected[key][i] > expected.limits[k]) && v.outside_domain === (v.t2_flag || v.q_flag || v.leverage_flag)),
+    values.every((v, i) => ["t2", "q", "leverage"].every((key, k) => v[`${key}_flag`] === expected[key][i] > limits[k]) && v.outside_domain === (v.t2_flag || v.q_flag || v.leverage_flag)),
   );
 }
 
@@ -185,15 +187,16 @@ console.log("PATworks: ExportBundleTest");
 console.log("PATworks: the executed pipelines (exportCases) and the NumPy reference");
 const raw = patworks.raw;
 const bundles = {};
-for (const { name, steps, data, probes, domain } of [...raw.cases, { ...raw.beer, data: null, domain: true }]) {
+for (const { name, steps, data, probes, domain, limitMethod } of [...raw.cases, { ...raw.beer, data: null, domain: true }]) {
   const cal = data ? dataset(rows(raw[data]), raw.y, raw.axis) : beer.role("calibration");
   const test = data ? rows(raw[probes]) : beer.role("test");
   const fitted = await pw.pipeline(...steps.map(make)).fit(cal);
-  const bundle = await pw.exportBundle(fitted, test, { modelID: name, absTol: raw.absTol, relTol: raw.relTol, ...(domain ? { calibration: cal } : {}) });
+  const bundle = await pw.exportBundle(fitted, test, { modelID: name, absTol: raw.absTol, relTol: raw.relTol, ...(domain ? { calibration: cal, ...(limitMethod && { limitMethod }) } : {}) });
   bundles[name] = { ...bundle, fitted, cal, test };
   const list_ = data ? test : Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
   passes(name, bundle.files, [`PASS reference.tsv (${list_.length} rows)`]);
-  independent(name, bundle.files["Calibration.py"], list_, reference.cases[name]);
+  independent(name, bundle.files["Calibration.py"], list_, reference.cases[name], limitMethod);
+  if (domain && !limitMethod) independent(name, (await pw.exportModel(fitted, { calibration: cal, limitMethod: "percentile" })).source, list_, reference.cases[name], "percentile");
 }
 {
   const { X, y, axis, probes } = patworks.rawWidth;
@@ -204,6 +207,120 @@ for (const { name, steps, data, probes, domain } of [...raw.cases, { ...raw.beer
   check("the manifest names the steps and the axis", manifest.Steps.join() === "patworks.preprocessing.MSC,patworks.preprocessing.SavGol,patworks.preprocessing.RangeSelector,patworks.regression.PLS" && manifest.Axis[0] === 900 && manifest.AxisUnit === "nm");
   passes("rawWidth", files, ["PASS reference.tsv (3 rows)"]);
   independent("rawWidth", files["Calibration.py"], probes, reference.cases.rawWidth);
+}
+
+console.log("PATworks: ExportLimitTest, the two limit methods");
+{
+  const L = patworks.limits;
+  const counts = (out) => ["t2_flag", "q_flag"].map((key) => out.filter((o) => o[key]).length);
+  /** The limits equal those of fitted.diagnostics(), which the page shows, within ExportLimitTest's 1e-13. */
+  const asShown = async (name, fitted, domain, confidence = 0.95) => {
+    const { limits } = await fitted.diagnostics(undefined, { confidence });
+    close(`${name}: the limits of assess() are those of diagnostics() at ${confidence}`, [domain.T2Limit, domain.QLimit], [limits.t2, limits.q], 0, 1e-13);
+  };
+  const cal = dataset(L.X, L.y);
+  for (const op of ["pls", "pcr"]) {
+    const { probes, ...expected } = reference.cases[`Limits_${op}`];
+    const fitted = await pw.pipeline(make({ op, components: 2 })).fit(cal);
+    const seen = {};
+    for (const limitMethod of ["parametric", "percentile"]) {
+      const { files, manifest } = await pw.exportBundle(fitted, probes, { calibration: cal, limitMethod });
+      passes(`${op}, ${limitMethod}`, files, ["PASS reference.tsv (4 rows)"]);
+      independent(`${op}, ${limitMethod}`, files["Calibration.py"], probes, expected, limitMethod);
+      const out = (seen[limitMethod] = call(files["Calibration.py"], probes.map((r) => ["assess", list(r)])).map((o) => o.value));
+      check(`${op}, ${limitMethod}: PATworks' flags`, JSON.stringify(out.map((o) => [Number(o.t2_flag), Number(o.q_flag)])) === JSON.stringify(L.flags[limitMethod]));
+      if (limitMethod === "parametric") {
+        await asShown(op, fitted, manifest.Domain);
+        const page = await fitted.diagnostics(dataset(probes));
+        check(`${op}: the flags are those of diagnostics()`, page.rows.every((row, i) => row.t2Ratio > 1 === out[i].t2_flag && row.qRatio > 1 === out[i].q_flag && row.beyond === (out[i].t2_flag || out[i].q_flag)));
+      }
+    }
+    const others = ({ t2, q, leverage, leverage_limit }) => [t2, q, leverage, leverage_limit];
+    check(`${op}: the distances and the leverage check are the same with either`, JSON.stringify(seen.parametric.map(others)) === JSON.stringify(seen.percentile.map(others)));
+    const [plain, named] = [await pw.exportModel(fitted, { calibration: cal }), await pw.exportModel(fitted, { calibration: cal, limitMethod: "parametric" })];
+    check(`${op}: parametric is the default`, plain.source === named.source && plain.report.domain.limitMethod === "parametric");
+  }
+
+  // Beer after SNV: on the 20 test beers the methods differ in both directions.
+  const beers = beer.role("calibration");
+  const test = beer.role("test");
+  const spectra = Array.from({ length: test.rows }, (_, i) => test.X.subarray(i * test.cols, (i + 1) * test.cols));
+  for (const [name, last] of [["LimitsBeerPCR", pw.pcr({ components: 3 })], ["LimitsBeerPLS", pw.pls({ components: 3, scale: true })]]) {
+    const fitted = await pw.pipeline(pw.snv(), last).fit(beers);
+    for (const limitMethod of ["percentile", "parametric"]) {
+      const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: beers, limitMethod });
+      passes(`${name}, ${limitMethod}`, files, ["PASS reference.tsv (20 rows)"]);
+      independent(name, files["Calibration.py"], spectra, reference.cases[name], limitMethod);
+      if (limitMethod === "parametric") await asShown(name, fitted, manifest.Domain);
+      if (name !== "LimitsBeerPCR") continue;
+      const flags = counts(call(files["Calibration.py"], spectra.map((x) => ["assess", list(x)])).map((o) => o.value));
+      check(`beer, SNV + PCR(3), ${limitMethod}: T2 flags ${flags[0]} and Q ${flags[1]} of the 20 test beers, as PATworks`, JSON.stringify(flags) === JSON.stringify(L.beerFlags[limitMethod]));
+    }
+    await asShown(name, fitted, (await pw.exportBundle(fitted, test, { calibration: beers, confidence: 0.99 })).manifest.Domain, 0.99);
+    fitted.dispose();
+  }
+
+  // Eight points on the axes: both limits have a closed form.
+  const axes = dataset(patworks.axes.X, patworks.axes.X.map((r) => r[0]));
+  const closed = (await pw.exportModel(await pw.pipeline(pw.pcr({ components: 2 })).fit(axes), { calibration: axes })).report.domain;
+  close("eight points on the axes: the closed form of both limits", [closed.t2Limit, closed.qLimit], [L.axes.t2, L.axes.q], 0, L.axes.relTol);
+
+  // Gaps: the limits are those of the filled rows.
+  const holes = dataset(rows(L.gapped), L.y);
+  const filled = await pw.pipeline(pw.fittedImputerStep({ strategy: "mean" }), pw.pls({ components: 2 })).fit(holes);
+  await asShown("behind an imputer", filled, (await pw.exportBundle(filled, [L.X[0]], { calibration: holes })).manifest.Domain);
+  const em = await pw.pipeline(pw.pls({ components: 2, missingX: "em", maxIterations: 5000 })).fit(holes);
+  await asShown('missingX: "em"', em, (await pw.exportBundle(em, [L.X[0]], { calibration: holes })).manifest.Domain);
+  {
+    const { rowStep, columns: [from, to], strategy, components } = L.gappedBeer;
+    const [X, new_] = [beers.X.slice(), test.X.slice()];
+    for (let i = 0; i < beers.rows; i += rowStep) X.fill(NaN, i * beers.cols + from, i * beers.cols + to);
+    new_.fill(NaN, from, to);
+    const gappy = new pw.Dataset({ ...beers, X });
+    const fitted = await pw.pipeline(pw.fittedImputerStep({ strategy }), pw.snv(), pw.pls({ components })).fit(gappy);
+    const { files, manifest } = await pw.exportBundle(fitted, new pw.Dataset({ ...test, X: new_ }), { calibration: gappy });
+    passes("beer with gaps, imputer and SNV", files, ["PASS reference.tsv (20 rows)", "PASS nonfinite.tsv (3 rows)"]);
+    independent("beer with gaps", files["Calibration.py"], spectra.map((_, i) => new_.subarray(i * test.cols, (i + 1) * test.cols)), reference.cases.LimitsGappedPLS);
+    await asShown("beer with gaps", fitted, manifest.Domain);
+  }
+
+  // Where a parametric limit is undefined nothing is exported.
+  const LIMIT = ["UNSUPPORTED_MODEL", "patworks:io:ExportLimit"];
+  for (const [op, y] of [["pls", L.undefined.yPLS], ["pcr", L.undefined.yPCR]]) {
+    const three = dataset(L.undefined.X, y);
+    const fitted = await pw.pipeline(make({ op, components: 3 })).fit(three);
+    await refused(`${op}: three components describe three channels exactly`, () => pw.exportModel(fitted, { calibration: three }), ...LIMIT);
+    await refused("... in a bundle", () => pw.exportBundle(fitted, L.undefined.X.slice(0, 1), { calibration: three }), ...LIMIT);
+    const said = await pw.exportModel(fitted, { calibration: three }).catch((error) => error.message);
+    check("... and the message says why, and what to do", said.startsWith("The parametric Q limit is undefined: the 3 components leave no residual variation in the 12 calibration rows. Fit fewer components or use more calibration rows."), said);
+    check("... without limits it is exported", (await pw.exportModel(fitted)).report.domain === null);
+  }
+  const origin = await pw.pipeline(pw.pcr({ components: 2, fitIntercept: false })).fit(cal);
+  await refused("a PCR without intercept", () => pw.exportModel(origin, { calibration: cal }), ...LIMIT);
+  const advice = await pw.exportModel(origin, { calibration: cal }).catch((error) => error.message);
+  check("... the message names the way out", advice.includes('fitIntercept: true, or use limitMethod: "percentile"'), advice);
+  check("... and percentile works", (await pw.exportModel(origin, { calibration: cal, limitMethod: "percentile" })).report.domain.limitMethod === "percentile");
+
+  // Every record names the rule and the limits.
+  const { probes } = reference.cases.Limits_pls;
+  const fitted = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
+  for (const [limitMethod, t2Rule, qRule, words] of [["parametric", "F-prediction", "Jackson-Mudholkar", "Jackson-Mudholkar limit"], ["percentile", "calibration-percentile", "calibration-percentile", "The limits are calibration percentiles"]]) {
+    const { files, manifest, report } = await pw.exportBundle(fitted, probes, { calibration: cal, limitMethod, confidence: 0.9 });
+    const D = JSON.parse(files["manifest.json"]).Domain;
+    const d = report.domain;
+    check(`${limitMethod}: manifest and report name the method and the rules`, D.LimitMethod === limitMethod && D.T2LimitRule === t2Rule && D.QLimitRule === qRule && D.LeverageLimitRule === "calibration-percentile" && d.limitMethod === limitMethod && d.t2LimitRule === t2Rule && d.qLimitRule === qRule && d.leverageLimitRule === D.LeverageLimitRule && !("Method" in D) && !("method" in d) && manifest.Domain.T2Limit === d.t2Limit);
+    const [name, note] = [files["Calibration.py"], `# Limits at confidence 0.9: T2 ${d.t2Limit} (${t2Rule}), Q ${d.qLimit} (${qRule}), leverage ${d.leverageLimit} (calibration-percentile).`];
+    check(`${limitMethod}: the source holds the rule and the limits`, name.includes(`LIMIT_METHOD = '${limitMethod}'\nCONFIDENCE = 0.9\n`) && name.includes(`${note}\n`), note);
+    check(`${limitMethod}: the README says which limits they are`, files["README.md"].includes(words));
+    const other = limitMethod === "parametric" ? "percentile" : "parametric";
+    for (const [what, from, to] of [["method", `LIMIT_METHOD = '${limitMethod}'`, `LIMIT_METHOD = '${other}'`], ["confidence", "CONFIDENCE = 0.9\n", "CONFIDENCE = 0.95\n"]]) {
+      fails(`${limitMethod}, another ${what} in the source (PATworks' control)`, { ...files, "Calibration.py": name.replace(from, to) }, "Limit rule differs from the exported one");
+    }
+  }
+  await refused("limitMethod without calibration", () => pw.exportModel(fitted, { limitMethod: "percentile" }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  await refused("... in a bundle", () => pw.exportBundle(fitted, probes, { limitMethod: "percentile" }), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  check("... the default written out asks for nothing", (await pw.exportModel(fitted, { limitMethod: "parametric" })).report.domain === null);
+  for (const limitMethod of ["F", "Parametric", null, 1]) await refused(`limitMethod ${JSON.stringify(limitMethod)}`, () => pw.exportModel(fitted, { calibration: cal, limitMethod }), "INVALID_OPTION");
 }
 
 console.log("The remaining steps: every selector and scaler on the beer spectra");

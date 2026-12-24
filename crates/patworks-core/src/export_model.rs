@@ -11,7 +11,8 @@
 //!
 //! [`Domain`] holds the applicability limits of `CalibrationX`: the latent
 //! maps and aggregate limits only, never a calibration row. New rows and
-//! probes never enter the limits.
+//! probes never enter the limits. By default the T2 and Q limits are those
+//! the engine applies to a new sample ([`LimitMethod`]).
 //!
 //! The source contains numbers and fixed text only. No name, label, unit or
 //! other text of the data can reach it: nothing here takes one.
@@ -24,7 +25,7 @@ use crate::json::Value;
 use crate::latent_diagnostics::{cohort, geometry};
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
-use crate::outliers::{check_confidence, linear_percentile, Latent};
+use crate::outliers::{check_confidence, linear_percentile, HotellingT2, Latent, QResiduals};
 use crate::pls::Pls;
 use crate::preprocess::portable::{invalid, Stage};
 use crate::snv::constant_to_rounding;
@@ -74,6 +75,66 @@ pub fn model_stages(model: Final) -> Result<[Stage; 2]> {
 
 // ------------------------------------------------------------------ domain
 
+/// Where the T² and Q limits of an export come from (PATworks'
+/// `LimitMethod`). The leverage limit is a percentile with either.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LimitMethod {
+    /// Those of a new sample: the F prediction limit of [`HotellingT2`] and
+    /// the Jackson-Mudholkar limit of [`QResiduals`].
+    Parametric,
+    /// The percentile of the calibration rows' own distances.
+    Percentile,
+}
+
+impl LimitMethod {
+    pub fn name(self) -> &'static str {
+        match self {
+            LimitMethod::Parametric => "parametric",
+            LimitMethod::Percentile => "percentile",
+        }
+    }
+
+    /// The rules of the T², Q and leverage limits.
+    pub fn rules(self) -> [&'static str; 3] {
+        const PERCENTILE: &str = "calibration-percentile";
+        match self {
+            LimitMethod::Parametric => ["F-prediction", "Jackson-Mudholkar", PERCENTILE],
+            LimitMethod::Percentile => [PERCENTILE; 3],
+        }
+    }
+
+    fn interpretation(self) -> &'static str {
+        match self {
+            LimitMethod::Parametric => "A flag requests review. The T2 and Q limits are those PATworks applies to new samples; they assume normal scores and residuals. The leverage limit is a calibration percentile.",
+            LimitMethod::Percentile => "A flag requests review. Calibration percentiles give no future coverage guarantee.",
+        }
+    }
+}
+
+/// The T² and Q limits of a new sample, or the refusal where one is
+/// undefined (PATworks `parametricLimits`).
+fn parametric_limits(model: Latent, x: &Mat, confidence: f64) -> Result<[f64; 2]> {
+    let refuse = |message: String| Err(Error::new("patworks:io:ExportLimit", message));
+    if matches!(model, Latent::Pcr(m) if !m.options.fit_intercept) {
+        return refuse("The parametric T2 limit needs centred scores, which a PCR with fitIntercept: false does not have. Refit with fitIntercept: true, or use limitMethod: \"percentile\".".into());
+    }
+    let (n, a) = (x.rows, model.num_components());
+    let components = format!("{a} component{}", if a == 1 { "" } else { "s" });
+    let t2 = HotellingT2::fit(model, confidence)?;
+    let informative = t2.informative.iter().filter(|v| **v).count();
+    if informative != a {
+        return refuse(format!("The parametric T2 limit counts {informative} of the {components}; the others have no score variance. Fit fewer components, or use limitMethod: \"percentile\"."));
+    }
+    if !t2.prediction_limit.is_finite() {
+        return refuse(format!("The parametric T2 limit is undefined for {n} calibration rows and {components}. Fit fewer components or use more calibration rows."));
+    }
+    let [q, ..] = QResiduals::limits(model, x, confidence)?;
+    if !q.is_finite() || q <= 0.0 {
+        return refuse(format!("The parametric Q limit is undefined: the {components} leave{} no residual variation in the {n} calibration rows. Fit fewer components or use more calibration rows.", if a == 1 { "s" } else { "" }));
+    }
+    Ok([t2.prediction_limit, q])
+}
+
 /// The applicability limits of a latent model (PATworks `exportDomain`).
 #[derive(Clone, Debug)]
 pub struct Domain {
@@ -88,6 +149,7 @@ pub struct Domain {
     pub leverage_map: Vec<f64>,
     /// T², Q and leverage.
     pub limits: [f64; 3],
+    pub limit_method: LimitMethod,
     pub components: usize,
     pub rows: usize,
     pub confidence: f64,
@@ -116,12 +178,13 @@ const UNSTABLE: &str =
 
 impl Domain {
     /// The limits from the calibration rows `x` (model input, in fit order)
-    /// at `confidence`, and the ten verification columns of each row of
-    /// `probes` (model input; may have no rows).
+    /// at `confidence`, by `limit_method`, and the ten verification columns
+    /// of each row of `probes` (model input; may have no rows).
     pub fn new(
         model: Latent,
         x: &Mat,
         confidence: f64,
+        limit_method: LimitMethod,
         probes: &Mat,
     ) -> Result<(Domain, Vec<[f64; 10]>)> {
         check_confidence(confidence)?;
@@ -188,11 +251,11 @@ impl Domain {
                     .sum::<f64>()
         };
         let leverage: Vec<f64> = (0..n).map(|i| leverage_of(scores.row(i))).collect();
-        let limits = [
-            linear_percentile(&t2, confidence),
-            linear_percentile(&q, confidence),
-            linear_percentile(&leverage, confidence),
-        ];
+        let [t2_limit, q_limit] = match limit_method {
+            LimitMethod::Parametric => parametric_limits(model, x, confidence)?,
+            LimitMethod::Percentile => [&t2, &q].map(|v| linear_percentile(v, confidence)),
+        };
+        let limits = [t2_limit, q_limit, linear_percentile(&leverage, confidence)];
         if leverage_map.iter().chain(&limits).any(|v| !v.is_finite()) {
             return Err(Error::new(
                 "patworks:io:ExportDomain",
@@ -271,6 +334,7 @@ impl Domain {
                 center,
                 leverage_map,
                 limits,
+                limit_method,
                 components: a,
                 rows: n,
                 confidence,
@@ -288,10 +352,16 @@ impl Domain {
             ("Components".into(), Value::Number(self.components as f64)),
             ("CalibrationRows".into(), Value::Number(self.rows as f64)),
             ("Confidence".into(), Value::Number(self.confidence)),
-            ("Method".into(), text("calibration-percentile")),
+            ("LimitMethod".into(), text(self.limit_method.name())),
             ("T2Limit".into(), Value::Number(self.limits[0])),
             ("QLimit".into(), Value::Number(self.limits[1])),
             ("LeverageLimit".into(), Value::Number(self.limits[2])),
+            ("T2LimitRule".into(), text(self.limit_method.rules()[0])),
+            ("QLimitRule".into(), text(self.limit_method.rules()[1])),
+            (
+                "LeverageLimitRule".into(),
+                text(self.limit_method.rules()[2]),
+            ),
             (
                 "QUnits".into(),
                 text("Squared original estimator-input units after fitted preprocessing"),
@@ -299,7 +369,7 @@ impl Domain {
             ("T2Definition".into(), text(self.t2_definition)),
             (
                 "Interpretation".into(),
-                text("A flag requests review. Calibration percentiles give no future coverage guarantee."),
+                text(self.limit_method.interpretation()),
             ),
         ])
     }
@@ -894,7 +964,11 @@ impl Program {
         out += "    return x\n";
         out += python::MANY;
         if let Some(d) = domain {
-            out.push('\n');
+            let ([t2, q, h], rules) = (d.limits, d.limit_method.rules());
+            out += &format!(
+                "\n# Limits at confidence {:?}: T2 {t2:?} ({}), Q {q:?} ({}), leverage {h:?} ({}).\nLIMIT_METHOD = '{}'\nCONFIDENCE = {:?}\n",
+                d.confidence, rules[0], rules[1], rules[2], d.limit_method.name(), d.confidence
+            );
             for (name, values) in [
                 ("Mean", &d.mean[..]),
                 ("Scale", &d.scale),
@@ -931,11 +1005,11 @@ fn whole_list(values: &[usize]) -> String {
 pub const NONFINITE: &str = "Nonfinite input or intermediate result";
 
 /// A bundle's `verify.py` (PATworks `bundleVerifier`): `reference_rows`
-/// check rows, the refusal rows when the model accepts gaps, and the
-/// tolerances, which live here and not in the manifest.
+/// check rows, the refusal rows when the model accepts gaps, the limit rule
+/// of `domain`, and the tolerances, which live here and not in the manifest.
 pub fn verifier(
     width: usize,
-    domain: bool,
+    domain: Option<&Domain>,
     gaps: bool,
     reference_rows: usize,
     abs_tol: f64,
@@ -953,7 +1027,14 @@ pub fn verifier(
     let mut others = "lambda: model.predict_many([row])".to_string();
     let mut extra = "";
     let mut outputs = 1;
-    if domain {
+    let mut checks = String::new();
+    if let Some(d) = domain {
+        // The source must carry the limit rule it was exported with.
+        checks = format!(
+            "    if model.LIMIT_METHOD != '{}' or model.CONFIDENCE != {:?}:\n        raise ValueError(\"Limit rule differs from the exported one\")\n",
+            d.limit_method.name(),
+            d.confidence
+        );
         others += ", lambda: model.assess(row)";
         outputs += VERIFICATION_COLUMNS.len();
         extra = r#"            d = model.assess(row)
@@ -963,7 +1044,7 @@ pub fn verifier(
                 "leverage_limit", "t2_flag", "q_flag", "leverage_flag", "outside_domain")]
 "#;
     }
-    let mut checks = format!("    verify(\"reference.tsv\", {reference_rows}, \"\")\n");
+    checks += &format!("    verify(\"reference.tsv\", {reference_rows}, \"\")\n");
     if gaps {
         checks += &format!("    verify(\"nonfinite.tsv\", 3, \"{NONFINITE}\")\n");
     }

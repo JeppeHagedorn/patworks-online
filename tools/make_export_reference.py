@@ -8,7 +8,10 @@ engine or the generated source: MSC by numpy.linalg.lstsq, Savitzky-Golay by
 scipy.signal.savgol_filter, the gap derivative and the moving mean by
 scipy.ndimage.correlate1d, PLS1 by NIPALS with deflation, PCR by the SVD,
 leverage from the hat matrix of the centred scores (pinv), limits by
-numpy.percentile. Data: crates/patworks-core/tests/fixtures/export_patworks.json
+numpy.percentile, and the T2 and Q limits of a new sample from the F quantile
+(scipy.stats) and Jackson and Mudholkar's formula on the eigenvalues of the
+residual covariance (SVD). It also makes the four probes of PATworks'
+limitRuleExample, which the two rules judge differently. Data: crates/patworks-core/tests/fixtures/export_patworks.json
 and web/data/beer.json. Writes export_reference.json beside the first.
 
 Tolerance (recorded, used by tools/check_export.mjs): 1e-10 absolute plus
@@ -22,6 +25,7 @@ import pathlib
 import numpy as np
 from scipy.ndimage import correlate1d
 from scipy.signal import savgol_filter
+from scipy.stats import f as f_distribution, norm
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "crates/patworks-core/tests/fixtures"
@@ -65,7 +69,7 @@ def fit_step(step, X, axis):
         scale = sd if op == "StandardScaler" else np.sqrt(sd)
         return (lambda Z: (Z - X.mean(0)) / scale), axis
     if op == "FittedImputer":
-        fill = np.nanmedian(X, axis=0)
+        fill = (np.nanmean if step["strategy"] == "mean" else np.nanmedian)(X, axis=0)
         return (lambda Z: np.where(np.isnan(Z), fill, Z)), axis
     if op == "RangeSelector":
         keep = np.flatnonzero(np.any([(axis >= a) & (axis <= b) for a, b in step["ranges"]], axis=0))
@@ -130,9 +134,21 @@ def fit_model(step, Z, y):
         return (N - mean) / sx @ R
 
     def residual(N):
-        return (((N - mean) / sx - scores(N) @ P.T) * sx) ** 2
+        return ((N - mean) / sx - scores(N) @ P.T) * sx
     variance = (scores(Z) ** 2).sum(0) / (len(Z) - 1)
-    return (lambda N: (N - mean) / sx @ b * sy + ybar), (lambda N: (scores(N) ** 2 / variance).sum(1), scores), (lambda N: residual(N).sum(1))
+    return (lambda N: (N - mean) / sx @ b * sy + ybar), (lambda N: (scores(N) ** 2 / variance).sum(1), scores, P * sx[:, None]), residual
+
+
+def parametric_limits(Z, T, residual, confidence=0.95):
+    """The limits of a new sample: Hotelling's T2 (Tracy, Young and Mason) and Jackson and Mudholkar's Q."""
+    n, a = T.shape
+    t2 = a * (n * n - 1) / (n * (n - a)) * f_distribution.ppf(confidence, a, n - a)
+    values = np.linalg.svd(residual - residual.mean(0), compute_uv=False) ** 2 / (n - 1)
+    values = values[values > 1e-12 * Z.var(0, ddof=1).sum()]
+    one, two, three = ((values ** k).sum() for k in (1, 2, 3))
+    h = 1 - 2 * one * three / (3 * two ** 2)
+    z = norm.ppf(confidence)
+    return [float(t2), float(one * (1 + z * h * np.sqrt(2 * two) / one + two * h * (h - 1) / one ** 2) ** (1 / h))]
 
 
 def evaluate(steps, X, y, axis, probes, domain):
@@ -140,19 +156,36 @@ def evaluate(steps, X, y, axis, probes, domain):
     for step in steps[:-1]:
         apply, axis = fit_step(step, Z, axis)
         Z, N = apply(Z), apply(N)
-    predict, latent, q = fit_model(steps[-1], Z, y)
+    predict, latent, residual = fit_model(steps[-1], Z, y)
     out = {"predictions": predict(N).tolist()}
     if domain:
-        t2, scores = latent
+        t2, scores, _ = latent
         T = scores(Z)
+
+        def q(M):
+            return (residual(M) ** 2).sum(1)
         centre = T.mean(0)
         H = np.linalg.pinv(T - centre)
 
         def leverage(M):
             return 1 / len(T) + (((scores(M) - centre) @ H) ** 2).sum(1)
-        out["limits"] = [float(np.percentile(f(Z), 95)) for f in (t2, q, leverage)]
+        percentiles = [float(np.percentile(f(Z), 95)) for f in (t2, q, leverage)]
+        out["limits"] = {"percentile": percentiles}
+        if steps[-1].get("fitIntercept", True):
+            out["limits"]["parametric"] = [*parametric_limits(Z, T, residual(Z)), percentiles[2]]
         out["t2"], out["q"], out["leverage"] = (f(N).tolist() for f in (t2, q, leverage))
     return out
+
+
+def rule_probes(step, X, y):
+    """limitRuleExample: only T2 raised, only Q raised (each halfway between its two limits), the mean, far outside."""
+    _, (t2, scores, P), residual = fit_model(step, X, y)
+    centre = X.mean(0)
+    # A loading times a number moves the first score only, a calibration residual Q only.
+    inside, outside = P[:, 0], residual(X[:1])[0]
+    middle = [(np.percentile(f, 95) + limit) / 2 for f, limit in zip((t2(X), (residual(X) ** 2).sum(1)), parametric_limits(X, scores(X), residual(X)))]
+    a, b = np.sqrt(middle[0] / t2((centre + inside)[None])[0]) * inside, np.sqrt(middle[1] / (residual((centre + outside)[None]) ** 2).sum()) * outside
+    return centre + np.array([a, b, 0 * a, 10 * a + 10 * b])
 
 
 def main():
@@ -174,6 +207,22 @@ def main():
     cases["gapped"] = evaluate(
         [{"op": "FittedImputer", "strategy": "median"}, {"op": "SNV"}, {"op": "pls", "components": 2, "scale": False}],
         array(gapped["gapped"]), np.array(gapped["y"]), list(range(1, 13)), array(gapped["probes"]), True)
+    limits = patworks["limits"]
+    X, y = array(limits["X"]), np.array(limits["y"])
+    for op in ("pls", "pcr"):
+        step = {"op": op, "components": 2, "scale": False, "fitIntercept": True}
+        probes = rule_probes(step, X, y)
+        cases[f"Limits_{op}"] = {"probes": probes.tolist(), **evaluate([step], X, y, list(range(1, 13)), probes, True)}
+    train, test = np.array(beer["calibration"]["X"]), np.array(beer["test"]["X"])
+    for name, last in (("LimitsBeerPCR", {"op": "pcr", "components": 3, "fitIntercept": True}), ("LimitsBeerPLS", {"op": "pls", "components": 3, "scale": True})):
+        cases[name] = evaluate([{"op": "SNV"}, last], train, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], test, True)
+    hole = limits["gappedBeer"]
+    columns = slice(*hole["columns"])
+    train, test = train.copy(), test.copy()
+    train[::hole["rowStep"], columns] = test[0, columns] = np.nan
+    cases["LimitsGappedPLS"] = evaluate(
+        [{"op": "FittedImputer", "strategy": hole["strategy"]}, {"op": "SNV"}, {"op": "pls", "components": hole["components"], "scale": False}],
+        train, np.array(beer["calibration"]["y"], dtype=float), beer["axis"], test, True)
     out = {"script": "tools/make_export_reference.py", "absTol": 1e-10, "relTol": 1e-10, "cases": cases}
     path = FIXTURES / "export_reference.json"
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
