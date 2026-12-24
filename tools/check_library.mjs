@@ -456,6 +456,7 @@ const SHARED = {
   MinMaxScaler: "it asks how far later readings leave the range of the first ones, in the order of the file, and judges no error",
   GLSW: "the filter learns the difference between two instruments, not the samples; the example says that the standards had better be others",
   PiecewiseDirectStandardization: "the same: it learns the way from one instrument to the other",
+  stack: "the halves stand for two days with batches of their own; it joins them again and fits nothing",
 };
 /**
  * Run an example as runSeen() does, and note in `split` the batches of which
@@ -564,6 +565,9 @@ const ON_BEER = {
   spectralDistance: ["as measured, euclidean: 7 of 40 find their own sample; 40 of 40 others are inside the limit", "as measured, spectral-angle: 16 of 40 find their own sample", "as measured, correlation: 40 of 40 find their own sample; 0 of 40 others are inside the limit"],
   scoreEllipse: ["components 1 and 2: 2 of 40 outside: C7, C32", "components 3 and 4: 4 of 40 outside: C1, C7, C29, C40", "not in the PCA: 2 of 40 outside the ellipse of components 1 and 2; 5 % would be 2.0"],
   latentDiagnostics: ["4 components: Q above the limit for 6 % of the samples in the fit and 15 of 40 left out, T² for 2; RMSECV 1.1864; a limit from the samples left out is 4.9 x as high", "10 components: Q above the limit for 6 % of the samples in the fit and 31 of 40 left out"],
+  SpectralData: ["119 scans of 40 samples, averaged to 40 spectra; noise 0.58 % of the range of the data before, 0.34 % after"],
+  subtractReference: ["dark forgotten, a white for each sample: absorbance off by up to 0.307, after SNV 0.113", "dark subtracted, only the first white: absorbance off by up to 0.097, after SNV 0.000"],
+  FeatureSchema: ["tolerance 0.05 step refused; tolerance 0.45 step passes, spectra off by 1.8 %"],
   kernelTwoSampleTest: ["two halves of the calibration: p = 0.635", "moved by one point: p = 0.075 (20 against 20 samples", "the new spectra: p = 0.950 (40 against 20 samples"],
 };
 /** What an example must print on a study that leaves it little to show, so that it says so. */
@@ -818,7 +822,118 @@ const batchesOf = (batches, scans, seed) => {
   return new pw.Dataset({ ...rows, y: Float64Array.from(amounts, (v) => v[0] + v[1]), groups: amounts.map((_, i) => `batch ${Math.floor(i / scans)}`), groupName: "batch" });
 };
 const refused = (call) => call().then(() => false, () => true);
+/** A table of three spectra and a last column, as fromCSV() reads it. */
+const threeRows = (ids, last = ["fat (%)", 4, 5.5, 6]) => pw.datasets.fromCSV([["id", 1000, 1010, 1020, last[0]], ...ids.map((id, i) => [id, i + 1, i + 2, i + 3, last[i + 1]])].join("\n"));
 const SAYS = {
+  SpectralData: [
+    {
+      says: /withGroups\("SampleID"\) for the data and \{ method: "groups" \} for the folds/,
+      was: [' and { method: "groups" } for the folds', ""],
+      shown: async () => {
+        const { cal, template, folds } = setting(pw, all.beer);
+        const pairs = cal.withSamples([{ name: "SampleID", values: cal.ids.map((_, i) => `S${i >> 1}`) }]).withGroups("SampleID");
+        const [split, whole] = await Promise.all([folds, { method: "groups" }].map((design) => pw.crossValidate(template, pairs, design)));
+        return split.warnings.some((text) => text.startsWith("20 of 20 groups (SampleID) have rows in more than one fold")) && !whole.warnings.length;
+      },
+    },
+    {
+      says: /Words such as low and high have no order, so sortBy\(\) refuses them/,
+      was: ["so sortBy() refuses them", "so sortBy() takes them by the alphabet"],
+      shown: async () => {
+        const levels = all.beer.withSamples([{ name: "Level", values: all.beer.ids.map((_, i) => ["low", "high"][i % 2]) }]);
+        return refused(async () => levels.sortBy("Level"));
+      },
+    },
+  ],
+  "load+loadStudy": {
+    says: /These are 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
+    was: ["Above 1358 nm", "Above 1700 nm"],
+    shown: async () => {
+      const [cal, test] = ["calibration", "test"].map((role) => all.beer.role(role));
+      const mean = Array.from(cal.axis, (_, j) => cal.ids.reduce((sum, _, i) => sum + cal.X[i * cal.cols + j], 0) / cal.rows);
+      const dark = mean.findIndex((v) => v > 3);
+      const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
+      return cal.axis[dark] === 1358 && mean.slice(dark).every((v) => v > 3) && (cal.cols - dark) / cal.cols > 0.45 && all.beer.rows === 60 && !all.beer.groups && test.y.every((v) => v > low && v < high);
+    },
+  },
+  subtractReference: {
+    says: /Subtracting one solvent spectrum from all absorbance spectra does not change a PLS model, unless SNV, MSC or another step/,
+    was: ["does not change a PLS model, unless", "changes a PLS model, even when no"],
+    shown: async () => {
+      const { cal, folds } = setting(pw, all.beer);
+      const less = pw.subtractReference(cal, Array.from(cal.axis, (_, j) => 0.3 * Math.exp(-(((j / cal.cols - 0.4) / 0.1) ** 2))));
+      const change = async (...steps) => {
+        const [before, after] = await Promise.all([cal, less].map(async (rows) => (await pw.crossValidate(pw.pipeline(...steps, pw.pls({ components: 4 })), rows, folds)).rmse));
+        return Math.abs(after / before - 1);
+      };
+      const [plain, scaled, derivative, snv, msc] = [await change(), await change(pw.step("StandardScaler")), await change(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 })), await change(pw.snv()), await change(pw.msc())];
+      return Math.max(plain, scaled, derivative) < 1e-9 && Math.min(snv, msc) > 1e-3;
+    },
+  },
+  XAxisInterpolator: {
+    says: /nothing is extrapolated, and points outside become gaps.*Beside sharp Raman bands and steps "cubic" can swing over; take "pchip"/,
+    was: ['take "pchip"', 'take "cubic"'],
+    shown: async () => {
+      const rows = { X: Float64Array.of(0, 0, 0, 0, 1, 1, 1, 1), rows: 1, cols: 8, axis: [1, 2, 3, 4, 5, 6, 7, 8] };
+      const at = (method, commonXAxis) => pw.interpolateAxis(rows, { commonXAxis, method }).X;
+      const fine = Array.from({ length: 71 }, (_, i) => 1 + i / 10);
+      const beyond = (method) => at(method, fine).reduce((most, v) => Math.max(most, -v, v - 1), 0);
+      const ends = at("cubic", [0.9, 1, 8, 8.1]);
+      return beyond("cubic") > 0.05 && beyond("pchip") < 1e-12 && [...ends].map(Number.isNaN).join() === "true,false,false,true";
+    },
+  },
+  FeatureSchema: {
+    says: /A fitted model already refuses an axis with other values\. This also looks at the unit, forgives values that were rounded in the file/,
+    was: ["already refuses an axis with other values", "takes any axis"],
+    shown: async () => {
+      const { cal, fresh, template } = setting(pw, all.beer);
+      const model = await template.fit(cal);
+      const schema = await pw.featureSchema({ axisTolerance: 0.01 }).fit(cal);
+      const [rounded, otherUnit] = [{ axis: fresh.axis.map((v) => v + 0.005) }, { axisUnit: "cm-1" }].map((fields) => new pw.Dataset({ ...fresh, ...fields }));
+      const [as, back] = await Promise.all([model.predict(fresh), model.predict(await schema.transform(rounded))]);
+      return (await refused(() => model.predict(rounded))) && back.values.every((v, i) => v === as.values[i]) && !(await refused(() => model.predict(otherUnit))) && refused(() => schema.transform(otherUnit));
+    },
+  },
+  importSpectra: {
+    says: /with nothing but numbers in the first row, these are read as a spectrum and the axis becomes 1, 2, 3/,
+    was: ["these are read as a spectrum and the axis becomes 1, 2, 3", "these are the axis"],
+    shown: async () => {
+      const read = (text) => pw.datasets.importSpectra({ name: "a.csv", text });
+      const [bare, named] = [await read("1100,1110,1120\n1,2,3\n2,3,4"), await read("SampleID,1100,1110,1120\na,1,2,3\nb,2,3,4")];
+      return bare.rows === 3 && [...bare.axis].join() === "1,2,3" && named.rows === 2 && [...named.axis].join() === "1100,1110,1120";
+    },
+  },
+  readTable: {
+    says: /repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID.*without response: "Fat" there are no reference values.*not as "1100 nm"/s,
+    was: ['without response: "Fat" there are no reference values', "the reference values are found by themselves"],
+    shown: async () => {
+      const read = (first, options) => pw.datasets.fromTable(`${first}\nS1,4,1,2,3\nS1,4,2,3,4`, { repeatedIds: "number", ...options });
+      const [plain, asked] = [read("SampleID,Fat,1100,1110,1120"), read("SampleID,Fat,1100,1110,1120", { response: "Fat" })];
+      return plain.ids.join() === "S1#1,S1#2" && [...plain.column("SampleID").values].join() === "S1,S1" && !plain.y.some(Number.isFinite) && asked.y[0] === 4 && refused(async () => read("SampleID,Fat,1100 nm,1110 nm,1120 nm"));
+    },
+  },
+  fromCSV: {
+    says: /Without "role" every row is calibration, and there is no test\..*Each id may occur once\./,
+    was: ["every row is calibration, and there is no test", "one row in three is a test"],
+    shown: async () => threeRows(["a", "b", "c"]).roles.every((role) => role === "calibration") && refused(async () => threeRows(["a", "a", "c"])),
+  },
+  withReferences: {
+    says: /"s1" is not "S1"\. A spectrum without a row stops everything\. A row without a spectrum is left out/,
+    was: ["A spectrum without a row stops everything", "A spectrum without a row is left out"],
+    shown: async () => {
+      const spectra = threeRows(["S1", "S2", "S3"]);
+      const join = (first, more = "") => pw.datasets.withReferences(spectra, `id,fat\n${first},1.5\nS2,2.5\nS3,3${more}`);
+      return (await refused(async () => join("s1"))) && join("S1", "\nS4,9").source.references.ignored.join() === "S4";
+    },
+  },
+  stack: {
+    says: /Batches with one name in two files become one batch/,
+    was: ["become one batch", "stay two batches"],
+    shown: async () => {
+      const [monday, tuesday] = ["mo", "tu"].map((day) => new pw.Dataset({ ...threeRows(["1", "2", "3"].map((id) => day + id)), groups: ["batch 1", "batch 1", "batch 2"], groupName: "batch" }));
+      return pw.datasets.stack([monday, tuesday]).groupNames().join() === "batch 1,batch 2";
+    },
+  },
   summarizeWorkflow: {
     says: /It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said/,
     was: ["It does not compare RMSECV with the error of the fit", "It warns when RMSECV is far above the error of the fit"],

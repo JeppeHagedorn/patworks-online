@@ -117,6 +117,7 @@ export const NO_OPTIONS = {
   stepGrid: "the step and the values of each of its options",
   kalmanModel: "the name of the model and its variances",
   subtractReference: "a dataset and the reference",
+  curation: "nothing: its plan is told what to leave out by excludeSamples() and excludeRange()",
   "doe.planRunSheet": "the plan",
 };
 
@@ -261,7 +262,9 @@ export async function runWith(pw, code, given, name, options) {
       try {
         const result = f.apply(this, options === BARE ? args.filter((v, k) => k < args.length - 1 || !plain(v)) : withOptions(args, options));
         if (!(result instanceof Promise)) return (call.result = result);
-        return result.then((value) => (call.result = value), failed);
+        const told = result.then((value) => (call.result = value), failed);
+        told.catch(() => {}); // the refusal is in call.error; a script that does not wait for the answer must not end the check
+        return told;
       } catch (error) {
         return failed(error);
       }
