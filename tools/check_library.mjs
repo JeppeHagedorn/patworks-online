@@ -200,6 +200,13 @@ const SHOWN_BY = {
   "alignMeasurements.causal": `const run = [1, 2, 3].map((time) => ({ runId: "r", scanId: time, scanTime: time }));
     print(JSON.stringify((await pw.alignMeasurements(run, [{ runId: "r", sampleId: 1, sampleTime: 2, availableTime: 3 }], 1, {})).matched));`,
   "kalmanFilter.tolerance": "print(await pw.kalmanFilter([[1, 2]], { F: [[1, 0], [0, 1]], H: [[1, 0], [0, 1]], R: [[1, 0.5], [0.4, 1]], x0: [0, 0], P0: [[1, 0], [0, 1]], Q: [[1, 0], [0, 1]] }).then(({ state }) => state.join(), (error) => error.message));",
+  // The example has a mean and a median too, which take no weights from a cross-validation.
+  ...Object.fromEntries(
+    ["numWeightFolds", "seed", "groups"].map((option) => [
+      `PredictionEnsemble.${option}`,
+      "print((await pw.predictionEnsemble([pw.pipeline(pw.pls({ components: 1 })), pw.pipeline(pw.snv(), pw.pls({ components: 2 }))], {}).fit(cal.groups ? cal : cal.withSamples([{ name: 'Batch', values: cal.ids.map((_, i) => `B${i % 5}`) }]).withGroups('Batch'))).memberWeights.join());",
+    ]),
+  ),
   "correctBias.minSamples": "print((await pw.correctBias(await pw.pipeline(pw.pls({ components: 2 })).fit(cal), cal.take([0, 1, 2]))).model.warnings.length);",
   // Two bands of 100 points on an axis in mm, each with a small neighbour, and a window around each.
   ...Object.fromEntries(
@@ -522,11 +529,22 @@ const ON_BEER = {
   ColumnTransformer: ["SNV alone: RMSECV 1.4463", "in the second half: RMSECV 0.8061"],
   FeatureUnion: ["derivative alone: RMSECV 0.5163"],
   Augmenter: ["copies kept with their original: RMSECV 1.1415"],
+  MLR: ["4: 1.1864, 0.4234, 0.5409", "6 wavelengths: chosen in every fold 3.5956, once with all samples 2.1977; their SD 2.4383"],
+  HuberPLS: ["4 of 40 samples given a wrong reference", "4 components, references as they are: PLS 1.1864, Huber PLS 1.3446; with the wrong ones: PLS 1.7628, Huber PLS 1.8744", "weight below 0.5: 2 of the 4 wrong samples, 1 of the 36 others"],
+  KernelPLS: ["PLS: RMSECV 1.0892 with 7 components; references bent on purpose 1.9229", "rbf, automatic width: RMSECV 1.2753", "rbf, 10 times as wide: RMSECV 0.6744 with 6; bent 1.1538"],
+  "KNN regression": ["PLS: RMSECV 1.0892", "3 nearest: RMSECV 2.0394; predictions from 9.22 to 14.17", "references from 4.23 to 18.76"],
+  LocallyWeightedPLS: ["references bent on purpose 1.9229", "localization 3: RMSECV 1.1091 with 4", "localization 0.3: RMSECV 1.2537 with 4; bent 1.5138"],
+  LSSVM: ["linear, scale false: gamma 100 1.1681", "rbf, scale true: gamma 100 1.5500", "rbf 10 times as wide, scale false: gamma 100 1.5296, 10000 0.6828, 1000000 0.6650"],
+  MultiBlockRegressor: ["second block alone: RMSECV 1.2914 and 1.2269", 'both, "unit-variance": RMSECV 1.4152 and 1.2231'],
+  PredictionEnsemble: ["derivative: RMSECV 0.8328", "mean: RMSECV 1.0630", "weighted: RMSECV 0.9110; weights with all samples: raw 0.16, SNV 0.15, derivative 0.69"],
+  SPORT: ["derivative alone: RMSECV 0.8328 with 4 components, 0.5163 at best of 6", "SNV 1 + derivative 3: RMSECV 0.5639"],
+  modelContributions: ["put at 1016", "48 % of it lies within the band, its largest share at 2192", "compared with the usual share at each wavelength, the largest is at 1014"],
+  plsInnerRelations: ["component 3: r 0.99, a curve explains 0 % of the rest; references bent on purpose: r 0.93, a curve explains 72 % of the rest"],
 };
 /** What an example must print on a study that leaves it little to show, so that it says so. */
 const ON_LITTLE = {
   "24x3 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
-  "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
+  "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"], modelContributions: ["Q is 0: the model has as many components"] },
   "24x5 filter instrument": { ColumnTransformer: ["a derivative in the second half"] },
   "24x40 a single batch": { GroupCenter: ["all samples are of one batch, batch 1"] },
   "6x40, 3 test": { correctBias: ["what chance alone explains: unknown, fewer than 3"], BiasCorrectedRegressor: ["of 2 new values nobody can tell which one is wrong"] },
@@ -1294,6 +1312,118 @@ const SAYS = {
         }
       };
       return (await takes("SampleID")) && (await takes(scans.column("SampleID").values)) === false;
+    },
+  },
+  MLR: {
+    says: /channels are about as many as the samples: noise then goes straight into the factors, and the error can be several times that of PLS\. With whole spectra it fits the calibration exactly/,
+    was: [/The channels are about as many.*?With whole/, "The spectrum is whole: with as many channels as samples it predicts badly. With whole"],
+    shown: async () => {
+      const { cal, folds } = setting(pw, all["24x40 negative values"]);
+      const error = async (...steps) => (await pw.crossValidate(pw.pipeline(pw.snv(), ...steps), cal, folds)).rmse;
+      const features = Array.from({ length: 19 }, (_, i) => Math.floor(((i + 0.5) * cal.cols) / 19)); // a training set holds 19 or 20
+      return (await error(pw.selectFeatures({ features }), pw.mlr())) > 3 * (await error(pw.pls({ components: 2 }))) && (await pw.pipeline(pw.mlr()).fit(cal)).warnings.some((text) => /exactly/.test(text));
+    },
+  },
+  PCR: {
+    says: /PCR often needs more components than PLS\. A component in between may add nothing, so do not stop at the first rise of RMSECV/,
+    was: ["so do not stop at the first rise", "so stop at the first rise"],
+    shown: async () => {
+      const { cal, folds } = setting(pw, all.beer);
+      const { rmsecv } = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pcr({ components: 10 })), cal, folds);
+      return rmsecv[1] > rmsecv[0] && Math.min(...rmsecv) < 0.6 * rmsecv[0];
+    },
+  },
+  HuberPLS: {
+    says: /a sample far from the others pulls the model towards it, keeps a small residual and its full weight/,
+    was: ["keeps a small residual and its full weight", "and loses its weight"],
+    shown: async () => {
+      // A band of something else on one spectrum of 40, which has nothing to do with its reference value.
+      const { cal, folds } = setting(pw, all["beer 1100-1328 nm"]);
+      const odd = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v + (Math.floor(k / cal.cols) === 13 ? 0.3 * Math.exp(-((((k % cal.cols) - 60) / 6) ** 2)) : 0)) });
+      const model = pw.pipeline(pw.snv(), pw.huberPls({ components: 4 }));
+      const [before, now] = [await pw.crossValidate(model, cal, folds), await pw.crossValidate(model, odd, folds)];
+      return (await model.fit(odd)).details.trainingWeights[13] === 1 && now.rmse > 10 * before.rmse;
+    },
+  },
+  KernelPLS: {
+    says: /far from it the rbf kernel falls back to one constant value/,
+    was: ["falls back to one constant value", "goes on in a straight line"],
+    shown: async () => {
+      const { cal } = setting(pw, all["beer 1100-1328 nm"]);
+      const far = new pw.Dataset({ ...cal, X: cal.X.map((v) => 50 + v * 2) });
+      const { values } = await (await pw.pipeline(pw.kernelPls({ components: 4 })).fit(cal)).predict(far);
+      return Math.max(...values) - Math.min(...values) < 1e-9;
+    },
+  },
+  "KNN regression": {
+    says: /"cosine" ignores their size, and after SNV gives the same neighbours/,
+    was: ["and after SNV gives the same neighbours", "and after SNV gives other neighbours"],
+    shown: async () => {
+      const { cal } = setting(pw, all.beer);
+      const near = async (distance) => (await (await pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3, distance })).fit(cal)).neighbors(cal)).index;
+      return JSON.stringify(await near("cosine")) === JSON.stringify(await near("euclidean"));
+    },
+  },
+  LSSVM: {
+    says: /they leave out one scan, not a sample or batch, so repeats make them too good/,
+    was: ["one scan, not a sample or batch, so repeats make them too good", "one sample at a time"],
+    shown: async () => {
+      // Every spectrum twice, with a little noise.
+      const { cal } = setting(pw, all["24x40 counts"]);
+      const rows = Array.from({ length: 2 * cal.rows }, (_, i) => i >> 1);
+      const scans = pw.preprocess(cal, [pw.snv()]).take(Array.from({ length: cal.rows }, (_, i) => i));
+      const wobble = noisyRows(rows.length, cal.cols, () => 0, 5).flat();
+      const twice = new pw.Dataset({ name: "twice", axis: scans.axis, axisUnit: scans.axisUnit, X: Float64Array.from(rows.flatMap((i) => Array.from(scans.X.subarray(i * cal.cols, (i + 1) * cal.cols))), (v, k) => v + 0.1 * wobble[k]), y: Float64Array.from(rows, (i) => scans.y[i]), ids: rows.map((i, k) => `${i}-${k}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, k) => k) });
+      const { details } = await pw.pipeline(pw.lssvm({ gamma: 100 })).fit(twice);
+      const loo = Math.sqrt(details.looResiduals.reduce((sum, v) => sum + v * v, 0) / twice.rows);
+      const { rmse } = await pw.crossValidate(pw.pipeline(pw.lssvm({ gamma: 100 })), twice, { foldIds: rows.map((i) => i % 5) });
+      return loo < 0.7 * rmse;
+    },
+  },
+  Leverage: {
+    says: /The leverages of the calibration add up to the number of components plus one/,
+    was: ["components plus one", "components"],
+    shown: async () => {
+      const { cal, template } = setting(pw, all.beer);
+      const { rows, limits } = await (await template.fit(cal)).sampleDiagnostics(cal, {});
+      return Math.abs(rows.reduce((sum, { leverage }) => sum + leverage, 0) - limits.components - 1) < 1e-8;
+    },
+  },
+  CooksDistance: {
+    says: /a few good samples lie above it in most calibrations.*The value on the page keeps the components as they are/,
+    was: ["a few good samples lie above it in most calibrations", "no good sample lies above it"],
+    shown: async () => {
+      const { cal, template } = setting(pw, all.beer);
+      const fitted = await template.fit(cal);
+      const above = async (options) => (await fitted.cooksDistance(cal, options)).rows.map(({ cooksDistance }) => cooksDistance);
+      const [page, kept] = [(await fitted.sampleDiagnostics(cal, {})).rows.map(({ cooksDistance }) => cooksDistance), await above({ method: "conditional" })];
+      return kept.filter((v) => v > 4 / cal.rows).length > 1 && page.every((v, i) => Math.abs(v - kept[i]) <= 1e-9 * v);
+    },
+  },
+  StudentizedResiduals: {
+    says: /At the edge of the calibration a wrong reference can still hide, because the components turn towards it: look at the error in cross-validation too/,
+    was: [": look at the error in cross-validation too", ", also in cross-validation"],
+    shown: async () => {
+      // One reference value of beer 3 SD too high: its studentized residual is 0.4, its error in cross-validation the largest of all.
+      const { cal, template, folds } = setting(pw, all.beer);
+      const wrong = new pw.Dataset({ ...cal, y: cal.y.map((v, i) => v + (i === 20 ? 7.3 : 0)) });
+      const { rows } = await (await template.fit(wrong)).sampleDiagnostics(wrong, {});
+      const { predictions } = await pw.crossValidate(template, wrong, folds);
+      const errors = predictions.values.map((v, i) => Math.abs(v - wrong.y[i]));
+      return Math.abs(rows[20].studentizedResidual) < 1 && errors[20] === Math.max(...errors);
+    },
+  },
+  plsInnerRelations: {
+    says: /In the calibration the slope is 1 by construction/,
+    was: ["the slope is 1 by construction", "a slope of 1 shows a good model"],
+    shown: async () => {
+      const { cal, template } = setting(pw, all.beer);
+      const { xScores, yScores } = await (await template.fit(cal)).plsInnerRelations(cal);
+      const slope = (k) => {
+        const mean = xScores.reduce((sum, row) => sum + row[k], 0) / cal.rows;
+        return xScores.reduce((sum, row, i) => sum + (row[k] - mean) * yScores[i][k], 0) / xScores.reduce((sum, row) => sum + (row[k] - mean) ** 2, 0);
+      };
+      return [0, 1, 2, 3].every((k) => Math.abs(slope(k) - 1) < 1e-8);
     },
   },
   EPO: {

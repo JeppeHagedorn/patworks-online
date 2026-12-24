@@ -67,27 +67,7 @@
    "RecursivePLSSelector",
    "SPASelector"
   ],
-  "regression": [
-   "Pipeline",
-   "PLS",
-   "MLR",
-   "PCR",
-   "HuberPLS",
-   "KernelPLS",
-   "KNN regression",
-   "LocallyWeightedPLS",
-   "LSSVM",
-   "MultiBlockRegressor",
-   "PredictionEnsemble",
-   "SPORT",
-   "Leverage",
-   "CooksDistance",
-   "StudentizedResiduals",
-   "modelContributions",
-   "plsInnerRelations",
-   "regressionInfluence",
-   "sampleDiagnostics"
-  ],
+  "regression": [],
   "classification": [
    "DiscriminantAnalysis",
    "KNN classification",
