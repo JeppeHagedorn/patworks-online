@@ -2820,6 +2820,14 @@ refused (`COMPONENTS_UNAVAILABLE`). A constant response has scale 1 too; in
 PLS2 it no longer stops the other responses. PLS keeps its older rule beside
 it: a deviation of at most 2.2·10⁻¹⁶ counts as zero.
 
+The scalers follow the same rule: `vastScale()` with a sample deviation,
+interquartile range or vast divisor, `paretoScale()` (with a power above 0),
+`blockScale()` (such a channel adds nothing to its block),
+`featureModeScale()` for a level whose fibers all hold one value, and
+`groupCenter({ pooledScale: true })` for a channel that is constant within
+every group. `standardScale()` keeps scikit-learn's test, which found these
+channels already.
+
 This finds only columns whose values are equal. A step that leaves rounding
 error there (a different 10⁻¹⁶ in each row) leaves a column that varies.
 
@@ -7358,8 +7366,8 @@ node tools/check_glucose.mjs
   against `missing_reference.json` and `missing_patworks.json`, adds gaps to
   held-out rows to look for leaks between folds, and exports imputed models.
 - `tools/check_constant.mjs` adds channels that repeat one value to the
-  calibration rows of every scaled model and compares it with the model
-  without them, PATworks' tests (`constant_patworks.json`) and NumPy
+  calibration rows of every scaled model and scaler and compares it with the
+  result without them, PATworks' tests (`constant_patworks.json`) and NumPy
   (`constant_reference.json`), also in folds, a grid search and a bootstrap.
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of

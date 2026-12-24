@@ -13,6 +13,7 @@
 
 use patworks_core::batch_monitor::{BatchMonitor, BatchMonitorOptions, LimitMethod};
 use patworks_core::class_metrics::Labels;
+use patworks_core::fitted_scalers::{GroupCenter, GroupLabels};
 use patworks_core::json::Value;
 use patworks_core::knn::{KnnOptions, KnnRegressor};
 use patworks_core::linear::RegressionOptions;
@@ -21,6 +22,7 @@ use patworks_core::pcr::Pcr;
 use patworks_core::pls::Pls;
 use patworks_core::pls2::{Algorithm, Pls2, Pls2Options};
 use patworks_core::pls_algorithms::{fit_pls, PlsAlgorithm};
+use patworks_core::preprocess::{scalers::Fit, Step};
 use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
 use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
@@ -437,4 +439,89 @@ fn simpls_deflates_predictors_in_small_units() {
             close(&what, &m.predict(&x).unwrap(), &expected, 1e-8);
         }
     }
+}
+
+#[test]
+fn scalers_leave_constant_channels_unscaled() {
+    let (f, s) = spectra();
+    let reference = load("constant_reference.json");
+    let p = s.x.cols;
+    let moved = number(&reference, "moved");
+    let x = join(&s.x, &s.dead, 0.0);
+    // PATworks: scale 1.
+    let steps = at(&f, "scalers.steps").as_array().unwrap();
+    assert_eq!(steps.len(), 6);
+    for spec in steps {
+        let fitted = Step::from_json(spec).unwrap().fit(&x, None).unwrap();
+        if let Some(Fit::Columns { scale, .. } | Fit::FeatureMode { scale, .. }) =
+            fitted.scaler_fit()
+        {
+            assert_eq!(scale[p..], vec![1.0; s.dead.len()], "{}", spec.to_json());
+            continue;
+        }
+        // ParetoScaler: a value that moves by 1 comes out 1 higher.
+        let own = fitted.transform(&x).unwrap();
+        let one_up = fitted.transform(&join(&s.x, &s.dead, 1.0)).unwrap();
+        let change: Vec<f64> = (p..x.cols)
+            .map(|j| one_up.get(0, j) - own.get(0, j))
+            .collect();
+        close(&spec.to_json(), &change, &vec![1.0; s.dead.len()], 1e-12);
+    }
+    // NumPy: centre and scale of every channel.
+    for case in at(&reference, "scalers").as_array().unwrap() {
+        let spec = at(case, "spec");
+        let fitted = Step::from_json(spec).unwrap().fit(&x, None).unwrap();
+        let (center, scale) = (vector(case, "center"), vector(case, "scale"));
+        for add in [0.0, moved] {
+            let rows = join(&s.new, &s.dead, add);
+            let out = fitted.transform(&rows).unwrap();
+            for i in 0..rows.rows {
+                let want: Vec<f64> = (0..rows.cols)
+                    .map(|j| (rows.get(i, j) - center[j]) / scale[j])
+                    .collect();
+                close(&spec.to_json(), out.row(i), &want, 1e-10);
+            }
+        }
+    }
+    // Levels of a feature mode: over all their fibers, one of them constant.
+    let rows = matrix(&reference, "featureMode.X");
+    let step = Step::from_json(at(&reference, "featureMode.spec")).unwrap();
+    let fitted = step.fit(&rows, None).unwrap();
+    let Some(Fit::FeatureMode { scale, .. }) = fitted.scaler_fit() else {
+        panic!("FeatureModeScaler's fit")
+    };
+    close(
+        "levels",
+        scale,
+        &vector(&reference, "featureMode.scale"),
+        1e-12,
+    );
+}
+
+#[test]
+fn group_center_gives_a_channel_constant_within_groups_scale_one() {
+    let (_, s) = spectra();
+    let reference = load("constant_reference.json");
+    let groups = vector(&reference, "groupCenter.groups");
+    let mut data = Vec::new();
+    for (i, g) in groups.iter().enumerate() {
+        data.extend_from_slice(s.x.row(i));
+        data.extend(s.dead.iter().map(|v| v * g));
+    }
+    let x = Mat::new(s.x.rows, s.x.cols + s.dead.len(), data).unwrap();
+    let options = GroupCenter {
+        centroid: false,
+        pooled_scale: true,
+        unseen_centroid: false,
+    };
+    let m = options.fit(&x, &GroupLabels::Numbers(groups)).unwrap();
+    let means = matrix(&reference, "groupCenter.groupMeans");
+    close("group means", &m.group_means.data, &means.data, 1e-12);
+    for g in 0..2 {
+        let own: Vec<f64> = s.dead.iter().map(|v| v * (g + 1) as f64).collect();
+        assert_eq!(m.group_means.row(g)[s.x.cols..], own, "the value itself");
+    }
+    let scale = vector(&reference, "groupCenter.scale");
+    close("pooled scale", &m.scale, &scale, 1e-12);
+    assert_eq!(m.scale[s.x.cols..], vec![1.0; s.dead.len()]);
 }

@@ -12,7 +12,9 @@
 //    and with 150 constant channels equals the model without them, also when
 //    they move by 1e-9 in new rows; ranks; constant responses; SIMPLS units.
 // 2. NumPy (constant_reference.json, tools/make_constant_reference.py): the
-//    predictions, SIMCA, BatchMonitor, SBC and SpectralSpaceTransform numbers.
+//    predictions, SIMCA, BatchMonitor, SBC and SpectralSpaceTransform numbers,
+//    and the scales of VastScaler, ParetoScaler, BlockScaler, FeatureModeScaler
+//    and GroupCenter.
 // 3. The routes that refit: cross-validation, searches, the bootstrap and the
 //    comparison of all four PLS algorithms.
 //
@@ -187,6 +189,55 @@ console.log("SIMCA, BatchMonitor, SBC and SpectralSpaceTransform against NumPy")
   check("spectralSpaceTransform({ withStd: true }): both constant-channel warnings", fitted.warnings.length === 2, fitted.warnings.join(" | "));
   close("spectralSpaceTransform(): new rows", (await fitted.transform(data(join(Xnew, dead)))).X, mapped.flat(), 1e-9);
   close("spectralSpaceTransform(): new rows, moved by 1e-9", (await fitted.transform(data(join(Xnew, dead, 1e-9)))).X, moved.flat(), 1e-9);
+}
+
+// ------------------------------------------------------------------ 2: the scalers
+console.log("Scalers: constant channels keep scale 1");
+{
+  const rows = join(X, dead);
+  const blocks = rows[0].map((_, j) => (j < p ? 1 : 2));
+  const calls = {
+    "vastScale sample-std": pw.vastScale({ scaling: "sample-std" }),
+    "vastScale iqr": pw.vastScale({ scaling: "iqr" }),
+    "vastScale vast": pw.vastScale({ scaling: "vast" }),
+    paretoScale: pw.paretoScale(),
+    "blockScale, their own block": pw.blockScale({ variableGroups: blocks }),
+    "featureModeScale sample-std": pw.featureModeScale({ scaling: "sample-std", center: "none" }),
+  };
+  for (const [name, step] of Object.entries(calls)) {
+    const fitted = await pw.fitSteps([step], data(rows));
+    const own = await fitted.transform(data(rows));
+    const up = await fitted.transform(data(join(X, dead, 1)));
+    const change = Array.from(own.X, (v, k) => up.X[k] - v).filter((_, k) => k % rows[0].length >= p);
+    close(`${name} (PATworks): a constant channel that moves by 1 moves by 1`, change, column(change.length, 1), 1e-12);
+  }
+  for (const { spec, center, scale } of numpy.scalers) {
+    const { step, ...options } = spec;
+    const fitted = await pw.fitSteps([pw.step(step, options)], data(rows));
+    for (const add of [0, numpy.moved]) {
+      const query = join(Xnew, dead, add);
+      const want = query.flatMap((r) => r.map((v, j) => (v - center[j]) / scale[j]));
+      close(`${step} ${JSON.stringify(options).slice(0, 48)}${add ? ", moved by 1e-9" : ""}: against NumPy`, (await fitted.transform(data(query))).X, want, 1e-10);
+    }
+  }
+  const { spec, X: levels, scale } = numpy.featureMode;
+  const { step, ...options } = spec;
+  const [stride] = spec.FeatureShape;
+  const out = await (await pw.fitSteps([pw.step(step, options)], data(levels))).transform(data(levels));
+  close(`${step} on ${spec.FeatureShape.join(" x ")} channels: one scale per level`, out.X, levels.flatMap((r) => r.map((v, j) => v / scale[Math.floor(j / stride)])), 1e-10);
+}
+{
+  const { groups, groupMeans, scale } = numpy.groupCenter;
+  const rows = X.map((r, i) => [...r, ...dead.map((v) => v * groups[i])]);
+  const fitted = await pw.groupCenter({ pooledScale: true }).fit(data(rows), { groups });
+  close("groupCenter({ pooledScale: true }), constant within the groups: group means", fitted.groupMeans, groupMeans.flat(), 1e-12);
+  close("groupCenter({ pooledScale: true }): pooled scale", fitted.scale, scale, 1e-12);
+  // Autoscale and Pareto as steps of a model, in folds.
+  const make = (prep) => pw.pipeline(prep(), pw.pls({ components: 2 }));
+  for (const [name, prep] of [["standardScale", pw.standardScale], ["paretoScale", pw.paretoScale]]) {
+    const [a, b] = [await pw.crossValidate(make(prep), data(X, y), { folds: 5 }), await pw.crossValidate(make(prep), data(join(X, dead), y), { folds: 5 })];
+    close(`crossValidate, ${name} and pls: RMSECV with constant channels as without`, [b.rmse], [a.rmse], 1e-9);
+  }
 }
 
 // ------------------------------------------------------------------ 3: the routes that refit

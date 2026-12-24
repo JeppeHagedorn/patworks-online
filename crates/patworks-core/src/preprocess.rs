@@ -32,6 +32,7 @@ use crate::baselines::{
     first_minimum, hampel, interferent_loadings, pooled_choice, reweighted_baseline, rnv,
     rubberband, search_lambda, EmscModel, Reweighting, WhittakerSmoother,
 };
+use crate::columns::constant_columns;
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::lstsq::Qr;
@@ -1969,9 +1970,11 @@ impl Step {
                 let variance = column_variances(x, &mean);
                 let scale: Vec<f64> = variance
                     .iter()
-                    .map(|v| {
+                    .zip(constant_columns(x))
+                    .map(|(v, constant)| {
                         let s = v.sqrt().powf(*power);
-                        if s.abs() <= 1e-8 {
+                        // (1000.1 in every row has s about 3e-7 with P = 0.5.)
+                        if s.abs() <= 1e-8 || (constant && *power > 0.0) {
                             1.0
                         } else {
                             s
