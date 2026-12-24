@@ -107,16 +107,22 @@
 | allowNonconvergedEM | Writes a model whose gaps were filled by a calculation that stopped too early | | false | false: fill the gaps in another way |
 
 <!-- expect: \d+ lines of Python for spectra of \d+ points -->
-<!-- expect: T2 [\d.]+ \(F-prediction\), Q [\d.e+-]+ \(Jackson-Mudholkar\), leverage [\d.]+ \(calibration-percentile\) -->
+<!-- expect: T2 [\d.]+ \(F-prediction\), Q [\d.e+-]+ \(Jackson-Mudholkar\), leverage [\d.]+ \(calibration-percentile\)|No limits -->
 ```js
 // The model on screen as a Python file, with the limits that this page uses for new spectra.
 const fitted = await template.fit(cal);
-const { source, report } = await pw.exportModel(fitted, { calibration: cal, filename: "my_model.py" });
+const write = (calibration) => pw.exportModel(fitted, { calibration, filename: "my_model.py" });
+const { source, report } = await write(cal).catch((error) => {
+  if (!/ExportLimit/.test(`${error.message} ${error.errorId}`)) throw error;
+  return write(); // no residual left to judge a new spectrum by, so no limits
+});
 save(report.file, source);
 const d = report.domain;
 print(`${report.file}: ${source.split("\n").length} lines of Python for spectra of ${report.numFeaturesIn} points`);
-print(`Limits at ${100 * d.confidence} %: T2 ${d.t2Limit.toFixed(2)} (${d.t2LimitRule}), Q ${d.qLimit.toExponential(2)} (${d.qLimitRule}), leverage ${d.leverageLimit.toFixed(3)} (${d.leverageLimitRule})`);
-print("In Python: import my_model; my_model.predict(spectrum), or my_model.assess(spectrum) for the limits as well");
+print(d
+  ? `Limits at ${100 * d.confidence} %: T2 ${d.t2Limit.toFixed(2)} (${d.t2LimitRule}), Q ${d.qLimit.toExponential(2)} (${d.qLimitRule}), leverage ${d.leverageLimit.toFixed(3)} (${d.leverageLimitRule})`
+  : "No limits: with so few channels the components leave no residual to judge a new spectrum by");
+print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_model.assess(spectrum) for the limits as well" : ""}`);
 ```
 
 ## readMRSpectra
