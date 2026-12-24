@@ -1893,13 +1893,13 @@ function recordExposure() {
   // The model the study opened with, seen here before: nothing new is shown, until it is hidden again.
   if (testHidden()) openedKey = null;
   if (!state.audit || testHidden() || !hasTest()) return;
-  if (openedKey !== null && sameModelKey(openedKey, modelKey())) return;
+  if (openedKey !== null && sameModelKey(openedKey, modelKey())) return keepAgain();
   openedKey = null;
   // Only this browser's own newest entry counts: one copied from a file
   // (even for the same model) is not a record of what was shown here.
   // (Entries of the Calibration transfer card, keyed "…|transfer:…", are not the model's own.)
   const last = state.exposures.findLast((entry) => !entry.imported && !isTransferKey(entry.key));
-  if (last && sameModelKey(last.key, modelKey())) return;
+  if (last && sameModelKey(last.key, modelKey())) return keepAgain();
   const reason = exposureReasons.get(result.request?.revision);
   // Locked here: this browser's own entries only (a file's "locked" is someone else's).
   logExposure(reason ?? (lockedHere() ? "seen after locking" : "seen without locking"));
@@ -3610,15 +3610,31 @@ function howOf({ entry }) {
 // fit (of a locked one that does not fit, the page says that the recipe has to be opened again).
 const recipesKey = () => `patworks-online:${info().key}:recipes:v1`;
 const RECIPES_ROOM = { count: 20, characters: 500000 };
-const readRecipes = () => ((kept) => (Array.isArray(kept) ? kept.filter((recipe) => recipe?.model) : []))(readJson(recipesKey()));
-/** Keep the recipe of the model on screen, which is about to be logged (`how`). */
-function keepRecipe(how) {
+// Read, and each checked against its digest, once per stored text: every logged model asks for its recipe at every redraw.
+// `whole`: recipe -> whether it is what it says; `tried`: the recipe that was found to have no room (keepAgain).
+let recipesRead = { text: null, kept: [], whole: new Map(), tried: null };
+function storedRecipes() {
+  const text = readRaw(recipesKey());
+  if (text !== recipesRead.text) {
+    const kept = readJson(recipesKey());
+    recipesRead = { text, kept: Array.isArray(kept) ? kept.filter((recipe) => recipe?.model) : [], whole: new Map(), tried: null };
+  }
+  return recipesRead;
+}
+/** Are the steps of a stored recipe those of its digest? */
+function isWhole(recipe) {
+  const { whole } = recipesRead;
+  if (!whole.has(recipe)) whole.set(recipe, keptRecipe(recipe) !== null);
+  return whole.get(recipe);
+}
+const sameRecipe = (a, b) => a.digest === b.digest && recipeCounts(a) === recipeCounts(b);
+/** Keep the recipe of the model on screen, which is about to be logged (`how`), or is in the log already. */
+function keepRecipe(how = null) {
   const recipe = result?.request?.recipe;
   if (!recipe) return;
-  const same = (a, b) => a.digest === b.digest && recipeCounts(a) === recipeCounts(b);
-  const all = [...readRecipes().filter((other) => !same(other, recipe)), recipe];
+  const all = [...storedRecipes().kept.filter((other) => !sameRecipe(other, recipe)), recipe];
   const lock = how === "locked" ? recipe : recipeOfKey(lockAmong(state.exposures, shownEntries(state.exposures))?.key);
-  const isLock = (one) => lock !== null && same(one, lock);
+  const isLock = (one) => lock !== null && sameRecipe(one, lock);
   const texts = new Map();
   let room = RECIPES_ROOM.characters - 1; // (the brackets, less the comma the last one does not have)
   for (const one of [...all.filter(isLock), ...all.filter((other) => !isLock(other)).reverse()]) {
@@ -3632,6 +3648,15 @@ function keepRecipe(how) {
   } catch {
     // (No room: as when it is too large.)
   }
+}
+/** A model that is in the log already logs nothing new: its recipe is kept again here if this browser had lost it (its file was opened again). */
+function keepAgain() {
+  const recipe = result?.request?.recipe;
+  if (!recipe) return;
+  const { kept, tried } = storedRecipes();
+  if (tried === recipe || kept.some((other) => sameRecipe(other, recipe) && isWhole(other))) return;
+  keepRecipe();
+  storedRecipes().tried = recipe;
 }
 /**
  * The recipe of a logged model, by its key: the one in use, or one kept beside the log; null when this browser has it no more. It must
@@ -3647,9 +3672,8 @@ function recipeOfKey(key) {
   const asLocked = (recipe) => upTo === null || recipeCounts(recipe) === upTo;
   const own = [result?.request?.recipe, state.recipe].filter(fits);
   if (own.some(asLocked)) return own.find(asLocked);
-  const kept = readRecipes().filter(fits).reverse();
-  const read = (recipe) => keptRecipe(recipe, digest) !== null;
-  return kept.find((recipe) => asLocked(recipe) && read(recipe)) ?? own[0] ?? kept.find(read) ?? null;
+  const kept = storedRecipes().kept.filter(fits).reverse();
+  return kept.find((recipe) => asLocked(recipe) && isWhole(recipe)) ?? own[0] ?? kept.find(isWhole) ?? null;
 }
 
 // How the locked study on screen opened: { pick: modelToOpen(), rule, unit, linked: the address names a model, own: a reload that
@@ -5043,9 +5067,14 @@ function withConfirmation(recipe) {
   return recipe;
 }
 
+/** The recipe of the model on screen as text: at every redraw, and when the log it holds got entries after the last one. */
+function showRecipeText() {
+  if (result) $("recipe").textContent = JSON.stringify(currentRecipe(), null, 2);
+}
+
 function updateCode() {
   $("code").textContent = analysisCode();
-  $("recipe").textContent = JSON.stringify(currentRecipe(), null, 2);
+  showRecipeText();
   $("code-status").textContent = "";
   $("code-status").className = "code-status";
 }
@@ -5834,6 +5863,7 @@ async function openAnalysisNow(file) {
   }
   updateBlind();
   updateCuration();
+  showRecipeText();
   const changed = changes.length
     ? `Opening it changed the curation, as logged: ${changes.length > 6 ? `${changes.slice(0, 6).join(", ")} and ${changes.length - 6} more` : changes.join(", ")}.`
     : "";
@@ -6025,6 +6055,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
   modelFollowsLog();
   updateBlind();
   updateCuration();
+  if (changes.length) showRecipeText();
   saveExposures();
   // Back to the settings from before. Test results that were hidden then stay hidden, also when a model was locked since.
   const undo = {

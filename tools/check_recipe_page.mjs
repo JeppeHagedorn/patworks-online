@@ -19,7 +19,9 @@
 //   - a recipe in use without a result (its first fit was stopped, or its steps need batches that are gone): its
 //     steps on screen, not the controls, and what can be done;
 //   - the recipes kept beside the log: the one that was locked opens again after the same steps with another
-//     number of components, after recipes too large to be kept, and from a summary, or the page says why not;
+//     number of components, after recipes too large to be kept, and from a summary, or the page says why not; one that
+//     was lost is kept again once its file is opened; a large one is read once, not for every entry of the log;
+//   - the recipe text on the page has every entry of the log, also those logged once its model is drawn;
 //   - one Undo, off once the settings are others, with the exclusions logged;
 //   - blind mode: no test result that no one asked to see, also after Undo;
 //   - calibration and test rows, batches, classes, a press while the result comes, texts of a file as
@@ -1123,7 +1125,10 @@ section("a locked recipe", async () => {
   page = await go(page, "/");
   check("the steps are gone: the page does not show another model's test results, and says how to get it back", [await steps(), (await numbers(page)).rmsep, await log(), says(await box(), /The model locked here cannot be built again: it was made with a recipe steps\.json \(SavGol \+ SNV\), which this browser no longer has: open the recipe file again to get it back\. Test results of the model on screen were not seen here; lock it to see them\./)], [null, null, 1, true]);
   await openRecipe(page, recipe, "again.json");
-  check("... its file opened again: the locked model, shown, and nothing new is logged", [await numbers(page), await log()], [locked, 1]);
+  const stored = () => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(":recipes:v1")).flatMap(([, value]) => JSON.parse(value).map(({ name, steps }) => [name, steps[0].Window])));
+  check("... its file opened again: the locked model, shown, nothing new is logged, and the recipe is kept again", [await numbers(page), await log(), await stored()], [locked, 1, [["again.json", 15]]]);
+  page = await go(page, "/");
+  check("... opened once more: the locked model, without its file", [await steps(), await numbers(page), await log()], [["SavGol", "snv"], locked, 1]);
   // Steps in storage that are not those of the key.
   await page.evaluate(() => {
     const [key] = Object.keys(localStorage).filter((name) => name.endsWith(":recipes:v1"));
@@ -1132,7 +1137,9 @@ section("a locked recipe", async () => {
     if (key) localStorage.setItem(key, JSON.stringify(kept));
   });
   page = await go(page, "/");
-  check("stored steps that are not those locked are not used", [await steps(), (await numbers(page)).rmsep, await log()], [null, null, 1]);
+  check("stored steps that are not those locked are not used", [await stored(), await steps(), (await numbers(page)).rmsep, await log()], [[["again.json", 21]], null, null, 1]);
+  await openRecipe(page, recipe, "right.json");
+  check("... its file opened again: the right steps take their place", [await numbers(page), await log(), await stored()], [locked, 1, [["right.json", 15]]]);
   await context.close();
 });
 
@@ -1210,6 +1217,35 @@ section("the recipes kept beside the log", async () => {
   check("a locked one too large to be kept, blind mode off: another model opens, and the page says why and what helps", [await now(page), says(await status(page), /^The model locked here cannot be built again: it was made with a recipe large\.json \(.*\), which this browser no longer has: open the recipe file again to get it back\.$/)], [null, true]);
   await context.close();
 
+  // Every logged model asks for its recipe at every redraw: a large one is read, and checked against its digest, once.
+  context = await newContext();
+  await context.addInitScript(() => {
+    globalThis.largeTexts = { read: 0, checked: 0 };
+    const [parse, encode] = [JSON.parse, TextEncoder.prototype.encode];
+    JSON.parse = (value, ...rest) => (String(value).length > 200000 && globalThis.largeTexts.read++, parse(value, ...rest));
+    TextEncoder.prototype.encode = function (value) {
+      if (value?.length > 200000) globalThis.largeTexts.checked++;
+      return encode.call(this, value);
+    };
+  });
+  page = await go(context, "/?blind=1");
+  const work = () => page.evaluate(() => {
+    const { read, checked } = globalThis.largeTexts;
+    globalThis.largeTexts = { read: 0, checked: 0 };
+    return [read, checked];
+  });
+  await openRecipe(page, large(32, 6), "large.json");
+  await click(page, "reveal");
+  for (const lv of ["1", "2", "3", "4", "5", "6"]) await choose(page, "lv", lv);
+  await work();
+  await openRecipe(page, scripted([pw.snv(), pw.snv(), pw.pls({ components: 3, scale: false })]), "small.json");
+  const opening = await work();
+  for (const lv of ["2", "1", "3"]) await choose(page, "lv", lv);
+  check("a large recipe with 7 entries in the log, another one opened, held back and changed: the large one is not read or checked again", [opening, await work(), await log(page), await kept(page), (await numbers(page)).rmsep], [[0, 0], [0, 0], 7, [["large.json", 6]], null]);
+  await go(page, "/");
+  check("... opened again: the locked model, its recipe read and checked once for all 7 entries", [await work(), await now(page), await log(page)], [[1, 1], ["large.json", 6, 6], 7]);
+  await context.close();
+
   // A summary has the key of the lock, not its words.
   [page, locked, context] = await lock(six, "six.json");
   for (const lv of ["1", "2", "3", "4", "5"]) await choose(page, "lv", lv);
@@ -1274,6 +1310,30 @@ section("a saved analysis of a recipe", async () => {
   more.settings.lv = 9;
   check("more components than the recipe has: ignored, and said", says(await opened(more), /Ignored as invalid: lv\./));
   await other.close();
+});
+
+section("the recipe text after a lock", async () => {
+  // A change of the excluded samples is logged after its model is drawn.
+  const context = await newContext();
+  const page = await go(context, "/?blind=1");
+  const file = await saveAnalysis(page);
+  const entries = async () => [(await recipeOf(page)).confirmation.exposures, await page.evaluate(() => globalThis.patworksPage.state().exposures)].map((log) => log.map(({ at, how, model }) => [at, how, model]));
+  const same = async (what, count) => {
+    const [shown, log] = await entries();
+    check(`${what}: every entry of the log is in the recipe on the page`, [log.length, shown.length, JSON.stringify(shown) === JSON.stringify(log)], [count, count, true]);
+  };
+  await click(page, "reveal");
+  await exclude(page, "C12");
+  await same("C12 left out by hand", 3);
+  await openRecipe(page, scripted([...DS2, pw.pls({ components: 6, scale: false })]), "six.json");
+  await same("a recipe opened, which restores C12", 4);
+  await undo(page);
+  await same("undone", 6);
+  await page.evaluate((said) => (document.getElementById("file-status").textContent = said), START);
+  await page.setInputFiles("#analysis-open", { name: "saved.json", mimeType: "application/json", buffer: Buffer.from(file) });
+  await settled(page);
+  await same("a saved analysis opened, which restores it", 8);
+  await context.close();
 });
 
 section("undo", async () => {
