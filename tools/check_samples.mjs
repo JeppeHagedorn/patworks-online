@@ -394,7 +394,7 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   }
   const joinedTo = d.join({ columns: [{ name: "Number", values: join.keys }, { name: "Temperature", values: join.temperature, unit: "°C" }] }, { key: "Number" });
   same("join by a number: the entry of each sample, missing where the table has none", [joinedTo.column("Temperature").values, joinedTo.column("Temperature").unit], [join.expected.map((v) => v ?? NaN), "°C"]);
-  for (const [name, column] of [["number", "Number"], ["sample", "Sample"], ["time", "Time"]]) same(`sortBy a column of ${{ number: "numbers", sample: "names (R2 before R10)", time: "times" }[name]}: equal entries as they stand`, d.sortBy(column).ids, order[name].map((row) => `row${row}`));
+  for (const [name, column] of [["number", "Number"], ["sample", "Sample"], ["time", "Time"]]) same(`sortBy a column of ${{ number: "numbers", sample: "names (R2 before R10)", time: "times" }[name]}: equal entries as they stand`, d.sortBy(column, name === "sample" ? { orderAs: "label" } : {}).ids, order[name].map((row) => `row${row}`));
 
   keeps("where(), sortBy()", data.where("Row", (row) => row > 20).sortBy("At"));
   const five = made([[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]], { roles: ["calibration", "calibration", "test", "test", "calibration"], groups: ["a", "a", "b", "b", "b"], groupName: "Run" })
@@ -410,42 +410,65 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   refused("... a function that gives a number", () => five.where("T", (t) => t), "INVALID_OPTION", "true or false");
   refused("... no such column", () => five.where("Temp", 1), "NO_COLUMN", "Temp");
   refused("sortBy(): a row without an entry", () => five.sortBy("T"), "MISSING_LABEL", "1 row has no T (S3)");
-  refused("... days nobody can put in order", () => five.withSamples([{ name: "Day", values: ["31/01/2026", "01/02/2026", "02/02/2026", "03/02/2026", "04/02/2026"] }]).sortBy("Day"), "INVALID_ORDER", "31/01/2026");
 
-  // One entry is enough: the reader leaves such a column as text, and natural order would put the others around it.
-  const ordered = (...values) => made(values.map((_, i) => [i, i])).withSamples([{ name: "When", type: "text", values }]).sortBy("When").column("When").values;
-  for (const [what, values, ...words] of [
-    ["the name of a month (31-Jan-2026)", ["05-Jan-2026", "02-Feb-2026", "15-Jan-2026"], '"05-Jan-2026"', "name of a month"],
-    ["", ["31-Jan-26"], "month"], ["", ["31Jan2026"], "month"], ["", ["January 31, 2026"], "month"], ["", ["Jan 2026"], "month"], ["", ["2026-Jan-31"], "month"], ["", ["31. januar 2026"], "month"], ["", ["12-okt-2026"], "month"], ["", ["Jan", "Feb", "Mar"], "months or days"],
-    ["one such date among names", ["R1", "R2", "R3 of 5 Mar"], "R3 of 5 Mar"],
-    ["hours with AM and PM", ["9:05 AM", "1:00 PM", "8:00 AM"], '"9:05 AM"', "14:05"], ["", ["9 a.m.", "x"], "AM or PM"],
-    ["days of which one is written in another way", ["15/01/2026", "02/02/2026", "ca. 05/03/2026"], '"15/01/2026"', "which number is the day"], ["", ["ca. 05/03/2026", "2026-01-31"], "ca. 05/03/2026"], ["", ["15.1.26", "not noted"], "15.1.26"],
-    ["dates of which one is not noted", ["2026-01-31", "2026-02-01", "not noted"], "some entries are dates", '"not noted"'], ["", ["20260131", "n.n."], "20260131"],
-    ["dates written in two ways", ["2026-01-31", "2026/01/05"], "several ways"],
-    ["hours of which one is not noted", ["9:05", "13:00", "not noted"], "hours", '"not noted"'],
-    ["numbers of which one is not noted", ["0.5", "0.25", "not noted"], "some entries are numbers", '"not noted"'],
-    ["a time zone in some of them", ["2026-01-31T14:05Z", "2026-01-31 14:05 late"], "time zone"],
-    ["months before their years", ["11/2025", "12/2025", "01/2026"], '"01/2026" would come before "11/2025"', "2025-12"], ["", ["12.2025", "01.2026"], "against their years"], ["", ["Q4 2025", "Q1 2026"], "against their years"], ["", ["W50 2025", "W2 2026"], "against their years"], ["", ["KW 50/2025", "KW 2/2026"], "against their years"], ["", ["28 listopada 2025", "9 stycznia 2026"], "against their years"],
-    ["... of which one is not noted", ["11/2025", "not noted"], "some entries are dates"],
-    ["days without a year", ["28.11.", "12.12.", "09.01."], '"28.11."', "which number is the day"], ["", ["31012026", "15022026"], "which number is the day"],
-    ["days as English says them", ["28th November", "9th January"], '"28th November"', "name of a month"], ["", ["2nd of May"], "month"], ["", ["May 2nd"], "month"],
-    ["months in other languages", ["28 novembre", "9 janvier"], "month"], ["", ["1er f\u00e9vr. 2026"], "month"], ["", ["2. M\u00e4rz"], "month"], ["", ["2. Ma\u0308rz"], "month"], ["", ["Januar 2026", "Februar 2026"], "month"], ["", ["4 de enero de 2026"], "month"], ["", ["enero", "febrero"], "months or days"],
-    ["numbers with a unit of which one is not noted", ["0.5 h", "0.25 h", "not noted"], '"0.25 h"', '"not noted"'],
-    ["times in several units", ["30 min", "1 h", "2 h"], "several units"], ["", ["0.5 mg", "0.25 mg", "1 g"], "several units"],
-    ["a comma that may be either mark", ["1,200", "900"], '"1,200"', "decimal mark"],
-    ["lots that are one number", ["1.1", "1.2", "1.9", "1.10", "1.11"], '"1.10" beside "1.1"', "L1.10"], ["", ["1.2", "1.9", "1.10", "1.11"], '"1.10" beside "1.2"'], ["", ["1.10a", "1.9a"], '"1.10a" beside "1.9a"'], ["", ["0.50", "0.5", "0.25"], '"0.50" beside "0.5"'],
-    ["one quantity in two units", ["500 mg", "1 g"], "several units"], ["", ["1 L", "500 ml", "blank"], "several units"], ["", ["1 kilogram", "500 g"], "several units"], ["", ["5 g/l", "800 mg/l"], "several units"], ["", ["1 %", "500 ppm"], "several units"], ["", ["20 \u00b0C", "68 \u00b0F"], "several units"], ["", ["1 bar", "200 kPa"], "several units"],
-    ["a number without its unit", ["0.5 h", "0.25"], '("0.5 h") and some have none ("0.25")'], ["", ["-5 \u00b0C", "-10"], "have none"],
-    ["a comma that parts thousands and is a decimal mark", ["1,234.5", "0,5"], "decimal marks in some entries"], ["", ["1.234,5", "0.5"], "decimal marks in some entries"],
-  ]) refused(`${what || "..."}${what ? "" : ` ${values.join(", ")}`} cannot be ordered`, () => ordered(...values), "INVALID_ORDER", "When is text", ...words);
-  same("... names, codes, hours of the day and dates with more behind them can", [ordered("R10", "R2", "Mar", "May"), ordered("1.10", "1.2b", "1.1"), ordered("13:00", "9:05"), ordered("2026-01-31 run 10", "2026-01-31 run 2", "2026-01-05"), ordered("Set 10", "Set 2", "Decanter 3"), ordered("5 ampoules", "10 ampoules")], [["Mar", "May", "R2", "R10"], ["1.1", "1.2b", "1.10"], ["9:05", "13:00"], ["2026-01-05", "2026-01-31 run 2", "2026-01-31 run 10"], ["Decanter 3", "Set 2", "Set 10"], ["5 ampoules", "10 ampoules"]]);
-  same("... text that is numbers throughout goes by value, in one unit too", [ordered("0.5", "0.25", "0.125"), ordered("0.5 h", "0.25 h", "1.5 h", "1.25 hours"), ordered("-5 \u00b0C", "-10 \u00b0C"), ordered("1e-3", "1e-5"), ordered("0,5", "0,25"), ordered("1234567890123456789", "1234567890123456788")], [["0.125", "0.25", "0.5"], ["0.25 h", "0.5 h", "1.25 hours", "1.5 h"], ["-10 \u00b0C", "-5 \u00b0C"], ["1e-5", "1e-3"], ["0,25", "0,5"], ["1234567890123456788", "1234567890123456789"]]);
-  same("... marks between thousands and the minus sign of print too", [ordered("1,234.5", "900.0", "1,200", "900.0"), ordered("1,234,567", "900"), ordered("1.234,5", "900,0"), ordered("1 200 mg", "900 mg"), ordered("1\u202f200", "900"), ordered("\u22125 \u00b0C", "\u221210 \u00b0C", "3 \u00b0C"), ordered("0.5", ".25"), ordered("5 \u00b5g", "10 \u03bcg", "2.5 ug")], [["900.0", "900.0", "1,200", "1,234.5"], ["900", "1,234,567"], ["900,0", "1.234,5"], ["900 mg", "1 200 mg"], ["900", "1\u202f200"], ["\u221210 \u00b0C", "\u22125 \u00b0C", "3 \u00b0C"], [".25", "0.5"], ["2.5 ug", "5 \u00b5g", "10 \u03bcg"]]);
-  same("... decimals that no lot has: as many in each, a zero behind the point, a unit", [ordered("1.50", "1.25", "1.10"), ordered("1.5", "1.10", "1.05"), ordered("1.5", "10", "2.0"), ordered("0.5 h", "0.50 h", "0.25 h"), ordered("0.5 g", "0.50 g", "0.25 g"), ordered("0.010", "1e-3")], [["1.10", "1.25", "1.50"], ["1.05", "1.10", "1.5"], ["1.5", "2.0", "10"], ["0.25 h", "0.5 h", "0.50 h"], ["0.25 g", "0.5 g", "0.50 g"], ["1e-3", "0.010"]]);
-  same("... letters behind numbers are no units, a year with its month goes by the month", [ordered("10 B", "2 A", "1 M", "3 L"), ordered("12", "12A", "3"), ordered("1.10 B", "1.2"), ordered("10 g", "2 m", "1 l"), ordered("2025.10", "2025.9", "2025.11")], [["1 M", "2 A", "3 L", "10 B"], ["3", "12", "12A"], ["1.2", "1.10 B"], ["1 l", "2 m", "10 g"], ["2025.9", "2025.10", "2025.11"]]);
-  same("... numbers and moments written in two ways are equal: they stand as they are", [ordered("2 hours", "2 h", "1 hour"), ordered("2026-01-31T14:05", "2026-01-31 14:05"), ordered("R2", "R02", "R1")], [["1 hour", "2 hours", "2 h"], ["2026-01-31T14:05", "2026-01-31 14:05"], ["R1", "R2", "R02"]]);
-  same("... names that only look like dates can", [ordered("Plot 2 Maize 2020", "Plot 1 Maize 2020"), ordered("10 Marl 2021", "2 Marl 2021"), ordered("Plot 1900 Maize 2020", "Plot 1899 Maize 2020"), ordered("1-10-2", "1-2-10"), ordered("1.2.10", "1.2.9"), ordered("Set 10", "Set 2"), ordered("Mars 10", "Mars 2"), ordered("Lot 1.10", "Lot 1.2"), ordered("Riesling 2019", "Merlot 2021"), ordered("1/10", "1/2"), ordered("10/2025", "2/2025"), ordered("2026-Q1", "2025-Q4")], [["Plot 1 Maize 2020", "Plot 2 Maize 2020"], ["2 Marl 2021", "10 Marl 2021"], ["Plot 1899 Maize 2020", "Plot 1900 Maize 2020"], ["1-2-10", "1-10-2"], ["1.2.9", "1.2.10"], ["Set 2", "Set 10"], ["Mars 2", "Mars 10"], ["Lot 1.2", "Lot 1.10"], ["Merlot 2021", "Riesling 2019"], ["1/2", "1/10"], ["2/2025", "10/2025"], ["2025-Q4", "2026-Q1"]]);
-  same("... text that is moments throughout goes by the moment", [ordered("2026-01-31T15:00", "2026-01-31 16:00", "2026-01-31"), ordered("2026-01-31T15:30+01:00", "2026-01-31T15:00Z")], [["2026-01-31", "2026-01-31T15:00", "2026-01-31 16:00"], ["2026-01-31T15:30+01:00", "2026-01-31T15:00Z"]]);
+  {
+  // What a text means is not guessed: every form that review rounds found is refused, as a column and as groups, and { orderAs } gives the order it says.
+  const inColumn = (values) => made(values.map((_, i) => [i, i])).withSamples([{ name: "When", type: "text", values }]);
+  const asGroups = (values) => made(values.map((_, i) => [i, i]), { groups: values, groupName: "When" });
+  const shownIn = (d, options) => d.sortBy("When", options).ids.map((id) => d.column("When").text(Number(id.slice(1)) - 1));
+  const refusedForms = [
+    ["days", ["31/01/2026", "01/02/2026"], ["ca. 05/03/2026", "2026-01-31"], ["15.1.26", "not noted"], ["28.11.", "12.12.", "09.01."], ["28/11", "09/01"], ["1-10-2", "1-2-10"], ["2026-01-31", "2026/01/05"]],
+    ["names of months and days", ["05-Jan-2026", "02-Feb-2026"], ["Jan", "Feb", "Mar"], ["28th November", "9th January"], ["1er f\u00e9vr. 2026"], ["28 listopada 2025", "9 stycznia 2026"], ["Winter 2025", "Spring 2026"], ["May", "Mar"]],
+    ["months, quarters and weeks", ["11/2025", "12/2025", "01/2026"], ["12.2025", "1.2026", "2.2026", "not noted"], ["Q4 2025", "Q1 2026"], ["Q4 25", "Q1 26"], ["KW 50/2025", "KW 2/2026"], ["2026-Q1", "2025-Q4"]],
+    ["hours", ["9:05 AM", "1:00 PM"], ["13:00", "9:05"], ["9:05", "13:00", "not noted"]],
+    ["times beside an entry that is none", ["2026-01-31", "2026-02-01", "not noted"], ["2026-01-31T14:05Z", "not noted"]],
+    ["amounts with units", ["30 min", "1 h", "2 h"], ["30 m", "1 h"], ["500 msec", "1 sec"], ["500 \u00b5s", "1 s"], ["18 mo", "2 yr"], ["30 Min", "2 Std"], ["500 mg", "1 g"], ["0.5 h", "0.25 h"], ["0.5 h", "0.25"], ["-5 \u00b0C", "-10 \u00b0C"], ["<0.5", "0.25"], ["1 %", "500 ppm"]],
+    ["numbers with marks between thousands, or a decimal comma", ["1,234.5", "900.0"], ["1.234.567", "900"], ["1,200", "900"], ["1 200", "900"], ["0,5", "0,25"], ["0.5", "0.25", "not noted"]],
+    ["names", ["R10", "R2"], ["Lot 1.10", "Lot 1.2"], ["1.10a", "1.9a"], ["Riesling 2019", "Merlot 2021"], ["12", "12A", "3"], ["10 B", "2 A"]],
+  ];
+  for (const [what, ...forms] of refusedForms) {
+    const wrong = forms.flatMap((values) => [inColumn(values), asGroups(values)].map((d) => caught(() => d.sortBy("When"))).filter((error) => error.code !== "INVALID_ORDER" || !error.message.includes(`"${values[0]}"`) || !error.message.includes('orderAs: "label"') || !error.message.includes("2026-01-31 14:05")).map((error) => `${values.join(", ")}: ${error.message ?? error.code}`));
+    check(`no order without { orderAs }: ${what} (${forms.length} columns, and as groups)`, !wrong.length, wrong.join("\n         "));
+  }
+  // Numbers and times that a script gave as text: refused too, and the words name what they are.
+  refused("... text that holds numbers", () => inColumn(["0.5", "0.25"]).sortBy("When"), "INVALID_ORDER", "When is text that holds numbers", 'orderAs: "number"', '"label"');
+  refused("... text that holds times", () => inColumn(["2026-01-31T15:00", "2026-01-31 14:00"]).sortBy("When"), "INVALID_ORDER", "holds times", 'orderAs: "time"');
+  refused("... with and without a zone", () => inColumn(["2026-01-31T14:05Z", "2026-01-31 14:05"]).sortBy("When"), "INVALID_ORDER", '"2026-01-31T14:05Z" (S1) and "2026-01-31 14:05" (S2) only one has a time zone');
+  // Groups and classes that are numbers: only where they stand alike as labels and by value.
+  const lots = (...values) => asGroups(values);
+  for (const [values, ...pair] of [
+    [["1.1", "1.2", "1.9", "1.10", "1.11"], '"1.9" and "1.10"'], [["1.12", "1.11", "1.9", "1.3", "1.2", "1.1"], '"1.9" and "1.11"'], [["2.3", "2.7", "2.11", "2.15"], '"2.7" and "2.11"'], [["0.5", "0.25"], '"0.5" and "0.25"'],
+    [["1.1", "1.10"], '"1.1" and "1.10"'], [["2.0", "2"], '"2" and "2.0"'], [["2025.9", "2025.10"], '"2025.9" and "2025.10"'], [["-2", "-10"], '"-2" and "-10"'], [["1234567890123456789", "1234567890123456788"], "1234567890123456788"], [["1e3", "2"], '"1e3" and "2"'],
+  ]) refused(`groups ${values.join(", ")}: refused, naming two`, () => lots(...values).sortBy("When"), "INVALID_ORDER", "holds labels", ...pair, '"label" (1.9 before 1.10)', '"number" (1.10 before 1.9)');
+  same("... in order where both orders agree: whole numbers, as many decimals in each, a zero in front", [["10", "9", "100"], ["1.50", "1.25", "1.10"], ["010", "007", "008"], ["2025.12", "2025.01"], ["7", "7", "3"]].map((values) => shownIn(lots(...values))), [["9", "10", "100"], ["1.10", "1.25", "1.50"], ["007", "008", "010"], ["2025.01", "2025.12"], ["3", "7", "7"]]);
+  const classes = (...values) => made(values.map((_, i) => [i, i]), { classes: values, className: "When" });
+  same("... classes that are whole numbers", shownIn(classes(10, 9, 100)), ["9", "10", "100"]);
+  refused("... and other classes are text", () => classes("low", "high").sortBy("When"), "INVALID_ORDER", '"low"');
+  same("groups that are times throughout go by the moment, from any reader", [shownIn(lots("2026-01-31T15:00", "2026-01-31 14:00", "2026-01-30")), pw.datasets.fromTable("SampleID,Run,1,2\na,2026-01-31T14:05,1,2\nb,2026-01-30,3,4\n", { group: "Run" }).sortBy("Run").ids, pw.datasets.fromCSV("id,Batch,1,2\na,2026-01-31T14:05,1,2\nb,2026-01-30,3,4\n").sortBy("Batch").ids], [["2026-01-30", "2026-01-31 14:00", "2026-01-31T15:00"], ["b", "a"], ["b", "a"]]);
+  // The same labels, read with and without { group }: the number column goes by value, as it says it does.
+  const lotFile = `SampleID,Lot,1,2\n${["1.1", "1.2", "1.3", "1.9", "1.11", "1.12"].map((lot, i) => `S${i},${lot},1,${i}`).join("\n")}\n`;
+  const read = pw.datasets.fromTable(lotFile, { group: "Lot" });
+  refused("lots 1.1 to 1.12 read as groups", () => read.sortBy("Lot"), "INVALID_ORDER", '"1.9" and "1.11"');
+  same("... as labels they stand as groupNames() has them, as numbers by value, and without { group } they are numbers", [read.sortBy("Lot", { orderAs: "label" }).groups, read.groupNames(), read.sortBy("Lot", { orderAs: "number" }).groups, pw.datasets.fromTable(lotFile).sortBy("Lot").column("Lot").values], [["1.1", "1.2", "1.3", "1.9", "1.11", "1.12"], ["1.1", "1.2", "1.3", "1.9", "1.11", "1.12"], ["1.1", "1.11", "1.12", "1.2", "1.3", "1.9"], [1.1, 1.11, 1.12, 1.2, 1.3, 1.9]]);
+  same("... with decimal commas by the values the table holds", [pw.datasets.fromTable("SampleID;Dose;1;2\na;0,5;1;2\nb;0,25;3;4\nc;0,125;1,5;4\n", { group: "Dose" })].map((d) => [d.sortBy("Dose", { orderAs: "number" }).groups, caught(() => d.sortBy("Dose")).code])[0], [["0,125", "0,25", "0,5"], "INVALID_ORDER"]);
+
+  const both = (values, options) => [inColumn(values), asGroups(values)].map((d) => shownIn(d, options));
+  for (const [orderAs, values, want] of [
+    ["label", ["R10", "R2", "Mar", "May"], ["Mar", "May", "R2", "R10"]], ["label", ["1.10", "1.2b", "1.1"], ["1.1", "1.2b", "1.10"]], ["label", ["1.11", "1.9", "1.10"], ["1.9", "1.10", "1.11"]], ["label", ["2026-Q1", "2025-Q4", "2025-Q10"], ["2025-Q4", "2025-Q10", "2026-Q1"]], ["label", ["2025.10", "2025.9"], ["2025.9", "2025.10"]], ["label", ["13:00", "9:05"], ["9:05", "13:00"]],
+    ["label", ["R2", "R02", "R1"], ["R1", "R2", "R02"]], ["label", ["2026-01-31 14:05", "2026-01-31"], ["2026-01-31", "2026-01-31 14:05"]], ["label", ["12", "12A", "3"], ["3", "12", "12A"]],
+    ["number", ["0.5", "0.25", ".125", "1e-3"], ["1e-3", ".125", "0.25", "0.5"]], ["number", ["1.9", "1.11", "1.10"], ["1.10", "1.11", "1.9"]], ["number", ["-5", "-10", "+3"], ["-10", "-5", "+3"]], ["number", ["2.0", "2", "1"], ["1", "2.0", "2"]],
+    ["time", ["2026-01-31T15:00", "2026-01-31 14:00", "2026-01-31"], ["2026-01-31", "2026-01-31 14:00", "2026-01-31T15:00"]], ["time", ["2026-01-31T15:30+01:00", "2026-01-31T14:00Z"], ["2026-01-31T14:00Z", "2026-01-31T15:30+01:00"]], ["time", ["2026-01-31T14:05", "2026-01-31 14:05", "2026-01-30"], ["2026-01-30", "2026-01-31T14:05", "2026-01-31 14:05"]],
+  ]) same(`{ orderAs: "${orderAs}" }: ${want.join(", ")}`, both(values, { orderAs }), [want, want]);
+  same("... of the types a column has", [five.sortBy("Run", { orderAs: "label" }).ids, made([[1, 2], [3, 4], [5, 6]], { samples: [{ name: "N", values: [1.9, 1.11, 1.2] }] }).sortBy("N", { orderAs: "label" }).ids], [["S1", "S2", "S3", "S4", "S5"], ["S3", "S1", "S2"]]);
+  for (const [orderAs, values, ...words] of [
+    ["number", ["1", "2", "not noted"], '"not noted" (S3) is no number'], ["number", ["1", "2 h"], '"2 h" (S2)', "without a unit"], ["number", ["1,200", "900"], '"1,200" (S1)'], ["number", ["2026-01-31", "2026-02-01"], '"2026-01-31" (S1) is no number'], ["number", ["x", "1"], '"x" (S1)'],
+    ["time", ["2026-01-31", "31/01/2026"], '"31/01/2026" (S2) is no time', "2026-01-31 14:05"], ["time", ["2026-01-31", "2026-02-30"], '"2026-02-30" (S2)'], ["time", ["2026-01-31T14:05Z", "2026-01-31 14:05"], '"2026-01-31T14:05Z" (S1)', '"2026-01-31 14:05" (S2)', "time zone"], ["time", ["20260131", "20260201"], '"20260131" (S1)'],
+  ]) for (const d of [inColumn(values), asGroups(values)]) refused(`{ orderAs: "${orderAs}" } of ${values.join(", ")}${d.groups ? " as groups" : ""}: the row is named`, () => d.sortBy("When", { orderAs }), "INVALID_ORDER", ...words);
+  refused("... a number column as times", () => five.withSamples([{ name: "Day", values: [20260131, 20260201, 1, 2, 3] }]).sortBy("Day", { orderAs: "time" }), "INVALID_ORDER", '"20260131" (S1) is no time');
+  same("days stored as numbers go by value", [inColumn(["a", "b", "c"]).withSamples([{ name: "Day", values: [281125, 50126, 151225] }]).sortBy("Day").column("Day").values, shownIn(asGroups(["31012026", "15022026"]))], [[50126, 151225, 281125], ["15022026", "31012026"]]);
+  for (const wrong of ["names", true, null, "Label"]) refused(`orderAs: ${JSON.stringify(wrong)}`, () => five.sortBy("Run", { orderAs: wrong }), "INVALID_OPTION", '"number", "time" or "label"');
+  refused("... a misspelled option", () => five.sortBy("Run", { as: "label" }), "INVALID_OPTION", "as");
+  }
 
   const table = "Name;T (°C);Seen\nS5;1,5;2026-01-02\nS1;2,5;2026-01-01\nS1 ;;\n";
   refused("join(): CSV text with a key twice", () => five.join(table), "DUPLICATE_KEY", '"S1" twice in Name');
@@ -469,8 +492,8 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   same("... classes too", plain.join(new pw.Dataset({ ...lots, groups: null, groupName: null, classes: lots.groups, className: "Lot" })).column("Lot").values, ["1.1", "1.10", "1.2"]);
   const kinds = (cells) => plain.join(pw.datasets.fromTable(`SampleID,Lot,1,2\n${cells.map((cell, i) => `S${i + 1},${cell},1,2`).join("\n")}\n`, { group: "Lot" })).column("Lot");
   same("... numbers and times under which nothing is lost stay what they are", [["2.0", "10", "2.0"], ["2026-01-31T14:05", "2026-01-30", "2026-01-31T14:05"]].map((cells) => kinds(cells).type), ["number", "time"]);
-  same("... as the key: by the labels for labels, by value for numbers", [["1.1", "1.10", "1.2"], [1.2, 1.1, 1.3]].map((values, k) => made([[1, 2], [3, 4], [5, 6]], { samples: [{ name: "Lot", values }] }).join((k ? pw.datasets.fromTable("SampleID,Lot,1,2\na,1.10,1,2\nb,1.2,3,4\n", { group: "Lot" }) : lots).withSamples([{ name: "B", values: k ? ["x", "y"] : ["x", "y", "z"] }]), { key: "Lot" }).column("B").values), [["x", "y", "z"], ["y", "x", null]]);
-  refused("... but two lots that are one number are no key for numbers", () => made([[1, 2]], { samples: [{ name: "Lot", values: [1.1] }] }).join(lots.withSamples([{ name: "B", values: ["x", "y", "z"] }]), { key: "Lot" }), "DUPLICATE_KEY", '"1.1" twice in Lot');
+  same("... as the key they are compared as they are written, with numbers too", [["1.1", "1.10", "1.2"], [1.2, 1.1, 1.3]].map((values, k) => made([[1, 2], [3, 4], [5, 6]], { samples: [{ name: "Lot", values }] }).join((k ? pw.datasets.fromTable("SampleID,Lot,1,2\na,1.10,1,2\nb,1.2,3,4\n", { group: "Lot" }) : lots).withSamples([{ name: "B", values: k ? ["x", "y"] : ["x", "y", "z"] }]), { key: "Lot" }).column("B").values), [["x", "y", "z"], ["y", null, null]]);
+  same("... so that two lots that are one number are two keys", made([[1, 2]], { samples: [{ name: "Lot", values: [1.1] }] }).join(lots.withSamples([{ name: "B", values: ["x", "y", "z"] }]), { key: "Lot" }).column("B").values, ["x"]);
   // As a key, one of the two is enough: "1.10" alone is the number 1.1 in the table's samples, and the scans' too.
   const byLot = (...cells) => pw.datasets.fromTable(`SampleID,Lot,1,2\n${cells.map((cell, i) => `S${i + 1},${cell},1,2`).join("\n")}\n`, { group: "Lot" });
   const supplied = (...cells) => byLot(...cells).withSamples([{ name: "Supplier", values: cells.map((cell) => `of ${cell}`) }]);
@@ -482,7 +505,23 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
     [["2.0", "3.0"], ["3.0", "2.0"], ["of 2.0", "of 3.0"]],
   ]) same(`... lots ${own.join(", ")} by the lots ${there.join(", ")}: as written, from a dataset, columns or CSV text`, suppliers(own, there), [want, want, want]);
   same("... groups that are times throughout by the moment", byLot("2026-01-31T14:05", "2026-01-30").join(supplied("2026-01-31 14:05", "2026-01-29"), { key: "Lot" }).column("Supplier").values, ["of 2026-01-31 14:05", null]);
-  same("... lots that are numbers on one side are said", [byLot("1.1", "1.2").join({ columns: [{ name: "Lot", values: [1.1, 1.2] }, { name: "B", values: [1, 2] }] }, { key: "Lot" }), made([[1, 2]], { samples: [{ name: "Lot", values: [1.1] }] }).join(supplied("1.10"), { key: "Lot" }), byLot("1", "2").join({ columns: [{ name: "Lot", values: [1, 2] }, { name: "B", values: [1, 2] }] }, { key: "Lot" })].map((d) => d.source.notes?.map((note) => note.replace(/:.*/, "")) ?? []), [["Lot is text here and numbers in the table, where 1.10 is 1.1"], ["Lot is numbers here and text in the joined dataset, where 1.10 counts as 1.1"], []]);
+  same("... lots that are numbers on one side are said", [byLot("1.1", "1.2").join({ columns: [{ name: "Lot", values: [1.1, 1.2] }, { name: "B", values: [1, 2] }] }, { key: "Lot" }), made([[1, 2]], { samples: [{ name: "Lot", values: [1.1] }] }).join(supplied("1.10"), { key: "Lot" }), byLot("1", "2").join({ columns: [{ name: "Lot", values: [1, 2] }, { name: "B", values: [1, 2] }] }, { key: "Lot" })].map((d) => d.source.notes?.map((note) => note.replace(/:.*/, "")) ?? []), [["Lot is text here and numbers in the table, where 1.10 is 1.1"], ["Lot is numbers here and text in the table, where 1.10 is 1.1", "1 of 1 rows are not in the table joined by Lot (S1)."], []]);
+  // Times on one side and text on the other: entries that are times by the moment, and the same text always.
+  const runsOf = (...cells) => pw.datasets.fromTable(`SampleID,Run,1,2\n${cells.map((cell, i) => `S${i + 1},${cell},1,2`).join("\n")}\n`, { group: "Run" });
+  const everyTable = (cells) => [{ columns: [{ name: "Run", values: cells }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }, `Run,B\n${cells.map((cell, i) => `${cell},b${i}`).join("\n")}\n`, runsOf(...cells).withSamples([{ name: "B", values: cells.map((_, i) => `b${i}`) }]), pw.datasets.fromTable(`SampleID,Run,B,1,2\n${cells.map((cell, i) => `t${i},${cell},b${i},1,2`).join("\n")}\n`)];
+  for (const [own, there, want] of [
+    [["2026-01-31T14:05", "2026-01-30T09:00"], ["2026-01-31T14:05", "2026-01-30T09:00"], ["b0", "b1"]],
+    [["2026-01-31T14:05", "2026-01-30T09:00"], ["2026-01-30T09:00", "unknown", "2026-01-31T14:05"], ["b2", "b0"]],
+    [["2026-01-31 14:05:00", "2026-01-30"], ["2026-01-31T14:05", "2026-01-30T00:00", "not noted"], ["b0", "b1"]],
+    [["2026-01-31T14:05Z", "2026-01-30T09:00Z"], ["2026-01-31T15:05+01:00", "2026-01-30T09:00", "unknown"], ["b0", null]],
+  ]) {
+    const plainRuns = made(own.map((_, i) => [i, i])).withSamples([{ name: "Run", type: "time", values: own }]);
+    same(`times ${own.join(", ")} by ${there.join(", ")}: groups and a plain column, by columns, CSV text, groups and a table`, [runsOf(...own), plainRuns].map((d) => everyTable(there).map((table) => d.join(table, { key: "Run" }).column("B").values)), Array(2).fill(Array(4).fill(want)));
+  }
+  same("... words that a script gave for its times", made([[1, 2], [3, 4]]).withSamples([{ name: "Run", type: "time", values: [0, 1000], text: ["start", "later"], zone: "none" }]).join({ columns: [{ name: "Run", values: ["later", "1970-01-01"] }, { name: "B", values: ["x", "y"] }] }, { key: "Run" }).column("B").values, ["y", "x"]);
+  same("... classes that are numbers are compared as they are written too", new pw.Dataset({ ...made([[1, 2], [3, 4]]), classes: [2, 3], className: "Run" }).join("Run,B\n2.0,x\n3,y\n", { key: "Run" }).column("B").values, [null, "y"]);
+  refused("... one moment written twice in the table", () => runsOf("2026-01-31T14:05").join({ columns: [{ name: "Run", values: ["2026-01-31 14:05", "2026-01-31T14:05"] }, { name: "B", values: [1, 2] }] }, { key: "Run" }), "DUPLICATE_KEY", '"2026-01-31T14:05" twice');
+  same("... missing entries of a CSV text match nothing, but an id may be NA", [five.join("Code,B\nNA,1\nNA,2\n7,3\n", { key: "Code" }).column("B").values, made([[1, 2], [3, 4]], { ids: ["NA", "K"] }).join("id,B\nK,1\nNA,2\n").column("B").values], [[NaN, 3, NaN, NaN, 3], [2, 1]]);
   refused("... a dataset without information", () => five.join(made([[1, 2]])), "INVALID_OPTION", "no information per sample");
   refused("... other entries under the name of the groups", () => five.join({ columns: [{ name: "id", values: ["S1"] }, { name: "Run", values: ["z"] }] }), "COLUMN_EXISTS", "Run");
   refused("... no such column in the table", () => five.join({ columns: [{ name: "B", values: [1] }] }, { key: "T" }), "NO_COLUMN", 'The table has no column "T"');
@@ -508,6 +547,92 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   refused("... an id that is there already", () => pw.datasets.fromTable(scans.replace("S2,b", "S1#1,b"), { repeatedIds: "number" }), "DUPLICATE_ID", '"S1#1" is then the id of line 2 and of line 3', "rename that one");
   refused("... no column of ids", () => pw.datasets.fromTable("Site,1000,1010\na,1,2\n", { repeatedIds: "number" }), "INVALID_OPTION", "sampleId");
   refused("... another word", () => pw.datasets.fromTable(scans, { repeatedIds: true }), "INVALID_OPTION", '"number"');
+}
+
+console.log("\nThe keys of join(), drawn at random against a model of the rule\n");
+{
+  // The model compares every row with every row of the table, by what the two columns hold as a reader takes them; the function looks keys up.
+  let state = 20261224;
+  const draw = (n) => (state = (Math.imul(state, 1103515245) + 12345) >>> 0) % 65521 % n;
+  const some = (pool, n) => Array.from({ length: n }, () => pool[draw(pool.length)]);
+  const distinct = (pool, n) => { const left = pool.slice(); return Array.from({ length: Math.min(n, left.length) }, () => left.splice(draw(left.length), 1)[0]); };
+  const NUMBERS = ["1.1", "1.10", "1.2", "1.11", "2", "2.0", "10", "1.9", "0.5", "-3"];
+  const CODES = ["R1", "R01", "r1", "R 1", "1.10a", "02", "007", "7", "caf\u00e9", "cafe\u0301"];
+  const TIMES = ["2026-01-31", "2026-01-31T00:00", "2026-01-31 14:05", "2026-01-31T14:05", "2026-01-31 14:05:00", "2026-01-31T14:05:00.000", "2026-02-01", "2026-01-30T09:00"];
+  const ZONED = ["2026-01-31T14:05Z", "2026-01-31 14:05Z", "2026-01-31T15:05+01:00", "2026-01-31T14:05:00Z", "2026-02-01T00:00Z", "2026-02-01T00:00+01:00"];
+  const POOLS = { numbers: NUMBERS, codes: CODES, "numbers and codes": [...NUMBERS, ...CODES], times: TIMES, "times and words": [...TIMES, "unknown", "not noted"], "times with a zone": ZONED, "times with and without a zone": [...TIMES, ...ZONED], "times and numbers": [...TIMES, ...NUMBERS], "whole numbers": ["1", "2", "3", "10", "11", "12"] };
+  const moment = (cell) => {
+    const m = /^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?(Z|\+\d\d:\d\d)?)?$/.exec(cell);
+    if (!m) return null;
+    const [, y, mo, d, h = 0, min = 0, sec = 0, zone] = m;
+    return `${zone ? "zone" : "clock"} ${Date.UTC(y, mo - 1, d, h, min, sec) - (zone && zone !== "Z" ? Number(zone.slice(1, 3)) * 3600000 : 0)}`;
+  };
+  /** What a reader makes of a column: "number", "time" or "text". */
+  const kindOf = (cells) => {
+    const there = cells.filter((cell) => cell !== "");
+    if (there.some((cell) => /^0\d+$/.test(cell))) return "text";
+    if (there.every((cell) => /^-?\d+(\.\d+)?$/.test(cell))) return "number";
+    return there.every(moment) && new Set(there.map((cell) => moment(cell).split(" ")[0])).size === 1 ? "time" : "text";
+  };
+  const asTime = (cells) => (kindOf(cells) === "time" && cells.some((cell) => cell !== "") ? "time" : "text");
+  const table = (cells, more, marks) => pw.datasets.fromTable(`SampleID,Key${marks ? ",B" : ""},1,2\n${cells.map((cell, i) => `r${i},${cell}${marks ? `,b${i}` : ""},1,2`).join("\n")}\n`, more);
+  const withMarks = (d, cells) => d.withSamples([{ name: "B", values: cells.map((_, i) => `b${i}`) }]);
+  const blank = (cells) => made(cells.map((_, i) => [i, i]));
+  /** Ways to hold a column in a dataset: what the model is told ({ type, label, cells as they are written }) and the dataset; null where a way cannot hold it. */
+  const HELD = {
+    "read by fromTable": (cells) => { const type = kindOf(cells); return { type, cells: type === "number" ? cells.map((cell) => (cell === "" ? "" : String(Number(cell)))) : cells, make: () => table(cells, {}) }; },
+    "text of a script": (cells) => ({ type: "text", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "text", values: cells.map((cell) => cell || null) }]) }),
+    "numbers of a script": (cells) => (kindOf(cells) === "number" ? { type: "number", cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => blank(cells).withSamples([{ name: "Key", type: "number", values: cells.map((cell) => (cell === "" ? NaN : Number(cell))) }]) } : null),
+    "times of a script": (cells) => (asTime(cells) === "time" ? { type: "time", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "time", values: cells }]) } : null),
+    "groups read by fromTable": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, cells, make: () => table(cells, { group: "Key" }) }),
+    "groups of a script": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, cells, make: () => new pw.Dataset({ ...blank(cells), groups: cells, groupName: "Key" }) }),
+    "classes of text": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, cells, make: () => new pw.Dataset({ ...blank(cells), classes: cells, className: "Key" }) }),
+    "classes of whole numbers": (cells) => (cells.every((cell) => /^[1-9]\d*$/.test(cell)) ? { type: "number", label: true, cells, make: () => new pw.Dataset({ ...blank(cells), classes: cells.map(Number), className: "Key" }) } : null),
+  };
+  const GIVEN = {
+    ...Object.fromEntries(Object.entries(HELD).map(([name, hold]) => [`a dataset (${name})`, (cells) => { const held = hold(cells); return held && { ...held, make: () => withMarks(held.make(), cells) }; }])),
+    "{ columns } of text": (cells) => ({ type: "text", cells, make: () => ({ columns: [{ name: "Key", values: cells }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }) }),
+    "{ columns } of numbers": (cells) => (kindOf(cells) === "number" ? { type: "number", cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => ({ columns: [{ name: "Key", values: cells.map((cell) => (cell === "" ? null : Number(cell))) }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }) } : null),
+    "CSV text": (cells) => ({ type: kindOf(cells), cells, make: () => `Key,B\n${cells.map((cell, i) => `${cell},b${i}`).join("\n")}\n` }),
+  };
+  /** The rule: whether two entries are one. */
+  const alike = (a, b, x, y) => {
+    if (x === "" || y === "") return false;
+    if (a.type === "number" && b.type === "number" && !a.label && !b.label) return Number(x) === Number(y);
+    if (x.normalize("NFC") === y.normalize("NFC")) return true;
+    return [a.type, b.type].includes("time") && ![a.type, b.type].includes("number") && moment(x) !== null && moment(x) === moment(y);
+  };
+  const tried = new Map();
+  const wrong = [];
+  const seen = { matched: 0, none: 0, refused: 0 };
+  const names = Object.keys(POOLS);
+  for (let round = 0; round < 12000; round++) {
+    const mine = names[draw(names.length)];
+    const theirs = draw(3) ? mine : names[draw(names.length)];
+    const [ownWay, hold] = Object.entries(HELD)[draw(Object.keys(HELD).length)];
+    const [thereWay, give] = Object.entries(GIVEN)[draw(Object.keys(GIVEN).length)];
+    const own = hold(some(draw(4) ? POOLS[mine] : [...POOLS[mine], ""], 1 + draw(5)));
+    const there = give(distinct(draw(4) ? POOLS[theirs] : [...POOLS[theirs], ""], 1 + draw(5)));
+    if (!own || !there) continue;
+    const pair = `${ownWay} by ${thereWay}`;
+    tried.set(pair, (tried.get(pair) ?? 0) + 1);
+    const twice = there.cells.some((x, i) => there.cells.some((y, j) => j < i && alike(own, there, x, y)));
+    const places = own.cells.map((x) => there.cells.findIndex((y) => alike(own, there, x, y)));
+    const lost = places.filter((k) => k < 0).length;
+    const want = twice ? "DUPLICATE_KEY" : { B: places.map((k) => (k < 0 ? null : `b${k}`)), lost };
+    let got;
+    try {
+      const d = own.make().join(there.make(), { key: "Key" });
+      got = { B: d.column("B").values, lost: Number(/^(\d+) of \d+ rows are not in the table/.exec(d.source.notes?.find((note) => note.includes("not in the table")) ?? "0 of 0 rows are not in the table")[1]) };
+    } catch (error) {
+      got = error.code ?? String(error);
+    }
+    if (twice) seen.refused++;
+    else for (const k of places) seen[k < 0 ? "none" : "matched"]++;
+    if (said(got) !== said(want)) wrong.push(`${pair}: ${said(own.cells)} by ${said(there.cells)}: got ${said(got)}, want ${said(want)}`);
+  }
+  check(`every row gets the entry that the rule says, in ${[...tried.values()].reduce((a, b) => a + b, 0)} joins`, !wrong.length, `${wrong.length} wrong:\n         ${wrong.slice(0, 8).join("\n         ")}`);
+  check(`... every way to hold a key (${Object.keys(HELD).length}) by every table (${Object.keys(GIVEN).length}), with matches, rows without one and keys twice`, tried.size === Object.keys(HELD).length * Object.keys(GIVEN).length && Math.min(seen.matched, seen.none, seen.refused) > 500, said([tried.size, seen]));
 }
 
 console.log("\nA plan of what to leave out: pw.curation()\n");
@@ -789,25 +914,28 @@ console.log("\nThe name of a column where labels are taken\n");
   const runs = cal.withSamples([{ name: "Run", values: cal.ids.map((_, i) => `R${1 + Math.floor((shuffled.length && when(i) - ms(2026, 0, 1)) / 86400000 / 8)}`) }]);
   const ofRuns = await pw.makeSplits(runs, { method: "group-time", numFolds: 2, groups: "Run", orderBy: "At" });
   check("group-time: whole runs, the later ones tested", ofRuns.splits.every(({ trainIndices, testIndices }) => Math.max(...Array.from(trainIndices, when)) < Math.min(...Array.from(testIndices, when)) && !Array.from(trainIndices).some((i) => Array.from(testIndices).some((k) => runs.column("Run").values[i] === runs.column("Run").values[k]))));
-  same("... ordered by the run names: R2 before R10", ids(runs, await pw.makeSplits(runs, { method: "group-time", numFolds: 2, groups: "Run", orderBy: "Run" })).map((parts) => parts.map((part) => part.slice().sort())), ids(runs, ofRuns).map((parts) => parts.map((part) => part.slice().sort())));
+  same("... ordered by the run names: R2 before R10", ids(runs, await pw.makeSplits(runs, { method: "group-time", numFolds: 2, groups: "Run", orderBy: "Run", orderAs: "label" })).map((parts) => parts.map((part) => part.slice().sort())), ids(runs, ofRuns).map((parts) => parts.map((part) => part.slice().sort())));
   await failing("... batches that come back later", () => pw.makeSplits(none, { method: "group-time", numFolds: 2, groups: "Batch", orderBy: "At" }), "INVALID_SPLIT", "In the order of At", "InvalidGroupTimeOrder");
   const days = cal.withSamples([{ name: "Day", type: "time", values: cal.ids.map((_, i) => `2026-01-0${1 + Math.floor(((7 * i) % 40) / 10)}`) }]);
   const tied = await pw.makeSplits(days, { method: "time", numFolds: 3, initialTrainSize: 15, testSize: 5, orderBy: "Day" });
   check("equal times on both sides of a cut are said", tied.warnings.length === 1 && tied.warnings[0].startsWith("Splits 1 (2026-01-02), 3 (2026-01-03): "), said(tied.warnings));
-  const order = (name, values, type) => pw.makeSplits(cal.withSamples([{ name, values, ...(type ? { type } : {}) }]), { method: "time", orderBy: name });
-  await failing("a row without a time", () => pw.makeSplits(none, { method: "time", orderBy: "One" }), "MISSING_LABEL", cal.ids[4]);
-  await failing("text of days nobody can order", () => order("Day", cal.ids.map((_, i) => `${1 + (i % 28)}/02/2026`)), "INVALID_ORDER", "1/02/2026", "2026-01-31");
-  await failing("text of times with and without a zone", () => order("When", cal.ids.map((_, i) => `2026-01-31 14:0${i % 9}${i % 2 ? "Z" : ""}`)), "INVALID_ORDER", "time zone");
-  // The months of 40 rows, ten rows each, in the order they were measured.
+  const windows = { method: "time", numFolds: 3, initialTrainSize: 10, testSize: 10 };
+  // The entries of 40 rows, ten rows each, in the order they were measured.
   const quarters = (...names) => cal.ids.map((_, i) => names[Math.floor(i / 10)]);
-  for (const names of [["11/2025", "12/2025", "01/2026", "02/2026"], ["Q3 2025", "Q4 2025", "Q1 2026", "Q2 2026"], ["Q3 25", "Q4 25", "Q1 26", "Q2 26"], ["W50 2025", "W51 2025", "W2 2026", "W3 2026"], ["28.11.", "12.12.", "09.01.", "06.02."], ["28/11", "12/12", "09/01", "06/02"], ["28th November", "12th December", "9th January", "6th February"], ["Autumn 2025", "Winter 2025", "Spring 2026", "Summer 2026"], [11.2025, 12.2025, 1.2026, 2.2026], [28112025, 12122025, 9012026, 6022026], [2025.9, 2025.10, 2025.11, 2025.12], [2025.8, 2025.9, 2025.10, 2026.1], ["1.1", "1.2", "1.9", "1.10"]])
-    await failing(`... ${names.join(", ")}`, () => order("When", quarters(...names)), "INVALID_ORDER", "When");
-  same("... numbers that are no months", [(await order("Density", quarters(1.2010, 1.2034, 1.1950, 1.3))).warnings.length, (await order("pH", quarters(7.2012, 6.1985, 3.5, 2))).warnings.length], [1, 1]);
-  const told = async (...names) => (await pw.makeSplits(cal.withSamples([{ name: "When", values: quarters(...names) }]), { method: "time", orderBy: "When", numFolds: 3, initialTrainSize: 10, testSize: 10 })).warnings;
-  same("a column of text is always said, with its first and last entry", [await told("Tag 3", "Tag 10", "Tag 1", "Tag 2"), await told(3, 10, 1, 2)], [['When is text, ordered from "Tag 1" to "Tag 10": check that this is the order in time.'], []]);
-  same("... numbers that are a year and a month in order, or a year with decimals", [await told(2025.01, 2025.02, 2025.1, 2025.11), await told(2024.1, 2025.2, 2025.3, 2026.1), await told(2025.25, 2025.5, 2025.75, 2026)], [[], [], []]);
-  same("... numbers that may be days with a short year are said, but not refused", [await told(281125, 151225, 50126, 20226), await told(251128, 251215, 260105, 260202), await told(100101, 100102, 100103, 100104), await told(45210, 12990, 50126, 20226), await told(112825, 121525, 10526, 20226)], [["When goes by value, 20226 before 50126: if these are days with a year of two digits, that is not the order in time (write 2026-01-31)."], [], [], [], ["When goes by value, 20226 before 112825: if these are days with a year of two digits, that is not the order in time (write 2026-01-31)."]]);
-  same("... entries that are one amount or one moment on both sides of a cut, however they are written", [await told("2 h", "2 hours", "3 h", "4 h"), await told("0.5 h", "0.50 h", "3 h", "3 h"), await told("2026-01-31 14:05", "2026-01-31T14:05", "2026-02-01", "2026-02-02"), await told("1 h", "2 h", "3 h", "4 h")].map((list) => list.slice(1).map((line) => line.replace(/: the last.*/, ""))), [["Split 1 (2 h, 2 hours)"], ["Splits 1 (0.5 h, 0.50 h), 3 (3 h)"], ["Split 1 (2026-01-31 14:05, 2026-01-31T14:05)"], []]);
+  const order = (values, more, as) => pw.makeSplits(as === "groups" ? new pw.Dataset({ ...cal, groups: values, groupName: "When" }) : cal.withSamples([{ name: "When", values }]), { ...windows, orderBy: "When", ...more });
+  await failing("a row without a time", () => pw.makeSplits(none, { method: "time", orderBy: "One" }), "MISSING_LABEL", cal.ids[4]);
+  for (const as of ["a column", "groups"]) for (const names of [["31/01/2026", "01/02/2026", "02/02/2026", "03/02/2026"], ["11/2025", "12/2025", "01/2026", "02/2026"], ["Q3 25", "Q4 25", "Q1 26", "Q2 26"], ["Autumn 2025", "Winter 2025", "Spring 2026", "Summer 2026"], ["Tag 3", "Tag 10", "Tag 1", "Tag 2"], ["1.1", "1.2", "1.9", "1.10"], ["1.2", "1.3", "1.9", "1.11"]])
+    await failing(`text is no order in time by itself, as ${as}: ${names.join(", ")}`, () => order(quarters(...names), {}, as), "INVALID_ORDER", "When", "orderAs: ", '"label"');
+  const tested = async (...call) => { const { splits, warnings } = await order(...call); return [splits.map(({ trainIndices, testIndices }) => [trainIndices.length, [...new Set(testIndices.map((i) => Math.floor(i / 10)))]]), warnings]; };
+  for (const as of ["a column", "groups"]) {
+    same(`{ orderAs } says it, for ${as}: lots as labels, or by value`, [await tested(quarters("1.10", "1.2", "1.9", "1.1"), { orderAs: "label" }, as), await tested(quarters("1.4", "1.2", "1.9", "1.10"), { orderAs: "number" }, as)], [[[[10, [1]], [20, [2]], [30, [0]]], []], [[[10, [1]], [20, [0]], [30, [2]]], []]]);
+    same("... times by the moment", await tested(quarters("2026-01-31T14:05", "2026-01-31 09:00", "2026-02-01", "2025-12-31"), { orderAs: "time" }, as), [[[10, [1]], [20, [0]], [30, [2]]], []]);
+  }
+  same("numbers go by value, also those that are days or months", [await tested(quarters(281125, 151225, 50126, 20226)), await tested(quarters(2025.9, 2025.10, 2025.11, 2025.12))], [[[[10, [2]], [20, [1]], [30, [0]]], []], [[[10, [2]], [20, [3]], [30, [0]]], []]]);
+  const cut = async (names, orderAs) => (await order(quarters(...names), { orderAs })).warnings.map((line) => line.replace(/: the last.*/, ""));
+  same("entries that are equal in the order on both sides of a cut are said, however they are written", [await cut(["2.0", "2", "3", "4"], "number"), await cut(["R2", "R02", "R3", "R3"], "label"), await cut(["2026-01-31 14:05", "2026-01-31T14:05", "2026-02-01", "2026-02-02"], "time"), await cut(["1", "2", "3", "4"], "number")], [["Split 1 (2.0, 2)"], ["Splits 1 (R2, R02), 3 (R3)"], ["Split 1 (2026-01-31 14:05, 2026-01-31T14:05)"], []]);
+  await failing("orderAs without orderBy", () => pw.makeSplits(cal, { ...windows, orderAs: "label" }), "INVALID_OPTION", "orderBy");
+  await failing("... with another word", () => pw.makeSplits(cal, { ...windows, orderBy: "At", orderAs: "text" }), "INVALID_OPTION", '"number", "time" or "label"');
   await failing("another method", () => pw.makeSplits(cal, { method: "venetian", orderBy: "At" }), "INVALID_OPTION", "orderBy", "venetian");
   await failing("no dataset", () => pw.makeSplits(40, { method: "time", orderBy: "At" }), "INVALID_OPTION", "dataset");
   await failing("no such column", () => pw.makeSplits(cal, { method: "time", orderBy: "Time" }), "NO_COLUMN", "Time");

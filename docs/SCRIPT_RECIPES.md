@@ -871,6 +871,8 @@ A small file of beer spectra with three more columns, written in the script and 
 <!-- expect: same predictions with and without the columns: true -->
 <!-- expect: RMSECV, one operator left out at a time: 0\.[0-9]{4} \(007, Ann, Bo\) -->
 <!-- expect: split 1: trained up to 2026-01-31 [0-9:]+, tested from 2026-01-31 [0-9:]+ -->
+<!-- expect: Lot holds labels, and "1\.9" and "1\.10" do not stand alike -->
+<!-- expect: tested after the earlier lots: 1\.9 and 1\.10, then 1\.11 and 1\.12 -->
 
 ```js
 const pw = await import("./patworks.js"); await pw.load();
@@ -910,7 +912,15 @@ print(`split 1: trained up to ${when(trainIndices).at(-1)}, tested from ${when(t
 const forward = await pw.crossValidate(template, cal, { splits: inTime });
 print(`RMSECV, later samples from earlier ones: ${forward.rmse.toFixed(4)}`);
 
-// 5. Out again as a CSV file with the columns
+// 5. Lots: 1.10 comes after 1.9 as a label and before it as a number, so say which
+const lots = cal.withSamples([{ name: "Lot", values: cal.ids.map((_, i) => `1.${1 + (i * 7) % 12}`) }]).withGroups("Lot");
+const byLot = (orderAs) => pw.makeSplits(lots, { method: "group-time", groups: true, orderBy: "Lot", orderAs, numFolds: 2, initialTrainSize: 8, testSize: 2 });
+await byLot().catch((error) => print(error.message));
+const { splits } = await byLot("label");
+const lotsOf = (rows) => [...new Set(Array.from(rows, (i) => lots.groups[i]))].join(" and ");
+print(`tested after the earlier lots: ${splits.map(({ testIndices }) => lotsOf(testIndices)).join(", then ")}`);
+
+// 6. Out again as a CSV file with the columns
 print(pw.datasets.toCSV(moved, { samples: true }).split("\n")[0].split(",").slice(0, 7).join(","));
 ```
 

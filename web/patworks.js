@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
-import { entryLabel, entryText, isMissing, joined, orderOf, sampleTable, shortDays, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { ORDERS, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -509,9 +509,15 @@ export class Dataset {
     return this.take(rows);
   }
 
-  /** The rows in the order of the column `name`: numbers and times by value, text in natural order (R2 before R10; numbers in one unit by value), equal entries as they stand. INVALID_ORDER for text with dates that this order gets wrong. */
-  sortBy(name) {
-    return this.take(rowOrder(this, name).rows);
+  /**
+   * The rows in the order of the column `name`: numbers by value, times by
+   * the moment, equal entries as they stand. Text and labels say what they
+   * are: { orderAs: "number", "time" or "label" (S2 before S10) }, or they
+   * are INVALID_ORDER.
+   */
+  sortBy(name, options = {}) {
+    onlyOptions("sortBy()", options, ["orderAs"]);
+    return this.take(rowOrder(this, name, options.orderAs).rows);
   }
 
   /**
@@ -575,14 +581,17 @@ export class Dataset {
    * More columns about the rows, from a table whose column `key` ("id" by
    * default) has the entries of this dataset's column of that name: another
    * dataset (its samples, groups and classes), { columns: [{ name, values },
-   * ...] }, or the text of a CSV file. A row without a match has missing entries (source.notes
-   * names them); a key twice in the table is DUPLICATE_KEY, a column that is
-   * there already COLUMN_EXISTS.
+   * ...] }, or the text of a CSV file. Two columns of numbers match by value,
+   * times by the moment, all else (groups and classes always) as it is
+   * written. A row without a match has missing entries (source.notes names
+   * them); a key twice in the table is DUPLICATE_KEY, a column that is there
+   * already COLUMN_EXISTS.
    */
   join(table, options = {}) {
     onlyOptions("join()", options, ["key"]);
     const { key = "id" } = options;
-    const own = joinKey(this, key);
+    const own = keyColumn(this, key);
+    const theirs = table instanceof Dataset && key !== "id" && labelsNamed(table, key) ? keyColumn(table, key) : null;
     let given = table;
     const left = [];
     if (table instanceof Dataset) {
@@ -592,22 +601,14 @@ export class Dataset {
       const taken = labels.filter(({ name }) => name !== key.normalize("NFC") && mine.includes(name));
       if (!table.samples && !labels.some(({ name }) => name !== key.normalize("NFC") && !mine.includes(name))) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
       // The groups "1.1" and "1.10" may stand in its samples as numbers, where they are one entry: then the labels are brought.
-      // As the key they are what text is compared with, always ("1.10" alone is there the number 1.1 too), and never numbers or times.
-      const keyed = table.samples?.column(key);
       const columns = (table.samples?.columns ?? []).map((column) => {
-        const label = labelColumns(table).find(({ name }) => name.normalize("NFC") === column.name);
-        const typed = column === keyed ? own.type !== "text" : !label || saysAlike(label.values, column);
-        return label && !typed ? { ...label, name: column.name } : column;
+        const label = labelsNamed(table, column.name);
+        return label && !saysAlike(label.values, column) ? { ...label, name: column.name } : column;
       });
       given = { ids: table.ids, columns: [...labels.filter((column) => !taken.includes(column)), ...columns] };
-      const code = keyed?.type === "number" && own.type === "number" && labelColumns(table).find(({ name, values }) => name.normalize("NFC") === keyed.name && !sameLabels(values, keyed));
-      if (code) {
-        const at = code.values.findIndex((label, i) => String(label) !== entryLabel(keyed, i));
-        left.push(`${own.name} is numbers here and text in the joined dataset, where ${code.values[at]} counts as ${keyed.values[at]}: if these are labels, make them the groups here too.`);
-      }
       for (const { name } of taken) left.push(`The ${name} of the joined dataset is left out: this dataset has a column of that name.`);
     }
-    const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids));
+    const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids, theirs));
     if (!added) return this;
     const out = addSamples(this, added, false, `rename it in one of the two, or leave it out here with withoutSamples()`);
     const all = [...notes, ...left, ...(lost.length ? [`${lost.length} of ${this.rows} rows are not in the table joined by ${own.name} (${someOf(lost)}).`] : [])];
@@ -724,7 +725,7 @@ function labelColumns(dataset) {
 function findColumn(dataset, name) {
   if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
   const key = name.normalize("NFC");
-  const labels = labelColumns(dataset).find((column) => column.name.normalize("NFC") === key);
+  const labels = labelsNamed(dataset, key);
   if (labels) {
     // The same column in the table knows its type and unit too.
     const typed = tableColumn(dataset, key);
@@ -755,13 +756,17 @@ function saysAlike(labels, column) {
   return labels.every((label, i) => String(label) === entryLabel(column, i) || read(String(label)) === values[i]) && (type !== "number" || new Set(labels).size === new Set(values).size);
 }
 
-/** The column by which join() looks up the rows: groups and classes that are text as they are written ("1.10" is not 1.1), or as the times they are throughout. */
-function joinKey(dataset, key) {
-  const column = findColumn(dataset, key);
-  const label = labelColumns(dataset).find(({ name }) => name.normalize("NFC") === column.name.normalize("NFC"));
-  if (label?.type !== "text") return column;
-  const typed = tableColumn(dataset, label.name);
-  return typed?.type === "time" && saysAlike(label.values, typed) ? typed : label;
+/** The groups or classes of a dataset called `name`, as a column, or undefined. */
+const labelsNamed = (dataset, name) => labelColumns(dataset).find((column) => column.name.normalize("NFC") === String(name).normalize("NFC"));
+
+/** findColumn for an order or a key: groups and classes say so (`label`: true), and are times when they are times throughout, all with a zone or all without. */
+function keyColumn(dataset, name) {
+  const column = labelsNamed(dataset, name);
+  if (!column) return findColumn(dataset, name);
+  const text = column.values.map((value) => String(value).trim());
+  const times = text.map(readTime);
+  const timed = times.every((time) => time && time.zone === times[0]?.zone);
+  return { ...column, label: true, ...(timed ? { type: "time", values: times.map(({ at }) => at), text, zone: times[0].zone } : {}) };
 }
 
 /** Refuse a column with a missing entry, naming the rows. */
@@ -786,7 +791,7 @@ function entryLabels(dataset, column) {
 function namedLabels(dataset, given, what) {
   if (typeof given !== "string") return given;
   if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `${what}: ${shown(given)} is read as the name of a column, which only a dataset has; give one label per row instead.`);
-  const own = labelColumns(dataset).find((column) => column.name.normalize("NFC") === given.normalize("NFC"));
+  const own = labelsNamed(dataset, given);
   return own ? own.values : entryLabels(dataset, findColumn(dataset, given));
 }
 
@@ -11271,7 +11276,7 @@ function sortedCodes(list) {
 //   await pw.crossValidate(template, cal, { foldIds: design.foldIds });   // a partition
 //   await pw.crossValidate(template, cal, { splits: await pw.makeSplits(cal.rows, { method: "time" }) });
 
-const MAKE_SPLITS_OPTIONS = ["method", "numFolds", "blockSize", "foldIds", "groups", "labels", "classes", "seed", "testFraction", "numRepeats", "initialTrainSize", "testSize", "gap", "orderBy"];
+const MAKE_SPLITS_OPTIONS = ["method", "numFolds", "blockSize", "foldIds", "groups", "labels", "classes", "seed", "testFraction", "numRepeats", "initialTrainSize", "testSize", "gap", "orderBy", "orderAs"];
 const MAKE_SPLITS_METHODS = ["kfold", "random", "group", "stratified", "contiguous", "venetian", "loo", "predefined", "holdout", "time", "group-time"];
 
 /** A split error with its PATworks id (INVALID_SPLIT; aliases INVALID_OPTION). */
@@ -11337,24 +11342,25 @@ function centre(values, median) {
 }
 
 /**
- * The rows of `dataset` in the order of the column called `name` (`time`: as
- * an order in time): { name, rows, warnings(splits) }: that the column is
- * text, or numbers that may be days, and where entries that are equal in that
- * order lie on both sides of a cut.
+ * The rows of `dataset` in the order of the column called `name` (orderAs:
+ * see orderOf in sample-table.js): { name, rows, warnings(splits) }, the
+ * warnings where entries that are equal in that order lie on both sides of a
+ * cut.
  */
-function rowOrder(dataset, name, time = false) {
-  const column = findColumn(dataset, name);
+function rowOrder(dataset, name, orderAs) {
+  if (orderAs !== undefined && !ORDERS.includes(orderAs)) throw new PatworksError("INVALID_OPTION", `orderAs must be "number", "time" or "label"; got ${shown(orderAs)}.`);
+  const column = keyColumn(dataset, name);
   requireEntries(dataset, column);
-  const { rows, equal } = samplesCall(() => orderOf(column, time));
-  const byText = column.type === "text" ? [`${column.name} is text, ordered from ${shown(column.values[rows[0]])} to ${shown(column.values[rows.at(-1)])}: check that this is the order in time.`] : [];
-  const days = time && column.type === "number" ? shortDays(column.values) : null;
-  if (days) byText.push(`${column.name} goes by value, ${days[0]} before ${days[1]}: if these are days with a year of two digits, that is not the order in time (write 2026-01-31).`);
-  const cutTies = (splits) => {
+  // Labels of a file with decimal commas: its table holds their values.
+  const typed = column.label && tableColumn(dataset, name);
+  const numbers = typed?.type === "number" && column.values.every((value, i) => Number(String(value).replace(",", ".")) === typed.values[i]) ? typed.values : undefined;
+  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, numbers));
+  const warnings = (splits) => {
     const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (equal(trainIndices.at(-1), testIndices[0]) ? [{ k, text: [...new Set([trainIndices.at(-1), testIndices[0]].map((row) => entryText(column, row)))].join(", ") }] : []));
     if (!tied.length) return [];
     return [`Split${tied.length > 1 ? "s" : ""} ${someOf(tied.map(({ k, text }) => `${k + 1} (${text})`))}: the last training rows and the first test rows have the same ${column.name}, so which came first is not known; they stand as in the dataset.`];
   };
-  return { name: column.name, rows, warnings: (splits) => [...byText, ...cutTies(splits)] };
+  return { name: column.name, rows, warnings };
 }
 
 /** A whole number option of makeSplits (its arguments block). */
@@ -11435,16 +11441,19 @@ function splitDesign(design, n) {
  *   initialTrainSize, testSize, gap   "time" and "group-time" windows
  *   orderBy         "time" and "group-time", which take the rows as they
  *                   stand for their order in time: the name of the column of
- *                   a dataset (times, numbers, or text such as run names) to
- *                   put them in order by first. The rows of the splits are
- *                   still positions in the dataset as given. Not in PATworks.
+ *                   a dataset (times or numbers) to put them in order by
+ *                   first. The rows of the splits are still positions in the
+ *                   dataset as given. Not in PATworks.
+ *   orderAs         what the entries of that column are: "number", "time" or
+ *                   "label" (names: run 2 before run 10). Text needs it, and
+ *                   so do lots such as 1.9 and 1.10.
  * Returns { method, numFolds (the folds drawn per repeat; null for
  * "holdout"), seed, splits: [{ trainIndices, testIndices,
  * gapIndices? ("group-time"), repeat?, fold? (numRepeats > 1) }],
  * testCounts, isPartition, foldIds } with 0-based rows, folds and repeats;
  * foldIds (the split that tests each row) only for a partition, else null;
- * with orderBy also orderBy (the column) and warnings (a column of text, with
- * its first and last entry; equal entries on both sides of a cut).
+ * with orderBy also orderBy (the column) and warnings (equal entries on both
+ * sides of a cut).
  * Pass { foldIds: design.foldIds } to crossValidate and the searches, or
  * { splits: design } to crossValidate for any design.
  */
@@ -11499,10 +11508,11 @@ export function makeSplits(...args) {
       labels = classes;
     }
     let order = null;
+    if (o.orderAs !== undefined && o.orderBy === undefined) throw new PatworksError("INVALID_OPTION", "orderAs says how to read the column that orderBy names; give orderBy too.");
     if (o.orderBy !== undefined) {
       if (!["time", "group-time"].includes(method)) throw new PatworksError("INVALID_OPTION", `orderBy puts the rows in order for method "time" or "group-time"; method "${method}" does not use it.`);
       if (!dataset) throw new PatworksError("INVALID_OPTION", "orderBy names a column of a dataset; give makeSplits the dataset, not a row count.");
-      order = rowOrder(dataset, o.orderBy, true);
+      order = rowOrder(dataset, o.orderBy, o.orderAs);
     }
     // The design is made on the rows in that order.
     const ordered = (codes) => (order && codes ? stableCodes(order.rows.map((row) => codes[row])) : codes);

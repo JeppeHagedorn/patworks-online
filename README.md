@@ -5177,51 +5177,42 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   split groups.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
   too) puts the rows in the order of a column first; without it they count as
-  they stand in the file. The splits are still positions in `data`. Numbers and
-  times go by value, and so does text that is numbers throughout, in one unit
-  or none (`0.25 h` before `0.5 h`, `900.0` before `1,234.5`); other text goes
-  in natural order (`R2` before `R10`), equal entries as they stand (`2 h` and
-  `2 hours` are equal). `warnings` always says when the column is text, with
-  its first and last entry, when equal entries lie on both sides of a cut, and
-  when numbers such as 281125 and 50126 may be days with a year of two digits,
-  which go back in time in this order. Not in PATworks.
-- **`INVALID_ORDER`** is text with dates or times that this order is known to
-  get wrong, and one such entry is enough: `01/02/2026` and `28.11.`; the name
-  of a month beside a number (`31-Jan-2026`, `28th November`; English, German,
-  French, Italian, Spanish, Portuguese, Dutch and Scandinavian names); AM and
-  PM; dates or numbers beside an entry that is none (`not noted`); times with
-  and without a zone; numbers in several units of one quantity (`30 min`,
-  `2 h`; `500 mg`, `1 g`: units of time, mass, length, volume, amount,
-  pressure, temperature, shares and their ratios), or a few without the unit
-  that the others have, where that changes the order (`0.5 h`, `0.25`); and
-  numbers that may be labels, such as lots `1.9` and `1.10`, or `1.1` and
-  `1.10`, where a label and a number stand in different places (write `L1.10`
-  for a label, and numbers with equally many decimals). Also entries whose
-  years come out of order when a number stands before the year (`12/2025`,
-  `01/2026`; `Q4 2025`; `W50 2025`). `orderBy`, an order in time, refuses more
-  than `sortBy`: any years out of order (`Winter 2025`, `Spring 2026`), days
-  and months such as `28/11`, and numbers that are a month and a year (12.2025,
-  1.2026) or a year and a month without its zero (2025.9 and 2025.10, which is
-  the number 2025.1). No list of forms is complete: look at the warning, and
-  write `2026-01-31 14:05`, or the year first (`2025-12`, `2025-Q4`). A number
-  column of days and months (28.11, 9.01) cannot be told from other numbers.
-  Some names are refused that are no dates: `1 May` for a person called May,
-  codes such as `1-2-10` unless another one (`1-10-2`) shows that they are
-  none, `1/2` in `orderBy`, and a number from 1900 to 2099 behind another
-  number, which counts as a year. Add a column of numbers for those.
+  they stand in the file. The splits are still positions in `data`. Equal
+  entries stand as in the file, and `warnings` says when they lie on both
+  sides of a cut. Not in PATworks. **`data.sortBy("Time")`** gives the rows in
+  the same order.
+- **What a text means is not guessed.** Both take `orderAs` (`sortBy("Lot", {
+  orderAs: "label" })`, `makeSplits(data, { …, orderBy: "Lot", orderAs: "label"
+  })`), and refuse with `INVALID_ORDER`, saying which one to give, where it is
+  needed:
+
+  | Column | Without `orderAs` |
+  | --- | --- |
+  | times (`2026-01-31 14:05`, as read) | by the moment |
+  | numbers, not the groups or classes | by value |
+  | groups and classes, times throughout | by the moment |
+  | groups and classes, numbers throughout | in order when every two stand alike as labels and by value (8, 9, 10); otherwise refused, naming two (1.9 and 1.10; 0.5 and 0.25) |
+  | text | refused |
+
+  `orderAs: "label"` is the order of names: `S2` before `S10`, `1.9` before
+  `1.10`. `"number"` goes by value and `"time"` by the moment; an entry that is
+  none is refused, naming the row. Numbers have a decimal point, no unit and no
+  marks between thousands. Dates such as `31/01/2026`, `Jan 2026` or `Q4 2025`
+  have no order here: write `2026-01-31`. Days or months stored as numbers
+  (281125; 12.2025) go by value, which is not their order in time.
 - **`data.join(table, { key: "id" })`** adds the columns of a table whose key
   column has this dataset's entries: another dataset (its `samples`, groups
-  and classes), `{ columns }`, or the text of a CSV file. Numbers match by
-  value, times as moments, all else as written (`"1.10"` is not `"1.1"`).
-  Groups are text, also when they look like numbers: lots that are to be told
-  apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both files.
-  `source.notes` says when they are text on one side and numbers on the other.
-  Rows without a match get missing entries, and `source.notes` names them. A
-  key twice in the table is `DUPLICATE_KEY`.
+  and classes), `{ columns }`, or the text of a CSV file. Times match by the
+  moment, also with text, where an entry that is no time matches only the same
+  text. Two columns of numbers match by value. All else matches as it is
+  written (`"1.10"` is not `"1.1"`), groups and classes always: lots that are
+  to be told apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both
+  files. `source.notes` says when they are text on one side and numbers on the
+  other. Rows without a match get missing entries, and `source.notes` names
+  them. A key twice in the table is `DUPLICATE_KEY`.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
   of a list, or for which a function `(value, { id, position, text })` is true.
-  No row is `EMPTY`: a dataset has at least one. **`data.sortBy("Time")`**
-  orders the rows as `orderBy` does, by name too; it adds no warning.
+  No row is `EMPTY`: a dataset has at least one.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
   reference values that are there. `by` is `"SampleID"` unless given. The rest
@@ -6023,7 +6014,8 @@ summary.warnings.map((w) => w.code);   // e.g. patworks:diagnostics:InfluentialA
   "group", "stratified", "venetian", "contiguous", "loo", "predefined",
   "holdout", "time", "group-time"; `numFolds` (5), `seed` (2300), `groups`,
   `labels` (or `classes`; `true` takes a dataset's groups or classes, a name
-  a column of it), `orderBy` (a column that gives the order in time),
+  a column of it), `orderBy` (a column that gives the order in time)
+  and `orderAs` (what its entries are, see *Information about the samples*),
   `numRepeats`, `foldIds` ("predefined": any labels; otherwise 0 = free,
   k = lock the row in fold k, 1-based as PATworks), `blockSize`,
   `testFraction`, `initialTrainSize`, `testSize`, `gap`. It returns
