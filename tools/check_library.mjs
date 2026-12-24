@@ -171,6 +171,7 @@ function otherValues({ d, c, k }) {
   if (typeof d === "string") return [`${d}2`];
   if (typeof d === "number") return Number.isInteger(d) ? [d + 1, 2 * d + 1, Math.max(1, Math.floor(d / 2))] : [d / 2, d < 1 ? (1 + d) / 2 : 2 * d];
   if (Array.isArray(d) && d.every((v) => typeof v === "string")) return [d.map((v) => `${v}2`), d.slice(1)]; // names, or choices
+  if (Array.isArray(d) && d.every((v) => typeof v === "number")) return [d.map((v) => v + 1), d.slice(1)];
   if (d && typeof d === "object" && !Array.isArray(d)) return Object.entries(d).filter(([, value]) => typeof value === "number").map(([key, value]) => ({ ...d, [key]: value - 1 }));
   return [];
 }
@@ -187,6 +188,7 @@ const NOT_SHOWN = {
   "exportModel.allowTrainingData": "no model of this port needs it (tools/check_export.mjs)",
   "bootstrapPCA.maxMemoryMB": "a limit on memory, which no small study reaches (tools/check_uncertainty.mjs)",
   "bootstrapPLS.maxMemoryMB": "as for bootstrapPCA",
+  "kernelTwoSampleTest.maxKernelBytes": "as for bootstrapPCA (tools/check_adaptation.mjs)",
   "challengeModel.response": "1 is the only value that is taken",
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",
   "pairedClassifierComparison.modelNames": "names, which the result gives back and uses nowhere else",
@@ -207,6 +209,10 @@ const SHOWN_BY = {
   "challengeModel.repeatQuantile": 'await pw.challengeModel(await template.fit(cal), cal, "noise", [0, 0.01], { limit: 1, numRepeats: 9 });',
   // The cohorts of the example are the two halves, and its bootstrap needs both options.
   "detectionPerformance.cohort": "await pw.detectionPerformance([true, false], [1, 0]);",
+  // The distance of the default method needs neither calibration spectra nor this.
+  "spectralDistance.regularization": "const rows = [[1, 2], [2, 1], [3, 3], [4, 5], [1, 5]]; await pw.spectralDistance(rows, rows, { calibration: rows });",
+  "scoreEllipse.components": "await pw.scoreEllipse([[1, 2, 4], [2, 1, 3], [3, 3, 1], [4, 5, 2], [1, 5, 5]]);",
+  "kernelTwoSampleTest.numPermutations": "await pw.kernelTwoSampleTest([[1], [2], [3]], [[4], [5], [7]]);", // the example prints its p-value
   "pairedModelComparison.numBootstraps": "const cv = await pw.crossValidate(template, cal, folds); await pw.pairedModelComparison(cal, cv, cv, {});",
   // Four runs, of which one is measured twice.
   "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
@@ -555,6 +561,10 @@ const ON_BEER = {
   summarizeWorkflow: ["RMSEC 0.1379, RMSECV 1.1864; warnings: InfluentialAssaySuspects, GoodLeverageAnchorsPresent"],
   assessSpectralPrecision: ["Scan: SD 0.11, between 0.08 and 0.13", "Preparation: SD 0.49, between 0.27 and 0.69", "4 preparation(s) x 1 scan(s)"],
   fitNetAnalyteSignal: ["5 % of it: signal 0.052, 71.2 x the noise", "nothing in it, but something new: signal 0.052, 71.6 x the noise"],
+  spectralDistance: ["as measured, euclidean: 7 of 40 find their own sample; 40 of 40 others are inside the limit", "as measured, spectral-angle: 16 of 40 find their own sample", "as measured, correlation: 40 of 40 find their own sample; 0 of 40 others are inside the limit"],
+  scoreEllipse: ["components 1 and 2: 2 of 40 outside: C7, C32", "components 3 and 4: 4 of 40 outside: C1, C7, C29, C40", "not in the PCA: 2 of 40 outside the ellipse of components 1 and 2; 5 % would be 2.0"],
+  latentDiagnostics: ["4 components: Q above the limit for 6 % of the samples in the fit and 15 of 40 left out, T² for 2; RMSECV 1.1864; a limit from the samples left out is 4.9 x as high", "10 components: Q above the limit for 6 % of the samples in the fit and 31 of 40 left out"],
+  kernelTwoSampleTest: ["two halves of the calibration: p = 0.635", "moved by one point: p = 0.075 (20 against 20 samples", "the new spectra: p = 0.950 (40 against 20 samples"],
 };
 /** What an example must print on a study that leaves it little to show, so that it says so. */
 const ON_LITTLE = {
@@ -740,7 +750,7 @@ const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), 
 const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1], "one pair for the model": [20, 2, 2, 1], "a single scan first": [1, 5, 5], "3 pairs": [2, 2, 2] };
 const SMALL = ["a large and a small batch", "a batch of two scans", "four single scans", "one pair for the model", "a single scan first", "3 pairs"];
 /** Examples that divide the batches into parts themselves, and so must say what they do with a single one. */
-const ALONE = ["BiasCorrectedRegressor", "correctBias", "DomainInvariantPLS", "DynamicOrthogonalProjection", "PACLS", "SBC", "CanonicalCorrelationTransfer", "LoadingSpaceStandardization", "TransferOrthogonalProjection"];
+const ALONE = ["BiasCorrectedRegressor", "correctBias", "DomainInvariantPLS", "DynamicOrthogonalProjection", "PACLS", "SBC", "CanonicalCorrelationTransfer", "LoadingSpaceStandardization", "TransferOrthogonalProjection", "scoreEllipse", "latentDiagnostics"];
 /** Batches that are one sample each, scanned several times: every scan has the same reference value. */
 const TWO = "2 samples scanned 6 and 2 times";
 const REPEATS = { [TWO]: [6, 2], "4 samples scanned 6 times": [6, 6, 6, 6], "7 samples scanned 4 times": [4, 4, 4, 4, 4, 4, 4] };
@@ -799,6 +809,13 @@ const noisyRows = (rows, cols, value, seed = 1) => {
   const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
   return Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => value(i, j) + 0.01 * normal()));
+};
+/** Made-up spectra of batches of one kind: they differ in four bands, their scans a fifth as much; the content is that of the first two. */
+const batchesOf = (batches, scans, seed) => {
+  const [four, inside] = [batches, batches * scans].map((rows, k) => noisyRows(rows, 4, () => 0, 7919 * seed + k));
+  const amounts = inside.map((row, i) => row.map((v, k) => 100 * (four[Math.floor(i / scans)][k] + 0.2 * v)));
+  const rows = rowsAs(noisyRows(batches * scans, 60, (i, j) => amounts[i].reduce((sum, v, k) => sum + v * [1, 0.7, 0.5, 0.35][k] * Math.exp(-(((j - 12 * k - 10) / 8) ** 2)), 0), 7919 * seed + 2));
+  return new pw.Dataset({ ...rows, y: Float64Array.from(amounts, (v) => v[0] + v[1]), groups: amounts.map((_, i) => `batch ${Math.floor(i / scans)}`), groupName: "batch" });
 };
 const refused = (call) => call().then(() => false, () => true);
 const SAYS = {
@@ -1390,6 +1407,124 @@ const SAYS = {
         }
       };
       return (await takes("SampleID")) && (await takes(scans.column("SampleID").values)) === false;
+    },
+  },
+  PCA: {
+    says: /In beer from 400 to 2250 nm, after SNV, the first holds 90 % of the variation, and its correlation with the extract is 0\.16/,
+    was: ["its correlation with the extract is 0.16", "it follows the extract"],
+    shown: async () => {
+      const { cal } = setting(pw, all.beer);
+      const spectra = pw.preprocess(cal, [pw.snv()]);
+      const model = await pw.pca({ numComponents: 2 }).fit(spectra);
+      const { scores } = await model.transform(spectra);
+      const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
+      const [t, y] = [cal.y.map((_, i) => scores[2 * i]), cal.y.map((v) => v - mean)];
+      const sum = (a, b) => a.reduce((total, v, i) => total + v * b[i], 0);
+      return Math.round(100 * model.explainedVarianceRatio[0]) === 90 && Math.abs(sum(t, y) / Math.sqrt(sum(t, t) * sum(y, y))).toFixed(2) === "0.16";
+    },
+  },
+  DModX: {
+    says: /For new samples it puts the spectra in the same order as Q.*With 926 wavelengths it is 1\.04, and 15 of the 40 calibration samples of beer are above it \(SNV, 4 components\).*beyond in a script, look at T² and Q only/s,
+    was: ["15 of the 40 calibration samples of beer are above it", "2 of the 40 calibration samples of beer are above it"],
+    shown: async () => {
+      const { cal, fresh, template } = setting(pw, all.beer);
+      const fitted = await template.fit(cal);
+      const [own, others] = [await fitted.diagnostics(), await fitted.diagnostics(fresh)];
+      const order = (key) => others.rows.slice().sort((a, b) => a[key] - b[key]).map(({ id }) => id).join();
+      return cal.cols === 926 && own.limits.dmodx.toFixed(2) === "1.04" && own.rows.filter(({ dmodxRatio }) => dmodxRatio > 1).length === 15 && order("q") === order("dmodx") && own.rows.some(({ dmodxRatio, beyond }) => dmodxRatio > 1 && !beyond);
+    },
+  },
+  HotellingT2: {
+    says: /the lower one for the samples of the model, the higher one for new samples.*with 20 scans of each of 10 batches, about 3 in 10 scans of new good batches lay beyond in a made-up test/s,
+    was: ["about 3 in 10 scans", "about 1 in 20 scans"],
+    shown: async () => {
+      const share = async (batches, scans) => {
+        let [count, of, ordered] = [0, 0, true];
+        for (let k = 0; k < 20; k++) {
+          const model = await pw.pipeline(pw.pls({ components: 4 })).fit(batchesOf(batches, scans, 2 * k + 1));
+          const { rows, limits } = await model.diagnostics(batchesOf(100, 1, 2 * k + 2));
+          ordered &&= limits.t2Calibration < limits.t2;
+          count += rows.filter(({ t2Ratio }) => t2Ratio > 1).length;
+          of += rows.length;
+        }
+        return ordered ? count / of : NaN;
+      };
+      const [together, apart] = [await share(10, 20), await share(200, 1)];
+      return together > 0.25 && together < 0.35 && apart > 0.03 && apart < 0.07;
+    },
+  },
+  QResiduals: {
+    says: /On beer 7 of 40 samples that were left out did with 4 components, 18 with 7\./,
+    was: ["18 with 7.", "2 with 7."],
+    shown: async () => {
+      const { cal } = setting(pw, all.beer);
+      const beyond = async (components) => {
+        let count = 0;
+        for (let part = 0; part < 5; part++) {
+          const rows = (left) => cal.take(cal.ids.map((_, i) => i).filter((i) => (i % 5 === part) === left));
+          const fitted = await pw.pipeline(pw.snv(), pw.pls({ components })).fit(rows(false));
+          count += (await fitted.diagnostics(rows(true))).rows.filter(({ qRatio }) => qRatio > 1).length;
+        }
+        return count;
+      };
+      return (await beyond(4)) === 7 && (await beyond(7)) === 18;
+    },
+  },
+  spectralDistance: {
+    says: /"correlation" when path length or packing changes size and offset; Euclidean distance after SNV gives the same order.*A small one lets directions that hold only noise decide; a large one comes close to Euclidean distance/s,
+    was: ["Euclidean distance after SNV gives the same order", "Euclidean distance as measured gives the same order"],
+    shown: async () => {
+      const { cal } = setting(pw, all["beer 1100-1328 nm"]);
+      const [set, first] = [0, 1].map((k) => cal.take(cal.ids.map((_, i) => i).filter((i) => i % 2 !== k)));
+      const noisy = await pw.augmentation.addNoise({ scale: 0.0005, seed: 1 }).fitTransform(first);
+      const snv = (rows) => pw.preprocess(rows, [pw.snv()]);
+      const order = ({ distances }) => distances.map((row) => row.map((_, k) => k).sort((a, b) => row[a] - row[b]).join()).join("|");
+      const apart = async (options) => order(await pw.spectralDistance(noisy, first, options));
+      const found = async (regularization) => {
+        const { distances } = await pw.spectralDistance(snv(noisy), snv(first), { method: "mahalanobis", calibration: snv(set), regularization });
+        return distances.filter((row, i) => row.indexOf(Math.min(...row)) === i).length;
+      };
+      const euclidean = order(await pw.spectralDistance(snv(noisy), snv(first)));
+      const wide = order(await pw.spectralDistance(snv(noisy), snv(first), { method: "mahalanobis", calibration: snv(set), regularization: 1e6 }));
+      return (await apart({ method: "correlation" })) === euclidean && (await apart({})) !== euclidean && wide === euclidean && (await found(1e-6)) < (await found(0.01));
+    },
+  },
+  scoreEllipse: {
+    says: /it can lie inside this ellipse and far out in the next two components.*made from 20 scans of each of 10 batches, it left out about twice as many good new ones as it says, in a made-up test/s,
+    was: ["about twice as many good new ones as it says", "no more good new ones than it says"],
+    shown: async () => {
+      const share = async (batches, scans) => {
+        let count = 0;
+        for (let k = 0; k < 20; k++) {
+          const [old, later] = [batchesOf(batches, scans, 2 * k + 1), batchesOf(100, 1, 2 * k + 2)];
+          const model = await pw.pca({ numComponents: 2 }).fit(old);
+          const [scores, points] = [await model.transform(old), await model.transform(later)].map(({ scores: X }) => ({ X, rows: X.length / 2, cols: 2 }));
+          count += (await pw.scoreEllipse(scores, { points })).outside.filter(Boolean).length;
+        }
+        return count / 2000;
+      };
+      const [together, apart] = [await share(10, 20), await share(200, 1)];
+      return together > 0.08 && together < 0.12 && apart > 0.03 && apart < 0.06;
+    },
+  },
+  kernelTwoSampleTest: {
+    says: /for a shift of one point, which moves the predictions by 2\.6 times the RMSECV.*another range of content is enough\. Name the sample of each scan in the two lists of specimens, or p is small though nothing changed/s,
+    was: ["or p is small though nothing changed", "or p is a little too high"],
+    shown: async () => {
+      const { cal, template, folds } = setting(pw, all.beer);
+      const fitted = await template.fit(cal);
+      const moved = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => ((k + 1) % cal.cols ? cal.X[k + 1] : v)) });
+      const [before, after] = [await fitted.predict(cal), await fitted.predict(moved)];
+      const change = Math.sqrt(before.values.reduce((sum, v, i) => sum + (v - after.values[i]) ** 2, 0) / cal.rows);
+      const window = pw.preprocess(all["beer 1100-1328 nm"].role("calibration"), [pw.snv()]);
+      const byContent = window.ids.map((_, i) => i).sort((a, b) => window.y[a] - window.y[b]);
+      const content = await pw.kernelTwoSampleTest(window.take(byContent.slice(0, 20)), window.take(byContent.slice(20)), { numPermutations: 199 });
+      const small = [0, 0]; // p of 0.05 or less among 40 comparisons of batches of one kind: by scans, by batches
+      for (let k = 0; k < 40; k++) {
+        const [a, b] = [batchesOf(8, 5, 2 * k + 1), batchesOf(8, 5, 2 * k + 2)];
+        for (const [j, names] of [{}, { referenceSpecimenIds: a.groups.map((name) => `old ${name}`), newSpecimenIds: b.groups }].entries()) small[j] += (await pw.kernelTwoSampleTest(a, b, { numPermutations: 99, ...names })).pValue <= 0.05;
+      }
+      return (change / (await pw.crossValidate(template, cal, folds)).rmse).toFixed(1) === "2.6" && content.pValue <= 0.005 && small[0] > 30 && small[1] < 7;
     },
   },
   EPO: {

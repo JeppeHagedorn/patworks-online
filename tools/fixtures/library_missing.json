@@ -19,16 +19,7 @@
    "withClasses",
    "stack"
   ],
-  "diagnostics": [
-   "PCA",
-   "spectralDistance",
-   "DModX",
-   "HotellingT2",
-   "QResiduals",
-   "scoreEllipse",
-   "latentDiagnostics",
-   "kernelTwoSampleTest"
-  ],
+  "diagnostics": [],
   "model-selection": [
    "crossValidate",
    "makeSplits",
