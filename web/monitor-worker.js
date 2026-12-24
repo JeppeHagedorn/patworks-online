@@ -711,7 +711,8 @@ function savedRecipe(s, fileName) {
   let read;
   try {
     if (typeof name !== "string" || !Array.isArray(steps)) throw new Error("they cannot be read");
-    read = pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })).template.describe();
+    // (As JSON: the spectra that a filter holds are lost to structuredClone and postMessage, which copy only the shape around them.)
+    read = JSON.parse(JSON.stringify(pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })).template.describe()));
   } catch (error) {
     throw fail(`${fileName}: the steps of its recipe cannot be used here: ${String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "")}`);
   }

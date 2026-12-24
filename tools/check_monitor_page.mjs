@@ -808,20 +808,26 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   watch(stepped, "workbench, a recipe");
   await stepped.goto(origin);
   await stepped.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–", null, { timeout: 60000 });
-  const saveRecipe = async (model) => {
+  const derived = [pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv()];
+  const saveRecipe = async (model, steps = derived) => {
     const classes = model.op === "plsda";
     const recipe = pw.recipe({
       study: classes ? pw.datasets.withClasses(beer, (row) => (row.reference >= 11 ? "high" : "low"), { name: "original extract class" }) : beer,
-      window: [400, 2250], template: pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.snv(), model), validation: { method: "venetian", folds: 5 },
+      window: [400, 2250], template: pw.pipeline(...steps, model), validation: { method: "venetian", folds: 5 },
     });
     if (classes) recipe.classDefinition = { token: "cut:11", from: "original extract", unit: "% Plato", cuts: [11] };
+    await stepped.evaluate(() => (document.getElementById("file-status").textContent = "")); // (what it says of the one before)
     await stepped.setInputFiles("#recipe-open", { name: "steps.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(recipe)) });
-    await stepped.waitForFunction((kind) => /^Opened steps\.json/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy && globalThis.patworksPage.state().model === kind, { pls1: "pls", plsda: "plsda" }[model.op], { timeout: 60000 });
+    await stepped.waitForFunction((kind) => /^Opened steps\.json/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy && globalThis.patworksPage.state().model === kind, { pls1: "pls", pcr: "pcr", plsda: "plsda" }[model.op], { timeout: 60000 });
     const [download] = await Promise.all([stepped.waitForEvent("download"), stepped.click("#analysis-save")]);
     return JSON.parse(readFileSync(await download.path(), "utf8"));
   };
   const recipeFile = await saveRecipe(pw.pls({ components: 4, scale: false }));
   const classFile = await saveRecipe(pw.plsda({ components: 3 }));
+  // Filters that hold spectra of a nuisance (three made-up ones here).
+  const nuisance = Array.from({ length: 3 }, (_, i) => Array.from({ length: beer.cols }, (_, j) => Math.sin(((i + 1) * j) / 200 + 1)));
+  const nuisanceFiles = [];
+  for (const steps of [[pw.epo({ xExternal: nuisance })], [pw.glsw({ xExternal: nuisance, alpha: 0.02 }), pw.snv()]]) nuisanceFiles.push(await saveRecipe(pw.pls({ components: 2 }), steps));
   // A recipe whose step reads the batch of every row, with batches that are in no column of the file: they were given in the workbench.
   await stepped.setInputFiles("#spectra-open", csvFile("beer-study.csv", beerCsv));
   await stepped.waitForFunction(() => /^Opened beer-study\.csv/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy);
@@ -853,15 +859,31 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     [recipeFile.requires, recipeCal?.settings.lv, recipeCal?.rmsecv === recipeFile.results.rmsecv, recipeCal?.reproduction?.maxDifference, /Reproduces/.test(recipeText), /the steps of the recipe steps\.json \(SavGol, SNV\)/.test(recipeText)],
     [["recipe"], 4, true, 0, true, true],
   );
-  await act(v, () => v.click("#chart-run"));
-  const recipeRun = await v.evaluate(() => window.patworksMonitor.chart);
-  const recipeCode = await v.evaluate(async () => {
-    const lines = [];
-    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-    await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)({}, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
-    return lines;
-  });
+  /** The sequence charted on the calibration on screen, and what the code panel prints. */
+  const chartAndCode = async () => {
+    await act(v, () => v.click("#chart-run"));
+    const run = await v.evaluate(() => window.patworksMonitor.chart);
+    const printed = await v.evaluate(async () => {
+      const lines = [];
+      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+      await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)({}, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+      return lines;
+    }).catch((error) => [error.message.split("\n")[0]]);
+    return [run, printed];
+  };
+  const [recipeRun, recipeCode] = await chartAndCode();
   check("analysis: ... and the code panel fits the same steps", [recipeCode.some((l) => l.startsWith(`flagged ${recipeRun.checks.count} of ${recipeRun.ids.length}`)), recipeCode.some((l) => l.startsWith(`RMSEP ${recipeRun.statistics.rmse.toFixed(4)}`))], [true, true]);
+  // (The spectra held by a filter are lost to structuredClone, which copies only the shape around them.)
+  for (const file of nuisanceFiles) {
+    const { op } = file.settings.recipe.steps[0];
+    const [text, fitted] = await openStepped(op, file);
+    const [run, printed] = await chartAndCode();
+    check(
+      `analysis: one of a recipe with ${op} on nuisance spectra is fitted with them, reproduced to the last bit, charted, and the code panel prints the same`,
+      [fitted ? fitted.rmsecv === file.results.rmsecv : text, fitted?.reproduction?.maxDifference, printed.includes(`RMSECV ${file.results.rmsecv.toFixed(4)}`) || printed, printed.some((l) => l.startsWith(`flagged ${run?.checks.count} of ${run?.ids.length}`)), run?.calibration.settings.recipe?.steps[0].op],
+      [true, 0, true, true, op],
+    );
+  }
   const recipeRefusals = [];
   for (const [label, file, change] of [
     ["recipe-gone", recipeFile, (f) => delete f.settings.recipe],
