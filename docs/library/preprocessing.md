@@ -603,7 +603,7 @@ plot.line({ x: Array.from(cal.axis), ys: [Array.from(removed.subarray(0, cal.col
 - Needs: response, external spectra
 - Compare with: EPO, GroupCenter, PiecewiseDirectStandardization
 - Evidence: orthogonal_patworks.json#cases[pairedFilterRemovesOnlyMeasuredDifferenceDirections]; orthogonal_reference.json#filters[glsw_paired_covariance]
-- Time: 16 s
+- Time: 21 s
 - Model: crossValidate
 
 | Option | What it does | Unit | Start with |
@@ -681,6 +681,7 @@ print(`leaving whole batches out: RMSECV ${without.rmse.toFixed(4)} without, ${w
 - Needs: nothing
 - Compare with: SNIPBaseline, ArPLS, AsLS, PolynomialBaseline
 - Evidence: smoothers_patworks.json#cases[imodpoly_recovers_polynomial]; smoothers_reference.json#cases[imodpoly_raman_order5]
+- Time: 6 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
