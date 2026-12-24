@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
  "note": "Transcribed from the MATLAB tests named in each case's source; indices 0-based.",
  "bias": [
   {
@@ -9,12 +9,12 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "biasCorrectionUsesIndependentModelPredictions",
     "lines": [
-     121,
-     122,
-     123,
-     124,
-     125,
-     126
+     132,
+     133,
+     134,
+     135,
+     136,
+     137
     ],
     "matlab": [
      "X=(-5:5)';model=patworks.regression.MLR().fit(X,X);",
@@ -104,10 +104,10 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "biasPredictionInputIsExplicitForEqualWidths",
     "lines": [
-     130,
-     131,
-     132,
-     133
+     141,
+     142,
+     143,
+     144
     ],
     "matlab": [
      "X=(-5:5)';model=patworks.regression.MLR().fit(X,2*X);",
@@ -189,9 +189,9 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "biasOffsetOnlyRetainsScale",
     "lines": [
-     136,
-     137,
-     138
+     147,
+     148,
+     149
     ],
     "matlab": [
      "X=(-5:5)';model=patworks.regression.MLR().fit(X,X);",
@@ -298,10 +298,10 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "biasCorrectionTreatsConstantResponseSeparately",
     "lines": [
-     141,
-     142,
-     144,
-     145
+     152,
+     153,
+     155,
+     156
     ],
     "matlab": [
      "[X,~]=calibrationData();model=patworks.regression.MLR().fit(X,X);",
@@ -313,7 +313,7 @@
      "file": "tests/CalibrationTransferDiagnosticsTest.m",
      "test": "function [X,Y]=calibrationData",
      "lines": [
-      178
+      189
      ],
      "matlab": [
       "X=[(-3:3)',[1;-2;1;0;1;-2;1]];Y=5+X*[2;.5];"
@@ -429,10 +429,10 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "robustBiasDownweightsAnIsolatedCalibrationOutlier",
     "lines": [
-     148,
-     149,
-     152,
-     153
+     159,
+     160,
+     163,
+     164
     ],
     "matlab": [
      "X=(-20:20)';model=patworks.regression.MLR().fit(X,X);",
@@ -709,11 +709,11 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "robustOffsetOnlyDoesNotSilentlyUseOrdinaryMean",
     "lines": [
-     157,
-     159,
-     160,
-     161,
-     162
+     168,
+     170,
+     171,
+     172,
+     173
     ],
     "matlab": [
      "prediction=X;prediction(6)=100;",
@@ -812,9 +812,9 @@
     "file": "tests/CalibrationTransferDiagnosticsTest.m",
     "test": "correctionRejectsZeroPredictionSlope",
     "lines": [
-     171,
-     172,
-     173
+     182,
+     183,
+     184
     ],
     "matlab": [
      "X=(-3:3)';model=patworks.regression.MLR().fit(X,X);",

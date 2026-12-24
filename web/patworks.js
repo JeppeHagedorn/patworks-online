@@ -11331,7 +11331,7 @@ export function summarizeWorkflow(...args) {
     if (performance.externalTest.overfitRatio > 2) {
       warn("LargeGeneralizationGap", "warning", `External RMSEP is ${performance.externalTest.overfitRatio.toFixed(2)}x larger than calibration RMSEC.`, "Check for excess latent components, lot/instrument drift, or ungrouped replicate leakage.");
     }
-    const summary = frozenCopy({ schemaVersion: "patworks.workflowSummary.v1", toolbox: "PATworks Online (port of PATworks 432f9a3)", model, data, performance, outlierTriage, warnings });
+    const summary = frozenCopy({ schemaVersion: "patworks.workflowSummary.v1", toolbox: "PATworks Online (port of PATworks b882c28)", model, data, performance, outlierTriage, warnings });
     const finite = (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v);
     return { summary, json: JSON.stringify(summary, finite, (o.prettyJSON ?? true) ? 2 : undefined) };
   };

@@ -1,17 +1,17 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
  "note": "Transcribed from the MATLAB lines named in each source.",
  "rule": {
   "source": {
    "file": "+patworks/+app/Compare.m",
    "lines": [
     124,
-    1388,
-    1399,
-    1401,
-    1402,
-    1403
+    1428,
+    1439,
+    1441,
+    1442,
+    1443
    ],
    "matlab": [
     "VanDerVoetAlpha = 0.05",
@@ -25,8 +25,8 @@
   "defaults": {
    "file": "+patworks/+metrics/randomizationTest.m",
    "lines": [
-    78,
-    80
+    82,
+    84
    ],
    "matlab": [
     "mustBeGreaterThanOrEqual(options.NumPermutations, 99)} = 1999",
@@ -42,8 +42,8 @@
   "source": {
    "file": "+patworks/+app/Compare.m",
    "lines": [
-    836,
-    837
+    837,
+    838
    ],
    "matlab": [
     "names = [\"None\", \"SNV\", \"MSC\", \"SG 1st deriv.\", \"SNV + SG 1st deriv.\"];",
@@ -1527,11 +1527,11 @@
    "source": {
     "file": "tests/RandomizationTestTest.m",
     "lines": [
-     34,
-     37,
-     41,
-     44,
-     45
+     48,
+     51,
+     55,
+     58,
+     59
     ],
     "matlab": [
      "function tailsCountOneSideOnly",
@@ -1581,13 +1581,13 @@
    "source": {
     "file": "tests/RandomizationTestTest.m",
     "lines": [
-     59,
-     64,
-     65,
-     69,
-     72,
      73,
-     75
+     78,
+     79,
+     83,
+     86,
+     87,
+     89
     ],
     "matlab": [
      "function groupsFlipReplicatesTogether",
@@ -1666,9 +1666,9 @@
    "source": {
     "file": "tests/RandomizationTestTest.m",
     "lines": [
-     102,
-     108,
-     117
+     116,
+     122,
+     131
     ],
     "matlab": [
      "function randomPatternsForManyUnits",

@@ -2876,7 +2876,7 @@ class PCA's Q and T² (class-centred, or autoscaled with `scale: true`).
 
 Checked by `tools/check_models.mjs` (131 checks) against PATworks' own
 values, `models_patworks.json` (`tools/extract_models_fixtures.py`, pinned to
-432f9a3): the NumPy NIPALS XWeights and VIP of all four algorithms
+b882c28): the NumPy NIPALS XWeights and VIP of all four algorithms
 (AbsTol 1e-10, as PLSVIPAlgorithmTest; measured below 1e-14), SIMPLS and
 DSPLS scores orthonormal to 1e-13 and coefficients equal to IKPLS's
 (RelTol 1e-12), scikit-learn's four "full" / "covariance_eigh" PCA cases
@@ -6693,7 +6693,7 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 `pw.exportModel(fitted)` turns a fitted PLS, PCR or MLR pipeline into one
 Python file that predicts without this engine, and
 `pw.exportBundle(fitted, probes)` adds a manifest, the probes with their
-expected results and a verifier (PATworks 432f9a3's `patworks.io.exportModel`
+expected results and a verifier (PATworks b882c28's `patworks.io.exportModel`
 and `exportBundle`). Both return text; nothing is written or uploaded. The
 source needs Python 3.8 or later and only its standard library.
 
@@ -8854,7 +8854,7 @@ identifiers. Indices and fold numbers are 0-based.
   beer spectra; read by `tests/scalers_reference.rs` and
   `tools/check_scalers.mjs`.
 - `crates/patworks-core/tests/fixtures/models_patworks.json` is transcribed
-  by `tools/extract_models_fixtures.py` (pinned to PATworks 432f9a3) from
+  by `tools/extract_models_fixtures.py` (pinned to PATworks b882c28) from
   PATworks' tests of PLS's algorithms, PCA, sampleDiagnostics of PLS-DA and
   KernelPLS, SIMCA class contributions, missing values and the missing-data
   lessons (each case quotes
@@ -8866,20 +8866,20 @@ identifiers. Indices and fold numbers are 0-based.
   SNV beer spectra; read by `tests/models_reference.rs` and
   `tools/check_models.mjs`.
 - `crates/patworks-core/tests/fixtures/grid_patworks.json` is copied by
-  `tools/extract_grid_fixtures.py` (pinned to PATworks 432f9a3) from
+  `tools/extract_grid_fixtures.py` (pinned to PATworks b882c28) from
   PATworks' `independent_grid.json`, which its generator computes from first
   principles with Python's standard library, with the NIPALS PLS2
   predictions `LatentGeometryTest` defines evaluated in NumPy; read by
   `tools/check_grid.mjs`.
 - `crates/patworks-core/tests/fixtures/export_patworks.json` is transcribed
-  by `tools/extract_export_fixtures.py` (pinned to PATworks 432f9a3) from
+  by `tools/extract_export_fixtures.py` (pinned to PATworks b882c28) from
   its export tests, each case quoting its MATLAB lines;
   `export_reference.json` beside it is written by
   `tools/make_export_reference.py` (NumPy, SciPy, from the definitions).
   Both are read by `tools/check_export.mjs`.
 - `crates/patworks-core/tests/fixtures/missing_reference.json` is written by
   `tools/make_missing_reference.py` (NumPy, from the definitions) and
-  `missing_patworks.json` beside it is transcribed from PATworks 432f9a3 by
+  `missing_patworks.json` beside it is transcribed from PATworks b882c28 by
   `tools/extract_missing_fixtures.py`. Both are read by the engine's tests and by
   `tools/check_missing.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from

@@ -7,7 +7,7 @@ beer.
 
 Writes crates/patworks-core/tests/fixtures/compose_reference.json, read by
 crates/patworks-core/tests/compose_reference.rs. Written from the PATworks .m
-files (commit 432f9a3), sharing no code with the port: every branch is a
+files (commit b882c28), sharing no code with the port: every branch is a
 function (training rows, new rows) -> both transformed, fitted on the training
 rows of each fold only.
 

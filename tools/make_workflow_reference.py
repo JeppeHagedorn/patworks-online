@@ -8,7 +8,7 @@ randomizationTest, on beer and on the data of PATworks' own tests.
 Writes crates/patworks-core/tests/fixtures/workflows_reference.json, read by
 crates/patworks-core/tests/workflows_reference.rs and
 tools/check_workflows.mjs. Written from the PATworks .m files (commit
-432f9a3), sharing no code with the port:
+b882c28), sharing no code with the port:
 
   parameterGrid  itertools.product, the first field varying fastest.
   stepGrid       every combination (first option fastest); SavGol's

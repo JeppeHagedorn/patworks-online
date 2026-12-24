@@ -7,7 +7,7 @@ Writes crates/patworks-core/tests/fixtures/validation_patworks.json, read by
 crates/patworks-core/tests/validation_reference.rs and
 tools/check_validation.mjs.
 
-PATworks (commit 432f9a3) ships no numeric fixture for these functions
+PATworks (commit b882c28) ships no numeric fixture for these functions
 except tests/fixtures/classification_metrics_reference.json (McNemar
 p-values, held to RelTol 1e-10 by ClassificationMetricsTest). Everything
 else is the hand cases written into its tests:

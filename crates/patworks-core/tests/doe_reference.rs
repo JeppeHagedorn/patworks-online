@@ -991,7 +991,7 @@ fn only_the_middle_typed_twice_is_always_one_setting() {
 
 #[test]
 fn defaults_are_those_of_the_m_files() {
-    // The arguments blocks of design.m and designSpaceMC.m, commit 432f9a3.
+    // The arguments blocks of design.m and designSpaceMC.m, commit b882c28.
     assert_eq!(
         DesignOptions::default(),
         DesignOptions {

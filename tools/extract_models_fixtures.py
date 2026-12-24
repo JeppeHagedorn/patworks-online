@@ -3,7 +3,7 @@
 
     python3 -I tools/extract_models_fixtures.py /path/to/patworks
 
-Pinned to PATworks commit 432f9a3: the script stops when the checkout is at
+Pinned to PATworks commit b882c28: the script stops when the checkout is at
 another commit, and every case quotes MATLAB lines that must occur verbatim
 in the test it comes from (their line numbers are recorded), so an upstream
 change stops the script instead of leaving a stale fixture.
@@ -55,7 +55,7 @@ import sys
 import numpy as np
 from sklearn.datasets import load_iris
 
-COMMIT = "432f9a3"
+COMMIT = "b882c28"
 
 
 class Source:
