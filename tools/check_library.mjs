@@ -466,6 +466,10 @@ function runFaults({ expect }, done) {
 
 /** What the design measured on beer, SNV and 4 components: the numbers an example must print there, at the printed digits. */
 const ON_BEER = {
+  CLS: ["path 10 % longer: fractions off by up to 0.108, Q x 4270; with estimateScale 0.001, Q x 1", "5 % of something else: fractions off by up to 0.067, Q x 833; with estimateScale 0.015, Q x 122"],
+  PACLS: ["0 shapes: RMSECV 2.5115", "1 shape: RMSECV 10.4799", "4 shapes: RMSECV 1.0774", "with a band of something new 15.8783; with its shape in augmentation 0.8845"],
+  SBC: ["regularization 0: error 0.638", "regularization 0.0001: error 0.048, stated 0.0000", "analyte varies in the noise spectra: error 3.925"],
+  MultiwayPCA: ["half as fast: T² x 20.0, Q x 7.7", "a pause of 4 steps: T² x 0.3, Q x 3.6", "a new band at the end: T² x 0.0, Q x 2.7"],
   CanonicalCorrelationTransfer: ["0.0569 before", "3 components: error 0.0168, of which 0.0168 is lost"],
   TransferOrthogonalProjection: ['"means": the second instrument moves a prediction by 0.0115; RMSECV 1.1376', "by 0.0082; RMSECV 0.8406"],
   DynamicOrthogonalProjection: ["without DOP: error 5.3182", "2 directions: error 0.7152"],
@@ -651,6 +655,49 @@ const leftOfNewBand = async (method) => {
   return (await added((rows) => transfer.transform(second(rows)))) / (await added((rows) => rows));
 };
 const SAYS = {
+  CLS: {
+    says: /Its signal is then shared out among the components, and "iot" still gives fractions that sum to one\. Look at Q, which rises, though only with more channels than components/,
+    was: [/Look at Q, which rises.*?components\./, "The sum shows it."],
+    shown: async () => {
+      const spectrum = (...values) => ({ X: Float64Array.from(values), rows: 1, cols: values.length });
+      const fit = async (pureSpectra, row) => (await pw.fitCLS(row, null, { algorithm: "iot", pureSpectra })).predict(row);
+      const [seen, blind] = [await fit([[1, 0, 0], [0, 1, 0]], spectrum(0.6, 0.3, 0.1)), await fit([[1, 0], [0, 1]], spectrum(0.6, 0.4))]; // a third substance on a third channel, and one that no channel tells apart
+      const sum = (values) => values.reduce((a, b) => a + b, 0);
+      return Math.abs(sum(seen.concentrations.X) - 1) < 1e-9 && seen.concentrations.X[0] > 0.62 && seen.qResiduals[0] > 0.01 && blind.qResiduals[0] < 1e-12;
+    },
+  },
+  PACLS: {
+    says: /on beer one shape gives four times the error of none, and four shapes less than half of it/,
+    was: [/on beer one shape.*?half of it\./, "more is better."],
+    shown: async () => {
+      const text = await printed("PACLS", "beer");
+      const [none, one, four] = [/^0 shapes: RMSECV (\S+)/m, /^1 shape: RMSECV (\S+)/m, /^4 shapes: RMSECV (\S+)/m].map((what) => numberIn(text, what));
+      return Math.round(one / none) === 4 && four < none / 2;
+    },
+  },
+  SBC: {
+    says: /the error in the example on beer is 13 times as large.*every result is then off by about its mean there.*noiseStandardDeviation, the error it states.*can be far too small/s,
+    was: [/can be far too small when they are few;/, "is the error to expect;"],
+    shown: async () => {
+      const text = await printed("SBC", "beer");
+      const [without, error, stated, varies] = [/regularization 0: error (\S+?),/, /regularization 0\.0001: error (\S+?),/, /regularization 0\.0001: .*stated (\S+)/, /noise spectra: error (\S+?),/].map((what) => numberIn(text, what));
+      return Math.round(without / error) === 13 && stated < error / 100 && varies > 2.5;
+    },
+  },
+  MultiwayPCA: {
+    says: /T² rises when it goes further than they did along known ways, as when it is slow; Q when it does what they never did, as a pause or a new band.*Q of the batches in the fit is lower than that of new ones as good/s,
+    was: [/Q of the batches in the fit is lower than that of new ones as good\./, "their highest Q is the limit."],
+    shown: async () => {
+      const text = await printed("MultiwayPCA", "beer");
+      const times = (name, what) => numberIn(text, new RegExp(`${name}: .*${what} x ([\\d.]+)`));
+      let state = 7;
+      const cube = (batches) => Array.from({ length: batches }, () => Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => (state = (state * 48271) % 2147483647) / 2147483647)));
+      const own = cube(12);
+      const model = await pw.multiwayPCA({ numComponents: 2 }).fit(own);
+      const mean = async (rows) => (await model.diagnostics(rows)).qResiduals.reduce((a, b) => a + b, 0) / rows.length;
+      return times("half as fast", "T²") > 5 && ["a pause of 4 steps", "a new band at the end"].every((name) => times(name, "T²") < 1 && times(name, "Q") > 2) && (await mean(cube(40))) > 1.2 * (await mean(own));
+    },
+  },
   correctBias: {
     says: /With few samples correct the bias only.*The new samples are few or alike in content: a slope then follows their errors and can do great harm/s,
     was: [/With few samples correct the bias only[^.;]*;/, "With few samples correct slope and bias;"],

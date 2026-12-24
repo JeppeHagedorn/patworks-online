@@ -129,10 +129,6 @@
    "variogram"
   ],
   "studies": [
-   "CLS",
-   "PACLS",
-   "SBC",
-   "MultiwayPCA",
    "asca",
    "designSpaceMC",
    "desirability",

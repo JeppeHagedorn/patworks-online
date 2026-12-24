@@ -88,11 +88,60 @@ for (const useSlope of [false, true]) {
 
 ## CLS
 
-- Title: CLS
+- Title: CLS: classical least squares
 - Stage: studies
-- Purpose: Estimates amounts from known pure spectra or known compositions.
-- Also called: classical least squares beer lambert indirect iot pure component mixture
+- Purpose: Finds the amounts in a mixture from the pure spectra of everything in it.
+- Use it when: The signals add up, as in solutions, gases and many blends, and you know the spectrum of everything that absorbs. It then needs no calibration samples and no reference values. Amounts come out as multiples of the pure spectra. For fractions that sum to one take "iot", and with it estimateScale if path length, packing or density varies. In a pipeline it gives one component; fitCLS gives all of them at once, and can also learn their spectra from samples of known composition.
+- Not when: Something is missing from pureSpectra: a substance, a baseline, a band that moves with temperature. Its signal is then shared out among the components, and "iot" still gives fractions that sum to one. Look at Q, which rises, though only with more channels than components. SNV and MSC are wrong here: after them the signals no longer add up. Give a derivative to the pure spectra too. Without pureSpectra it learns one spectrum from the reference values and knows of nothing else that varies; use PLS.
+- Also called: classical least squares, beer lambert, indirect, iot, pure component, mixture, unmixing, k matrix, fractions
 - Needs: pure spectra
+- Compare with: PACLS, MCR, SBC, PLS
+- Evidence: mixture_patworks.json#cases[estimateScaleRemovesAPathlengthFactor]; mixture_reference.json#cls[iot_estimateScale]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| algorithm | "ls" leaves the amounts free, "cnnls" allows none below zero, "iot" also makes them sum to one. "snnls" and "nnls" keep spectra that are learned from being negative; "stepwise" and "stepwisennls" leave out components a spectrum does not need | | | "iot" for whole mixtures, else "cnnls" |
+| pureSpectra | One spectrum for each component, after the same preprocessing as the samples. Left out, one is learned from the reference values | | none | your pure spectra |
+| component | Which row of pureSpectra the pipeline reports, counted from 0 | | | |
+| estimateScale (only with algorithm: "iot") | true lets each spectrum have a size of its own, for another path length or packing | | | true if the path length is not fixed |
+| nonnegativeComponents | true or false for each component: false lets one that is no substance, such as a baseline, be negative. For "cnnls", "nnls" and "stepwisennls" | | none | leave out |
+| stepwiseConfidence | For "stepwise" and "stepwisennls": how sure a component must be before it is taken in | | | 0.95 |
+| conditionTolerance | For "iot": refuses pure spectra that are more alike than this | | | leave out |
+| tolerance | When the search for amounts that are not negative stops | | | leave out |
+| maxIterations | Most rounds of that search | rounds | | leave out |
+
+<!-- expect: known mixtures: fractions off by up to \d\.\d{3}, Q x 1(?:\.0)?; with estimateScale \d\.\d{3}, Q x \d -->
+<!-- expect: path 10 % longer: fractions off by up to \d\.\d{3}, Q x \d+; with estimateScale \d\.\d{3}, Q x \d -->
+<!-- expect: 5 % of something else: fractions off by up to \d\.\d{3}, Q x \d+; with estimateScale \d\.\d{3}, Q x \d+ -->
+```js
+// Two of your spectra, the first and the one least like it, count as pure materials. The mixtures of them are made up, with a little noise.
+const p = cal.cols;
+const row = (i) => Array.from(cal.X.slice(i * p, (i + 1) * p));
+const far = (i) => row(i).reduce((sum, v, j) => sum + (v - cal.X[j]) ** 2, 0);
+const pureSpectra = [row(0), row(cal.ids.map((_, i) => i).reduce((a, b) => (far(b) > far(a) ? b : a)))];
+const size = pureSpectra[0].reduce((a, b) => Math.max(a, b)) - pureSpectra[0].reduce((a, b) => Math.min(a, b));
+const other = pureSpectra[0].map((_, j) => size * Math.exp(-(((j - 0.6 * p) / Math.max(1, p / 20)) ** 2))); // a band of something else
+const share = Array.from({ length: 11 }, (_, i) => i / 10); // of the second material
+const mixtures = async (path, more) => {
+  const X = share.flatMap((b) => other.map((v, j) => path * ((1 - more) * ((1 - b) * pureSpectra[0][j] + b * pureSpectra[1][j]) + more * v)));
+  const about = { name: "mixtures", axis: cal.axis, y: Float64Array.from(share), ids: share.map(String), roles: share.map(() => "calibration"), sourceRows: share.map((_, i) => i) };
+  return pw.augmentation.addNoise({ scale: size / 1000, seed: 1 }).fitTransform(new pw.Dataset({ ...about, X: Float64Array.from(X) }));
+};
+let usual = null;
+for (const [name, path, more] of [["known mixtures", 1, 0], ["path 10 % longer", 1.1, 0], ["5 % of something else", 1, 0.05]]) {
+  const rows = await mixtures(path, more);
+  const results = [];
+  for (const estimateScale of [false, true]) {
+    const model = await pw.pipeline(pw.cls({ algorithm: "iot", pureSpectra, component: 1, estimateScale })).fit(rows);
+    const { concentrations, qResiduals } = await model.concentrations(rows);
+    const off = Math.max(...share.map((b, i) => Math.abs(concentrations.X[2 * i + 1] - b)));
+    const q = qResiduals.reduce((a, b) => a + b, 0);
+    usual ??= q;
+    results.push(`${off.toFixed(3)}, Q x ${(q / usual).toFixed(0)}`);
+  }
+  print(`${name}: fractions off by up to ${results.join("; with estimateScale ")}`);
+}
+```
 
 ## correctBias
 
@@ -190,19 +239,106 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 
 ## PACLS
 
-- Title: PACLS
+- Title: PACLS: CLS with extra shapes
 - Stage: studies
-- Purpose: CLS with extra residual shapes for what the pure spectra do not cover.
-- Also called: augmented classical least squares interference
+- Purpose: CLS that also fits the shapes of interferents, of drift, and of what the calibration leaves over.
+- Use it when: A calibrated CLS model meets something new whose spectrum you can measure: a solvent, water vapour, the drift between repeated scans of one sample. Put that shape in augmentation; the calibration samples need not be measured again. In a pipeline without pureSpectra it learns one analyte's spectrum from the reference values and numResidualComponents shapes from what is left over. fitPACLS takes known amounts of several components, or pure spectra.
+- Not when: The shape looks like the analyte's spectrum: only noise then tells them apart, and the amounts scatter. The number of residual shapes is a guess: on beer one shape gives four times the error of none, and four shapes less than half of it. Let the cross-validation choose; it learns the shapes anew in every fold. With pureSpectra the residual shapes change nothing in a pipeline, and a warning says so. PLS is the usual choice when references cover what varies.
+- Also called: prediction augmented classical least squares, augmented, interference, interferent, drift, haaland, hybrid
 - Needs: response
+- Compare with: CLS, PLS, EPO, DynamicOrthogonalProjection
+- Evidence: mixture_patworks.json#cases[augmentationRemovesInterferentBias_supplied]; mixture_reference.json#pacls[augmented_residual]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| augmentation | Spectra of interferents or drift, one row each; their amounts are fitted beside the analyte's | | none | what you know to disturb |
+| numAugmentationComponents | Keeps only this many main directions of augmentation, for many noisy scans of one disturbance; left out, all rows count as they are | directions | none | leave out for clean spectra, 1 or 2 for repeated scans |
+| numResidualComponents | Shapes taken from what the analyte's spectrum leaves over in the calibration | shapes | | 0 to 8, by cross-validation |
+| pureSpectra | Known pure spectra; the reference values are then not used | | none | leave out |
+| component | Which row of pureSpectra the pipeline reports, counted from 0 | | | |
+| conditionTolerance | Refuses shapes that are more alike than this | | | leave out |
+
+<!-- expect: 0 shapes: RMSECV \d+\.\d{4} -->
+<!-- expect: PLS with 1 to \d components: RMSECV \d+\.\d{4} at best -->
+<!-- expect: error of the other half \d+\.\d{4}; with a band of something new \d+\.\d{4}; with its shape in augmentation \d+\.\d{4} -->
+```js
+// How many shapes from what is left over? With PLS on the same spectra beside it.
+const error = async (model) => (await pw.crossValidate(pw.pipeline(model), cal, folds)).rmse;
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const least = Math.min(...Array.from(foldIds, (own) => foldIds.filter((fold) => fold !== own).length)); // rows of the smallest training set
+const most = Math.min(4, cal.cols - 1, least - 1);
+let [lowest, best] = [Infinity, 0];
+for (let shapes = 0; shapes <= most; shapes++) {
+  const rmse = await error(pw.pacls({ numResidualComponents: shapes }));
+  if (rmse < lowest) [lowest, best] = [rmse, shapes];
+  print(`${shapes} shape${shapes === 1 ? "" : "s"}: RMSECV ${rmse.toFixed(4)}`);
+}
+const pls = await pw.crossValidate(pw.pipeline(pw.pls({ components: most })), cal, folds);
+print(`PLS with 1 to ${most} components: RMSECV ${Math.min(...pls.rmsecv).toFixed(4)} at best`);
+// Half of the samples, or of the batches where they are kept whole, make the model. A made-up band of something new lies over the others.
+const unit = whole ? cal.groups : cal.ids;
+const turn = [...new Set(unit)];
+const [half, others] = [0, 1].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part)));
+const middle = Array.from({ length: cal.cols }, (_, j) => cal.X.filter((_, k) => k % cal.cols === j).reduce((a, b) => a + b, 0) / cal.rows);
+const height = 0.1 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
+const band = middle.map((_, j) => height * Math.exp(-(((j - 0.4 * cal.cols) / Math.max(1, cal.cols / 20)) ** 2)));
+const disturbed = new pw.Dataset({ ...others, X: others.X.map((v, k) => v + (Math.floor(k / cal.cols) % 4) * band[k % cal.cols]) });
+const judged = [];
+for (const [augmentation, rows] of [[undefined, others], [undefined, disturbed], [[band], disturbed]]) {
+  const room = cal.cols - 1 - (augmentation ? 1 : 0);
+  const model = await pw.pipeline(pw.pacls({ numResidualComponents: Math.min(best, half.rows - 1, room), augmentation })).fit(half);
+  const { values } = await model.predict(rows);
+  judged.push(Math.sqrt(values.reduce((sum, v, i) => sum + (v - rows.y[i]) ** 2, 0) / rows.rows).toFixed(4));
+}
+print(`error of the other half ${judged[0]}; with a band of something new ${judged[1]}; with its shape in augmentation ${judged[2]}`);
+```
 
 ## SBC
 
 - Title: SBC: calibration without references
 - Stage: studies
-- Purpose: Builds a model from the pure response and measured noise.
-- Also called: science based calibration marbach noise
+- Purpose: Builds a model from the spectrum of the analyte and from spectra in which its amount does not change.
+- Use it when: Reference values are scarce, but you know the spectrum that one unit of the analyte adds, and can measure all that varies besides: blanks, placebos, lots, temperatures, drift. What those noise spectra do not show, the model is not protected against. It uses no reference values. With fewer noise spectra than channels, as nearly always, set regularization; without it the part of the analyte spectrum that the noise spectra never show, the best part, is thrown away, and the error in the example on beer is 13 times as large.
+- Not when: The analyte varies in the noise spectra: every result is then off by about its mean there, and the scatter grows. An amount that all of them share goes into concentrationOffset. noiseStandardDeviation, the error it states, comes from the spectra of the fit and can be far too small when they are few; judge the model on samples of known content. An analyte spectrum taken at another path length, or as a solid for a solution, makes all results wrong by a factor. Do not use SNV or MSC.
+- Also called: science based calibration, marbach, noise, wiener, pure component, reference free, blank, placebo
 - Needs: pure spectra
+- Compare with: CLS, PACLS, PLS, GLSW
+- Evidence: regressors_patworks.json#sbc[agrees with the dense covariance oracle (ridge 0.15)]; regressors_reference.json#sbc
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| analyteSpectrum | What one unit of the analyte adds to a spectrum, one value for each channel, preprocessed like the noise spectra | | measured difference, or pure spectrum per unit |
+| regularization | Even noise added to every channel, as a share of the mean variance of the noise spectra | share | 1e-4, then factors of 10 |
+| numNoiseComponents | Keeps only this many main directions of the noise and throws the rest away, whatever regularization says; 0 keeps all | directions | 0 |
+| center | Subtracts the mean noise spectrum | | true |
+| scale | Divides each channel by its SD in the noise spectra | | false |
+| concentrationOffset | Amount that all noise spectra hold; it is added to every result | response | 0 |
+
+<!-- expect: \d+ noise spectra; judged on \d+ others with 0 to 10 units -->
+<!-- expect: regularization 0: error \d+\.\d{3}, stated \d+\.\d{4} -->
+<!-- expect: regularization 0\.0001: error \d+\.\d{3}, stated \d+\.\d{4} -->
+<!-- expect: analyte varies in the noise spectra: error \d+\.\d{3}, stated \d+\.\d{4} -->
+```js
+// Your spectra are the noise: they hold nothing of an analyte that is made up here, a small band, of which the judged half gets known amounts.
+const p = cal.cols;
+const middle = Array.from({ length: p }, (_, j) => cal.X.filter((_, k) => k % p === j).reduce((a, b) => a + b, 0) / cal.rows);
+const height = 0.01 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
+const analyteSpectrum = middle.map((_, j) => height * Math.exp(-(((j - 0.4 * p) / Math.max(1, p / 20)) ** 2)));
+const unit = whole ? cal.groups : cal.ids; // every second sample, or batch where batches are kept whole, is judged
+const turn = [...new Set(unit)];
+const [noise, others] = [0, 1].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part)));
+const add = (rows, amount) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => v + amount(Math.floor(k / p)) * analyteSpectrum[k % p]) });
+const amount = (i) => (i * 7) % 11;
+const judged = add(others, amount);
+print(`${noise.rows} noise spectra; judged on ${judged.rows} others with 0 to 10 units`);
+const cases = [["regularization 0", 0, noise], ["regularization 0.0001", 1e-4, noise], ["analyte varies in the noise spectra", 1e-4, add(noise, (i) => (i * 5) % 7)]];
+for (const [name, regularization, spectra] of cases) {
+  const model = await pw.sbc({ analyteSpectrum, regularization }).fit(spectra);
+  const { values } = await model.predict(judged);
+  const error = Math.sqrt(values.reduce((sum, v, i) => sum + (v - amount(i)) ** 2, 0) / judged.rows);
+  print(`${name}: error ${error.toFixed(3)}, stated ${model.details.noiseStandardDeviation.toFixed(4)}`);
+}
+```
 
 ## CanonicalCorrelationTransfer
 
@@ -624,9 +760,48 @@ for (const [name, top] of [["without TOP", null], ['"means"', { basis: "means" }
 
 - Title: Multiway PCA
 - Stage: studies
-- Purpose: PCA of a data cube, unfolded: batches x time x variables.
-- Also called: mpca unfold batch process cube nomikos
+- Purpose: PCA in which a whole table, such as a batch over time, counts as one sample.
+- Use it when: Each sample is a table: a batch with its spectra or sensors over time, or an excitation-emission landscape. Fit it on batches that went well; a new batch then has one T² and one Q. T² rises when it goes further than they did along known ways, as when it is slow; Q when it does what they never did, as a pause or a new band. It suits a look back at finished batches.
+- Not when: The batches differ in length: step 5 must mean the same in each, so bring them to the same steps first, over time or over progress. A batch that is still running cannot be judged. Variables in different units must be scaled first; it only centres. Each batch is one sample, however many times it was measured, so ten batches are few. It gives no limits, and Q of the batches in the fit is lower than that of new ones as good.
+- Also called: mpca, unfold, batch process, cube, three-way, tensor, nomikos, macgregor, wold, eem
 - Needs: blocks
+- Compare with: PCA, BatchMonitor, MCR
+- Evidence: augment_patworks.json#multiway.fit; augment_reference.json#multiway
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components; at most one less than the batches | components | 2 |
+| sampleMode | Which dimension of the cube holds the batches, counted from 1 | | 1 |
+
+<!-- expect: 15 batches of 20 steps and \d+ channels: 2 components explain \d+\.\d % -->
+<!-- expect: half as fast: T² x \d+\.\d, Q x \d+\.\d -->
+<!-- expect: a pause of 4 steps: T² x \d+\.\d, Q x \d+\.\d -->
+<!-- expect: a new band at the end: T² x \d+\.\d, Q x \d+\.\d -->
+```js
+// Batches made up from your first and last spectrum: in 20 steps one turns into the other, in each batch a little faster or slower.
+const p = cal.cols;
+const [from, to] = [Array.from(cal.X.slice(0, p)), Array.from(cal.X.slice(-p))];
+const size = from.reduce((most, v, j) => Math.max(most, Math.abs(to[j] - v)), 0);
+let state = 1;
+const random = () => (state = (state * 48271) % 2147483647) / 2147483647 - 0.5;
+const batch = ({ speed = 1 + 0.3 * random(), pause = 0, band = 0 } = {}) => {
+  let done = 0;
+  return Array.from({ length: 20 }, (_, time) => {
+    if (time < 8 || time >= 8 + pause) done += (speed * (1 - done)) / 6;
+    const extra = time > 15 ? band * size : 0;
+    return from.map((v, j) => v + done * (to[j] - v) + 0.02 * size * random() + extra * Math.exp(-(((j - 0.6 * p) / (1 + p / 30)) ** 2)));
+  });
+};
+const model = await pw.multiwayPCA({ numComponents: 2 }).fit(Array.from({ length: 15 }, () => batch())); // batches x times x channels
+print(`15 batches of 20 steps and ${p} channels: 2 components explain ${(100 * model.explainedVarianceRatio.reduce((a, b) => a + b)).toFixed(1)} %`);
+const usual = await model.diagnostics(Array.from({ length: 5 }, () => batch()));
+const [t2, q] = [usual.hotellingT2, usual.qResiduals].map((values) => Math.max(...values));
+print("against the highest of 5 new batches that went well:");
+for (const [name, fault] of [["half as fast", { speed: 0.5 }], ["a pause of 4 steps", { speed: 1, pause: 4 }], ["a new band at the end", { speed: 1, band: 0.1 }]]) {
+  const seen = await model.diagnostics([batch(fault)]);
+  print(`${name}: T² x ${(seen.hotellingT2[0] / t2).toFixed(1)}, Q x ${(seen.qResiduals[0] / q).toFixed(1)}`);
+}
+```
 
 ## asca
 
