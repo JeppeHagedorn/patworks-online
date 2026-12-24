@@ -521,6 +521,12 @@ const ran = async (page) => {
   await page.waitForFunction(() => /^(Same|Different|The API)/.test(document.getElementById("code-status").textContent), null, { timeout: 60000 });
   return text(page, "code-status");
 };
+/** A run of the Model checks card (perm, ipls, grid): what it says at the end. */
+const runCheck = async (page, id) => {
+  await page.evaluate((name) => ((document.getElementById(`${name}-status`).textContent = "(asked)"), document.getElementById(`${name}-run`).click()), id);
+  await page.waitForFunction((name) => /^(Done|The |Not )/.test(document.getElementById(`${name}-status`).textContent), id, { timeout: 60000 });
+  return text(page, `${id}-status`);
+};
 const DS2 = [derivative, pw.snv()];
 /** Give the study batches in the page: runs of five rows. */
 const giveBatches = async (page) => {
@@ -876,11 +882,7 @@ section("the other cards", async () => {
   const shown = new Map((await page.evaluate(() => globalThis.patworksPage.diagnostics().rows)).map((row) => [row.id, row]));
   check("Sample diagnostics: leverage, studentized residual, Cook's distance, T² and Q of the API (1e-9)", ["leverage", "studentizedResidual", "cooksDistance", "t2", "q"].filter((key) => !wanted.rows.every((row) => Number.isNaN(row[key]) ? !Number.isFinite(shown.get(row.id)[key]) : close9([shown.get(row.id)[key]], [row[key]]))), []);
   fitted.dispose();
-  const run = async (id) => {
-    await page.evaluate((name) => ((document.getElementById(`${name}-status`).textContent = "(asked)"), document.getElementById(`${name}-run`).click()), id);
-    await page.waitForFunction((name) => /^(Done|The |Not )/.test(document.getElementById(`${name}-status`).textContent), id, { timeout: 60000 });
-    return text(page, `${id}-status`);
-  };
+  const run = (id) => runCheck(page, id);
   check("Model checks: the permutation test, interval PLS and the comparison run", [says(await run("perm"), /^Done/), says(await run("ipls"), /^Done/), says(await run("grid"), /^Done/)], [true, true, true]);
   await page.waitForFunction(() => document.getElementById("transfer-example").offsetParent);
   await page.click("#transfer-example");
@@ -996,6 +998,19 @@ section("batches in the steps", async () => {
   // A script's recipe that says how it weighs its errors, where that can be done.
   await openRecipe(page, foreign(scripted([centre(), pw.pls({ components: 3 })]), (r) => (r.evaluation.weighting = "mean-batch")), "mean.json");
   check("errors as the mean of the batches: given so here, and nothing to say", [(await numbers(page)).batch.unit, (await card(page)).notes.filter((note) => /weighs/.test(note))], ["mean", []]);
+  // A selector that names the batches it draws by: the name is that of the column, for the fit and for every card.
+  const lots = csv({ columns: { lot: (i, role) => (role === "test" ? `F${i % 3}` : "ABCDEFGH"[i % 8]) } });
+  await openCsv(page, lots, "lots.csv");
+  const cars = (groupField) => [pw.carsSelector({ numIterations: 10, numComponents: 2, numFolds: 3, seed: 1, groupField }), pw.pls({ components: 2 })];
+  const saidLots = await openRecipe(page, foreign(scripted(cars("lot"))), "lots.json");
+  const m = await numbers(page);
+  const byLot = await pw.crossValidate(pw.pipeline(...cars("lot")), pw.datasets.fromCSV(lots, { group: "lot" }).role("calibration"), { foldIds: m.batch.foldIds });
+  check("a selector that draws by the batches of the column “lot”: opened, with the numbers of the API", [says(saidLots, /^Opened lots\.json/), same(m.outOfFold, byLot.predictions.values)], [true, true]);
+  await page.evaluate(() => ["diagnostics-panel", "checks-panel"].forEach((id) => (document.getElementById(id).open = true)));
+  await page.waitForFunction(() => globalThis.patworksPage.diagnostics()?.rows?.length === 60, null, { timeout: 15000 }).catch(() => {});
+  check("... Run it here, Sample diagnostics and the permutation test work with it", [says(await ran(page), /^Same results/), (await page.evaluate(() => globalThis.patworksPage.diagnostics()?.rows?.length)) ?? (await text(page, "diagnostics-status")), says(await runCheck(page, "perm"), /^Done/)], [true, 60, true]);
+  const there = await everything(page);
+  check("... one that names batches the study does not have is refused, and nothing changed", [says(await openRecipe(page, foreign(scripted(cars("batch"))), "other.json"), /^other\.json was not opened: .*“?"?lot/), alike(await everything(page), there)], [true, true]);
   await context.close();
 
   // Batches given in the page, not in the file.

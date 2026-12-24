@@ -59,7 +59,7 @@ export function studyFromDataset(dataset) {
       classes: dataset.classes ? positions.map((row) => dataset.classes[row]) : null,
     };
   };
-  return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test") };
+  return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test"), groupName: dataset.groups ? (dataset.groupName ?? null) : null };
 }
 
 /**

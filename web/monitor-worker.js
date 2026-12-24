@@ -878,7 +878,7 @@ async function fitOrCached(spec) {
   if (batchStep) {
     const without = batches ? cal.ids.filter((id) => typeof batches.labels[id] !== "string" || !Object.hasOwn(batches.labels, id)) : cal.ids;
     if (without.length) throw fail(`${batchStep} needs the batch of every calibration sample, and ${spec.analysis.name} names none for ${without.slice(0, 5).join(", ")}${without.length > 5 ? ` and ${without.length - 5} more` : ""}.`);
-    if (JSON.stringify(cal.groups) !== JSON.stringify(batchLabels)) {
+    if (cal.groupName !== batches.name || JSON.stringify(cal.groups) !== JSON.stringify(batchLabels)) { // (a step can name the batches it reads)
       givenBatches = batchLabels;
       cal = new pw.Dataset({ ...cal, groups: batchLabels, groupName: batches.name });
     }

@@ -28,7 +28,7 @@ function datasetOf(study, part, role, rows, [first, last], classes) {
     name: "study", axis: Float64Array.from(study.axis.subarray(first, last)), axisName: "", axisUnit: "", responseName: "", responseUnit: "",
     X: data, y: Float64Array.from(rows, (row) => y[row]), ids: rows.map((row) => ids?.[row] ?? `${role === "test" ? "T" : "C"}${row + 1}`),
     roles: rows.map(() => role), sourceRows: rows.slice(), source: null,
-    ...(groups ? { groups: rows.map((row) => String(groups[row])), groupName: "batch" } : {}),
+    ...(groups ? { groups: rows.map((row) => String(groups[row])), groupName: study.groupName ?? null } : {}), // (a step can name the groups it reads)
     ...(classes ? { classes, className: "class" } : {}),
   });
 }

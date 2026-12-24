@@ -2761,7 +2761,7 @@ class TooSlow extends Error {}
 class Stopped extends TooSlow {}
 
 /** The study on screen, as the worker takes it. */
-const studyMessage = () => ({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test } });
+const studyMessage = () => ({ type: "study", key: study.info.key, study: { axis: study.axis, cal: study.cal, test: study.test, groupName: study.groupName } });
 /** Send it to the worker (a new study, other batches); one that is still starting gets it when it is ready (startEngine). */
 const sendStudy = () => engine.worker?.postMessage(studyMessage());
 
