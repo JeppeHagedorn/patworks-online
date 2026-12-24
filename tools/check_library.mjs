@@ -110,6 +110,7 @@ const DIFFERS = {
   "IntervalPLSSelector.modelOptions": "the one option that is taken, at its default",
   "estimateDetectorNoise.saturationLevel": "none stands for no such level, as Inf there",
   "removeCosmicRays.saturationLevel": "none stands for no such level, as Inf there",
+  "checkMetadataFunction.metadata": "no values, an empty struct there",
 };
 /** Compare every known default with PATworks' source. Returns { same, faults }. */
 function sourceFaults(built, only = null) {
@@ -173,12 +174,28 @@ function otherValues({ d, c, k }) {
 const NOT_SHOWN = {
   "design.mixtureDegree": "needs factors that are parts of a mixture",
   "permutationTest.direction": "of an error only a low score is good: minimize is what auto finds, and maximize is refused",
+  "correctBias.maxIterations": "the weights settle in fewer than 50 rounds on a small study",
+  "BiasCorrectedRegressor.maxIterations": "as for correctBias",
   "design.maxCandidates": "a limit on the size of a list, which no small study reaches",
 };
 /** What else an option needs before it can be shown, beside its "only with". */
 const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
 /** A script that shows a default where the example cannot: it calls the function twice, and the options of the second call are refused with the default. */
-const SHOWN_BY = { "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);" };
+const SHOWN_BY = {
+  "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);",
+  "correctBias.minSamples": "print((await pw.correctBias(await pw.pipeline(pw.pls({ components: 2 })).fit(cal), cal.take([0, 1, 2]))).model.warnings.length);",
+  // Two bands of 100 points on an axis in mm, each with a small neighbour, and a window around each.
+  ...Object.fromEntries(
+    ["maxShift", "polarity", "minProminence"].map((option) => [
+      `PiecewiseSpectralRegistration.${option}`,
+      `const axis = Float64Array.from({ length: 100 }, (_, j) => j / 4);
+      const shape = (x) => Math.exp(-((x - 6) ** 2)) + Math.exp(-((x - 18) ** 2)) + 0.4 * Math.exp(-(((x - 8) / 0.3) ** 2));
+      const rows = (moves) => new pw.Dataset({ name: "bands", axis, axisUnit: "mm", X: Float64Array.from(moves.flatMap((move) => Array.from(axis, (x) => shape(x + move)))), y: new Float64Array(moves.length).fill(NaN), ids: moves.map(String), roles: moves.map(() => "calibration"), sourceRows: moves.map((_, i) => i) });
+      const registration = await pw.piecewiseSpectralRegistration({ anchorWindows: [[4, 9], [15, 21]], reference: Array.from(axis, (x) => shape(x) - 0.4 * Math.exp(-(((x - 8) / 0.3) ** 2))) }).fit(rows([0]));
+      print(JSON.stringify((await registration.register(rows([0, 0.4, 1.4]))).anchorStatus));`,
+    ]),
+  ),
+};
 /** The defaults a person wrote, by behaviour, and each "only with". Returns { shown, faults }. */
 async function behaviourFaults(entry, given) {
   const faults = [];
@@ -449,6 +466,15 @@ function runFaults({ expect }, done) {
 
 /** What the design measured on beer, SNV and 4 components: the numbers an example must print there, at the printed digits. */
 const ON_BEER = {
+  CanonicalCorrelationTransfer: ["0.0569 before", "3 components: error 0.0168, of which 0.0168 is lost"],
+  TransferOrthogonalProjection: ['"means": the second instrument moves a prediction by 0.0115; RMSECV 1.1376', "by 0.0082; RMSECV 0.8406"],
+  DynamicOrthogonalProjection: ["without DOP: error 5.3182", "2 directions: error 0.7152"],
+  correctBias: ["bias of those samples -5.4621; chance alone explains up to 1.03", "bias corrected 0.6958; slope and bias corrected 1.0358"],
+  BiasCorrectedRegressor: ["bias only, robust: error of the others 0.6552; weight of the wrong one 0.00", "slope and bias, robust: error of the others 15.6137; weight of the wrong one 1.00"],
+  DomainInvariantPLS: ["PLS as it is: error 3.8519", "regularization 0: error 0.7071", "regularization 1000: error 0.6573"],
+  SpectralRegistration: ["where there are none: typically 0.551 points, 3 of 40 at the limit"],
+  PiecewiseSpectralRegistration: ["peaks at 976 and 1194", "by the stretch: 0.00733; once aligned 0.00562"],
+  LoadingSpaceStandardization: ["by 0.0528 against 30 degrees", "3 components: 0.0172; if the thermometer reads 5 degrees too low, 0.0255"],
   CARSSelector: ["kept 6 of 926", "RMSECV 0.4789 with 2 components; full spectrum 1.3014 with 3, at best 1.0892 with 7"],
   SplitConformalRegressor: ["+- 2.542 at 90 % coverage"],
   SIMCA: ["8 of 40 in the right class only"],
@@ -625,6 +651,48 @@ const leftOfNewBand = async (method) => {
   return (await added((rows) => transfer.transform(second(rows)))) / (await added((rows) => rows));
 };
 const SAYS = {
+  correctBias: {
+    says: /With few samples correct the bias only.*The new samples are few or alike in content: a slope then follows their errors and can do great harm/s,
+    was: [/With few samples correct the bias only[^.;]*;/, "With few samples correct slope and bias;"],
+    shown: async () => {
+      const text = await printed("correctBias", "24x3 filter instrument"); // 6 new samples
+      return numberIn(text, /; slope and bias corrected (\S+)/) > 5 * numberIn(text, /error of the others (\S+?);/);
+    },
+  },
+  BiasCorrectedRegressor: {
+    says: /a wrong one far outside the others pulls the line to itself, and then looks right/,
+    was: [/Do not count on "robust".*?looks right\./, '"robust" finds it.'],
+    shown: async () => {
+      const text = await printed("BiasCorrectedRegressor", "beer");
+      return numberIn(text, /bias only, robust: .*wrong one (\S+)/) < 0.1 && numberIn(text, /slope and bias, robust: .*wrong one (\S+)/) > 0.9;
+    },
+  },
+  DomainInvariantPLS: {
+    says: /regularization 0, which only gives each set its own mean: on the beer spectra that is nearly all of the gain.*predicts the calibration's mean content for their mean spectrum, and that difference becomes a bias of every prediction/s,
+    was: [/and that difference becomes a bias of every prediction\./, "which it corrects."],
+    shown: async () => {
+      const text = await printed("DomainInvariantPLS", "beer");
+      const [plain, zero, most] = [/PLS as it is: error (\S+)/, /regularization 0: error (\S+)/, /regularization 1000: error (\S+)/].map((what) => numberIn(text, what));
+      const { cal } = setting(pw, all.beer);
+      const [few, rest] = [true, false].map((low) => cal.select(cal.ids.filter((_, i) => cal.y[i] < 9 === low))); // new spectra of low content only
+      const { values } = await (await pw.domainInvariantPls({ components: 4 }).fit(rest, few)).predict(few);
+      const mean = (list) => list.reduce((sum, v) => sum + v, 0) / list.length;
+      return plain - zero > 0.9 * (plain - most) && Math.abs(mean(values) - mean(rest.y)) < 1e-6 && mean(rest.y) - mean(few.y) > 1;
+    },
+  },
+  SpectralRegistration: {
+    says: /The bands are broad, as in NIR: other content or scatter then reads as a shift/,
+    was: [/The bands are broad.*?reads as a shift\./, "The bands are narrow."],
+    shown: async () => numberIn(await printed("SpectralRegistration", "beer"), /where there are none: typically (\S+) points/) > 0.3,
+  },
+  LoadingSpaceStandardization: {
+    says: /The temperature is not measured, or not that of the sample: the example shows what an error of 5 degrees costs/,
+    was: [/the example shows what.*?costs\./, "a rough value will do."],
+    shown: async () => {
+      const text = await printed("LoadingSpaceStandardization", "beer 1100-1328 nm");
+      return numberIn(text, /too low, (\S+)/) > 5 * numberIn(text, /3 components: (\S+?);/);
+    },
+  },
   CanonicalCorrelationTransfer: {
     says: /the rest is lost, the noise but also a new substance, and with it most of the Q residual that should warn of it/,
     was: [/the rest is lost.*?warn of it\./, "the rest is noise."],

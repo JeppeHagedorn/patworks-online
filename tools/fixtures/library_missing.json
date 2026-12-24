@@ -129,17 +129,9 @@
    "variogram"
   ],
   "studies": [
-   "BiasCorrectedRegressor",
    "CLS",
-   "correctBias",
-   "DomainInvariantPLS",
    "PACLS",
    "SBC",
-   "checkMetadataFunction",
-   "LoadingSpaceStandardization",
-   "MetadataFunctionTransformer",
-   "PiecewiseSpectralRegistration",
-   "SpectralRegistration",
    "MultiwayPCA",
    "asca",
    "designSpaceMC",
