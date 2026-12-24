@@ -6,12 +6,15 @@
 //! - `fit_intercept = true` centres X and y on the calibration means; with
 //!   `false` the means are zero and the model passes through the origin;
 //! - `scale = true` also divides each variable by its standard deviation
-//!   (`n - 1` divisor); a variable whose deviation is exactly zero keeps a
-//!   scale of 1 (`XScale(XScale == 0) = 1`, unlike PLS, which uses `<= eps`);
+//!   (`n - 1` divisor); a variable that repeats one value keeps a scale of 1
+//!   ([`crate::columns`]; PLS also one whose deviation is at most eps);
+//! - such a constant variable is centred on its value, not on its rounded
+//!   mean, so that it adds nothing to the rank;
 //! - coefficients are returned in original units, `coef = B ./ XScale'`,
 //!   `intercept = yMean - XMean * coef`, and predictions are
 //!   `(X - XMean) * coef + yMean`.
 
+use crate::columns::{column_sd, exact_mean};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 
@@ -71,26 +74,18 @@ pub(crate) fn prepare(x: &Mat, y: &[f64], options: RegressionOptions) -> Result<
             "At least two calibration rows are required.",
         ));
     }
+    // The deviations are about the column means, whatever FitIntercept says.
+    let means = x.column_means();
+    let (sd, constant) = column_sd(x, &means);
     let (x_mean, y_mean) = if options.fit_intercept {
-        (x.column_means(), y.iter().sum::<f64>() / n as f64)
+        // The rounded mean of a repeated value would leave a column of about
+        // 1e-14, which the rank would count.
+        let means = exact_mean(x, means, &constant);
+        (means, y.iter().sum::<f64>() / n as f64)
     } else {
         (vec![0.0; p], 0.0)
     };
-    let mut x_scale = vec![1.0; p];
-    if options.scale {
-        // std(X, 0, 1) about the column means, whatever FitIntercept says.
-        let means = x.column_means();
-        let mut ss = vec![0.0; p];
-        for i in 0..n {
-            for ((s, v), m) in ss.iter_mut().zip(x.row(i)).zip(&means) {
-                *s += (v - m) * (v - m);
-            }
-        }
-        for (scale, s) in x_scale.iter_mut().zip(&ss) {
-            let value = (s / (n - 1) as f64).sqrt();
-            *scale = if value == 0.0 { 1.0 } else { value };
-        }
-    }
+    let x_scale = if options.scale { sd } else { vec![1.0; p] };
     let mut z = Mat::zeros(n, p);
     for i in 0..n {
         for (((target, v), m), s) in z

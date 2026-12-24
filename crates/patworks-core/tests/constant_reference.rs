@@ -1,0 +1,440 @@
+//! Channels that repeat one value, in every scaled model: PATworks' tests of
+//! 1.2.0 (`constant_patworks.json`, tools/extract_constant_fixtures.py:
+//! ConstantChannelScalingTest and PLSModelTest) and NumPy numbers that never
+//! round a constant channel's mean (`constant_reference.json`,
+//! tools/make_constant_reference.py). The same cases run through the public
+//! API in tools/check_constant.mjs.
+//!
+//! Tolerances: PATworks' own (AbsTol, in the fixture) for its cases; 1e-9
+//! against NumPy, which solves the same small, well-conditioned problems by
+//! other routes, and 1e-8 where 1e-9 was added to the constant channels of
+//! a model that measures distances. Scales, ranks and component counts are
+//! exact.
+
+use patworks_core::batch_monitor::{BatchMonitor, BatchMonitorOptions, LimitMethod};
+use patworks_core::class_metrics::Labels;
+use patworks_core::json::Value;
+use patworks_core::knn::{KnnOptions, KnnRegressor};
+use patworks_core::linear::RegressionOptions;
+use patworks_core::mlr::Mlr;
+use patworks_core::pcr::Pcr;
+use patworks_core::pls::Pls;
+use patworks_core::pls2::{Algorithm, Pls2, Pls2Options};
+use patworks_core::pls_algorithms::{fit_pls, PlsAlgorithm};
+use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
+use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
+use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
+use patworks_core::regressors::sbc::{Sbc, SbcOptions};
+use patworks_core::simca::{Simca, SimcaOptions};
+use patworks_core::transfer::{SstOptions, Transfer};
+use patworks_core::Mat;
+
+fn load(name: &str) -> Value {
+    let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    Value::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The value at a dotted path.
+fn at<'a>(v: &'a Value, path: &str) -> &'a Value {
+    path.split('.').fold(v, |v, key| {
+        v.get_ci(key).unwrap_or_else(|| panic!("no {path}"))
+    })
+}
+
+fn vector(v: &Value, path: &str) -> Vec<f64> {
+    at(v, path).as_f64_vec().unwrap()
+}
+
+fn matrix(v: &Value, path: &str) -> Mat {
+    let (rows, cols, data) = at(v, path).as_rows().unwrap();
+    Mat::new(rows, cols, data).unwrap()
+}
+
+fn number(v: &Value, path: &str) -> f64 {
+    at(v, path).as_f64().unwrap()
+}
+
+fn close(what: &str, actual: &[f64], expected: &[f64], tolerance: f64) {
+    assert_eq!(actual.len(), expected.len(), "{what}: length");
+    for (k, (a, e)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (a - e).abs() <= tolerance,
+            "{what}[{k}]: {a} against {e} (tolerance {tolerance:e})"
+        );
+    }
+}
+
+/// `x` with the channels `extra` (plus `add`) behind it in every row.
+fn join(x: &Mat, extra: &[f64], add: f64) -> Mat {
+    let mut data = Vec::new();
+    for i in 0..x.rows {
+        data.extend_from_slice(x.row(i));
+        data.extend(extra.iter().map(|v| v + add));
+    }
+    Mat::new(x.rows, x.cols + extra.len(), data).unwrap()
+}
+
+struct Spectra {
+    x: Mat,
+    y: Vec<f64>,
+    new: Mat,
+    dead: Vec<f64>,
+    wide: Vec<f64>,
+}
+
+fn spectra() -> (Value, Spectra) {
+    let f = load("constant_patworks.json");
+    let s = Spectra {
+        x: matrix(&f, "data.X"),
+        y: vector(&f, "data.y"),
+        new: matrix(&f, "data.Xnew"),
+        dead: vector(&f, "data.dead"),
+        wide: vector(&f, "data.wide"),
+    };
+    (f, s)
+}
+
+const ALGORITHMS: [PlsAlgorithm; 4] = [
+    PlsAlgorithm::Ikpls1,
+    PlsAlgorithm::Ikpls2,
+    PlsAlgorithm::Simpls,
+    PlsAlgorithm::Dspls,
+];
+
+const LINEAR: [RegressionOptions; 2] = [
+    RegressionOptions {
+        fit_intercept: true,
+        scale: false,
+    },
+    RegressionOptions {
+        fit_intercept: true,
+        scale: true,
+    },
+];
+
+type Predict = Box<dyn Fn(&Mat) -> Vec<f64>>;
+
+/// Fit the model a reference case names on `x`: its scales and its predictions.
+fn fitted(name: &str, x: &Mat, y: &[f64]) -> (Vec<f64>, Predict) {
+    let y_column = Mat::new(y.len(), 1, y.to_vec()).unwrap();
+    match name {
+        "pls" => {
+            let m = Pls::fit(x, y, 2, true).unwrap();
+            (m.x_std.clone(), Box::new(move |q| m.predict(q).unwrap()))
+        }
+        "pcr" | "pcr3" | "pcrUnscaled" => {
+            let count = if name == "pcr3" { 3 } else { 2 };
+            let m = Pcr::fit(x, y, count, LINEAR[usize::from(name != "pcrUnscaled")]).unwrap();
+            (m.x_scale.clone(), Box::new(move |q| m.predict(q).unwrap()))
+        }
+        "mlr" | "mlrScaled" => {
+            let m = Mlr::fit(x, y, LINEAR[usize::from(name == "mlrScaled")]).unwrap();
+            (m.x_scale.clone(), Box::new(move |q| m.predict(q).unwrap()))
+        }
+        "lssvm" => {
+            let m = Lssvm::fit(x, y, &LssvmOptions::default()).unwrap();
+            (m.x_scale.clone(), Box::new(move |q| m.predict(q).unwrap()))
+        }
+        "kernelPls" => {
+            let o = KernelPlsOptions {
+                scale: true,
+                ..KernelPlsOptions::default()
+            };
+            let m = KernelPls::fit(x, y, &o).unwrap();
+            (m.x_scale.clone(), Box::new(move |q| m.predict(q).unwrap()))
+        }
+        "locallyWeightedPls" => {
+            let o = LwPlsOptions {
+                num_neighbors: 15.0,
+                distance_space: DistanceSpace::X,
+                scale: true,
+                ..LwPlsOptions::default()
+            };
+            let m = LwPls::fit(x, y, &o).unwrap();
+            (m.x_scale.clone(), Box::new(move |q| m.predict(q).unwrap()))
+        }
+        "knnRegression" => {
+            let o = KnnOptions {
+                scale: true,
+                ..KnnOptions::default()
+            };
+            let m = KnnRegressor::fit(x, &y_column, &o).unwrap();
+            let scale = patworks_core::knn::NeighborSpace::fit(x, true, o.distance, 0.0)
+                .0
+                .scale;
+            (scale, Box::new(move |q| m.predict(q).unwrap().data))
+        }
+        other => panic!("unknown model {other}"),
+    }
+}
+
+#[test]
+fn scaled_models_ignore_constant_channels() {
+    let (_, s) = spectra();
+    let reference = load("constant_reference.json");
+    let models = at(&reference, "regression").members();
+    assert_eq!(models.len(), 10);
+    for (name, case) in models {
+        let want = vector(case, "predictions");
+        let distances = matches!(
+            name.as_str(),
+            "lssvm" | "kernelPls" | "locallyWeightedPls" | "knnRegression"
+        );
+        let (_, alone) = fitted(name, &s.x, &s.y);
+        close(&format!("{name} alone"), &alone(&s.new), &want, 1e-9);
+        for dead in [&s.dead, &s.wide] {
+            let what = format!("{name} with {} constant channels", dead.len());
+            let (scale, predict) = fitted(name, &join(&s.x, dead, 0.0), &s.y);
+            assert_eq!(scale[s.x.cols..], vec![1.0; dead.len()], "{what}: scale");
+            close(&what, &predict(&join(&s.new, dead, 0.0)), &want, 1e-9);
+            let tolerance = if distances { 1e-8 } else { 1e-9 };
+            close(
+                &format!("{what}, moved by 1e-9"),
+                &predict(&join(&s.new, dead, 1e-9)),
+                &vector(case, "moved"),
+                tolerance,
+            );
+        }
+    }
+}
+
+#[test]
+fn least_squares_models_do_not_count_constant_channels() {
+    let (f, s) = spectra();
+    let p = s.x.cols;
+    for dead in [&s.wide, &s.dead] {
+        let x = join(&s.x, dead, 0.0);
+        for options in LINEAR {
+            let m = Mlr::fit(&x, &s.y, options).unwrap();
+            assert_eq!(m.rank as f64, number(&f, "leastSquares.rank"));
+            close(
+                "MLR",
+                &m.coef[..p],
+                &vector(&f, "leastSquares.coef"),
+                number(&f, "leastSquares.absTol"),
+            );
+            // (PATworks allows 1e-12; centred exactly, they are 0.)
+            assert_eq!(m.coef[p..], vec![0.0; dead.len()]);
+            assert!(Pcr::fit(&x, &s.y, 3, options).is_ok());
+            let refused = Pcr::fit(&x, &s.y, 4, options).unwrap_err();
+            assert_eq!(refused.id, "patworks:regression:TooManyComponents");
+        }
+    }
+}
+
+#[test]
+fn pls_keeps_unit_scale_for_constant_columns() {
+    let (f, s) = spectra();
+    let p = s.x.cols;
+    let x = join(&s.x, &s.dead, 0.0);
+    let count = number(&f, "pls.components") as usize;
+    for algorithm in ALGORITHMS {
+        let what = algorithm.name();
+        let alone = fit_pls(&s.x, &s.y, count, true, algorithm).unwrap();
+        let m = fit_pls(&x, &s.y, count, true, algorithm).unwrap();
+        assert_eq!(m.x_std[p..], vec![1.0; s.dead.len()], "{what}");
+        assert_eq!(m.max_stable_components, count, "{what}");
+        close(what, &m.coef[..p], &alone.coef, 1e-10);
+        close(what, &m.coef[p..], &vec![0.0; s.dead.len()], 1e-12);
+        // A constant response is its value: no component, scale 1.
+        let flat = fit_pls(&x, &[1000.1; 24], count, true, algorithm).unwrap();
+        assert_eq!((flat.y_std, flat.max_stable_components), (1.0, 0), "{what}");
+        // Columns of rounding error only: not constant, but their SD is below eps.
+        let noise = matrix(&f, "pls.roundingColumns");
+        let mut data = Vec::new();
+        for i in 0..s.x.rows {
+            data.extend_from_slice(s.x.row(i));
+            data.extend_from_slice(noise.row(i));
+        }
+        let noisy = Mat::new(s.x.rows, p + 3, data).unwrap();
+        let m = fit_pls(&noisy, &s.y, count, true, algorithm).unwrap();
+        assert_eq!(m.x_std[p..], [1.0; 3], "{what}");
+        close(
+            what,
+            &m.predict(&join(&s.new, &[0.0; 3], 0.0)).unwrap(),
+            &alone.predict(&s.new).unwrap(),
+            number(&f, "pls.roundingAbsTol"),
+        );
+        // The two halves of the rows (the batched engines of PATworks).
+        for half in at(&f, "pls.halves").as_array().unwrap() {
+            let rows: Vec<usize> = half
+                .as_f64_vec()
+                .unwrap()
+                .iter()
+                .map(|v| *v as usize)
+                .collect();
+            let y: Vec<f64> = rows.iter().map(|&i| s.y[i]).collect();
+            let want = fit_pls(&s.x.select_rows(&rows), &y, count, true, algorithm).unwrap();
+            let got = fit_pls(&x.select_rows(&rows), &y, count, true, algorithm).unwrap();
+            let tolerance = number(&f, "pls.halvesAbsTol");
+            close(what, &got.coef[..p], &want.coef, tolerance);
+            close(what, &got.coef[p..], &vec![0.0; s.dead.len()], tolerance);
+        }
+    }
+    // Three constant responses beside one that varies.
+    let constant = vector(&f, "pls.constantResponses");
+    let y = join(&Mat::new(24, 1, s.y.clone()).unwrap(), &constant, 0.0);
+    let alone = Pls::fit(&s.x, &s.y, count, true).unwrap();
+    let own = alone.predict(&s.x).unwrap();
+    for algorithm in [Algorithm::Ikpls1, Algorithm::Ikpls2] {
+        let options = Pls2Options {
+            num_components: count,
+            scale: true,
+            algorithm,
+        };
+        let m = Pls2::fit(&x, &y, &options).unwrap();
+        assert_eq!(m.x_std[p..], vec![1.0; s.dead.len()]);
+        assert_eq!(m.y_std[1..], [1.0; 3]);
+        assert_eq!(m.max_stable_components, count);
+        let predicted = m.predict(&x).unwrap();
+        for i in 0..24 {
+            let want = [&own[i..=i], &constant[..]].concat();
+            close("PLS2", predicted.row(i), &want, number(&f, "pls.absTol"));
+        }
+    }
+}
+
+#[test]
+fn simca_keeps_components_for_the_varying_channels() {
+    let (f, s) = spectra();
+    let reference = load("constant_reference.json");
+    let p = s.x.cols;
+    let x = join(&s.x, &s.dead, 0.0);
+    let options = SimcaOptions {
+        scale: true,
+        ..SimcaOptions::default()
+    };
+    let labels = Labels::Text(vec!["a".into(); 24]);
+    let m = Simca::fit(&x, &labels, &options).unwrap();
+    let class = &m.models[0];
+    assert_eq!(class.scale[p..], vec![1.0; s.dead.len()]);
+    assert_eq!(class.mean[p..], s.dead, "centred on the value itself");
+    close(
+        "eigenvalues (PATworks: of the correlation matrix)",
+        &class.eigenvalues[..p],
+        &vector(&f, "simca.eigenvalues"),
+        number(&f, "simca.absTol"),
+    );
+    let rest = class.eigenvalues[p..].iter().cloned().fold(0.0, f64::max);
+    assert!(rest < number(&f, "simca.restBelow"), "{rest:e}");
+    let limits = [class.q_limit, class.t2_limit];
+    let want = [
+        number(&reference, "simca.qLimit"),
+        number(&reference, "simca.t2Limit"),
+    ];
+    close("limits", &limits, &want, 1e-9);
+    let moved = join(&s.x, &s.dead, number(&f, "simca.moved"));
+    for (name, rows) in [("own", &x), ("moved", &moved)] {
+        let d = m.diagnostics(rows).unwrap();
+        let column = |m: &Mat| (0..24).map(|i| m.get(i, 0)).collect::<Vec<f64>>();
+        let q = vector(&reference, &format!("simca.{name}.q"));
+        let t2 = vector(&reference, &format!("simca.{name}.t2"));
+        close(&format!("Q, {name}"), &column(&d.q), &q, 1e-9);
+        close(&format!("T2, {name}"), &column(&d.t2), &t2, 1e-9);
+    }
+    // A class of identical rows has rank zero.
+    let same = matrix(&f, "simca.identicalRows");
+    for scale in [false, true] {
+        let options = SimcaOptions {
+            scale,
+            ..SimcaOptions::default()
+        };
+        let m = Simca::fit(&same, &Labels::Text(vec!["a".into(); 3]), &options).unwrap();
+        assert_eq!(m.models[0].num_components, 0, "scale {scale}");
+        assert_eq!(m.models[0].training_q, [0.0; 3], "scale {scale}");
+    }
+}
+
+#[test]
+fn batch_monitor_gives_a_constant_channel_no_weight() {
+    let (_, s) = spectra();
+    let reference = load("constant_reference.json");
+    let x = matrix(&reference, "monitor.X");
+    let rows: Vec<usize> = (0..number(&reference, "monitor.batchRows") as usize).collect();
+    let moved = number(&reference, "monitor.moved");
+    for (name, limit_method) in [
+        ("crossvalidated", LimitMethod::CrossValidated),
+        ("resubstitution", LimitMethod::Resubstitution),
+    ] {
+        let case = at(&reference, &format!("monitor.{name}"));
+        let options = BatchMonitorOptions {
+            num_components: 2,
+            confidence: 0.95,
+            limit_method,
+            ..BatchMonitorOptions::default()
+        };
+        let m = BatchMonitor::fit(&options, &join(&x, &s.dead, 0.0), None).unwrap();
+        assert_eq!(m.reference_scale[x.cols..], vec![1.0; s.dead.len()]);
+        let want = [number(case, "qLimit"), number(case, "t2Limit")];
+        close(name, &[m.q_limit, m.t2_limit], &want, 1e-10);
+        for (batch, add) in [("own", 0.0), ("moved", moved)] {
+            let b = m
+                .compare(&join(&x.select_rows(&rows), &s.dead, add))
+                .unwrap();
+            let what = format!("{name}, {batch}");
+            close(&what, &b.q, &vector(case, &format!("q.{batch}")), 1e-10);
+            close(&what, &b.t2, &vector(case, &format!("t2.{batch}")), 1e-10);
+        }
+    }
+}
+
+#[test]
+fn sbc_and_the_spectral_space_transform_leave_them_alone() {
+    let (_, s) = spectra();
+    let reference = load("constant_reference.json");
+    let x = join(&s.x, &s.dead, 0.0);
+    let options = SbcOptions {
+        analyte_spectrum: vector(&reference, "sbc.options.analyteSpectrum"),
+        num_noise_components: 2,
+        scale: true,
+        ..SbcOptions::default()
+    };
+    let m = Sbc::fit(&x, &options).unwrap();
+    assert_eq!(m.x_scale[s.x.cols..], vec![1.0; s.dead.len()]);
+    close("SBC", &m.coef, &vector(&reference, "sbc.coef"), 1e-9);
+    let intercept = number(&reference, "sbc.intercept");
+    close("SBC intercept", &[m.intercept], &[intercept], 1e-9);
+
+    let mut data = Vec::new();
+    for i in 0..s.x.rows {
+        let factor = number(&reference, "sst.sourceFactor");
+        data.extend(s.x.row(i).iter().map(|v| factor * v));
+        let factor = number(&reference, "sst.sourceDeadFactor");
+        data.extend(s.dead.iter().map(|v| factor * v));
+    }
+    let source = Mat::new(x.rows, x.cols, data).unwrap();
+    let options = SstOptions {
+        num_components: 1,
+        with_mean: true,
+        with_std: true,
+    };
+    let t = Transfer::spectral_space(&x, &source, options).unwrap();
+    // ConstantTarget and ConstantSource.
+    assert_eq!(t.warnings.len(), 2, "{:?}", t.warnings);
+    for (name, add) in [("mapped", 0.0), ("moved", 1e-9)] {
+        let got = t.transform(&join(&s.new, &s.dead, add)).unwrap();
+        let want = matrix(&reference, &format!("sst.{name}"));
+        close(name, &got.data, &want.data, 1e-9);
+    }
+}
+
+#[test]
+fn simpls_deflates_predictors_in_small_units() {
+    // As many components as variables is least squares. Below about 1e-16
+    // SIMPLS skipped its deflation and extracted the first direction again
+    // and again (PATworks' test does it in single precision at 1e-8).
+    let (f, _) = spectra();
+    let z = matrix(&f, "simpls.Z");
+    let y = vector(&f, "simpls.y");
+    let expected = vector(&f, "simpls.expected");
+    let count = number(&f, "simpls.components") as usize;
+    for algorithm in ALGORITHMS {
+        for unit in vector(&f, "simpls.units") {
+            let data = z.data.iter().map(|v| v * unit).collect();
+            let x = Mat::new(z.rows, z.cols, data).unwrap();
+            let m = fit_pls(&x, &y, count, false, algorithm).unwrap();
+            let what = format!("{}, unit {unit:e}", algorithm.name());
+            close(&what, &m.predict(&x).unwrap(), &expected, 1e-8);
+        }
+    }
+}

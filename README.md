@@ -2804,6 +2804,31 @@ NIPALS weights for every algorithm, and the same coefficients, predictions,
 T², Q and VIP as algorithm 1 to rounding; the fitted model is fitted in the
 extras module and rebuilt in the start module from its state.
 
+### Channels that repeat one value
+
+A channel with the same value in every calibration row holds no information,
+but its computed mean is rounded (fifteen times 1000.1 gives
+1000.1000000000003), so its computed standard deviation is about 10⁻¹³ and
+not 0. Divided by it, a new spectrum that differed there by 10⁻⁶ came out
+near 10⁷ standard deviations away. Every scaled model (PLS and PLS-DA, PCR,
+MLR, LS-SVM, kernel PLS, locally weighted PLS, k-NN, SIMCA, SBC, the
+spectral space transform and the batch monitor) now compares the values of
+such a column and gives a constant one scale 1, as PATworks does since
+1.2.0. PCR, MLR and SIMCA also centre it on its value, so it adds nothing to
+the rank: a `pcr()` with more components than the varying channels support is
+refused (`COMPONENTS_UNAVAILABLE`). A constant response has scale 1 too; in
+PLS2 it no longer stops the other responses. PLS keeps its older rule beside
+it: a deviation of at most 2.2·10⁻¹⁶ counts as zero.
+
+This finds only columns whose values are equal. A step that leaves rounding
+error there (a different 10⁻¹⁶ in each row) leaves a column that varies.
+
+SIMPLS measures its deflation against the loading itself, no longer against
+1: predictors in units below about 10⁻¹⁶ gave the first component again and
+again.
+
+Checked by `tools/check_constant.mjs` and `tests/constant_reference.rs`.
+
 ### Missing values in pls() and plsda()
 
 `pls({ components, missingX: "em" })` and `plsda({ components, missingX: "em" })`
@@ -6939,6 +6964,7 @@ node tools/check_open_recipe.mjs
 node tools/check_predict_path.mjs
 node tools/check_one_fit.mjs
 node tools/check_missing.mjs
+node tools/check_constant.mjs
 node tools/check_combinations.mjs
 node tools/check_held_arguments.mjs
 node tools/check_long_data.mjs
@@ -7331,6 +7357,10 @@ node tools/check_glucose.mjs
   `missingX: "em"`, and the imputer step on every route that takes gaps,
   against `missing_reference.json` and `missing_patworks.json`, adds gaps to
   held-out rows to look for leaks between folds, and exports imputed models.
+- `tools/check_constant.mjs` adds channels that repeat one value to the
+  calibration rows of every scaled model and compares it with the model
+  without them, PATworks' tests (`constant_patworks.json`) and NumPy
+  (`constant_reference.json`), also in folds, a grid search and a bootstrap.
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -7623,18 +7653,6 @@ identifiers. Indices and fold numbers are 0-based.
   (0-based). A tidy table's `Metadata.SampleIDs` are the ids. The `XAxis`
   of `metadata` must be monotonic (`AXIS_NOT_MONOTONIC`), as every axis of
   a dataset here.
-- **Autoscaling treats a constant column as constant only if its computed
-  standard deviation is at most eps** (`Pls2`, `scale = true`), as PATworks'
-  `preparePLSBlocks` does; this is PATworks behaviour, kept for parity. A
-  constant whose mean does not round exactly (fifteen values of 1000.1 have
-  a computed mean of 1000.1000000000003 and a std of about 10⁻¹³) is
-  divided by that tiny std. A constant response then stops the fit at zero
-  components for every response (the model predicts the means), and a
-  constant predictor gets a spurious coefficient; the unit test
-  `known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale`
-  pins both. Constants such
-  as 3.0 or 1.5 are unaffected; remove constant columns, or fit without
-  `Scale`, to avoid it.
 - **Calibration transfer needs its standards.** PATworks' DS, PDS and SST
   fitted without `Metadata.XSource` warn `MissingSource` and return the
   spectra unchanged; `fit()` here requires `{ primary, secondary }` (so the
@@ -8882,6 +8900,12 @@ identifiers. Indices and fold numbers are 0-based.
   `missing_patworks.json` beside it is transcribed from PATworks b882c28 by
   `tools/extract_missing_fixtures.py`. Both are read by the engine's tests and by
   `tools/check_missing.mjs`.
+- `crates/patworks-core/tests/fixtures/constant_patworks.json` is transcribed
+  from PATworks b882c28 (ConstantChannelScalingTest, PLSModelTest) by
+  `tools/extract_constant_fixtures.py`, and `constant_reference.json` beside it
+  is written by `tools/make_constant_reference.py` (NumPy, from the
+  definitions, with exact zeros for the centred constant channels). Both are
+  read by the engine's tests and by `tools/check_constant.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
   beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a
   fixed-seed generator (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.

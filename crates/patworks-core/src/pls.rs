@@ -31,6 +31,7 @@
 //! ported: single precision.
 
 use crate::agreement;
+use crate::columns::{pls_response_scale, pls_scale};
 use crate::error::{Error, Result};
 use crate::matrix::{dot, norm, Mat};
 
@@ -132,19 +133,8 @@ impl Pls {
         let mut x_std = vec![1.0; p];
         let mut y_std = 1.0;
         if scale {
-            let denom = (n - 1) as f64;
-            let mut ss = vec![0.0; p];
-            for i in 0..n {
-                for ((s, v), m) in ss.iter_mut().zip(x.row(i)).zip(&x_mean) {
-                    *s += (v - m) * (v - m);
-                }
-            }
-            for (sd, s) in x_std.iter_mut().zip(&ss) {
-                let value = (s / denom).sqrt();
-                *sd = if value <= eps { 1.0 } else { value };
-            }
-            let value = (y.iter().map(|v| (v - y_mean) * (v - y_mean)).sum::<f64>() / denom).sqrt();
-            y_std = if value <= eps { 1.0 } else { value };
+            x_std = pls_scale(x, &x_mean);
+            y_std = pls_response_scale(y, y_mean);
         }
         let mut xc = Mat::zeros(n, p);
         for i in 0..n {

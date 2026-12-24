@@ -150,6 +150,9 @@ jobs:
       # wave 10: missing values inside pls() and plsda(), and on every route that refits
       - name: Missing values in fits, predictions, searches and exports, without a leak between folds
         run: node tools/check_missing.mjs
+      # wave 11: channels that repeat one value
+      - name: Constant channels in every scaled model, against PATworks and NumPy
+        run: node tools/check_constant.mjs
       # wave 9: PATworks' own independent references, in six numerical regimes
       - name: The engine against PATworks' independent grid
         run: node tools/check_grid.mjs

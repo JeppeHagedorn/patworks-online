@@ -1,0 +1,212 @@
+#!/usr/bin/env node
+// Channels that repeat one value, through the public API (web/patworks.js) on
+// the built WebAssembly modules: they get scale 1 and change nothing.
+//
+// The mean of repeated decimals is off by rounding, so their computed standard
+// deviation is about 1e-14 or 1e-13 and not 0. Divided by it, a new row that
+// differs there by 1e-9 came out near 1e4 (PATworks before 1.2.0 and this port
+// before it followed).
+//
+// 1. PATworks b882c28 (constant_patworks.json, tools/extract_constant_fixtures.py:
+//    ConstantChannelScalingTest and PLSModelTest): every scaled model with 17
+//    and with 150 constant channels equals the model without them, also when
+//    they move by 1e-9 in new rows; ranks; constant responses; SIMPLS units.
+// 2. NumPy (constant_reference.json, tools/make_constant_reference.py): the
+//    predictions, SIMCA, BatchMonitor, SBC and SpectralSpaceTransform numbers.
+// 3. The routes that refit: cross-validation, searches, the bootstrap and the
+//    comparison of all four PLS algorithms.
+//
+//   node tools/check_constant.mjs
+//
+// Exits non-zero on any failure. The same cases run on the Rust core in
+// crates/patworks-core/tests/constant_reference.rs.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
+const fixture = (name) => JSON.parse(readFileSync(`${root}crates/patworks-core/tests/fixtures/${name}`, "utf8"));
+const patworks = fixture("constant_patworks.json");
+const numpy = fixture("constant_reference.json");
+
+let failures = 0;
+let count = 0;
+const check = (what, ok, detail = "") => {
+  count++;
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+/** The largest difference, element by element; NaN or another length never passes. */
+const apart = (a, b) => (a.length === b.length ? Array.from(a).reduce((m, v, i) => (Math.abs(v - b[i]) <= m ? m : Math.abs(v - b[i])), 0) : Infinity);
+const close = (what, actual, expected, tolerance) => {
+  const d = apart(actual, expected);
+  check(`${what} (${d.toExponential(1)})`, d <= tolerance, `difference ${d}, tolerance ${tolerance}`);
+};
+const refused = async (what, run, code) => {
+  let e = null;
+  try {
+    await run();
+  } catch (error) {
+    e = error;
+  }
+  check(`${what}: ${code}`, e instanceof pw.PatworksError && e.code === code, e ? `${e.code}: ${e.message}` : "no error");
+};
+
+const { X, y, Xnew, dead, wide } = patworks.data;
+const p = X[0].length;
+/** The rows with the channels `extra` (plus `add`) behind them. */
+const join = (rows, extra = [], add = 0) => rows.map((r) => [...r, ...extra.map((v) => v + add)]);
+const data = (rows, response = null, more = {}) =>
+  new pw.Dataset({
+    name: "made-up",
+    axis: Float64Array.from(rows[0], (_, j) => j + 1),
+    axisName: "channel",
+    axisUnit: "",
+    responseName: "y",
+    responseUnit: "",
+    X: Float64Array.from(rows.flat()),
+    y: Float64Array.from(response ?? rows.map(() => 0)),
+    ids: rows.map((_, i) => `s${i + 1}`),
+    roles: rows.map(() => "calibration"),
+    sourceRows: rows.map((_, i) => i),
+    groups: null,
+    classes: null,
+    className: null,
+    ...more,
+  });
+const predict = async (fitted, rows) => (await fitted.predict(data(rows))).values;
+const column = (n, v) => Array.from({ length: n }, () => v);
+const ALGORITHMS = ["ikpls1", "ikpls2", "simpls", "dspls"];
+
+// ------------------------------------------------------------------ 1 and 2: regression
+console.log("Every scaled model: with constant channels as without them");
+const MODELS = { pls: pw.pls, pcr: pw.pcr, pcr3: pw.pcr, pcrUnscaled: pw.pcr, mlr: pw.mlr, mlrScaled: pw.mlr, lssvm: pw.lssvm, kernelPls: pw.kernelPls, locallyWeightedPls: pw.locallyWeightedPls, knnRegression: pw.knnRegression };
+check("the reference holds these models and no others", JSON.stringify(Object.keys(numpy.regression)) === JSON.stringify(Object.keys(MODELS)));
+const DISTANCES = ["lssvm", "kernelPls", "locallyWeightedPls", "knnRegression"];
+for (const [name, reference] of Object.entries(numpy.regression)) {
+  const template = () => pw.pipeline(MODELS[name](reference.options));
+  const alone = await template().fit(data(X, y));
+  close(`${name}: against NumPy`, await predict(alone, Xnew), reference.predictions, 1e-9);
+  for (const extra of [dead, wide]) {
+    const what = `${name} with ${extra.length} constant channels`;
+    const fitted = await template().fit(data(join(X, extra), y));
+    const same = await predict(fitted, join(Xnew, extra));
+    close(`${what}: new rows`, same, reference.predictions, 1e-9);
+    close(`${what}: new rows, moved there by 1e-9`, await predict(fitted, join(Xnew, extra, numpy.moved)), reference.moved, DISTANCES.includes(name) ? 1e-8 : 1e-9);
+  }
+}
+// Huber PLS and autoscaling as a step had PATworks' older test and stay right.
+for (const [name, steps] of [["huberPls", () => [pw.huberPls({ components: 2, scale: true })]], ["standardScale and pls", () => [pw.standardScale(), pw.pls({ components: 2 })]]]) {
+  const alone = await predict(await pw.pipeline(...steps()).fit(data(X, y)), Xnew);
+  const fitted = await pw.pipeline(...steps()).fit(data(join(X, dead), y));
+  close(`${name} with ${dead.length} constant channels, moved by 1e-9`, await predict(fitted, join(Xnew, dead, 1e-9)), alone, 1e-6);
+}
+
+console.log("Least squares: constant channels add no rank");
+for (const extra of [wide, dead]) {
+  for (const scale of [false, true]) {
+    const what = `${extra.length} constant channels, scale ${scale}`;
+    const set = data(join(X, extra), y);
+    const mlr = await pw.pipeline(pw.mlr({ scale })).fit(set);
+    check(`mlr(), ${what}: rank ${patworks.leastSquares.rank}`, mlr.rank === patworks.leastSquares.rank, `rank ${mlr.rank}`);
+    close(`mlr(), ${what}: coefficients`, mlr.coef.slice(0, p), patworks.leastSquares.coef, patworks.leastSquares.absTol);
+    close(`mlr(), ${what}: none for the constant channels`, mlr.coef.slice(p), column(extra.length, 0), patworks.leastSquares.deadAbsTol);
+    await pw.pipeline(pw.pcr({ components: 3, scale })).fit(set);
+    await refused(`pcr() with 4 components, ${what}`, () => pw.pipeline(pw.pcr({ components: 4, scale })).fit(set), "COMPONENTS_UNAVAILABLE");
+  }
+}
+
+console.log("PLS: the four algorithms, constant responses, small units");
+{
+  const k = patworks.pls.components;
+  for (const algorithm of ALGORITHMS) {
+    const make = (options = {}) => pw.pipeline(pw.pls({ components: k, scale: true, algorithm, ...options }));
+    const alone = await make().fit(data(X, y));
+    const fitted = await make().fit(data(join(X, dead), y));
+    check(`${algorithm}: ${k} components, all stable`, fitted.maxStableComponents === k && fitted.warnings.length === 0, `${fitted.maxStableComponents}: ${fitted.warnings}`);
+    close(`${algorithm}: coefficients, 0 for the constant channels`, fitted.coef, [...alone.coef, ...column(dead.length, 0)], 1e-10);
+    const flat = await make().fit(data(join(X, dead), column(X.length, 1000.1)));
+    close(`${algorithm}: a constant response is predicted as itself`, await predict(flat, join(Xnew, dead)), column(Xnew.length, 1000.1), patworks.pls.absTol);
+    for (const unit of patworks.simpls.units) {
+      const rows = patworks.simpls.Z.map((r) => r.map((v) => v * unit));
+      const f = await pw.pipeline(pw.pls({ components: patworks.simpls.components, algorithm })).fit(data(rows, patworks.simpls.y));
+      close(`${algorithm}: predictors in units of ${unit}`, await predict(f, rows), patworks.simpls.expected, 1e-8);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ 2: the other models
+console.log("SIMCA, BatchMonitor, SBC and SpectralSpaceTransform against NumPy");
+{
+  const { options, own, moved, qLimit, t2Limit } = numpy.simca;
+  const classed = (rows) => data(rows, null, { classes: rows.map(() => "a"), className: "kind" });
+  for (const extra of [[], dead, wide]) {
+    const what = `simca() with ${extra.length} constant channels`;
+    const fitted = await pw.pipeline(pw.simca(options)).fit(classed(join(X, extra)));
+    for (const [rows, add, reference] of [["own rows", 0, own], ["moved by 1e-9", patworks.simca.moved, moved]]) {
+      if (!extra.length && add) continue;
+      const d = await fitted.predict(classed(join(X, extra, add)));
+      if (extra !== wide || !add) {
+        close(`${what}, ${rows}: Q`, d.q, reference.q, 1e-9);
+        close(`${what}, ${rows}: T²`, d.t2, reference.t2, 1e-9);
+      }
+      close(`${what}, ${rows}: limits`, [d.qLimits[0], d.t2Limits[0]], [qLimit, t2Limit], 1e-9);
+    }
+  }
+  const same = classed(patworks.simca.identicalRows);
+  for (const scale of [false, true]) {
+    const fitted = await pw.pipeline(pw.simca({ components: 2, scale })).fit(same);
+    check(`simca() on identical rows, scale ${scale}: rank 0, Q exactly 0`, Array.from((await fitted.predict(same)).q).every((v) => v === 0));
+  }
+}
+{
+  const m = numpy.monitor;
+  for (const name of ["crossvalidated", "resubstitution"]) {
+    const monitor = await pw.batchMonitor({ numComponents: 2, confidence: 0.95, limitMethod: name }).fit(data(join(m.X, dead)));
+    close(`batchMonitor(), ${name}: scale 1`, monitor.referenceScale.slice(m.X[0].length), column(dead.length, 1), 0);
+    close(`batchMonitor(), ${name}: limits`, [monitor.qLimit, monitor.t2Limit], [m[name].qLimit, m[name].t2Limit], 1e-10);
+    for (const [batch, add] of [["own", 0], ["moved", m.moved]]) {
+      const report = await monitor.compare(data(join(m.X.slice(0, m.batchRows), dead, add)));
+      close(`batchMonitor(), ${name}, ${batch} rows: Q`, report.q, m[name].q[batch], 1e-10);
+      close(`batchMonitor(), ${name}, ${batch} rows: T²`, report.t2, m[name].t2[batch], 1e-10);
+    }
+  }
+}
+{
+  const { analyteSpectrum, numNoiseComponents, scale } = numpy.sbc.options;
+  const fitted = await pw.sbc({ analyteSpectrum, numNoiseComponents, scale }).fit(data(join(X, dead)));
+  close("sbc(): coefficients", fitted.details.coef, numpy.sbc.coef, 1e-9);
+  close("sbc(): intercept", [fitted.details.intercept], [numpy.sbc.intercept], 1e-9);
+}
+{
+  const { components, sourceFactor, sourceDeadFactor, mapped, moved } = numpy.sst;
+  const primary = data(X.map((r) => [...r.map((v) => sourceFactor * v), ...dead.map((v) => sourceDeadFactor * v)]));
+  const fitted = await pw.spectralSpaceTransform({ numComponents: components, withStd: true }).fit({ primary, secondary: data(join(X, dead)) });
+  check("spectralSpaceTransform({ withStd: true }): both constant-channel warnings", fitted.warnings.length === 2, fitted.warnings.join(" | "));
+  close("spectralSpaceTransform(): new rows", (await fitted.transform(data(join(Xnew, dead)))).X, mapped.flat(), 1e-9);
+  close("spectralSpaceTransform(): new rows, moved by 1e-9", (await fitted.transform(data(join(Xnew, dead, 1e-9)))).X, moved.flat(), 1e-9);
+}
+
+// ------------------------------------------------------------------ 3: the routes that refit
+console.log("Routes that refit in folds and resamples");
+{
+  const plain = data(X, y);
+  const full = data(join(X, dead), y);
+  const venetian = { method: "venetian", folds: 5 };
+  for (const [name, make] of [["pls", pw.pls], ["pcr", pw.pcr]]) {
+    const cv = await pw.crossValidate(pw.pipeline(make({ components: 2, scale: true })), full, venetian);
+    close(`crossValidate, ${name}: RMSECV against NumPy`, [cv.rmse], [numpy.regression[name].rmsecv], 1e-9);
+  }
+  const grid = (d) => pw.gridSearch((o) => pw.pipeline(pw.pls({ components: o.components, scale: true, algorithm: o.algorithm })), pw.parameterGrid({ components: [1, 2], algorithm: ALGORITHMS }), d, venetian);
+  const [a, b] = [await grid(plain), await grid(full)];
+  close("gridSearch over components and algorithms: every score", b.results.map((r) => r.score), a.results.map((r) => r.score), 1e-9);
+  const boot = (d) => pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2, scale: true })), d, { numBootstraps: 50 });
+  const [c, e] = [await boot(plain), await boot(full)];
+  const intervals = (r) => ["lower", "upper", "simultaneousLower", "simultaneousUpper"].flatMap((k) => Array.from(r.regressionCoefficients[k].values.slice(0, p)));
+  close("bootstrapPLS: the intervals of the coefficients", intervals(e), intervals(c), 1e-8);
+}
+
+console.log(failures ? `\n${failures} of ${count} checks failed.` : `\nConstant channels: ${count} checks passed.`);
+process.exit(failures ? 1 : 0);

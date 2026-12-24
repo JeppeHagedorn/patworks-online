@@ -22,6 +22,7 @@
 //! Where PATworks warns (`patworks:monitoring:LimitFallback`), the fitted
 //! monitor lists the message in `warnings`.
 
+use crate::columns::column_sd;
 use crate::error::{Error, Result};
 use crate::layout::State;
 use crate::matrix::{dot, Mat};
@@ -231,7 +232,7 @@ fn complete_basis(components: &mut Mat) {
     }
 }
 
-/// Column means and sample SDs (divisor n - 1), an SD of zero replaced by 1.
+/// Column means and sample SDs (divisor n - 1), 1 for a constant channel.
 fn standardisation(x: &Mat) -> (Vec<f64>, Vec<f64>) {
     let (n, p) = (x.rows, x.cols);
     let mut mean = vec![0.0; p];
@@ -243,18 +244,7 @@ fn standardisation(x: &Mat) -> (Vec<f64>, Vec<f64>) {
     for m in mean.iter_mut() {
         *m /= n as f64;
     }
-    let mut scale = vec![0.0; p];
-    for i in 0..n {
-        for ((s, v), m) in scale.iter_mut().zip(x.row(i)).zip(&mean) {
-            *s += (v - m) * (v - m);
-        }
-    }
-    for s in scale.iter_mut() {
-        *s = (*s / (n as f64 - 1.0)).sqrt();
-        if *s == 0.0 {
-            *s = 1.0;
-        }
-    }
+    let scale = column_sd(x, &mean).0;
     (mean, scale)
 }
 
