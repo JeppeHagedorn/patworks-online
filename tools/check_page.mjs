@@ -8389,11 +8389,14 @@ await broken.close();
   const b3 = watch(await hb.newPage(), "b3");
   await go(b3, `${origin}/`);
   const waiting = (await b3.evaluate(() => globalThis.patworksPage.split())).key;
-  await b3.locator("#blind").uncheck();
+  // (A click, not uncheck(), which reads the box right after it: the split can be back by then, with its own setting. It was applied after test results were seen, so it is blind.)
+  await b3.locator("#blind").click();
   await b3.waitForFunction((key) => globalThis.patworksPage.split().key === key, splitKey, { timeout: 30000 });
   await idle(b3);
+  await b3.waitForFunction(() => /so the split chosen in this page for it is back: /.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
   const offLogged = (await b3.evaluate(() => JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4")))).exposures.filter((e) => e.how === "blind mode switched off").length;
   check("housekeeping: split waiting: blind mode switched off in that tab returns to the split too (logged in beer's own log)", [waiting, (await b3.evaluate(() => globalThis.patworksPage.split())).key, offLogged], ["beer", splitKey, 1]);
+  check("housekeeping: split waiting: the split that came back has its own blind mode, on: its test results stay hidden", [await b3.isChecked("#blind"), (await b3.evaluate(() => globalThis.patworksPage.state())).blind, await b3.textContent("#tile-rmsep")], [true, true, "hidden"]);
   await hb.close();
 
   // 5. The minus sign U+2212 in numeric fields: an axis and references below zero (beer, shifted).
