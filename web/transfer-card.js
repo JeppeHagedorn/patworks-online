@@ -588,14 +588,15 @@ export function attachTransferCard(host) {
     };
     r.code = code(r);
     r.label = methodLabel(job.settings.method, job.settings.options);
-    $("transfer-standard").replaceChildren(
-      ...data.ids.map((id) => {
-        const option = document.createElement("option");
-        option.value = id;
-        option.textContent = id;
-        return option;
-      }),
-    );
+    // (One after the other: they are as many as the rows, too many for the arguments of a call.)
+    const choices = document.createDocumentFragment();
+    for (const id of data.ids) {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = id;
+      choices.append(option);
+    }
+    $("transfer-standard").replaceChildren(choices);
     return r;
   }
 

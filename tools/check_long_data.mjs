@@ -7,9 +7,11 @@
 // 1. The calls themselves with 150,000 rows of three variables, and one with
 //    150,000 variables. Where the number is known without the call, it is
 //    compared; the others have their own checks on data of ordinary size.
-// 2. The source of web/: Math.max, Math.min and push with a spread of
-//    anything not listed here as short. A new one fails until it is a loop
-//    (greatest() and least() of web/fit-core.js) or is listed with its bound.
+// 2. The source of web/: a call with a spread among its arguments (push,
+//    Math.max, replaceChildren, append, concat, splice, String.fromCharCode
+//    and any other), and f.apply(of, list), of anything not listed here as
+//    short. A new one fails until it is a loop (greatest() and least() of
+//    web/fit-core.js, setOptions() of web/app.js) or is listed with its bound.
 //
 //   node tools/check_long_data.mjs
 //
@@ -110,7 +112,17 @@ await runs("the map of 150,000 batches", () => mapLayout(all.map((i) => ({ set: 
 console.log("\nThe source of web/");
 /** Spreads that stay short whatever the data: by file, what is spread, and what bounds it. */
 const SHORT = {
+  "analysis.js": { "asScored(t, labels)": "the true labels and the assigned ones: two lists", labels: "the same two lists" },
   "app.js": {
+    curations: "the stored logs of a study", "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
+    parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence", summary: "the parts of a sentence",
+    'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
+    "choices.map(([value, text]) => new Option(text, value))": "the ways to give batches", "rules.map(([value, text]) => new Option(text, value))": "the rules for a number of components",
+    "options.map(([value, text]) => new Option(text, value))": "the ways to give classes",
+    "Array.from({ length: state.recipe?.model.components ?? MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1)))": "numbers of components",
+    'recipe.words.map((text) => line("li", { textContent: text }))': "the steps of a recipe", '(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : [])': "one line",
+    "withBatches(header, rows)": "a header and its rows: two lists", args: "the arguments a chart gives",
+    '(marks.length ? [" ", short] : [])': "two parts", "(late || again ? [warning()] : [])": "one part",
     'logList(state.exposures, blindLogText, "blind")': "the lines of one page of a log",
     a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends",
     "engine.waiting.keys()": "the calls sent to the worker and not answered",
@@ -120,7 +132,9 @@ const SHORT = {
     "extent(outcomes.map((set) => residuals[set].y)).map(Math.abs)": "a range: two ends",
     "files.map((file) => file.name)": "at most two files",
   },
-  "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline" },
+  "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
+  "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
+  "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
   "model-checks-worker.js": { counts: "numbers of components", "job.components": "numbers of components" },
   "model-checks.js": {
     counts: "the bars of a histogram, at most 40",
@@ -131,12 +145,30 @@ const SHORT = {
     "all.flatMap((row) => row.result.rmsecv)": "a value per candidate and number of components",
     "all.map((row) => row.choice.rmsecv)": "a value per candidate",
   },
+  "monitor.js": {
+    'parts.filter((p) => p !== null && p !== undefined && p !== "").map((p) => (typeof p === "string" ? document.createTextNode(p) : p))': "the parts of a sentence",
+    'items.map((parts) => { const li = document.createElement("li"); say(li, parts); return li; })': "a sentence per limit or note",
+    "tokens.filter(isPreprocessToken).map((token) => { const option = new Option(capital(describePreprocess(token)), token); option.selected = token === chosen; return option; })": "the choices of preprocessing",
+    '(ordered ? [node("td", r.orderKind === "column" && r.sequence.orderColumn.kind === "number" ? sig(Number(r.orderText[i]), 6) : r.orderText[i])] : [])': "one cell",
+    '(r.withReferences ? [node("td", sig(r.references[i], 4)), node("td", sig(r.residuals[i], 3))] : [])': "two cells",
+    "Array.from({ length: 10 }, (_, k) => new Option(String(k + 1), String(k + 1), k === 3, k === 3))": "ten options",
+  },
+  "opus.js": { "apply: bytes.subarray(k, Math.min(end, k + 8192))": "at most 8192 bytes" },
+  "prep-card.js": { "values.map((value) => new Option(label(value), String(value)))": "the choices of a control" },
   "recipe-card.js": {
+    'Object.values(SAYS).filter((said) => said !== words).map((said) => { const room = line("i"); room.dataset.room = said; return room; })': "the sentences of the card",
+    'next.notes.map((note) => line("li", { textContent: note }))': "sentences about a recipe",
     "design.notes": "sentences about a recipe", "design.unused": "sentences about a recipe",
     "r.notes.filter((note) => !/^(It names no window|It records no folds|Its author had seen)/.test(note))": "sentences about a recipe",
   },
   "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
+  "recipe-views.js": { nodes: "what a line held, as written in the page" },
+  "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
+  "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "patworks.js": {
+    given: "the arguments of a call", args: "the arguments of a call", rest: "the arguments of a call", "apply: args": "the arguments of a call", "apply: copies": "the arguments of a call",
+    "apply: args.map((value) => stable(value))": "the arguments of a call", engineArgs: "the arguments of a call", refit: "the arguments of a call", reads: "the arguments of a call", nuisance: "the arguments of a call", rule: "the arguments of a call",
+    "apply: bytes.subarray(i, i + 8192)": "at most 8192 bytes", "apply: dataset.rows": "a method of the engine, not Function.apply",
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold",
     "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
     'emWarnings(bestEstimator, "the refit on all rows")': "a warning per step",
@@ -150,29 +182,37 @@ const SHORT = {
     "step.steps": "the steps of a chain",
   },
 };
+/** Functions whose arguments are few whatever the data: what they take. */
+const FEW = { pipeline: "the steps of a pipeline", padded: "a range: two ends", axisRange: "a range: two ends", axis: "a range: two ends", spacing: "a range: two ends", range: "a range: two ends", AsyncFunction: "the names a script can use" };
 const spreads = [];
+/** From `at` to the comma or closing bracket that ends the argument there. */
+const argument = (text, at) => {
+  let to = at;
+  for (let depth = 0; to < text.length && !(depth === 0 && ",)]}".includes(text[to])); to++) depth += "([{".includes(text[to]) ? 1 : ")]}".includes(text[to]) ? -1 : 0;
+  return text.slice(at, to).trim().replace(/\s+/g, " ");
+};
 for (const file of readdirSync(root + "web").filter((name) => name.endsWith(".js")).sort()) {
   const text = readFileSync(root + "web/" + file, "utf8").replace(/^[ \t]*(\/\/|\*|\/\*).*$/gm, "");
-  for (const m of text.matchAll(/(?:\bMath\.(?:max|min)|\.(?:push|unshift))\(/g)) {
-    // The arguments, to the bracket that closes the call.
-    const start = m.index + m[0].length;
-    const at = [];
-    let depth = 1;
-    let end = start;
-    for (; end < text.length && depth; end++) {
-      if (depth === 1 && text.startsWith("...", end)) at.push(end + 3);
-      if ("([{".includes(text[end])) depth++;
-      else if (")]}".includes(text[end])) depth--;
-    }
-    for (const from of at) {
-      let to = from;
-      for (let d = 0; to < end - 1 && !(d === 0 && text[to] === ","); to++) d += "([{".includes(text[to]) ? 1 : ")]}".includes(text[to]) ? -1 : 0;
-      spreads.push({ file, line: text.slice(0, m.index).split("\n").length, of: text.slice(from, to).trim() });
-    }
+  const add = (at, of) => spreads.push({ file, line: text.slice(0, at).split("\n").length, of });
+  // A spread directly between the brackets of a call: f(...list), f(a, ...list), new F(...list). (In a list or an object it takes no stack.)
+  for (const m of text.matchAll(/\.\.\.(?=[\w$([{])/g)) {
+    let open = m.index - 1;
+    for (let depth = 0; open >= 0 && !(depth === 0 && "([{".includes(text[open])); open--) depth += ")]}".includes(text[open]) ? 1 : "([{".includes(text[open]) ? -1 : 0;
+    const callee = text[open] === "(" ? /([\w$]+|[)\]])(?:\?\.)?$/.exec(text.slice(Math.max(0, open - 60), open))?.[1] : null;
+    if (!callee) continue;
+    let end = open + 1;
+    for (let depth = 1; end < text.length && depth; end++) depth += "([{".includes(text[end]) ? 1 : ")]}".includes(text[end]) ? -1 : 0;
+    // (Not the parameters of a function that is being defined.)
+    if (!Object.hasOwn(FEW, callee) && !/^\s*(=>|\{)/.test(text.slice(end, end + 8))) add(m.index, argument(text, m.index + 3));
+  }
+  // The same with f.apply(of, list).
+  for (const m of text.matchAll(/\.apply\(/g)) {
+    const list = m.index + m[0].length + argument(text, m.index + m[0].length).length;
+    if (text[list] === ",") add(m.index, `apply: ${argument(text, list + 1)}`);
   }
 }
 const unknown = spreads.filter(({ file, of }) => !Object.hasOwn(SHORT[file] ?? {}, of));
-check(`each of the ${spreads.length} spreads into Math.max, Math.min and push is of something short`, spreads.length > 0 && !unknown.length, unknown.map((s) => `web/${s.file}:${s.line} ...${s.of}`).join("\n         "));
+check(`each of the ${spreads.length} lists given as the arguments of a call is of something short`, spreads.length > 0 && !unknown.length, unknown.map((s) => `web/${s.file}:${s.line} ...${s.of}`).join("\n         "));
 const gone = Object.entries(SHORT).flatMap(([file, list]) => Object.keys(list).filter((of) => !spreads.some((s) => s.file === file && s.of === of)).map((of) => `${file}: ${of}`));
 check("and the list names nothing that is gone", !gone.length, gone.join("\n         "));
 

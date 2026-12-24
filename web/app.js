@@ -2572,6 +2572,13 @@ function curationLogText(entry, time) {
   );
 }
 
+/** Give a select these options: one after the other, as a list as long as the data must not be the arguments of a call (tools/check_long_data.mjs). */
+function setOptions(select, options) {
+  const all = document.createDocumentFragment();
+  for (const option of options) all.append(option);
+  select.replaceChildren(all);
+}
+
 /** The curation panel: what is excluded now, with Restore, and the log. */
 function updateCuration() {
   const list = $("curation-list");
@@ -2662,7 +2669,7 @@ function updateCuration() {
   const ids = study.cal.ids.filter((id) => !exclusionOf(id));
   const current = select.value;
   if (select.options.length !== ids.length + 1 || [...select.options].slice(1).some((o, k) => o.value !== ids[k])) {
-    select.replaceChildren(new Option(`Calibration ${info().noun}…`, ""), ...ids.map((id) => new Option(id, id)));
+    setOptions(select, [new Option(`Calibration ${info().noun}…`, ""), ...ids.map((id) => new Option(id, id))]);
     select.value = ids.includes(current) ? current : "";
   }
   $("curation-form-axis").textContent = info().axisUnit ? `(${info().axisUnit})` : "";
@@ -4309,7 +4316,7 @@ function batchesCsv() {
  */
 function askColumn(text, columns, no) {
   const select = $("ask-column");
-  select.replaceChildren(...columns.map((name) => new Option(name, name)));
+  setOptions(select, columns.map((name) => new Option(name, name)));
   select.parentElement.hidden = false;
   return ask(text, "Use this column", no).then((yes) => {
     select.parentElement.hidden = true;

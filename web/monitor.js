@@ -1154,7 +1154,9 @@ function showColumns(columns, order, reference) {
     $(`${select}-field`).hidden = !options.length;
     const ask = new Option("choose…", "ask", true, true);
     ask.disabled = true;
-    $(select).replaceChildren(...(used === undefined ? [ask] : []), new Option(none, ""), ...options);
+    const all = document.createDocumentFragment(); // (one after the other: a wide table has too many columns for the arguments of a call)
+    for (const option of [...(used === undefined ? [ask] : []), new Option(none, ""), ...options]) all.append(option);
+    $(select).replaceChildren(all);
     if (used === null) $(select).value = "";
   };
   fill("seq-column", "none: file order", order, (c) => c.use === "other");
