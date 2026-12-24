@@ -7153,6 +7153,12 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
+- `tools/check_moved.mjs` holds `web/app.js` and its modules together: what
+  `app.js` hands to a module is what it takes and never a variable that is set
+  again, no file sets a variable it imports, and every name imported is
+  exported. With `--from=fdab075` it also compares every declaration of
+  `app.js` before its logs and records became modules with where it was moved
+  to: the same text, once. No browser.
 - `tools/check_page_turns.mjs` does two things at once in the page, with the
   worker slowed or a study's log held by another tab: the same saved analysis
   opened twice, or in two tabs, has its entries in the logs once; of a split and

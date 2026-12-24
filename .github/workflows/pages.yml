@@ -184,6 +184,8 @@ jobs:
       # wave 10: the offline copy holds every file the page can ask for
       - name: The offline file list agrees with web/, with what its files import, and with the recorded protocols
         run: node tools/check_offline.mjs
+      - name: app.js and its modules agree on what they give each other
+        run: node tools/check_moved.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
       - name: Page in Chromium, desktop and emulated iPad
