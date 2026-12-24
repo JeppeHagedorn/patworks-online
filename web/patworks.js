@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
-import { ORDERS, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { ORDERS, entriesTogether, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -500,9 +500,10 @@ export class Dataset {
    * A copy whose groups are the column called `name`, which is what { method:
    * "groups" }, groupCenterStep() and per-batch scores read. Groups that were
    * there stay as a column of `samples`. Every row needs an entry
-   * (MISSING_LABEL). Groups are text: numbers become "2" and "10", those with
-   * decimals as their file has them (lots "1.1" and "1.10" are two groups),
-   * and what goes through the groups in order (a bootstrap) has "10" first.
+   * (MISSING_LABEL). Groups are text: numbers become "2" and "10", or what
+   * their file has ("10.0"; lots "1.1" and "1.10" are two groups; always with
+   * a decimal point), and what goes through the groups in order (a bootstrap)
+   * has "10" first.
    */
   withGroups(name) {
     const column = findColumn(this, name);
@@ -514,8 +515,9 @@ export class Dataset {
   /**
    * The rows whose entry in the column `name` is `value`, or one of a list
    * of values, or for which a function (value, { id, position, text }) gives
-   * true. Text is compared as text, numbers as numbers, times as moments.
-   * EMPTY when there is none.
+   * true. Text is compared as text, numbers as numbers, times as moments; a
+   * number also finds groups and classes by value ("30" and "30.0") where
+   * they were made of a column of numbers. EMPTY when there is none.
    */
   where(name, value) {
     const column = findColumn(this, name);
@@ -528,8 +530,10 @@ export class Dataset {
         return answer;
       };
     } else {
-      const wanted = new Set((list ? Array.from(value) : [value]).map((one) => wantedEntry(column, one)));
-      test = (entry) => wanted.has(column.type === "text" ? entry?.normalize("NFC") : entry);
+      const asked = list ? Array.from(value) : [value];
+      const wanted = new Set(asked.map((one) => wantedEntry(column, one)));
+      const amounts = asked.some((one) => typeof one === "number") && column.type === "text" ? numbersOf(this, name)?.values : undefined;
+      test = (entry, i) => wanted.has(column.type === "text" ? entry?.normalize("NFC") : entry) || (amounts !== undefined && asked.includes(amounts[i]));
     }
     const rows = column.values.flatMap((entry, i) => (test(entry, i) ? [i] : []));
     if (!rows.length) {
@@ -792,6 +796,13 @@ function saysAlike(labels, column) {
 /** The groups or classes of a dataset called `name`, as a column, or undefined. */
 const labelsNamed = (dataset, name) => labelColumns(dataset).find((column) => column.name.normalize("NFC") === String(name).normalize("NFC"));
 
+/** The number column called `name`, also when it is the groups or classes made of it ("10.0", or "10,0" in the file); null when there is none. */
+function numbersOf(dataset, name) {
+  const labels = labelsNamed(dataset, name);
+  const column = labels ? tableColumn(dataset, name) : findColumn(dataset, name);
+  return column?.type === "number" && (!labels || labels.values.every((label, i) => Number(String(label).replace(",", ".")) === column.values[i])) ? column : null;
+}
+
 /** findColumn for an order or a key: groups and classes say so (`label`: true), and are times when they are times throughout, all with a zone or all without. */
 function keyColumn(dataset, name) {
   const column = labelsNamed(dataset, name);
@@ -833,6 +844,18 @@ function labelsOf(dataset, given, what, code = "NO_GROUPS") {
   if (given !== true) return namedLabels(dataset, given, what);
   if (!dataset?.groups) throw new PatworksError(code, `${what}: true needs a dataset with groups.`);
   return dataset.groups;
+}
+
+/**
+ * namedLabels for two datasets whose labels are compared: [dataset, given,
+ * what] of each. Where both are numbers and only one side knows how they were
+ * written, the other's take its words, so that 10 is the entry "10.0".
+ */
+function labelsTogether(sides) {
+  const labels = sides.map(([dataset, given, what]) => namedLabels(dataset, given, what));
+  if (!sides.every(([, given]) => typeof given === "string")) return labels;
+  const columns = sides.map(([dataset, given]) => numbersOf(dataset, given));
+  return columns.every(Boolean) && !columns[0].text !== !columns[1].text ? entriesTogether(columns) : labels;
 }
 
 /** The samples of `dataset` with `labels` (its groups or classes, as labelColumns gives them) among them, for when the column `next` takes their place. */
@@ -964,6 +987,7 @@ export const datasets = {
    * under one name and of one kind (text or whole numbers). The columns of
    * `samples` are matched by name, missing where a dataset lacks one; a
    * column that is of two types becomes text; two units are UNIT_MISMATCH.
+   * source.notes says where one number is written in two ways.
    * options: { name, axisName, groupName }
    */
   stack(list, options = {}) {
@@ -1003,9 +1027,10 @@ export const datasets = {
    * CSV text of a dataset in the layout fromCSV reads (numbers at full
    * precision). { samples: true } writes the columns of dataset.samples
    * after the role, but not again the one that the groups or classes were
-   * made of; one that would read as another column, with or without its unit,
-   * gets a new name ("Batch_1", "Moist_1 (mg)"). Read them back with
-   * fromCSV(text, { samples: [names] }).
+   * made of where they are headed as it is (Dose is written, and as "group");
+   * one that would read as another column, with or without its unit, gets a
+   * new name ("Batch_1", "Moist_1 (mg)"). Read them back with fromCSV(text,
+   * { samples: [names] }).
    */
   toCSV(dataset, options = {}) {
     if (typeof options === "number") options = {}; // list.map(pw.datasets.toCSV): the position in the list
@@ -1285,6 +1310,19 @@ function spectraDataset(format, parts, options) {
 
 // ------------------------------------------------- stacking and references
 
+/** The note that two datasets write one number in two ways as their groups ("10.0" and "10", "1.10" and "1,10"); undefined for lots 1.1 and 1.10 that one dataset tells apart. */
+function groupsTwice(list, name) {
+  const parts = list.map((d) => new Set(d.groups));
+  const first = new Map();
+  for (const label of new Set(parts.flatMap((part) => [...part]))) {
+    const number = label.trim() === "" ? NaN : Number(label.replace(",", "."));
+    const before = first.get(number);
+    if (Number.isNaN(number) || before === undefined) first.set(number, label);
+    else if (!parts.some((part) => part.has(before) && part.has(label))) return `The groups (${name}) "${before}" and "${label}" are one number, written in two ways, and stay two groups; if they are one, write them alike in the files.`;
+  }
+  return undefined;
+}
+
 function stackDatasets(list, options) {
   if (!Array.isArray(list) || !list.length || !list.every((d) => d instanceof Dataset)) {
     throw new PatworksError("INVALID_OPTION", "stack needs an array of one or more datasets.");
@@ -1346,6 +1384,10 @@ function stackDatasets(list, options) {
   // Axis names are labels of one axis (the values and unit agree): the first
   // part's is kept unless { axisName } is given; all of them are recorded.
   const axisNames = [...new Set(list.map((d) => d.axisName))];
+  const groupName = first.groups ? (options.groupName ?? first.groupName) : null;
+  const { table: samples, notes } = samplesCall(() => stackTables(list.map((d) => ({ table: d.samples, rows: d.rows })), ids, groupName));
+  const twice = groupName && groupsTwice(list, groupName);
+  if (twice) notes.push(twice);
   return new Dataset({
     name: options.name ?? list.map((d) => d.name).join(" + "),
     axis: first.axis,
@@ -1358,9 +1400,9 @@ function stackDatasets(list, options) {
     ids,
     roles: list.flatMap((d) => d.roles),
     groups: first.groups ? list.flatMap((d) => d.groups) : null,
-    groupName: first.groups ? (options.groupName ?? first.groupName) : null,
+    groupName,
     ...stackedClasses(list),
-    samples: samplesCall(() => stackTables(list.map((d) => ({ table: d.samples, rows: d.rows })), ids)),
+    samples,
     sourceRows,
     source: {
       format: [...new Set(sources.map((s) => s?.format ?? "dataset"))].join("+"),
@@ -1368,6 +1410,7 @@ function stackDatasets(list, options) {
       files: sources.flatMap((s) => s?.files ?? []),
       axisNames,
       spectra,
+      ...(notes.length ? { notes } : {}),
     },
   });
 }
@@ -7031,10 +7074,12 @@ export function kernelTwoSampleTest(...args) {
     let ids = [[], []];
     let counts = [Array(a.rows).fill(1), Array(b.rows).fill(1)];
     if (useIds) {
-      const coded = [
-        [namedLabels(reference, o.referenceSpecimenIds, "referenceSpecimenIds"), a.rows],
-        [namedLabels(incoming, o.newSpecimenIds, "newSpecimenIds"), b.rows],
-      ].map(([labels, rows]) => {
+      const sides = [
+        [reference, o.referenceSpecimenIds, "referenceSpecimenIds"],
+        [incoming, o.newSpecimenIds, "newSpecimenIds"],
+      ];
+      const coded = labelsTogether(sides).map((labels, k) => {
+        const { rows } = [a, b][k];
         const c = adaptationLabelCodes(labels, rows, "specimen IDs", "patworks:monitoring:KernelSpecimens");
         if (!c.codes) throw adaptationFail("patworks:monitoring:KernelSpecimens", `Supply one specimen ID per row (${rows} rows, ${c.size} IDs).`);
         return c;
@@ -11786,8 +11831,9 @@ class ConformalTemplate {
       const { groups } = this.options;
       if (groups === true && (!training.groups || !calibration.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs training and calibration datasets with groups.");
       if (o.calibrationGroups !== undefined) throw uncertaintyError("patworks:regression:WorkflowGroups", "Supply calibration groups directly or through the template's groups option, not both.");
-      const trainSet = new Set(labelsOf(training, groups, "groups").map(String));
-      calGroups = labelsOf(calibration, groups, "groups").map(String);
+      const [trainGroups, ownGroups] = labelsTogether([training, calibration].map((d) => [d, groups === true ? (d.groupName ?? "group") : groups, "groups"])).map((labels) => Array.from(labels, String));
+      const trainSet = new Set(trainGroups);
+      calGroups = ownGroups;
       if (calGroups.some((g) => trainSet.has(g))) throw uncertaintyError("patworks:regression:ConformalGroupLeakage", "Proper training and calibration groups must be disjoint.");
     } else if (o.calibrationGroups !== undefined) {
       calGroups = rowLabels(o.calibrationGroups, calibration, calibration.rows, "calibrationGroups", "patworks:regression:WorkflowGroups");
@@ -21265,8 +21311,7 @@ export function nextReferenceSample(...args) {
     if (cal.cols !== pool.cols) throw selectionError("patworks:modelSelection:ReferenceWidth", "Calibration and pool predictors must have the same width.");
     const y = numericVector(yCal, "yCal");
     const predicted = numericVector(predictedPool, "predictedPool");
-    const calibrationGroups = namedLabels(xCal, options.calibrationGroups, "calibrationGroups");
-    const poolGroups = namedLabels(xPool, options.poolGroups, "poolGroups");
+    const [calibrationGroups, poolGroups] = labelsTogether([[xCal, options.calibrationGroups, "calibrationGroups"], [xPool, options.poolGroups, "poolGroups"]]);
     const groupsGiven = [calibrationGroups, poolGroups].map((g) => g !== undefined && g !== null && Array.from(g).length > 0);
     if (groupsGiven[0] !== groupsGiven[1]) throw selectionError("patworks:modelSelection:ReferenceGroups", "Supply specimen IDs for both the calibration and candidate rows.");
     const grouped = groupsGiven[0];

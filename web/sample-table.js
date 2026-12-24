@@ -10,13 +10,14 @@
 //   type     "number" (missing: NaN), "text" (missing: null) or "time"
 //            (milliseconds, missing: NaN)
 //   text     of a time column: the entries as they were written; of a number
-//            column with decimals too, when its file says it ("1.10", not 1.1)
+//            column too, when its file writes one of them otherwise than the
+//            number is ("10.0", not 10), or with decimals ("1.10", not 1.1)
 //   zone     of a time column: "given", or "none" (a clock reading, stored
 //            as if UTC and never compared with a time that has a zone)
 // Everything in it is frozen, plain lists included: a function that reads it
 // after a wait reads what it was given.
 
-import { nameAndUnit, namesIds, readTime, sampleColumns, textColumns } from "./csv.js";
+import { nameAndUnit, namesIds, numberTwice, readTime, sampleColumns, textColumns } from "./csv.js";
 
 class SampleError extends Error {
   constructor(code, message, details) {
@@ -34,6 +35,17 @@ export const isMissing = (value) => value === null || value === undefined || Num
 
 /** The entry of a column at row `i` as text, "" when missing: a time as it was written, and a number as its file has it ("1.10", not "1.1") where the column says so. */
 export const entryText = ({ values, text }, i) => (isMissing(values[i]) ? "" : (text?.[i] ?? String(values[i])));
+
+/**
+ * The entries of number columns beside each other, as they are written. A
+ * column that does not know how takes the words of the others for the same
+ * number ("10.0" for 10), and its own where they have none.
+ */
+export function entriesTogether(columns) {
+  const words = new Map();
+  for (const { values, text } of columns) text?.forEach((entry, i) => (entry === String(values[i]) || !words.has(values[i])) && words.set(values[i], entry));
+  return columns.map((column) => column.values.map((v, i) => (column.text || isMissing(v) ? entryText(column, i) : (words.get(v) ?? String(v)))));
+}
 
 /**
  * The entry of a column at row `i` as a label: its text, but a moment has one
@@ -338,10 +350,13 @@ export function joined(given, key, own, ids, theirs = null) {
  * order, then the new ones; missing where a dataset has no such column. A
  * column stays what it is when all agree (one without any entry agrees with
  * all); otherwise, and for times with and without a zone, it becomes text.
+ * Whole numbers that do not know how they were written take the words of the
+ * other datasets for them. Gives { table, notes }: the columns in which one
+ * number is written in two ways, but not that of the groups (`groupName`).
  */
-export function stackTables(parts, ids) {
+export function stackTables(parts, ids, groupName) {
   const names = [...new Set(parts.flatMap(({ table }) => table?.names ?? []))];
-  if (!names.length) return null;
+  if (!names.length) return { table: null, notes: [] };
   const columns = names.map((name) => {
     const pieces = parts.map(({ table, rows }) => ({ rows, column: table?.columns.find((column) => column.name === name) ?? null }));
     const present = pieces.flatMap(({ column }) => (column ? [column] : []));
@@ -353,14 +368,17 @@ export function stackTables(parts, ids) {
     const values = [];
     // (Numbers with decimals that do not say how they were written leave none for the others.)
     const text = type === "time" || (type === "number" && present.some((column) => column.text) && present.every((column) => column.text || column.values.every((v) => isMissing(v) || Number.isInteger(v)))) ? [] : null;
+    const entries = type === "number" && text ? entriesTogether(present) : null;
     for (const { column, rows } of pieces) {
+      const own = column && entries?.[present.indexOf(column)];
       for (let i = 0; i < rows; i++) {
         const missing = !column || isMissing(column.values[i]);
         values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? entryText(column, i) : column.values[i]);
-        text?.push(missing ? "" : entryText(column, i));
+        text?.push(missing ? "" : (own?.[i] ?? entryText(column, i)));
       }
     }
     return frozenColumn({ name, type, unit: units[0] ?? "", values, text, zone });
   });
-  return new SampleTable(ids, columns);
+  const notes = columns.flatMap(({ name, type, values, text }) => (type === "number" && text && name !== groupName && numberTwice(name, values, text)) || []);
+  return { table: new SampleTable(ids, columns), notes };
 }

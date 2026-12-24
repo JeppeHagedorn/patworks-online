@@ -57,6 +57,11 @@ const refused = (what, run, code, ...words) => {
   const error = caught(run);
   check(what, error.code === code && error instanceof pw.PatworksError && words.every((word) => error.message.includes(word)), `${error.code}: ${error.message}`);
 };
+/** The same of a call that gives a promise. */
+const refusedLater = async (what, run, code, ...words) => {
+  const error = await run().then(() => ({ code: "no error" }), (e) => e);
+  refused(what, () => { throw error; }, code, ...words);
+};
 const columnsOf = (dataset) => dataset.samples?.columns.map(({ name, type, values }) => ({ name, type, values })) ?? null;
 
 console.log("\nPATworks' own values\n");
@@ -512,6 +517,50 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
     same(`toCSV(): the lots are written once, after ${what}`, [written[0], written.slice(1).map((line) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)[3])], ["id,role,Op,Lot,1,2", lots]);
   }
   same("... but another column of that name is kept", toCSV(new pw.Dataset({ ...numbered, groups: ["1.9", "1.1", "1.8", "1.11"], groupName: "Lot" }), { samples: true }).split("\n")[0], "id,role,Lot_1,Op,Lot,1,2");
+  same("... after withGroups() under a name that fromCSV does not read as groups: under it and as group", [toCSV(twins.withGroups("Op"), { samples: true }), toCSV(fromTable("SampleID,Dose,1,2\na,20.5,1,2\nb,10.0,1,3\n").withGroups("Dose"), { samples: true })].map((text) => text.split("\n").slice(0, 2)), [["id,role,Lot,Op,group,1,2,3", "s0,calibration,1.1,k,k,3,0,0"], ["id,role,Dose,group,1,2", "a,calibration,20.5,20.5,1,2"]]);
+  same("a file with decimal commas: withGroups() has the point, { group } the comma", [fromTable(lotsIn(given, ";", ",")).withGroups("Lot"), commas].map((d) => d.groups), [given, given.map((lot) => lot.replace(".", ","))]);
+  // Doses of two files: what an entry is called does not hang on the other entries of its file.
+  let seed = 1;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const doses = (id, list, more = {}) => fromCSV(`id,role,Dose,y (%),1,2,3,4,5,6\n${list.flatMap((dose) => [dose, dose, dose]).map((dose, i) => { const y = random(); return [`${id}${i}`, "calibration", dose, y, ...[1, 2, 3, 4, 5, 6].map((j) => y * j + Number(dose) * Math.sin(j) * 0.3 + random() * 0.05)].join(","); }).join("\n")}\n`, { samples: true, response: "y", ...more });
+  const [first, second, other] = [doses("a", ["10.0", "12.5", "20.0"]), doses("b", ["10.0", "20.0", "30.0"]), doses("c", ["30.0", "40.0"])];
+  const grouped = [first, second].map((d) => d.withGroups("Dose"));
+  same("two files: the dose 10.0 has one name, beside 12.5 or not", [...grouped.map((d) => d.groupNames()), stack([first, second]).withGroups("Dose").groupNames(), stack(grouped).groupNames(), stack([first, second]).average({ by: "Dose" }).ids], [["10.0", "12.5", "20.0"], ["10.0", "20.0", "30.0"], ...Array(3).fill(["10.0", "12.5", "20.0", "30.0"])]);
+  same("... as with { group }, and whole numbers are as they are", [doses("a", ["10.0", "20.0"]).withGroups("Dose").groups, doses("a", ["10", "20"]).withGroups("Dose").groupNames(), doses("a", ["10", "20"]).column("Dose").text(0), names(doses("a", ["1e1", "+20"]).withGroups("Dose").groups)], [doses("a", ["10.0", "20.0"], { group: "Dose" }).groups, ["10", "20"], "10", ["+20", "1e1"]]);
+  const oneLV = () => pw.pipeline(pw.pls({ components: 1 }));
+  const byDose = await pw.crossValidate(oneLV(), stack([first, second]).withGroups("Dose"), { method: "groups" });
+  same("... and lies in one fold", new Set([0, 1, 2, 9, 10, 11].map((row) => byDose.foldIds[row])).size, 1);
+  const centred = await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 1 })).fit(grouped[0]);
+  same("... which groupCenterStep() of the first file knows in the second", (await centred.predict(grouped[1].take([0, 3]))).values.length, 2);
+  centred.dispose();
+  // One side does not know how its numbers were written, or has whole numbers only: they are the same numbers.
+  const whole = doses("d", ["10", "50"]);
+  const typedDoses = new pw.Dataset({ ...whole, samples: [{ name: "Dose", values: whole.column("Dose").values }] });
+  same("stack(): whole numbers beside 10.0 are that entry, in any order", [[first, whole], [whole, first], [first, typedDoses]].map((parts) => stack(parts).withGroups("Dose").groupNames()), Array(3).fill(["10.0", "12.5", "20.0", "50"]));
+  same("... which needs no note", [stack([first, whole]), stack([first, second]), stack([whole, other])].map((d) => d.source.notes), [undefined, undefined, undefined]);
+  same("... where the others write it in two ways, the plain one", stack([doses("a", ["10.0", "10", "12.5"]), typedDoses]).column("Dose").text(9), "10");
+  const twoWays = [first, doses("e", ["10", "15.5"])];
+  check("... one number that two files write in two ways is said", [stack(twoWays).source.notes].every((notes) => notes?.length === 1 && /^Dose is read as numbers, so "10\.0" and "10" are one entry for where\(\) and sortBy\(\), but two as groups/.test(notes[0])), said(stack(twoWays).source.notes));
+  const stackedGroups = (...parts) => stack(parts).source.notes;
+  const inTwoWays = (a, b) => [`The groups (Dose) "${a}" and "${b}" are one number, written in two ways, and stay two groups; if they are one, write them alike in the files.`];
+  same("... as the groups too: known on both sides or on one, and a decimal comma beside withGroups()", [stackedGroups(...twoWays.map((d) => d.withGroups("Dose"))), stackedGroups(grouped[0], whole.withGroups("Dose")), stackedGroups(...[{ group: "Dose" }, {}].map((more, k) => fromTable(`SampleID;Dose;1;2\nr${k};1,10;0,5;1\n`, more)).map((d, k) => (k ? d.withGroups("Dose") : d)))], [inTwoWays("10.0", "10"), inTwoWays("10.0", "10"), inTwoWays("1,10", "1.10")]);
+  same("... not of groups that agree, that are names, or that one of the two tells apart", [stackedGroups(...grouped), stackedGroups(...["R1", "R2"].map((lot, k) => made([[1, 2]], { ids: [`n${k}`], groups: [lot], groupName: "Lot" }))), stackedGroups(twins.withGroups("Lot"), fromTable("SampleID,Lot,Op,1,2,3\nz,1.10,k,1,2,3\n").withGroups("Lot"))], [undefined, undefined, undefined]);
+  for (const [what, groups, a, b] of [["written alike", "Dose", first, second], ["10.0 and 10", "Dose", first, whole], ["10 and 10.0", "Dose", whole, first], ["as the groups", true, grouped[0], whole.withGroups("Dose")], ["the groups by name", "Dose", grouped[0], typedDoses]])
+    await refusedLater(`splitConformal(): a dose in training and calibration, ${what}`, () => pw.splitConformal(oneLV(), { groups }).fitCalibration(a, b), "GROUP_LEAKAGE", "disjoint");
+  const conformal = await pw.splitConformal(oneLV(), { groups: "Dose" }).fitCalibration(first, other);
+  check("... other doses are taken", conformal);
+  conformal.dispose();
+  const bottles = (id, list) => fromTable(`SampleID,Bottle,1,2,3\n${list.map((bottle, i) => `${id}${i},${bottle},${i + 1},${(i * i) % 5},${(i * 3) % 4}`).join("\n")}\n`);
+  const next = (pool, more) => pw.nextReferenceSample(bottles("a", ["1.1", "1.2", "2.0", "2.1"]), [0.11, 0.12, 0.2, 0.21], pool, pool.ids.map((_, i) => 0.3 + i / 10), { calibrationGroups: "Bottle", poolGroups: "Bottle", ...more });
+  same("nextReferenceSample(): bottles 1.1 and 3.0, or 3", [(await next(bottles("c", ["3.0", "4.0", "5.0"]))).selectedId, (await next(bottles("c", ["3", "4", "5"]))).selectedId], ["3.0", "3"]);
+  for (const pool of [["2.0", "4.0"], ["2", "4"]]) await refusedLater(`... bottle ${pool[0]} is in both`, () => next(bottles("c", pool)), "INVALID_LABELS", "cannot appear in both");
+  await refusedLater("... text and numbers are still refused", () => next(bottles("c", ["3", "4"]), { calibrationGroups: ["w", "x", "y", "z"] }), "INVALID_LABELS", "Use numeric IDs or text IDs");
+  await refusedLater("kernelTwoSampleTest(): a specimen in both", () => pw.kernelTwoSampleTest(first, whole, { referenceSpecimenIds: "Dose", newSpecimenIds: "Dose", numPermutations: 0 }), "INVALID_LABELS", "occurs in both populations (10.0)");
+  // A number finds by value, also when the numbers are the groups or classes by now.
+  const mixedDoses = fromTable("SampleID,Dose,1,2\ns1,20.5,1,2\ns2,30.0,1,3\ns3,30,2,2\ns4,20.50,2,5\n");
+  same("where() with a number, before and after withGroups()", [mixedDoses, mixedDoses.withGroups("Dose"), new pw.Dataset({ ...mixedDoses, classes: mixedDoses.withGroups("Dose").groups, className: "Dose" })].map((d) => [d.where("Dose", 30).ids, d.where("Dose", [20.5, 7]).ids]), Array(3).fill([["s2", "s3"], ["s1", "s4"]]));
+  same("... all written 30.0, and in a file with decimal commas", [fromTable("SampleID,Dose,1,2\ns1,20.5,1,2\ns2,30.0,1,3\n").withGroups("Dose").where("Dose", 30).ids, commas.where("Lot", 1.1).groups], [["s2"], ["1,10"]]);
+  same("... text finds the name, and codes stay text", [mixedDoses.withGroups("Dose").where("Dose", "30").ids, caught(() => made([[1, 2]], { samples: [{ name: "Code", values: ["007"] }] }).withGroups("Code").where("Code", 7)).code], [["s3"], "EMPTY"]);
   refused("withClasses(): an amount is no class", () => pw.datasets.withClasses(numbered, "Lot"), "INVALID_LABELS", "whole numbers");
   // Where 1.1 may have been 1.10, labels have no order: numbers of a script, or changed by one, and numbers a workbook holds.
   const typed = made(given.map((_, i) => [i, i]), { samples: [{ name: "Lot", values: given.map(Number) }] });
@@ -647,15 +696,13 @@ console.log("\nThe keys of join(), drawn at random against a model of the rule\n
     if (there.every((cell) => /^-?\d+(\.\d+)?$/.test(cell))) return "number";
     return there.every(moment) && new Set(there.map((cell) => moment(cell).split(" ")[0])).size === 1 ? "time" : "text";
   };
-  /** Does a column of numbers keep how its file writes them? Where one has decimals. */
-  const written = (cells) => cells.some((cell) => !Number.isInteger(Number(cell)));
   const asTime = (cells) => (kindOf(cells) === "time" && cells.some((cell) => cell !== "") ? "time" : "text");
   const table = (cells, more, marks) => pw.datasets.fromTable(`SampleID,Key${marks ? ",B" : ""},1,2\n${cells.map((cell, i) => `r${i},${cell}${marks ? `,b${i}` : ""},1,2`).join("\n")}\n`, more);
   const withMarks = (d, cells) => d.withSamples([{ name: "B", values: cells.map((_, i) => `b${i}`) }]);
   const blank = (cells) => made(cells.map((_, i) => [i, i]));
   /** Ways to hold a column in a dataset: what the model is told ({ type, label, cells as they are written }) and the dataset; null where a way cannot hold it. */
   const HELD = {
-    "read by fromTable": (cells) => { const type = kindOf(cells); return { type, cells: type === "number" && !written(cells) ? cells.map((cell) => (cell === "" ? "" : String(Number(cell)))) : cells, make: () => table(cells, {}) }; },
+    "read by fromTable": (cells) => ({ type: kindOf(cells), cells, make: () => table(cells, {}) }),
     "text of a script": (cells) => ({ type: "text", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "text", values: cells.map((cell) => cell || null) }]) }),
     "numbers of a script": (cells) => (kindOf(cells) === "number" ? { type: "number", cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => blank(cells).withSamples([{ name: "Key", type: "number", values: cells.map((cell) => (cell === "" ? NaN : Number(cell))) }]) } : null),
     "times of a script": (cells) => (asTime(cells) === "time" ? { type: "time", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "time", values: cells }]) } : null),

@@ -5150,17 +5150,21 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   every entry is a date or a date and time as `2026-01-31 14:05`, all with a
   time zone or all without; otherwise `text`, `31/01/2026` included. Empty,
   `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
-  text. A time is milliseconds. Times, and numbers with decimals, also keep the
-  entries as the file has them, in `text` (`1.10`, which as a number is 1.1):
-  wherever such a column gives labels, they are these.
+  text. A time is milliseconds. Times also keep the entries as the file has
+  them, in `text`, and so do numbers when one of them has decimals or is not
+  written as its number is (`1.10`, which is 1.1; `10.0`, which is 10): wherever
+  such a column gives labels, they are these, with a decimal point.
   A time without a zone is a clock reading, never converted; `source.notes` says so
   when a column mixes both and is therefore text, and when two entries of a
   number column (lots `1.1` and `1.10`; amounts `20.5` and `20.50`) are one
   number: one entry for `where` and `sortBy`, two as groups and for `average`.
 - **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`;
   `text(i)` is the entry of row `i` as it is written. It looks at the groups
-  (by `groupName`), the classes, `samples`, then `id` and `role`. The unit may be left out when only one column has the name.
-  Otherwise `NO_COLUMN`, which lists the columns.
+  (by `groupName`), the classes, `samples`, then `id` and `role`. The unit may
+  be left out when only one column has the name. Of groups and classes the
+  values are the names: after `withGroups("Dose")` they are text as soon as one
+  entry is written like `20.0`, so take the numbers before (a sum of text joins
+  it). Otherwise `NO_COLUMN`, which lists the columns.
 - **`data.withSamples(columns)`** adds columns `{ name, values, unit, type }`,
   one value per row: numbers and booleans, text, or dates (`type: "time"` reads
   text). A name that is there is `COLUMN_EXISTS` unless `{ replace: true }`.
@@ -5178,9 +5182,21 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
   per-batch scores read. The groups that were there stay as a column. Two
   entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
-  Groups made of numbers with decimals are named as the file has them, as with
-  `{ group: "Lot" }`: lots `1.1` and `1.10` are two. Only where that is not
-  known (numbers of a script, or that Excel holds) is `1.10` the group `1.1`.
+  Groups made of numbers are named as the file has them: lots `1.1` and `1.10`
+  are two, and a dose `10.0` is `10.0` in every file that writes it so. Only
+  where that is not known (numbers of a script, or that Excel holds) is `1.10`
+  the group `1.1`. The names have a decimal point; `{ group: "Lot" }` keeps the
+  comma of a file with decimal commas (`1,10`), so read all files that belong
+  together in one of the two ways.
+- **One number, written in two ways** in two files (`10.0` and `10`). `stack`
+  says so in `source.notes`, as reading does within a file: one entry for
+  `where` and `sortBy`, two groups. A side that does not know how its numbers
+  were written, or has only plain whole numbers, takes the words of the other:
+  in `stack`, in `splitConformal`, `nextReferenceSample` and
+  `kernelTwoSampleTest` 10 is then the entry `10.0`. Groups that are made
+  already keep their names in `stack`, which says when two of them are one
+  number (`1,10` beside `1.10` too): stack first, then `withGroups`. `groupCenterStep()`
+  compares names: a model of `10.0` refuses a row of the group `10`.
   Groups are text, so `bootstrapPLS` and other methods that go through them in
   order take `"10"` before `"2"`; the name of a column of whole numbers goes
   by value, and the same seed then draws other rows.
@@ -5242,6 +5258,9 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
   of a list, or for which a function `(value, { id, position, text })` is true:
   `where("Lot", (_, { text }) => text === "1.10")` tells `1.10` from `1.1`.
+  A number finds by value, also when the numbers are the groups by now:
+  `where("Dose", 30)` has the rows `30` and `30.0`, `where("Dose", "30")` then
+  only the first.
   No row is `EMPTY`: a dataset has at least one.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
@@ -5260,10 +5279,12 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
   that would read as another column, with or without its unit, gets a new name
-  (`Batch_1`). The column that the groups or classes were made of is written
-  once, under their name and as they are named. Numbers with decimals are
-  written as the file had them (`1.10`). Without the option the file is as
-  before.
+  (`Batch_1`). Groups are headed by their name where `fromCSV` reads it as one
+  of groups (group, batch, run, lot), classes too (class, classe, category,
+  label), and the column they were made of is then written once, as they are
+  named. Otherwise it stands under its own name, and again as `group` or
+  `class`: `Dose` and `group` after `withGroups("Dose")`. Numbers are written as
+  the file had them (`1.10`, `10.0`). Without the option the file is as before.
 - The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
   leaves it out, so that no row gets another row's entries, and everything in
   it is frozen. A dataset without such columns has `samples: null` and no
