@@ -50,10 +50,9 @@ and only then publishes it; pull requests run the same checks without
 publishing. A separate job runs the glucose check on the same build, with the
 data from the public PATworks repository. Another runs the core of the page
 (start, beer numbers, save and open, blind mode, layout at 768 and 1024 px)
-in Playwright's WebKit. Its first run failed nine layout checks (corrected
-since) and it has not been seen to pass yet, so publishing
-does not wait for it (a failure marks the run red, and a later push waits up
-to 10 minutes for the job to end); and WebKit on a Linux runner is not Safari on an iPad,
+in Playwright's WebKit, and one more what crosses on the page (a press and a
+result, a lock and a fit) and what a locked study opens with. Publishing waits
+for these two as well, but not for the glucose check. WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI

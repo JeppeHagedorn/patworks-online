@@ -1,9 +1,11 @@
 # Builds the WebAssembly module from source, runs every check on that build,
-# and only then publishes web/ to GitHub Pages: what is served is what was
-# tested. Pull requests run the checks without deploying. The glucose study
-# (handoff Appendix A3) is checked on the same build in a separate job, with
-# the data from the public PATworks repository; it does not hold up a deploy.
-# Neither does the core of the page in WebKit (see the job `webkit`).
+# in Chromium and then in WebKit, the engine Safari is built on (the jobs
+# `webkit` and `webkit-turns`), and only when all of them pass publishes web/
+# to GitHub Pages: what is served is what was tested. Pull requests, if there
+# are any, run the checks without deploying. The glucose study (handoff
+# Appendix A3) is checked on the same build in a separate job, with the data
+# from the public PATworks repository; it is the only one that does not hold
+# up a deploy.
 # Pushes to main run this only when they touch the paths listed below.
 name: Test and deploy page
 
@@ -242,14 +244,11 @@ jobs:
   # Playwright's own WebKit build on Linux, not Safari on an iPad: fonts,
   # keyboard, downloads, memory and the Home Screen differ there, and only an
   # iPad can show them. Its first run found nine layout faults (corrected
-  # since, and looked for in Chromium too, see check_page_core), but it has not
-  # been seen to pass: until it has a few times, `deploy` does not
-  # wait for it (it needs only `test`), and a failure here does not stop this
-  # push from being published. It does mark the run, and a pull request, red:
-  # that is meant, so that it is seen. And the run lasts until this job ends,
-  # so the next push of the same branch (`concurrency` above) waits for it;
-  # hence a short limit for each check (in Chromium the two take about three minutes).
-  # Once it is known to be steady, add `webkit` to the `needs` of `deploy`.
+  # since, and looked for in Chromium too, see check_page_core). It and
+  # `webkit-turns` passed in the four runs of main before this was written, so
+  # `deploy` waits for both: a page that fails here is not published. The next push of the same branch
+  # (`concurrency` above) waits for it too; hence a short limit for each check
+  # (in Chromium the two take about three minutes).
   webkit:
     needs: test
     runs-on: ubuntu-latest
@@ -309,7 +308,7 @@ jobs:
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, webkit, webkit-turns]
     runs-on: ubuntu-latest
     permissions:
       pages: write
