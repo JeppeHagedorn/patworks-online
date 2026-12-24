@@ -97,6 +97,9 @@ const SINCE = {
   // The page in stages:
   start: "begins with bindStages",
   bindStages: "new: loads stages.js for an address that names a stage",
+  lockSeen: "new: the lock in the log, read once",
+  lockedModel: "new: which model was locked last",
+  stageFacts: "new: what the list of the stages and the bar say",
   stagesHost: "new: what stages.js does through the page",
   stages: "new",
   stagesLoading: "new",

@@ -26,7 +26,7 @@ import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
 import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 import { COPIED_BUDGET, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
 import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
-import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, testHidden } from "./locked-model.js";
+import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, lockAmong, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, shownEntries, testHidden } from "./locked-model.js";
 import { ask, blindLogText, connectLogViews, kB, logCsv, removeCopiedEntries, showStorageWarning, sizeOf, summaryGain, updateBlind } from "./log-views.js";
 import { NOT_STORED, OUTDATED, checkInvariant, checkShownModel, cleanExcluded, connectCuration, curationEntries, curationKey, curationLogText, curationStatus, decidedHere, decisionModel, excludeRange, excludeSample, excludedIdsOf, exclusionOf, focusLater, followLog, followStorage, invariantChecks, loadCuration, modelFollowsLog, notStored, putRefusedInSplit, putRequestedCuration, putStorageChangedWhileOpening, quoted, refusedInSplit, requestedCuration, restoreSample, setOptions, storageChangedWhileOpening, testSeen, updateCuration } from "./curation.js";
 
@@ -7610,10 +7610,57 @@ function bindStages() {
   addEventListener("hashchange", load);
   load();
 }
+let lockSeen = []; // the log, and the lock in it (a log can have thousands of entries)
+/** Which model was locked last here: "this" one, an "other", one the log no longer names ("earlier"), or "". */
+function lockedModel() {
+  if (lockSeen[0] !== state.exposures) lockSeen = [state.exposures, lockAmong(state.exposures, shownEntries(state.exposures))?.key ?? (lockedHere(state.exposures) ? null : "")];
+  const [, key] = lockSeen;
+  return key === null ? "earlier" : key && (sameModelKey(key, modelKey()) ? "this" : "other");
+}
+/** What the list of the stages and the bar say (stageStatus in stages.js): what the page and its cards say, read from them. */
+function stageFacts() {
+  const shown = result && displayed();
+  const notFitted = Boolean(study) && !computing && revision !== (result?.request?.revision ?? 0);
+  const visible = (id) => Boolean($(id)) && !$(id).hidden;
+  const card = (stop, box, old) => (!$(stop).disabled ? "running" : !visible(box) ? "" : old ? "old" : "done");
+  const lv = result?.pls.numComponents;
+  const model = !result ? "" : isRecipeModel(shown.model) ? MODEL_NAMES[shown.model] : `${MODEL_NAMES[shown.model ?? "pls"]}, ${short(lv, shown.model ?? "pls")}`;
+  const hidden = testHidden();
+  const ranges = shown ? shownCuration(shown).excludedRanges.length : 0;
+  const whole = shown && shown.from === study.axis[0] && shown.to === study.axis[study.axis.length - 1];
+  const lock = result && hasTest() && !hidden ? lockedModel() : "";
+  // The errors are copies of the tiles: what a tile hides, the bar cannot show.
+  const tiles = classMode() ? [["Bal. acc. CV", "ctile-cv-ba"], ["Bal. acc. test", "ctile-test-ba"]] : [["RMSEC", "tile-rmsec"], ["RMSECV", "tile-rmsecv"], ["RMSEP", "tile-rmsep"]];
+  const [words, message] =
+    visible("outdated") ? ["Updated in another tab", "outdated"]
+    : $("app").classList.contains("stale") ? ["Fitting…"]
+    : notFitted ? ["The last change was not fitted.", visible("error") ? "error" : visible("batch-refusal") ? "batch-refusal" : null]
+    : visible("storage-warning") ? ["A message about storage", "storage-warning"]
+    : result && hasTest() && hidden ? ["Test results hidden"]
+    : lock === "this" ? ["Locked"]
+    : [""];
+  return {
+    spectra: study ? study.cal.ids.length + study.test.ids.length : 0,
+    excluded: state.excluded.length,
+    notFitted,
+    model,
+    design: !result ? "" : capitalised(shown.batch?.whole || shown.cvMethod === "loo" ? cvLabel(shown) : `${result.cv.numFolds} ${cvLabel(shown)}`),
+    chain: !result || chainOf(shown).raw ? "" : chainOf(shown).text,
+    window: !shown || (whole && !ranges) ? "" : `${axisRange(shown.from, shown.to)}${ranges ? `, ${ranges} out` : ""}`,
+    intervals: card("ipls-stop", "ipls-result", $("check-ipls").classList.contains("stale")),
+    comparison: card("grid-stop", "grid-result", $("check-grid").classList.contains("stale")),
+    transfer: card("transfer-stop", "transfer-result", visible("transfer-stale")),
+    splitWaits: visible("split-apply"),
+    test: !study || !hasTest() ? "none" : hidden ? "hidden" : "shown",
+    lock,
+    bar: { values: [["Model", model || "–"], ...tiles.map(([name, id]) => [name, $(id).textContent])], words, message, lock: !outdated && visible("reveal") },
+  };
+}
 /** What stages.js reads from and does through the page. */
 function stagesHost() {
   return {
     classes: () => Boolean(result) && classMode(),
+    facts: stageFacts,
     /** Open or close the Calibration and test card; whether it was not so already. */
     showSplit: (open) => {
       const changes = $("split-card").hidden === open;

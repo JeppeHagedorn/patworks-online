@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
 import { idle, openSpectra } from "./saved_analyses.mjs";
 import { CHANGES, movedByResults, pressWhile } from "./presses.mjs";
-import { STAGES as LISTED, emptyStages, stageOf } from "../web/stages.js";
+import { STAGES as LISTED, emptyStages, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7);
 let failures = 0;
@@ -197,8 +197,8 @@ section("the address decides", async () => {
   const page = await opened("/?lv=4&view=stages");
   await page.locator("#stage-nav").waitFor({ timeout: 30000 });
   check("?view=stages opens Data, and the address says so", await where(page), ["stages", "data", "Data", "#stage=data", "?lv=4#stage=data"]);
-  const names = await page.evaluate(() => [document.getElementById("stage-nav").getAttribute("aria-label"), [...document.querySelectorAll("#stage-nav li a")].map((link) => link.textContent)]);
-  check("a list of links named Stages, numbered but for Transfer", names, ["Stages", ["1 Data", "2 Explore", "3 Splits", "4 Preprocess", "5 Select", "6 Model", "7 Compare", "8 Validate", "9 Predict & monitor", "Transfer"]]);
+  const names = await page.evaluate(() => [document.getElementById("stage-nav").getAttribute("aria-label"), [...document.querySelectorAll("#stage-nav li b")].map((name) => name.textContent)]);
+  check("a list of links named Stages, numbered but for Transfer", names, ["Stages", ["1 Data", "2 Explore", "3 Splits", "4 Preprocess", "5 Select", "6 Model", "7 Compare", "8 Validate", "9 Predict", "Transfer"]]);
   await page.evaluate(() => scrollTo(0, 60));
   await page.waitForTimeout(100);
   await page.tap('#stage-nav li a[href="#stage=model"]');
@@ -309,6 +309,121 @@ section("a study of one's own, and stage 9", async () => {
   await page.context().close();
 });
 
+section("what the list says of each stage", async () => {
+  // One case per cell of the table in the design: a study as it opens, and what one fact changes.
+  const facts = { spectra: 60, excluded: 0, notFitted: false, model: "PLS, 7 LV", design: "5 venetian blinds", chain: "SNV", window: "", intervals: "", comparison: "", transfer: "", splitWaits: false, test: "shown", lock: "" };
+  const says = (change = {}) => Object.fromEntries(Object.entries(stageStatus({ ...facts, ...change })).map(([id, { state, text }]) => [id, `${state}: ${text}`]));
+  const usual = says();
+  check("a study as it opens", usual, {
+    data: "done: 60 spectra", explore: "none: Optional", splits: "done: 5 venetian blinds", preprocess: "done: SNV", select: "skipped: All variables", model: "done: PLS, 7 LV",
+    compare: "none: Optional", validate: "none: Not locked", predict: "none: On its own page", transfer: "none: Optional",
+  });
+  check("the list has a word on each", Object.keys(usual), STAGES.filter((id) => id !== "code"));
+  const changed = (change) => Object.entries(says(change)).filter(([id, text]) => usual[id] !== text).map(([id, text]) => `${id} ${text}`);
+  const cases = [
+    [{ excluded: 2 }, ["data done: 60 spectra, 2 out"]],
+    [{ spectra: 0, model: "", test: "none" }, ["data none: ", "splits none: ", "preprocess none: ", "model none: ", "validate none: No test set"]],
+    [{ notFitted: true }, ["splits old: Not fitted", "preprocess old: Not fitted", "model old: Not fitted"]],
+    [{ notFitted: true, model: "" }, ["splits old: Not fitted", "preprocess old: Not fitted", "model old: Not fitted"]],
+    [{ splitWaits: true }, ["splits waits: A split to apply"]],
+    [{ chain: "" }, ["preprocess skipped: Raw spectra"]],
+    [{ window: "1100–2250 nm" }, ["select done: 1100–2250 nm"]],
+    [{ intervals: "running" }, ["select waits: Running…"]],
+    [{ intervals: "done" }, []],
+    [{ intervals: "old", window: "1100–2250 nm" }, ["select old: Out of date"]],
+    [{ comparison: "running" }, ["compare waits: Running…"]],
+    [{ comparison: "done" }, ["compare done: Compared"]],
+    [{ comparison: "old" }, ["compare old: Out of date"]],
+    [{ lock: "this" }, ["validate done: Locked"]],
+    [{ lock: "other" }, ["validate old: Another was locked"]],
+    [{ lock: "earlier" }, ["validate none: Locked earlier"]],
+    [{ test: "hidden" }, ["validate none: Test set hidden"]],
+    [{ test: "none" }, ["validate none: No test set"]],
+    [{ transfer: "running" }, ["transfer waits: Running…"]],
+    [{ transfer: "done" }, ["transfer done: Transferred"]],
+    [{ transfer: "old" }, ["transfer old: Out of date"]],
+  ];
+  check(`${cases.length} changes, each in its stage only`, cases.map(([change]) => changed(change)), cases.map(([, words]) => words));
+  const spoken = (change, id) => spokenStatus(id, stageStatus({ ...facts, ...change })[id]);
+  check("as a screen reader says it", [spoken({ lock: "this" }, "validate"), spoken({ lock: "other" }, "validate"), spoken({ comparison: "old" }, "compare"), spoken({}, "select"), spoken({}, "explore"), spoken({ model: "" }, "model")], ["validate: Locked, done", "validate: Another was locked, out of date", "compare: Out of date", "select: All variables, skipped", "explore: Optional", "model: not started"]);
+});
+
+section("the list and the bar say what the cards say", async () => {
+  const page = await openedAt("model", {}, "/?lv=4&blind=1");
+  /** What a stage says of itself, as it is spoken; the bar; and the tiles it copies. */
+  const says = (id) => page.evaluate((stage) => document.querySelector(`#stage-nav li a[href="#stage=${stage}"]`).getAttribute("aria-label"), id);
+  const bar = () => page.evaluate(() => [...[...document.querySelectorAll("#model-bar .bar-value")].map((value) => value.textContent), document.getElementById("bar-says").textContent + document.getElementById("bar-message").textContent, document.getElementById("bar-lock").checkVisibility()]);
+  const tiles = (ids) => page.evaluate((list) => list.map((id) => document.getElementById(id).textContent), ids);
+  const regression = ["tile-rmsec", "tile-rmsecv", "tile-rmsep"];
+  const entries = () => page.evaluate(() => globalThis.patworksPage.state().exposures.length);
+  const waitFor = (id, text) => page.waitForFunction(([stage, words]) => document.querySelector(`#stage-nav li a[href="#stage=${stage}"] .stage-says`).textContent === words, [id, text], { timeout: 60000 });
+  check("blind: the bar has the tiles' texts, and Lock…", [await bar(), (await tiles(regression))[2], await says("validate")], [["PLS, 4 LV", ...(await tiles(regression)), "Test results hidden", true], "hidden", "8 Validate: Test set hidden"]);
+  const before = await entries();
+  await page.tap("#bar-lock");
+  await at(page, "validate");
+  await page.waitForFunction(() => document.activeElement?.id === "reveal", null, { timeout: 5000 });
+  check("Lock… goes to the button that locks, and locks nothing", [await entries() - before, (await bar())[3], await page.evaluate(() => { const box = document.getElementById("reveal").getBoundingClientRect(); return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.id; })], [0, "hidden", "reveal"]);
+  await page.tap("#reveal");
+  await waitFor("validate", "Locked");
+  const locked = await bar();
+  check("locked: the test error is in tile and bar, and the lock in list and bar", [locked, Number(locked[3]) > 0, await says("validate")], [["PLS, 4 LV", ...(await tiles(regression)), "Locked", false], true, "8 Validate: Locked, done"]);
+  await chosen(page, "lv", "5");
+  await waitFor("validate", "Another was locked");
+  check("another number of components: another model was locked", [await bar(), await says("validate"), await says("model")], [["PLS, 5 LV", ...(await tiles(regression)), "", false], "8 Validate: Another was locked, out of date", "6 Model: PLS, 5 LV, done"]);
+  const groups = () => page.evaluate(() => [...document.querySelectorAll("#stage-nav .stage-groups a")].filter((tab) => tab.querySelector("i").textContent === "!").map((tab) => tab.getAttribute("aria-label")));
+  check("upright, its group has the mark too", await groups(), ["Judge, out of date"]);
+
+  // A fit that takes a moment, and one that fails.
+  await page.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await page.evaluate(() => ((document.getElementById("pre-filter").value = "sg1"), document.getElementById("pre-filter").dispatchEvent(new Event("change", { bubbles: true }))));
+  await page.waitForFunction(() => document.getElementById("bar-says").textContent === "Fitting…", null, { timeout: 5000 });
+  check("while a model is fitted the bar says so, and the list is of the model on screen", [(await bar()).slice(0, 2), await says("preprocess")], [["PLS, 5 LV", (await tiles(regression))[0]], "4 Preprocess: SNV, done"]);
+  await page.evaluate(() => globalThis.patworksPage.slowWorker());
+  await idle(page);
+  check("and then not any more", [(await bar())[4], /^4 Preprocess: SNV, .*, done$/.test(await says("preprocess"))], ["", true]);
+  await page.evaluate(() => globalThis.patworksPage.slowWorker({ delay: 1500, watchdog: 200 }));
+  await page.evaluate(() => ((document.getElementById("lv").value = "6"), document.getElementById("lv").dispatchEvent(new Event("change", { bubbles: true }))));
+  await waitFor("model", "Not fitted");
+  await page.evaluate(() => globalThis.patworksPage.slowWorker());
+  check("a fit that failed: three stages may be why, and the bar still has the model on screen", [await bar(), await says("splits"), await says("preprocess"), await says("model")], [["PLS, 5 LV", ...(await tiles(regression)), "The last change was not fitted.", false], ...["3 Splits", "4 Preprocess", "6 Model"].map((name) => `${name}: Not fitted, out of date`)]);
+  await page.evaluate(() => scrollTo(0, 600));
+  await page.tap("#bar-message");
+  check("its words lead to the message", await page.evaluate(() => { const box = document.getElementById("error").getBoundingClientRect(); return [document.activeElement.id, box.top >= document.querySelector(".masthead").offsetHeight, box.bottom < innerHeight, document.documentElement.dataset.stage]; }), ["error", true, true, "validate"]);
+  await page.waitForFunction(() => globalThis.patworksPage.engine().worker, null, { timeout: 60000 });
+  await chosen(page, "lv", "4");
+  check("the next fit that succeeds clears it", [(await bar())[4], await says("model")], ["", "6 Model: PLS, 4 LV, done"]);
+
+  // Cards of other stages.
+  await page.evaluate(() => (location.hash = "stage=select"));
+  await at(page, "select");
+  check("no window chosen", await says("select"), "5 Select: All variables, skipped");
+  await click(page, "ipls-run");
+  await waitFor("select", "Running…");
+  await page.evaluate(() => (location.hash = "stage=model")); // (it goes on)
+  await waitFor("select", "All variables");
+  await click(page, "grid-run");
+  await waitFor("compare", "Running…");
+  await waitFor("compare", "Compared");
+  await chosen(page, "cv-folds", "6");
+  await waitFor("compare", "Out of date");
+  check("interval PLS and the comparison ran, then the folds changed", [await says("select"), await says("compare"), await says("splits"), await groups()], ["5 Select: Out of date", "7 Compare: Out of date", "3 Splits: 6 venetian blinds, done", ["Build, out of date", "Judge, out of date"]]);
+  await page.evaluate(() => (location.hash = "stage=splits"));
+  await at(page, "splits");
+  await page.waitForFunction(() => document.getElementById("split-replace") && !document.getElementById("split-replace").disabled, null, { timeout: 30000 });
+  await click(page, "split-replace");
+  await click(page, "split-preview");
+  await waitFor("splits", "A split to apply");
+  check("a split previewed waits in Splits", await says("splits"), "3 Splits: A split to apply");
+  await page.context().close();
+
+  const classes = await openedAt("model");
+  await asClasses(classes);
+  const both = await classes.evaluate(() => [[...document.querySelectorAll("#model-bar p")].map((part) => part.textContent), document.getElementById("ctile-lv").textContent, document.getElementById("ctile-cv-ba").textContent, document.getElementById("ctile-test-ba").textContent]);
+  check("... under names that fit", await classes.evaluate(() => [...document.querySelectorAll(".bar-name")].filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent)), []);
+  check("PLS-DA: the bar has the balanced accuracies of the tiles", both[0].slice(0, 3), [`ModelPLS-DA, ${both[1]} LV`, `Bal. acc. CV${both[2]}`, `Bal. acc. test${both[3]}`]);
+  await classes.context().close();
+});
+
 section("in every stage: widths, heights, dialogs", async () => {
   const page = await openedAt("data");
   await page.evaluate(() => ((document.getElementById("exclude-id").value = "C7"), document.getElementById("exclude-id-button").click()));
@@ -329,6 +444,10 @@ section("in every stage: widths, heights, dialogs", async () => {
           if (element.offsetHeight < 44) out.push(`${element.id || `${element.closest("[id]")?.id} ${element.localName} ${element.textContent.trim().slice(0, 20)}`} is ${element.offsetHeight} px high`);
         }
         for (const name of document.querySelectorAll("#stage-nav b")) if (name.checkVisibility() && name.getBoundingClientRect().right + 1 < name.getBoundingClientRect().left + name.scrollWidth) out.push(`"${name.textContent}" is wider than its place`);
+        for (const value of document.querySelectorAll(".bar-value")) if (value.scrollWidth > value.clientWidth) out.push(`"${value.textContent}" is cut off in the bar`);
+        const bar = document.getElementById("model-bar").getBoundingClientRect();
+        const last = document.getElementById("footer").checkVisibility() ? document.getElementById("footer") : document.querySelector("main");
+        if (last.getBoundingClientRect().bottom + scrollY > document.documentElement.scrollHeight - bar.height) out.push("the end of the page stays under the bar");
         // What is fixed covers nothing of the column of the cards.
         const main = document.querySelector("main").getBoundingClientRect();
         const over = (box) => getComputedStyle(box).position === "fixed" && box.offsetWidth > 0 && box.getBoundingClientRect().right > main.left && box.getBoundingClientRect().left < main.right;
@@ -388,7 +507,11 @@ section("no text names a place that only one view has", () => {
 });
 
 section("a page made out of date by another tab", async () => {
-  const page = await opened("/?lv=4&blind=1");
+  for (const stage of [null, "model"]) await outOfDate(stage);
+});
+async function outOfDate(stage) {
+  const page = stage ? await openedAt(stage, { width: 768, height: 1024 }, "/?lv=4&blind=1") : await opened("/?lv=4&blind=1");
+  const view = stage ? "in stages: " : "";
   const other = await page.context().newPage();
   await other.goto(`${origin}/sw.js`);
   const schema = Number(/RECORD_SCHEMA = (\d+);/.exec(readFileSync(join(web, "records.js"), "utf8"))[1]) + 1;
@@ -396,13 +519,23 @@ section("a page made out of date by another tab", async () => {
   await page.locator("#outdated").waitFor({ timeout: 10000 });
   const stopped = () => page.evaluate(() => Object.fromEntries(["outdated-reload", "analysis-save", "controls", "exclude-id-button", "selection-clear", "blind", "chart-spectra", "checks-panel", "script-run", "code-panel", "split-toggle", "spectra-open", "analysis-open"].map((id) => [id, Boolean(document.getElementById(id).closest("[inert]"))])));
   const free = await stopped();
-  check("everything is stopped but Reload and Save analysis", Object.keys(free).filter((id) => !free[id]), ["outdated-reload", "analysis-save"]);
+  check(`${view}everything is stopped but Reload and Save analysis`, Object.keys(free).filter((id) => !free[id]), ["outdated-reload", "analysis-save"]);
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10000 }), page.tap("#analysis-save")]);
+  if (stage) {
+    await page.tap("#open-code"); // (to copy what is there)
+    await at(page, "code");
+    check("... the bar says it and does not offer Lock…, the list still works, and the bar's words lead to Reload", await page.evaluate(() => [document.getElementById("bar-message").textContent, document.getElementById("bar-lock").checkVisibility(), document.getElementById("code-panel").open]), ["Updated in another tab", false, true]);
+    await page.goBack();
+    await at(page, stage);
+    await page.evaluate(() => scrollTo(0, 2000));
+    await page.tap("#bar-message");
+    await page.waitForTimeout(100);
+  }
   await Promise.all([page.waitForEvent("load", { timeout: 30000 }), page.tap("#outdated-reload")]);
   await page.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
-  check("a tap on each is its click: the file is saved, and the page is loaded again", [/\.json$/.test(download.suggestedFilename()), await page.isVisible("#outdated")], [true, false]);
+  check(`${view}a tap on each is its click: the file is saved, and the page is loaded again`, [/\.json$/.test(download.suggestedFilename()), await page.isVisible("#outdated")], [true, false]);
   await page.context().close();
-});
+}
 
 section("no result moves a control", async () => {
   const changes = [["pre-filter", "sg1"], ["lv", "1"], ["model", "pcr"], ["cv-method", "loo"], ["lv", "vandervoet"], ["pre-filter", "none"], ["model", "pls"], ["lv", "auto"]];

@@ -70,7 +70,7 @@ export const CHANGES = [["pre-filter", "sg1"], ["pre-baseline", "asls"], ["pre-s
 
 /**
  * What the results of `changes` move: each change is made while the worker's answer is held back; every control on
- * screen (and every plot, which is pressed too) is measured at each width, then again once the result is drawn.
+ * screen (and every plot, which is pressed too; in stages also the list and the bar) is measured at each width, then again once the result is drawn.
  * Returns a line for each control that moved, with the change, the width and by how many px (across, down); `leave`: a
  * selector of what is not looked at; `stages`: the page is in stages, and is measured in each of these.
  */
@@ -89,7 +89,7 @@ export async function movedByResults(page, { changes = CHANGES, widths = WIDTHS,
           for (const stage of stages ?? [null]) {
             if (stage) root.dataset.stage = stage;
             const from = document.querySelector("main").getBoundingClientRect();
-            for (const element of document.querySelectorAll("main :is(button, select, input, textarea, summary, label.button, label.check, canvas)")) {
+            for (const element of document.querySelectorAll("main :is(button, select, input, textarea, summary, label.button, label.check, canvas), #stage-nav a, #model-bar button")) {
               if (element.offsetHeight < 3 || !element.checkVisibility() || (not && element.closest(not))) continue;
               const { x, y } = element.getBoundingClientRect();
               const words = element.id || `${element.closest("[id]")?.id ?? ""} ${element.localName} ${(element.dataset.export ?? element.dataset.from ?? element.textContent).trim().slice(0, 24)}`;

@@ -4,7 +4,7 @@
    attribute (messages); "none" is for what only the one-page view has. */
 .side, .cards { display: contents; }
 :root:not([data-view="stages"]) .only-stages { display: none; }
-:root:not([data-view="stages"]) :is(#stage-nav, #stage-head, #stage-about) { display: none; } /* (made by stages.js: back in one page) */
+:root:not([data-view="stages"]) :is(#stage-nav, #stage-head, #stage-about, #model-bar) { display: none; } /* (made by stages.js: back in one page) */
 
 [data-view="stages"][data-stage="data"] [data-stages]:not([data-stages~="data"]),
 [data-view="stages"][data-stage="explore"] [data-stages]:not([data-stages~="explore"]),
@@ -23,15 +23,15 @@
    them, the plot first. The three at the edges are fixed between their neighbours (top and bottom), so that no height of the
    window is needed: Safari has several. --head is the height of the header, which stages.js measures. */
 @media screen {
-[data-view="stages"] { --head: 63px; --foot: 0px; --edge: 12px; scroll-padding: calc(var(--head) + 12px) 0 calc(var(--foot) + 12px); }
-[data-view="stages"] body { display: block; max-width: none; padding: calc(var(--head) + 8px) 336px calc(var(--foot) + 12px) 180px; }
+[data-view="stages"] { --head: 63px; --foot: calc(60px + env(safe-area-inset-bottom)); --edge: 12px; scroll-padding: calc(var(--head) + 12px) 0 calc(var(--foot) + 12px); }
+[data-view="stages"] body { display: block; max-width: none; padding: calc(var(--head) + 8px) 336px calc(var(--foot) + 12px) 188px; }
 [data-view="stages"] .masthead { position: fixed; z-index: 5; inset: 0 0 auto; min-height: 63px; flex-wrap: nowrap; align-items: center; padding: 8px var(--edge); background: var(--surface); border-bottom: 1px solid var(--border); }
 [data-view="stages"] h1 { font-size: 16px; white-space: nowrap; }
 [data-view="stages"] .masthead-side { flex: 1 1 auto; min-width: 0; align-items: flex-end; gap: 0; }
 [data-view="stages"] .masthead :is(#lede, #engine, #offline-status) { display: none; } /* (until stages.js has them at the end of Data) */
 [data-view="stages"] #error { margin-bottom: 12px; }
 
-#stage-nav { position: fixed; z-index: 4; inset: var(--head) auto var(--foot) 0; width: 168px; padding: 4px 6px; overflow-y: auto; overscroll-behavior: contain; }
+#stage-nav { position: fixed; z-index: 4; inset: var(--head) auto var(--foot) 0; width: 176px; padding: 4px 6px; overflow-y: auto; overscroll-behavior: contain; }
 #stage-nav h2 { font-size: 11px; font-weight: 500; line-height: 16px; color: var(--ink-2); margin: 4px 0 0 8px; }
 #stage-nav ul { list-style: none; margin: 0; padding: 0; }
 #stage-nav a { display: flex; flex-direction: column; justify-content: center; min-height: 44px; padding: 2px 8px; border: 1px solid transparent; border-radius: 6px; color: var(--ink); text-decoration: none; touch-action: manipulation; }
@@ -39,6 +39,13 @@
 #stage-nav b { font-size: 14px; font-weight: 600; line-height: 1.2; }
 #stage-nav a[aria-current] b { color: var(--accent); }
 #stage-nav .stage-groups { display: none; }
+/* What it says of a stage, under its name; the mark has its own place, so that neither moves the other. */
+#stage-nav a { position: relative; }
+#stage-nav b { padding-right: 18px; }
+#stage-nav .stage-says { font-size: 11.5px; line-height: 1.25; height: 15px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#stage-nav .stage-mark { position: absolute; top: 4px; right: 6px; width: 16px; text-align: center; font-style: normal; font-size: 12px; line-height: 16px; color: var(--ink-2); }
+#stage-nav [data-state="done"] .stage-mark { color: var(--accent); }
+#stage-nav [data-state="old"] .stage-mark, #stage-nav .stage-groups .stage-mark { color: var(--critical); font-weight: 700; }
 #stage-head { padding-bottom: 8px; }
 #stage-head h2 { font-size: 20px; }
 #stage-head h2:focus { outline: none; } /* (it gets the keyboard on arrival, and is no control) */
@@ -47,9 +54,9 @@
 /* The parts of a stage, in one column: messages, the plot it is about, the settings (in portrait), the rest. */
 [data-view="stages"] main { gap: 0; }
 [data-view="stages"] :is(.cards .grid, .cards .tables) { display: contents; }
-[data-view="stages"] :is(main, .side, .cards, .cards .grid, .cards .tables) > * { margin-bottom: 12px; }
+[data-view="stages"] :is(main, .side, .cards, .cards .grid, .cards .tables) > :not(.side) { margin-bottom: 12px; }
 [data-view="stages"] :is(.cards, .cards .grid, .cards .tables) > *, [data-view="stages"] main > .card { order: 3; }
-[data-view="stages"] main > .side { order: 2; margin-bottom: 0; } /* (what is in it has its own space) */
+[data-view="stages"] main > .side { order: 2; } /* (what is in it has its own space) */
 [data-stage="data"] [data-first~="data"], [data-stage="explore"] [data-first~="explore"], [data-stage="preprocess"] [data-first~="preprocess"], [data-stage="select"] [data-first~="select"], [data-stage="model"] [data-first~="model"], [data-stage="validate"] [data-first~="validate"] { order: 1 !important; }
 /* The spectra also show the sample chosen in Model: after the plots of the model. */
 [data-stage="model"] [data-first~="data"], [data-stage="model"] :is(.diagnostics-card, .cards .tables > *) { order: 4 !important; }
@@ -70,6 +77,16 @@
 [data-view="stages"] .checks-card > details > summary { display: none; }
 [data-view="stages"] .checks-card .checks-body { padding-top: 12px; }
 #stage-about { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 12px; }
+
+/* The model on screen, in columns of their own width: a new number moves nothing. */
+#model-bar { position: fixed; z-index: 5; inset: auto 0 0; box-sizing: border-box; height: var(--foot); padding: 0 var(--edge) env(safe-area-inset-bottom); display: grid; grid-template-columns: 180px repeat(3, 84px) minmax(0, 1fr) 88px; column-gap: 12px; align-items: center; background: var(--surface); border-top: 1px solid var(--border); }
+#model-bar p { margin: 0; min-width: 0; }
+.bar-name { display: block; font-size: 11.5px; line-height: 15px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar-value { display: block; font-size: 15px; font-weight: 600; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#model-bar #bar-says { font-size: 13px; color: var(--ink-2); }
+#model-bar #bar-message { font-size: 13px; text-align: left; max-width: 100%; border-color: var(--critical); }
+#bar-end { text-align: right; }
+[data-view="stages"] .fit-bar { bottom: calc(var(--foot) + 8px); }
 
 /* 44 px for a finger, also where the page as one has less. */
 [data-view="stages"] :is(select, button, label.button, a.button, input:not([type="checkbox"], [type="radio"], [type="file"])) { min-height: 44px; }
@@ -108,13 +125,19 @@
 #stage-head { padding-top: 10px; }
 [data-view="stages"] .side { position: static; width: auto !important; padding: 0; overflow: visible; }
 }
-/* Half a window (Split View): each stage as wide as its name. */
+/* Half a window (Split View): the bar in two rows; and each stage as wide as its name, with its mark only. */
 @media screen and (max-width: 600px) {
+[data-view="stages"] { --foot: calc(96px + env(safe-area-inset-bottom)); }
+#model-bar { grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); grid-template-rows: 40px 48px; column-gap: 8px; align-content: center; }
+#bar-words { grid-column: 1 / span 3; }
 #stage-nav ul { gap: 4px; }
+#stage-nav .stage-says { display: none; }
+#stage-nav b { padding-right: 0; }
+#stage-nav .stage-mark { top: 2px; right: 3px; }
 #stage-nav li { flex: 1 1 auto; }
 #stage-nav ul a { padding: 2px clamp(2px, 1vw, 6px); }
 [data-view="stages"] .checks-card .inline { max-width: 100%; }
 [data-view="stages"] .checks-card .inline select { min-width: 0; }
 #stage-nav b { font-size: clamp(11px, 3.4vw, 13px); }
 }
-@media print { #stage-nav { display: none; } }
+@media print { #stage-nav, #model-bar { display: none; } }
