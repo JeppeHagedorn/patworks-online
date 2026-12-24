@@ -36,6 +36,9 @@ export const isMissing = (value) => value === null || value === undefined || Num
 /** The entry of a column at row `i` as text, "" when missing: a time as it was written, and a number as its file has it ("1.10", not "1.1") where the column says so. */
 export const entryText = ({ values, text }, i) => (isMissing(values[i]) ? "" : (text?.[i] ?? String(values[i])));
 
+/** The number that a label is, with a decimal point or comma; NaN when it is none, or has more digits than a number tells apart. */
+export const amountOf = (label) => (/^\s*[+-]?(\d+[.,]?\d*|[.,]\d+)(e[+-]?\d+)?\s*$/i.test(label) && label.replace(/\D/g, "").length <= 15 ? Number(label.replace(",", ".")) : NaN);
+
 /**
  * The entries of number columns beside each other, as they are written. A
  * column that does not know how takes the words of the others for the same
@@ -340,7 +343,7 @@ export function joined(given, key, own, ids, theirs = null) {
   // (Ids are text; beside ids that were made of numbers, "10" is one.)
   const plain = (value) => (/^-?[1-9]\d{0,14}$|^0$/.test(value) ? Number(value) : NaN);
   const [sizes, theirNumbers] = [[own, there], [there, own]].map(([column, other]) => column.numbers?.values ?? (column.type === "number" ? column.values : wanted === "id" && other.numbers ? column.values.map(plain) : []));
-  const [here, inTable] = [sizes, theirNumbers].map((numbers, side) => {
+  const namesOf = (numbers, side) => {
     const column = [own, there][side];
     const named = new Map(); // number: its names, each with its first row
     numbers.forEach((v, i) => {
@@ -349,7 +352,8 @@ export function joined(given, key, own, ids, theirs = null) {
       if (!named.get(v).has(written(column, i))) named.get(v).set(written(column, i), i);
     });
     return named;
-  });
+  };
+  const [here, inTable] = [sizes, theirNumbers].map(namesOf);
   const whole = (v) => (Number.isInteger(v) && here.get(v).size === 1 && inTable.get(v)?.size === 1 ? [...inTable.get(v).values()][0] : undefined);
   const positions = ids.map((_, i) => at.get(entry(own, i)) ?? (byMoment ? at.get(written(own, i)) : undefined) ?? whole(sizes[i]) ?? -1);
   const others = names.flatMap((_, j) => (j === places[0] ? [] : [j]));
@@ -359,10 +363,12 @@ export function joined(given, key, own, ids, theirs = null) {
   const coded = (column) => (column.type === "text" || column.label) && column.values.some((value, i) => /^\s*(\d+[.,]\d+|0\d+)\s*$/.test(value ?? "") && !Number.isInteger(column.numbers?.values[i]));
   const kinds = lossy(there) && coded(own) ? ["text", "numbers"] : lossy(own) && coded(there) ? ["numbers", "text"] : null;
   if (kinds) notes = [...notes, `${own.name} is ${kinds[0]} here and ${kinds[1]} in the table, where 1.10 is 1.1: if these are labels, make them the groups on both sides, or text.`];
-  else {
-    // One number under two names, which neither side tells apart.
-    const twice = positions.findIndex((row, i) => row < 0 && inTable.has(sizes[i]) && ![...inTable.get(sizes[i]).keys()].some((name) => here.get(sizes[i]).has(name)));
-    if (twice >= 0) notes = [...notes, `${own.name} "${written(own, twice)}" here and "${[...inTable.get(sizes[twice]).keys()][0]}" in the table are one number, written in two ways. As labels they are not matched: if they are one, join before withGroups(), or write them alike.`];
+  else if (positions.includes(-1) && [own, there].some((column) => column.type === "number" || column.numbers)) {
+    // One number under two names, which neither side tells apart; the side that is text is read as numbers for this only.
+    const amounts = [own, there].map((column) => column.numbers?.values ?? (column.type === "number" ? column.values : column.values.map((_, i) => amountOf(written(column, i)))));
+    const [ours, its] = amounts.map(namesOf);
+    const twice = positions.findIndex((row, i) => row < 0 && its.has(amounts[0][i]) && ![...its.get(amounts[0][i]).keys()].some((name) => ours.get(amounts[0][i]).has(name)));
+    if (twice >= 0) notes = [...notes, `${own.name} "${written(own, twice)}" here and "${[...its.get(amounts[0][twice]).keys()][0]}" in the table are one number, written in two ways. As labels they are not matched: if they are one, ${own.label && own.numbers ? "join before withGroups(), or " : ""}write them alike.`];
   }
   return { table, lost: ids.filter((_, i) => positions[i] < 0), notes };
 }

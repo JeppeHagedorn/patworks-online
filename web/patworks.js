@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
-import { ORDERS, entriesTogether, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { ORDERS, amountOf, entriesTogether, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -854,8 +854,25 @@ function labelsOf(dataset, given, what, code = "NO_GROUPS") {
   return dataset.groups;
 }
 
-/** The number that a label is, with a decimal point or comma; NaN when it is none, or has more digits than a number tells apart. */
-const amountOf = (label) => (/^\s*[+-]?(\d+[.,]?\d*|[.,]\d+)(e[+-]?\d+)?\s*$/i.test(label) && label.replace(/\D/g, "").length <= 15 ? Number(label.replace(",", ".")) : NaN);
+/**
+ * The numbers that two lists of labels both have, but never under one name
+ * ("10.0" in one, "10" in the other): [{ number, names }], the names in each
+ * list. `numbers`: those behind the labels of a list, where it has them.
+ */
+function writtenApart(lists, numbers = []) {
+  const [first, second] = lists.map((list, k) => {
+    const names = new Map(); // of each number
+    Array.from(list, String).forEach((label, i) => {
+      const number = numbers[k] ? numbers[k][i] : amountOf(label);
+      if (!Number.isNaN(number)) names.set(number, (names.get(number) ?? new Set()).add(label));
+    });
+    return names;
+  });
+  const apart = [...first].filter(([number, names]) => second.has(number) && ![...names].some((name) => second.get(number).has(name)));
+  return apart.map(([number, names]) => ({ number, names: [[...names], [...second.get(number)]] }));
+}
+/** "10.0" (training) and "10" (calibration) are one number, written in two ways: of an entry of writtenApart. */
+const oneNumber = ({ names }, sides) => `${names.map((list, k) => `"${list[0]}" (${sides[k]})`).join(" and ")} are one number, written in two ways`;
 
 /**
  * namedLabels for two datasets that may not share a label: [dataset, given,
@@ -874,20 +891,10 @@ function labelsTogether(sides, refuse) {
   const lists = given.map((labels) => Array.from(labels));
   const columns = sides.map(([dataset, name], k) => (named[k] ? numbersOf(dataset, name) : lists[k].every((v) => typeof v === "number") ? { values: lists[k] } : null));
   const labels = columns.every(Boolean) && !columns[0].text !== !columns[1].text ? entriesTogether(columns) : given;
-  const [first, second] = labels.map((list, k) => {
-    const names = new Map(); // of each number
-    Array.from(list, String).forEach((label, i) => {
-      const number = columns[k] ? columns[k].values[i] : amountOf(label);
-      if (!Number.isNaN(number)) names.set(number, (names.get(number) ?? new Set()).add(label));
-    });
-    return names;
-  });
-  const twice = [...first.keys()].filter((number) => second.has(number) && ![...first.get(number)].some((name) => second.get(number).has(name)));
+  const twice = writtenApart(labels, columns.map((column) => column?.values));
   if (!twice.length) return { labels, warnings: [] };
-  const whole = columns.every(Boolean) ? twice.find(Number.isInteger) : undefined;
-  const number = whole ?? twice[0];
-  const [a, b] = [first, second].map((names, k) => `"${[...names.get(number)][0]}" (${sides[k][3]})`);
-  const one = `${a} and ${b} are one number, written in two ways`;
+  const whole = columns.every(Boolean) ? twice.find(({ number }) => Number.isInteger(number)) : undefined;
+  const one = oneNumber(whole ?? twice[0], sides.map(([, , , side]) => side));
   if (whole !== undefined) throw refuse(`${one}: write them alike in the files.`);
   if (sides.every(([dataset, name], k) => !columns[k] || (named[k] && labelsNamed(dataset, name)))) return { labels, warnings: [`${one}, and count as two labels; if they are one, write them alike in the files.`] };
   throw refuse(`${one}: write them alike in the files, or, if they are two (as lots 1.1 and 1.10), make the column the groups of each dataset first, with withGroups().`);
@@ -11845,7 +11852,7 @@ class ConformalTemplate {
     const training = [];
     const calibration = [];
     mask.forEach((m, i) => (m ? calibration : training).push(i));
-    const fitted = await this.#fitCalibration(dataset.take(training), dataset.take(calibration));
+    const fitted = await this.#fitCalibration(dataset.take(training), dataset.take(calibration), {}, true);
     fitted.trainingIndices = training;
     fitted.calibrationIndices = calibration;
     return fitted;
@@ -11859,10 +11866,11 @@ class ConformalTemplate {
    * not overlap (10.0 and 10 are one; of lots 1.1 and 1.10 it warns).
    */
   fitCalibration(...args) {
-    return viaCopies(this.#fitCalibration, this, args);
+    return viaCopies(this.#fitCalibration, this, args.slice(0, 3));
   }
 
-  async #fitCalibration(training, calibration, options = {}) {
+  // (`oneDataset`: both are rows of one, which tells its groups apart by their names, as a cross-validation does.)
+  async #fitCalibration(training, calibration, options = {}, oneDataset = false) {
     const o = workflowOptions("fitCalibration", options, ["calibrationGroups"]);
     for (const [what, d] of [["training", training], ["calibration", calibration]]) {
       if (!(d instanceof Dataset)) throw new PatworksError("INVALID_OPTION", `fitCalibration needs ${what} rows as a dataset.`);
@@ -11876,7 +11884,7 @@ class ConformalTemplate {
       if (groups === true && (!training.groups || !calibration.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs training and calibration datasets with groups.");
       if (o.calibrationGroups !== undefined) throw uncertaintyError("patworks:regression:WorkflowGroups", "Supply calibration groups directly or through the template's groups option, not both.");
       const sides = [[training, "training"], [calibration, "calibration"]].map(([d, side]) => [d, groups === true ? (d.groupName ?? "group") : groups, "groups", side]);
-      const { labels, warnings } = labelsTogether(sides, (why) => uncertaintyError("patworks:regression:ConformalGroupLeakage", `Proper training and calibration groups must be disjoint: ${why}`));
+      const { labels, warnings } = oneDataset ? { labels: sides.map(([d, asked, what]) => namedLabels(d, asked, what)), warnings: [] } : labelsTogether(sides, (why) => uncertaintyError("patworks:regression:ConformalGroupLeakage", `Proper training and calibration groups must be disjoint: ${why}`));
       twoWays = warnings;
       const [trainGroups, ownGroups] = labels.map((list) => Array.from(list, String));
       const trainSet = new Set(trainGroups);
@@ -11895,7 +11903,7 @@ class ConformalTemplate {
       model.dispose();
       throw uncertaintyFailure(error, "FIT_FAILED");
     }
-    return new FittedConformal(this, model, handle, training, calibration, twoWays);
+    return new FittedConformal(this, model, handle, training, calibration, twoWays, oneDataset);
   }
 
   /** The template and every option resolved, for a recipe. */
@@ -11905,7 +11913,7 @@ class ConformalTemplate {
 }
 
 class FittedConformal {
-  constructor(template, model, handle, training, calibration, warnings = []) {
+  constructor(template, model, handle, training, calibration, warnings = [], oneDataset = false) {
     this.template = template;
     this.options = template.options;
     this.coverage = template.options.coverage;
@@ -11929,7 +11937,8 @@ class FittedConformal {
     // PATworks keeps groups together only when asked (GroupField); without
     // groups: true, rows of one group on both sides make the intervals
     // optimistic for new groups, as row-wise folds make crossValidate's
-    // estimate optimistic: say so.
+    // estimate optimistic: say so. Of two datasets, 10.0 in one and 10 in the
+    // other are one group too.
     this.warnings = warnings.slice();
     const { groups } = template.options;
     const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
@@ -11941,11 +11950,13 @@ class FittedConformal {
     }
     for (const { name, parts: [trained, calibrated], ask } of sides) {
       const there = new Set(calibrated);
-      const shared = [...new Set(trained)].filter((g) => there.has(g)).length;
+      const apart = oneDataset ? [] : writtenApart([trained, calibrated]);
+      const shared = [...new Set(trained)].filter((g) => there.has(g)).length + apart.length;
       if (shared) {
-        const total = new Set([...trained, ...calibrated]).size;
+        const total = new Set([...trained, ...calibrated]).size - apart.reduce((extra, { names }) => extra + names.flat().length - 1, 0);
+        const taken = apart.length ? ` ${oneNumber(apart[0], ["training", "calibration"])}, and count as one group here; if they are two, as lots 1.1 and 1.10 may be, they are not shared.` : "";
         this.warnings.push(
-          `${shared} of ${total} groups (${name}) have rows in both the proper-training and the calibration part, so these intervals are optimistic for new groups (rows of one group are not exchangeable with new samples). Use { groups: ${ask} } to keep whole groups on one side (PATworks' GroupField).`,
+          `${shared} of ${total} groups (${name}) have rows in both the proper-training and the calibration part, so these intervals are optimistic for new groups (rows of one group are not exchangeable with new samples).${taken} Use { groups: ${ask} } to keep whole groups on one side (PATworks' GroupField).`,
         );
       }
     }

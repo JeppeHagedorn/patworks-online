@@ -5207,7 +5207,9 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   classes of both datasets they count as two, and `warnings` of the result
   names them; otherwise they are refused as well. Groups that `fromCSV` read
   with `{ group }` have no column of numbers beside them, so there `10.0` and
-  `10` are a warning too.
+  `10` are a warning too. That is for two datasets: within one, which
+  `splitConformal(…).fit(data)` splits, `10.0` and `10` are two groups, as in a
+  cross-validation.
 - **Order of the groups.** Groups are text, so `bootstrapPLS` and other methods
   that go through them in order take `"10"` before `"2"`. The name of a column
   of plain whole numbers (`2`, `10`) goes by value, so that the same seed draws
@@ -5218,7 +5220,9 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
   entry of a column that the pipeline itself names (`groupField` of the
   selectors, `groups` of `predictionEnsemble`). `crossValidate`, the searches,
-  `splitConformal` and `bootstrapPLS` say so; `nestedValidate` refuses a
+  `splitConformal` and `bootstrapPLS` say so (`fitCalibration` of two datasets
+  counts `10.0` in one and `10` in the other as one group, and names both);
+  `nestedValidate` refuses a
   column that the chosen model names (`NESTED_GROUP_LEAKAGE`), as it refuses
   split groups.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
@@ -5269,7 +5273,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   numbers, or groups, classes or averaged ids made of one: the group `10.0`
   finds 10 in the table, unless one side has both. `source.notes` says when
   labels are text on one side and numbers on the other, and when an entry is
-  not matched because the table writes the same number in another way. Rows
+  not matched because the table writes the same number in another way (`1.10`
+  and `1.1`, ids that `average()` made of numbers too). Rows
   without a match get missing entries, and `source.notes` names them. A key
   twice in the table is `DUPLICATE_KEY`, naming the two rows and how each is
   written.
