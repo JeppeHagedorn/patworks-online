@@ -22,8 +22,8 @@ export async function loadEngine() {
 
 // ------------------------------------------------------------------ studies
 
-/** A made-up study: three bands, one of which follows the response; always the same for the same arguments. `batches` is their number, taken in turn, or the size of each: then they follow each other, and test rows are of a new one. */
-export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, test = 0, falling = true, seed = 1, negative = false } = {}) {
+/** A made-up study: three bands, one of which follows the response; always the same for the same arguments. `batches` is their number, taken in turn, or the size of each: then they follow each other, and test rows are of a new one. With `repeats` a batch is one sample, scanned that many times: its rows have one content and one reference value. */
+export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, test = 0, falling = true, seed = 1, negative = false, repeats = false } = {}) {
   let state = seed;
   const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
@@ -31,15 +31,21 @@ export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, 
   const band = (centre, width) => axis.map((_, j) => Math.exp(-0.5 * ((j / cols - centre) / width) ** 2));
   const [A, B, C] = [band(0.3, 0.05), band(0.6, 0.1), band(0.8, 0.07)];
   const [y, X, labels, groups, ids, roles] = [[], [], [], [], [], []];
+  const sample = new Map(); // batch => the row that was its first scan
   const inTurn = Array.isArray(batches) ? batches.flatMap((size, k) => Array(size).fill(k)) : null;
   for (let i = 0; i < rows + test; i++) {
-    const content = 5 + 5 * uniform();
-    const other = 1 + uniform();
+    let content = 5 + 5 * uniform();
+    let other = 1 + uniform();
     const kind = classes ? i % classes : 0;
     const batch = inTurn ? inTurn[i] ?? batches.length : batches ? i % batches : 0;
     const scale = 0.9 + 0.2 * uniform();
     const offset = 0.1 * uniform();
-    y.push(content + (classes ? 0 : 0.05 * normal()));
+    let reference = content + (classes ? 0 : 0.05 * normal());
+    if (repeats) {
+      if (!sample.has(batch)) sample.set(batch, { content, other, reference });
+      ({ content, other, reference } = sample.get(batch));
+    }
+    y.push(reference);
     labels.push(`class ${"ABC"[kind]}`);
     groups.push(`batch ${batch + 1}`);
     ids.push(`s${i + 1}`);

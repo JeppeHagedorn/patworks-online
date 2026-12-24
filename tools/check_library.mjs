@@ -463,13 +463,23 @@ const ON_BEER = {
   FeatureUnion: ["derivative alone: RMSECV 0.5163"],
   Augmenter: ["copies kept with their original: RMSECV 1.1415"],
 };
+/** What an example must print on a study that leaves it little to show, so that it says so. */
+const ON_LITTLE = {
+  "24x3 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
+  "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
+  "24x5 filter instrument": { ColumnTransformer: ["a derivative in the second half"] },
+  "24x40 a single batch": { GroupCenter: ["all samples are of one batch, batch 1"] },
+  "whole: 4 samples scanned 6 times": { OSC: ["is unknown in the samples of the fit and unknown in the others"] },
+};
 
 const all = studies(pw);
 /** Beer without its references: for what says it needs none. */
 all["beer without references"] = asNew(pw, all.beer);
 /** Instruments with a few filters, and a study in raw counts. */
-for (const cols of [3, 5]) all[`24x${cols} filter instrument`] = synthetic(pw, { cols, test: 4 });
+for (const cols of [3, 4, 5]) all[`24x${cols} filter instrument`] = synthetic(pw, { cols, test: 4 });
 all["24x40 counts"] = ((study) => new pw.Dataset({ ...study, X: study.X.map((v) => Math.max(1, Math.round(1e4 * v + 500))) }))(synthetic(pw, { test: 4 }));
+/** A batch column in which every sample has the same batch. */
+all["24x40 a single batch"] = synthetic(pw, { batches: 1, test: 4 });
 /** The model on screen with that many components, or as many as the channels allow. */
 const upTo = (study, components) => ({ model: pw.pls({ components: Math.min(components, study.cols - 1) }) });
 /** Every study an entry fits, as [name, study]: one for an entry that uses none of the study. */
@@ -487,6 +497,7 @@ async function studyFaults(entry, told = null) {
     const done = await run(pw, entry.code, setting(pw, study, upTo(study, 4)));
     const wrong = runFaults(entry, done);
     if (study === all.beer || (entry.name === "SIMCA" && study === all["beer classes"])) for (const text of ON_BEER[entry.name] ?? []) if (!done.text.includes(text)) wrong.push(`on beer it prints not "${text}", but: ${done.text}`);
+    for (const text of ON_LITTLE[name]?.[entry.name] ?? []) if (!done.text.includes(text)) wrong.push(`it prints not "${text}", but: ${done.text}`);
     faults.push(...wrong.map((what) => `${entry.name} on ${name}: ${what}`));
     told?.(`${wrong.length ? "FAIL" : "ok  "} ${name}, ${done.ms.toFixed(0)} ms\n       ${wrong.concat(done.text).join("\n").replace(/\n/g, "\n       ")}`);
   }
@@ -519,7 +530,7 @@ async function designFaults(entry, inBatches) {
   const uses = /(?<![.\w$])(?:folds|whole|cal\.groups)(?![\w$:])|\.(?:take|select)\(cal\./.test(bare(entry.code));
   const kind = /\bclasses\b/.test(entry.fields.Needs) ? "classes" : "response";
   const cases = Object.entries(await pageDesigns(inBatches[kind].role("calibration"))).map(([name, design]) => [name, inBatches[kind], ...design]);
-  for (const [name, sizes] of Object.entries(FEW)) {
+  for (const [name, sizes] of Object.entries(kind === "classes" ? FEW : { ...FEW, ...REPEATS })) {
     const study = few[kind][name];
     const { foldIds } = await pw.makeSplits(study.role("calibration"), { method: "group", groups: true, numFolds: 2, seed: 7201 });
     // (SIMCA wants three rows of each class in every training set: with these batches no design that keeps them whole gives it that)
@@ -531,11 +542,13 @@ async function designFaults(entry, inBatches) {
     const cal = study.role("calibration");
     const parts = folds.foldIds ?? (whole ? cal.groups : null);
     const smallest = parts ? cal.rows - Math.max(...[...new Set(parts)].map((part) => parts.filter((other) => other === part).length)) : cal.rows;
-    const given = setting(pw, study, { model: pw.pls({ components: Math.min(LARGER[name.split(", ")[1]?.split(" (")[0]] ?? 3, smallest) }), folds, whole });
+    const sizes = name.split(", ")[1]?.split(" (")[0];
+    const given = setting(pw, study, { model: pw.pls({ components: Math.min(LARGER[sizes] ?? 3, smallest) }), folds, whole });
     const done = await runParted(entry, given);
     runs++;
     const parted = whole && done.split.length && !(entry.name in SHARED) && !/one by one/.test(done.text) ? [`it fits on one part and judges on another, and both hold scans of ${done.split[0]}, which is kept whole`] : [];
-    faults.push(...runFaults(entry, done).concat(parted, done.error ? [] : await callFaults(entry, given, done)).map((what) => `${entry.name}, cross-validation ${name}: ${what}`));
+    const little = (whole ? ON_LITTLE[`whole: ${sizes}`]?.[entry.name] ?? [] : []).filter((text) => !done.text.includes(text)).map((text) => `it prints not "${text}", but: ${done.text}`);
+    faults.push(...runFaults(entry, done).concat(parted, little, done.error ? [] : await callFaults(entry, given, done)).map((what) => `${entry.name}, cross-validation ${name}: ${what}`));
   }
   return { runs, faults };
 }
@@ -566,9 +579,12 @@ const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), 
 /** Batches kept whole as they come: their sizes. (With this seed CARS keeps a single wavelength in some folds.) */
 const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1], "one pair for the model": [20, 2, 2, 1] };
 const SMALL = ["a large and a small batch", "a batch of two scans", "four single scans", "one pair for the model"];
+/** Batches that are one sample each, scanned several times: every scan has the same reference value. */
+const REPEATS = { "4 samples scanned 6 times": [6, 6, 6, 6], "7 samples scanned 4 times": [4, 4, 4, 4, 4, 4, 4] };
 /** The components of the model on screen where they are not 3: more than all but 2 of the batches may have rows. */
 const LARGER = { "four single scans": 4, "one pair for the model": 4 };
 const few = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, classes]) => [kind, Object.fromEntries(Object.entries(FEW).map(([name, sizes]) => [name, synthetic(pw, { rows: sizes.reduce((a, b) => a + b), batches: sizes, classes, test: 4, seed: 2 })]))]));
+for (const [name, sizes] of Object.entries(REPEATS)) few.response[name] = synthetic(pw, { rows: sizes.reduce((a, b) => a + b), batches: sizes, test: 4, seed: 2, repeats: true });
 const instrument = { response: synthetic(pw, { cols: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 8, classes: 3, test: 4 }) };
 /** The study a written default is shown on: it must fit, and be quick. */
 const quick = (entry) => [all["beer 1100-1328 nm"], ...Object.values(all)].map((study) => setting(pw, study, /\bclasses\b/.test(entry.fields.Needs) ? {} : { model: pw.pls({ components: 3 }) })).find((given) => fits(entry, given));
@@ -873,6 +889,9 @@ const planted = {
   "copies among the spectra that judge": async () => onBatches("Augmenter", /const best = .*/, "const best = ({ rmsecv }) => Math.min(...rmsecv).toFixed(4);"),
   "half of the samples that splits a batch": async () => onBatches("OSC", "whole ? cal.groups : cal.ids", "cal.ids"),
   "the correlation of two samples": async () => onBatches("OSC", 'return "unknown"', "return (0 / 0).toFixed(3)"),
+  "scans of two samples counted as many": async () => onBatches("OSC", "whole ? rows.groups : rows.ids", "rows.ids"),
+  "the derivative of one channel, which is 0": async () => (await studyFaults(await entryFrom("ColumnTransformer", "middle === last;", "false;"))).faults,
+  "a study with a single batch": async () => (await studyFaults(await entryFrom("GroupCenter", "if (batches.length < 2) print", "if (batches.length < 1) print"))).faults,
   "a mean difference between two instruments that stays": async () => (await studyFaults(await entryFrom("GLSW", "center: false, xReference", "center: true, xReference"))).faults,
   "spectra in counts read as absorbances": async () => (await studyFaults(await entryFrom("IntensityConverter", "const spectra = most > 10", "const spectra = most < 0"))).faults,
   "a polynomial of degree 5 on 5 channels": async () => (await studyFaults(await entryFrom("IModPolyBaseline", "Math.min(order, cal.cols - 2)", "order"))).faults,

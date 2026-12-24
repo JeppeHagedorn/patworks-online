@@ -753,16 +753,19 @@ for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw
 | pooledScale | Also divides by the standard deviation within groups | | false |
 | unseenGroup | What to do with a group the calibration has not seen: refuse, or use the mean of the group means | | "centroid" to predict new batches |
 
-<!-- expect: leaving whole batches out: RMSECV \d+\.\d{4} without, \d+\.\d{4} with -->
+<!-- expect: leaving whole batches out: RMSECV \d+\.\d{4} without, \d+\.\d{4} with|all samples are of one batch, \S.*: no other is there to leave out -->
 ```js
 // Does centring within batches help to predict a batch the model has not seen?
 const batches = [...new Set(cal.groups)];
-const largest = Math.max(...batches.map((batch) => cal.groups.filter((other) => other === batch).length));
-const components = Math.min(3, cal.rows - largest); // no more than there are samples without the largest batch
-const scheme = { method: "groups", folds: Math.min(5, batches.length) };
-const without = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), cal, scheme);
-const within = await pw.crossValidate(pw.pipeline(pw.snv(), pw.groupCenterStep({ unseenGroup: "centroid" }), pw.pls({ components })), cal, scheme);
-print(`leaving whole batches out: RMSECV ${without.rmse.toFixed(4)} without, ${within.rmse.toFixed(4)} with (${batches.length} batches, ${components} components)`);
+if (batches.length < 2) print(`all samples are of one batch, ${batches[0]}: no other is there to leave out, and centring within it is the same as mean centring`);
+else {
+  const largest = Math.max(...batches.map((batch) => cal.groups.filter((other) => other === batch).length));
+  const components = Math.min(3, cal.rows - largest); // no more than there are samples without the largest batch
+  const scheme = { method: "groups", folds: Math.min(5, batches.length) };
+  const without = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), cal, scheme);
+  const within = await pw.crossValidate(pw.pipeline(pw.snv(), pw.groupCenterStep({ unseenGroup: "centroid" }), pw.pls({ components })), cal, scheme);
+  print(`leaving whole batches out: RMSECV ${without.rmse.toFixed(4)} without, ${within.rmse.toFixed(4)} with (${batches.length} batches, ${components} components)`);
+}
 ```
 
 ## IModPolyBaseline
@@ -1023,17 +1026,18 @@ plot.line({ x: Array.from(cal.axis), ys: filter.loadings.map((line) => Array.fro
 | maxIterations | Most rounds for one component; "fearn" needs none | rounds | 500 |
 | tolerance | Stops when a component changes by a smaller share than this | | 1e-6 |
 
-<!-- expect: wold: removed \d+\.\d %; its correlation with the response is 0\.000 in the samples of the fit and (\d\.\d{3}|unknown) in the others -->
-<!-- expect: fearn: removed \d+\.\d %; its correlation with the response is 0\.000 in the samples of the fit and (\d\.\d{3}|unknown) in the others -->
-<!-- expect: sjoblom: removed \d+\.\d %; its correlation with the response is \d\.\d{3} in the samples of the fit and (\d\.\d{3}|unknown) in the others -->
+<!-- expect: wold: removed \d+\.\d %; its correlation with the response is (0\.000|unknown) in the samples of the fit and (0\.\d{3}|unknown) in the others -->
+<!-- expect: fearn: removed \d+\.\d %; its correlation with the response is (0\.000|unknown) in the samples of the fit and (0\.\d{3}|unknown) in the others -->
+<!-- expect: sjoblom: removed \d+\.\d %; its correlation with the response is (0\.\d{3}|unknown) in the samples of the fit and (0\.\d{3}|unknown) in the others -->
 ```js
 // Fit on every second sample, or every second batch where batches are kept whole, after SNV. Is what is removed unrelated to the response in the other samples too?
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const batches = whole ? cal.groups : cal.ids.map((_, i) => i);
+const batches = whole ? cal.groups : cal.ids;
 const turn = [...new Set(batches)];
 const [half, others] = [0, 1].map((k) => spectra.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(batches[i]) % 2 === k)));
+if (turn.length < 6) print(`${turn.length} ${whole ? "batches" : "samples"} in all: a correlation of fewer than 3 is called unknown, because two always lie on a line`);
 const correlation = (rows, weights) => {
-  if (rows.rows < 3) return "unknown"; // two samples always lie on a line
+  if (new Set(whole ? rows.groups : rows.ids).size < 3) return "unknown"; // batches count, not scans: a batch may be one sample
   const t = rows.ids.map((_, i) => weights.reduce((sum, w, j) => sum + w * rows.X[i * rows.cols + j], 0));
   const [u, v] = [t, Array.from(rows.y)].map((list) => list.map((x) => x - list.reduce((a, b) => a + b, 0) / list.length));
   const product = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
