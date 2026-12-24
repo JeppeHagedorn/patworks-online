@@ -348,7 +348,7 @@ const test = data.role("test");
   same("propagateSpectralUncertainty(): the same numbers with a table", await pw.propagateSpectralUncertainty(fitted, test, options), await pw.propagateSpectralUncertainty(fitted, bare.role("test"), options));
   fitted.dispose();
   // Rows of a new dataset made of another's rows: whoever gives new ids says what becomes of the table.
-  const source = readFileSync(root + "web/patworks.js", "utf8");
+  const source = ["patworks.js", "scans.js"].map((file) => readFileSync(`${root}web/${file}`, "utf8")).join("\n");
   const silent = [];
   for (let at = source.indexOf("new Dataset({"); at >= 0; at = source.indexOf("new Dataset({", at + 1)) {
     let depth = 0;
@@ -357,7 +357,7 @@ const test = data.role("test");
     const call = source.slice(at, end);
     if (/\{ ?\s*\.\.\.(this|\w*[dD]ataset|data|input|target)\b/.test(call) && /[{,]\s*ids\s*[:,}]/.test(call.replace(/ids: \w+\.ids\b/g, "")) && !/\bsamples\b/.test(call)) silent.push(source.slice(0, at).split("\n").length);
   }
-  same("web/patworks.js: every dataset made with new ids says what its samples are (lines)", silent, []);
+  same("web/patworks.js and scans.js: every dataset made with new ids says what its samples are (lines)", silent, []);
 }
 
 console.log("\nStacking\n");

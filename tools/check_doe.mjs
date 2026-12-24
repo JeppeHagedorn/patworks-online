@@ -27,6 +27,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -835,6 +836,18 @@ section("Timings");
     await run();
     console.log(`    ${what}: ${(performance.now() - t).toFixed(0)} ms`);
   }
+}
+
+section("The file of these two functions");
+check("web/doe-design.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("doe-design.js"), [...atStart()].join(", "));
+{
+  const said = await without("doe-design.js", async ({ doe }) => {
+    const s = doe.factorSchema(["x1", "x2"]);
+    const runs = [[-1, -1], [-1, 1], [1, -1], [1, 1], [0, 0]].map(([x1, x2]) => ({ x1, x2 }));
+    return Promise.all([saidBy(doe.design(s)), saidBy(doe.fitResponseSurface(s, runs, [1, 2, 3, 5, 4]).then((model) => doe.designSpaceMC(model, [0, 6]))), saidBy(doe.fitResponseSurface(s, runs, [1, 2, 3, 5, 4]))]);
+  });
+  check("where it does not load that is LOAD_FAILED", said.slice(0, 2).every((words) => words.startsWith("LOAD_FAILED: The functions that plan experiments did not load; is the device offline?")), said.join(" | "));
+  check("... and a response surface does not need it", said[2] === "done", said[2]);
 }
 
 console.log(`\n${checks - failures} of ${checks} checks passed${failures ? `, ${failures} FAILED` : ""}.`);

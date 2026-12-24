@@ -5,6 +5,9 @@
 // every array, number, text, option and function of its arguments changed
 // before the first wait is over. Both results must be the same, bit for bit.
 //
+// Files that load with the first call of a function (scans.js, doe-design.js) are
+// one more wait: their functions are called once more as that first call.
+//
 // The list below is complete by a rule about the source: a function whose
 // body waits runs on copies (viaCopies() or stable() of what it was given),
 // and every function that does so has a call here.
@@ -40,7 +43,7 @@ function change(v, seen = new Set()) {
     for (let i = 0; i < v.length; i++) v[i] = v[i] * step + 1 + (i % 3);
     return;
   }
-  const own = isPlain(v) || Array.isArray(v) || v instanceof pw.Dataset || v.constructor?.name === "SampleTable" || Array.isArray(v.steps) || "values" in v || "labels" in v;
+  const own = isPlain(v) || Array.isArray(v) || ["Dataset", "SampleTable"].includes(v.constructor?.name) || Array.isArray(v.steps) || "values" in v || "labels" in v;
   if (!own || /^Fitted/.test(v.constructor?.name)) return;
   const fixed = Object.isFrozen(v);
   for (const key of Object.keys(v)) {
@@ -193,9 +196,42 @@ await held("datasets.importSpectra", "datasets.importSpectra() of a Node Buffer"
 
 // --------------------------------------------------------------- the rule
 
+console.log("\nThe first call, which loads the file of the function\n");
+{
+  let instances = 0;
+  /** As held(), for a patworks.js of its own that has not loaded the file yet; its second call is the one left alone. */
+  const first = async (what, build, call, alter = change) => {
+    const fresh = await import(`../web/patworks.js?first=${instances++}`);
+    await fresh.loadExtras();
+    const args = await build(fresh);
+    const promise = call(fresh)(...args);
+    promise.catch(() => {});
+    alter(args);
+    const [changed, plain] = [await text(await promise.catch((error) => error)), await text(await call(fresh)(...(await build(fresh))).catch((error) => error))];
+    check(what, plain === changed && !plain.startsWith("error"), `${plain.slice(0, 200)}\n      -> ${changed.slice(0, 200)}`);
+  };
+  const scans = (fresh) => new fresh.Dataset({ ...study() });
+  const noise = { groups: true, method: "replicates", gain: 0.001 };
+  await first("removeCosmicRays()", (fresh) => [scans(fresh), { ...noise }], (fresh) => fresh.removeCosmicRays);
+  await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
+  await first("estimateDetectorNoise()", (fresh) => [scans(fresh), { threshold: 4 }], (fresh) => fresh.estimateDetectorNoise);
+  await first("hampelDespike()", (fresh) => [scans(fresh), { window: 5, threshold: 1 }], (fresh) => fresh.hampelDespike);
+  const schema = (fresh) => fresh.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 7]] });
+  await first("doe.design()", (fresh) => [schema(fresh), { family: "d-optimal", numRuns: 6, seed: 3, forcedRuns: [{ T: 30, pH: 4 }], constraint: (runs) => runs.map((r) => r.T > 20) }], (fresh) => fresh.doe.design);
+  // (change() leaves a fitted surface as it is; what a caller can change in one is changed here.)
+  await first("doe.designSpaceMC()", async (fresh) => [[await fresh.doe.fitResponseSurface(schema(fresh), runs, runs.map((r, i) => [r.T / 10 - (r.pH - 5) ** 2 + (i % 3) / 10]))], [[0, 6]], { numSimulations: 100, seed: 3 }], (fresh) => fresh.doe.designSpaceMC, (args) => {
+    const [[model]] = args;
+    model.terms.reverse();
+    model.coefficients.cols = 2;
+    change(args);
+  });
+}
+
 console.log("\nThe source\n");
 {
-  const lines = readFileSync(root + "web/patworks.js", "utf8").split("\n");
+  // (What the files that load later hold is inside one function: a level further in.)
+  const later = ["scans.js", "doe-design.js"].flatMap((file) => readFileSync(`${root}web/${file}`, "utf8").split("\n").map((line) => line.replace(/^ {2}/, "")));
+  const lines = [...readFileSync(root + "web/patworks.js", "utf8").split("\n"), ...later];
   const waits = (line) => /\bawait\b/.test(line.replace(/\/\/.*/, "").replace(/"[^"]*"/g, ""));
   const live = [];
   for (const [i, line] of lines.entries()) {

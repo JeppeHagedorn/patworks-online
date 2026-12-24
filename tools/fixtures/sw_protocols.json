@@ -653,6 +653,8 @@
   "mrspectra.js",
   "table.js",
   "workbook.js",
+  "scans.js",
+  "doe-design.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",

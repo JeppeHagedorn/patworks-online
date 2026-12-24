@@ -29,6 +29,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const t0 = performance.now();
@@ -535,6 +536,18 @@ for (const [what, run, code, id, words] of [
   }
   const typed = error?.code === code && (id === null || error.details?.id === `patworks:preprocessing:${id}`);
   check(what, typed && error.message.includes(words), `${error?.code} ${error?.details?.id}: ${error?.message}`);
+}
+
+// ----------------------------------------------- the file of these functions
+
+check("web/scans.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("scans.js"), [...atStart()].join(", "));
+{
+  const said = await without("scans.js", (away) => {
+    const two = new away.Dataset({ ...pair });
+    return Promise.all([saidBy(away.removeCosmicRays(two, { groups: same(2) })), saidBy(away.estimateDetectorNoise(two)), saidBy(away.hampelDespike(two)), saidBy(away.pipeline(away.hampel(), away.pls({ components: 1 })).fit(new away.Dataset({ ...pair, y: [1, 2] })))]);
+  });
+  check("... and where it does not load that is LOAD_FAILED", said.slice(0, 3).every((words) => words.startsWith("LOAD_FAILED: The functions for repeat scans did not load; is the device offline?")), said.join(" | "));
+  check("... and the Hampel filter as a step does not need it", said[3] === "done", said[3]);
 }
 
 console.log(`\n${failures ? `${failures} FAILED` : "all passed"} (${((performance.now() - t0) / 1000).toFixed(1)} s)`);

@@ -290,6 +290,35 @@ function xengine() {
   return extraModule;
 }
 
+/**
+ * Functions that only scripts use, in a file of their own that loads with the
+ * first call. `load` imports it, `needs` gives what its functions() takes from
+ * here, and `what` names it in the refusal when it does not load. Gives
+ * { get(): a promise of the functions, now: the functions once they are here }.
+ */
+function laterPart(what, load, needs) {
+  let loading = null;
+  const part = {
+    now: null,
+    get: () =>
+      (loading ??= load().then(
+        (file) => (part.now = file.functions(needs())),
+        (error) => {
+          loading = null;
+          throw new PatworksError("LOAD_FAILED", `${what} did not load; is the device offline? (${error.message})`);
+        },
+      )),
+  };
+  return part;
+}
+
+/** Call a function of such a part: at once when it is here (it then holds its arguments as every function does), else on copies of them as they are now. */
+function viaPart(part, name, args) {
+  if (part.now) return part.now[name](...args);
+  const copies = args.map((value) => stable(value));
+  return Promise.all([extras(), part.get()]).then(([, functions]) => functions[name](...copies));
+}
+
 /** First 12 hex digits of the SHA-256 of the WebAssembly file in use. */
 export async function buildId() {
   let bytes = wasmBytes;
@@ -5524,531 +5553,23 @@ export function fitStep(...args) {
 
 // ================================================== repeat scans: cosmic rays, detector noise, Hampel details
 //
-// No pipeline steps: a repair needs the other scans of its group. Run them
-// before modelling, on dark-corrected counts. The engine (cosmic_rays.rs,
-// detector_noise.rs) sees one group at a time; groups, tables and refusals
-// are here. README.md, "Repeat scans", has every option and field.
+// The functions are in scans.js, which loads with the first call.
 
-/** Codes of PATworks' identifiers in this section; the others are INVALID_OPTION. */
-const SCAN_CODES = {
-  CosmicRayGroups: "SHAPE_MISMATCH",
-  CosmicRayNonFinite: "NON_FINITE",
-  DetectorNoiseGroups: "SHAPE_MISMATCH",
-  DetectorNoiseWidth: "SHAPE_MISMATCH",
-  DetectorNoiseRepeats: "SHAPE_MISMATCH",
-  DetectorNoiseNonFinite: "NON_FINITE",
-  DetectorNoiseSaturated: "FIT_FAILED",
-  DetectorNoiseTooFew: "FIT_FAILED",
-  DetectorNoiseLevels: "FIT_FAILED",
-};
+const scanPart = laterPart("The functions for repeat scans", () => import("./scans.js"), () => ({ Dataset, PatworksError, callback, hampel, labelsOf, oneOf, preprocessError, report, requireFinite, resolveSteps, shown, someOf, viaCopies, viaExtras, w7Error, w7Matrix, w7Number, w7Options, xengine }));
 
-/** A refusal under the last part of PATworks' identifier. */
-const scanFail = (id, message, details = {}) => new PatworksError(SCAN_CODES[id] ?? "INVALID_OPTION", message, { id: `patworks:preprocessing:${id}`, ...details });
-
-/** Run an engine call of this section; `where` ("Group a: ") starts the message. */
-function scanCall(run, where = "") {
-  try {
-    return run();
-  } catch (error) {
-    const found = /^([\s\S]*) \(patworks:preprocessing:(\w+)\)$/.exec(error?.message ?? "");
-    throw found ? scanFail(found[2], where + found[1]) : w7Error(error, "ENGINE_FAILED");
-  }
-}
-
-/** Refuse a number option outside its range: above 0, unless `min` is given. */
-function scanNumber(value, name, { min, max = Infinity, integer = false } = {}) {
-  w7Number(value, name, { integer, min });
-  if ((min === undefined && value <= 0) || value > max) {
-    throw new PatworksError("INVALID_OPTION", `${name} must be over 0${max < Infinity ? ` and at most ${max}` : ""}; got ${shown(value)}.`);
-  }
-  return value;
-}
-
-/** A saturation level in counts; Infinity for none. */
-function saturation(value) {
-  if (typeof value !== "number" || Number.isNaN(value) || value === -Infinity) {
-    throw new PatworksError("INVALID_OPTION", `saturationLevel must be a number (Infinity: no saturation); got ${shown(value)}.`);
-  }
-  return value;
-}
-
-/** Refuse spectra with gaps, naming them. */
-function wholeScans(X, rows, cols, name, id) {
-  const bad = [];
-  for (let i = 0; i < rows; i++) {
-    for (let j = i * cols; j < (i + 1) * cols; j++) {
-      if (!Number.isFinite(X[j])) {
-        bad.push(name(i));
-        break;
-      }
-    }
-  }
-  if (bad.length) {
-    throw scanFail(id, `${bad.length === 1 ? "Spectrum" : "Spectra"} ${bad.join(", ")} ${bad.length === 1 ? "has" : "have"} missing or infinite values. Cut those channels first; a filled value must not be compared with a measured one.`, { ids: bad });
-  }
-}
-
-/** 32 bits that stand for a list of numbers: to see that it was changed, not to protect it. */
-function fingerprint(values) {
-  const words = new Uint32Array(values.buffer, values.byteOffset, 2 * values.length);
-  let h = 0;
-  for (let k = 0; k < words.length; k++) {
-    h = Math.imul(h ^ words[k], 0x9e3779b1);
-    h ^= h >>> 15;
-  }
-  return h;
-}
-
-/** "number" or "string", the kind of every label of a list; else the position of the first that does not fit. */
-function labelKind(list) {
-  const kind = typeof list[0];
-  for (let i = 0; i < list.length; i++) {
-    const good = typeof list[i] === kind && (kind === "number" ? Number.isFinite(list[i]) : kind === "string" && list[i] !== "");
-    if (!good) return i;
-  }
-  return kind;
-}
-
-/** PATworks' order of distinct labels: numbers by value, text by code units ("10" before "9"). */
-const labelOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-/** The groups [{ label, rows }] in the order of their labels, from a list with one label per row, a dataset's own (true), or its column of that name. */
-function scanGroups(groups, rows, dataset, id) {
-  let list = groups;
-  if (groups === true || typeof groups === "string") {
-    if (!dataset) throw scanFail(id, "groups must be a list with one entry per spectrum; only a dataset has groups of its own.");
-    try {
-      list = labelsOf(dataset, groups, "groups");
-    } catch (error) {
-      if (error.code === "MISSING_LABEL") throw error;
-      const has = dataset.groups ? (dataset.groupName ? `its groups are named "${dataset.groupName}"` : "its groups have no name: use groups: true") : "it has no groups";
-      const names = groups !== true && dataset.samples ? `; its columns are ${someOf(dataset.samples.names)}` : "";
-      throw scanFail(id, `groups: ${shown(groups)} does not fit this dataset; ${has}${names}.`);
-    }
-  }
-  if (!(Array.isArray(list) || (ArrayBuffer.isView(list) && typeof list.length === "number"))) {
-    throw scanFail(id, `groups must be a list with one text or number per spectrum; got ${shown(list)}.`);
-  }
-  if (list.length !== rows) throw scanFail(id, `groups has ${list.length} ${list.length === 1 ? "entry" : "entries"} for ${rows} spectra.`);
-  const kind = labelKind(list);
-  if (typeof kind === "number") throw scanFail(id, `groups[${kind}] is ${shown(list[kind])}: every spectrum needs a text or a number, all of the same kind.`);
-  const members = new Map();
-  for (let i = 0; i < rows; i++) {
-    // -0 and 0 are one number, as in a Map.
-    if (!members.has(list[i])) members.set(list[i], []);
-    members.get(list[i]).push(i);
-  }
-  return [...members.keys()].sort(labelOrder).map((label) => ({ label: String(label), rows: members.get(label) }));
-}
-
-const COSMIC_RAY_OPTIONS = {
-  groups: undefined, method: "auto", threshold: 5, gain: undefined, readNoise: undefined, readVariance: undefined, sigNu: undefined, noiseModel: undefined,
-  width: 1, maxEventWidth: 5, maxNoiseRatio: 3, maxFlagFraction: 0.05, offset: true, saturationLevel: Infinity, detectOnly: false, scanIds: undefined, onProgress: undefined,
-};
-
-/** { gain, readVariance, noiseSource } of removeCosmicRays: one gain and one read-noise term for every method. */
-function scanNoise(o) {
-  const given = ["readNoise", "readVariance", "sigNu"].filter((name) => o[name] !== undefined);
-  if (given.length > 1) throw scanFail("CosmicRayNoiseConflict", `Give the read noise once: ${given.join(" and ")} were ${given.length > 2 ? "all" : "both"} given.`);
-  if (o.gain !== undefined) scanNumber(o.gain, "gain");
-  const term = given.length ? scanNumber(o[given[0]], given[0], { min: 0 }) : 0;
-  if (o.noiseModel === undefined) return { gain: o.gain ?? 1, readVariance: given[0] === "readNoise" ? term * term : term, noiseSource: "options" };
-  const model = o.noiseModel;
-  // A model of dark scans has no gain: NaN, or null once it was saved as JSON.
-  const gain = model?.gain ?? NaN;
-  if (typeof gain !== "number" || typeof model?.readVariance !== "number" || !Number.isFinite(model.readVariance) || Math.abs(gain) === Infinity) {
-    throw scanFail("CosmicRayNoiseModel", "noiseModel must be the result of pw.estimateDetectorNoise.");
-  }
-  if (gain <= 0) {
-    throw scanFail("CosmicRayNoiseModel", `The gain of noiseModel is not positive (${gain.toPrecision(3)}): in those scans the noise does not grow with the counts. Estimate it from raw counts at levels further apart.`);
-  }
-  if (model.readVariance < 0) {
-    throw scanFail("CosmicRayNoiseModel", `The read variance of noiseModel is negative (${model.readVariance.toPrecision(3)}): take the read variance from dark scans.`);
-  }
-  const twice = [...(o.gain !== undefined && !Number.isNaN(gain) ? ["gain"] : []), ...given];
-  if (twice.length) throw scanFail("CosmicRayNoiseConflict", `noiseModel already sets ${twice.join(" and ")}; give either noiseModel or the option.`);
-  return { gain: Number.isNaN(gain) ? o.gain ?? 1 : gain, readVariance: model.readVariance, noiseSource: `noiseModel (${typeof model.method === "string" ? model.method : "estimate"})` };
-}
-
-/** Every option of removeCosmicRays resolved and checked, without groups and scanIds. */
-function cosmicRayOptions(options) {
-  if (options && typeof options === "object") {
-    for (const key of Object.keys(options)) if (key.toLowerCase() === "xaxis") throw new PatworksError("INVALID_OPTION", "removeCosmicRays takes no xAxis. The axis is the dataset's own.");
-  }
-  const o = w7Options("removeCosmicRays", options, COSMIC_RAY_OPTIONS);
-  oneOf(o.method, "method", ["auto", "pair", "replicates", "ubs"]);
-  for (const name of ["offset", "detectOnly"]) if (typeof o[name] !== "boolean") throw new PatworksError("INVALID_OPTION", `${name} must be true or false; got ${shown(o[name])}.`);
-  callback(o.onProgress, "onProgress");
-  return {
-    ...o,
-    ...scanNoise(o),
-    threshold: scanNumber(o.threshold, "threshold"),
-    width: scanNumber(o.width, "width", { min: 0, integer: true }),
-    maxEventWidth: scanNumber(o.maxEventWidth, "maxEventWidth", { min: 1, integer: true }),
-    maxNoiseRatio: scanNumber(o.maxNoiseRatio, "maxNoiseRatio"),
-    maxFlagFraction: scanNumber(o.maxFlagFraction, "maxFlagFraction", { max: 1 }),
-    saturationLevel: saturation(o.saturationLevel),
-  };
-}
-
-/** The method for one group: "none" for a scan alone. */
-function groupMethod(asked, label, count) {
-  if (count === 1) return "none";
-  const method = asked === "auto" ? (count === 2 ? "pair" : "replicates") : asked;
-  if (method === "replicates" ? count < 3 : count !== 2) {
-    throw scanFail("CosmicRayGroupSize", `method "${method}" needs groups of ${method === "replicates" ? "3 or more" : "2"} scans; group ${label} has ${count}. Use method: "auto".`);
-  }
-  return method;
-}
-
-/** Put the rows of every group in the order of `ids` (default: as they stand). */
-function orderScans(groups, ids, rows) {
-  if (ids === undefined) return;
-  if (!(Array.isArray(ids) || (ArrayBuffer.isView(ids) && typeof ids.length === "number")) || ids.length !== rows) {
-    throw scanFail("CosmicRayScanIDs", `scanIds must be a list with one text or number per spectrum (${rows}).`);
-  }
-  const kind = labelKind(ids);
-  if (typeof kind === "number") throw scanFail("CosmicRayScanIDs", `scanIds[${kind}] is ${shown(ids[kind])}: every spectrum needs a text or a number, all of the same kind.`);
-  const seen = new Set();
-  for (const id of ids) {
-    if (seen.has(id)) throw scanFail("CosmicRayScanIDs", `scanIds must differ inside the dataset; ${JSON.stringify(id)} is given twice.`);
-    seen.add(id);
-  }
-  for (const group of groups) group.rows.sort((a, b) => labelOrder(ids[a], ids[b]));
-}
-
-/** What became of one scan, as PATworks' Scans table says it. */
-function disposition(method, groupReason, mismatch, reasons, flagged, detectOnly) {
-  if (method === "none") return ["incomplete", "IncompleteGroup"];
-  if (groupReason) return ["review", groupReason];
-  if (mismatch) return ["review", "GlobalMismatch"];
-  if (reasons.size) return ["review", [...reasons].sort(labelOrder).join(",")];
-  return [flagged ? (detectOnly ? "flagged" : "corrected") : "unchanged", ""];
-}
-
-/**
- * Repair cosmic-ray spikes by comparing repeat scans of the same material
- * channel by channel (patworks.preprocessing.removeCosmicRays): a narrow
- * positive excursion of one scan takes the value of the others. Options:
- * groups, required: one text or number per row that says which rows are
- * repeat scans of one material (true or a name: the dataset's own groups);
- * method "auto" | "pair" | "replicates" | "ubs"; the noise in counts as gain
- * (1) and one of readNoise (an SD), readVariance, sigNu (variances), or as
- * noiseModel from estimateDetectorNoise; threshold (5), width (1),
- * maxEventWidth (5), maxNoiseRatio (3), maxFlagFraction (0.05), offset
- * (true), saturationLevel (Infinity), detectOnly (false), scanIds (the order
- * inside a group), onProgress.
- *
- * Returns { dataset, scans, events, changes, thresholds, warnings,
- * inspect(row) }: a repaired copy (the same X when nothing was replaced), one
- * entry per row, one per run of channels (the ten highest of a scan that does
- * not follow its group), typed lists of the flagged channels, and one scan's
- * limit and score over all channels. Repaired scans are no longer
- * independent: take repeatability from the raw ones, and keep repeat scans in
- * one role and one fold.
- */
+/** Repair cosmic-ray spikes by comparing repeat scans of the same material: (dataset, options) => { dataset, scans, events, changes, thresholds, warnings, inspect(row) }. See scans.js. */
 export function removeCosmicRays(...args) {
-  const watched = args[1] && typeof args[1] === "object" ? Object.keys(args[1]).find((key) => key.toLowerCase() === "onprogress" && args[1][key] !== undefined) : undefined;
-  if (watched === undefined) {
-    // No wait: the spectra are read before the call returns.
-    const run = async (dataset, options) => {
-      const work = repairScans(dataset, options);
-      let step = work.next();
-      while (!step.done) step = work.next();
-      return step.value;
-    };
-    return viaExtras(run, this, args);
-  }
-  const run = async (dataset, options) => {
-    const work = repairScans(dataset, options);
-    let step = work.next();
-    while (!step.done) {
-      await report(options[watched], step.value);
-      step = work.next();
-    }
-    return step.value;
-  };
-  // Between two calls of onProgress the caller could change the spectra.
-  return viaCopies(run, this, args);
+  return viaPart(scanPart, "removeCosmicRays", args);
 }
 
-/** The work of removeCosmicRays: yields its progress after each group, returns its result. */
-function* repairScans(dataset, options = {}) {
-  if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "removeCosmicRays needs a dataset.");
-  const o = cosmicRayOptions(options);
-  if (o.groups === undefined || o.groups === null) {
-    throw new PatworksError("INVALID_OPTION", "removeCosmicRays needs groups: one entry per spectrum that says which spectra are repeat scans of the same material.");
-  }
-  const { X, rows, cols, ids, axis } = dataset;
-  const groups = scanGroups(o.groups, rows, dataset, "CosmicRayGroups");
-  orderScans(groups, o.scanIds, rows);
-  if (cols < 3) throw scanFail("CosmicRayChannels", `At least 3 channels are needed; there ${cols === 1 ? "is" : "are"} ${cols}.`);
-  for (const group of groups) group.method = groupMethod(o.method, group.label, group.rows.length);
-  wholeScans(X, rows, cols, (i) => ids[i], "CosmicRayNonFinite");
-  const engineOptions = (method) =>
-    JSON.stringify({ method, threshold: o.threshold, gain: o.gain, readVariance: o.readVariance, width: o.width, maxEventWidth: o.maxEventWidth, maxNoiseRatio: o.maxNoiseRatio, maxFlagFraction: o.maxFlagFraction, offset: o.offset, saturationLevel: o.saturationLevel });
-  /** One group compared: { print, facts, changes, replacements, limit, score }. `detail` is the position of a scan in the group, or -1. */
-  const compare = (group, detail = -1) => {
-    const m = group.rows.length;
-    const scans = new Float64Array(m * cols);
-    group.rows.forEach((row, k) => scans.set(X.subarray(row * cols, (row + 1) * cols), k * cols));
-    const print = fingerprint(scans);
-    if (detail >= 0 && print !== group.print) throw new PatworksError("STALE_HANDLE", "The spectra were changed after removeCosmicRays; run it again to inspect them.");
-    const found = scanCall(() => xengine().CosmicRayGroup.repair(scans, m, cols, engineOptions(group.method), detail), `Group ${group.label}: `);
-    const out = { print, facts: JSON.parse(found.facts), changes: found.changes, replacements: found.replacements, limit: found.limit, score: found.score };
-    found.free();
-    return out;
-  };
-
-  const scans = new Array(rows);
-  const events = [];
-  const perRow = new Array(rows); // the flagged channels of a row: { columns, values, donors, counts }
-  const unfitted = [];
-  const noisy = []; // the noise ratio of every scan that differs from its group by more than the noise
-  for (const [g, group] of groups.entries()) {
-    const alone = group.method === "none";
-    const { print, facts, changes, replacements } = alone ? { facts: { reason: "", scans: [{}], events: [] }, changes: [], replacements: [] } : compare(group);
-    group.print = print;
-    const count = replacements.length;
-    const reasons = group.rows.map(() => new Set());
-    for (const { scan, first, last, peak, peakScore, repairFirst, repairLast, reason, donors } of facts.events) {
-      const row = group.rows[scan];
-      if (reason) reasons[scan].add(reason);
-      events.push({
-        row, id: ids[row], group: group.label, method: group.method, first, last, peak, firstAxis: axis[first], lastAxis: axis[last], peakAxis: axis[peak], width: last - first + 1,
-        peakScore: peakScore ?? NaN, repairFirst, repairLast, action: reason ? "review" : o.detectOnly ? "flagged" : "replaced", reason, donors: donors.map((d) => ids[group.rows[d]]),
-      });
-    }
-    let at = 0;
-    group.rows.forEach((row, scan) => {
-      const start = at;
-      while (at < count && changes[at] === scan) at++;
-      const donors = Uint32Array.from(changes.subarray?.(2 * count + start, 2 * count + at) ?? [], (d) => group.rows[d]);
-      if (at > start) perRow[row] = { columns: changes.subarray(count + start, count + at), values: replacements.subarray(start, at), donors, counts: changes.subarray(3 * count + start, 3 * count + at) };
-      const fact = facts.scans[scan];
-      const flagged = at - start;
-      const [state, reason] = disposition(group.method, facts.reason, fact.mismatch, reasons[scan], flagged, o.detectOnly);
-      scans[row] = {
-        row, id: ids[row], group: group.label, method: group.method, scale: fact.scale ?? NaN, offset: fact.offset ?? NaN, offsetFitted: fact.offsetFitted ?? false, noiseRatio: fact.noiseRatio ?? NaN,
-        flagged, replaced: o.detectOnly ? 0 : flagged, review: fact.review ?? 0, disposition: state, reason,
-      };
-      if (fact.mismatch && fact.noiseRatio > o.maxNoiseRatio) noisy.push(fact.noiseRatio);
-    });
-    if (o.offset && !alone && group.method !== "ubs" && !facts.reason && facts.scans.some((scan) => !scan.offsetFitted)) unfitted.push(group.label);
-    yield { stage: "groups", done: g + 1, total: groups.length };
-  }
-
-  let total = 0;
-  for (const found of perRow) total += found?.columns.length ?? 0;
-  const changes = {
-    row: new Uint32Array(total), column: new Uint32Array(total), original: new Float64Array(total), replacement: new Float64Array(total),
-    donor: new Uint32Array(total), donorCount: new Uint32Array(total), replaced: new Uint8Array(total).fill(o.detectOnly ? 0 : 1),
-  };
-  const repaired = total && !o.detectOnly ? Float64Array.from(X) : X;
-  let at = 0;
-  perRow.forEach((found, row) => {
-    changes.row.fill(row, at, at + found.columns.length);
-    changes.column.set(found.columns, at);
-    changes.replacement.set(found.values, at);
-    changes.donor.set(found.donors, at);
-    changes.donorCount.set(found.counts, at);
-    found.columns.forEach((column, k) => {
-      changes.original[at + k] = X[row * cols + column];
-      if (!o.detectOnly) repaired[row * cols + column] = found.values[k];
-    });
-    at += found.columns.length;
-  });
-
-  const warnings = [];
-  const mixed = groups.filter((group) => new Set(group.rows.map((row) => dataset.roles[row])).size > 1);
-  if (mixed.length) {
-    const roles = [...new Set(mixed.flatMap((group) => group.rows.map((row) => dataset.roles[row])))];
-    const one = mixed.length === 1;
-    warnings.push(
-      `${one ? "Group" : "Groups"} ${someOf(mixed.map((group) => group.label))} ${one ? "has" : "have"} scans in ${roles.join(" and ")}: a repaired ${roles.includes("test") ? "test " : ""}scan then holds values of ${roles.includes("test") && roles.includes("calibration") ? "a calibration scan" : "a scan in another role"}. Keep repeat scans in one role.`,
-    );
-  }
-  if (unfitted.length) {
-    warnings.push(`${unfitted.length === 1 ? "Group" : "Groups"} ${someOf(unfitted)}: the offset between the scans could not be told from their scale (too little structure above the noise), so the line goes through zero.`);
-  }
-  if (noisy.length) {
-    const middle = noisy.sort((a, b) => a - b)[noisy.length >> 1];
-    warnings.push(
-      `${noisy.length} of ${rows} scans differ from their group by more than the noise of gain ${shown(+o.gain.toPrecision(3))} and read noise ${shown(+Math.sqrt(o.readVariance).toPrecision(3))} (noise ratio ${middle.toPrecision(3)}; the limit is ${shown(o.maxNoiseRatio)}), so nothing in them was repaired. If most scans do, the gain or the read noise is too low for these data: measure them with estimateDetectorNoise, or raise them until noiseRatio is near 1.`,
-    );
-  }
-  const thresholds = {
-    method: o.method, threshold: o.threshold, supportThreshold: o.threshold / 2, gain: o.gain, readVariance: o.readVariance, readNoise: Math.sqrt(o.readVariance), noiseSource: o.noiseSource,
-    width: o.width, maxEventWidth: o.maxEventWidth, maxNoiseRatio: o.maxNoiseRatio, maxFlagFraction: o.maxFlagFraction, offset: o.offset, saturationLevel: o.saturationLevel, detectOnly: o.detectOnly,
-  };
-  // Counts, not values: the caller still has the spectra as they were, and `changes` lists every value.
-  const note = {
-    op: "removeCosmicRays",
-    options: { ...thresholds, saturationLevel: o.saturationLevel === Infinity ? null : o.saturationLevel },
-    groups: groups.length, scans: rows, replaced: o.detectOnly ? 0 : total, review: scans.filter((scan) => scan.disposition === "review").length,
-  };
-  const inspect = (row) => {
-    if (!Number.isInteger(row) || row < 0 || row >= rows) throw new PatworksError("UNKNOWN_ROW", `inspect() takes a row from 0 to ${rows - 1}; got ${shown(row)}.`);
-    const group = groups.find((g) => g.rows.includes(row));
-    const out = { row, id: ids[row], limit: new Float64Array(cols).fill(NaN), score: new Float64Array(cols).fill(NaN), flagged: new Uint8Array(cols), replaced: new Uint8Array(cols), review: new Uint8Array(cols), replacement: new Float64Array(cols).fill(NaN) };
-    if (group.method === "none") return out;
-    // The spectra are read again, not kept: compare() refuses others than it saw first.
-    const scan = group.rows.indexOf(row);
-    const { facts, limit, score } = compare(group, scan);
-    out.limit = limit;
-    out.score = score;
-    perRow[row]?.columns.forEach((column, k) => {
-      out.flagged[column] = 1;
-      out.replaced[column] = o.detectOnly ? 0 : 1;
-      out.replacement[column] = perRow[row].values[k];
-    });
-    for (const event of facts.events) if (event.scan === scan && event.reason) out.review.fill(1, event.first, event.last + 1);
-    return out;
-  };
-  const source = { ...dataset.source, repairs: [...(dataset.source?.repairs ?? []), note] };
-  return { dataset: new Dataset({ ...dataset, X: repaired, source }), scans, events, changes, thresholds, warnings, inspect };
-}
-
-/**
- * The noise of a counting detector (patworks.preprocessing.
- * estimateDetectorNoise): a scan at L dark-corrected counts has variance
- * gain L + readVariance. method "darks" (default) takes two or more dark
- * scans and gives readVariance and meanDark; "photonTransfer" takes repeat
- * scans of stable materials at several levels, with groups, dark (a spectrum
- * to subtract) and readVariance (fixed), and gives the gain too. Also
- * threshold (5) and saturationLevel (Infinity). `spectra` is a dataset, a
- * list of rows, or { X, rows, cols }. The frozen result has the estimates
- * with their standard errors, the checks, warnings, and points(): every
- * group and channel. It goes to removeCosmicRays as noiseModel.
- */
+/** The gain and read noise of a counting detector: (spectra, options) => the noiseModel of removeCosmicRays. See scans.js. */
 export function estimateDetectorNoise(...args) {
-  const run = async (spectra, options = {}) => {
-    const o = w7Options("estimateDetectorNoise", options, { method: "darks", groups: undefined, dark: undefined, readVariance: undefined, threshold: 5, saturationLevel: Infinity });
-    oneOf(o.method, "method", ["darks", "photonTransfer"]);
-    const threshold = scanNumber(o.threshold, "threshold");
-    const saturationLevel = saturation(o.saturationLevel);
-    const dataset = spectra instanceof Dataset ? spectra : null;
-    const { X, rows, cols } = w7Matrix(spectra, "spectra");
-    if (!rows || !cols) throw scanFail("DetectorNoiseInput", "estimateDetectorNoise needs spectra: one row per scan.");
-    wholeScans(X, rows, cols, (i) => (dataset ? dataset.ids[i] : `${i + 1}`), "DetectorNoiseNonFinite");
-    if (rows < 2) throw scanFail("DetectorNoiseRepeats", "At least two repeat scans are needed; there is 1.");
-    const darks = o.method === "darks";
-    let groups = null;
-    let found;
-    if (darks) {
-      const extra = ["groups", "dark", "readVariance"].filter((name) => o[name] !== undefined);
-      if (extra.length) throw scanFail("DetectorNoiseOption", `${extra.join(" and ")} ${extra.length > 1 ? "apply" : "applies"} to method: "photonTransfer" only.`);
-      found = scanCall(() => xengine().DetectorNoise.darks(X, rows, cols, threshold, saturationLevel));
-    } else {
-      groups = o.groups === undefined ? [{ label: "1", rows: Array.from({ length: rows }, (_, i) => i) }] : scanGroups(o.groups, rows, dataset, "DetectorNoiseGroups");
-      const single = groups.find((group) => group.rows.length < 2);
-      if (single) throw scanFail("DetectorNoiseRepeats", `Group ${single.label} has one scan; each group needs at least two.`);
-      const index = new Uint32Array(rows);
-      groups.forEach((group, g) => group.rows.forEach((row) => (index[row] = g)));
-      let dark = new Float64Array(0);
-      if (o.dark !== undefined) {
-        if (!(Array.isArray(o.dark) || (ArrayBuffer.isView(o.dark) && typeof o.dark.length === "number")) || !Array.prototype.every.call(o.dark, Number.isFinite)) {
-          throw scanFail("DetectorNoiseInput", "dark must be one spectrum of finite numbers, such as the meanDark of dark scans.");
-        }
-        if (o.dark.length !== cols) throw scanFail("DetectorNoiseWidth", `dark has ${o.dark.length} values; the spectra have ${cols} channels.`);
-        dark = Float64Array.from(o.dark);
-      }
-      const fixed = o.readVariance === undefined ? NaN : scanNumber(o.readVariance, "readVariance", { min: 0 });
-      found = scanCall(() => xengine().DetectorNoise.photonTransfer(X, rows, cols, index, dark, fixed, threshold, saturationLevel));
-    }
-    const facts = JSON.parse(found.facts);
-    const { level, variance, fitted } = found;
-    const reasons = new Map(JSON.parse(found.reasons));
-    const meanDark = darks ? found.meanDark : null;
-    found.free();
-    const flagged = [];
-    for (let k = 0; k < (facts.hits?.length ?? 0); k += 2) flagged.push(Object.freeze({ row: facts.hits[k], column: facts.hits[k + 1] }));
-    const numbers = (values) => values && Object.freeze(Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value ?? NaN])));
-    const fixed = !darks && o.readVariance !== undefined;
-    const gain = facts.gain ?? NaN;
-    const gainSE = facts.gainSE ?? NaN;
-    // Coefficients from the read variance (unless it is fixed) to the gain.
-    const fit = facts.fit && Object.freeze({
-      coefficientNames: Object.freeze(fixed ? ["gain"] : ["readVariance", "gain"]),
-      coefficients: Object.freeze(fixed ? [gain] : [facts.readVariance, gain]),
-      coefficientSE: Object.freeze(fixed ? [gainSE] : [facts.readVarianceSE, gainSE]),
-      ...facts.fit,
-    });
-    const points = () =>
-      Array.from(level, (value, k) => {
-        const group = darks ? null : groups[Math.floor(k / cols)];
-        const reason = reasons.get(k) ?? "";
-        return { group: darks ? "darks" : group.label, column: k % cols, level: value, variance: variance[k], degreesOfFreedom: (darks ? rows : group.rows.length) - 1, fitted: fitted[k], used: reason === "", reason };
-      });
-    return Object.freeze({
-      method: o.method,
-      gain,
-      gainSE,
-      readVariance: facts.readVariance,
-      readVarianceSE: facts.readVarianceSE,
-      readNoise: Math.sqrt(Math.max(facts.readVariance, 0)),
-      readVarianceFixed: fixed,
-      degreesOfFreedom: facts.degreesOfFreedom,
-      acquisitions: rows,
-      channels: cols,
-      used: facts.used,
-      meanDark,
-      flagged: Object.freeze(flagged),
-      spread: numbers(facts.spread) ?? null,
-      fit: fit ?? null,
-      curvature: numbers(facts.curvature) ?? null,
-      scaleCheck: facts.scaleCheck ? numbers({ ...facts.scaleCheck, scales: Object.freeze(facts.scaleCheck.scales.map((v) => v ?? NaN)) }) : null,
-      threshold,
-      saturationLevel,
-      assumptions: Object.freeze(facts.assumptions),
-      warnings: Object.freeze(facts.warnings),
-      points,
-    });
-  };
-  return viaExtras(run, this, args);
+  return viaPart(scanPart, "estimateDetectorNoise", args);
 }
 
-/** Values the Hampel filter reads in one engine call. */
-const HAMPEL_BLOCK = 2 ** 20;
-
-/**
- * The Hampel filter with the list of what it changed (PATworks'
- * HampelFilter.despike). Options as pw.hampel(). Returns { dataset, replaced:
- * [{ id, row, column, axis, original, localMedian, robustSigma }] }; the new
- * value is localMedian. It looks along one scan and cuts narrow bands as well
- * as spikes: with repeat scans use removeCosmicRays.
- */
+/** The Hampel filter with the list of what it changed: (dataset, options) => { dataset, replaced }. See scans.js. */
 export function hampelDespike(...args) {
-  const run = async (dataset, options = {}) => {
-    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "hampelDespike needs a dataset.");
-    // The step's own reading of the options.
-    const [{ Window: window, Threshold: threshold, MinDeviation: minDeviation }] = resolveSteps([hampel(options)]);
-    requireFinite(dataset);
-    const { X, rows, cols, ids, axis } = dataset;
-    const replaced = [];
-    let repaired = X;
-    const block = Math.max(1, Math.floor(HAMPEL_BLOCK / cols));
-    for (let start = 0; start < rows; start += block) {
-      const part = X.subarray(start * cols, Math.min(rows, start + block) * cols);
-      let found;
-      try {
-        found = xengine().HampelPoints.find(part, cols, window, threshold, minDeviation);
-      } catch (error) {
-        throw preprocessError(error, dataset);
-      }
-      const { at, values } = found;
-      found.free();
-      if (at.length && repaired === X) repaired = Float64Array.from(X);
-      for (let k = 0; k < at.length; k += 2) {
-        const row = start + at[k];
-        const column = at[k + 1];
-        replaced.push({ id: ids[row], row, column, axis: axis[column], original: X[row * cols + column], localMedian: values[k], robustSigma: values[k + 1] });
-        repaired[row * cols + column] = values[k];
-      }
-    }
-    return { dataset: new Dataset({ ...dataset, X: repaired }), replaced };
-  };
-  return viaExtras(run, this, args);
+  return viaPart(scanPart, "hampelDespike", args);
 }
 
 // ================================================== calibration transfer
@@ -9373,14 +8894,15 @@ export const doe = Object.freeze({
     return viaCopies(run, this, args);
   },
 
-  /** design(schema, options): a planned experiment; see planDesign below. */
+  /** design(schema, options): a planned experiment; see planDesign in doe-design.js. */
   design(...args) {
-    return viaCopies(planDesign, this, args);
+    return viaCopies(async (...held) => (await designPart.get()).planDesign(...held), this, args);
   },
 
-  /** designSpaceMC(models, specs, options): where every response meets its limits; see simulateDesignSpace below. */
-  designSpaceMC(...args) {
-    return viaCopies(simulateDesignSpace, this, args);
+  /** designSpaceMC(models, specs, options): where every response meets its limits; see simulateDesignSpace in doe-design.js. */
+  designSpaceMC(models, ...more) {
+    const surfaces = Array.isArray(models) ? Array.from(models, heldSurface) : heldSurface(models);
+    return viaCopies(async (...held) => (await designPart.get()).simulateDesignSpace(...held), this, [surfaces, ...more]);
   },
 });
 
@@ -9546,23 +9068,18 @@ async function planJSON(record, sheet) {
 
 // ---------------------------------------------------- design and designSpaceMC (wave 11)
 //
-// patworks.doe.design and designSpaceMC. The engine
-// (crates/patworks-core/src/design.rs, d_optimal.rs, design_space.rs) codes
-// the factors, makes the runs and draws; here are the options, the caller's
-// constraint, labels and the shape of the results.
-//
-//   const plan = await pw.doe.design(factors, { family: "d-optimal", numRuns: 14, model: "quadratic", numStarts: 100 });
-//   const model = await pw.doe.fitResponseSurface(factors, plan.physicalRuns, y, { model: "quadratic" });
-//   const ds = await pw.doe.designSpaceMC(model, [[95, null]]);
-//
-// Both work in portions of a fraction of a second. After each they call and
-// await `onProgress` ({ stage, done, total }); one that throws ends the run.
-// They compute on the calling thread: call them from a worker (the script
-// cell is one).
+// The functions are in doe-design.js, which loads with the first call; what
+// the rest of pw.doe takes too is here.
 
-/** Multiply-adds of the D-optimal search, and numbers drawn for the design space, between two calls of onProgress. */
-const DESIGN_SEARCH_WORK = 1e8;
-const DESIGN_SPACE_WORK = 5e6;
+const designPart = laterPart("The functions that plan experiments", () => import("./doe-design.js"), () => ({ PatworksError, RANDOMIZATION_SCOPE, ResponseSurfaceModel, callback, checkSchema, doeTable, isConstraintMask, modelOptions, planDiagnostics, report, shown, surfaceFits, textVector, w7Error, w7Fail, w7Member, w7Number, w7Options, xengine }));
+
+/** A surface as it is now, for a call that waits before it reads it (stable() keeps it as it is). */
+function heldSurface(model) {
+  if (!(model instanceof ResponseSurfaceModel)) return model;
+  const copy = Object.assign(Object.create(ResponseSurfaceModel.prototype), stable({ ...model }));
+  surfaceFits.set(copy, surfaceFits.get(model));
+  return copy;
+}
 
 /**
  * Whether a constraint returned `rows` booleans; a hole in the array is not
@@ -9572,74 +9089,6 @@ const DESIGN_SPACE_WORK = 5e6;
 function isConstraintMask(mask, rows) {
   if (typeof mask?.then === "function") mask.then(undefined, () => {});
   return Array.isArray(mask) && mask.length === rows && Array.from(mask).every((v) => typeof v === "boolean");
-}
-
-const DESIGN_FAMILIES = ["full-factorial", "fractional-factorial", "central-composite", "box-behnken", "latin-hypercube", "d-optimal", "mixture"];
-
-// Codes that differ from those of the other design-of-experiments functions.
-const DESIGN_CODES = {
-  "patworks:doe:CandidateBudget": "TOO_LARGE",
-  "patworks:doe:TooLarge": "TOO_LARGE",
-  "patworks:doe:InfeasibleMixture": "EMPTY",
-  "patworks:doe:SpecCountMismatch": "SHAPE_MISMATCH",
-  "patworks:doe:SchemaMismatch": "SHAPE_MISMATCH",
-  "patworks:doe:InsufficientDFE": "FIT_FAILED",
-};
-
-function designCall(run) {
-  try {
-    return run();
-  } catch (cause) {
-    const error = w7Error(cause, "DESIGN_FAILED");
-    const code = DESIGN_CODES[error.details?.id];
-    throw code ? new PatworksError(code, error.message, error.details) : error;
-  }
-}
-
-/** Frees an engine object; after a failed call (a trap) that fails too, and the first error is the one to see. */
-function releaseRun(run) {
-  try {
-    run?.free();
-  } catch {
-    // Its memory goes with the engine, which has to be reloaded.
-  }
-}
-
-const designSeed = (seed, what) => {
-  w7Number(seed, `seed of ${what}`, { integer: true, nonnegative: true });
-  if (seed > 4294967295) throw w7Fail("MATLAB:validators:mustBeLessThanOrEqual", `seed of ${what} must be at most 4294967295; got ${shown(seed)}.`);
-};
-
-/** `rows` x factors engine values (a category as its 1-based level) as row objects with labels. */
-const physicalRows = (schema, values, rows) => {
-  const p = schema.names.length;
-  return Array.from({ length: rows }, (_, i) => Object.fromEntries(schema.names.map((name, k) => [name, schema.types[k] === "categorical" ? schema.levels[k][values[i * p + k] - 1] : values[i * p + k]])));
-};
-
-/** A table of physical runs, checked, as the engine takes it; empty for none (null or no rows). */
-function physicalValues(schema, runs, what) {
-  if (runs === null) return new Float64Array(0);
-  const t = doeTable(runs, what);
-  if (t.rows === 0) return new Float64Array(0);
-  const { X } = schema.codedMatrix(runs); // checks names, labels, bounds and sums; a category is its level number
-  const p = schema.names.length;
-  schema.names.forEach((name, k) => {
-    if (schema.types[k] !== "categorical") t.column(name).forEach((v, i) => (X[i * p + k] = v));
-  });
-  return X;
-}
-
-/** The caller's block labels: { labels, codes }, one whole number per distinct label; null for one block. */
-function designBlocks(blocks) {
-  if (blocks === null) return null;
-  const labels = Array.isArray(blocks) || ArrayBuffer.isView(blocks) ? Array.from(blocks) : [blocks];
-  if (!labels.length) return null;
-  const kind = typeof labels[0];
-  if (!["number", "boolean", "string"].includes(kind) || labels.some((v) => typeof v !== kind || v === "" || (kind === "number" && !Number.isFinite(v)))) {
-    throw w7Fail("patworks:doe:Blocks", "blocks needs one finite, nonmissing label per standard-order run, all numbers, all texts or all true/false.");
-  }
-  const seen = new Map();
-  return { labels, codes: labels.map((v) => seen.get(v) ?? (seen.set(v, seen.size), seen.size - 1)) };
 }
 
 const RANDOMIZATION_SCOPE = "Within fixed blocks; whole-plot settings contiguous; block effects not automatically fitted";
@@ -9653,315 +9102,6 @@ function matlabProvenance(provenance) {
     return Object.fromEntries(Object.entries(value).map(([key, v]) => [key[0].toUpperCase() + key.slice(1), capital(v)]));
   };
   return capital(provenance);
-}
-
-/**
- * design(schema, options): a planned experiment for the factors of `schema`.
- * Options (defaults as PATworks'):
- *   family            "full-factorial" (declared levels, else the two
- *                     bounds; every category), "fractional-factorial"
- *                     (needs generators), "central-composite" (faced, 2 or
- *                     more factors), "box-behnken" (3 or more; give it a
- *                     centre run: without one no Box-Behnken plan can fit
- *                     the full quadratic model), "latin-hypercube" and
- *                     "d-optimal" (both need numRuns), "mixture" (a simplex
- *                     lattice per mixture group)
- *   numRuns           total runs, forced, replicated and centre runs
- *                     included; a family of fixed size must match it
- *   replicates        the generated runs this many times (1)
- *   centerPoints      centre runs added (0)
- *   forcedRuns        a table of runs that must be in the plan
- *   candidates        "d-optimal": a table of settings to choose from
- *                     (default: three levels per factor, every category,
- *                     mixture lattices)
- *   constraint        runs => one boolean per run: row objects in, true to
- *                     keep. Called at once with all runs, not one by one,
- *                     and not async. It can take corners out of a factorial:
- *                     see provenance.rejectedCandidateCount and diagnostics
- *   model, terms      the model to estimate ("linear", "interactions",
- *                     "quadratic", or exponent rows; see modelMatrix)
- *   generators        "fractional-factorial": one word per factor, "a b ab"
- *   mixtureDegree     simplex-lattice resolution (3)
- *   numStarts         "d-optimal": random starts (10, PATworks' default).
- *                     Use 100 for a plan you will run: 10 often miss the
- *                     best plan, by 1 or 2 % in D-efficiency
- *   avoidDuplicates   "d-optimal": every setting at most once, none that a
- *                     fixed run has (true)
- *   maxCandidates     refuse more generated or given settings (50000)
- *   randomize         a random execution order (true)
- *   blocks            one label per run in standard order; the order is
- *                     random inside each block
- *   hardToChange      names of factors kept together as whole plots
- *   seed              0 to 2^32 - 1 (2300); 0 and 5489 are one stream
- *   onProgress        ({ stage: "search", done, total }), starts finished
- *                     of numStarts, several times per start when it is long
- *
- * Returns { schema, physicalRuns, codedRuns (row objects in standard order),
- * runIds, runOrder (1-based standard-order row of each execution position),
- * blocks, runTypes ("forced", "design", "center"), replicateGroup,
- * replicateIndex, model, terms, modelInfo, diagnostics, provenance }, which
- * planRunSheet, exportPlan, joinSpectra and diagnostics take. A D-optimal
- * plan is the best of its starts, not a certified optimum:
- * provenance.startsAtBest counts the starts that reached it. A low count is
- * a reason for more starts; a high one proves nothing.
- */
-async function planDesign(schema, options = {}) {
-  const what = "design()";
-  checkSchema(schema, what);
-  const o = modelOptions(what, options, {
-    family: "full-factorial",
-    numRuns: null,
-    replicates: 1,
-    centerPoints: 0,
-    forcedRuns: null,
-    candidates: null,
-    constraint: null,
-    generators: "",
-    mixtureDegree: 3,
-    numStarts: 10,
-    avoidDuplicates: true,
-    maxCandidates: 50000,
-    randomize: true,
-    blocks: null,
-    hardToChange: [],
-    seed: 2300,
-    onProgress: undefined,
-  });
-  w7Member(o.family, `family of ${what}`, DESIGN_FAMILIES);
-  for (const name of ["replicates", "mixtureDegree", "numStarts", "maxCandidates"]) w7Number(o[name], `${name} of ${what}`, { integer: true, min: 1 });
-  w7Number(o.centerPoints, `centerPoints of ${what}`, { integer: true, nonnegative: true });
-  for (const name of ["avoidDuplicates", "randomize"]) if (typeof o[name] !== "boolean") throw new PatworksError("INVALID_OPTION", `${name} of ${what} must be true or false.`);
-  if (typeof o.generators !== "string") throw w7Fail("patworks:doe:Generators", "generators must be a text such as \"a b ab\".");
-  designSeed(o.seed, what);
-  const onProgress = callback(o.onProgress, "onProgress");
-  if (o.numRuns !== null && !(Number.isInteger(o.numRuns) && o.numRuns >= 1)) throw w7Fail("patworks:doe:RunBudget", `numRuns must be a positive whole number, the total budget; got ${shown(o.numRuns)}.`);
-  if (o.constraint !== null && typeof o.constraint !== "function") throw w7Fail("patworks:doe:Constraint", "constraint must be a function or null.");
-  if (o.family !== "d-optimal" && o.candidates !== null && doeTable(o.candidates, "candidates").rows > 0) throw w7Fail("patworks:doe:Candidates", "candidates is supported only for d-optimal designs.");
-  const hardToChange = textVector(o.hardToChange, "HardToChange", true);
-  const blocks = designBlocks(o.blocks);
-  const forced = physicalValues(schema, o.forcedRuns, "forcedRuns");
-  const candidates = physicalValues(schema, o.family === "d-optimal" ? o.candidates : null, "candidates");
-
-  // The engine calls this inside its constructor; an exception must not
-  // cross it, so the first one waits here.
-  let thrown = null;
-  const constraint = (values, rows) => {
-    try {
-      const mask = o.constraint(physicalRows(schema, values, rows));
-      if (!isConstraintMask(mask, rows)) {
-        throw w7Fail("patworks:doe:Constraint", `constraint gets every run at once and must return an array of one boolean per run${typeof mask?.then === "function" ? "; an async function cannot be used" : ""}.`);
-      }
-      return Uint8Array.from(mask);
-    } catch (error) {
-      thrown = { error };
-      return new Uint8Array(0);
-    }
-  };
-  let planner = null;
-  let out, values;
-  try {
-    try {
-      const { family, numRuns, replicates, centerPoints, model, generators, mixtureDegree, numStarts, avoidDuplicates, maxCandidates, randomize, seed } = o;
-      const engineOptions = { family, numRuns, replicates, centerPoints, model, terms: o.terms?.map((r) => Array.from(r)) ?? null, generators, mixtureDegree, numStarts, avoidDuplicates, maxCandidates, randomize, blocks: blocks?.codes ?? null, hardToChange, seed };
-      planner = designCall(() => new (xengine().DesignPlanner)(schema.engineJSON(), JSON.stringify(engineOptions), forced, candidates, o.constraint === null ? undefined : constraint));
-    } catch (error) {
-      throw thrown ? thrown.error : error;
-    }
-    for (let done = false; !done; ) {
-      done = designCall(() => planner.step(DESIGN_SEARCH_WORK));
-      if (o.family === "d-optimal") await report(onProgress, { stage: "search", done: Math.round(planner.progress() * o.numStarts), total: o.numStarts });
-    }
-    out = JSON.parse(designCall(() => planner.finish()));
-    values = planner.values();
-  } finally {
-    releaseRun(planner);
-  }
-  const n = out.rows;
-  const half = values.length / 2;
-  const coded = values.subarray(half);
-  const p = schema.names.length;
-  const oneBased = (list) => list.map((i) => i + 1);
-  const modelInfo = { ...out.modelInfo, model: o.model };
-  return {
-    schema,
-    physicalRuns: physicalRows(schema, values, n),
-    codedRuns: Array.from({ length: n }, (_, i) => Object.fromEntries(schema.names.map((name, k) => [name, coded[i * p + k]]))),
-    runIds: Array.from({ length: n }, (_, i) => `RUN-${String(i + 1).padStart(6, "0")}`),
-    runOrder: oneBased(out.runOrder),
-    blocks: blocks?.labels ?? Array(n).fill(1),
-    runTypes: Array.from({ length: n }, (_, i) => (i < out.forcedRuns ? "forced" : i >= n - out.centerRuns ? "center" : "design")),
-    replicateGroup: oneBased(out.replicateGroup),
-    replicateIndex: out.replicateIndex,
-    model: o.model,
-    terms: modelInfo.terms,
-    modelInfo,
-    diagnostics: planDiagnostics(out.diagnostics, modelInfo, false),
-    provenance: {
-      family: o.family,
-      engine: out.engine,
-      seed: o.seed,
-      randomized: o.randomize,
-      hardToChange,
-      replicates: o.replicates,
-      centerPoints: o.centerPoints,
-      forcedRunCount: out.forcedRuns,
-      candidateCount: out.candidateCount,
-      rejectedCandidateCount: out.rejectedCandidateCount,
-      constraintApplied: o.constraint !== null,
-      selectedCandidateIndices: oneBased(out.selectedCandidates),
-      globalOptimumCertified: false,
-      randomizationScope: RANDOMIZATION_SCOPE,
-      algorithmSettings: { generators: o.generators, mixtureDegree: o.mixtureDegree, numTries: o.numStarts, numStarts: o.numStarts, avoidDuplicates: o.avoidDuplicates, maxCandidates: o.maxCandidates },
-      constraintFunction: o.constraint === null ? "" : String(o.constraint),
-      ...(out.confounding ? { confounding: out.confounding } : {}),
-      ...(out.search ?? {}),
-    },
-  };
-}
-
-/**
- * designSpaceMC(models, specs, options): over a grid of one or two factors,
- * the Monte Carlo probability that every response of the fitted surface(s)
- * lies within its limits, limits included (ICH Q8 design space; Peterson
- * 2004). `models`: a response surface or a list of them over the same
- * factors, each with a residual degree of freedom. `specs`: [low, high] per
- * response, models one after the other; null or an infinity for no limit
- * (one response: [low, high] alone will do). Options (PATworks' defaults):
- *   plotFactors     one or two numeric factors, by name or 1-based index
- *                   (the first two that are not categories)
- *   fixedValues     { name: value } of the others (the middle of their
- *                   bounds, the first label); a name that is not a factor,
- *                   or is plotted, is refused, and so is a Map
- *   gridSize        points per factor, 5 to 251 (41)
- *   numSimulations  draws, 100 or more (5000)
- *   mode            "predictive" (one future run meets the limits) or
- *                   "mean" (the process mean does)
- *   minProbability  the limit of the design space (0.90)
- *   responseNames   one name per response ("CQA 1", ...)
- *   seed            0 to 2^32 - 1 (2300); 0 and 5489 give the same draws
- *   onProgress      ({ stage: "draws", done, total })
- *
- * Returns { jointProbability, marginalProbability (one grid per response),
- * inDesignSpace, feasible (1 or 0), grid1, grid2 (null with one factor):
- * grids { X, rows, cols }, rows the second factor (axis2), columns the first
- * (axis1), with one factor a single column; designSpaceFraction,
- * minProbability, mode, numSimulations, plotFactors, plotFactorUnits, axis1,
- * axis2, gridTable (row objects, second factor fastest), meanPredictions and
- * predictionSD (gridTable's rows x responses), bestOperatingPoint (settings
- * and jointProbability), responseNames, specs, summaryTable, seed, warnings }.
- *
- * With B draws a probability P has the standard error sqrt(P (1 - P) / B),
- * 0.004 at 0.9 and 5000 draws; two seeds differ by 1.4 times as much.
- * Responses of one model are drawn with their residual covariance, which
- * leaves DFE - q + 1 degrees of freedom for q of them; independently, with
- * a warning, where DFE < q or that covariance is singular; and those of
- * different models always independently, without one. Where a mixture cannot be closed within
- * its bounds the point is not feasible: probability 0, mean and SD NaN, its
- * gridTable row a copy of the first feasible one, and it counts in
- * designSpaceFraction. The grid covers the whole range of the plotted
- * factors: settings that a constraint of design() took out of the plan are
- * in it, and the model extrapolates there. Leave them out of the result
- * with the same function, constraint(ds.gridTable).
- */
-async function simulateDesignSpace(models, specs, options = {}) {
-  const what = "designSpaceMC()";
-  const o = w7Options(what, options, { plotFactors: null, fixedValues: null, gridSize: 41, numSimulations: 5000, mode: "predictive", minProbability: 0.9, responseNames: null, seed: 2300, onProgress: undefined });
-  w7Number(o.gridSize, `gridSize of ${what}`, { integer: true, min: 5 });
-  if (o.gridSize > 251) throw w7Fail("MATLAB:validators:mustBeLessThanOrEqual", `gridSize of ${what} must be at most 251; got ${o.gridSize}.`);
-  w7Number(o.numSimulations, `numSimulations of ${what}`, { integer: true, min: 100 });
-  w7Member(o.mode, `mode of ${what}`, ["predictive", "mean"]);
-  w7Number(o.minProbability, `minProbability of ${what}`);
-  if (!(o.minProbability > 0 && o.minProbability < 1)) throw w7Fail("MATLAB:validators:mustBeGreaterThan", `minProbability of ${what} must be between 0 and 1 (exclusive); got ${shown(o.minProbability)}.`);
-  designSeed(o.seed, what);
-  const onProgress = callback(o.onProgress, "onProgress");
-  const list = Array.isArray(models) ? Array.from(models) : [models];
-  if (!list.length || !list.every((m) => m instanceof ResponseSurfaceModel)) throw w7Fail("patworks:doe:InvalidModels", "Supply a response surface (await pw.doe.fitResponseSurface(...)) or a nonempty list of them.");
-  const isRow = (v) => Array.isArray(v) || ArrayBuffer.isView(v);
-  const rows = isRow(specs) && specs.length === 2 && !Array.from(specs).some(isRow) ? [specs] : specs;
-  if (!Array.isArray(rows) || !Array.from(rows).every((r) => isRow(r) && r.length === 2 && Array.from(r).every((v) => v === null || typeof v === "number"))) {
-    throw w7Fail("patworks:doe:InvalidSpecs", "specs must be a list of [low, high] per response, null for no limit.");
-  }
-  const limits = rows.map((r) => [r[0] ?? -Infinity, r[1] ?? Infinity]);
-  const plotFactors = o.plotFactors === null ? [] : isRow(o.plotFactors) ? Array.from(o.plotFactors) : [o.plotFactors];
-  if (!plotFactors.every((f) => typeof f === "string" || typeof f === "number")) throw w7Fail("patworks:doe:InvalidPlotFactors", "plotFactors must name distinct schema factors, by name or 1-based index.");
-  const fixedValues = o.fixedValues ?? {};
-  // The entries of a Map or a class instance would not be seen, and the factors would sit at their middle.
-  if (![null, Object.prototype].includes(Object.getPrototypeOf(Object(fixedValues)))) throw w7Fail("patworks:doe:FixedValues", "fixedValues must be a plain object, one value per factor name: { Time: 30 }.");
-  for (const [name, value] of Object.entries(fixedValues)) {
-    if (typeof value !== "string" && !Number.isFinite(value)) throw w7Fail("patworks:doe:FixedValues", `fixedValues: "${name}" needs one finite number or one label; got ${shown(value)}.`);
-  }
-  const responseNames = o.responseNames === null ? [] : textVector(o.responseNames, "ResponseNames", true);
-  const engineModels = list.map((m) => {
-    const { coefficients, dfe, residualVariance, residuals, rFactor } = surfaceFits.get(m);
-    return { factors: m.schema.engineJSON(), model: m.model, terms: m.terms, responses: m.coefficients.cols, coefficients, dfe, residualVariance, residuals, rFactor };
-  });
-  const { gridSize, numSimulations, mode, minProbability, seed } = o;
-  let run = null;
-  let out, values;
-  try {
-    run = designCall(() => new (xengine().DesignSpaceRun)(JSON.stringify(engineModels), Float64Array.from(limits.flat()), JSON.stringify({ plotFactors, fixedValues, gridSize, numSimulations, mode, minProbability, responseNames, seed })));
-    // Work per draw, in random numbers: a response takes one per grid point,
-    // residual degree of freedom and model term, and at each point a product
-    // over the terms, 32 of which take about as long as one number.
-    const points = gridSize ** (plotFactors.length || 2);
-    const perDraw = list.reduce((sum, { coefficients: { rows: terms, cols }, dfe }) => sum + cols * (points * (1 + terms / 32) + dfe + terms), 0);
-    const draws = Math.max(1, Math.floor(DESIGN_SPACE_WORK / perDraw));
-    for (let done = false; !done; ) {
-      done = designCall(() => run.step(draws));
-      await report(onProgress, { stage: "draws", done: Math.round(run.progress() * numSimulations), total: numSimulations });
-    }
-    out = JSON.parse(designCall(() => run.finish()));
-    values = run.values();
-  } finally {
-    releaseRun(run);
-  }
-  const { schema } = list[0];
-  const q = limits.length;
-  const height = out.axis2.length || gridSize;
-  const width = out.axis2.length ? gridSize : 1;
-  const n = height * width;
-  // The engine lists the points with the second factor fastest: a grid is
-  // the transpose, except with one factor.
-  const grid = (at, step = 1, from = values, Type = Float64Array) => {
-    const X = new Type(n);
-    for (let i = 0; i < height; i++) for (let j = 0; j < width; j++) X[i * width + j] = from[at + (j * height + i) * step];
-    return { X, rows: height, cols: width };
-  };
-  let at = 3 * n;
-  const next = (cols) => values.slice(at, (at += n * cols));
-  const marginal = next(q);
-  const meanPredictions = { X: next(q), rows: n, cols: q };
-  const predictionSD = { X: next(q), rows: n, cols: q };
-  const settings = next(schema.names.length);
-  const gridTable = physicalRows(schema, settings, n);
-  const axis1 = Float64Array.from(out.axis1);
-  const axis2 = Float64Array.from(out.axis2);
-  const axisGrid = (of) => ({ X: Float64Array.from({ length: n }, (_, k) => of(Math.floor(k / width), k % width)), rows: height, cols: width });
-  return {
-    jointProbability: grid(0),
-    marginalProbability: limits.map((_, r) => grid(r, q, marginal)),
-    inDesignSpace: grid(n, 1, values, Uint8Array),
-    designSpaceFraction: out.designSpaceFraction,
-    minProbability,
-    mode,
-    numSimulations,
-    plotFactors: out.plotFactors.map((k) => schema.names[k]),
-    plotFactorUnits: out.plotFactors.map((k) => schema.units[k]),
-    axis1,
-    axis2,
-    grid1: axisGrid((i, j) => axis1[axis2.length ? j : i]),
-    grid2: axis2.length ? axisGrid((i) => axis2[i]) : null,
-    gridTable,
-    feasible: grid(2 * n, 1, values, Uint8Array),
-    meanPredictions,
-    predictionSD,
-    bestOperatingPoint: { ...gridTable[out.best], jointProbability: values[out.best] },
-    responseNames: out.responseNames,
-    specs: limits,
-    summaryTable: out.compliance.map(([meanGridCompliance, minGridCompliance, maxGridCompliance], r) => ({ cqa: out.responseNames[r], lsl: limits[r][0], usl: limits[r][1], meanGridCompliance, minGridCompliance, maxGridCompliance })),
-    seed,
-    warnings: out.warnings.map(([id, message]) => `${message} (${id})`),
-  };
 }
 // ============================================================ end of augmentation, MultiwayPCA, design of experiments, FeatureSchema
 
