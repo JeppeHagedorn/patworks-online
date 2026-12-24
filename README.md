@@ -899,6 +899,13 @@ Model templates and these methods refuse unknown options and non-boolean
 `scale`, `fitIntercept` and `center` (`INVALID_OPTION`); a model step rebuilt
 from a recipe is checked by the same rules, so one without its component
 count is an error.
+A misspelled option is refused by the functions around a model too, naming
+those it takes: `snv` (which takes none), `datasets.fromCSV`, `datasets.load`,
+`assignRoles`, `resolveSplit`, `diagnostics`, `recipe`, `movingBlockSD` and
+`movingBlockStream`, and the classification metrics. Before wave 11 they
+ignored it, so `diagnostics(data, { confidense: 0.99 })` gave the 95 % limits;
+a script that relied on that now stops with `INVALID_OPTION`. `pw.evaluate`
+still ignores other keys, as it takes the `evaluation` of a recipe.
 
 PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
 is a raw binding only, `Pls2Model` in `web/pkg/patworks_extra.js`: `fit(X, Y,

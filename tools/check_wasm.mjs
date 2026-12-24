@@ -602,6 +602,48 @@ check(
     quoted = error.message;
   }
   check('vip({ threshold: "1" }) says the value was a string', /got "1"/.test(quoted) ? 0 : 1, 0);
+  // ... and so do the functions that took a misspelled name without a word: each names it and what it does take.
+  const csv = "id,lot,kind,note,y,1,2\na,B1,x,-,1.5,1,2\nb,B2,z,-,2.5,2,1\n";
+  const [truth, guess] = [["a", "a", "b"], ["a", "b", "b"]];
+  const scans = [[0, 1], [1, 1], [2, 3]];
+  const fetchBeer = async () => ({ ok: true, json: async () => JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")) });
+  const window = [cal.axis[0], cal.axis[cal.cols - 1]];
+  const template = pw.pipeline(pw.snv(), pw.pls({ components: 3 }));
+  for (const [name, call, wrong, takes] of [
+    ["snv()", (o) => pw.snv(o), { ddof: 1 }, "it takes none"],
+    ["fromCSV()", (o) => pw.datasets.fromCSV(csv, { response: "y", ...o }), { grop: "lot" }, "name, response, classes, group, ignore, layout, axisName, axisUnit, delimiter"],
+    ["datasets.load()", (o) => pw.datasets.load("beer", { fetch: fetchBeer, ...o }), { fetsh: 1 }, "fetch"],
+    ["assignRoles()", (o) => cal.assignRoles({ ids: ["C1"], testIds: [] }, o), { selectd: "test" }, "selected, rest"],
+    ["resolveSplit()", (o) => pw.resolveSplit(40, o), { fold: 10 }, "method, folds, blockSize, seed, foldIds"],
+    ["movingBlockSD()", (o) => pw.movingBlockSD(cal, o), { windo: 3 }, "blockSize, statistic, relative, threshold, consecutive, maxGap, time"],
+    ["movingBlockStream()", (o) => pw.movingBlockStream(o), { time: [1] }, "blockSize, statistic, relative, threshold, consecutive, maxGap"],
+    ["classificationScore()", (o) => pw.classificationScore(truth, guess, o), { metrc: "mcc" }, "metric, weights, classOrder"],
+    ...["accuracy", "balancedAccuracy", "matthewsCorrelation", "confusionMatrix"].map((f) => [`${f}()`, (o) => pw[f](truth, guess, o), { weight: [1, 8, 1] }, "weights, classOrder"]),
+    ["classificationReport()", (o) => pw.classificationReport(truth, guess, o), { weights: [1, 8, 1] }, "classes"],
+    ["diagnostics()", (o) => fittedPls.diagnostics(cal, o), { confidense: 0.99 }, "confidence, cohort, missingX"],
+    ["recipe()", (o) => pw.recipe({ study: cal, window, template, ...o }), { validaton: { folds: 10 } }, "study, window, template, validation, evaluation"],
+  ]) {
+    const refusal = async (options) => {
+      try {
+        await call(options);
+        return "no error";
+      } catch (error) {
+        return `${error.code}: ${error.message}`;
+      }
+    };
+    const want = `INVALID_OPTION: "${Object.keys(wrong)[0]}" is not an option of ${name} (${takes}).`;
+    const [got, without] = [await refusal(wrong), await refusal({})];
+    typed(`${want.slice(16)}`, got !== want ? got : without !== "no error" ? `without it: ${without}` : 0);
+  }
+  typed("weights as a bare list in place of { weights }: INVALID_OPTION", await expectError("INVALID_OPTION", () => pw.accuracy(truth, guess, [1, 8, 1])));
+  typed("movingBlockSD of a list of rows: INVALID_OPTION, not a TypeError", await expectError("INVALID_OPTION", () => pw.movingBlockSD(scans, { blockSize: 2 })));
+  // The right names still do what they say, all of them together where they go together.
+  const named = pw.datasets.fromCSV(csv, { name: "n", response: "y", classes: "kind", group: "lot", ignore: ["note"], layout: "rows", axisName: "A", axisUnit: "nm", delimiter: "," });
+  check("fromCSV takes every option it lists", [named.name, named.responseName, named.className, named.groupName, named.axisName, named.axisUnit, named.cols].join() === "n,y,kind,lot,A,nm,2" ? 0 : 1, 0);
+  const { op, version, ...recorded } = template.describe()[0];
+  check("snv() takes back what describe() records", JSON.stringify(pw.snv(recorded)) === JSON.stringify({ op, version, ...recorded }) && op === "snv" ? 0 : 1, 0);
+  const [at95, at99] = [await fittedPls.diagnostics(cal), await fittedPls.diagnostics(cal, { confidence: 0.99 })];
+  check("diagnostics({ confidence: 0.99 }) has wider limits than 95 %", at99.limits.t2 > at95.limits.t2 && at99.limits.q > at95.limits.q ? 0 : 1, 0);
   fittedPls.dispose();
   // 4: 39 variables and an intercept on 40 rows interpolate: warned at fit and in crossValidate.
   const cols39 = Array.from({ length: 39 }, (_, k) => 20 * k);
