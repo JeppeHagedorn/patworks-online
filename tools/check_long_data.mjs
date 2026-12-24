@@ -119,7 +119,7 @@ const SHORT = {
   "analysis.js": { "asScored(t, labels)": "the true labels and the assigned ones: two lists", labels: "the same two lists" },
   "app.js": {
     "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
-    parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence", summary: "the parts of a sentence",
+    summary: "the parts of a sentence",
     'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
     "choices.map(([value, text]) => new Option(text, value))": "the ways to give batches", "rules.map(([value, text]) => new Option(text, value))": "the rules for a number of components",
     "options.map(([value, text]) => new Option(text, value))": "the ways to give classes",
@@ -127,7 +127,6 @@ const SHORT = {
     'recipe.words.map((text) => line("li", { textContent: text }))': "the steps of a recipe", '(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : [])': "one line",
     "withBatches(header, rows)": "a header and its rows: two lists", args: "the arguments a chart gives",
     '(marks.length ? [" ", short] : [])': "two parts", "(late || again ? [warning()] : [])": "one part",
-    'logList(state.exposures, blindLogText, "blind")': "the lines of one page of a log",
     "engine.waiting.keys()": "the calls sent to the worker and not answered",
     "(given?.spelling ?? [])": "warnings about names",
     "pw.groupSpellingWarnings({ groupName: name }, all.sizes.map(([label]) => label))": "warnings about names",
@@ -139,6 +138,10 @@ const SHORT = {
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
   "log-entries.js": { a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends" },
+  "log-views.js": {
+    parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence",
+    'logList(state.exposures, blindLogText, "blind")': "the lines of one page of a log",
+  },
   "model-checks-worker.js": { counts: "numbers of components", "job.components": "numbers of components" },
   "model-checks.js": {
     counts: "the bars of a histogram, at most 40",

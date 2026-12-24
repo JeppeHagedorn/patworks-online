@@ -5,10 +5,11 @@
 
 import { curationRecords, info, operations, outdated, putOperations, putOutdated, refreshBusy, result, state, study, studyRecords } from "./page-state.js";
 import { SHOWN_HOW, SUMMARY_KINDS, cleanCurationEntry, cleanEntry, cleanTime, coveredUpTo, curationIdentity, exposureIdentity, fullKeyOf, isOwn, isSplitKey, mergeCurationLogs, mergeLogs, orderOf, readJson, readRaw } from "./log-entries.js";
+import { showStorageWarning } from "./log-views.js";
 
 /** What this module uses of the page; app.js hands it over before it starts. (Only what never changes: see page-state.js.) */
-let $, followLog, modelFollowsLog, showBlindState, showStorageWarning, snapshot, update;
-export const connectRecords = (page) => ({ $, followLog, modelFollowsLog, showBlindState, showStorageWarning, snapshot, update } = page);
+let $, followLog, modelFollowsLog, showBlindState, snapshot, update;
+export const connectRecords = (page) => ({ $, followLog, modelFollowsLog, showBlindState, snapshot, update } = page);
 
 // ------------------------------------------------------------ storage
 //
