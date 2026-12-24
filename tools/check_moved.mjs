@@ -36,6 +36,8 @@ const PARTS = ["app.js", "page-state.js", "log-entries.js", "records.js", "locke
 const BY_HAND = {
   setBatches: [["({ study, dataset: studyDataset } = undo);", "putStudy(undo.study);\n    putStudyDataset(undo.dataset);"]],
   fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
+  openAnalysisNow: [["({ holding, openedKey, keptCount } = openedBefore);", "putHolding(openedBefore.holding);\n    putOpenedKey(openedBefore.openedKey);\n    putKeptCount(openedBefore.keptCount);"]],
+  changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
   OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
 };
 /** Changed since the move, on purpose: by declaration, why. */

@@ -3,7 +3,7 @@
 // charts, the selected beer, the tables and the code panel. patworks.js is
 // the public API the code panel writes against. What the parts of the page
 // share is in page-state.js; the logs are in log-entries.js (their entries) and
-// records.js (their storage).
+// records.js (their storage), the models shown or locked in locked-model.js.
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
@@ -23,8 +23,9 @@ import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
 import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
-import { COPIED_BUDGET, MAX_ID, SHOWN_HOW, SPLIT_NAMES, SPLIT_SEEN, SUMMARY_HOW, SUMMARY_KINDS, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, fullKeyOf, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, orderOf, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
+import { COPIED_BUDGET, MAX_ID, SPLIT_NAMES, SPLIT_SEEN, SUMMARY_HOW, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, fullKeyOf, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, orderOf, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
 import { ELSEWHERE, NEWER_SCHEMA_STEP, NO_LOCKS, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, owedHides, owedKept, putHoldWrites, putRefusedForSpace, putRoomWanted, putUnstored, readRecord, readStore, recordCache, recordKey, refusedForSpace, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, saveNow, settleBlind, storageSituation, unstored, unstoredOwn, updateOutdated, withBlindState, withStudyLock, writeMerged, writeRecord } from "./records.js";
+import { HELD_SHOWN, WHY_LONGEST, bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, heldText, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, lockAmong, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, shownEntries, testHidden } from "./locked-model.js";
 
 const MAX_COMPONENTS = 10;
 const PCA_COMPONENTS = 6;
@@ -228,20 +229,6 @@ const csvCell = (value) => {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
-// A locked study can open with a model whose test results were not seen here (openShownModel). From then until a lock,
-// a model shows its test results only if this browser's log says that they were seen. The record knows nothing of it.
-let holding = false;
-/** While that lasts: are the test results of the model with this key held back? (Also of one no longer on screen, that a card still shows a result of.) */
-const isHeldBack = (key) => holding && state.blind && !shownModel(key);
-let heldFor = []; // [result, log, answer]
-function heldBack() {
-  if (!holding || !state.blind) return false;
-  if (!result) return true;
-  if (heldFor[0] !== result || heldFor[1] !== state.exposures) heldFor = [result, state.exposures, isHeldBack(modelKey())];
-  return heldFor[2];
-}
-// An outdated page (a newer build runs in another tab) shows no test results: it could not log them.
-const testHidden = () => outdated || (state.blind && !state.revealed) || heldBack();
 /** Session snapshot (hot reload): the state, and which study it belongs to. (Of a file, the settings that its batches or its locked model replaced, not theirs: the page starts with beer.) */
 const snapshot = () => window.claude?.hot?.snapshot?.(() => ({ ...state, ...(info().bundled && !info().batches ? {} : settingsBefore()), keptCount, studyKey: study?.info?.key ?? "beer" }));
 /**
@@ -791,10 +778,10 @@ const exposureReasons = new Map(); // revision -> why its result was shown
 
 function recordExposure() {
   // The model the study opened with, seen here before: nothing new is shown, until it is hidden again.
-  if (testHidden()) openedKey = null;
+  if (testHidden()) putOpenedKey(null);
   if (!state.audit || testHidden() || !hasTest()) return;
   if (openedKey !== null && sameModelKey(openedKey, modelKey())) return keepAgain();
-  openedKey = null;
+  putOpenedKey(null);
   // Only this browser's own newest entry counts: one copied from a file
   // (even for the same model) is not a record of what was shown here.
   // (Entries of the Calibration transfer card, keyed "…|transfer:…", are not the model's own.)
@@ -825,8 +812,8 @@ function lockAndReveal() {
   }
   const wasHidden = testHidden();
   state.revealed = true;
-  holding = false;
-  openedKey = null;
+  putHolding(false);
+  putOpenedKey(null);
   const { key, bundled } = info();
   const logged = logExposure("locked", { blindChanged: true });
   keepHow();
@@ -866,7 +853,7 @@ function setBlind(on) {
     state.blind = true;
     state.audit = true;
     state.revealed = false;
-    holding = false;
+    putHolding(false);
     if (state.selected?.set === "test") state.selected = null;
     saveExposures({ blindChanged: true });
     concealOutputs();
@@ -875,7 +862,7 @@ function setBlind(on) {
     wasHidden = testHidden();
     if (wasHidden) logExposure("blind mode switched off");
     state.blind = false;
-    holding = false;
+    putHolding(false);
     saveExposures({ blindChanged: true });
   }
   update();
@@ -2234,28 +2221,6 @@ function settingsOfKey(key) {
   };
 }
 
-// How this browser has cross-validated a file with batches, beside its logs: `since`, when a page that
-// checks batches first fitted it (what its logs hold from before then has the row-wise design of that
-// time); `whole`, whether its batches were ever kept whole; and `rows`, the designs by row it was fitted
-// with (the latest last), which a model's key does not tell apart: { for: designSignature(), source, unit,
-// reason, and unitOlder: its unit came with an older design, no one chose it }. Every split of the file is in the same list (a signature names its study).
-const designsKey = (baseKey) => `patworks-online:${baseKey}:batch-designs:v1`;
-const MAX_KEPT_DESIGNS = 50;
-const heldDesigns = new Map(); // base study key -> what could not be stored (storage full or missing)
-function readDesigns() {
-  const baseKey = splitBase().info.key;
-  const raw = heldDesigns.get(baseKey) ?? readJson(designsKey(baseKey));
-  const rows = (Array.isArray(raw?.rows) ? raw.rows : [])
-    .filter((d) => d && typeof d.for === "string" && d.for.length <= 1000 && ["column", "none"].includes(d.source) && BATCH_UNITS.includes(d.unit))
-    .map((d) => ({ for: d.for, source: d.source, unit: d.unit, reason: cleanReason(d.reason) || null, ...(d.unitOlder === true ? { unitOlder: true } : {}) }));
-  return { since: cleanTime(raw?.since), whole: raw?.whole === true, rows };
-}
-/** The design by row last fitted here for one of these signatures, or null. */
-const keptDesign = (...signatures) => {
-  const rows = readDesigns().rows.filter((d) => signatures.includes(d.for));
-  // (An old file opened since does not outrank a design that has its own reason.)
-  return rows.findLast((d) => !d.reason || typedReason(d.reason)) ?? rows.at(-1) ?? null;
-};
 /** Whether the design by row asked for was fitted here with other batches than the file's own column (given in the page: the file opens without them). */
 const keptForGiven = () => {
   const mine = JSON.parse(designSignature({ source: "column" }));
@@ -2274,45 +2239,7 @@ function dividesOwnBatches() {
     return false; // folds that cannot be made: the fit says why
   }
 }
-/** Keep the design just fitted (before its test results are shown and logged). An old file with the same design does not replace a typed reason, nor the unit chosen with it. */
-function keepDesign({ kind, whole, reason, settings }) {
-  const baseKey = splitBase().info.key;
-  const held = readDesigns();
-  if (reason && !typedReason(reason) && held.rows.some((d) => d.for === designSignature() && typedReason(d.reason))) return;
-  // Batches of one row each are the designs by row themselves: only `since` is kept (a file that was given them
-  // opens without them: openShownModel), unless there is a reason: for a design that divides the file's own column.
-  const plain = kind === "single" && !reason;
-  const mine = { for: designSignature(), source: settings.batchSource, unit: settings.batchUnit, reason, ...(settings.batchUnitOf === designSignature() ? { unitOlder: true } : {}) };
-  const next = { since: held.since ?? new Date().toISOString(), whole: held.whole || whole, rows: whole || plain ? held.rows : [...held.rows.filter((d) => d.for !== mine.for), mine].slice(-MAX_KEPT_DESIGNS) };
-  if (JSON.stringify(next) === JSON.stringify(held)) return;
-  try {
-    localStorage.setItem(designsKey(baseKey), JSON.stringify(next));
-    heldDesigns.delete(baseKey);
-  } catch {
-    heldDesigns.set(baseKey, next); // kept as long as this page
-  }
-}
 
-/** The whole-batch design of a study that has none yet: one batch at a time up to 20 batches, else every k-th. */
-const firstDesign = (count) => ({ cvMethod: count <= MAX_LOO_BATCHES ? "loo" : "venetian", folds: Math.max(2, Math.min(state.folds, MAX_FOLDS)) });
-
-/** Those entries, each with the key of a model; also one for each model that a summary names, with `before` (only the time of the summary is known). */
-const shownEntries = (log) =>
-  ownExposures(log).flatMap((entry) => {
-    const named = SUMMARY_KINDS.has(entry.how)
-      ? [...entry.key.matchAll(/\|(lock|seen)=(.*?)(?=\|seen=|$)/g)].map(([, name, key]) => ({ ...entry, key, how: name === "lock" ? "locked" : "seen after locking", before: true }))
-      : SHOWN_HOW.has(entry.how) ? [entry] : [];
-    // (The key of a decision or of a transfer made with a model is not the model's; one that was too long to be kept is empty.)
-    return named.filter(({ key }) => key.split("|").length > 6 && key.split("|").slice(7).every((part) => /^(x\d+|r|m|c|s|b|p):/.test(part)));
-  });
-/** The models of the study on screen whose test results this browser showed, by its log: { entry, settings }, oldest first. */
-const shownModels = (log = state.exposures) =>
-  shownEntries(log).flatMap((entry) => {
-    const settings = settingsOfKey(entry.key);
-    return settings ? [{ entry: entry.before ? { ...entry, model: settingsWords(settings, entry.key) } : entry, settings }] : [];
-  });
-/** The latest of them with this key, or null. */
-const shownModel = (key, shown = shownModels()) => shown.findLast(({ entry }) => sameModelKey(entry.key, key)) ?? null;
 /** The settings of a key in words, for a model whose own entry is gone. */
 function settingsWords(settings, key) {
   const { lv, model, cvMethod, whole } = settings;
@@ -2325,311 +2252,6 @@ function settingsWords(settings, key) {
     cvMethod === "loo" && !whole ? "leave-one-out" : `${(whole ? BATCH_CV_LABELS : CV_LABELS)[cvMethod]} (${folds} folds)`,
     ...(out ? [`without ${out} calibration ${out === "1" ? info().noun : info().nouns}`] : []),
   ].join(", ");
-}
-/** The entry of the last lock here, which can be a summary; and the same of `shown`, the entries that name a model. */
-const lockEntry = (log) => ownExposures(log).findLast((e) => e.how === "locked" || (SUMMARY_KINDS.has(e.how) && e.key.startsWith("summary|locked|"))) ?? null;
-const lockAmong = (log, shown) => ((last) => (last && shown.findLast((e) => e.how === "locked" && e.at === last.at && e.seq === last.seq)) ?? null)(lockEntry(log));
-/** The model locked last here, or null: never locked, or the log no longer says which (lockUnread). */
-function lastLock(shown = shownModels()) {
-  const entry = lockAmong(state.exposures, shown.map((model) => model.entry));
-  return shown.find((model) => model.entry === entry) ?? null;
-}
-/** Why the log does not say which model was locked last here, or "". */
-function lockUnread() {
-  const last = lockEntry(state.exposures);
-  if (!last || lastLock()) return "";
-  const named = lockAmong(state.exposures, shownEntries(state.exposures)); // (a summary names the key of its lock)
-  if (named?.key.startsWith(`${RECIPE}|`) && !recipeOfKey(named.key)) return `it was made with a ${/^recipe .*?\)(?=, )/.exec(named.model)?.[0] ?? "recipe"}, which this browser no longer has: open the recipe file again to get it back`;
-  return last.how === "locked" ? "that entry cannot be read" : "its entries were summarised";
-}
-
-/** The key a logged model's settings give now: with the exclusions, the split and the batches the study has. */
-function keyNow({ entry, settings }) {
-  const [a, b] = [settings.from, settings.to].map((value) => nearestIndex(study.axis, value));
-  const whole = settings.whole && Boolean(study.cal.groups);
-  const kept = study.cal.ids.filter(modelRow());
-  const labels = whole ? new Set(study.cal.groups.filter(modelRow())).size : 0;
-  const folds = settings.cvMethod === "loo" ? (whole ? labels : kept.length) : Number(entry.key.split("|")[4]);
-  return keyOf(
-    {
-      ...settings, from: study.axis[a], to: study.axis[b], excluded: state.excluded, ranges: keptRanges(study.axis.slice(a, b + 1), state.excludedRanges),
-      batch: whole ? { whole, digest: batchDigest(study.cal.groups) } : null,
-    },
-    whole && settings.cvMethod !== "loo" ? Math.min(folds, labels) : folds,
-    settings.lv,
-  );
-}
-/**
- * Is this the design by row of a model that had batches given in the page, in a study whose own batches it divides? (A key does not
- * name the batches of a model by row.) No reason was given for that, so it cannot come back.
- */
-function hadGivenBatches({ settings }) {
-  if (settings.whole) return false;
-  const was = { ...state };
-  const { cvMethod, folds = state.folds, seed = state.seed } = settings;
-  Object.assign(state, BATCH_DEFAULTS, { cvMethod, folds, seed, batchWhole: false });
-  const answer = batchSituation()?.kind === "batches" && !keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" })) && keptForGiven() && dividesOwnBatches();
-  Object.assign(state, was);
-  return answer;
-}
-/** Do its settings still give the very same model? */
-const isStill = (model) => sameModelKey(model.entry.key, keyNow(model)) && !stepWithoutBatches(model.settings.recipe) && !hadGivenBatches(model);
-/**
- * The model a locked study opens with: the one locked last, if it can still be built. Else, as the exclusions or the batches
- * are others now, those settings without what is excluded now, if that model was seen here too (with the same count, or
- * with the one it was seen with); else the last one seen that can be built; else the settings that were locked, whose test
- * results are then held back (checkOpening). Not simply the last one seen: earlier versions of this page showed, and logged, their
- * default at every reload of a locked study. Null: the log names none.
- */
-function modelToOpen() {
-  const shown = shownModels();
-  const lock = lastLock(shown);
-  if (!lock) return shown.findLast(isStill) ?? shown.findLast(canFit) ?? null;
-  if (isStill(lock)) return lock;
-  if (!hadGivenBatches(lock)) {
-    const now = keyNow(lock);
-    const same = shownModel(now, shown) ?? shown.findLast(({ entry }) => sameModelKey(withoutCount(entry.key), withoutCount(now)));
-    if (same) return same;
-  }
-  return shown.findLast(isStill) ?? (canFit(lock) ? lock : null);
-}
-/** Whether the settings of a logged model can be fitted at all: a recipe takes no excluded variables, and its steps may need batches. */
-const canFit = ({ settings }) => {
-  if (!settings.recipe) return true;
-  if (stepWithoutBatches(settings.recipe)) return false;
-  const [a, b] = [settings.from, settings.to].map((value) => nearestIndex(study.axis, value));
-  return keptRanges(study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), state.excludedRanges) === null;
-};
-const withoutCount = (key) => key.split("|").filter((_, i) => i !== 6).join("|");
-
-// What the key of the model locked last does not say, beside the log (an entry with more fields would be another entry to older pages, which
-// would then hold it twice): how its number of components was chosen, the unit in which the errors of its batches were given, and how many
-// components its recipe goes up to. Used only for that very key.
-const lockedHowKey = () => `patworks-online:${info().key}:locked-how:v1`;
-function keepHow() {
-  const { lv, kept, batch, recipe } = displayed();
-  try {
-    localStorage.setItem(lockedHowKey(), JSON.stringify({ key: modelKey(), ...(kept ? {} : { lv }), ...(batch?.kind === "batches" ? { unit: batch.unit } : {}), ...(recipe ? { upTo: recipeCounts(recipe) } : {}) }));
-  } catch {
-    // (No room: the study opens with the count itself, and says the unit.)
-  }
-}
-/** { rule: "auto" or "vandervoet", or `byHand`; unit }: what is known of a logged model. */
-function howOf({ entry }) {
-  const kept = readJson(lockedHowKey());
-  if (!kept || kept.key !== entry.key) return {};
-  return { ...(["auto", "vandervoet"].includes(kept.lv) ? { rule: kept.lv } : {}), byHand: Number.isInteger(kept.lv), ...(BATCH_UNITS.includes(kept.unit) ? { unit: kept.unit } : {}) };
-}
-
-// The recipes of the models in this study's log, beside it: a key has only the digest of the steps, and a locked study must open
-// with the model that was locked. The latest last. The digest leaves out the number of components a recipe goes up to, so the same
-// steps with another number are kept beside it. When they take too much room, that of the last lock stays, then the latest ones that
-// fit (of a locked one that does not fit, the page says that the recipe has to be opened again).
-const recipesKey = () => `patworks-online:${info().key}:recipes:v1`;
-const RECIPES_ROOM = { count: 20, characters: 500000 };
-// Read, and each checked against its digest, once per stored text: every logged model asks for its recipe at every redraw.
-// `whole`: recipe -> whether it is what it says; `tried`: the recipe that was found to be too large (keepAgain).
-let recipesRead = { text: null, kept: [], whole: new Map(), tried: null };
-function storedRecipes() {
-  const text = readRaw(recipesKey());
-  if (text !== recipesRead.text) {
-    const kept = readJson(recipesKey());
-    recipesRead = { text, kept: Array.isArray(kept) ? kept.filter((recipe) => recipe?.model) : [], whole: new Map(), tried: null };
-  }
-  return recipesRead;
-}
-/** Are the steps of a stored recipe those of its digest? */
-function isWhole(recipe) {
-  const { whole } = recipesRead;
-  if (!whole.has(recipe)) whole.set(recipe, keptRecipe(recipe) !== null);
-  return whole.get(recipe);
-}
-const sameRecipe = (a, b) => a.digest === b.digest && recipeCounts(a) === recipeCounts(b);
-let recipeWaits = null; // a recipe that would be kept if this browser's storage had room: tried again at every redraw, and by keepWaiting()
-/** Keep the recipe of the model on screen, which is about to be logged (`how`), or is in the log already. False: it is too large to be kept, beside the locked one. */
-function keepRecipe(how = null) {
-  const recipe = result?.request?.recipe;
-  if (!recipe) return true;
-  const all = [...storedRecipes().kept.filter((other) => !sameRecipe(other, recipe)), recipe];
-  const lock = how === "locked" ? recipe : recipeOfKey(lockAmong(state.exposures, shownEntries(state.exposures))?.key);
-  const isLock = (one) => lock !== null && sameRecipe(one, lock);
-  const texts = new Map();
-  let room = RECIPES_ROOM.characters - 1; // (the brackets, less the comma the last one does not have)
-  for (const one of [...all.filter(isLock), ...all.filter((other) => !isLock(other)).reverse()]) {
-    const text = JSON.stringify(one);
-    if (texts.size === RECIPES_ROOM.count || text.length + 1 > room) continue;
-    texts.set(one, text);
-    room -= text.length + 1;
-  }
-  try {
-    localStorage.setItem(recipesKey(), `[${all.filter((one) => texts.has(one)).map((one) => texts.get(one)).join(",")}]`);
-    recipeWaits = null;
-  } catch {
-    recipeWaits = texts.has(recipe) ? recipe : null;
-  }
-  return texts.has(recipe);
-}
-/** Try again to keep the recipe on screen that the storage had no room for. */
-function keepWaiting() {
-  if (recipeWaits && recipeWaits === result?.request?.recipe) keepRecipe();
-}
-/** A model that is in the log already logs nothing new: its recipe is kept again here if this browser had lost it (its file was opened again). */
-function keepAgain() {
-  const recipe = result?.request?.recipe;
-  if (!recipe) return;
-  const { kept, tried } = storedRecipes();
-  if (tried === recipe || kept.some((other) => sameRecipe(other, recipe) && isWhole(other))) return;
-  const fits = keepRecipe();
-  storedRecipes().tried = fits ? null : recipe;
-}
-/**
- * The recipe of a logged model, by its key: the one in use, or one kept beside the log; null when this browser has it no more. It must
- * go up to the number of components in the key; for the model locked last, the one that was locked comes before others with its steps.
- */
-function recipeOfKey(key) {
-  const [preprocess, , , , , , lv, ...rest] = String(key ?? "").split("|");
-  const digest = rest.find((part) => part.startsWith("p:"))?.slice(2);
-  if (preprocess !== RECIPE || !digest) return null;
-  const how = readJson(lockedHowKey());
-  const upTo = how?.key === key && Number.isInteger(how.upTo) ? how.upTo : null;
-  const fits = (recipe) => recipe?.digest === digest && recipeCounts(recipe) >= Number(lv || 1);
-  const asLocked = (recipe) => upTo === null || recipeCounts(recipe) === upTo;
-  const own = [result?.request?.recipe, state.recipe].filter(fits);
-  if (own.some(asLocked)) return own.find(asLocked);
-  const kept = storedRecipes().kept.filter(fits).reverse();
-  return kept.find((recipe) => asLocked(recipe) && isWhole(recipe)) ?? own[0] ?? kept.find(isWhole) ?? null;
-}
-
-// How the locked study on screen opened: { pick: modelToOpen(), rule, unit, linked: the address names a model, own: a reload that
-// brings its own settings, failed: its first fit did, key: of its first model, seen: the logged model that was }; null for a study never locked here.
-let opened = null;
-let opening = false; // until the first result of a study whose test results may have to be held back (checkOpening)
-let openedKey = null; // the model it opened with, while that is on screen, if it was seen here before
-let keptCount = null; // the number of components that came from the log without its rule: neither chosen by a rule nor by the person
-/** The number of components (or its rule) of a logged model, for this study only. */
-function bringCount(lv, kept) {
-  putBeforeBatches(beforeBatches ?? { design: {}, replaced: [] });
-  const brought = beforeBatches.replaced.find(([key]) => key === "lv");
-  const was = brought && brought[2] === state.lv ? brought[1] : state.lv;
-  state.lv = lv;
-  keptCount = kept ? lv : null;
-  beforeBatches.replaced = [...beforeBatches.replaced.filter(([key]) => key !== "lv"), ...(was === lv ? [] : [["lv", was, lv]])];
-}
-/** Before the first fit of a study: if a model was locked here and test results are shown, the settings of modelToOpen(). A study never locked here starts with those it has; `kept`: its number of components came from the log already. */
-function openShownModel({ linked = false, own = false, kept = false } = {}) {
-  opened = null;
-  openedKey = null;
-  keptCount = kept ? state.lv : null;
-  holding = false;
-  opening = false;
-  if (!hasTest() || testHidden()) return;
-  if (!lockedHere()) {
-    // (Its test results were shown by a saved analysis, say. With batches it can open with another model than those seen.)
-    opening = state.blind && Boolean(info().batches || readDesigns().since);
-    return;
-  }
-  opening = true;
-  const pick = modelToOpen();
-  opened = { pick, linked, own, key: null, seen: null, ...(pick ? howOf(pick) : {}) };
-  if (linked || own || !pick) return;
-  if (info().batches) {
-    // (openBatchDesign has set the model.)
-    if (opened.unit && opened.unit !== state.batchUnit) Object.assign(state, { batchUnit: opened.unit, batchUnitOf: null });
-  } else {
-    const { whole: _whole, ...settings } = pick.settings;
-    const was = Object.fromEntries(Object.keys(settings).filter((key) => key !== "from" && key !== "to").map((key) => [key, state[key]]));
-    Object.assign(state, settings);
-    putBeforeBatches({ design: {}, replaced: Object.keys(was).filter((key) => !sameSetting(state[key], was[key])).map((key) => [key, was[key], state[key]]) });
-  }
-  bringCount(opened.rule ?? pick.settings.lv, !opened.rule && !opened.byHand);
-}
-/**
- * The first result of a study that opens, before anything of it is drawn: seen here before (then nothing is logged), or its test results are
- * held back. False: the locked count is to be fitted, as its rule gives another one here than it did then.
- */
-function checkOpening() {
-  if (!opening) return true;
-  const key = modelKey();
-  const seen = shownModel(key);
-  const { pick, rule, linked, own } = opened ?? {};
-  if (!seen && rule && !linked && !own && state.lv === rule && sameModelKey(withoutCount(key), withoutCount(pick.entry.key)) && result.pls.numComponents !== pick.settings.lv) {
-    bringCount(pick.settings.lv, true);
-    return false;
-  }
-  opening = false;
-  if (opened) Object.assign(opened, { key, seen });
-  if (seen) openedKey = opened && key;
-  else if (state.blind) {
-    holding = true;
-    if (state.selected?.set === "test") state.selected = null;
-  }
-  return true;
-}
-
-const HELD_SHOWN = " Models whose test results were not seen here stay hidden until you lock one.";
-const WHY = {
-  address: "the address of the page names this one",
-  given: "that one had batches that were given in the page",
-  batches: "that one had other batches",
-  exclusions: "the exclusions were changed since",
-  unfitted: "that one could not be fitted when it was opened",
-  unbuilt: "that one cannot be built here any more",
-  chosen: "another one was chosen",
-};
-const WHY_LONGEST = Object.values(WHY).reduce((a, b) => (b.length > a.length ? b : a));
-/** Why the model on screen is not the one locked last (`lock`). */
-function whyNotLocked(lock) {
-  const first = opened?.key != null && sameModelKey(opened.key, modelKey());
-  if (first && opened.linked) return WHY.address;
-  if (isStill(lock)) return first && opened.failed ? WHY.unfitted : WHY.chosen;
-  if ((lock.settings.whole && !info().batches) || stepWithoutBatches(lock.settings.recipe) || hadGivenBatches(lock)) return WHY.given;
-  const curation = (key) => key.split("|").filter((part) => /^(x\d+|r):/.test(part)).join("|");
-  if (curation(lock.entry.key) !== curation(keyNow(lock))) return WHY.exclusions;
-  return lock.settings.whole ? WHY.batches : WHY.unbuilt;
-}
-/** "on 23 Dec, 14:36", or "before …" when a summary names it. */
-const whenLogged = ({ entry }) => `${entry.before ? "before" : "on"} ${shortTime(entry.at)}`;
-/** Why test results are held back, in the blind mode box. */
-function heldText(why = null) {
-  const lock = lastLock();
-  if (lock) return `This is not the model locked here ${whenLogged(lock)} (${lock.entry.model}): ${why ?? whyNotLocked(lock)}. Its test results were not seen here; lock it to see them.`;
-  const unread = lockUnread();
-  const said = unread.startsWith("it was made with") ? `The model locked here cannot be built again: ${unread}. ` : `The log no longer says which model was locked here (${unread}). `;
-  return `${unread ? said : ""}Test results of the model on screen were not seen here; lock it to see them.`;
-}
-let openedSaid = ""; // what openedText said last, for a change of the calibration and test rows, which takes it away
-/** What opening a study says of the model it opened with. In the past tense: it stays when another model is chosen. "" for one never locked here. */
-function openedText(study_ = "It") {
-  openedSaid = "";
-  if (!result || !(opened || holding)) return "";
-  const said = [];
-  if (heldBack()) said.push("It opened with a model whose test results were not seen here, so they were hidden: the blind mode box says why.");
-  else if (opened?.seen) {
-    const { seen } = opened;
-    const lock = lastLock();
-    const unread = lockUnread();
-    if (lock && sameModelKey(lock.entry.key, seen.entry.key)) {
-      said.push(`It opened with the model locked here ${whenLogged(lock)}: ${lock.entry.model}. Its test results were seen then; opening it showed nothing new.`);
-    } else {
-      if (unread) said.push(unread.startsWith("it was made with") ? `The model locked here cannot be built again: ${unread}.` : `The log no longer says which model was locked here (${unread}).`);
-      else if (lock) said.push(`It did not open with the model locked here ${whenLogged(lock)} (${lock.entry.model}): ${whyNotLocked(lock)}.`);
-      said.push(`It opened with a model whose test results were seen here ${whenLogged(seen)}: ${seen.entry.model}. Opening it showed nothing new.`);
-    }
-    if (result.request.batch?.whole && result.units && !howOf(seen).unit) said.push(`Its errors are given with ${UNIT_LABELS[unitOf()]}; the log's own words say how they were given then.`);
-  } else if (opened) {
-    // (With blind mode off nothing is held back: another model is on screen, with its test results.)
-    const unread = lockUnread();
-    if (unread.startsWith("it was made with")) said.push(`The model locked here cannot be built again: ${unread}.`);
-  }
-  if (!said.length) return "";
-  openedSaid = ` ${said.join(" ").replace(/\bIt (opened|did not open)/, `${study_} $1`)}`;
-  return openedSaid;
-}
-
-/** The status line of the file no longer says how the roles just left had opened. */
-function leaveOpenedText() {
-  const status = $("file-status");
-  if (openedSaid && status.textContent.includes(openedSaid.trim())) status.textContent = status.textContent.replace(openedSaid.trim(), "").trim();
 }
 
 let givenDesignLeft = false; // the study opened with another design than its last model's, which was by row with batches given in the page
@@ -3382,7 +3004,7 @@ async function fitSettings() {
         state.preprocess = result.request.recipe ? result.request.controls : result.request.preprocess;
         // The classes go back with the model: none for a regression model.
         state.classes = result.request.classes ?? null;
-        keptCount = result.request.kept ? result.request.lv : null;
+        putKeptCount(result.request.kept ? result.request.lv : null);
         Object.assign(state, result.request.batch?.settings ?? BATCH_DEFAULTS);
         // So do the batches it was fitted with, when others were asked for (given in the page, Keep batches whole, a
         // saved analysis), and what they had replaced. (The worker was stopped; the one that is starting gets this
@@ -4570,7 +4192,7 @@ async function openAnalysisNow(file) {
   let fileBlind = null;
   const openedBefore = { holding, openedKey, keptCount };
   const owedBefore = owedBlind.get(info().key)?.at(-1);
-  keptCount = s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null;
+  putKeptCount(s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null);
   if (!wasHidden && b.blind === true) {
     const shows = b.revealed === true;
     // A lock made here is taken back only by hand: the test results of the file's model are held back, unless they were seen here.
@@ -4581,7 +4203,7 @@ async function openAnalysisNow(file) {
       fileBlind = oweBlind(info().key);
     }
     state.audit = true;
-    if (holds) holding = true;
+    if (holds) putHolding(true);
   }
   if (state.blind) state.audit = true;
   state.audit = state.audit || Boolean(b.audit) || ownExposures().length > 0;
@@ -4615,7 +4237,9 @@ async function openAnalysisNow(file) {
   const revert = async () => {
     putHoldWrites(false);
     if (fileBlind) dropOwedBlind(info().key, fileBlind);
-    ({ holding, openedKey, keptCount } = openedBefore);
+    putHolding(openedBefore.holding);
+    putOpenedKey(openedBefore.openedKey);
+    putKeptCount(openedBefore.keptCount);
     const shown = state.exposures.filter((entry) => isOwn(entry));
     const log = state.curationLog;
     // What the person chose meanwhile (the press that this file waited for, for one) stands: test results they hid stay hidden.
@@ -4845,10 +4469,10 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
     if (state.batchUnit === "row" && !typedReason(reason)) useOlderUnit();
     useReason(reason);
   }
-  keptCount = kept;
-  openedKey = shown;
+  putKeptCount(kept);
+  putOpenedKey(shown);
   // A model that no one asked to see: hidden after a lock too, unless its test results were seen here.
-  holding = holds && state.blind && state.revealed;
+  putHolding(holds && state.blind && state.revealed);
   // Other tabs' changes wait until this one is stored, or taken back.
   putHoldWrites(true);
   let fitted = false;
@@ -4876,7 +4500,9 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
   const goBack = async () => {
     const { settings: was, selected, pcX, pcY } = before;
     Object.assign(state, was, { pcX, pcY, selected: selected?.set === "test" && state.blind && !state.revealed ? null : selected });
-    ({ holding, openedKey, keptCount } = before);
+    putHolding(before.holding);
+    putOpenedKey(before.openedKey);
+    putKeptCount(before.keptCount);
     showBatchRefusal(null);
     followLog("going back after a refused recipe");
     done();
@@ -4999,7 +4625,7 @@ function useControls(seen) {
   if (Number.isInteger(state.lv)) state.lv = Math.min(state.lv, MAX_COMPONENTS);
   // (The controls do not have the other models of recipes: PLS or PLS-DA, with the number of components of its own rule.)
   if (isRecipeModel(kind)) Object.assign(state, { model: isClassifier(kind) ? "plsda" : "pls", lv: "auto" });
-  keptCount = null;
+  putKeptCount(null);
   $("file-status").textContent = `The recipe ${name} is no longer in use: the preprocessing is the one of the controls, ${chainOf(state).text}, with ${isRecipeModel(kind) ? `${MODEL_NAMES[state.model]}, which chooses its number of latent variables` : components(state.lv, state.model)}.`;
   return compute().then(() => focusLater($("pre-spikes")));
 }
@@ -5879,7 +5505,7 @@ function classHost() {
     exclusionOf: (id) => exclusionOf(id, displayed().excluded ?? []),
     select,
     setLv: (lv) => {
-      keptCount = null;
+      putKeptCount(null);
       state.lv = lv;
       compute();
     },
@@ -6748,7 +6374,7 @@ function createCharts() {
     onMove: (position) => hoverRmse(position, charts.rmse),
     onLeave: clearHover,
     onClick: (position) => {
-      keptCount = null;
+      putKeptCount(null);
       state.lv = Math.max(1, Math.min(result.pls.maxComponents, Math.round(position.x)));
       compute();
     },
@@ -6854,7 +6480,7 @@ function bindControls() {
     compute();
   });
   $("lv").addEventListener("change", (event) => {
-    keptCount = null;
+    putKeptCount(null);
     state.lv = ["auto", "vandervoet"].includes(event.target.value) ? event.target.value : Number(event.target.value);
     compute();
   });
@@ -6994,7 +6620,7 @@ function bindControls() {
   $("reveal").addEventListener("click", lockAndReveal);
   $("reblind").addEventListener("click", () => {
     state.revealed = false;
-    holding = false;
+    putHolding(false);
     if (state.selected?.set === "test") state.selected = null;
     saveExposures({ blindChanged: true });
     concealOutputs();
@@ -7241,7 +6867,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   study.info = nextInfo;
   putStudyDataset(dataset);
   putResult(null);
-  holding = false; // (openShownModel decides for this one)
+  putHolding(false); // (openShownModel decides for this one)
   hover = null;
   // `keep`: the same file with other roles (a split chosen or left in the page) keeps the model's settings, unless it was locked with these roles.
   Object.assign(
@@ -8840,6 +8466,7 @@ function attachDiagnostics() {
 
 // What the modules use of this page: before anything runs that calls them.
 connectRecords({ $, followLog, modelFollowsLog, showBlindState, showStorageWarning, snapshot, update });
+connectLockedModel({ $, BATCH_DEFAULTS, MAX_FOLDS, MAX_LOO_BATCHES, RECIPE, UNIT_LABELS, batchSituation, designSignature, displayed, dividesOwnBatches, keptForGiven, keptRecipe, keyOf, modelKey, modelRow, sameSetting, settingsOfKey, settingsWords, splitBase, stepWithoutBatches, typedReason, unitOf });
 
 // ---------------------------------------------------------------- start
 
