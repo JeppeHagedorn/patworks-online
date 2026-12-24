@@ -21,6 +21,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
@@ -1118,6 +1119,14 @@ console.log("\nWith the main line's models (merge of w7-adaptation)");
     model.dispose();
   }
   top.dispose();
+}
+
+console.log("\nThe file of replayReferenceRun() and alignMeasurements()");
+check("web/process-runs.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("process-runs.js"), [...atStart()].join(", "));
+{
+  const said = await without("process-runs.js", (away) => Promise.all([saidBy(away.replayReferenceRun([[1]], [], [1], [], [])), saidBy(away.alignMeasurements([], [], 1)), saidBy(away.variogram([1, 2, 4, 3, 5, 6, 4, 2]))]));
+  check("where it does not load that is LOAD_FAILED", said.slice(0, 2).every((words) => words.startsWith("LOAD_FAILED: The functions for runs of a process did not load; is the device offline?")), said.join(" | "));
+  check("... and variogram() does not need it", said[2] === "done", said[2]);
 }
 
 console.log(`\n${checks - failures}/${checks} checks passed`);

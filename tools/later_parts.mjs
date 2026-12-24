@@ -1,6 +1,7 @@
 // The files of web/ that load with the first call of a function that needs
-// them (workbook.js, scans.js, doe-design.js): what patworks.js starts with,
-// and patworks.js where such a file is missing. Used by the checks of those
+// them (workbook.js, scans.js, doe-design.js, validation-studies.js,
+// process-runs.js): what patworks.js starts with, and patworks.js where such a
+// file is missing. Used by the checks of those
 // functions.
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,6 +21,9 @@ export function atStart() {
   follow("patworks.js");
   return files;
 }
+
+/** The files whose functions patworks.js hands on (its laterPart()): their source is that of the API too. */
+export const laterParts = [...readFileSync(`${web}patworks.js`, "utf8").matchAll(/^const \w+ = laterPart\(.*?import\("\.\/([^"]+)"\)/gm)].map(([, file]) => file);
 
 /** What `use` gives for a patworks.js that finds no file called `missing`, with its engine loaded. */
 export async function without(missing, use) {

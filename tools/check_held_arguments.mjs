@@ -5,8 +5,8 @@
 // every array, number, text, option and function of its arguments changed
 // before the first wait is over. Both results must be the same, bit for bit.
 //
-// Files that load with the first call of a function (scans.js, doe-design.js) are
-// one more wait: their functions are called once more as that first call.
+// Files that load with the first call of a function (laterParts) are one more
+// wait: their functions are called once more as that first call.
 //
 // The list below is complete by a rule about the source: a function whose
 // body waits runs on copies (viaCopies() or stable() of what it was given),
@@ -19,6 +19,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { laterParts } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (path) => JSON.parse(readFileSync(root + path, "utf8"));
@@ -225,12 +226,27 @@ console.log("\nThe first call, which loads the file of the function\n");
     model.coefficients.cols = 2;
     change(args);
   });
+  const fitted = (fresh) => fresh.pipeline(fresh.pls({ components: 2 })).fit(scans(fresh));
+  await first("challengeModel()", async (fresh) => [await fitted(fresh), scans(fresh), "noise", [0, 0.01], { limit: 1, seed: 3, y: Float64Array.from(source.y), calibration: scans(fresh) }], (fresh) => fresh.challengeModel);
+  await first("compareChallenges()", async () => [...structuredClone(await Promise.all([plain, model].map((one) => pw.challengeModel(one, study(), "offset", [0, 0.01], { limit: 1 })))), { names: ["PLS", "SNV + PLS"] }], (fresh) => fresh.compareChallenges);
+  await first("assessSpectralPrecision()", () => [structuredClone(nested.X), structuredClone(nested.study), { scansPerResult: [4], numSimulations: 0, model: [2, -1] }], (fresh) => fresh.assessSpectralPrecision);
+  // (change() leaves a Date as it is: the clocks are set on here.)
+  const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
+  const later = (args) => {
+    for (const table of args) for (const row of Array.isArray(table) ? table : []) for (const value of Object.values(row)) if (value instanceof Date) value.setTime(value.getTime() ** 0.99);
+    change(args);
+  };
+  const hours = [0, 1, 2, 3, 4, 5, 6, 7];
+  const taken = () => hours.map((hour) => ({ runId: "run", scanId: `s${hour}`, scanTime: day(hour) }));
+  const assay = (hour) => ({ runId: "run", sampleId: `a${hour}`, assayId: `a${hour}`, analyte: "A", sampleTime: day(hour), availableTime: day(hour + 1), value: 1 + hour / 10, role: "calibration" });
+  await first("replayReferenceRun()", () => [hours.map((hour) => [0.2, 1, 0.3].map((band) => 10 ** (-(1 + hour / 10) * band))), taken(), [[0.2, 1, 0.3]], [{ analyte: "A", component: 0, slope: 1, intercept: 0 }], [1, 2, 3, 4].map(assay), { minAssays: 3 }], (fresh) => fresh.replayReferenceRun, later);
+  await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }
 
 console.log("\nThe source\n");
 {
   // (What the files that load later hold is inside one function: a level further in.)
-  const later = ["scans.js", "doe-design.js"].flatMap((file) => readFileSync(`${root}web/${file}`, "utf8").split("\n").map((line) => line.replace(/^ {2}/, "")));
+  const later = laterParts.flatMap((file) => readFileSync(`${root}web/${file}`, "utf8").split("\n").map((line) => line.replace(/^ {2}/, "")));
   const lines = [...readFileSync(root + "web/patworks.js", "utf8").split("\n"), ...later];
   const waits = (line) => /\bawait\b/.test(line.replace(/\/\/.*/, "").replace(/"[^"]*"/g, ""));
   const live = [];
