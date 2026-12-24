@@ -12,6 +12,9 @@
 //    and any other), and f.apply(of, list), of anything not listed here as
 //    short. A new one fails until it is a loop (greatest() and least() of
 //    web/fit-core.js, setOptions() of web/app.js) or is listed with its bound.
+//    What strings, templates, comments and regular expressions hold is not
+//    taken for code around it; the scripts that the page gives out, which are
+//    strings and templates, are read as code of their own.
 //
 //   node tools/check_long_data.mjs
 //
@@ -144,6 +147,7 @@ const SHORT = {
     values: "two ends per interval chosen", "w.span": "a range: two ends",
     "all.flatMap((row) => row.result.rmsecv)": "a value per candidate and number of components",
     "all.map((row) => row.choice.rmsecv)": "a value per candidate",
+    '${model.cvCode}${excluded.length ? ", excludedFeatures" : ""}': "options, in an object of a script",
   },
   "monitor.js": {
     'parts.filter((p) => p !== null && p !== undefined && p !== "").map((p) => (typeof p === "string" ? document.createTextNode(p) : p))': "the parts of a sentence",
@@ -152,6 +156,8 @@ const SHORT = {
     '(ordered ? [node("td", r.orderKind === "column" && r.sequence.orderColumn.kind === "number" ? sig(Number(r.orderText[i]), 6) : r.orderText[i])] : [])': "one cell",
     '(r.withReferences ? [node("td", sig(r.references[i], 4)), node("td", sig(r.residuals[i], 3))] : [])': "two cells",
     "Array.from({ length: 10 }, (_, k) => new Option(String(k + 1), String(k + 1), k === 3, k === 3))": "ten options",
+    "seq.lines": "lines of code",
+    "(withRefs ? [ `const known = [...seq.ids.keys()].filter((i) => Number.isFinite(seq.y[i]));`, `if (known.length >= 2) {`, ` const [s] = (await pw.regressionStatistics(known.map((i) => seq.y[i]), known.map((i) => predicted[i]))).summary;`, ` print(\\`RMSEP \\${s.rmse.toFixed(4)}, bias \\${s.bias.toFixed(4)}, SEP \\${s.sep.toFixed(4)}, R² \\${s.r2.toFixed(4)}, RPDP (SD/RMSE) \\${s.rpd.toFixed(4)}\\`);`, `}`, ] : [])": "lines of code",
   },
   "opus.js": { "apply: bytes.subarray(k, Math.min(end, k + 8192))": "at most 8192 bytes" },
   "prep-card.js": { "values.map((value) => new Option(label(value), String(value)))": "the choices of a control" },
@@ -184,33 +190,160 @@ const SHORT = {
 };
 /** Functions whose arguments are few whatever the data: what they take. */
 const FEW = { pipeline: "the steps of a pipeline", padded: "a range: two ends", axisRange: "a range: two ends", axis: "a range: two ends", spacing: "a range: two ends", range: "a range: two ends", AsyncFunction: "the names a script can use" };
-const spreads = [];
-/** From `at` to the comma or closing bracket that ends the argument there. */
-const argument = (text, at) => {
-  let to = at;
-  for (let depth = 0; to < text.length && !(depth === 0 && ",)]}".includes(text[to])); to++) depth += "([{".includes(text[to]) ? 1 : ")]}".includes(text[to]) ? -1 : 0;
-  return text.slice(at, to).trim().replace(/\s+/g, " ");
-};
-for (const file of readdirSync(root + "web").filter((name) => name.endsWith(".js")).sort()) {
-  const text = readFileSync(root + "web/" + file, "utf8").replace(/^[ \t]*(\/\/|\*|\/\*).*$/gm, "");
-  const add = (at, of) => spreads.push({ file, line: text.slice(0, at).split("\n").length, of });
-  // A spread directly between the brackets of a call: f(...list), f(a, ...list), new F(...list). (In a list or an object it takes no stack.)
-  for (const m of text.matchAll(/\.\.\.(?=[\w$([{])/g)) {
-    let open = m.index - 1;
-    for (let depth = 0; open >= 0 && !(depth === 0 && "([{".includes(text[open])); open--) depth += ")]}".includes(text[open]) ? 1 : "([{".includes(text[open]) ? -1 : 0;
-    const callee = text[open] === "(" ? /([\w$]+|[)\]])(?:\?\.)?$/.exec(text.slice(Math.max(0, open - 60), open))?.[1] : null;
-    if (!callee) continue;
-    let end = open + 1;
-    for (let depth = 1; end < text.length && depth; end++) depth += "([{".includes(text[end]) ? 1 : ")]}".includes(text[end]) ? -1 : 0;
-    // (Not the parameters of a function that is being defined.)
-    if (!Object.hasOwn(FEW, callee) && !/^\s*(=>|\{)/.test(text.slice(end, end + 8))) add(m.index, argument(text, m.index + 3));
+/** Words after which a slash begins a regular expression, and those whose brackets are followed by a statement. */
+const BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "instanceof", "new", "throw", "do", "else", "await", "yield"]);
+const HEADS = new Set(["if", "while", "for", "with"]);
+const NAME = /^[\w$#\\\u0080-\uffff]/;
+/**
+ * JavaScript with what is not code as spaces of the same length: { code: without comments and what strings, templates
+ * and regular expressions hold (what a template computes is code), text: without comments only, held: where the strings
+ * and templates are ([from, to]), problem: why it could not be read, or "" }. A bracket counted in the wrong place would
+ * hide a spread: what does not add up is a problem.
+ */
+function codeOf(source) {
+  const [code, text] = [source.split(""), source.split("")];
+  const blank = (list, from, to) => {
+    for (let k = from; k < to; k++) if (list[k] !== "\n") list[k] = " ";
+  };
+  const held = [];
+  const open = []; // the brackets open here: { is, head: of an if, value: what it closes is a value, from: of the template }
+  let last = ""; // the token before: a word, a sign, or "value" (a string, a template, a regular expression, what brackets closed)
+  let word = ""; // the word before that, or "."
+  let at = 0;
+  const problem = (why, where = at) => ({ code: code.join(""), text: text.join(""), held, problem: `line ${source.slice(0, where).split("\n").length}: ${why}` });
+  /** Is what comes now a value of its own (so that a slash begins a regular expression, and a brace an object)? */
+  const begins = () => !NAME.test(last) || (BEFORE_REGEX.has(last) && word !== ".");
+  const token = (is) => ([word, last] = [last, is]);
+  /** The rest from `from` of the template that began at `began`: to its end, or to what it computes next. */
+  const template = (from, began = from) => {
+    let to = from;
+    while (to < source.length && source[to] !== "`" && !source.startsWith("${", to)) to += source[to] === "\\" ? 2 : 1;
+    blank(code, from, Math.min(to, source.length));
+    if (source[to] === "`") {
+      held.push([began, to]);
+      token("value");
+    } else {
+      open.push({ is: "${", from: began });
+      token("(");
+      to++;
+    }
+    at = to + 1;
+    return to < source.length;
+  };
+  while (at < source.length) {
+    const c = source[at];
+    const from = at;
+    if (/\s/.test(c)) at++;
+    else if (source.startsWith("//", at) || source.startsWith("/*", at)) {
+      const end = source[at + 1] === "/" ? source.indexOf("\n", at) : source.indexOf("*/", at + 2) + 2;
+      if (end === 1) return problem("a comment that does not end");
+      at = end < 0 ? source.length : end;
+      for (const list of [code, text]) blank(list, from, at);
+    } else if (c === '"' || c === "'") {
+      for (at++; at < source.length && source[at] !== c && source[at] !== "\n"; at++) if (source[at] === "\\") at++;
+      if (source[at] !== c) return problem("a string that does not end", from);
+      held.push([from + 1, at]);
+      blank(code, from + 1, at++);
+      token("value");
+    } else if (c === "`") {
+      if (!template(at + 1)) return problem("a template that does not end", from);
+    } else if (c === "/" && begins()) {
+      let set = false; // (a slash in square brackets does not end it)
+      for (at++; at < source.length && source[at] !== "\n" && (set || source[at] !== "/"); at++) {
+        if (source[at] === "\\") at++;
+        else if (source[at] === "[") set = true;
+        else if (source[at] === "]") set = false;
+      }
+      if (source[at] !== "/") return problem("a regular expression that does not end", from);
+      blank(code, from + 1, at++);
+      while (/[a-z]/.test(source[at] ?? "")) blank(code, at, ++at);
+      token("value");
+    } else if (NAME.test(c)) {
+      while (at < source.length && (NAME.test(source[at]) || (/\d/.test(c) && source[at] === "." && source[at + 1] !== "."))) at++;
+      token(source.slice(from, at));
+    } else if ("([{".includes(c)) {
+      open.push({ is: c, head: c === "(" && HEADS.has(last) && word !== ".", value: c !== "{" || (begins() && !["", ";", "{", "=>", "do", "else"].includes(last)) });
+      token(c);
+      at++;
+    } else if (")]}".includes(c)) {
+      const was = open.pop();
+      if (was?.is === "${" && c === "}") {
+        if (!template(at + 1, was.from)) return problem("a template that does not end", was.from);
+      } else {
+        if (was?.is !== { ")": "(", "]": "[", "}": "{" }[c]) return problem(`a ${c} that closes nothing`);
+        // (After the brackets of an if, and after a block, a statement begins.)
+        token(was.head || !was.value ? ";" : "value");
+        at++;
+      }
+    } else {
+      const sign = /^(?:\+\+|--|=>|\.\.\.|\?\.(?!\d))/.exec(source.slice(at, at + 4))?.[0] ?? c;
+      at += sign.length;
+      if (sign === "?.") token(".");
+      else if (!((sign === "++" || sign === "--") && !begins())) token(sign); // (i++ is a value as i is)
+    }
   }
-  // The same with f.apply(of, list).
-  for (const m of text.matchAll(/\.apply\(/g)) {
-    const list = m.index + m[0].length + argument(text, m.index + m[0].length).length;
-    if (text[list] === ",") add(m.index, `apply: ${argument(text, list + 1)}`);
-  }
+  return { ...problem(""), problem: open.length ? `${open.length} brackets that are not closed` : "" };
 }
+/** The lists among the arguments of the calls in `source`: { found: [{ line, of }], problem }. */
+function spreadsIn(source) {
+  const { code: whole, text: said, held, problem } = codeOf(source);
+  const found = new Map(); // by where they are
+  const look = (code, text, from, script) => {
+    const add = (at, of) => found.set(from + at, { line: source.slice(0, from + at).split("\n").length, of });
+    /** Where the argument that begins at `at` ends: at the comma or closing bracket after it. */
+    const endOf = (at) => {
+      let to = at;
+      for (let depth = 0; to < code.length && !(depth === 0 && ",)]}".includes(code[to])); to++) depth += "([{".includes(code[to]) ? 1 : ")]}".includes(code[to]) ? -1 : 0;
+      return to;
+    };
+    const argument = (at) => text.slice(at, endOf(at)).trim().replace(/\s+/g, " ");
+    // A spread directly between the brackets of a call: f(...list), f(a, ...list), new F(...list). (In a list or an object it takes no stack.)
+    for (const m of code.matchAll(script ? /\.\.\.(?=[\w$([{])/g : /\.\.\./g)) {
+      let open = m.index - 1;
+      for (let depth = 0; open >= 0 && !(depth === 0 && "([{".includes(code[open])); open--) depth += ")]}".includes(code[open]) ? 1 : "([{".includes(code[open]) ? -1 : 0;
+      const callee = code[open] === "(" ? /([\w$]+|[)\]])\s*(?:\?\.)?\s*$/.exec(code.slice(Math.max(0, open - 60), open))?.[1] : null;
+      // (The bracket can be in another line of the script.)
+      if (!callee && !(script && open < 0)) continue;
+      let end = open + 1;
+      for (let depth = 1; end < code.length && depth; end++) depth += "([{".includes(code[end]) ? 1 : ")]}".includes(code[end]) ? -1 : 0;
+      // (Not the parameters of a function that is being defined.)
+      if (!Object.hasOwn(FEW, callee) && !/^\s*(=>|\{)/.test(code.slice(end, end + 8))) add(m.index, argument(m.index + 3));
+    }
+    // The same with f.apply(of, list).
+    for (const m of code.matchAll(/\.apply\(/g)) {
+      const list = endOf(m.index + m[0].length);
+      if (code[list] === ",") add(m.index, `apply: ${argument(list + 1)}`);
+    }
+  };
+  look(whole, said, 0, false);
+  // The scripts that the page gives out are strings and templates: each read as code of its own. (Most hold none, and need not add up.)
+  for (const [from, to] of held) {
+    const script = source.slice(from, to).replace(/\\([\s\S])/g, (_, c) => (c === "n" ? "  " : ` ${c}`));
+    if (!/\.\.\.|\.apply\(/.test(script)) continue;
+    const { code, text } = codeOf(script);
+    look(code, text, from, true);
+  }
+  return { found: [...found].sort(([a], [b]) => a - b).map(([, one]) => one), problem };
+}
+// Brackets that are not code hide no spread, and make none.
+for (const [what, source, wanted] of [
+  ["a string", 'list.push("2) the ids", ...ids); list.push(\'(\', "\\")", ...more);', ["ids", "more"]],
+  ["a template", "list.push(`2) ${name(\")\")} (`, ...ids); list.push(`${`)${[1].length}`}`, ...more);", ["ids", "more"]],
+  ["a comment", "list.push(1, // 2) the ids: g(...a)\n  /* ) */ ...ids);", ["ids"]],
+  ["a regular expression", "list.push(/[/)]\\)/g.test(name), ...ids); if (a) /\\(/.exec(b); list.push(a / 2, (b) / 3, c[0] / 4, i++ / 5, `)` / 6, ...more); /g(...a)/.test(b);", ["ids", "more"]],
+  ["a script in a string or a template", 'run("print(\\"(\\"); Math.min(...ids)"); run(`print("2) ${name}"); Math.max(...more)`, `f(`, `  ...rest`, `)`, `(so on ...)`);', ["ids", "more", "rest"]],
+]) {
+  const { found, problem } = spreadsIn(source);
+  check(`the rule below reads ${what} as such`, !problem && JSON.stringify(found.map(({ of }) => of)) === JSON.stringify(wanted), problem || JSON.stringify(found));
+}
+const spreads = [];
+const unread = [];
+for (const file of readdirSync(root + "web").filter((name) => name.endsWith(".js")).sort()) {
+  const { found, problem } = spreadsIn(readFileSync(root + "web/" + file, "utf8"));
+  if (problem) unread.push(`web/${file}, ${problem}`);
+  spreads.push(...found.map((one) => ({ file, ...one })));
+}
+check("every file is read to its end, and its brackets match", !unread.length, unread.join("\n         "));
 const unknown = spreads.filter(({ file, of }) => !Object.hasOwn(SHORT[file] ?? {}, of));
 check(`each of the ${spreads.length} lists given as the arguments of a call is of something short`, spreads.length > 0 && !unknown.length, unknown.map((s) => `web/${s.file}:${s.line} ...${s.of}`).join("\n         "));
 const gone = Object.entries(SHORT).flatMap(([file, list]) => Object.keys(list).filter((of) => !spreads.some((s) => s.file === file && s.of === of)).map((of) => `${file}: ${of}`));
