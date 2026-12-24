@@ -1568,6 +1568,22 @@ const SAYS = {
       return together > 0.25 && together < 0.35 && apart > 0.03 && apart < 0.07;
     },
   },
+  latentDiagnostics: {
+    says: /Of 40 beers left out, 15 are above that of Q with 4 components and 31 with 10; above the limit of the outlier plot, which lies higher, 7 with 4\./,
+    was: ["lies higher, 7 with 4", "lies lower, 20 with 4"],
+    shown: async () => {
+      const { cal, template } = setting(pw, all.beer);
+      let [below, count] = [0, 0];
+      for (let part = 0; part < 5; part++) {
+        const rows = (left) => cal.take([...cal.ids.keys()].filter((i) => (i % 5 === part) === left));
+        const model = await template.fit(rows(false));
+        const [plot, path] = [await model.diagnostics(rows(true)), await model.latentDiagnostics(rows(false))];
+        if (path.qLimit.at(-1) < plot.limits.q) below++;
+        count += plot.rows.filter(({ qRatio }) => qRatio > 1).length;
+      }
+      return below === 5 && count === 7;
+    },
+  },
   QResiduals: {
     says: /On beer 7 of 40 samples that were left out did with 4 components, 18 with 7\./,
     was: ["18 with 7.", "2 with 7."],

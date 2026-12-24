@@ -84,7 +84,7 @@ for (const [name, x, y, options] of [
 - Stage: explore
 - Purpose: How far a sample lies from the centre of the model, in the directions the model uses.
 - Use it when: You ask whether a sample is more extreme than the calibration: a higher or lower content, or more of another variation the model knows. Its prediction is then an extrapolation. The plot has two limits: the lower one for the samples of the model, the higher one for new samples. In a script confidence sets their level.
-- Not when: You want a verdict: at 95 % about 1 good sample in 20 lies beyond. The samples at the ends of the range have a high T², and the model needs them. After leaving out samples the limits move, and others lie beyond. The limits take each row as a sample of its own: with 20 scans of each of 10 batches, about 3 in 10 scans of new good batches lay beyond in a made-up test. Something the model has never seen shows in Q, often not here.
+- Not when: You want a verdict: at 95 % about 1 good sample in 20 lies beyond. Samples at the ends of the range have a high T², and the model needs them. Leave samples out and the limits move, so others lie beyond. The limits take each row as a sample of its own: with 20 scans of each of 10 batches, about 3 in 10 scans of new good batches lay beyond in a made-up test with 4 components. Something the model has never seen shows in Q.
 - Also called: t2, t-squared, mahalanobis, outlier, limit, extreme, extrapolation
 - Needs: response
 - On the page: chart-outliers
@@ -203,7 +203,7 @@ print(`not in the PCA: ${count} of ${cal.rows} outside the ellipse of components
 - Stage: explore
 - Purpose: Gives T² and Q of every sample with 1, 2, 3, ... components of one fitted model.
 - Use it when: You want to see what each component does to the samples. Q of one sample drops at once and its T² jumps: that component describes this sample alone. Q of new spectra stays high while it falls in the calibration: more components no longer help them. test takes such spectra, best samples that were left out of the fit.
-- Not when: You choose the number of components: that is for the error in cross-validation. Its limits are no confidence limits but the 95th percentile of the samples of the fit, so about 5 % of these are always above them. On beer with 4 components Q of 15 in 40 samples that were left out is above it, with 10 components of 31. For a limit for new samples take Q of samples that were left out, as the example does, and many of them: one odd sample moves it far.
+- Not when: You choose the number of components: take the error of the cross-validation. Its limits are the 95th percentile of the samples of the fit, so about 5 % of these are always above them. Of 40 beers left out, 15 are above that of Q with 4 components and 31 with 10; above the limit of the outlier plot, which lies higher, 7 with 4. For new samples take a limit from many samples that were left out, as in the example: one odd sample moves it far.
 - Also called: number of components, overfitting, q, t2, spe, path, latent variables, outlier limits
 - Needs: response
 - Compare with: QResiduals, HotellingT2, crossValidate, BatchMonitor

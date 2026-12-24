@@ -155,7 +155,7 @@ if (fits.length) {
 - Stage: validate
 - Purpose: Cross-validates spectra with missing readings, filling the gaps anew in each fold.
 - Use it when: Some spectra lack readings, and you want the error of the model as it will be used: with the gaps filled. In each fold the filling learns from the training samples only; filling the whole table once lets the samples that judge take part. It is crossValidate with fittedImputerStep as the first step; use that step for the final model too. The option imputer names the filling. Compare several, and leaving that region out of all spectra: gaps in the calibration can make predictions of complete spectra worse too.
-- Not when: The gaps were never filled in new spectra: then leave those samples out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. A wavelength without a single reading in a training set stops it: leave that wavelength out.
+- Not when: New spectra with gaps will get no prediction: then leave the samples with gaps out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. A wavelength without a single reading in a training set stops it: leave that wavelength out.
 - Also called: nan, missing values, gaps, impute, imputation, cross validation
 - Needs: response
 - Compare with: FittedImputer, crossValidate, IndexSelector
@@ -741,7 +741,7 @@ print(`drawn ${whole ? `from ${new Set(cal.groups).size} whole batches` : `from 
 - Title: Full regression table
 - Stage: validate
 - Purpose: All error statistics of a set of predictions, by cohort and by batch, with bootstrap intervals.
-- Use it when: An RMSEP goes into a report and needs an interval. Give batches and numBootstraps, such as 2000: whole batches are drawn again, so the interval tells how the number would change with other batches of the same kind. byBatch shows a batch that is off. With specimenIds repeated scans count once, and repeatability gives the SD between scans of one specimen.
+- Use it when: An RMSEP goes into a report and needs an interval. In a script give batches and numBootstraps, such as 2000: whole batches are drawn again, so the interval tells how the number would change with other batches of the same kind. byBatch shows a batch that is off. With specimenIds repeated scans count once, and repeatability gives the SD between scans of one specimen.
 - Not when: You have few batches: from 5 the interval is too narrow, and from one there is none. It holds the model as it was fitted and does not cover a new season or instrument, nor that the model was chosen on these samples. It is an interval for the RMSE, bias or slope, not for a single prediction; that is splitConformal. The error of the reference method is in all of them.
 - Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch
 - Needs: response
@@ -768,7 +768,7 @@ print(`drawn ${whole ? `from ${new Set(cal.groups).size} whole batches` : `from 
 - Stage: validate
 - Purpose: Collects steps, data, errors and warnings of a fitted model in one record, also as JSON.
 - Use it when: You hand a model over, or keep a record of it. Give crossValidation and test: without them it knows only the error of the fit, and warns. It warns of fewer than 4 samples for each component, of a test error more than twice that of the fit, and of samples whose reference value may be wrong. The JSON holds numbers and names of samples, not the spectra.
-- Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. For PLS the explained variance is missing here. A report for people is made by writeValidationReport.
+- Not when: You take a list without warnings for a good model. It does not compare RMSECV with the error of the fit: on beer the one is almost nine times the other, and nothing is said. It cannot know whether folds divided your batches; groups are only counted. A sample it suspects is one to look up in the laboratory, not one to delete. For PLS the explained variance is missing here. It is no report for people, and writeValidationReport makes none of a single model.
 - Also called: report, overview, record, json, warnings, overfitting, audit
 - Needs: response
 - Model: pls, pcr, mlr

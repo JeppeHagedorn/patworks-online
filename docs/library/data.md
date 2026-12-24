@@ -299,7 +299,7 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Stage: data
 - Purpose: Adds responses, roles, batches, classes and other columns to spectra by id.
 - Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and one column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra.
-- Not when: The ids of the two do not match exactly: "s1" is not "S1". A spectrum without a row stops everything. A row without a spectrum is left out, and the page says so: check that number, for it can be a measurement you forgot to open. Samples and rows must be matched by id, never by their order. Repeat scans of a sample need a row each and one batch.
+- Not when: The ids of the two do not match exactly: "s1" is not "S1". A spectrum without a row stops everything. A row without a spectrum is left out, and the page says so: check that number, for it can be a measurement you forgot to open. Repeat scans of a sample need a row each and one batch.
 - Also called: lab values, reference, merge, metadata, column
 - Needs: files
 - On the page: spectra-open
