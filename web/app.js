@@ -1867,7 +1867,7 @@ function checkShownModel(where) {
 function logExposure(how, { blindChanged = false } = {}) {
   if (outdated) return Promise.resolve(false); // this page may not log
   const model = decisionModel();
-  keepRecipe();
+  keepRecipe(how);
   state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, readRecord()?.exposures), how, model: model.text, key: model.key })];
   return saveExposures({ blindChanged });
 }
@@ -3397,7 +3397,7 @@ function settingsOfKey(key) {
   const count = (text, low, high) => (/^\d+$/.test(text ?? "") && Number(text) >= low && Number(text) <= high ? Number(text) : null);
   const field = (name) => rest.find((part) => part.startsWith(name))?.slice(name.length) ?? null;
   // A key has only the digest of a recipe: the steps come from what was kept beside the log.
-  const recipe = preprocess === RECIPE ? recipeOfDigest(field("p:")) : null;
+  const recipe = preprocess === RECIPE ? recipeOfKey(key) : null;
   const most = recipe ? recipeCounts(recipe) : MAX_COMPONENTS;
   const kind = field("m:") ?? "pls";
   const chosen = isRecipeModel(kind) ? (lv === "" ? 1 : null) : count(lv, 1, most);
@@ -3521,7 +3521,8 @@ function lastLock(shown = shownModels()) {
 function lockUnread() {
   const last = lockEntry(state.exposures);
   if (!last || lastLock()) return "";
-  if (last.key.startsWith(`${RECIPE}|`) && !recipeOfDigest(/\|p:([0-9a-f]+)$/.exec(last.key)?.[1])) return `it was made with a ${/^recipe .*?\)(?=, )/.exec(last.model)?.[0] ?? "recipe"}, which this browser no longer has: open the recipe file again to get it back`;
+  const named = lockAmong(state.exposures, shownEntries(state.exposures)); // (a summary names the key of its lock)
+  if (named?.key.startsWith(`${RECIPE}|`) && !recipeOfKey(named.key)) return `it was made with a ${/^recipe .*?\)(?=, )/.exec(named.model)?.[0] ?? "recipe"}, which this browser no longer has: open the recipe file again to get it back`;
   return last.how === "locked" ? "that entry cannot be read" : "its entries were summarised";
 }
 
@@ -3585,13 +3586,13 @@ const canFit = ({ settings }) => {
 const withoutCount = (key) => key.split("|").filter((_, i) => i !== 6).join("|");
 
 // What the key of the model locked last does not say, beside the log (an entry with more fields would be another entry to older pages, which
-// would then hold it twice): how its number of components was chosen, and the unit in which the errors of its batches were given. Used
-// only for that very key.
+// would then hold it twice): how its number of components was chosen, the unit in which the errors of its batches were given, and how many
+// components its recipe goes up to. Used only for that very key.
 const lockedHowKey = () => `patworks-online:${info().key}:locked-how:v1`;
 function keepHow() {
-  const { lv, kept, batch } = displayed();
+  const { lv, kept, batch, recipe } = displayed();
   try {
-    localStorage.setItem(lockedHowKey(), JSON.stringify({ key: modelKey(), ...(kept ? {} : { lv }), ...(batch?.kind === "batches" ? { unit: batch.unit } : {}) }));
+    localStorage.setItem(lockedHowKey(), JSON.stringify({ key: modelKey(), ...(kept ? {} : { lv }), ...(batch?.kind === "batches" ? { unit: batch.unit } : {}), ...(recipe ? { upTo: recipeCounts(recipe) } : {}) }));
   } catch {
     // (No room: the study opens with the count itself, and says the unit.)
   }
@@ -3604,27 +3605,51 @@ function howOf({ entry }) {
 }
 
 // The recipes of the models in this study's log, beside it: a key has only the digest of the steps, and a locked study must open
-// with the model that was locked. The latest last; the oldest go when they take too much room (the page then says that the
-// recipe has to be opened again).
+// with the model that was locked. The latest last. The digest leaves out the number of components a recipe goes up to, so the same
+// steps with another number are kept beside it. When they take too much room, that of the last lock stays, then the latest ones that
+// fit (of a locked one that does not fit, the page says that the recipe has to be opened again).
 const recipesKey = () => `patworks-online:${info().key}:recipes:v1`;
 const RECIPES_ROOM = { count: 20, characters: 500000 };
-const readRecipes = () => ((kept) => (Array.isArray(kept) ? kept : []))(readJson(recipesKey()));
-/** Keep the recipe of the model on screen, which is about to be logged. */
-function keepRecipe() {
+const readRecipes = () => ((kept) => (Array.isArray(kept) ? kept.filter((recipe) => recipe?.model) : []))(readJson(recipesKey()));
+/** Keep the recipe of the model on screen, which is about to be logged (`how`). */
+function keepRecipe(how) {
   const recipe = result?.request?.recipe;
   if (!recipe) return;
-  let kept = [...readRecipes().filter((other) => other?.digest !== recipe.digest), recipe].slice(-RECIPES_ROOM.count);
-  while (kept.length && JSON.stringify(kept).length > RECIPES_ROOM.characters) kept = kept.slice(1);
+  const same = (a, b) => a.digest === b.digest && recipeCounts(a) === recipeCounts(b);
+  const all = [...readRecipes().filter((other) => !same(other, recipe)), recipe];
+  const lock = how === "locked" ? recipe : recipeOfKey(lockAmong(state.exposures, shownEntries(state.exposures))?.key);
+  const isLock = (one) => lock !== null && same(one, lock);
+  const texts = new Map();
+  let room = RECIPES_ROOM.characters - 1; // (the brackets, less the comma the last one does not have)
+  for (const one of [...all.filter(isLock), ...all.filter((other) => !isLock(other)).reverse()]) {
+    const text = JSON.stringify(one);
+    if (texts.size === RECIPES_ROOM.count || text.length + 1 > room) continue;
+    texts.set(one, text);
+    room -= text.length + 1;
+  }
   try {
-    localStorage.setItem(recipesKey(), JSON.stringify(kept));
+    localStorage.setItem(recipesKey(), `[${all.filter((one) => texts.has(one)).map((one) => texts.get(one)).join(",")}]`);
   } catch {
     // (No room: as when it is too large.)
   }
 }
-/** The recipe with this digest: the one in use, or one kept beside the log; null when this browser has it no more. */
-function recipeOfDigest(digest) {
-  const own = [result?.request?.recipe, state.recipe].find((recipe) => recipe?.digest === digest);
-  return own ?? (digest ? keptRecipe(readRecipes().find((recipe) => recipe?.digest === digest), digest) : null);
+/**
+ * The recipe of a logged model, by its key: the one in use, or one kept beside the log; null when this browser has it no more. It must
+ * go up to the number of components in the key; for the model locked last, the one that was locked comes before others with its steps.
+ */
+function recipeOfKey(key) {
+  const [preprocess, , , , , , lv, ...rest] = String(key ?? "").split("|");
+  const digest = rest.find((part) => part.startsWith("p:"))?.slice(2);
+  if (preprocess !== RECIPE || !digest) return null;
+  const how = readJson(lockedHowKey());
+  const upTo = how?.key === key && Number.isInteger(how.upTo) ? how.upTo : null;
+  const fits = (recipe) => recipe?.digest === digest && recipeCounts(recipe) >= Number(lv || 1);
+  const asLocked = (recipe) => upTo === null || recipeCounts(recipe) === upTo;
+  const own = [result?.request?.recipe, state.recipe].filter(fits);
+  if (own.some(asLocked)) return own.find(asLocked);
+  const kept = readRecipes().filter(fits).reverse();
+  const read = (recipe) => keptRecipe(recipe, digest) !== null;
+  return kept.find((recipe) => asLocked(recipe) && read(recipe)) ?? own[0] ?? kept.find(read) ?? null;
 }
 
 // How the locked study on screen opened: { pick: modelToOpen(), rule, unit, linked: the address names a model, own: a reload that
@@ -3743,6 +3768,10 @@ function openedText(study_ = "It") {
       said.push(`It opened with a model whose test results were seen here ${whenLogged(seen)}: ${seen.entry.model}. Opening it showed nothing new.`);
     }
     if (result.request.batch?.whole && result.units && !howOf(seen).unit) said.push(`Its errors are given with ${UNIT_LABELS[unitOf()]}; the log's own words say how they were given then.`);
+  } else if (opened) {
+    // (With blind mode off nothing is held back: another model is on screen, with its test results.)
+    const unread = lockUnread();
+    if (unread.startsWith("it was made with")) said.push(`The model locked here cannot be built again: ${unread}.`);
   }
   if (!said.length) return "";
   openedSaid = ` ${said.join(" ").replace(/\bIt (opened|did not open)/, `${study_} $1`)}`;
@@ -4301,7 +4330,7 @@ function setBusy(on) {
   else $("app").classList.remove("stale");
   refreshBusy();
 }
-// Why the last fit that failed did (start() says it when it leaves a setting out).
+// Why the latest fit failed, if it did (start() says it when it leaves a setting out).
 let fitError = "";
 // Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
 let computing = false;
@@ -4334,6 +4363,7 @@ async function outcomeOf(fit) {
   return fitted === false ? false : "superseded";
 }
 async function fitSettings() {
+  fitError = "";
   // Only canonical tokens are fitted, keyed and saved (see canonicalPreprocess).
   state.preprocess = canonicalPreprocess(state.preprocess) ?? "snv";
   const first = nearestIndex(study.axis, state.from);
@@ -4416,7 +4446,11 @@ async function fitSettings() {
       showError("The model could not be fitted.", ` ${axisProblem}`);
     };
   } else if (recipe && ranges) {
-    refuse = () => showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${rangesText(state.excludedRanges, state.from, state.to)} ${state.excludedRanges.length === 1 ? "is" : "are"} excluded here. Restore ${state.excludedRanges.length === 1 ? "it" : "them"} under Curation, or use the controls instead (under Preprocessing).`);
+    refuse = () => {
+      const [which, is, them] = [rangesText(state.excludedRanges, state.from, state.to), ...(state.excludedRanges.length === 1 ? ["is", "it"] : ["are", "them"])];
+      fitError = `The recipe has its own choice of variables, and ${which} ${is} excluded as well.`;
+      showError("The model could not be fitted.", ` The recipe in use has its own choice of variables, and ${which} ${is} excluded here. Restore ${them} under Curation, or use the controls instead (under Preprocessing).`);
+    };
   } else if (stepWithoutBatches(recipe)) {
     refuse = () => {
       fitError = `${stepWithoutBatches(recipe).name} needs the batch of every sample, and ${info().name} has no batches here.`;
@@ -5919,7 +5953,6 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
   openedKey = shown;
   // A model that no one asked to see: hidden after a lock too, unless its test results were seen here.
   holding = holds && state.blind && state.revealed;
-  fitError = "";
   // Other tabs' changes wait until this one is stored, or taken back.
   holdWrites = true;
   let fitted = false;

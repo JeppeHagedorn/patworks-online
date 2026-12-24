@@ -1039,10 +1039,13 @@ leave a single variable.
   as they were. Where the steps compute features (PCA, bands), the coefficients, VIP and
   the *As modelled* view are per feature, by name. Interval PLS is not possible then,
   nor with steps that keep only some of the variables, and says so. The key of the model in the
-  blind-mode log ends in a digest of the steps and the model (`p:`), and the browser
-  keeps the steps of logged models, so a locked one opens again with them. If
-  they are gone, the page says so, holds the test results back, and takes them from
-  the recipe file when that is opened again. Saved analyses hold the steps, and
+  blind-mode log ends in a digest of the steps and the model (`p:`), without the
+  number of components. The browser keeps the recipes of logged models (at most 20,
+  500,000 characters in all; that of the last lock first, then the latest that fit),
+  each with its number of components, so a locked one opens again as it was. If
+  it is gone, or was too large to be kept, the page says so, holds the test results
+  back in blind mode, and takes the steps from the recipe file when that is opened
+  again. Saved analyses hold the steps, and
   the monitoring view fits PLS and PCR with them.
 - **Without a result** (the first fit was stopped or failed), a recipe in use stays
   listed, and the page says so, with *Fit it again* where that can help. A step that

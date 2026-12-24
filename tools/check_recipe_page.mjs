@@ -18,6 +18,8 @@
 //     for the log: settings, model, log, record and card are what they were;
 //   - a recipe in use without a result (its first fit was stopped, or its steps need batches that are gone): its
 //     steps on screen, not the controls, and what can be done;
+//   - the recipes kept beside the log: the one that was locked opens again after the same steps with another
+//     number of components, after recipes too large to be kept, and from a summary, or the page says why not;
 //   - one Undo, off once the settings are others, with the exclusions logged;
 //   - blind mode: no test result that no one asked to see, also after Undo;
 //   - calibration and test rows, batches, classes, a press while the result comes, texts of a file as
@@ -38,7 +40,7 @@ import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
 import { pageFixtures } from "./page_fixtures.mjs";
 import { pressWhile } from "./presses.mjs";
-import { applySplitCard, idle, saveAnalysis } from "./saved_analyses.mjs";
+import { applySplitCard, idle, saveAnalysis, summarise } from "./saved_analyses.mjs";
 
 const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 let failures = 0;
@@ -1134,6 +1136,92 @@ section("a locked recipe", async () => {
   await context.close();
 });
 
+section("the recipes kept beside the log", async () => {
+  const six = scripted([...DS2, pw.pls({ components: 6, scale: false })]);
+  const cal = study.role("calibration");
+  /** GLSW with `rows` stored spectra: a recipe of 280,000 (32) or 570,000 (64) characters. */
+  const large = (rows, components) => scripted([pw.step("GLSW", { XExternal: Array.from({ length: rows }, (_, i) => Array.from(cal.X.subarray((i % cal.rows) * cal.cols, ((i % cal.rows) + 1) * cal.cols))) }), pw.pls({ components, scale: false })]);
+  const kept = (page) => page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(":recipes:v1")).flatMap(([, value]) => JSON.parse(value).map(({ name, model }) => [name, model.components])));
+  const now = (page) => page.evaluate(() => {
+    const { recipe, lv } = globalThis.patworksPage.state();
+    return recipe && [recipe.name, recipe.model.components, lv];
+  });
+  const log = (page) => page.evaluate(() => globalThis.patworksPage.logLines("blind").length);
+  const box = (page) => text(page, "blind-status");
+  const lock = async (recipe, name) => {
+    const context = await newContext();
+    const page = await go(context, "/?blind=1");
+    await openRecipe(page, recipe, name);
+    await click(page, "reveal");
+    return [page, await numbers(page), context];
+  };
+  const opensLocked = /^Beer opened with the model locked here on .*opening it showed nothing new\.$/;
+
+  // The same steps with fewer components, by the page's own files.
+  let [page, locked, context] = await lock(six, "six.json");
+  await choose(page, "lv", "4");
+  const four = await recipeOf(page);
+  const seen = await numbers(page);
+  await choose(page, "lv", "6");
+  await openRecipe(page, four, "four.json");
+  check("locked at 6 components, then the same steps opened with 4, seen here before: shown", [four.steps.at(-1).components, await now(page), await numbers(page)], [4, ["four.json", 4, 4], seen]);
+  let was = await log(page);
+  await go(page, "/");
+  check("... opened again: the locked recipe with its 6, and nothing new is logged", [await now(page), await numbers(page), await log(page), says(await status(page), opensLocked)], [["six.json", 6, 6], locked, was, true]);
+  await openRecipe(page, foreign(six, (r) => (r.steps.at(-1).components = 3)), "three.json");
+  check("... opened with a count not seen here: held back, and the page names the locked model", [(await numbers(page)).rmsep, says(await box(page), /This is not the model locked here on .* \(recipe six\.json \(SavGol \+ SNV\), .*6 LV.*\): another one was chosen\./), /log no longer/.test(await box(page))], [null, true, false]);
+  await go(page, "/");
+  check("... opened again: still the locked one", [await now(page), await numbers(page), await log(page)], [["six.json", 6, 6], locked, was]);
+  await click(page, "blind");
+  await openRecipe(page, four, "four.json");
+  await go(page, "/");
+  check("... and with blind mode off", [await now(page), await numbers(page), says(await status(page), opensLocked)], [["six.json", 6, 6], locked, true]);
+  await context.close();
+
+  // The other way round: the recipe that was locked, not one with its steps that goes further.
+  [page, locked, context] = await lock(four, "four.json");
+  await click(page, "blind");
+  await openRecipe(page, six, "six.json");
+  check("locked with 4, then 6 looked at with blind mode off: both are kept", await kept(page), [["four.json", 4], ["six.json", 6]]);
+  await go(page, "/");
+  check("... opened again: the recipe that was locked", [await now(page), await numbers(page), says(await status(page), opensLocked)], [["four.json", 4, 4], locked, true]);
+  await context.close();
+
+  // Recipes that take much room.
+  [page, locked, context] = await lock(six, "six.json");
+  await openRecipe(page, large(64, 3), "large.json");
+  await click(page, "blind");
+  check("a recipe too large to be kept: it is left out, not those before it", [await now(page), await kept(page)], [["large.json", 3, 3], [["six.json", 6]]]);
+  was = await log(page);
+  await go(page, "/");
+  check("... opened again: the locked model, and nothing new is logged", [await now(page), await numbers(page), await log(page), says(await status(page), opensLocked)], [["six.json", 6, 6], locked, was, true]);
+  await context.close();
+  [page, locked, context] = await lock(large(32, 3), "locked.json");
+  await click(page, "blind");
+  await openRecipe(page, six, "six.json");
+  await openRecipe(page, large(33, 3), "later.json");
+  check("two large ones that do not fit together: the locked one is kept, and what fits beside it", await kept(page), [["locked.json", 3], ["six.json", 6]]);
+  await go(page, "/");
+  check("... opened again: the locked model", [await now(page), await numbers(page)], [["locked.json", 3, 3], locked]);
+  await context.close();
+  [page, , context] = await lock(large(64, 3), "large.json");
+  await click(page, "blind");
+  await go(page, "/");
+  check("a locked one too large to be kept, blind mode off: another model opens, and the page says why and what helps", [await now(page), says(await status(page), /^The model locked here cannot be built again: it was made with a recipe large\.json \(.*\), which this browser no longer has: open the recipe file again to get it back\.$/)], [null, true]);
+  await context.close();
+
+  // A summary has the key of the lock, not its words.
+  [page, locked, context] = await lock(six, "six.json");
+  for (const lv of ["1", "2", "3", "4", "5"]) await choose(page, "lv", lv);
+  await summarise(page);
+  await go(page, "/");
+  check("the log summarised: the locked recipe opens", [await now(page), await numbers(page)], [["six.json", 6, 6], locked]);
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key)));
+  await go(page, "/");
+  check("... its steps gone: the page says so", [await now(page), (await numbers(page)).rmsep, says(await box(page), /The model locked here cannot be built again: it was made with a recipe, which this browser no longer has: open the recipe file again to get it back\./)], [null, null, true]);
+  await context.close();
+});
+
 section("a saved analysis of a recipe", async () => {
   const context = await newContext();
   const page = await go(context);
@@ -1168,6 +1256,9 @@ section("a saved analysis of a recipe", async () => {
   await refused("the feature without steps", (f) => delete f.settings.recipe, /^saved\.json was not opened: it needs the steps of a recipe and does not hold them; nothing changed\.$/);
   await refused("a step this page does not know", (f) => (f.settings.recipe.steps[0].op = "Magic"), /^saved\.json was not opened: the steps of its recipe cannot be used here: .*Magic.* Nothing changed\.$/);
   await refused("another model than its steps have", (f) => (f.settings.model = "pcr"), /^saved\.json was not opened: the steps of its recipe cannot be used here: its model is not that of its steps\. Nothing changed\.$/);
+  // Each with its own reason, not that of the failure before.
+  await refused("more components than the rows allow", (f) => (f.settings.recipe.model.components = 1e9), /^saved\.json: its settings could not be fitted \(.*\b31 components\), so nothing was changed\.$/);
+  await refused("variables left out beside the recipe", (f) => (f.settings.excludedRanges = [[1300, 1400]]), /^saved\.json: its settings could not be fitted \(The recipe has its own choice of variables, and 1300–1400 nm is excluded as well\), so nothing was changed\.$/);
   // Its own Stop, after another setting was changed while it was fitted.
   const slow = (values) => fresh.evaluate((v) => globalThis.patworksPage.slowWorker(v), values);
   await slow({ delay: 60000 });

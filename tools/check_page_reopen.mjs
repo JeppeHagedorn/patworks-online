@@ -21,7 +21,7 @@
 
 import { readFileSync } from "node:fs";
 import { launchBrowser, servePage } from "./page_browser.mjs";
-import { idle } from "./saved_analyses.mjs";
+import { idle, summarise } from "./saved_analyses.mjs";
 
 const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
 let failures = 0;
@@ -247,30 +247,6 @@ section("never locked", async () => {
 });
 
 // ---------------------------------------------------------------- exclusions, summaries
-/** The blind-mode log replaced by the summary the page makes of it (offered when storage is full, which it need not be here). */
-const summarise = async (page) => {
-  await page.evaluate(() => {
-    // Fill the storage of the site, so that the warning offers it.
-    let chunk = "x".repeat(1 << 20);
-    for (let i = 0; chunk.length; i++) {
-      try {
-        localStorage.setItem(`filler${i}`, chunk);
-      } catch {
-        chunk = chunk.slice(0, chunk.length >> 1);
-      }
-    }
-  });
-  await page.evaluate(() => ((document.getElementById("exclude-id").value = "C40"), document.getElementById("exclude-id-button").click()));
-  const button = page.locator("#storage-warning button", { hasText: "Save analysis, then summarise" });
-  await button.waitFor();
-  const saved = page.waitForEvent("download");
-  await button.click();
-  await page.click("#ask-yes");
-  await saved;
-  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("filler")).forEach((key) => localStorage.removeItem(key)));
-  await page.waitForFunction(() => /^summary/.test(globalThis.patworksPage.state().exposures[0].key));
-  await idle(page);
-};
 section("exclusions", async () => {
   let context = await newContext();
   let page = await go(context, "/?blind=1");
