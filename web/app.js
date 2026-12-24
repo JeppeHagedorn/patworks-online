@@ -5894,7 +5894,7 @@ async function openAnalysisNow(file) {
   // One write: the blind state the file sets, its log entries, its changes,
   // and what was shown meanwhile; or the file is not opened.
   let committed;
-  const drawn = result?.request.revision;
+  const drawn = revision; // (settings changed while they wait for that lock ask for another fit)
   try {
     committed = await commitLogs(build);
     await released(); // (with the lock given back)
@@ -5913,6 +5913,7 @@ async function openAnalysisNow(file) {
   // tab's change made the log differ from what was fitted), and a change
   // another tab stored meanwhile is followed.
   holdWrites = false;
+  const superseded = fitted === "superseded" ? "it was fitted" : revision !== drawn ? "its changes were stored" : null;
   followLog("opening a saved analysis");
   if (changes.length) $("curation-status").textContent = ""; // (what it said of a decision from before can be undone now)
   modelFollowsLog();
@@ -5930,8 +5931,8 @@ async function openAnalysisNow(file) {
   const logNote = conflicts
     ? ` ${conflicts} entr${conflicts > 1 ? "ies" : "y"} of its logs differ from this browser's entries of the same time; this browser's are kept, the file's are added beside them and marked.`
     : "";
-  if (fitted === "superseded" || result?.request.revision !== drawn) {
-    status.textContent = `Opened ${file.name}, but the settings were changed before ${fitted === "superseded" ? "it was fitted" : "its changes were stored"}; nothing was compared. ${changed}${logNote}`.trim();
+  if (superseded) {
+    status.textContent = `Opened ${file.name}, but the settings were changed before ${superseded}; nothing was compared. ${changed}${logNote}`.trim();
     return;
   }
   if (testHidden()) concealOutputs();
