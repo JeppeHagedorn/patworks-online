@@ -1663,6 +1663,7 @@ function roomFreed(message) {
   refusedForSpace = false;
   roomWanted = null;
   saveNow();
+  keepWaiting();
   // Writes of other studies that failed earlier (this page's memory of them): again, now.
   for (const key of [...failedWrites.keys()]) {
     const studyKey = /^patworks-online:(.+):logs:v4$/.exec(key)?.[1];
@@ -3622,7 +3623,7 @@ function howOf({ entry }) {
 const recipesKey = () => `patworks-online:${info().key}:recipes:v1`;
 const RECIPES_ROOM = { count: 20, characters: 500000 };
 // Read, and each checked against its digest, once per stored text: every logged model asks for its recipe at every redraw.
-// `whole`: recipe -> whether it is what it says; `tried`: the recipe that was found to have no room (keepAgain).
+// `whole`: recipe -> whether it is what it says; `tried`: the recipe that was found to be too large (keepAgain).
 let recipesRead = { text: null, kept: [], whole: new Map(), tried: null };
 function storedRecipes() {
   const text = readRaw(recipesKey());
@@ -3639,10 +3640,11 @@ function isWhole(recipe) {
   return whole.get(recipe);
 }
 const sameRecipe = (a, b) => a.digest === b.digest && recipeCounts(a) === recipeCounts(b);
-/** Keep the recipe of the model on screen, which is about to be logged (`how`), or is in the log already. */
+let recipeWaits = null; // a recipe that would be kept if this browser's storage had room: tried again at every redraw, and by keepWaiting()
+/** Keep the recipe of the model on screen, which is about to be logged (`how`), or is in the log already. False: it is too large to be kept, beside the locked one. */
 function keepRecipe(how = null) {
   const recipe = result?.request?.recipe;
-  if (!recipe) return;
+  if (!recipe) return true;
   const all = [...storedRecipes().kept.filter((other) => !sameRecipe(other, recipe)), recipe];
   const lock = how === "locked" ? recipe : recipeOfKey(lockAmong(state.exposures, shownEntries(state.exposures))?.key);
   const isLock = (one) => lock !== null && sameRecipe(one, lock);
@@ -3656,9 +3658,15 @@ function keepRecipe(how = null) {
   }
   try {
     localStorage.setItem(recipesKey(), `[${all.filter((one) => texts.has(one)).map((one) => texts.get(one)).join(",")}]`);
+    recipeWaits = null;
   } catch {
-    // (No room: as when it is too large.)
+    recipeWaits = texts.has(recipe) ? recipe : null;
   }
+  return texts.has(recipe);
+}
+/** Try again to keep the recipe on screen that the storage had no room for. */
+function keepWaiting() {
+  if (recipeWaits && recipeWaits === result?.request?.recipe) keepRecipe();
 }
 /** A model that is in the log already logs nothing new: its recipe is kept again here if this browser had lost it (its file was opened again). */
 function keepAgain() {
@@ -3666,8 +3674,8 @@ function keepAgain() {
   if (!recipe) return;
   const { kept, tried } = storedRecipes();
   if (tried === recipe || kept.some((other) => sameRecipe(other, recipe) && isWhole(other))) return;
-  keepRecipe();
-  storedRecipes().tried = recipe;
+  const fits = keepRecipe();
+  storedRecipes().tried = fits ? null : recipe;
 }
 /**
  * The recipe of a logged model, by its key: the one in use, or one kept beside the log; null when this browser has it no more. It must
@@ -8159,6 +8167,7 @@ function bindControls() {
   const retry = () => {
     if (failedWrites.size && study?.info) saveLogs();
     retryHeldElsewhere();
+    keepWaiting();
     if (owedBlind.size) flushOwedBlind();
     keepUnstored();
   };

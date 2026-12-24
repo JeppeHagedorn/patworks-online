@@ -1279,6 +1279,34 @@ section("the recipes kept beside the log", async () => {
   check("a locked one too large to be kept, blind mode off: another model opens, and the page says why and what helps", [await now(page), says(await status(page), /^The model locked here cannot be built again: it was made with a recipe large\.json \(.*\), which this browser no longer has: open the recipe file again to get it back\.$/)], [null, true]);
   await context.close();
 
+  // Lost, and its file opened again while the storage is full: kept once there is room.
+  [page, locked, context] = await lock(six, "six.json");
+  const lose = () => page.evaluate(() => {
+    Object.keys(localStorage).filter((key) => key.endsWith(":recipes:v1")).forEach((key) => localStorage.removeItem(key));
+  });
+  const fill = (full) => page.evaluate((on) => {
+    globalThis.setItem ??= Storage.prototype.setItem;
+    Storage.prototype.setItem = on ? () => { throw new DOMException("full", "QuotaExceededError"); } : globalThis.setItem;
+  }, full);
+  await lose();
+  await go(page, "/");
+  await fill(true);
+  await openRecipe(page, six, "again.json");
+  await choose(page, "pc-x", "3"); // (it draws the page again, and logs nothing)
+  const whenFull = [await now(page), await kept(page)];
+  await fill(false);
+  await choose(page, "pc-x", "1");
+  check("a locked one that was lost, its file opened again while the storage is full: kept once there is room", [whenFull, await kept(page)], [[["again.json", 6, 6], []], [["again.json", 6]]]);
+  was = await log(page);
+  await lose();
+  await go(page, "/");
+  await fill(true);
+  await openRecipe(page, six, "once more.json");
+  await fill(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  check("... and before the page is left, where nothing was drawn again; nothing new is logged", [await kept(page), await log(page)], [[["once more.json", 6]], was]);
+  await context.close();
+
   // Every logged model asks for its recipe at every redraw: a large one is read, and checked against its digest, once.
   context = await newContext();
   await context.addInitScript(() => {
