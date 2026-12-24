@@ -1632,6 +1632,21 @@ section("presses", async () => {
   await idle(page);
   await undo(page);
   check("two recipes in a row: one after the other, and Undo goes back to the first", await page.evaluate(() => [globalThis.patworksPage.state().preprocess, globalThis.patworksPage.state().lv]), ["msc", 3]);
+  // The press it waits for leaves something out itself: that decision comes while the recipe is fitted.
+  for (const [button, change] of [["#exclude-id-button", "C9"], ["#exclude-range-button", "1100–1200 nm"]]) {
+    const own = await newContext();
+    const other = await go(own, "/?lv=4");
+    await other.evaluate(() => {
+      document.getElementById("curation-form-panel").open = true;
+      ["exclude-id", "range-from", "range-to"].forEach((id, k) => (document.getElementById(id).value = ["C9", "1100", "1200"][k]));
+    });
+    await pressWhile(other, button, () => give(other, recipe, "restores.json").then(() => other.waitForTimeout(700)));
+    await settled(other);
+    const { excluded, excludedRanges } = await other.evaluate(() => globalThis.patworksPage.state());
+    const undone = await text(other, "curation-status");
+    check(`${change} left out with the very press that a recipe waits for: the recipe restores it, as logged and said, and the line under Curation does not say that it is left out`, [(await other.evaluate(() => globalThis.patworksPage.logLines("curation"))).map((line) => line.split(",")[0]), (await card(other)).notes, excluded.length + excludedRanges.length, undone], [[`${change} excluded`, `${change} restored by opening restores.json`], [`Opening it changed what is left out, as logged: restored ${change}.`], 0, ""]);
+    await own.close();
+  }
   await context.close();
 
   // What comes from a file waits for the release, also when the part of the page that reads recipes is still on its way.

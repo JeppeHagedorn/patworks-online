@@ -6121,6 +6121,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
   }
   const superseded = fitted === "superseded" ? "fitted" : changedSince(drawn) ? "logged" : null;
   followLog("opening a recipe");
+  if (changes.length) $("curation-status").textContent = ""; // (as when a saved analysis is opened)
   done();
   modelFollowsLog();
   updateBlind();
