@@ -12,7 +12,7 @@
 
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, plainWords } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, newerFormat, plainWords } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
 import { declared } from "./contract.js";
@@ -654,6 +654,8 @@ function cvOf(method, folds, seed) {
 
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
+  const newer = newerFormat(saved, fileName);
+  if (newer) throw fail(newer);
   // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
   // chose), nor do the later preprocessing steps, or those of a recipe: the fit has them all, and they are checked below. Batches: the
   // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike.

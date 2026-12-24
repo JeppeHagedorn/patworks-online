@@ -9,7 +9,7 @@
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { canonicalStep, declared } from "./contract.js";
-import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf } from "./analysis.js";
+import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, newerFormat } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
@@ -3000,6 +3000,11 @@ async function openAnalysisNow(file) {
   // PLS-DA (checked below); version 1 files open as always.
   if (saved?.schema === "patworks.recipe") {
     status.textContent = `${file.name} is a recipe, not a saved analysis: open it with Open recipe…. Nothing changed.`;
+    return;
+  }
+  const newer = newerFormat(saved, file.name);
+  if (newer) {
+    status.textContent = newer;
     return;
   }
   if (saved?.schema !== ANALYSIS_SCHEMA || ![1, 2, 3, 4].includes(saved.version)) {

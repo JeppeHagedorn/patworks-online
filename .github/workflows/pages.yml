@@ -217,6 +217,8 @@ jobs:
         run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
         run: node tools/check_saved_analyses.mjs
+      - name: Files and spectra that need a word of their own (later formats)
+        run: node tools/check_gaps_page.mjs
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
         run: node tools/check_monitor_page.mjs
       - name: Script-cell recipes run in the page and print their expected numbers
@@ -318,6 +320,9 @@ jobs:
       - name: Recipes opened with the page's controls
         if: ${{ !cancelled() }}
         run: node tools/check_recipe_page.mjs --browser=webkit
+      - name: Files and spectra that need a word of their own
+        if: ${{ !cancelled() }}
+        run: node tools/check_gaps_page.mjs --browser=webkit
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

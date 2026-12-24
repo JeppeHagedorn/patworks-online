@@ -1506,6 +1506,12 @@ function noOutliers(n, others) {
 }
 
 /** A text as the start of a sentence (k-NN stays as it is). */
+/** Why a saved analysis of a later format than 4, the last one that this version reads, does not open; "" for any other file. */
+export const newerFormat = (saved, name) =>
+  saved?.schema === "patworks.analysis" && Number.isSafeInteger(saved.version) && saved.version > 4
+    ? `${name} was saved by a newer version of this page (format ${saved.version}). Open it with the page online, so that it updates; nothing changed.`
+    : "";
+
 export const capitalised = (text) => (text.startsWith("k-NN") ? text : text.charAt(0).toUpperCase() + text.slice(1));
 
 function classDefinition(settings) {
