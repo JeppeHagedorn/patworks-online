@@ -307,7 +307,7 @@
     <div class="card-head">
       <div>
         <h2>Spectra</h2>
-        <p class="hint" id="spectra-hint">Drag across the plot to choose the wavelength window. Double-click for the full range.</p>
+        <div class="room hint"><p class="hint" id="spectra-hint">Drag across the plot to choose the wavelength window. Double-click for the full range.</p></div>
       </div>
       <div class="card-tools">
         <div class="inline" id="drag-mode">Drag
@@ -335,7 +335,7 @@
   <div class="grid">
     <section class="card" data-classes>
       <div class="card-head">
-        <div><h2 id="class-cv-title">Choosing the latent variables</h2><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div>
+        <div><div class="room title"><h2 id="class-cv-title">Choosing the latent variables</h2></div><div class="room hint"><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div></div>
         <div class="legend"><span><i class="key key-2 line"></i>Balanced accuracy</span><span><i class="key key-1 line"></i>Accuracy</span></div>
       </div>
       <canvas id="chart-class-cv" class="chart" role="img" aria-label="Cross-validated balanced accuracy and accuracy of PLS-DA against the number of latent variables"></canvas>
@@ -343,7 +343,7 @@
 
     <section class="card" data-classes>
       <div class="card-head">
-        <div><h2 id="class-scores-title">PLS-DA scores by class</h2><p class="hint" id="class-scores-hint"></p></div>
+        <div><h2 id="class-scores-title">PLS-DA scores by class</h2><div class="room hint"><p class="hint" id="class-scores-hint"></p></div></div>
         <div class="legend" id="class-legend"></div>
       </div>
       <canvas id="chart-class-scores" class="chart" role="img" aria-label="Scores of the PLS-DA model on its first two latent variables, coloured by class, with the class centroids"></canvas>
@@ -351,7 +351,7 @@
 
     <section class="card" data-classes aria-labelledby="class-cv-matrix-title">
       <div class="card-head">
-        <div><h2 id="class-cv-matrix-title">Cross-validation: confusion matrix</h2><p class="hint" id="class-cv-matrix-hint"></p></div>
+        <div><h2 id="class-cv-matrix-title">Cross-validation: confusion matrix</h2><div class="room hint"><p class="hint" id="class-cv-matrix-hint"></p></div></div>
       </div>
       <div class="table-scroll"><table class="confusion" id="class-confusion-cv"></table></div>
       <div class="table-scroll"><table class="report" id="class-report-cv"></table></div>
@@ -359,7 +359,7 @@
 
     <section class="card" data-classes aria-labelledby="class-test-matrix-title">
       <div class="card-head">
-        <div><h2 id="class-test-matrix-title">Test set: confusion matrix</h2><p class="hint" id="class-test-matrix-hint"></p></div>
+        <div><h2 id="class-test-matrix-title">Test set: confusion matrix</h2><div class="room hint"><p class="hint" id="class-test-matrix-hint"></p></div></div>
       </div>
       <div class="table-scroll"><table class="confusion" id="class-confusion-test"></table></div>
       <div class="table-scroll"><table class="report" id="class-report-test"></table></div>
@@ -367,7 +367,7 @@
 
     <section class="card" data-regression>
       <div class="card-head">
-        <div><h2 id="rmse-title">Choosing the latent variables</h2><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div>
+        <div><div class="room title"><h2 id="rmse-title">Choosing the latent variables</h2></div><div class="room hint"><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div></div>
         <div class="legend"><span><i class="key key-1 line"></i>RMSEC</span><span><i class="key key-2 line"></i>RMSECV</span></div>
       </div>
       <canvas id="chart-rmse" class="chart" role="img" aria-label="RMSEC and RMSECV against the number of latent variables"></canvas>
@@ -375,7 +375,7 @@
 
     <section class="card" data-regression>
       <div class="card-head">
-        <div><h2>Predicted against measured</h2><p class="hint" id="predicted-hint"></p></div>
+        <div><h2>Predicted against measured</h2><div class="room hint"><p class="hint" id="predicted-hint"></p></div></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-predicted" class="chart" role="img" aria-label="Predicted against measured original extract for cross-validation and test samples"></canvas>
@@ -383,7 +383,7 @@
 
     <section class="card" data-regression>
       <div class="card-head">
-        <div><h2>Residuals</h2><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div>
+        <div><h2>Residuals</h2><div class="room hint"><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-residuals" class="chart" role="img" aria-label="Residuals, predicted minus measured original extract, against measured original extract"></canvas>
@@ -391,14 +391,14 @@
 
     <section class="card" id="share-card" data-regression>
       <div class="card-head">
-        <div><h2 id="share-title">Which test beers drive the error</h2><p class="hint" id="share-hint"></p></div>
+        <div><h2 id="share-title">Which test beers drive the error</h2><div class="room hint"><p class="hint" id="share-hint"></p></div></div>
       </div>
       <ol class="share-list" id="share-list" aria-label="Test beers ranked by their share of the squared test error"></ol>
     </section>
 
     <section class="card">
       <div class="card-head">
-        <div><h2>PCA scores</h2><p class="hint" id="pca-hint"></p></div>
+        <div><h2>PCA scores</h2><div class="room hint"><p class="hint" id="pca-hint"></p></div></div>
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
           <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
@@ -411,7 +411,7 @@
 
     <section class="card" data-regression>
       <div class="card-head">
-        <div><h2>Outliers: Q residual against Hotelling T²</h2><p class="hint" id="outliers-hint"></p></div>
+        <div><h2>Outliers: Q residual against Hotelling T²</h2><div class="room hint"><p class="hint" id="outliers-hint"></p></div></div>
         <div class="card-tools">
           <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span><span><i class="key dash ink"></i>95 % limits</span></div>
         </div>
@@ -421,7 +421,7 @@
 
     <section class="card" data-regression>
       <div class="card-head">
-        <div><h2>Regression coefficients</h2><p class="hint" id="coef-hint"></p></div>
+        <div><h2>Regression coefficients</h2><div class="room hint"><p class="hint" id="coef-hint"></p></div></div>
       </div>
       <canvas id="chart-coef" class="chart" role="img" aria-label="PLS regression coefficients against wavelength"></canvas>
     </section>
@@ -437,7 +437,7 @@
       <summary><h2 id="diagnostics-title">Sample diagnostics: leverage, studentized residuals, Cook's distance</h2></summary>
       <div class="diagnostics-body">
         <p class="hint" id="diagnostics-hint">How to read it: leverage (across) is how far a sample's spectrum lies from the centre of the model's scores; the studentized residual (up) is its reference error, measured minus fitted, in units of its expected spread. A sample with both high leverage and a large residual is influential: it pulls the model toward itself, and Cook's distance (red above 4/N) measures by how much. High leverage alone widens the model's range; a large residual alone may be an error in the reference value. 4/N and ±2 are screening lines, not confidence limits; at 95 % about 1 in 20 samples is beyond a limit by chance. Tap a point or a row to select that sample in every plot.</p>
-        <p class="code-status" id="diagnostics-status" aria-live="polite"></p>
+        <div class="room hint"><p class="code-status" id="diagnostics-status" aria-live="polite"></p></div>
         <div class="legend"><span><i class="key key-1 dot"></i>Calibration (in the model)</span><span><i class="key dot critical"></i>Cook's distance above 4/N</span><span id="diagnostics-excluded-key" hidden><i class="key dot hollow"></i>Excluded (new sample)</span><span><i class="key dash ink"></i>Studentized ±2</span><span id="diagnostics-line-key" hidden><i class="key dash ink vertical"></i>T² limit (95 %) as leverage</span></div>
         <canvas id="chart-diagnostics" class="chart" role="img" aria-label="Influence plot: studentized residual against leverage of each calibration sample of the PLS model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics"></canvas>
         <div class="selection diagnostics-actions" id="diagnostics-actions" hidden>
@@ -465,7 +465,7 @@
       <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing and models compared</span></summary>
       <div class="checks-body">
         <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds of the model on screen: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
-        <p class="checks-model" id="checks-model" aria-live="polite"></p>
+        <div class="room model-line"><p class="checks-model" id="checks-model" aria-live="polite"></p></div>
 
         <section class="mcheck" id="check-perm" aria-labelledby="perm-title">
           <h3 id="perm-title">Permutation test: does the model beat chance?</h3>
@@ -479,10 +479,10 @@
             <button type="button" id="perm-stop" disabled>Stop</button>
           </div>
           <label class="check check-option" for="perm-rechoose"><input type="checkbox" id="perm-rechoose" aria-describedby="perm-rechoose-note"> Choose the number of latent variables again in every shuffle</label>
-          <p class="hint" id="perm-rechoose-note"></p>
+          <div class="room hint"><p class="hint" id="perm-rechoose-note"></p></div>
           <p class="code-status" id="perm-status" aria-live="polite"></p>
           <p class="code-status" id="perm-progress"></p>
-          <p class="check-stale" id="check-perm-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="check-perm-stale" role="status" hidden></p></div>
           <div id="perm-result" hidden>
             <canvas id="chart-perm" class="chart short" role="img" aria-label="Histogram of the RMSECV of models fitted to shuffled reference values"></canvas>
             <p class="check-text" id="perm-text" aria-live="polite"></p>
@@ -505,7 +505,7 @@
           </div>
           <p class="code-status" id="ipls-status" aria-live="polite"></p>
           <p class="code-status" id="ipls-progress"></p>
-          <p class="check-stale" id="check-ipls-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="check-ipls-stale" role="status" hidden></p></div>
           <div id="ipls-result" hidden>
             <canvas id="chart-ipls" class="chart short" role="img" aria-label="RMSECV of each interval"></canvas>
             <p class="legend"><span><i class="key key-1"></i>Chosen</span><span><i class="key ink"></i>Other intervals</span><span><i class="key dash ink"></i>The whole window</span></p>
@@ -532,7 +532,7 @@
           </div>
           <p class="code-status" id="grid-status" aria-live="polite"></p>
           <p class="code-status" id="grid-progress"></p>
-          <p class="check-stale" id="check-grid-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="check-grid-stale" role="status" hidden></p></div>
           <div id="grid-result" hidden>
             <p class="legend"><span><i class="key line key-1"></i>Selected</span><span><i class="key dash key-1-dash"></i>its RMSEC</span><span><i class="key line key-2"></i>Lowest RMSECV</span><span><i class="key line ink"></i>Other candidates</span><span><i class="key dot ink"></i>Chosen count</span><span>Numbers: rank in the table</span></p>
             <div class="grid-figures">
@@ -546,7 +546,7 @@
             </div>
             <p class="hint">Use candidate sets the preprocessing, the model and the components rule above together.</p>
             <div class="table-scroll"><table id="grid-table"></table></div>
-            <p class="check-text" id="grid-text"></p>
+            <div class="room note"><p class="check-text" id="grid-text"></p></div>
           </div>
           <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="grid-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="grid-code"></code></pre></details>
         </section>
@@ -560,7 +560,7 @@
       <summary><span class="checks-title" id="transfer-title">Calibration transfer</span> <span class="checks-sub">the model on a second instrument · DS · PDS · SST</span></summary>
       <div class="checks-body">
         <p class="hint">The model on screen, calibrated on this study's instrument (the <em>primary</em>), predicting spectra of a <em>secondary</em> instrument once they are mapped into the primary's space. The map is learnt from <strong>transfer standards</strong>: calibration samples measured on both instruments, paired by id. Every number comes from <code>patworks.js</code> in a worker (the code below makes the same calls); a result stays tied to the model and settings it was run with and is marked stale when they change. Not kept in saved analyses: open the secondary file again after reloading.</p>
-        <p class="checks-model" id="transfer-model" aria-live="polite"></p>
+        <div class="room model-line"><p class="checks-model" id="transfer-model" aria-live="polite"></p></div>
 
         <section class="mcheck" aria-labelledby="transfer-secondary-title">
           <h3 id="transfer-secondary-title">1. Secondary spectra</h3>
@@ -616,7 +616,7 @@
 
         <section class="mcheck" id="transfer-results" aria-labelledby="transfer-results-title">
           <h3 id="transfer-results-title">4. Results: transfer on standards</h3>
-          <p class="check-stale" id="transfer-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="transfer-stale" role="status" hidden></p></div>
           <div id="transfer-result" hidden>
             <div class="table-scroll"><table id="transfer-table"></table></div>
             <p class="check-text" id="transfer-text" aria-live="polite"></p>
@@ -660,7 +660,7 @@
 
   <section class="tables">
     <details>
-      <summary id="table-lv-title">Table: errors by number of latent variables</summary>
+      <summary id="table-lv-title">Table: errors by number of components</summary>
       <div class="table-scroll"><table id="table-lv"></table></div>
     </details>
     <details id="test-table-panel">

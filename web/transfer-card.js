@@ -701,6 +701,7 @@ export function attachTransferCard(host) {
   }
 
   let scoring = null;
+  let noted = null; // the result whose line has room
   function render() {
     const r = result;
     $("transfer-result").hidden = !r;
@@ -708,6 +709,14 @@ export function attachTransferCard(host) {
     const note = stale() ? `Stale: computed for ${r.model.text}, ${r.label}, ${plural(r.standards.length, "standard")}. The model, the secondary spectra or the settings have changed since; run the transfer again.` : "";
     $("transfer-stale").textContent = note;
     $("transfer-stale").hidden = !note;
+    // (Once it stood there its room stays, until the transfer is run again.)
+    if (r !== noted) $("transfer-stale").parentElement.hidden = true;
+    noted = r;
+    if (note) {
+      $("transfer-stale").parentElement.hidden = false;
+      $("transfer-stale").parentElement.querySelectorAll("[data-room]").forEach((node) => node.dataset.room !== note && node.remove());
+      shown?.keepRoom($("transfer-stale").parentElement, note);
+    }
     $("transfer-results").classList.toggle("stale", Boolean(note));
     $("transfer-download-spectra").disabled = !r || Boolean(note);
     $("transfer-download-predictions").disabled = !r || Boolean(note);
@@ -975,12 +984,10 @@ export function attachTransferCard(host) {
     if (response.level === "differ") {
       say($("transfer-same-response-text"), `Score anyway: the secondary's ${responseText(response.theirs)} and the model's ${responseText(response.ours)} are the same quantity`);
     }
-    say(
-      $("transfer-model"),
-      model
-      ? `Transfers the model on screen: ${model.text}; fitted on ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns} of the primary instrument.${model.pending ? " (The settings changed; the model is being refitted.)" : ""}`
-      : "",
-    );
+    const line = (text, pending) => `Transfers the model on screen: ${text}; fitted on ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns} of the primary instrument.${pending ? " (The settings changed; the model is being refitted.)" : ""}`;
+    // (With room for what a result of the settings asked for can write here: what stands below does not move when it comes.)
+    if (model) for (const text of [model.askedText, model.text]) if (text) model.keepRoom($("transfer-model").parentElement, line(text, true));
+    say($("transfer-model"), model ? line(model.text, model.pending) : "");
     const s = syncRun();
     const align = s?.align ?? {};
     // The axis panel: interpolation is offered only for another axis in the same unit.

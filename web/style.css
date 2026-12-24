@@ -173,7 +173,14 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .room > * { grid-area: 1 / 1; min-width: 0; }
 .room > [data-room] { visibility: hidden; font-style: normal; }
 .room > [data-room]::before { content: attr(data-room); display: block; white-space: pre-line; padding-bottom: 2px; }
-.room.label > [data-room]::before { padding-bottom: 0; }
+:is(.room.label, .room.title, .room.hint, .room.model-line, .room.note) > [data-room]::before { padding-bottom: 0; }
+/* The titles and texts of the cards, with the room for what a result can write there: in the letters of the text itself. */
+.room.title { font-size: 15px; line-height: 1.3; font-weight: 600; }
+.room.model-line { font-size: 13px; }
+.room.note { font-size: 13px; }
+.room.note[hidden] { display: none; }
+.room.note:has(> .check-stale) > [data-room] { padding: 6px 10px; border-left: 3px solid; }
+.room:is(.title, .hint, .model-line, .note) > [data-room] { overflow-wrap: anywhere; }
 /* The same in the blind mode box, whose first words are bold (data-lead). */
 .blind-status .room { font-size: inherit; }
 .room > [data-lead]::before { content: attr(data-lead); display: inline; font-weight: 600; }
@@ -477,6 +484,7 @@ path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
 #grid-table tr.not-done td { color: var(--ink-2); padding-top: 12px; padding-bottom: 12px; }
 #grid-table .th-unit { display: block; font-weight: 400; }
 #grid-table td.recipe { white-space: normal; min-width: 9em; max-width: 22em; }
+#grid-table td.recipe .room { align-items: center; }
 #grid-table td.status { white-space: normal; min-width: 8em; }
 .check-code { border: 0; padding: 0; }
 .check-code > summary, .mcheck details > summary { line-height: 44px; font-weight: 500; color: var(--ink-2); }

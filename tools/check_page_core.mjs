@@ -22,7 +22,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { browserName, launchBrowser, root, servePage } from "./page_browser.mjs";
 import { applySplitCard, idle, openPage } from "./saved_analyses.mjs";
-import { answered, pressWhile } from "./presses.mjs";
+import { WIDE_LETTERS, answered, movedByResults, pressWhile } from "./presses.mjs";
 
 let failures = 0;
 const check = (what, actual, wanted) => {
@@ -444,8 +444,6 @@ const culprits = (target) =>
     for (let next = inner; next; next = [...inner.children].find(without)) inner = next;
     return `scroll width ${document.documentElement.scrollWidth} px of ${innerWidth}; past the edge: ${past.slice(0, 12).join(", ") || "nothing"}; innermost cause: ${name(inner)}`;
   });
-// Letters (and digits) about 10 % wider, as another browser's or device's font may have them.
-const WIDE_LETTERS = "* { letter-spacing: 0.06em !important }";
 // A larger text size: on an iPad, Safari's page zoom leaves a narrower page
 // (tried as one here), other browsers and settings enlarge the text alone.
 const LARGE_TEXT = "body { font-size: 28px } .inline-field, .inline-field input, .inline-field select, .mon-field { font-size: 26px !important }";
@@ -1070,6 +1068,20 @@ for (const path of ["", "monitor.html"]) {
   await target.goto(origin);
   await target.waitForFunction(() => document.getElementById("tile-rmsecv").textContent !== "–" && !document.body.dataset.busy, null, { timeout: 60000 });
   check("layout: at half of 768 px (a page zoom of 200 %) no number field cuts off its value", (await fields(target)).cut, []);
+  await context.close();
+}
+
+{
+  // What a result writes has its room before it comes: a control under a finger stays there. (The cards at the foot are
+  // open; the Calibration/test split card is closed: what its picture moves in it is not looked at.)
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 }, hasTouch: true });
+  const target = await context.newPage();
+  await target.goto(origin);
+  await target.waitForFunction(() => globalThis.patworksPage?.engine().worker && !document.body.dataset.busy, null, { timeout: 60000 });
+  await target.evaluate(() => ["curation-form-panel", "checks-panel", "transfer-panel"].forEach((id) => (document.getElementById(id).open = true)));
+  await target.waitForFunction(() => /^Checks the model/.test(document.getElementById("checks-model").textContent) && /^Transfers the model/.test(document.getElementById("transfer-model").textContent), null, { timeout: 60000 });
+  const moved = await movedByResults(target);
+  check("layout: no result of 14 changes of settings moves a control or a plot, at 375 to 1194 px, also with wider letters", [moved.length, moved.slice(0, 5)], [0, []]);
   await context.close();
 }
 

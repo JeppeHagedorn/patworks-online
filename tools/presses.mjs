@@ -60,3 +60,70 @@ export async function pressWhile(page, selector, comes, { x = 15, y = 9, how = "
   const click = await page.evaluate(() => globalThis.drawnAtClick);
   return [still, during, click === null ? null : click - before];
 }
+
+/** Letters 10 % wider than those of this machine, as a style: other fonts wrap at other places. */
+export const WIDE_LETTERS = "* { letter-spacing: 0.06em !important }";
+/** The page as wide as an iPad upright, on its side and beside another app, a phone, and a desktop. */
+export const WIDTHS = [375, 507, 768, 1024, 1194];
+/** Changes of settings whose results say other things: longer and shorter names, designs, rules, plain spectra. [control, value] each. */
+export const CHANGES = [["pre-filter", "sg1"], ["pre-baseline", "asls"], ["pre-scatter", "emsc"], ["model", "pcr"], ["cv-method", "loo"], ["lv", "vandervoet"], ["lv", "2"], ["pre-scatter", "none"], ["pre-filter", "none"], ["pre-baseline", "none"], ["model", "pls"], ["pre-scatter", "snv"], ["cv-method", "venetian"], ["lv", "auto"]];
+
+/**
+ * What the results of `changes` move: each change is made while the worker's answer is held back; every control on
+ * screen (and every plot, which is pressed too) is measured at each width, then again once the result is drawn.
+ * Returns a line for each control that moved, with the change, the width and by how many px (across, down); `leave`: a
+ * selector of what is not looked at.
+ */
+export async function movedByResults(page, { changes = CHANGES, widths = WIDTHS, wide = [768, 1024], leave = null } = {}) {
+  const size = page.viewportSize();
+  const measure = async () => {
+    const out = new Map();
+    for (const wider of [false, true]) {
+      const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
+      for (const width of wider ? wide : widths) {
+        await page.setViewportSize({ width, height: width > 1000 ? 768 : 1024 });
+        out.set(`${width}${wider ? " wide letters" : ""}`, await page.evaluate((not) => {
+          const seen = new Map();
+          const from = document.querySelector("main").getBoundingClientRect();
+          for (const element of document.querySelectorAll("main :is(button, select, input, textarea, summary, label.button, label.check, canvas)")) {
+            if (element.offsetHeight < 3 || !element.checkVisibility() || (not && element.closest(not))) continue;
+            const { x, y } = element.getBoundingClientRect();
+            const words = element.id || `${element.closest("[id]")?.id ?? ""} ${element.localName} ${(element.dataset.export ?? element.dataset.from ?? element.textContent).trim().slice(0, 24)}`;
+            seen.set(words, [Math.round(x - from.x), Math.round(y - from.y)]);
+          }
+          return [...seen];
+        }, leave));
+      }
+      await style?.evaluate((node) => node.remove());
+    }
+    return out;
+  };
+  const moved = [];
+  for (const [id, value] of changes) {
+    await page.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+    const posted = await page.evaluate(([control, to]) => {
+      const before = globalThis.patworksPage.engine().posted;
+      const element = document.getElementById(control);
+      if (element.type === "checkbox") element.checked = to;
+      else element.value = to;
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+      return before;
+    }, [id, value]);
+    await page.waitForFunction((count) => globalThis.patworksPage.engine().posted > count, posted, { timeout: 30000 });
+    await page.waitForTimeout(50);
+    const before = await measure();
+    const drawnBefore = await drawn(page);
+    await page.evaluate(() => globalThis.patworksPage.slowWorker());
+    await page.waitForFunction((count) => globalThis.patworksPage.engine().drawn > count && !document.body.dataset.busy, drawnBefore, { timeout: 60000 });
+    await page.waitForTimeout(50);
+    for (const [width, controls] of await measure()) {
+      const was = new Map(before.get(width));
+      for (const [control, at] of controls) {
+        const from = was.get(control);
+        if (from && (from[0] !== at[0] || from[1] !== at[1])) moved.push(`${id} ${value}, ${width}: ${control} ${at[0] - from[0]}, ${at[1] - from[1]}`);
+      }
+    }
+  }
+  await page.setViewportSize(size);
+  return moved;
+}

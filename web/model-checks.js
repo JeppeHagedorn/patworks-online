@@ -596,13 +596,15 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   // Nothing may be applied from a stale result, nor while the page refits newer settings.
   const frozen = (kind) => stale(kind) || Boolean(shown?.pending);
 
+  const otherRule = (r) => `Stale: computed for ${r.model.text} with the count chosen ${ruleText(r.model)}; it is now chosen ${ruleText(shown)}, so the shuffles would differ. Run the check again.`;
+  const otherModel = (r) => `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.`;
+  const REFITTING = "The settings changed and the model is being refitted: applying waits for it.";
   function staleNote(kind) {
     const r = results[kind];
     // The same model and count, chosen another way.
-    if (stale(kind) && r.model.key === shown?.key && kind === "permutation")
-      return `Stale: computed for ${r.model.text} with the count chosen ${ruleText(r.model)}; it is now chosen ${ruleText(shown)}, so the shuffles would differ. Run the check again.`;
-    if (stale(kind)) return `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.`;
-    if (r && shown?.pending) return "The settings changed and the model is being refitted: applying waits for it.";
+    if (stale(kind) && r.model.key === shown?.key && kind === "permutation") return otherRule(r);
+    if (stale(kind)) return otherModel(r);
+    if (r && shown?.pending) return REFITTING;
     return "";
   }
 
@@ -760,6 +762,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     renderGrid();
   }
 
+  let gridRoom = null; // what the text under the leaderboard says, whatever the model on screen
   function renderGrid() {
     const r = results.grid;
     $("grid-result").hidden = !r;
@@ -816,7 +819,13 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       }
       const label = tr.insertCell();
       label.className = "text recipe";
-      label.textContent = `${candidate.label}${isInUse(row) ? " (in use)" : ""}`;
+      const words = document.createElement("span");
+      words.textContent = `${candidate.label}${isInUse(row) ? " (in use)" : ""}`;
+      const room = document.createElement("div");
+      room.className = "room note"; // (a fit can bring the model of this row on screen, or take it off)
+      room.append(words);
+      label.append(room);
+      shown?.keepRoom(room, `${candidate.label} (in use)`);
       const kind = tr.insertCell();
       kind.className = "text";
       kind.textContent = candidate.name;
@@ -842,8 +851,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const tested = r.data.candidates.find((c) => c?.choices)?.choices.vandervoet?.test;
     const few = tested && tested.rule !== "lowest" && 2 ** -tested.units >= VAN_DER_VOET.alpha;
     const warnings = [...new Set(r.data.candidates.flatMap((c) => c?.warnings ?? []))];
-    $("grid-text").textContent =
-      (shown && !stale("grid") ? `The model on screen: ${describeInUse(shown)}. ` : "") +
+    const inUse = shown && !stale("grid") ? `The model on screen: ${describeInUse(shown)}. ` : "";
+    const about =
       `Calibration cross-validation only, on the same folds for every candidate, 1–${r.most} components each${m.excludedRanges ? ", without the excluded variables" : ""}. ` +
       (voet
         ? tested?.rule === "lowest"
@@ -855,6 +864,11 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       `RMSEC is of the fit to every calibration row; R²CV, bias and RPDCV are of the pooled out-of-fold predictions. Choosing the lowest of ${rows.length} is optimistic. ` +
       `${missing ? `Stopped: ${done + failed} of ${rows.length} candidates were compared. ` : failed ? `${plural(failed, "candidate")} failed. ` : ""}${seconds(r.ms)} in a worker.` +
       (warnings.length ? ` ${pageWarnings(warnings).join(" ")}` : "");
+    const box = $("grid-text").parentElement;
+    if (gridRoom !== about) box.querySelectorAll("[data-room]").forEach((node) => node.remove());
+    gridRoom = about;
+    $("grid-text").textContent = inUse + about;
+    if (inUse) shown.keepRoom(box, `The model on screen: ${describeInUse({ ...shown, lv: 10, comp: "PCs", lvAuto: false, lvRule: "vandervoet" })}. ${about}`);
     for (const kind of ["pls", "pcr"]) {
       const mine = rows.filter((row) => row.candidate.model === kind);
       $(`grid-${kind}-figure`).hidden = !mine.length;
@@ -1018,14 +1032,23 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 
+  const noted = {}; // the results whose lines have room
   function render(kind) {
     const kinds = kind ? [kind] : Object.keys(RENDER);
     for (const k of kinds) {
       RENDER[k]();
       const note = staleNote(k);
       blocks[k].box.classList.toggle("stale", stale(k));
-      $(`${blocks[k].box.id}-stale`).textContent = note;
-      $(`${blocks[k].box.id}-stale`).hidden = !note;
+      const line = $(`${blocks[k].box.id}-stale`);
+      line.textContent = note;
+      line.hidden = !note;
+      // Once a line stood there its room stays, for whichever line a fit brings (or none), until the check is run again.
+      if (results[k] !== noted[k]) line.parentElement.hidden = true;
+      noted[k] = results[k];
+      if (!note || !shown) continue;
+      if (line.parentElement.hidden) line.parentElement.querySelectorAll("[data-room]").forEach((node) => node.remove());
+      line.parentElement.hidden = false;
+      shown.keepRoom(line.parentElement, [REFITTING, otherModel(results[k]), ...(k === "permutation" ? [otherRule(results[k])] : [])]);
     }
     renderCode();
   }
@@ -1037,6 +1060,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     }
   }
 
+  const modelLine = (text, model, rule) => `Checks the model on screen: ${text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${rule}.`;
+
   /** The model on screen changed (or was drawn again): mark results stale, describe the model. */
   let shownKey;
   function refresh() {
@@ -1045,6 +1070,11 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     if (running && model?.studyKey !== running.model.studyKey) stop("another study was opened");
     // Drawn again with the same model (a selection, the theme): repaint the charts only.
     const key = model ? JSON.stringify([model.key, model.lvRule, model.gridKey, model.pending, model.requestedWindow]) : null;
+    // Room for what a result of the settings asked for can write here: what stands below does not move when it comes.
+    if (model) {
+      for (const text of [model.askedText, model.text]) if (text) model.keepRoom($("checks-model").parentElement, modelLine(text, model, " (principal components: van der Voet rule)"));
+      model.keepRoom($("perm-rechoose-note").parentElement, [true, false].map((auto) => rechooseNote(auto, "van der Voet rule", 10, 10, "PC")));
+    }
     if (key === shownKey) {
       if (results.permutation) permChart.render();
       if (results.intervals) iplsChart.render();
@@ -1061,9 +1091,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     option.textContent = none ? "van der Voet rule (not for the mean of batch errors)" : option.dataset.name;
     if (none) $("grid-rule").value = "auto";
     // Written only when it changes (it is a live region).
-    const said = model
-      ? `Checks the model on screen: ${model.text}; ${model.rows} calibration ${model.rows === 1 ? model.noun : model.nouns}${chosenByRule(model) ? ` (${model.model === "pcr" ? "principal components" : "latent variables"}: ${model.lvAuto ? "lowest RMSECV" : "van der Voet rule"})` : ""}.`
-      : "";
+    const said = model ? modelLine(model.text, model, chosenByRule(model) ? ` (${model.model === "pcr" ? "principal components" : "latent variables"}: ${model.lvAuto ? "lowest RMSECV" : "van der Voet rule"})` : "") : "";
     if ($("checks-model").textContent !== said) $("checks-model").textContent = said;
     if (!running) busy(false);
     render();
@@ -1077,11 +1105,12 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const auto = chosenByRule(shown);
     box.checked = rechoosing(shown);
     box.disabled = auto;
-    const max = shown?.maxComponents ?? 10;
-    const comp = shown?.comp ?? "LV";
-    $("perm-rechoose-note").textContent = auto
-      ? `The page chose the count (${shown?.lvAuto ? "lowest RMSECV" : "van der Voet rule"}), so every shuffle chooses it again by the same rule, over 1–${max} ${comp}: otherwise the shuffles would not face the choice the real responses had, and p would be too small. This takes longer than a fixed count (about 2–3 times on beer).`
-      : `Off: every shuffle uses your ${shown?.lv ?? ""} ${comp}, which tests that one model. On (recommended if you picked the count from the RMSECV curve): every shuffle chooses the lowest RMSECV of 1–${max} ${comp}, so the test also covers that choice; it takes longer (about 2–3 times on beer).`;
+    $("perm-rechoose-note").textContent = rechooseNote(auto, shown?.lvAuto ? "lowest RMSECV" : "van der Voet rule", shown?.maxComponents ?? 10, shown?.lv ?? "", shown?.comp ?? "LV");
+  }
+  function rechooseNote(auto, rule, max, lv, comp) {
+    return auto
+      ? `The page chose the count (${rule}), so every shuffle chooses it again by the same rule, over 1–${max} ${comp}: otherwise the shuffles would not face the choice the real responses had, and p would be too small. This takes longer than a fixed count (about 2–3 times on beer).`
+      : `Off: every shuffle uses your ${lv} ${comp}, which tests that one model. On (recommended if you picked the count from the RMSECV curve): every shuffle chooses the lowest RMSECV of 1–${max} ${comp}, so the test also covers that choice; it takes longer (about 2–3 times on beer).`;
   }
   $("perm-rechoose").addEventListener("change", () => {
     if (!chosenByRule(shown)) rechooseByHand = $("perm-rechoose").checked;

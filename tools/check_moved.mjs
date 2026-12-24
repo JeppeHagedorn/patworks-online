@@ -77,6 +77,22 @@ const SINCE = {
   writeOthersAgain: "new: was a part of roomFreed; what another tab removed stays removed",
   logToBeer: "an entry that finds no room is said at once, and kept as those of a study left are",
   roomFreed: "calls writeOthersAgain for that part",
+  // The texts of the plots and of the model have their room before a result comes:
+  reserveRoom: "for the texts of the plots too",
+  keepRoom: "new: was a part of reserveRoom",
+  reach: "new: was a part of reserveRoom",
+  asked: "new: the settings asked for last",
+  longestHints: "new: the longest texts of the plots",
+  ...Object.fromEntries(["curveTitle", "curveHint", "predictedHint", "residualHint", "pcaHint", "shareHint", "blindShareHint", "coefHint", "LIMIT_NAMES", "outliersHint"].map((name) => [name, "new: the text was written in update or showModelLabels"])),
+  update: "its texts are functions of their own",
+  showModelLabels: "its texts are functions of their own",
+  shownCuration: "of any request",
+  modelText: "of any request",
+  designWords: "of any request",
+  checkedModel: "hands over the text of the settings asked for, and keepRoom",
+  fitSettings: "writes the line under the preprocessing steps when a fit is asked for; room for the diagnostics' text",
+  classHost: "hands over keepRoom",
+  diagnosticsHost: "hands over keepRoom",
 };
 
 let failures = 0;

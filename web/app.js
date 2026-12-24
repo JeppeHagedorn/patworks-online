@@ -352,8 +352,7 @@ function select(item) {
 // ---------------------------------------------------------------- blind mode
 
 /** The curation of the model on screen: excluded ids in study order, and the kept ranges (null: the whole window). */
-function shownCuration() {
-  const shown = displayed();
+function shownCuration(shown = displayed()) {
   return { ids: excludedIdsOf(shown.excluded ?? []), ranges: shown.ranges ?? null, excludedRanges: shown.excludedRanges ?? [] };
 }
 
@@ -391,10 +390,8 @@ function rangesText(excludedRanges, from, to) {
   return listed(inside.map(([a, b]) => axisRange(Math.max(Math.min(a, b), lo), Math.min(Math.max(a, b), hi))));
 }
 
-function modelText() {
-  const shown = displayed();
-  const lv = result.pls.numComponents;
-  const { ids, ranges, excludedRanges } = shownCuration();
+function modelText(shown = displayed(), lv = result.pls.numComponents, folds = result.cv.numFolds) {
+  const { ids, ranges, excludedRanges } = shownCuration(shown);
   const variables = ranges ? ` without ${rangesText(excludedRanges, shown.from, shown.to)}` : "";
   const samples = ids.length ? `, without ${idList(ids)}` : "";
   // Log entries hold at most 300 characters.
@@ -408,7 +405,7 @@ function modelText() {
         : `${MODEL_NAMES[shown.model]} with ${components(lv, shown.model)}`;
   const split = info().split ? `, ${SPLIT_NAMES[info().split.method]} split (${info().split.testIds.length} test)` : "";
   const text = `${chainOf(shown).text}, ${axisRange(shown.from, shown.to)}${variables}, ${model}, `;
-  const design = `${designWords(shown)}${split}`;
+  const design = `${designWords(shown, folds)}${split}`;
   // With batches, a long text is cut before the design: how the batches were held out is never what is lost.
   if (shown.batch && text.length + design.length > 300) return `${text.slice(0, 297 - design.length)}…, ${design}`.slice(0, 300);
   return `${text}${design}${samples}`.slice(0, 300);
@@ -1145,8 +1142,13 @@ const testBatchNote = (batch) => sharedNote(batch) || (batch && batch.kind !== "
 
 /** The cross-validation design in words: "venetian blinds", "every k-th batch". */
 const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS : CV_LABELS)[shown.cvMethod];
+/** The widest an error can be written: it can have two digits more than the span of the reference values (one batch far off, and a model that extrapolates to it). */
+function reach() {
+  const y = hasResponse() ? study.cal.y : [0];
+  return fixed(100 * (y.reduce((a, b) => Math.max(a, b), -Infinity) - y.reduce((a, b) => Math.min(a, b), Infinity)));
+}
 /**
- * Room in the tiles, and in the line about the batches, for what a result can
+ * Room in the tiles, in the line about the batches and in the texts of the plots, for what a result can
  * write there, whatever it is: they are at least as tall as with the longest
  * texts they can have with the settings asked for and those of the model on
  * screen. Set when a fit is asked for (and its folds are made), not when its result comes, which so
@@ -1157,6 +1159,7 @@ const cvLabel = (shown = displayed()) => (shown.batch?.whole ? BATCH_CV_LABELS :
  * the result, makes room with it, at once and not at the next fit.
  */
 let roomsOf = null; // the study the rooms are for
+let asked = null; // the settings asked for last, as the model's request has them
 function reserveRoom(batch) {
   const shown = result?.request;
   const has = (test) => test({ ...state, batch }) || Boolean(shown && test(shown));
@@ -1164,9 +1167,7 @@ function reserveRoom(batch) {
   const nouns = info().nouns;
   const unit = U() ? `${U()}, ` : "";
   const out = ", 99 excluded";
-  // An error can have two digits more than the span of the reference values (one batch far off, and a model that extrapolates to it).
-  const y = hasResponse() ? study.cal.y : [0];
-  const error = fixed(100 * (y.reduce((a, b) => Math.max(a, b), -Infinity) - y.reduce((a, b) => Math.min(a, b), Infinity)));
+  const error = reach();
   const byUnit = batch?.kind === "batches" ? longest(BATCH_UNITS.map((one) => [UNIT_LABELS[one], BATCH_UNITS.filter((other) => other !== one).map((other) => `${UNIT_SHORT[other]} ${error}`).join(", ")].join("; "))) : "";
   const row = batch ? ", every row equal" : "";
   const designs = [];
@@ -1205,19 +1206,25 @@ function reserveRoom(batch) {
   const line = (of, given) => batchLine({ ...of, smallest: "88" }, given);
   if (batch) texts["batch-line"] = longest([line(batch, info().batches), shown?.batch ? line(shown.batch, shownBatches()) : ""]);
   const rooms = new Map();
+  const hinted = [];
   for (const [id, text] of Object.entries(texts)) {
     const room = $(id).closest(".room");
     rooms.set(room, rooms.has(room) ? `${rooms.get(room)}\n${text}` : text);
   }
+  // Texts that have a room of their own: the longest of several.
+  for (const of of [asked, shown]) if (of && !isRecipeModel(of.model)) for (const [id, hints] of Object.entries(longestHints(of))) hinted.push([$(id).parentElement, hints]);
   // Each text lies under the notes on its own, so that the room is that of the tallest at every width.
   const fresh = roomsOf !== info().key;
   roomsOf = info().key;
   const clear = (of) => of.querySelectorAll("[data-room]").forEach((node) => node.remove());
   if (fresh) clear(document);
   else if (!batch) clear($("batch-line").parentElement); // (hidden without batches, until "Set batches…" shows it)
-  for (const [room, text] of rooms) {
-    const held = [...room.querySelectorAll("[data-room]")];
-    if (held.some((node) => node.dataset.room === text)) continue;
+  for (const [room, text] of [...rooms, ...hinted]) keepRoom(room, text);
+}
+/** Room in `room` for a text, or for any of several. */
+function keepRoom(room, texts) {
+  for (const text of [texts].flat()) {
+    if ([...room.querySelectorAll("[data-room]")].some((node) => node.dataset.room === text)) continue;
     const node = document.createElement("i");
     node.dataset.room = text;
     room.append(node);
@@ -1233,9 +1240,9 @@ function designTile(shown = displayed()) {
   return [words, split && batch.leaked.of === 1 ? `${split}: not an error for new batches` : split].filter(Boolean).join(", ");
 }
 /** The design as the model's text says it, with the unit. */
-function designWords(shown = displayed()) {
+function designWords(shown = displayed(), numFolds = result.cv.numFolds) {
   const { batch } = shown;
-  const folds = `${cvLabel(shown)} (${result.cv.numFolds} folds)`;
+  const folds = `${cvLabel(shown)} (${numFolds} folds)`;
   return [shown.cvMethod === "loo" && !batch?.whole ? "leave-one-out" : folds, splitBatchWords(batch), batch?.kind === "batches" && !isClassifier(shown.model) ? UNIT_LABELS[batch.unit] : ""].filter(Boolean).join(", ");
 }
 
@@ -1945,19 +1952,6 @@ async function fitSettings() {
   };
   const fittedOn = { study, dataset: studyDataset, beforeBatches: copyOfBefore() };
   fitting = mine;
-  // What the settings alone decide is shown now, not when the result comes, which so moves nothing under a finger. (Pressing
-  // a button is also what leaves the field typed in, and so asks for a fit: then it is shown once that press is over.)
-  whenReleased(() => {
-    if (mine !== revision) return; // (a newer fit shows its own)
-    reserveRoom(batch);
-    syncBatchControls();
-    $("cv-folds").disabled = state.cvMethod === "loo";
-    $("cv-seed-label").hidden = state.cvMethod !== "kfold";
-    modelChecks?.refresh(); // the settings now differ from the model shown
-    transferCard?.refresh();
-    recipeCard?.refresh();
-    if (recipe || stepsDrawn) showRecipeInUse();
-  });
   const request = {
     preprocess: chainOf(state).token,
     ...(recipe ? { recipe, controls: state.preprocess } : {}), // (controls: what the hidden ones have)
@@ -1976,6 +1970,22 @@ async function fitSettings() {
     batch,
     ...(keptCount !== null && keptCount === state.lv ? { kept: true } : {}), // the number of components came from the log
   };
+  // What the settings alone decide is shown now, not when the result comes, which so moves nothing under a finger. (Pressing
+  // a button is also what leaves the field typed in, and so asks for a fit: then it is shown once that press is over.)
+  whenReleased(() => {
+    if (mine !== revision) return; // (a newer fit shows its own)
+    asked = request;
+    reserveRoom(batch);
+    if (!recipe) showPreprocessing(state.preprocess, state.model, windowContext()); // (the line under the steps)
+    syncBatchControls();
+    $("cv-folds").disabled = state.cvMethod === "loo";
+    $("cv-seed-label").hidden = state.cvMethod !== "kfold";
+    modelChecks?.refresh(); // the settings now differ from the model shown
+    transferCard?.refresh();
+    if (result && !isRecipeModel(state.model) && !isClassifier(state.model)) diagnosticsCard?.keepRoom(modelText(request, MAX_COMPONENTS, request.folds), request.excluded.length);
+    recipeCard?.refresh();
+    if (recipe || stepsDrawn) showRecipeInUse();
+  });
   // Settings that cannot be fitted: `refuse` says why.
   let refuse = null;
   // A band or peak normalisation outside the window is refused, not moved: the card marks it and says why.
@@ -2381,6 +2391,8 @@ function checkedModel() {
     windowFor,
     requestedWindow: [state.from, state.to],
     text: modelText(),
+    askedText: asked && !isRecipeModel(asked.model) ? modelText(asked, MAX_COMPONENTS, Math.max(asked.folds, asked.batch?.count ?? 0)) : "", // (what a result of the settings asked for can make of it, at its longest)
+    keepRoom,
     noun: info().noun,
     nouns: info().nouns,
     unit: U(),
@@ -4179,7 +4191,7 @@ function update() {
     updateBlind();
     classView.update();
     const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
-    $("pca-hint").textContent = `Coloured by true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}. These two components hold ${share.toFixed(1)} % of the variance of the ${modelled(shown)}.`;
+    $("pca-hint").textContent = pcaHint(share, modelled(shown));
     $("spectra-hint").textContent = spectraHint(shown);
     classView.legend($("class-legend-pca"), readTheme(document.documentElement), true);
     $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by true class${hasTest() && testHidden() ? " (test hidden)" : ""}`);
@@ -4226,38 +4238,19 @@ function update() {
   updateBlind();
 
   const corrected = correctedWord(shown);
-  $("predicted-hint").textContent =
-    `${capital(components(lv))}. Each calibration ${info().noun} is predicted by a model that did not see it.` +
-    (excludedCount ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : "");
+  $("predicted-hint").textContent = predictedHint(components(lv), excludedCount);
   const share = 100 * (pca.explainedVarianceRatio[state.pcX - 1] + pca.explainedVarianceRatio[state.pcY - 1]);
-  $("pca-hint").textContent =
-    `Coloured by ${info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${modelled(shown)}.`;
+  $("pca-hint").textContent = pcaHint(share, modelled(shown));
   {
     const flags = outlierFlags();
     const named = (set, keep = () => true) => flags[set].flatMap((f, i) => (f && keep(i) ? [idOf(set, i)] : []));
     const cal = named("cal", (i) => !isExcluded("cal", i));
     const out = named("cal", (i) => isExcluded("cal", i));
     const test = hasTest() ? named("test") : [];
-    const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
-    const finite = (key) => Number.isFinite(result.outliers.limits[key]);
-    const t2Drawn = [...(finite("t2Calibration") ? ["a calibration"] : []), ...(finite("t2") ? [`a new ${info().noun}`] : [])];
-    const drawn = [...(t2Drawn.length ? [`T² for ${t2Drawn.join(" and for ")}`] : []), ...(finite("q") ? ["Q by Jackson–Mudholkar"] : [])];
-    const undefinedLimits = [
-      ...(finite("t2Calibration") ? [] : ["calibration T²"]),
-      ...(finite("t2") ? [] : ["T² for new rows"]),
-      ...(finite("q") ? [] : ["Q (the calibration residuals are numerically zero)"]),
-    ];
-    $("outliers-hint").textContent = result.outliers.none ??
-      `The ${short(lv, pls.model, true)} ${MODEL_NAMES[pls.model]} model${pls.model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
-      (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
-      (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
-      (excludedCount ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
-      (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
-      " At 95 %, about 1 in 20 is expected beyond each limit by chance.";
+    const undefinedLimits = Object.keys(LIMIT_NAMES).filter((key) => !Number.isFinite(result.outliers.limits[key]));
+    $("outliers-hint").textContent = result.outliers.none ?? outliersHint({ lv, model: pls.model, undefinedLimits, cal, out: excludedCount ? out : null, test: hasTest() ? test : null });
   }
-  $("coef-hint").textContent =
-    `${capital(components(lv))}, applied to ${result.features ? `the ${result.p} features that the recipe's steps compute (${featureNames()})` : shown.recipe && result.kept ? `the ${result.p} variables that the recipe keeps, ${corrected}` : `the ${corrected} spectra, ${axisRange(shown.from, shown.to)}`}.` +
-    (pls.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "");
+  $("coef-hint").textContent = coefHint(components(lv), shown, result.p);
   $("spectra-hint").textContent = spectraHint(shown);
   // A plot that this model has nothing for: its hint alone, which says so.
   for (const [id, empty] of [["chart-rmse", isRecipeModel(pls.model)], ["chart-outliers", Boolean(result.outliers.none)], ["chart-coef", !pls.coef]]) $(id).closest("section").classList.toggle("no-view", empty);
@@ -4267,15 +4260,13 @@ function update() {
   if (!test) {
     $("share-list").replaceChildren();
   } else if (hidden) {
-    $("share-hint").textContent = `Blind: which test ${info().nouns} drive the error is hidden until you lock the model.`;
+    $("share-hint").textContent = blindShareHint();
     $("share-list").replaceChildren();
   } else {
     const { residual, share: shares } = testShares();
     const ranked = shares.map((value, index) => ({ value, index })).sort((a, b) => b.value - a.value);
     const top = ranked[0].value + (ranked[1]?.value ?? 0);
-    $("share-hint").textContent =
-      `${capital(components(lv))}. ${idOf("test", ranked[0].index)}${ranked[1] ? ` and ${idOf("test", ranked[1].index)}` : ""} carr${ranked[1] ? "y" : "ies"} ` +
-      `${(100 * top).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${withUnit(signed(pls.biasTest[lv - 1]))}. Tap a ${info().noun} to see its spectrum.`;
+    $("share-hint").textContent = shareHint(components(lv), ranked.slice(0, 2).map(({ index }) => idOf("test", index)), top, withUnit(signed(pls.biasTest[lv - 1])));
     const list = $("share-list");
     list.replaceChildren();
     const largest = ranked[0].value || 1;
@@ -4306,9 +4297,7 @@ function update() {
       list.append(item);
     }
   }
-  $("residual-hint").textContent =
-    `Predicted minus measured, ${components(lv)}; calibration ${info().nouns} from the models that did not see them.` +
-    (hidden && test ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`);
+  $("residual-hint").textContent = residualHint(components(lv), hidden && test);
 
   finishUpdate();
 }
@@ -4316,6 +4305,56 @@ function update() {
 const correctedWord = (shown) => (chainOf(shown).raw ? "raw" : "preprocessed");
 /** What the model and the PCA see, in a sentence. */
 const modelled = (shown) => (result.features ? "features" : `${correctedWord(shown)} spectra`);
+
+// The texts of the plots, of what a result gives them: reserveRoom() gives them the longest it can.
+const curveTitle = (many) => `Choosing the ${many}`;
+const curveHint = (many, unit) => `Click a point to use that many ${many}.${unit ? ` Errors with ${{ batch: "every batch equal", row: "every row equal", mean: "the mean of the batches' errors" }[unit]}.` : ""}`;
+const predictedHint = (count, excluded) => `${capital(count)}. Each calibration ${info().noun} is predicted by a model that did not see it.${excluded ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : ""}`;
+const residualHint = (count, hidden) => `Predicted minus measured, ${count}; calibration ${info().nouns} from the models that did not see them.${hidden ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`}`;
+const pcaHint = (share, spectra) => `Coloured by ${classMode() ? `true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}` : info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${spectra}.`;
+const shareHint = (count, [first, second], share, bias) =>
+  `${capital(count)}. ${first}${second ? ` and ${second}` : ""} carr${second ? "y" : "ies"} ` + `${(100 * share).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${bias}. Tap a ${info().noun} to see its spectrum.`;
+const blindShareHint = () => `Blind: which test ${info().nouns} drive the error is hidden until you lock the model.`;
+/** `columns`: how many the model sees. */
+function coefHint(count, shown, columns) {
+  const corrected = correctedWord(shown);
+  return (
+    `${capital(count)}, applied to ${shown.recipe && result?.features ? `the ${columns} features that the recipe's steps compute (${featureNames()})` : shown.recipe && result?.kept ? `the ${columns} variables that the recipe keeps, ${corrected}` : `the ${corrected} spectra, ${axisRange(shown.from, shown.to)}`}.` +
+    (shown.model === "pcr" ? " VIP is a PLS measure, so PCR shows coefficients only." : "")
+  );
+}
+const LIMIT_NAMES = { t2Calibration: "calibration T²", t2: "T² for new rows", q: "Q (the calibration residuals are numerically zero)" };
+/** `cal`, `out`, `test`: the ids beyond a limit, among the calibration rows, the excluded ones (null: none is excluded) and the test rows (null: no test set). */
+function outliersHint({ lv, model, undefinedLimits, cal, out, test }) {
+  const list = (names) => (names.length > 6 ? `${names.slice(0, 6).join(", ")} and ${names.length - 6} more` : names.join(", "));
+  const finite = (key) => !undefinedLimits.includes(key);
+  const t2Drawn = [...(finite("t2Calibration") ? ["a calibration"] : []), ...(finite("t2") ? [`a new ${info().noun}`] : [])];
+  const drawn = [...(t2Drawn.length ? [`T² for ${t2Drawn.join(" and for ")}`] : []), ...(finite("q") ? ["Q by Jackson–Mudholkar"] : [])];
+  return (
+    `The ${short(lv, model, true)} ${MODEL_NAMES[model]} model${model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
+    (undefinedLimits.length ? `Undefined here: ${undefinedLimits.map((key) => LIMIT_NAMES[key]).join(", ")}. ` : "") +
+    (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
+    (out ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
+    (test ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +
+    " At 95 %, about 1 in 20 is expected beyond each limit by chance."
+  );
+}
+/** The longest text each of them can have with these settings, by id: whatever number of components is chosen, and whichever samples stand out. */
+function longestHints(of) {
+  const pcr = of.model === "pcr";
+  const many = pcr ? "principal components" : "latent variables";
+  const count = components(MAX_COMPONENTS, of.model);
+  const widest = (ids) => ids.slice().sort((a, b) => b.length - a.length);
+  const beyond = (ids) => [...widest(ids).slice(0, 6), ...ids.slice(6)];
+  const error = hasResponse() ? withUnit(`−${reach()}`) : "";
+  const out = excludedIdsOf(of.excluded ?? []);
+  const hints = { "rmse-title": curveTitle(many), "rmse-hint": curveHint(many, of.batch?.kind === "batches" ? of.batch.unit : null), "pca-hint": pcaHint(88.8, `${correctedWord(of)} spectra`), "predicted-hint": predictedHint(count, out.length) };
+  hints["residual-hint"] = [residualHint(count, true), residualHint(count, false)];
+  if (hasTest()) hints["share-hint"] = [blindShareHint(), shareHint(count, widest(study.test.ids).slice(0, 2), 0.888, error)];
+  hints["coef-hint"] = coefHint(count, of, study.axis.length);
+  if (!classMode()) hints["outliers-hint"] = [[], ["q"], Object.keys(LIMIT_NAMES)].map((undefinedLimits) => outliersHint({ lv: MAX_COMPONENTS, model: of.model, undefinedLimits, cal: beyond(study.cal.ids), out: out.length ? out : null, test: hasTest() ? beyond(study.test.ids) : null }));
+  return hints;
+}
 /** "pca0, pca1, pca2, …": the features that the steps of a recipe computed. */
 const featureNames = (most = 4) => `${result.features.slice(0, most).map((name) => clipped(name, 30)).join(", ")}${result.features.length > most ? ", …" : ""}`;
 /** The Spectra plot's hint. */
@@ -4367,9 +4406,9 @@ function showModelLabels() {
   const pcr = modelOf() === "pcr";
   const plural = pcr ? "principal components" : "latent variables";
   $("tile-lv-label").textContent = isRecipeModel(modelOf()) ? "Model" : pcr ? "Principal components" : "Latent variables";
-  $("rmse-title").textContent = `Choosing the ${plural}`;
-  $("rmse-hint").textContent = `Click a point to use that many ${plural}.${unitOf() ? ` Errors with ${{ batch: "every batch equal", row: "every row equal", mean: "the mean of the batches' errors" }[unitOf()]}.` : ""}`;
-  $("table-lv-title").textContent = `Table: errors by number of ${plural}`;
+  $("rmse-title").textContent = curveTitle(plural);
+  $("rmse-hint").textContent = curveHint(plural, unitOf());
+  $("table-lv-title").textContent = "Table: errors by number of components"; // (for PLS and PCR: a summary has no room for the longer of two)
   $("chart-rmse").setAttribute("aria-label", `RMSEC and RMSECV against the number of ${plural}`);
   $("chart-outliers").setAttribute("aria-label", `Q residual against Hotelling T² of the ${pcr ? "PCR" : "PLS"} model, with 95 % limits`);
   $("chart-coef").setAttribute("aria-label", `${pcr ? "PCR" : "PLS"} regression coefficients against wavelength`);
@@ -4570,6 +4609,7 @@ function classHost() {
     testHidden,
     hasTest,
     withUnit,
+    keepRoom,
     idOf,
     beerName,
     isExcluded,
@@ -7497,6 +7537,7 @@ function diagnosticsHost() {
       };
     },
     modelText: () => modelText(),
+    keepRoom,
     noun: (plural = false) => (plural ? info().nouns : info().noun),
     isExcluded,
     selected: () => state.selected,
