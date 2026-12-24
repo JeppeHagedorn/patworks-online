@@ -563,11 +563,10 @@ export class Dataset {
       classes: c ? first.map((row) => c[row]) : null,
       sourceRows: first.map((row) => this.sourceRows[row]),
       samples,
-      source: withNotes(
-        this,
+      source: withNotes(this, [
         `${this.rows} rows averaged to ${ids.length} (${statistic} of the rows with the same ${column.name}).`,
         ...kept.map(({ name }) => `Some averaged rows differ in ${name}; the first row's is kept.`),
-      ),
+      ]),
     });
   }
 
@@ -593,7 +592,7 @@ export class Dataset {
     if (!added) return this;
     const out = addSamples(this, added, false, `rename it in one of the two, or leave it out here with withoutSamples()`);
     const all = [...notes, ...(lost.length ? [`${lost.length} of ${this.rows} rows are not in the table joined by ${own.name} (${someOf(lost)}).`] : [])];
-    return all.length ? new Dataset({ ...out, source: withNotes(this, ...all) }) : out;
+    return all.length ? new Dataset({ ...out, source: withNotes(this, all) }) : out;
   }
 
   /** The distinct groups in a stable order (natural sort), or [] without groups. */
@@ -11202,7 +11201,7 @@ function splitCodes(values, n, name, id = "patworks:modelSelection:InvalidSplitS
 }
 
 /** A sentence about where the rows come from, for source.notes of a dataset made from `dataset`. */
-const withNotes = (dataset, ...notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
+const withNotes = (dataset, notes) => ({ ...dataset.source, notes: [...(dataset.source?.notes ?? []), ...notes] });
 
 /** The entry that where() compares the column with, in the column's own kind: a number, milliseconds, or text. */
 function wantedEntry(column, value) {

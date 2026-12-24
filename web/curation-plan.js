@@ -196,7 +196,9 @@ export class Curation {
     let from = name;
     if (samples.length) {
       const notes = samples.map(({ reason }) => (reason ? ` // ${oneLine(reason)}` : ""));
-      lines.push(`const ${name}Excluded = new Set([`, ...samples.map(({ id }, k) => `  ${JSON.stringify(id)},${notes[k]}`), "]);");
+      lines.push(`const ${name}Excluded = new Set([`);
+      samples.forEach(({ id }, k) => lines.push(`  ${JSON.stringify(id)},${notes[k]}`));
+      lines.push("]);");
       from = `${from}.select(${from}.ids.filter((id) => !${name}Excluded.has(id)))`;
     }
     if (ranges.length) {

@@ -228,7 +228,7 @@ export function joined(given, key, own, ids) {
   let names;
   let read; // (places, asKey): the columns there, for sampleTable()
   let rows;
-  const notes = [];
+  let notes = [];
   if (typeof given === "string") {
     const columns = textColumns(given);
     names = columns.map(({ name }) => name);
@@ -237,7 +237,7 @@ export function joined(given, key, own, ids) {
       // (Ids and other text are compared as they are written: "1.10" is not the number 1.1.)
       if (asKey && own.type === "text") return at.map((j) => ({ name: "key", type: "text", values: columns[j].cells.map((cell) => cell.trim()) }));
       const made = sampleColumns(at.map((j) => columns[j]), null);
-      if (!asKey) notes.push(...made.notes);
+      if (!asKey) notes = made.notes;
       return made.samples;
     };
   } else {

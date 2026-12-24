@@ -481,6 +481,15 @@ console.log("\nA plan of what to leave out: pw.curation()\n");
   const odd = made([[1, 2], [3, 4], [5, 6]], { ids: ['S"3\\', "S 4; `x` ${1}", "ok"] });
   check("... ids with quotes and signs", everything(run(empty.excludeSamples(odd.ids.slice(0, 2)).generateCode("odd"), "odd", odd)) === everything(odd.take([2])));
   check("... one kept stretch of the axis is a window", told(code[2]).generateCode("cal", d).includes("const calCurated = cal.window(1000, 1050); // cut 1060 to 1090") && told(code[0]).generateCode("cal", d).includes("const calCurated = cal; // nothing left out"), told(code[2]).generateCode("cal", d));
+  {
+    // 150,000 rows: more than a call takes as arguments.
+    const many = Array.from({ length: 150000 }, (_, i) => `r${i}`);
+    const long = made([[1], [2]]);
+    const wide = new pw.Dataset({ ...long, X: new Float64Array(many.length), y: new Float64Array(many.length), ids: many, roles: many.map(() => "test"), sourceRows: many.map((_, i) => i) });
+    const c = empty.excludeSamples(many.slice(1), { reason: "x" });
+    const added = wide.join(`id,V\n${many.map((id) => `${id},1`).join("\n")}`).withSamples([{ name: "S", values: many.map((_, i) => i % 2) }]);
+    same("... 150,000 rows left out, joined, chosen, ordered and averaged", [run(c.generateCode("wide"), "wide", wide).ids, c.apply(wide).ids, added.where("S", 1).rows, added.sortBy("S").rows, added.average({ by: "S" }).column("NumReplicates").values], [["r0"], ["r0"], 75000, 150000, [75000, 75000]]);
+  }
   const before = said(plan);
   plan.excludeRange(1, 2).excludeSamples("S1").includeSamples("S2");
   check("a plan is never changed, only made anew", said(plan) === before && Object.isFrozen(plan) && Object.isFrozen(plan.excludedRanges[0]) && Object.isFrozen(plan.excludedSamples[0]));
