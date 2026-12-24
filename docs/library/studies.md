@@ -580,8 +580,8 @@ print(`path lengths in the wrong order: ${error(correction.transform(raw, { meta
 - Title: PDS: piecewise direct standardization
 - Stage: studies
 - Purpose: Makes spectra of a second instrument look like those of the first, from a few samples measured on both.
-- Use it when: The instruments differ by a small wavelength shift, resolution or gain that varies along the axis.
-- Not when: You have fewer than about five samples on both instruments, or no samples in common; then correct slope and bias, or make the model robust.
+- Use it when: The instruments differ by a small wavelength shift, resolution or gain that varies along the axis. The model stays as it is; the spectra of the second instrument are made to fit it. It learns from the pairs of spectra only, not from reference values.
+- Not when: You have fewer than about five samples on both instruments, or no samples in common; then correct slope and bias, or make the model robust. Good agreement on the samples of the fit proves nothing: judge on others.
 - Also called: calibration transfer, pds, second instrument, spectrometer, master, slave, primary, secondary, wavelength shift
 - Needs: second instrument
 - On the page: transfer-card

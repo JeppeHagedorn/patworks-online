@@ -174,8 +174,8 @@ plot.line({ x: hours, ys: [hours.map(product), ...ys.slice(0, 2)], names: ["true
 - Title: Control chart of residuals
 - Stage: predict
 - Purpose: Finds slow drift between the model and the laboratory, sooner than the single errors show it.
-- Use it when: You compare the model with laboratory values now and then during routine use.
-- Not when: The rows are not in the order of time. The chart reads them in the order of the file.
+- Use it when: You compare the model with laboratory values now and then during routine use. The chart learns the usual mean and SD of the errors (prediction minus reference) from a first period in which the model was known to be good; on the page these are the residuals of the calibration. EWMA and CUSUM then add up small errors in one direction.
+- Not when: The rows are not in the order of time: the chart reads them in the order of the file. A bias that was already there in the first period counts as normal; in a script, fit(residuals, { target: 0 }) shows it. Learned from fewer than about 50 errors the limits give too many false alarms, and so do errors that resemble the one before. An alarm does not say what changed: the model, the instrument, the samples or the laboratory. Measure again before you correct.
 - Also called: spc, drift, alarm, maintenance, ewma, cusum, shewhart
 - Needs: response, order of time
 - On the page: monitor.html#chart-card

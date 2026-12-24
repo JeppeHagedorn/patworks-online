@@ -763,6 +763,28 @@ const SAYS = {
       return absorbances > 3 * usual && unknown > 1.5 * usual && early > 3 * usual;
     },
   },
+  ResidualControlChart: {
+    says: /A bias that was already there in the first period counts as normal; in a script, fit\(residuals, \{ target: 0 \}\) shows it\. Learned from fewer than about 50 errors the limits give too many false alarms, and so do errors that resemble the one before/,
+    was: ["counts as normal", "gives an alarm"],
+    shown: async () => {
+      let seed = 1;
+      const errors = (count, bias = 0, memory = 0) => {
+        let last = 0;
+        return noisyRows(count + 20, 1, () => 0, (seed += 7919)).map(([v]) => bias + (last = memory * last + Math.sqrt(1 - memory ** 2) * 100 * v)).slice(20);
+      };
+      // How many of 200 charts alarm within 30 checks, though nothing changed after the first period.
+      const alarms = (first, options, ...kind) => {
+        let count = 0;
+        for (let k = 0; k < 200; k++) {
+          const { ewmaAlarm, cusumAlarm } = pw.residualControlChart({}).fit(errors(first, ...kind), options).update(errors(30, ...kind));
+          count += ewmaAlarm.some(([v], i) => v || cusumAlarm[i][0]);
+        }
+        return count;
+      };
+      const usual = alarms(50, {});
+      return usual < 40 && alarms(50, {}, 1) < 50 && alarms(50, { target: 0 }, 1) > 180 && alarms(10, {}) > 1.5 * usual && alarms(50, {}, 0, 0.7) > 2 * usual;
+    },
+  },
   variogram: {
     says: /At the length of a cycle the variogram is low.*there a sample always meets the same phase, and its error is as large as without a plan\..*The range has no meaning with a cycle or a trend/s,
     was: [/but there a sample always meets.*?without a plan\./, "and there its error is the smallest."],
