@@ -7075,6 +7075,7 @@ node tools/check_missing.mjs
 node tools/check_combinations.mjs
 node tools/check_held_arguments.mjs
 node tools/check_long_data.mjs
+node tools/check_library.mjs
 ```
 
 ```bash
@@ -7217,6 +7218,20 @@ node tools/check_glucose.mjs
   commit it names (`--check` compares instead); run it when PATworks moves on.
   `python3 -I tools/porting_ledger.py` prints how many rows each wave of
   `docs/INTEGRATION_PLAN.md` closes.
+- `tools/check_library.mjs` checks the Library, `docs/library/*.md`: one entry
+  per method that is here, written by a person for what it is for and built
+  with `tools/build_library.mjs`, which takes names, defaults, choices and
+  status from the engine and `docs/PORTING.md`. The check builds again and
+  compares; compares the defaults with PATworks' source
+  (`tools/fixtures/library_defaults.json`, from
+  `tools/extract_library_defaults.py`) and, where the engine does not print
+  one, with what leaving it out does; tries every choice and lowest value;
+  runs each example on every study it fits, on the page's designs of
+  cross-validation, with few and with unequal batches kept whole, and with
+  every model; watches that what it calls is given the folds and the batches
+  on screen; and plants faults that it must find. Entries without their advice are in
+  `tools/fixtures/library_missing.json`, which only shrinks. The page does
+  not show the Library yet.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares
@@ -7498,7 +7513,7 @@ node tools/check_glucose.mjs
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
 | `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
-| `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples). |
+| `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
 | `third_party/` | Licences and data credits. |
 

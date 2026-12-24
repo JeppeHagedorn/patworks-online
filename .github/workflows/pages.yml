@@ -15,6 +15,8 @@ on:
       - "crates/**"
       - "tools/**"
       - "examples/**"
+      - "docs/library/**"
+      - "docs/PORTING.md"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/pages.yml"
@@ -183,6 +185,9 @@ jobs:
         run: node tools/check_long_data.mjs
       - name: docs/PORTING.md agrees with itself and the public API
         run: node tools/check_porting.mjs
+      # wave 11: the Library
+      - name: Every method has a Library entry that agrees with the engine, and its example runs
+        run: node tools/check_library.mjs
       # wave 10: the offline copy holds every file the page can ask for
       - name: The offline file list agrees with web/, with what its files import, and with the recorded protocols
         run: node tools/check_offline.mjs
