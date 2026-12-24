@@ -177,6 +177,7 @@ const NOT_SHOWN = {
   "correctBias.maxIterations": "the weights settle in fewer than 50 rounds on a small study",
   "BiasCorrectedRegressor.maxIterations": "as for correctBias",
   "design.maxCandidates": "a limit on the size of a list, which no small study reaches",
+  "replayReferenceRun.spectralWindow": "1 is the only value that is taken",
 };
 /** What else an option needs before it can be shown, beside its "only with". */
 const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
@@ -187,6 +188,13 @@ const SHOWN_BY = {
   "joinSpectra.replicates": `const plan = await pw.doe.design(pw.doe.factorSchema(["a", "b"]), {});
     const ids = pw.doe.planRunSheet(plan).runs.map(({ RunID }) => RunID);
     print(await pw.doe.joinSpectra(plan, [...ids, ids[0]], [[1], [2], [3], [4], [5]], {}).then(({ X }) => X.join(), (error) => error.message));`,
+  // Dates: the unit of the lag is that of plain numbers when the times are numbers.
+  "alignMeasurements.timeUnit": `const at = (second) => new Date(1000 * second);
+    const run = Array.from({ length: 200 }, (_, k) => ({ runId: "r", scanId: k, scanTime: at(k) }));
+    print(JSON.stringify((await pw.alignMeasurements(run, [{ runId: "r", sampleId: 1, sampleTime: at(100) }], 2, {})).matched));`,
+  // The example lists moments, which need causal.
+  "alignMeasurements.causal": `const run = [1, 2, 3].map((time) => ({ runId: "r", scanId: time, scanTime: time }));
+    print(JSON.stringify((await pw.alignMeasurements(run, [{ runId: "r", sampleId: 1, sampleTime: 2, availableTime: 3 }], 1, {})).matched));`,
   "correctBias.minSamples": "print((await pw.correctBias(await pw.pipeline(pw.pls({ components: 2 })).fit(cal), cal.take([0, 1, 2]))).model.warnings.length);",
   // Two bands of 100 points on an axis in mm, each with a small neighbour, and a window around each.
   ...Object.fromEntries(
@@ -479,6 +487,10 @@ const ON_BEER = {
   fitResponseSurface: ["Temperature 55, pH 6.4: 91.8; the mean lies between 91.2 and 92.4, one new run between 90.3 and 93.3"],
   joinSpectra: ["joined by RunID: 0.302 per half range of Temperature, 0.003 of pH; as measured: -0.150 and -0.001"],
   MultiwayPCA: ["half as fast: T² x 20.0, Q x 7.7", "a pause of 4 steps: T² x 0.3, Q x 3.6", "a new band at the end: T² x 0.0, Q x 2.7"],
+  alignMeasurements: ["lag 0, window 5: 7 of 10 samples adequate; scans and laboratory differ by 0.67", "lag 10, window 5: 7 of 10 samples adequate; scans and laboratory differ by 0.06", "lag 10, window 40: 8 of 10 samples adequate; scans and laboratory differ by 0.36"],
+  kalmanModel: ["randomWalk: at hour 12 17.1 (true 17); forecast for hour 21 17.1 +- 6.0", "constantVelocity: at hour 12 17.0 (true 17); forecast for hour 21 26.7 +- 4.0"],
+  replayReferenceRun: ["your line only: error of the 6 judging samples 2.51", "results after 6 hours: error of the 6 judging samples 1.34; slope 1.00 from hour 0, 0.85 from hour 27.5", "as if known at once: error of the 6 judging samples 0.70"],
+  variogram: ["values vary by 3.9 % of the mean", "the nugget says 1.2 %, with 2 distances 1.7 %", "every 12 minutes: error 2.3 %", "every 24 minutes: error 3.9 %", "neighbours differ by 23 %"],
   CanonicalCorrelationTransfer: ["0.0569 before", "3 components: error 0.0168, of which 0.0168 is lost"],
   TransferOrthogonalProjection: ['"means": the second instrument moves a prediction by 0.0115; RMSECV 1.1376', "by 0.0082; RMSECV 0.8406"],
   DynamicOrthogonalProjection: ["without DOP: error 5.3182", "2 directions: error 0.7152"],
@@ -668,8 +680,99 @@ const twoFactors = async (options) => {
   const factors = pw.doe.factorSchema(["T", "pH"], { bounds: [[20, 80], [4, 8]] });
   return { factors, plan: await pw.doe.design(factors, options) };
 };
+/** Made-up scans: `rows` of `cols` channels, each of value(row, channel) and noise of SD 0.01; always the same for the same `seed`. */
+const noisyRows = (rows, cols, value, seed = 1) => {
+  let state = seed;
+  const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+  return Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => value(i, j) + 0.01 * normal()));
+};
 const refused = (call) => call().then(() => false, () => true);
 const SAYS = {
+  movingBlockSD: {
+    says: /stands still in front of it gives the lowest value of all; .*A slow drift stays hidden.*A band of a few wavelengths is lost in the mean/s,
+    was: [/A slow drift stays hidden.*?its own few scans\./, "A slow drift shows."],
+    shown: async () => {
+      const middle = async (value, statistic = "mean") => {
+        const { value: blocks } = await pw.movingBlockSD(rowsAs(noisyRows(60, 100, value)), { blockSize: 5, statistic });
+        return blocks.reduce((sum, v) => sum + v, 0) / blocks.length;
+      };
+      const still = await middle(() => 0);
+      const stuck = await pw.movingBlockSD(rowsAs(Array.from({ length: 10 }, () => [1, 2, 3])), { blockSize: 5 });
+      const drift = await middle((i) => 0.002 * i); // over the run 12 times the noise
+      const narrow = (i, j) => (j < 3 ? 0.06 * Math.sin(1.7 * i) : 0); // 3 of the 100 channels
+      return stuck.value.every((v) => v === 0) && drift < 1.1 * still && (await middle(narrow)) < 1.2 * still && (await middle(narrow, "max")) > 2 * (await middle(() => 0, "max"));
+    },
+  },
+  BatchMonitor: {
+    says: /with many scans of few batches, good new batches exceed them far too often\. A 99 % limit needs about 100 old spectra\. PSI is above 0\.2 for nearly every good batch of a few dozen spectra/,
+    was: [/with many scans of few batches.*?far too often\./, "with many scans of a batch they are safer."],
+    shown: async () => {
+      // 100 old spectra: of 100 batches, or of 10. New batches of the same kind, 10 spectra each.
+      let [seed, flags] = [1, 0];
+      const spectra = (batches, scans) => {
+        const four = noisyRows(batches, 4, () => 0, (seed += 7919)); // what the batches differ in; their scans differ a fifth as much
+        const own = noisyRows(batches * scans, 4, () => 0, (seed += 7919));
+        return rowsAs(noisyRows(batches * scans, 20, (i, j) => [0, 1, 2, 3].reduce((sum, k) => sum + 100 * (four[Math.floor(i / scans)][k] + 0.2 * own[i][k]) * Math.exp(-(((j - 4 * k - 3) / 3) ** 2)), 0), (seed += 7919)));
+      };
+      const beyond = async (batches, scans) => {
+        let count = 0;
+        for (let k = 0; k < 6; k++) {
+          const monitor = await pw.batchMonitor({ confidence: 0.95 }).fit(spectra(batches, scans));
+          const { t2Exceeded } = await monitor.compare(spectra(10, 10));
+          count += t2Exceeded.filter(Boolean).length;
+          flags += (await monitor.compare(spectra(36, 1))).psiFlag;
+          monitor.dispose();
+        }
+        return count;
+      };
+      const [apart, together] = [await beyond(100, 1), await beyond(10, 10)];
+      return together > 2 * apart && flags >= 11;
+    },
+  },
+  alignMeasurements: {
+    says: /with a wrong one each sample gets the spectrum of other material without a warning.*A sample with too few scans still gets a mean: use only those that are adequate/s,
+    was: ["other material without a warning", "other material, and a warning"],
+    shown: async () => {
+      const scans = [0, 1, 2, 8, 9, 10].map((scanTime) => ({ runId: "r", scanId: scanTime, scanTime }));
+      const values = scans.map(({ scanTime }) => [scanTime]);
+      const { matched, averaged } = await pw.alignMeasurements(scans, [{ runId: "r", sampleId: "a", sampleTime: 9 }, { runId: "r", sampleId: "b", sampleTime: 3 }], 2, { values, minScans: 2 });
+      return matched[0].status === "matched" && matched[0].reason === "" && averaged.X[0] === 8.5 && !matched[1].adequate && averaged.X[1] === 2;
+    },
+  },
+  kalmanModel: {
+    says: /when the rise ends unseen, its forecast is far off, and further than it states; "randomWalk" stays where it was/,
+    was: [", and further than it states", ", as it states"],
+    shown: async () => {
+      const text = await printed("kalmanModel", "beer");
+      const forecast = (name) => [1, 2].map((k) => Number(new RegExp(`${name}: .*hour 21 (\\S+) \\+- (\\S+) \\(true 21\\)`).exec(text)[k]));
+      const [[walk], [rate, wide]] = [forecast("randomWalk"), forecast("constantVelocity")];
+      return rate - 21 > wide && Math.abs(walk - 17) < 0.3;
+    },
+  },
+  replayReferenceRun: {
+    says: /absorbances give wrong contents without a warning\. What the library lacks goes into the amounts, and no Q tells you\. The first new line replaces yours altogether: when its few samples are alike in content, it follows their errors and can do great harm/,
+    was: ["absorbances give wrong contents without a warning", "absorbances are refused"],
+    shown: async () => {
+      const first = async (...change) => numberIn(await printed("replayReferenceRun", "beer", ...change), /your line only: error of the 6 judging samples (\S+?);/);
+      const after = async (...change) => numberIn(await printed("replayReferenceRun", "beer", ...change), /results after 6 hours: error of the 6 judging samples (\S+?);/);
+      const usual = await first();
+      const absorbances = await first([".map((a) => 1000 * 10 ** -a)", ".map((a) => a + 1)"]);
+      const unknown = await first(["0.2 * hour * library[1][j]", "0.2 * hour * library[1][j] + 0.01 * hour * Math.exp(-(((j - 12) / 2) ** 2))"]);
+      const early = await after(["Array.from({ length: 13 }, (_, k) => 3 * (k + 1))", "[1, 6, 2, 12, 3, 18, 4, 24, 41, 30, 42, 36]"]); // four results while nothing has changed
+      return absorbances > 3 * usual && unknown > 1.5 * usual && early > 3 * usual;
+    },
+  },
+  variogram: {
+    says: /At the length of a cycle the variogram is low.*there a sample always meets the same phase, and its error is as large as without a plan\..*The range has no meaning with a cycle or a trend/s,
+    was: [/but there a sample always meets.*?without a plan\./, "and there its error is the smallest."],
+    shown: async () => {
+      const cycle = Array.from({ length: 480 }, (_, k) => 10 + Math.sin((2 * Math.PI * k) / 24));
+      const { V, systematic, random, range } = await pw.variogram(cycle);
+      const trend = async (length) => (await pw.variogram(Array.from({ length }, (_, k) => k + 1))).range / length;
+      return V[23] < 0.01 * random && Math.abs(systematic[23] / random - 1) < 0.05 && systematic[11] < 0.2 * random && range < 8 && Math.abs((await trend(100)) - (await trend(300))) < 0.02;
+    },
+  },
   asca: {
     says: /The plan is not balanced, or has more than two factors; it is refused\. The share alone proves nothing: a factor that does nothing gets one too, by chance.*no test is built in.*20, 40 and 60 degrees are three groups, not a line/s,
     was: [/The share alone proves nothing.*?by chance\./, "A share above 0 proves an effect."],

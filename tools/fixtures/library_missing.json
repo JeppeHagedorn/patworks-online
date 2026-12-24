@@ -120,13 +120,7 @@
    "openRecipe"
   ],
   "monitoring": [
-   "movingBlockSD",
-   "alignMeasurements",
-   "BatchMonitor",
-   "kalmanFilter",
-   "kalmanModel",
-   "replayReferenceRun",
-   "variogram"
+   "kalmanFilter"
   ],
   "studies": [
   ]
