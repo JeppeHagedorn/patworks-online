@@ -89,6 +89,8 @@ def line(y, x, factor, o):
         c, d = float(new_c), float(new_d)
         if done:
             break
+    # The slope of a flat y is rounding, of either sign: no scale (PATworks leaves it to the rounding).
+    c = 0.0 if abs(c) * largest <= 1e-12 * np.abs(y).max() else c
     return c, d, bool(np.isfinite(c) and np.isfinite(d)), fitted
 
 

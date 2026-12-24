@@ -620,6 +620,16 @@ pub fn gamma_inc(x: f64, a: f64) -> f64 {
     gamma_inc_parts(a, x).0
 }
 
+/// Regularized upper incomplete gamma function `Q(a, x)` (MATLAB
+/// `gammainc(x, a, 'upper')`), for `x >= 0` and finite `a > 0`; NaN
+/// otherwise. A tail keeps its digits here, which `1 - gamma_inc` loses.
+pub fn gamma_inc_upper(x: f64, a: f64) -> f64 {
+    if x.is_nan() || x < 0.0 || !valid_shape(a) {
+        return f64::NAN;
+    }
+    gamma_inc_parts(a, x).1
+}
+
 /// Inverse of [`gamma_inc`] in `x`: MATLAB `gammaincinv(p, a, 'lower')`,
 /// SciPy `gammaincinv(a, p)`. 0 at `p = 0`, `+∞` at `p = 1`, NaN for `p`
 /// outside [0, 1] or a non-positive or non-finite shape.
@@ -1014,6 +1024,14 @@ mod tests {
         for bad in [0.0, -1.0, f64::INFINITY, f64::NAN] {
             assert!(gamma_inc(1.0, bad).is_nan());
             assert!(gamma_inc_inv(0.5, bad).is_nan());
+            assert!(gamma_inc_upper(1.0, bad).is_nan());
+        }
+        // Q(1, x) = exp(-x) and Q(2, x) = (1 + x) exp(-x), far into the
+        // tail. A rounded x alone moves exp(-x) by x eps.
+        for &x in &[0.0, 0.5, 15.0, 600.0] {
+            let bound = 4.0 * EPS * (10.0 + x);
+            assert!(rel(gamma_inc_upper(x, 1.0), (-x).exp()) < bound);
+            assert!(rel(gamma_inc_upper(x, 2.0), (1.0 + x) * (-x).exp()) < bound);
         }
         assert_eq!(gamma_inc_inv(0.0, 2.0), 0.0);
         assert_eq!(gamma_inc_inv(1.0, 2.0), f64::INFINITY);
