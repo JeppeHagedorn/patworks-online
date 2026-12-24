@@ -132,7 +132,7 @@ for (const [what, cells, type, values, more] of [
   same("whole numbers as spectra: the column decides its own mark", [semicolon(["1", "2"], ["1,5", "2,5"]).values, semicolon(["1", "2"], ["1.5", "2.5"]).values, semicolon(["1", "2"], ["1,5", "2.5"]).type], [[1.5, 2.5], [1.5, 2.5], "text"]);
   const mixed = pw.datasets.fromCSV(table("y,When", "1,2026-01-31T14:05Z", "2,2026-01-31 14:05"), { response: "y", samples: true });
   const lots = (more, cells = "1.1,1.10,1.2") => pw.datasets.fromTable(`SampleID,Lot,1,2\n${cells.split(",").map((cell, i) => `r${i},${cell},1,2`).join("\n")}\n`, more);
-  check("two entries that are one number are said, for they may be lots", lots().source.notes?.length === 1 && /Lot is read as numbers, so "1\.1" and "1\.10" are one entry/.test(lots().source.notes[0]), said(lots().source.notes));
+  check("two entries that are one number are said, for they may be lots", lots().source.notes?.length === 1 && /Lot is read as numbers, so "1\.1" and "1\.10" are one entry for where\(\) and sortBy\(\), but two as groups and for average\(\)/.test(lots().source.notes[0]), said(lots().source.notes));
   same("... not where nothing is lost: equal entries, or the labels kept as the groups", [lots({}, "1.1,1.1,1.2").source.notes, lots({ group: "Lot" }).source.notes, lots({ group: "Lot" }).average({ by: "Lot" }).ids], [undefined, undefined, ["1.1", "1.10", "1.2"]]);
   check("a mixture of zones is said in source.notes", mixed.source.notes?.length === 1 && /When is text: some entries have a time zone/.test(mixed.source.notes[0]), said(mixed.source.notes));
 }
@@ -487,7 +487,32 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
     "a CSV file of a file with commas": pw.datasets.fromTable(pw.datasets.toCSV(pw.datasets.fromTable(lotsIn(given, ";", ",")), { samples: true }), { sampleId: "id", metadata: ["Lot"] }),
   };
   for (const [what, d] of Object.entries(lotCopies)) same(`{ orderAs: "label" }: lots 1.9, 1.10, 1.8, 1.11, ${what}`, asLots(d).slice(0, 4), inOrder);
-  same("... and the numbers are what they were", [numbered.column("Lot").type, numbered.column("Lot").values, numbered.sortBy("Lot").ids, numbered.withGroups("Lot").groups], ["number", [1.9, 1.1, 1.8, 1.11], ["1.10", "1.11", "1.8", "1.9"], ["1.9", "1.1", "1.8", "1.11"]]);
+  same("... and the numbers are what they were", [numbered.column("Lot").type, numbered.column("Lot").values, numbered.sortBy("Lot").ids, numbered.withGroups("Lot").groups], ["number", [1.9, 1.1, 1.8, 1.11], ["1.10", "1.11", "1.8", "1.9"], given]);
+  // ... and wherever the numbers become labels, they are the names in the file.
+  const { toCSV, fromCSV, fromTable, stack } = pw.datasets;
+  const names = (list) => [...new Set(list)].sort();
+  const twins = fromTable(`SampleID,Lot,Op,1,2,3\n${["1.1", "1.10", "1.1", "1.10", "1.2", "1.2"].map((lot, i) => `s${i},${lot},k,${i + 3},${(i * i) % 5},${i % 2}`).join("\n")}\n`);
+  same("withGroups(): lots 1.1 and 1.10 are two groups, as with { group }", [twins.withGroups("Lot"), fromTable(lotsIn(["1.1", "1.10"]), { group: "Lot" })].map((d) => d.groupNames()), [["1.1", "1.2", "1.10"], ["1.1", "1.10"]]);
+  same("... which are what column() then gives, and where() finds", [twins.withGroups("Lot")].map((d) => [d.column("Lot").values, d.where("Lot", "1.10").ids, d.withGroups("Op").withGroups("Lot").samples.names]), [[["1.1", "1.10", "1.1", "1.10", "1.2", "1.2"], ["s1", "s3"], twins.withGroups("Op").samples.names]]);
+  same("average()", twins.average({ by: "Lot" }).ids, ["1.1", "1.10", "1.2"]);
+  const folds = await pw.crossValidate(pw.pipeline(pw.meanCenter(), pw.pls({ components: 1 })), new pw.Dataset({ ...twins.withGroups("Lot"), y: Float64Array.of(1, 2, 3, 5, 4, 6) }), { method: "groups" });
+  same("folds by lot, and the name of the column where groups are taken", [names(folds.foldNames), names((await pw.removeCosmicRays(twins, { groups: "Lot" })).scans.map(({ group }) => group))], Array(2).fill(["1.1", "1.10", "1.2"]));
+  const knows = numbered.withGroups("Lot");
+  const back = fromCSV(toCSV(knows, { samples: true }), { group: "Lot", samples: ["Op"] });
+  const partner = fromTable("SampleID,Lot,1,2\nx,1.7,1,2\n", { group: "Lot" });
+  same("groups apart from their column keep the order of the lots: without it, from a file, in a stack", [knows.withoutSamples("Lot"), back, stack([knows, partner]).withoutSamples()].map((d) => d.sortBy("Lot", { orderAs: "label" }).groups), [inOrder, inOrder, ["1.7", ...inOrder]]);
+  // An entry as it is written, and the number beside it.
+  same("column(name).text(i)", [numbered, pw.datasets.fromTable(lotsIn(given, ";", ","))].map((d) => d.ids.map((_, i) => d.column("Lot").text(i))), [given, given]);
+  same("where(): the text its function gets", [numbered.where("Lot", (v, { text }) => text === "1.10").column("Lot").values, twins.where("Lot", (v, { text }) => text === "1.10").ids, twins.where("Lot", 1.1).ids], [[1.1], ["s1", "s3"], ["s0", "s1", "s2", "s3"]]);
+  check("... and what it names where there is none", caught(() => numbered.where("Lot", 7)).message.includes("Its entries are 1.9, 1.10, 1.8, 1.11."), caught(() => numbered.where("Lot", 7)).message);
+  // The column that the groups were made of is written once: as they are named, also with decimal commas.
+  const commas = fromTable(lotsIn(given, ";", ","), { group: "Lot" });
+  for (const [what, d, lots] of [["withGroups()", knows, given], ["{ group }", fromTable(lotsIn(given), { group: "Lot" }), given], ["{ group } with decimal commas", commas, commas.groups.map((lot) => `"${lot}"`)], ["withGroups() with decimal commas", fromTable(lotsIn(given, ";", ",")).withGroups("Lot"), given]]) {
+    const written = toCSV(d, { samples: true }).trim().split("\n");
+    same(`toCSV(): the lots are written once, after ${what}`, [written[0], written.slice(1).map((line) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)[3])], ["id,role,Op,Lot,1,2", lots]);
+  }
+  same("... but another column of that name is kept", toCSV(new pw.Dataset({ ...numbered, groups: ["1.9", "1.1", "1.8", "1.11"], groupName: "Lot" }), { samples: true }).split("\n")[0], "id,role,Lot_1,Op,Lot,1,2");
+  refused("withClasses(): an amount is no class", () => pw.datasets.withClasses(numbered, "Lot"), "INVALID_LABELS", "whole numbers");
   // Where 1.1 may have been 1.10, labels have no order: numbers of a script, or changed by one, and numbers a workbook holds.
   const typed = made(given.map((_, i) => [i, i]), { samples: [{ name: "Lot", values: given.map(Number) }] });
   const changed = numbered.withSamples(numbered.samples.columns.map((column) => (column.name === "Lot" ? { ...column, values: column.values.map((v) => v + 1) } : column)), { replace: true });
@@ -550,6 +575,9 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   ]) same(`... lots ${own.join(", ")} by the lots ${there.join(", ")}: as written, from a dataset, columns or CSV text`, suppliers(own, there), [want, want, want]);
   same("... groups that are times throughout by the moment", byLot("2026-01-31T14:05", "2026-01-30").join(supplied("2026-01-31 14:05", "2026-01-29"), { key: "Lot" }).column("Supplier").values, ["of 2026-01-31 14:05", null]);
   same("... lots that are numbers on one side are said", [byLot("1.1", "1.2").join({ columns: [{ name: "Lot", values: [1.1, 1.2] }, { name: "B", values: [1, 2] }] }, { key: "Lot" }), made([[1, 2]], { samples: [{ name: "Lot", values: [1.1] }] }).join(supplied("1.10"), { key: "Lot" }), byLot("1", "2").join({ columns: [{ name: "Lot", values: [1, 2] }, { name: "B", values: [1, 2] }] }, { key: "Lot" })].map((d) => d.source.notes?.map((note) => note.replace(/:.*/, "")) ?? []), [["Lot is text here and numbers in the table, where 1.10 is 1.1"], ["Lot is numbers here and text in the table, where 1.10 is 1.1", "1 of 1 rows are not in the table joined by Lot (S1)."], []]);
+  // Numbers that know how their file has them are as good as labels, on either side.
+  const marked = (group) => pw.datasets.fromTable("SampleID,Lot,B,1,2\na,1.10,x,1,2\nb,1.1,y,3,4\n", group ? { group: "Lot" } : {});
+  same("... numbers with the names of the file match labels, and nothing needs saying", [byLot("1.1", "1.10").join(marked(false), { key: "Lot" }), pw.datasets.fromTable("SampleID,Lot,1,2\nr1,1.1,1,2\nr2,1.10,3,4\n").join(marked(true), { key: "Lot" })].map((d) => [d.column("B").values, d.source.notes?.filter((note) => !note.includes("two as groups")) ?? []]), Array(2).fill([["y", "x"], []]));
   // Times on one side and text on the other: entries that are times by the moment, and the same text always.
   const runsOf = (...cells) => pw.datasets.fromTable(`SampleID,Run,1,2\n${cells.map((cell, i) => `S${i + 1},${cell},1,2`).join("\n")}\n`, { group: "Run" });
   const everyTable = (cells) => [{ columns: [{ name: "Run", values: cells }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }, `Run,B\n${cells.map((cell, i) => `${cell},b${i}`).join("\n")}\n`, runsOf(...cells).withSamples([{ name: "B", values: cells.map((_, i) => `b${i}`) }]), pw.datasets.fromTable(`SampleID,Run,B,1,2\n${cells.map((cell, i) => `t${i},${cell},b${i},1,2`).join("\n")}\n`)];
@@ -619,13 +647,15 @@ console.log("\nThe keys of join(), drawn at random against a model of the rule\n
     if (there.every((cell) => /^-?\d+(\.\d+)?$/.test(cell))) return "number";
     return there.every(moment) && new Set(there.map((cell) => moment(cell).split(" ")[0])).size === 1 ? "time" : "text";
   };
+  /** Does a column of numbers keep how its file writes them? Where one has decimals. */
+  const written = (cells) => cells.some((cell) => !Number.isInteger(Number(cell)));
   const asTime = (cells) => (kindOf(cells) === "time" && cells.some((cell) => cell !== "") ? "time" : "text");
   const table = (cells, more, marks) => pw.datasets.fromTable(`SampleID,Key${marks ? ",B" : ""},1,2\n${cells.map((cell, i) => `r${i},${cell}${marks ? `,b${i}` : ""},1,2`).join("\n")}\n`, more);
   const withMarks = (d, cells) => d.withSamples([{ name: "B", values: cells.map((_, i) => `b${i}`) }]);
   const blank = (cells) => made(cells.map((_, i) => [i, i]));
   /** Ways to hold a column in a dataset: what the model is told ({ type, label, cells as they are written }) and the dataset; null where a way cannot hold it. */
   const HELD = {
-    "read by fromTable": (cells) => { const type = kindOf(cells); return { type, cells: type === "number" ? cells.map((cell) => (cell === "" ? "" : String(Number(cell)))) : cells, make: () => table(cells, {}) }; },
+    "read by fromTable": (cells) => { const type = kindOf(cells); return { type, cells: type === "number" && !written(cells) ? cells.map((cell) => (cell === "" ? "" : String(Number(cell)))) : cells, make: () => table(cells, {}) }; },
     "text of a script": (cells) => ({ type: "text", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "text", values: cells.map((cell) => cell || null) }]) }),
     "numbers of a script": (cells) => (kindOf(cells) === "number" ? { type: "number", cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => blank(cells).withSamples([{ name: "Key", type: "number", values: cells.map((cell) => (cell === "" ? NaN : Number(cell))) }]) } : null),
     "times of a script": (cells) => (asTime(cells) === "time" ? { type: "time", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "time", values: cells }]) } : null),

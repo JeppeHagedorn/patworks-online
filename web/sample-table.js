@@ -32,19 +32,12 @@ const COLUMN_KEYS = ["name", "type", "unit", "values", "text", "zone"];
 const isList = (value) => Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
 export const isMissing = (value) => value === null || value === undefined || Number.isNaN(value) || (value instanceof Date && Number.isNaN(value.getTime()));
 
-/** The entry of a column at row `i` as text, "" when missing. */
-export function entryText({ type, values, text }, i) {
-  const value = values[i];
-  if (isMissing(value)) return "";
-  return type === "time" ? text[i] : String(value);
-}
-
-/** The same, and a number as its file has it: "1.10", not "1.1". */
-export const writtenText = (column, i) => (isMissing(column.values[i]) ? "" : (column.text?.[i] ?? entryText(column, i)));
+/** The entry of a column at row `i` as text, "" when missing: a time as it was written, and a number as its file has it ("1.10", not "1.1") where the column says so. */
+export const entryText = ({ values, text }, i) => (isMissing(values[i]) ? "" : (text?.[i] ?? String(values[i])));
 
 /**
- * The entry of a column at row `i` as a label. A moment has one text however
- * it was written: "2026-01-31", "2026-01-31 14:05", with a Z (UTC) when the
+ * The entry of a column at row `i` as a label: its text, but a moment has one
+ * however it was written: "2026-01-31", "2026-01-31 14:05", with a Z (UTC) when the
  * column has time zones.
  */
 export function entryLabel(column, i) {
@@ -83,7 +76,7 @@ export function orderOf(column, as, ids, { typed, comma } = {}) {
   const sizes = typed?.values ?? (type === "number" ? values : texts.map((text) => numberIn(comma ? text.replace(",", ".") : text)));
   const byValue = (list) => by((a, b) => sign(list[a], list[b]));
   if (as === "label" && type !== "time") {
-    // A number does not know how it was written (1.10 is 1.1), and neither do groups made of numbers: the text of the column does.
+    // A number of a script or a workbook does not know how it was written (1.10 is 1.1), and neither do groups made of it: the text of the column does.
     const numbers = type === "number" ? column : typed && texts.every((text, i) => text === String(sizes[i])) ? typed : null;
     if (numbers && !numbers.text && !sizes.every(Number.isInteger)) throw refuse('holds numbers, and 1.10 as a number is 1.1, so they cannot be put in order as labels: give the column as text (in a workbook: cells formatted as text), or orderAs: "number".');
     const labels = numbers?.text ?? texts;
@@ -320,7 +313,7 @@ export function joined(given, key, own, ids, theirs = null) {
     const value = entry(there, i);
     if (value === "") continue;
     if (at.has(value)) {
-      const [first, second] = [at.get(value), i].map((row) => quoted((there.cells?.[row] ?? writtenText(there, row)).trim()));
+      const [first, second] = [at.get(value), i].map((row) => quoted((there.cells?.[row] ?? entryText(there, row)).trim()));
       const where = `${names[places[0]]} (rows ${at.get(value) + 1} and ${i + 1}${cells ? " below the header" : ""})`;
       refuse("DUPLICATE_KEY", `The table has ${first === second ? `${first} twice in ${where}` : `${first} and ${second}, which are one key, in ${where}`}; each key may occur once.`, { column: names[places[0]], key: written(there, i), id: "patworks:data:DuplicateKey" });
     }
@@ -332,7 +325,7 @@ export function joined(given, key, own, ids, theirs = null) {
   const others = names.flatMap((_, j) => (j === places[0] ? [] : [j]));
   const table = others.length ? sampleTable(read(others), all).take(positions, ids) : null;
   // Labels on one side, numbers on the other, which have lost how they were written.
-  const lossy = (column) => column.type === "number" && !column.label && !column.cells;
+  const lossy = (column) => column.type === "number" && !column.label && !column.cells && !column.text;
   const coded = (column) => (column.type === "text" || column.label) && column.values.some((value) => /^\s*(\d+[.,]\d+|0\d+)\s*$/.test(value ?? ""));
   const [here, inTable] = lossy(there) && coded(own) ? ["text", "numbers"] : lossy(own) && coded(there) ? ["numbers", "text"] : [];
   if (here) notes = [...notes, `${own.name} is ${here} here and ${inTable} in the table, where 1.10 is 1.1: if these are labels, make them the groups on both sides, or text.`];
@@ -363,8 +356,8 @@ export function stackTables(parts, ids) {
     for (const { column, rows } of pieces) {
       for (let i = 0; i < rows; i++) {
         const missing = !column || isMissing(column.values[i]);
-        values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? writtenText(column, i) : column.values[i]);
-        text?.push(missing ? "" : writtenText(column, i));
+        values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? entryText(column, i) : column.values[i]);
+        text?.push(missing ? "" : entryText(column, i));
       }
     }
     return frozenColumn({ name, type, unit: units[0] ?? "", values, text, zone });

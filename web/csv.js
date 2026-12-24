@@ -594,8 +594,9 @@ function sampleColumn(name, cells, mark, unwritten) {
     if (!values.includes(undefined)) {
       const first = new Map();
       const twice = values.findIndex((v, i) => !Number.isNaN(v) && (first.get(v) ?? first.set(v, text[i]).get(v)) !== text[i]);
-      const note = twice < 0 ? undefined : `${name} is read as numbers, so "${first.get(values[twice])}" and "${text[twice]}" are one entry; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").`;
       const written = unwritten || values.every((v) => Number.isNaN(v) || Number.isInteger(v)) ? {} : { text: text.map((cell) => (MISSING.test(cell) ? "" : cell.replace(",", "."))) };
+      const two = twice < 0 ? "" : `"${first.get(values[twice])}" and "${text[twice]}"`;
+      const note = twice < 0 ? undefined : written.text ? `${name} is read as numbers, so ${two} are one entry for where() and sortBy(), but two as groups and for average(); if they are one, write them alike in the file.` : `${name} is read as numbers, so ${two} are one entry; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").`;
       return { column: { ...column, type: "number", values, ...written }, note };
     }
     const times = text.map((cell) => (MISSING.test(cell) ? null : readTime(cell)));

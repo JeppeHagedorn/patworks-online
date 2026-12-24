@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
-import { ORDERS, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns, writtenText } from "./sample-table.js";
+import { ORDERS, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -456,8 +456,9 @@ export class Dataset {
    * groupName and className), a column of `samples` (its unit may be left
    * out when only one column has that name), "id" or "role". Gives { name,
    * type ("number", "text" or "time"), unit, values (missing: NaN, or null
-   * in text), text(i) (the entry of row i as text, "" when missing) }, and
-   * zone ("given" or "none") for times, whose values are milliseconds.
+   * in text), text(i) (the entry of row i as it is written, "1.10" and not
+   * "1.1"; "" when missing) }, and zone ("given" or "none") for times, whose
+   * values are milliseconds.
    */
   column(name) {
     const found = findColumn(this, name);
@@ -499,8 +500,9 @@ export class Dataset {
    * A copy whose groups are the column called `name`, which is what { method:
    * "groups" }, groupCenterStep() and per-batch scores read. Groups that were
    * there stay as a column of `samples`. Every row needs an entry
-   * (MISSING_LABEL). Groups are text: numbers become "2" and "10", and what
-   * goes through the groups in order (a bootstrap) has "10" first.
+   * (MISSING_LABEL). Groups are text: numbers become "2" and "10", those with
+   * decimals as their file has them (lots "1.1" and "1.10" are two groups),
+   * and what goes through the groups in order (a bootstrap) has "10" first.
    */
   withGroups(name) {
     const column = findColumn(this, name);
@@ -757,9 +759,9 @@ function findColumn(dataset, name) {
   const key = name.normalize("NFC");
   const labels = labelsNamed(dataset, key);
   if (labels) {
-    // The same column in the table knows its type and unit too.
+    // The same column in the table knows its type and unit too. (Not one of numbers for the lots 1.1 and 1.10, which would be one.)
     const typed = tableColumn(dataset, key);
-    return typed && sameLabels(labels.values, typed) ? typed : labels;
+    return typed && sameLabels(labels.values, typed) && (typed.type !== "number" || labels.values.every((label, i) => String(label) === String(typed.values[i]))) ? typed : labels;
   }
   const column = dataset.samples?.column(key);
   if (column) return column;
@@ -778,6 +780,7 @@ function noColumn(dataset, name) {
 }
 
 const tableColumn = (dataset, name) => dataset.samples?.columns.find((column) => column.name === name.normalize("NFC"));
+/** Whether the labels are the entries of a column, as they are written. */
 const sameLabels = (labels, column) => labels.every((label, i) => String(label) === entryLabel(column, i));
 /** Whether a column says what the labels say: each entry is its label ("2.0" for 2, or a time in another form), and no two labels have become one number. */
 function saysAlike(labels, column) {
@@ -807,10 +810,10 @@ function requireEntries(dataset, column) {
   }
 }
 
-/** The entries of a column as labels, none missing: numbers and text as they are, times as text (one text per moment). */
+/** The entries of a column as labels, none missing: text as it is, times as text (one text per moment), numbers as they are or, where the column says how they were written, as that ("1.10"). */
 function entryLabels(dataset, column) {
   requireEntries(dataset, column);
-  return column.type === "time" ? column.values.map((_, i) => entryLabel(column, i)) : column.values;
+  return column.text ? column.values.map((_, i) => entryLabel(column, i)) : column.values;
 }
 
 /**
@@ -999,8 +1002,10 @@ export const datasets = {
   /**
    * CSV text of a dataset in the layout fromCSV reads (numbers at full
    * precision). { samples: true } writes the columns of dataset.samples
-   * after the role; one that would read as another column, with or without
-   * its unit, gets a new name ("Batch_1", "Moist_1 (mg)"). Read them back with fromCSV(text, { samples: [names] }).
+   * after the role, but not again the one that the groups or classes were
+   * made of; one that would read as another column, with or without its unit,
+   * gets a new name ("Batch_1", "Moist_1 (mg)"). Read them back with
+   * fromCSV(text, { samples: [names] }).
    */
   toCSV(dataset, options = {}) {
     if (typeof options === "number") options = {}; // list.map(pw.datasets.toCSV): the position in the list
@@ -1023,9 +1028,10 @@ export const datasets = {
     // A header is found with and without its unit: "Moist" is "Moist (%)" too.
     const bare = (name) => nameAndUnit(name).name.toLowerCase();
     const taken = new Set(["id", "role", ...fixed].flatMap((name) => [name.toLowerCase(), bare(name)]));
-    // (The column the groups or the classes were read from is there already.)
+    // (The column the groups or the classes were made of is there already; the labels of a file with decimal commas are "1,10" where the column says "1.10".)
     const labels = labelColumns(dataset);
-    const again = (column) => fixed.includes(column.name) && labels.some(({ name, values }) => name === column.name && values.every((label, i) => String(label) === writtenText(column, i)));
+    const says = (label, column, i) => [label, ...(column.type === "number" ? [label.replace(",", ".")] : [])].includes(entryText(column, i));
+    const again = (column) => fixed.includes(column.name) && labels.some(({ name, values }) => name === column.name && values.every((label, i) => says(String(label), column, i)));
     const samples = options.samples && dataset.samples ? dataset.samples.columns.filter((column) => !again(column)) : [];
     const names = samples.map(({ name }) => name);
     const sampleHeader = names.map((name) => {
@@ -1042,7 +1048,7 @@ export const datasets = {
       const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
       const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
       const y = cell(dataset.y[i]);
-      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(writtenText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(entryText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
     }
     return lines.join("\n") + "\n";
   },
@@ -12644,7 +12650,9 @@ function datasetWithClasses(dataset, labels, options = {}) {
   if (typeof name !== "string" || name === "") throw new PatworksError("INVALID_OPTION", `name of withClasses() must be a non-empty string; got ${shown(name)}.`);
   if (column) {
     const before = dataset.classes ? labelColumns(dataset).at(-1) : null;
-    return new Dataset({ ...dataset, classes: Array.from(entryLabels(dataset, column)), className: name, samples: samplesWithLabels(dataset, before, name.normalize("NFC")) });
+    requireEntries(dataset, column);
+    // (A number stays one: classes are text or whole numbers, and an amount such as 12.5 is neither.)
+    return new Dataset({ ...dataset, classes: Array.from(column.type === "number" ? column.values : entryLabels(dataset, column)), className: name, samples: samplesWithLabels(dataset, before, name.normalize("NFC")) });
   }
   if (labels === null) return new Dataset({ ...dataset, classes: null, className: null });
   const list =

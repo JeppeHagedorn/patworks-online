@@ -5141,13 +5141,15 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   time zone or all without; otherwise `text`, `31/01/2026` included. Empty,
   `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
   text. A time is milliseconds. Times, and numbers with decimals, also keep the
-  entries as the file has them, in `text` (`1.10`, which as a number is 1.1).
+  entries as the file has them, in `text` (`1.10`, which as a number is 1.1):
+  wherever such a column gives labels, they are these.
   A time without a zone is a clock reading, never converted; `source.notes` says so
   when a column mixes both and is therefore text, and when two entries of a
-  number column (lots `1.1` and `1.10`) are one number.
-- **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`. It
-  looks at the groups (by `groupName`), the classes, `samples`, then `id` and
-  `role`. The unit may be left out when only one column has the name.
+  number column (lots `1.1` and `1.10`; amounts `20.5` and `20.50`) are one
+  number: one entry for `where` and `sortBy`, two as groups and for `average`.
+- **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`;
+  `text(i)` is the entry of row `i` as it is written. It looks at the groups
+  (by `groupName`), the classes, `samples`, then `id` and `role`. The unit may be left out when only one column has the name.
   Otherwise `NO_COLUMN`, which lists the columns.
 - **`data.withSamples(columns)`** adds columns `{ name, values, unit, type }`,
   one value per row: numbers and booleans, text, or dates (`type: "time"` reads
@@ -5156,8 +5158,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **Name a column wherever labels are taken**: `groups: "Batch"`,
   `specimenIds: "Lot"`, `exchangeabilityBlocks`, `calibrationGroups`, `labels` of
   `makeSplits`, `groupField` of the selectors, `withClasses(data, "Site")`. It
-  gives what the list of its entries gives; `groups: true` still means the
-  dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
+  gives what the list of its entries gives, as they are written; `groups: true`
+  still means the dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
   five rows. Text is always a name: `groupCenter`, `bootstrapPLS`,
   `bootstrapPCA`, `mccvOutlierMap`, `selectionStability`, `summarizeWorkflow`,
   `pairedClassifierComparison`, `nextReferenceSample` and `selectAssayBatch`
@@ -5166,11 +5168,12 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
   per-batch scores read. The groups that were there stay as a column. Two
   entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
-  Groups made of a number column are its numbers (lot `1.10` is `1.1`): read
-  lots with `{ group: "Lot" }`, which keeps them as written.
+  Groups made of numbers with decimals are named as the file has them, as with
+  `{ group: "Lot" }`: lots `1.1` and `1.10` are two. Only where that is not
+  known (numbers of a script, or that Excel holds) is `1.10` the group `1.1`.
   Groups are text, so `bootstrapPLS` and other methods that go through them in
-  order take `"10"` before `"2"`; the name of a number column goes by value,
-  and the same seed then draws other rows.
+  order take `"10"` before `"2"`; the name of a column of whole numbers goes
+  by value, and the same seed then draws other rows.
 - **Rows that belong together** and lie on both sides of a split are said in
   `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
   entry of a column that the pipeline itself names (`groupField` of the
@@ -5221,13 +5224,14 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   moment, also with text, where an entry that is no time matches only the same
   text. Two columns of numbers match by value. All else matches as it is
   written (`"1.10"` is not `"1.1"`), groups and classes always: lots that are
-  to be told apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both
-  files. `source.notes` says when they are text on one side and numbers on the
+  to be told apart as `1.1` and `1.10` are the groups in at least one of the
+  two. `source.notes` says when they are text on one side and numbers on the
   other. Rows without a match get missing entries, and `source.notes` names
   them. A key twice in the table is `DUPLICATE_KEY`, naming the two rows and
   how each is written.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
-  of a list, or for which a function `(value, { id, position, text })` is true.
+  of a list, or for which a function `(value, { id, position, text })` is true:
+  `where("Lot", (_, { text }) => text === "1.10")` tells `1.10` from `1.1`.
   No row is `EMPTY`: a dataset has at least one.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
@@ -5246,10 +5250,10 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
   that would read as another column, with or without its unit, gets a new name
-  (`Batch_1`), unless it
-  is the column the groups or classes came from, which is written once. Numbers
-  with decimals are written as the file had them (`1.10`). Without
-  the option the file is as before.
+  (`Batch_1`). The column that the groups or classes were made of is written
+  once, under their name and as they are named. Numbers with decimals are
+  written as the file had them (`1.10`). Without the option the file is as
+  before.
 - The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
   leaves it out, so that no row gets another row's entries, and everything in
   it is frozen. A dataset without such columns has `samples: null` and no
