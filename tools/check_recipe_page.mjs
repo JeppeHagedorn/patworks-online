@@ -24,8 +24,9 @@
 //   - the recipe text on the page has every entry of the log, also those logged once its model is drawn;
 //   - one Undo, off once the settings are others, with the exclusions logged;
 //   - blind mode: no test result that no one asked to see, also after Undo;
-//   - calibration and test rows, batches, classes, a press while the result comes, texts of a file as
-//     text, and the card at 390 to 1194 px, light and dark;
+//   - calibration and test rows, batches, classes, texts of a file as text, and the card at 390 to 1194 px, light and dark;
+//   - a press while the result comes, while a saved analysis waits for the module that reads its recipe, and on a
+//     button of the recipe that a file opened meanwhile takes away;
 //   - models that the controls do not have (12 of them): the numbers and classes of the API bit for bit, a reason
 //     in every card that is empty, no test class to be seen while blind, locked, reopened, saved, exported, left;
 //   - a fit that takes long: Stop, with the result from before kept;
@@ -379,6 +380,10 @@ section("refused", async () => {
   await beside("folds beyond the control", change((r) => (r.validation.folds = 25)), /it has 25 folds, and the page goes from 2 to 20\./);
   await beside("blinds of two", change((r) => (r.validation.blockSize = 2)), /its venetian blinds take 2 samples at a time; here it is one\./);
   await beside("too few samples left", change((r) => (r.selection.excluded = Array.from({ length: 36 }, (_, i) => ({ id: `C${i + 1}`, reason: "" })))), /it leaves out 36 calibration samples, and 4 would remain; a model here needs at least 6\./);
+  // (Written by hand: pw.recipe() makes no such recipe. The page leaves out the functions a script would use instead.)
+  const beforeClasses = (step) => change((r) => { r.steps = [plain(pw.pipeline(step, modelOf.pls(3)).describe())[0], plain(pw.pipeline(modelOf.plsda(3)).describe())[0]]; });
+  await beside("a filter that learns from numbers, before a classifier", beforeClasses(pw.osc()), /^x\.json was not opened: these steps cannot be one pipeline: OSC is not available in plsda\(\): it learns its directions from a numeric response, and a plsda\(\) pipeline is fitted on class labels\. EPO and GLSW \(which learn no response\) may stay\. Nothing changed\.$/);
+  await beside("a selector that learns from numbers, before a classifier", beforeClasses(pw.carsSelector()), /^x\.json was not opened: these steps cannot be one pipeline: CARSSelector is not available in plsda\(\): (?!.*Use spaSelector).*which the classifier never sees\. Nothing changed\.$/);
   await beside("no JSON", "not a recipe", /^x\.json was not opened: (?!.*patworks:).*Nothing changed\.$/s);
   await beside("another kind of file", { schema: "patworks.analysis", version: 4 }, /^x\.json was not opened: .*Nothing changed\.$/s);
   await beside("a newer version", change((r) => (r.version = 99)), /^x\.json was not opened: .*Nothing changed\.$/s);
@@ -1527,6 +1532,100 @@ section("presses", async () => {
   await undo(page);
   check("two recipes in a row: one after the other, and Undo goes back to the first", await page.evaluate(() => [globalThis.patworksPage.state().preprocess, globalThis.patworksPage.state().lv]), ["msc", 3]);
   await context.close();
+
+  // What comes from a file waits for the release, also when the part of the page that reads recipes is still on its way.
+  const saved = (name) => JSON.parse(readFileSync(new URL(`fixtures/saved/${name}.json`, import.meta.url), "utf8"));
+  const giveAnalysis = (target, file, name) => target.setInputFiles("#analysis-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+  const opened = (target, name) => target.waitForFunction((file) => document.getElementById("file-status").textContent.includes(file) && !document.body.dataset.busy, name, { timeout: 60000 }).then(() => status(target));
+  /** Press `selector` while recipe-card.js is on its way for a saved analysis, and let it come under the press. */
+  const whileItLoads = async (selector, options, prepare = () => {}) => {
+    const own = await newContext();
+    const target = await go(own, "/?lv=3");
+    await target.addStyleTag({ content: "* { overflow-anchor: none !important; }" }); // (which Safari lacks)
+    await prepare(target);
+    let let_;
+    const gate = new Promise((resolve) => (let_ = resolve));
+    const asked = target.waitForRequest(/recipe-card\.js/);
+    await target.route(/recipe-card\.js/, async (route) => (await gate, route.continue()));
+    await giveAnalysis(target, saved("v4-steps-recipe-blind"), "theirs.json");
+    await asked;
+    const look = () => target.evaluate(() => JSON.stringify([globalThis.patworksPage.state(), document.getElementById("file-status").textContent]));
+    const before = await look();
+    let during;
+    const [stays, , atClick] = await pressWhile(target, selector, async () => {
+      const came = target.waitForResponse(/recipe-card\.js/);
+      let_();
+      await (await came).finished();
+      await target.waitForTimeout(600);
+      during = await look();
+    }, options);
+    const line = await opened(target, "theirs.json");
+    await idle(target);
+    return { target, press: [stays, during === before, atClick !== null], line, end: () => own.close() };
+  };
+  for (const how of ["mouse", "space"]) {
+    const { target, press, line, end } = await whileItLoads("#blind", { how, x: 6, y: 6 });
+    check(`Blind pressed by ${how} to switch blind mode on while the module loads for a saved analysis in blind mode: nothing is written until the click, blind mode is on, the test result stays hidden and nothing is logged`,
+      [press, await target.isChecked("#blind"), await target.evaluate(() => globalThis.patworksPage.state().blind), await rmsep(target), await target.evaluate(() => globalThis.patworksPage.logLines("blind")), says(line, /^Opened theirs\.json: all 60/)], [[true, true, true], true, true, "hidden", [], true]);
+    await end();
+  }
+  {
+    const { target, press, end } = await whileItLoads("#exclude-id-button", {}, async (target) => {
+      await target.evaluate(() => {
+        for (let panel = document.getElementById("exclude-id-button").closest("details"); panel; panel = panel.parentElement.closest("details")) panel.open = true;
+      });
+      await target.selectOption("#exclude-id", "C9");
+    });
+    check("... Exclude sample gets its click, and the decision is in the log", [press, (await target.evaluate(() => globalThis.patworksPage.logLines("curation"))).some((entry) => /C9/.test(entry))], [[true, true, true], true]);
+    await end();
+  }
+
+  // Other spectra, or another recipe, that waited for a press on something of the recipe before them.
+  const other = csv({ letter: "W" });
+  const giveCsv = (target) => target.setInputFiles("#spectra-open", { name: "other.csv", mimeType: "text/csv", buffer: Buffer.from(other) });
+  const rows = plain(recipe);
+  rows.selection.split = { method: "kennard-stone", space: "file", count: 45, testIds: Array.from({ length: 15 }, (_, i) => `C${2 * i + 2}`), notCandidates: [], scale: false };
+  for (const [what, button] of [["Undo", "#recipe-undo"], ["Show its calibration and test rows", "#recipe-split"]]) for (const next of ["other spectra", "another recipe"]) {
+    const own = await newContext();
+    const target = await go(own, "/?lv=4");
+    await openRecipe(target, rows, "first.json");
+    const seen = errors.length;
+    const [, , atClick] = await pressWhile(target, button, async () => {
+      await (next === "other spectra" ? giveCsv(target) : give(target, recipe, "second.json"));
+      await target.waitForTimeout(500);
+    });
+    const line = await opened(target, next === "other spectra" ? "Opened other.csv" : "Opened second.json");
+    check(`${what} pressed while ${next} opened: that is open, and nothing fails`, [atClick !== null, says(line, /^Opened (other\.csv|second\.json)/), errors.slice(seen), (await card(target))?.name ?? null], [true, true, [], next === "other spectra" ? null : "second.json"]);
+    await own.close();
+  }
+  {
+    // The same button while the next recipe is fitted: it was of the one before.
+    const own = await newContext();
+    const target = await go(own, "/?lv=4");
+    await openRecipe(target, rows, "first.json");
+    const shown = await target.isVisible("#recipe-split");
+    await target.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+    await give(target, recipe, "second.json");
+    await target.waitForFunction(() => globalThis.patworksPage.recipe()?.fitting && globalThis.patworksPage.engine().busy);
+    check("the rows of a recipe are not offered while the next one is fitted", [shown, await target.isVisible("#recipe-split")], [true, false]);
+    await target.evaluate(() => globalThis.patworksPage.slowWorker({}));
+    await settled(target);
+    await own.close();
+  }
+  for (const [what, next] of [["a saved analysis with another recipe", (target) => giveAnalysis(target, saved("v4-steps-classes-recipe"), "second.json")], ["another recipe", (target) => give(target, scripted([pw.snv(), pw.snv(), pw.pcr({ components: 5 })]), "second.json")]]) {
+    const own = await newContext();
+    const target = await go(own, "/?lv=4");
+    await openRecipe(target, scripted([...DS2, pw.pls({ components: 5, scale: false })]), "first.json");
+    const [, , atClick] = await pressWhile(target, "#recipe-leave", async () => {
+      await next(target);
+      await target.waitForTimeout(500);
+    });
+    const line = await opened(target, "Opened second.json");
+    const inUse = await target.evaluate(() => globalThis.patworksPage.state().recipe?.name ?? null);
+    if (inUse) await click(target, "recipe-leave");
+    check(`"Use the controls instead" pressed while ${what} opened: the recipe the person saw is gone, that of the file stays, and pressed again it goes`, [atClick !== null, /but the settings were changed/.test(line) ? line : true, Boolean(inUse), await target.evaluate(() => globalThis.patworksPage.state().recipe ?? null)], [true, true, true, null]);
+    await own.close();
+  }
 });
 
 section("layout", async () => {
@@ -1593,6 +1692,10 @@ section("without a recipe", async () => {
   const before = await everything(page);
   const said = await openRecipe(page, await recipeOf(page), "offline.json");
   check("the module does not load: said, and nothing changed", [says(said, /^offline\.json was not opened: the part of the page that reads recipes could not load .*Reload the page while online\.$/), alike(await everything(page), before)], [true, true]);
+  const analysis = readFileSync(new URL("fixtures/saved/v4-steps-recipe.json", import.meta.url));
+  await page.setInputFiles("#analysis-open", { name: "saved.json", mimeType: "application/json", buffer: analysis });
+  await page.waitForFunction(() => /^saved\.json/.test(document.getElementById("file-status").textContent));
+  check("... nor for a saved analysis of a recipe: said, and nothing changed", [says(await status(page), /^saved\.json was not opened: the part of the page that reads recipes could not load .*Reload the page while online\. Nothing changed\.$/), alike(await everything(page), before)], [true, true]);
   errors.splice(0, errors.length, ...errors.filter((message) => !/ERR_FAILED|Failed to load resource|access control|could not load/i.test(message)));
   await context.close();
 });

@@ -431,8 +431,9 @@ export function planOf(r, here, host, name = "a recipe") {
   };
 }
 
-/** The words of an error of pw.openRecipe without PATworks' id, which is for scripts. */
-export const plainWords = (error) => String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "");
+/** The words of an error of pw.openRecipe without what is for scripts: PATworks' id, and the functions to use instead of a step that a classifier cannot follow (contract.js). */
+export const plainWords = (error) =>
+  String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "").replace(/; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with .*$/s, ".").replace(/ Use spaSelector \(it learns no response\), or select the variables first .*$/s, "");
 
 // ------------------------------------------------------------ the card
 
@@ -461,7 +462,7 @@ export function attachRecipeCard(host) {
   const row = line("div", { className: "row" });
   const undo = button("recipe-undo", "Undo", () => takeBack());
   const stop = button("recipe-stop", "Stop", () => host.stop());
-  const rows = button("recipe-split", "Show its calibration and test rows", () => host.offerSplit(current.split, current.name));
+  const rows = button("recipe-split", "Show its calibration and test rows", () => current?.split && host.offerSplit(current.split, current.name));
   const close = button("recipe-close", "Close", () => {
     draw(null);
     host.focusLater($("recipe-open"));
@@ -503,7 +504,7 @@ export function attachRecipeCard(host) {
     if (!current) return;
     const { digest, testIds } = host.here();
     if (digest !== current.digest) return draw(null);
-    if (current.fitting) return;
+    if (current.fitting) return void (rows.hidden = true); // (those of the recipe before it)
     rows.hidden = !current.split || JSON.stringify(current.split.testIds) === JSON.stringify(testIds);
     drawState();
   }
@@ -563,6 +564,7 @@ export function attachRecipeCard(host) {
 
   /** The one Undo: the settings and exclusions from before the recipe. */
   function takeBack() {
+    if (!current) return; // (other spectra waited for this press, and the card went with the study)
     const { name, undo: back } = current;
     return host.inTurn({ name }, async () => {
       if (current?.undo !== back || current.key !== host.settingsKey()) return;

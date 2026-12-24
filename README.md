@@ -7140,7 +7140,9 @@ node tools/check_glucose.mjs
   spectra and the notes about them, every refusal, a stop, a fit that is too slow
   or has too few rows and a full storage (each compared with everything the page
   showed and stored before), Undo, blind mode, batches, classes, a press while the result
-  comes, texts of a file as text, and the card from 390 to 1194 px.
+  comes, while the module that reads the recipe of a saved analysis loads, or on a
+  button of a recipe that another file replaces, texts of a file as text, and the card
+  from 390 to 1194 px.
 - `tools/check_offline.mjs` holds the service worker's file list (`ASSETS` in
   `web/sw.js`) to what `web/` holds and to what its pages, modules, workers
   and style sheets name, and to the list recorded for its `PROTOCOL` in

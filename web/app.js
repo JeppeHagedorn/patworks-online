@@ -5543,7 +5543,17 @@ async function openAnalysisNow(file) {
   refreshBusy();
   let curationMacs;
   let exposureMacs;
+  let recipeReader = null;
   try {
+    // (The steps of a recipe are read by its card, which may have to be loaded: before the wait below, not after it.)
+    if (saved.version >= 4 && saved.settings && typeof saved.settings === "object" && Object.hasOwn(saved.settings, "recipe")) {
+      try {
+        recipeReader = await loadRecipeCard();
+      } catch (error) {
+        status.textContent = `${file.name} was not opened: ${recipePartMissing(error)} Nothing changed.`;
+        return;
+      }
+    }
     curationMacs = await ownSignatures(saved.curation?.log, cleanCurationEntry, state.curationLog);
     exposureMacs = await ownSignatures(b.exposures, cleanEntry, state.exposures);
     // The file writes to the whole page at once: not while a control is pressed (press.js). From here to its fit nothing
@@ -5650,7 +5660,7 @@ async function openAnalysisNow(file) {
       try {
         // (With the batches it will have here: those of the file, else the study's own, as below.)
         const groups = Boolean(fileBatches) || (info().batches?.byId ? Boolean(info().batches.read.labels) : Boolean(study.cal.groups));
-        recipe = (await loadRecipeCard()).read(s.recipe, { groups });
+        recipe = recipeReader.read(s.recipe, { groups });
         if (recipe.kind !== s.model) throw new Error("its model is not that of its steps");
       } catch (error) {
         status.textContent = `${file.name} was not opened: the steps of its recipe cannot be used here: ${error?.message ?? error}${/[.!?]$/.test(error?.message ?? "") ? "" : "."} Nothing changed.`;
@@ -6125,6 +6135,7 @@ function loadRecipeCard() {
     .finally(() => (recipeCardLoading = null));
   return recipeCardLoading;
 }
+const recipePartMissing = (error) => `the part of the page that reads recipes could not load (${error?.message ?? error}). Reload the page while online.`;
 let openingRecipe = false;
 const openRecipe = (file) =>
   openInTurn(file, async () => {
@@ -6137,7 +6148,7 @@ const openRecipe = (file) =>
     try {
       card = await loadRecipeCard();
     } catch (error) {
-      status.textContent = `${file.name} was not opened: the part of the page that reads recipes could not load (${error?.message ?? error}). Reload the page while online.`;
+      status.textContent = `${file.name} was not opened: ${recipePartMissing(error)}`;
       return;
     }
     openingRecipe = true;
@@ -6148,9 +6159,10 @@ const openRecipe = (file) =>
     }
   });
 
-/** Leave the recipe whose steps the controls cannot show: the preprocessing they had comes back, with its model and number of components. */
-function useControls() {
-  if (!state.recipe) return;
+/** Leave the recipe whose steps the controls cannot show: the preprocessing they had comes back, with its model and number of components. `seen`: the recipe that the button pressed was drawn for (stepsKey). */
+function useControls(seen) {
+  // (A file that waited for this press has taken the place of that recipe: its own is not the one the person left.)
+  if (!state.recipe || stepsKey(state.recipe) !== seen) return;
   const { name, kind } = state.recipe;
   state.recipe = null;
   if (Number.isInteger(state.lv)) state.lv = Math.min(state.lv, MAX_COMPONENTS);
@@ -6170,6 +6182,8 @@ function showRecipeInUse() {
   if (isRecipeModel(state.recipe?.kind)) noCount();
 }
 
+/** All that is drawn of a recipe's steps, as text. */
+const stepsKey = (recipe) => (recipe ? `${recipe.digest}|${recipe.model.components}|${recipe.name}|${recipe.why}` : "");
 let stepsDrawn = ""; // the recipe whose steps are drawn
 /** The steps of the recipe in use, in the place of the preprocessing controls, which cannot show them. */
 function showRecipeSteps() {
@@ -6179,7 +6193,7 @@ function showRecipeSteps() {
   $("prep-card").setAttribute("aria-describedby", recipe ? "recipe-steps-title" : "prep-summary");
   box.hidden = !recipe;
   $("model").disabled = Boolean(recipe);
-  const key = recipe ? `${recipe.digest}|${recipe.model.components}|${recipe.name}|${recipe.why}` : "";
+  const key = stepsKey(recipe);
   if (key === stepsDrawn) return;
   stepsDrawn = key;
   if (!recipe) return box.replaceChildren();
@@ -6187,7 +6201,7 @@ function showRecipeSteps() {
   const list = line("ol", {});
   list.append(...recipe.words.map((text) => line("li", { textContent: text })));
   const leave = line("button", { type: "button", id: "recipe-leave", textContent: "Use the controls instead" });
-  leave.addEventListener("click", useControls);
+  leave.addEventListener("click", () => useControls(key));
   box.replaceChildren(
     line("h3", { id: "recipe-steps-title", textContent: `Recipe from ${recipe.name}` }),
     line("p", { className: "hint", textContent: recipe.why ? `These steps cannot be changed here. ${recipe.why}` : "These steps cannot be changed here." }),
