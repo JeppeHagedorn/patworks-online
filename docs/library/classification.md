@@ -11,6 +11,7 @@
 - Needs: classes
 - Compare with: PLSDA, SIMCA, KNN classification
 - Evidence: classifiers_patworks.json#properties.fisher; classifiers_reference.json#da[beer SNV, linear (shrunk)]; classifiers_reference.json#crossValidation[beer SNV LDA (shrunk)]
+- Time: 32 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -21,7 +22,7 @@
 
 <!-- expect: \d+ spectra; the largest class for all of them: \d+ right -->
 <!-- expect: 2 components: PLS-DA \d+ right, LDA on PCA scores \d+, QDA on PCA scores \d+ -->
-<!-- expect: LDA on whole spectra: \d+ right in the calibration, \d+ in cross-validation -->
+<!-- expect: LDA on whole spectra \(\d+ of \d+ channels\): \d+ right in the calibration, \d+ in cross-validation -->
 ```js
 // After SNV: LDA and QDA on PCA scores beside PLS-DA, in cross-validation. The highest of so many tries is a little too good.
 const spectra = pw.preprocess(cal, [pw.snv()]);
@@ -32,13 +33,16 @@ const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => othe
 const most = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 print(`${cal.rows} spectra; the largest class for all of them: ${Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length))} right`);
 for (const k of new Set([2, 4, 6].map((k) => Math.min(k, most)))) {
-  const scores = pw.pca({ numComponents: k });
+  const scores = pw.pca({ numComponents: k, solver: "auto" }); // "auto": the same scores, much sooner on large studies
   const models = [[pw.plsda({ components: k })], [scores, pw.discriminantAnalysis()], [scores, pw.discriminantAnalysis({ type: "quadratic" })]];
   const [pls, lda, qda] = await Promise.all(models.map(async (steps) => right((await validated(...steps)).predictions)));
   print(`${k} components: PLS-DA ${pls} right, LDA on PCA scores ${lda}, QDA on PCA scores ${qda}`);
 }
-const fitted = await pw.pipeline(pw.discriminantAnalysis()).fit(spectra);
-print(`LDA on whole spectra: ${right(await fitted.predict(spectra))} right in the calibration, ${right((await validated(pw.discriminantAnalysis())).predictions)} in cross-validation`);
+const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this takes minutes otherwise
+const channels = Array.from({ length: Math.ceil(cal.cols / every) }, (_, k) => k * every);
+const direct = [pw.selectFeatures({ features: channels }), pw.discriminantAnalysis()];
+const known = right(await (await pw.pipeline(...direct).fit(spectra)).predict(spectra));
+print(`LDA on whole spectra (${channels.length} of ${cal.cols} channels): ${known} right in the calibration, ${right((await validated(...direct)).predictions)} in cross-validation`);
 ```
 
 ## KNN classification
@@ -52,6 +56,7 @@ print(`LDA on whole spectra: ${right(await fitted.predict(spectra))} right in th
 - Needs: classes
 - Compare with: DiscriminantAnalysis, PLSDA, SIMCA, KNN regression
 - Evidence: classifiers_patworks.json#knn; classifiers_reference.json#knn[beer SNV, k 3]; classifiers_reference.json#crossValidation[beer SNV k-NN 3]
+- Time: 25 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -76,7 +81,7 @@ const pls = await Promise.all(Array.from({ length: most }, (_, k) => right(pw.pl
 const common = Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length));
 print(`${cal.rows} spectra; the largest class for all of them: ${common} right; PLS-DA: ${Math.max(...pls)} at best with 1 to ${most} component${most > 1 ? "s" : ""}`);
 for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training)))) {
-  const onScores = await right(pw.pca({ numComponents: most }), pw.knn({ neighbors, distance: "mahalanobis" }));
+  const onScores = await right(pw.pca({ numComponents: most, solver: "auto" }), pw.knn({ neighbors, distance: "mahalanobis" }));
   print(`${neighbors} nearest: ${await right(pw.knn({ neighbors }))} right on whole spectra, ${onScores} on ${most} PCA score${most > 1 ? "s" : ""}`);
 }
 ```

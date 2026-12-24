@@ -200,6 +200,7 @@ const SHOWN_BY = {
   "alignMeasurements.causal": `const run = [1, 2, 3].map((time) => ({ runId: "r", scanId: time, scanTime: time }));
     print(JSON.stringify((await pw.alignMeasurements(run, [{ runId: "r", sampleId: 1, sampleTime: 2, availableTime: 3 }], 1, {})).matched));`,
   "kalmanFilter.tolerance": "print(await pw.kalmanFilter([[1, 2]], { F: [[1, 0], [0, 1]], H: [[1, 0], [0, 1]], R: [[1, 0.5], [0.4, 1]], x0: [0, 0], P0: [[1, 0], [0, 1]], Q: [[1, 0], [0, 1]] }).then(({ state }) => state.join(), (error) => error.message));",
+  "selectionStability.errorAction": "print(await pw.selectionStability((_, { resampleIndex }) => (resampleIndex ? [0] : [cal.cols]), cal, {}).then(({ failedResamples }) => failedResamples, (error) => error.message));",
   // The example has a mean and a median too, which take no weights from a cross-validation.
   ...Object.fromEntries(
     ["numWeightFolds", "seed", "groups"].map((option) => [
@@ -539,8 +540,19 @@ const ON_BEER = {
   PredictionEnsemble: ["derivative: RMSECV 0.8328", "mean: RMSECV 1.0630", "weighted: RMSECV 0.9110; weights with all samples: raw 0.16, SNV 0.15, derivative 0.69"],
   SPORT: ["derivative alone: RMSECV 0.8328 with 4 components, 0.5163 at best of 6", "SNV 1 + derivative 3: RMSECV 0.5639"],
   modelContributions: ["put at 1016", "48 % of it lies within the band, its largest share at 2192", "compared with the usual share at each wavelength, the largest is at 1014"],
-  DiscriminantAnalysis: ["40 spectra; the largest class for all of them: 14 right", "4 components: PLS-DA 18 right, LDA on PCA scores 26, QDA on PCA scores 24", "LDA on whole spectra: 40 right in the calibration, 24 in cross-validation"],
+  DiscriminantAnalysis: ["40 spectra; the largest class for all of them: 14 right", "4 components: PLS-DA 18 right, LDA on PCA scores 26, QDA on PCA scores 24", "LDA on whole spectra (926 of 926 channels): 40 right in the calibration, 24 in cross-validation"],
   "KNN classification": ["PLS-DA: 19 at best with 1 to 4 components", "1 nearest: 17 right on whole spectra, 25 on 4 PCA scores", "9 nearest: 14 right on whole spectra, 22 on 4 PCA scores"],
+  IndexSelector: ["1 channel, at 1326: MLR 0.4424", "4 channels, at 630, 1094, 1556, 2020: MLR 2.5308", "all 926: PLS 1.3141 at best, with 9 components"],
+  intervalSteps: ["all 400 to 2250: 1.1864 with SNV, 1.3557 without", "1144 to 1328: 0.1805 with SNV, 0.2110 without", "1330 to 1514: 0.9606 with SNV, 0.3040 without", "the lowest of 20 numbers"],
+  plsSelectionWorkflow: ["vip: kept 93 of 926; stability 0.86, with references dealt out at random 0.60", "sr: kept 93 of 926; stability 0.69, with references dealt out at random 0.44"],
+  selectionStability: ["4 wavelengths: stability 0.37; its part of the spectrum 0.92", "chosen most often of 6: 2220 (82 %), 1322 (74 %)", "6, references dealt out at random: stability 0.20; its part of the spectrum 0.82"],
+  SRSelector: ["ratio above 1: 11 of 926", "4 components: all 926 wavelengths 1.1864, the 93 with the highest ratio 0.8150"],
+  CovSelSelector: ["the first 8, chosen with all samples: 440, 532, 1322, 2220", "4: 0.4234, 1.1864", "PLS at best 1.0892, with 7 components"],
+  FoldPLSSelector: ["4 components: all 1.1864; 93 chosen in every fold 0.7148, once with all samples 0.7707", "references dealt out at random: chosen in every fold 3.5479, once with all samples 2.5341; their SD 2.4383"],
+  IntervalPLSSelector: ["5 components: all 1.1034, intervals chosen in every fold 0.2099", "with all samples it keeps 1144 to 1514"],
+  MCUVESelector: ["all 926 wavelengths: 1.1864 at best, with 4 components", "mean above 1 SD (655 with all samples): 1.1581 at best", "the 93 most stable: 0.3099 at best"],
+  RecursivePLSSelector: ["1.3014 at best, with 3 components", "2 rounds: keeps 323 with all samples", "4 rounds: keeps 53 with all samples; chosen in every fold 0.6220 at best", "8 rounds: keeps 3 with all samples; chosen in every fold 0.8260 at best"],
+  SPASelector: ["SNV, 4 wavelengths: SPA 2.4855, CovSel 0.4234; PLS on all 1.1864", "smoothed, then SNV, 6 wavelengths: SPA 0.4381, CovSel 0.3705; PLS on all 0.3750"],
   plsInnerRelations: ["component 3: r 0.99, a curve explains 0 % of the rest; references bent on purpose: r 0.93, a curve explains 72 % of the rest"],
 };
 /** What an example must print on a study that leaves it little to show, so that it says so. */
@@ -786,6 +798,13 @@ const noisyRows = (rows, cols, value, seed = 1) => {
   const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
   return Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => value(i, j) + 0.01 * normal()));
+};
+/** The calibration samples of a study after SNV; the RMSECV of a pipeline on them in the folds of the check, one for each number of components; and the SD of a list. */
+const snvOf = (study) => pw.preprocess(setting(pw, all[study]).cal, [pw.snv()]);
+const errorsOf = async (spectra, steps) => Array.from((await pw.crossValidate(pw.pipeline(...steps), spectra, setting(pw, all.beer).folds)).rmsecv);
+const spreadOf = (values) => {
+  const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+  return Math.sqrt(values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (values.length - 1));
 };
 /** How many spectra got the class they have. */
 const rightIn = ({ labels }, { classes }) => labels.filter((label, i) => label === classes[i]).length;
@@ -1510,6 +1529,139 @@ const SAYS = {
       },
     },
   ],
+  RangeSelector: {
+    says: /This is often worth more than any automatic selection/,
+    was: ["often worth more than any", "never worth as much as an"],
+    shown: async () => {
+      const cut = Math.min(...(await errorsOf(snvOf("beer 1100-1328 nm"), [pw.pls({ components: 9 })])));
+      const spectra = snvOf("beer");
+      const ways = [pw.foldPLSSelector({ topK: 93, supportModel: pw.pls({ components: 4 }) }), pw.intervalPLSSelector({ width: 93 }), pw.mcuveSelector({ topK: 93, numComponents: 4 }), pw.recursivePLSSelector({ numComponents: 3, maxIterations: 4 })];
+      for (const way of ways) if (Math.min(...(await errorsOf(spectra, [way, pw.pls({ components: 5 })]))) < cut) return false;
+      return true;
+    },
+  },
+  intervalPLSSearch: {
+    says: /the lowest of ten or twenty is too good, because the same samples chose it/,
+    was: ["is too good, because the same samples chose it", "is the error of new samples"],
+    shown: async () => {
+      // References dealt out at random: the lowest of ten intervals lies below their SD, as a mean of ten deals; chosen in every fold it does not.
+      const spectra = snvOf("beer");
+      const { folds } = setting(pw, all.beer);
+      const sums = [0, 0];
+      for (let seed = 1; seed <= 10; seed++) {
+        const dealt = new pw.Dataset({ ...spectra, y: Float64Array.from(dealtOut(spectra.y, seed)) });
+        sums[0] += (await pw.intervalPLSSearch(dealt, { width: 93, components: [1, 2, 3], ...folds, refit: false })).bestScore / 10;
+        sums[1] += Math.min(...(await errorsOf(dealt, [pw.intervalPLSSelector({ width: 93, components: [1, 2, 3] }), pw.pls({ components: 3 })]))) / 10;
+      }
+      return sums[0] < spreadOf(spectra.y) && sums[1] > spreadOf(spectra.y);
+    },
+  },
+  VIPSelector: {
+    says: /The mean of the squared VIP is 1, .*with reference values dealt out at random hundreds of wavelengths lie above 1 too/s,
+    was: ["hundreds of wavelengths lie above 1 too", "no wavelength lies above 1"],
+    shown: async () => {
+      const spectra = snvOf("beer");
+      for (let seed = 1; seed <= 3; seed++) {
+        const { scores } = await (await pw.pipeline(pw.pls({ components: 4 })).fit(new pw.Dataset({ ...spectra, y: Float64Array.from(dealtOut(spectra.y, seed)) }))).vip();
+        if (scores.filter((v) => v > 1).length < 190 || Math.abs(scores.reduce((sum, v) => sum + v * v, 0) / scores.length - 1) > 1e-9) return false;
+      }
+      return true;
+    },
+  },
+  SRSelector: {
+    says: /on the beer spectra 26 wavelengths lie above it with 2 components, 11 with 4/,
+    was: ["26 wavelengths lie above it with 2 components, 11 with 4", "11 wavelengths lie above it with 2 components, 26 with 4"],
+    shown: async () => {
+      const above = async (components) => (await (await pw.pipeline(pw.pls({ components })).fit(snvOf("beer"))).selectivityRatio()).selected.columns.length;
+      return (await above(2)) === 26 && (await above(4)) === 11;
+    },
+  },
+  FoldPLSSelector: {
+    says: /with too few it ranks the wrong wavelengths, and the error can be several times that of plain PLS/,
+    was: ["and the error can be several times that of plain PLS", "which makes no difference"],
+    shown: async () => {
+      const spectra = snvOf("beer");
+      const pls = pw.pls({ components: 5 });
+      return (await errorsOf(spectra, [pw.foldPLSSelector({ topK: 20 }), pls]))[4] > 5 * (await errorsOf(spectra, [pls]))[4];
+    },
+  },
+  IntervalPLSSelector: {
+    says: /choosing within a good range can make the model worse/,
+    was: ["can make the model worse", "makes the model better still"],
+    shown: async () => {
+      const spectra = snvOf("beer 1100-1328 nm");
+      const pls = pw.pls({ components: 5 });
+      return Math.min(...(await errorsOf(spectra, [pw.intervalPLSSelector({ width: 12 }), pls]))) > 1.2 * Math.min(...(await errorsOf(spectra, [pls])));
+    },
+  },
+  MCUVESelector: [
+    {
+      says: /You leave numComponents at 2 while your model needs more: .*with topK the error can be several times that of plain PLS/,
+      was: ["with topK the error can be several times that of plain PLS", "topK makes up for that"],
+      shown: async () => {
+        const spectra = snvOf("beer");
+        const pls = pw.pls({ components: 5 });
+        return (await errorsOf(spectra, [pw.mcuveSelector({ topK: 93 }), pls]))[4] > 5 * (await errorsOf(spectra, [pls]))[4];
+      },
+    },
+    {
+      says: /The threshold of 1 removes little/,
+      was: ["removes little", "keeps a handful"],
+      shown: async () => (await pw.pipeline(pw.mcuveSelector({ numComponents: 4 }), pw.pls({ components: 1 })).fit(snvOf("beer"))).keptColumns.length > 926 / 2,
+    },
+  ],
+  RecursivePLSSelector: {
+    says: /of the 926 wavelengths of the beer spectra 2 rounds keep 323 and 8 rounds 3/,
+    was: ["2 rounds keep 323 and 8 rounds 3", "2 rounds keep 3 and 8 rounds 323"],
+    shown: async () => {
+      const kept = async (maxIterations) => (await pw.pipeline(pw.recursivePLSSelector({ numComponents: 3, maxIterations }), pw.pls({ components: 1 })).fit(snvOf("beer"))).keptColumns.length;
+      return (await kept(2)) === 323 && (await kept(8)) === 3;
+    },
+  },
+  SPASelector: {
+    says: /noise overlaps with nothing, so it is chosen first, and the model can be worse than the mean/,
+    was: ["so it is chosen first, and the model can be worse than the mean", "so it is left out"],
+    shown: async () => {
+      const spectra = snvOf("beer");
+      const { folds } = setting(pw, all.beer);
+      return (await pw.crossValidate(pw.pipeline(pw.spaSelector({ numVariables: 6 }), pw.mlr()), spectra, folds)).rmse > spreadOf(spectra.y);
+    },
+  },
+  selectionStability: [
+    {
+      says: /neighbours take each other's place from run to run, while the band stays/,
+      was: ["while the band stays", "and so does the band"],
+      shown: async () => {
+        const spectra = snvOf("beer");
+        const choose = async (part) => Array.from((await pw.pipeline(pw.covSelSelector({ topK: 4 }), pw.pls({ components: 1 })).fit(part)).keptColumns);
+        const { chanceAdjustedStability: one, bandChanceAdjustedStability: band } = await pw.selectionStability(choose, spectra, { bandGroups: Array.from({ length: spectra.cols }, (_, j) => Math.floor((10 * j) / spectra.cols)) });
+        return one < 0.5 && band > 0.9;
+      },
+    },
+    {
+      says: /Several scans of a sample make everything look stable, unless you give groups/,
+      was: ["Several scans of a sample make everything look stable, unless you give groups", "Several scans of a sample make no difference"],
+      shown: async () => {
+        // Every spectrum three times, with a little noise.
+        const spectra = snvOf("beer");
+        const rows = Array.from({ length: 3 * spectra.rows }, (_, i) => Math.floor(i / 3));
+        const wobble = noisyRows(rows.length, spectra.cols, () => 0, 5).flat();
+        const scans = new pw.Dataset({ name: "scans", axis: spectra.axis, axisUnit: spectra.axisUnit, X: Float64Array.from(rows.flatMap((i) => Array.from(spectra.X.subarray(i * spectra.cols, (i + 1) * spectra.cols))), (v, k) => v + 0.3 * wobble[k]), y: Float64Array.from(rows, (i) => spectra.y[i]), ids: rows.map((i, k) => `${i}-${k}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, k) => k) });
+        const choose = pw.plsSelectionWorkflow({ method: "sr", numComponents: 4, topK: 93 });
+        const stability = async (options) => (await pw.selectionStability(choose, scans, options)).chanceAdjustedStability;
+        return (await stability({})) > (await stability({ groups: rows.map((i) => `sample ${i}`) })) + 0.05;
+      },
+    },
+  ],
+  plsSelectionWorkflow: {
+    says: /neighbouring wavelengths go together, so many come back even when the reference values are dealt out at random/,
+    was: ["so many come back even when", "but none comes back when"],
+    shown: async () => {
+      const spectra = snvOf("beer");
+      const dealt = new pw.Dataset({ ...spectra, y: Float64Array.from(dealtOut(spectra.y, 1)) });
+      return (await pw.selectionStability(pw.plsSelectionWorkflow({ numComponents: 4, topK: 93 }), dealt)).stableIndices.length > 20;
+    },
+  },
   EPO: {
     says: /then change the prediction much less/,
     was: ["change the prediction much less", "give the same prediction"],

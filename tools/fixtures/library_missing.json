@@ -50,23 +50,7 @@
   ],
   "compose": [
   ],
-  "selection": [
-   "IndexSelector",
-   "RangeSelector",
-   "intervalPLSSearch",
-   "intervalSteps",
-   "multiIntervalPLSSearch",
-   "plsSelectionWorkflow",
-   "selectionStability",
-   "SRSelector",
-   "VIPSelector",
-   "CovSelSelector",
-   "FoldPLSSelector",
-   "IntervalPLSSelector",
-   "MCUVESelector",
-   "RecursivePLSSelector",
-   "SPASelector"
-  ],
+  "selection": [],
   "regression": [],
   "classification": [],
   "validation": [
