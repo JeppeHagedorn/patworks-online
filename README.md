@@ -7199,12 +7199,14 @@ node tools/check_glucose.mjs
   `check_saved_analyses` take the same choice, but only the last has been run
   outside Chromium (in WebKit, by CI).
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
-  `tools/fixtures/saved` (58 files of versions 1 to 4, blind and not, each
+  `tools/fixtures/saved` (60 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
   is at fault, not the file: the files are never rewritten or removed (their
   SHA-256 are checked, and the size and a checksum of the whole set). A new name in `requires` needs its files, blind and not blind,
-  added with `tools/make_saved_analyses.mjs`.
+  added with `tools/make_saved_analyses.mjs`. Two of them hold a linear baseline
+  followed by Autoscale, written before the correction of the noise at the last
+  point: from that correction on they are held to its numbers instead.
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the

@@ -42,6 +42,7 @@ const PAGES = {
   batches: "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead", // version 4 with `batches`
   given: "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b", // batches given in the page, to a file without a column of them
   recipe: "3263d47a5f4346f5080037fd2586c576b6e0d6c7", // version 4 with `recipe`: steps the controls cannot show
+  wave10: "fdab075fa23f3e4c66b29037165ac0a552cc0ebc", // the last one whose linear baseline leaves rounding noise at its last point
 };
 
 const exclude = (id, reason) => async (page) => {
@@ -146,6 +147,9 @@ const snv = { op: "snv", version: 1, ddof: 0 };
 add("recipe", "v4-steps", { steps: [recipe([derivative, snv], { op: "pls1", version: 1, components: 6, center: true, scale: false }), choose("lv", "4")] });
 add("recipe", "v4-scores", { steps: [exclude("C7", "made up"), recipe([snv, { op: "PCA", version: 1, NumComponents: 5, Whiten: false, Solver: "full", StoreCovariance: false, MissingX: "error", MaxIterations: 500, Tolerance: 1e-8 }], { op: "pcr", version: 1, components: 3, fitIntercept: true, scale: false })] }, ["locked"]);
 add("recipe", "v4-steps-classes", { steps: [recipe([derivative, snv], { op: "plsda", version: 1, components: 4, scale: false, algorithm: 1 })] });
+// Numbers that a correction changes on purpose: `changed` names it, and check_saved_analyses.mjs holds the numbers of each side.
+// Autoscale made the noise a linear baseline left at the last point a predictor.
+add("wave10", "v4-linear", { query: `pre=${encodeURIComponent("linear>autoscale")}&lv=5`, changed: "linear-autoscale" });
 
 /** The same kind of spectra in batches: 24 calibration rows in 5 batches of unequal size, 8 test rows in 2. */
 function madeUpBatches() {
@@ -223,6 +227,7 @@ for (const [page, commit] of Object.entries(PAGES)) {
       version: saved.version,
       requires: saved.requires ?? [],
       testSet: file.blind === true ? "blind" : file.blind ? "locked and shown" : "shown",
+      ...(file.changed ? { changed: file.changed } : {}),
     });
     writeFileSync(join(dir, file.name), text);
     writeFileSync(indexPath, `${JSON.stringify(index, null, 1)}\n`);
