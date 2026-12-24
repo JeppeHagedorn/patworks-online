@@ -8519,9 +8519,9 @@ await broken.close();
     const left = await keyOf(a);
     const holder = await ctx.newPage();
     await holder.goto(`${origin}/sw.js`);
-    await holder.evaluate((k) => {
-      navigator.locks.request(`patworks-online:${k}`, () => new Promise((resolve) => setTimeout(resolve, 3000)));
-    }, left);
+    await holder.evaluate((k) => new Promise((held) => {
+      navigator.locks.request(`patworks-online:${k}`, () => (held(), new Promise((resolve) => setTimeout(resolve, 3000))));
+    }), left);
     await a.waitForTimeout(100);
     await act(a);
     await a.waitForTimeout(3500);
@@ -8738,9 +8738,9 @@ await broken.close();
     await go(c, `${origin}/?lv=4`);
     const holder = await ctx.newPage();
     await holder.goto(`${origin}/sw.js`);
-    await holder.evaluate(() => {
-      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => setTimeout(resolve, 3000)));
-    });
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("patworks-online:beer", () => (held(), new Promise((resolve) => setTimeout(resolve, 3000))));
+    }));
     await a.waitForTimeout(100);
     await c.evaluate(() => document.getElementById("reveal").click());
     await a.waitForTimeout(100);
@@ -8758,9 +8758,9 @@ await broken.close();
     await a.locator("#blind").check();
     const holder = await ctx.newPage();
     await holder.goto(`${origin}/sw.js`);
-    await holder.evaluate(() => {
-      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => (window.__release = resolve)));
-    });
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("patworks-online:beer", () => (held(), new Promise((resolve) => (window.__release = resolve))));
+    }));
     await a.waitForTimeout(100);
     await a.evaluate(() => document.getElementById("reveal").click());
     await openCsv(a, { wait: false });
@@ -8878,9 +8878,9 @@ await broken.close();
     await go(b, `${origin}/?lv=4`);
     const holder = await ctx.newPage();
     await holder.goto(`${origin}/sw.js`);
-    await holder.evaluate(() => {
-      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => (window.__release = resolve)));
-    });
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("patworks-online:beer", () => (held(), new Promise((resolve) => (window.__release = resolve))));
+    }));
     await a.waitForTimeout(100);
     await a.evaluate(() => document.getElementById("reveal").click());
     await openCsv(a);
@@ -8963,13 +8963,13 @@ await broken.close();
     await idle(target);
   };
   const fresh = () => browser.newContext({ viewport: { width: 1280, height: 900 }, hasTouch: true, serviceWorkers: "block" });
-  // A page holding beer's record lock until released (as a tab mid-write would).
+  // A page holding beer's record lock until released (as a tab mid-write would); it writes only once it has the lock, as a tab does.
   const holderOf = async (ctx) => {
     const holder = await ctx.newPage();
     await holder.goto(`${origin}/sw.js`);
-    await holder.evaluate(() => {
-      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => (window.__release = resolve)));
-    });
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("patworks-online:beer", () => (held(), new Promise((resolve) => (window.__release = resolve))));
+    }));
     return holder;
   };
   const release = async (holder, target) => {
@@ -9219,9 +9219,9 @@ await broken.close();
   const holderOf = async (ctx) => {
     const holder = await ctx.newPage();
     await holder.goto(`${origin}/sw.js`);
-    await holder.evaluate(() => {
-      navigator.locks.request("patworks-online:beer", () => new Promise((resolve) => (window.__release = resolve)));
-    });
+    await holder.evaluate(() => new Promise((held) => {
+      navigator.locks.request("patworks-online:beer", () => (held(), new Promise((resolve) => (window.__release = resolve))));
+    }));
     return holder;
   };
   const release = async (holder, ...targets) => {
