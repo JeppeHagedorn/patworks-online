@@ -71,7 +71,7 @@ function fillTable(table, headers, rows, selected = () => false) {
 // ------------------------------------------------------------------ blind mode
 
 /**
- * The workbench's blind states, from its records in this browser (app.js,
+ * The workbench's blind states, from its records in this browser (records.js,
  * "storage"; read only): `hidden` holds the studies whose test references are
  * hidden now (their own test set, or that of the split in use for them),
  * `splits` those of them whose split in use is the hidden one, `recorded`
