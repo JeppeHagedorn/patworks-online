@@ -20,7 +20,6 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 **Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
-- Exact ranks for conformal, jackknife+ and `BatchMonitor` limits; class distances of `PLSDA` taken directly; small error rates in `limitOfDetection`.
 - Neighbours beside a very distant row; `randomizationTest` and the Q limits in extreme units; a warning where a limit is undefined.
 - `exportModel`, `exportBundle`: `LimitMethod`, with the limits of `HotellingT2` and `QResiduals` as the new default.
 - `datasets.load("glucose")` returns 728 different spectra of 37 batches; the glucose check still groups by the five sets of the file.

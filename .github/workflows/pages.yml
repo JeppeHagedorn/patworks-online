@@ -157,6 +157,9 @@ jobs:
       # wave 11: channels that repeat one value, values that are 0 by definition, flat spectra
       - name: Constant channels, exact zeros and flat spectra, against PATworks and NumPy
         run: node tools/check_constant.mjs
+      # wave 11: limits that are order statistics, classes close together, small error rates
+      - name: Exact ranks, class distances and small error rates, against PATworks and SciPy
+        run: node tools/check_ranks.mjs
       # wave 9: PATworks' own independent references, in six numerical regimes
       - name: The engine against PATworks' independent grid
         run: node tools/check_grid.mjs

@@ -84,26 +84,25 @@ pub(crate) fn class_indicator(labels: &Labels, rows: usize) -> Result<(Labels, V
     Ok((classes, group, indicator))
 }
 
-/// Squared-norm form of the Euclidean distances from every row of `scores`
-/// (first `count` columns) to every centroid, as PATworks computes them:
-/// `sqrt(max(||t||^2 + ||c||^2 - 2 t c', 0))`, n x C.
+/// Euclidean distances from every row of `scores` (first `count` columns) to
+/// every centroid, n x C (`centroidDistances`). The rows are subtracted
+/// before squaring: `||t||^2 + ||c||^2 - 2 t c'` cancels when two centroids
+/// lie close together and far from the origin.
 pub(crate) fn score_distances(scores: &Mat, centroids: &Mat, count: usize) -> Mat {
-    let (n, c) = (scores.rows, centroids.rows);
-    let sum_sq = |row: &[f64]| row[..count].iter().fold(0.0, |s, v| s + v * v);
-    let centroid_sq: Vec<f64> = (0..c).map(|k| sum_sq(centroids.row(k))).collect();
-    let mut out = Mat::zeros(n, c);
-    for i in 0..n {
-        let t = scores.row(i);
-        let t_sq = sum_sq(t);
-        for (k, c_sq) in centroid_sq.iter().enumerate() {
-            let cross = t[..count]
-                .iter()
-                .zip(&centroids.row(k)[..count])
-                .fold(0.0, |s, (a, b)| s + a * b);
-            out.data[i * c + k] = (t_sq + c_sq - 2.0 * cross).max(0.0).sqrt();
+    let mut data = Vec::with_capacity(scores.rows * centroids.rows);
+    for i in 0..scores.rows {
+        let t = &scores.row(i)[..count];
+        for k in 0..centroids.rows {
+            let square = |(a, b): (&f64, &f64)| (a - b) * (a - b);
+            let sum: f64 = t.iter().zip(centroids.row(k)).map(square).sum();
+            data.push(sum.sqrt());
         }
     }
-    out
+    Mat {
+        rows: scores.rows,
+        cols: centroids.rows,
+        data,
+    }
 }
 
 /// Nearest centroid per row; the first on ties.

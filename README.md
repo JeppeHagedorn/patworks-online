@@ -3811,7 +3811,8 @@ a.availability;  // per prediction time: the reference values already usable, an
   `min(numComponents, n − 1, p)` components, histogram bins at the
   calibration quantiles, and empirical limits. With `limitMethod:
   "crossvalidated"` (default) the Q and T² limits are the
-  ⌈c(n + 1)⌉-th smallest of the held-out distances, each row scored by a
+  ⌈c(n + 1)⌉-th smallest of the held-out distances (the smallest rank k with
+  k/(n + 1) ≥ c, so 0.55 of 99 is the 55th), each row scored by a
   preprocessing, standardisation and PCA fitted without it (leave-one-out
   up to 200 rows, else 20 interleaved folds); `"resubstitution"` takes the
   ⌈cn⌉-th in-sample distance. PATworks' fallbacks (too few rows for a
@@ -6100,7 +6101,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   absolute residuals; `fitCalibration(training, calibration)` takes your
   own split. `predict(dataset, { coverage })` returns the point predictions
   with `lower` and `upper`: half-width the `ceil((m + 1) × coverage)`-th
-  smallest of the `m` scores, infinite when that rank exceeds `m` (below 19
+  smallest of the `m` scores (the smallest rank k with k/(m + 1) ≥ coverage,
+  without the rounding of the product), infinite when that rank exceeds `m` (below 19
   scores at 0.95: beer's 40 rows at the defaults give 10 scores, an
   unbounded interval, as in PATworks). `groups: true` keeps each group of
   the dataset on one side and scores a calibration group by its largest
@@ -6500,8 +6502,9 @@ classes are coded as 0/1 indicator responses (one column per class, in
 sorted order) and fitted by PLS2 (IKPLS algorithm 1 or 2, mean-centred;
 `scale: true` autoscales X and the indicators); each class's centroid is the
 mean of its calibration scores, and a row is assigned to the class whose
-centroid is nearest in plain Euclidean distance over the score columns. As
-in PATworks, the predicted indicators are not used (no largest-Ŷ or 0.5
+centroid is nearest in plain Euclidean distance over the score columns,
+taken from the differences, so that classes close together stay apart far
+from the mean of the scores. As in PATworks, the predicted indicators are not used (no largest-Ŷ or 0.5
 rule), the scores are not whitened, class sizes are ignored and ties go to
 the first class in sorted order. `probabilities` are the softmax of minus
 the distances, not calibrated probabilities; `decision` is minus the
@@ -7155,6 +7158,7 @@ node tools/check_predict_path.mjs
 node tools/check_one_fit.mjs
 node tools/check_missing.mjs
 node tools/check_constant.mjs
+node tools/check_ranks.mjs
 node tools/check_combinations.mjs
 node tools/check_held_arguments.mjs
 node tools/check_long_data.mjs
@@ -7576,6 +7580,10 @@ node tools/check_glucose.mjs
   chains of the page on beer: none may leave a channel of rounding. Flat
   spectra, on all channels or only on the weighted ones, must be refused by
   name on every route, and weighted MSC and EMSC equal NumPy's.
+- `tools/check_ranks.mjs` runs PATworks' tests of exact ranks
+  (`splitConformal`, `batchMonitor`), of PLS-DA classes close together and far
+  from the mean, and of `limitOfDetection` with error rates down to 1e-20
+  (`ranks_patworks.json`), and SciPy's multipliers (`ranks_reference.json`).
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -9160,6 +9168,11 @@ identifiers. Indices and fold numbers are 0-based.
   with exact zeros for the centred constant channels and where a derivative or
   a baseline is 0; norms with decimal arithmetic). Both are read by the engine's tests and by
   `tools/check_constant.mjs`.
+- `crates/patworks-core/tests/fixtures/ranks_patworks.json` is transcribed from
+  PATworks b882c28 (ConformalExpansionTest, BatchMonitorTest, PLSModelTest,
+  CalibrationTransferDiagnosticsTest) by `tools/extract_ranks_fixtures.py`, and
+  `ranks_reference.json` beside it is written by `tools/make_ranks_reference.py`
+  (SciPy). Both are read by the engine's tests and by `tools/check_ranks.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
   beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a
   fixed-seed generator (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.

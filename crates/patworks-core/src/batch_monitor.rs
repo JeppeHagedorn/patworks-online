@@ -22,7 +22,7 @@
 //! Where PATworks warns (`patworks:monitoring:LimitFallback`), the fitted
 //! monitor lists the message in `warnings`.
 
-use crate::columns::column_sd;
+use crate::columns::{column_sd, coverage_rank};
 use crate::error::{Error, Result};
 use crate::layout::State;
 use crate::matrix::{dot, Mat};
@@ -521,11 +521,11 @@ impl BatchMonitor {
         let (limit_q, limit_t2, position, mut threshold_method) = match method {
             LimitMethod::CrossValidated => {
                 let (q, t) = held_out_distances(x, axis, chain, groups, count, defined_t2)?;
-                let position = n.min((c * (n as f64 + 1.0)).ceil() as usize);
+                let position = n.min(coverage_rank(n, c));
                 (q, t, position, "empirical-crossvalidated".to_string())
             }
             LimitMethod::Resubstitution => {
-                let position = ((c * n as f64).ceil() as usize).max(1);
+                let position = coverage_rank(n - 1, c);
                 let label = if options.limit_method == LimitMethod::CrossValidated {
                     "empirical-calibration (cross-validation fallback)"
                 } else {
@@ -548,13 +548,13 @@ impl BatchMonitor {
             let valid: Vec<f64> = limit_t2.iter().cloned().filter(|v| v.is_finite()).collect();
             let m = valid.len();
             let (limit, note) = if m > 0 {
-                let position = m.min((c * (m as f64 + 1.0)).ceil() as usize);
+                let position = m.min(coverage_rank(m, c));
                 (
                     order_statistic(&valid, position),
                     format!("T2 limit from {m} of {n} held-out rows"),
                 )
             } else {
-                let position = ((c * n as f64).ceil() as usize).max(1);
+                let position = coverage_rank(n - 1, c);
                 (
                     order_statistic(&calibration_t2, position),
                     "T2 limit from in-sample distances".to_string(),
