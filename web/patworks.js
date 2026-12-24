@@ -143,9 +143,11 @@ function downloadExtras() {
       const { readFile } = await import("node:fs/promises");
       source = readFile(url);
     } else if (!source) {
-      source = fetch(url, { priority: "low" }).then((response) => {
+      source = fetch(url, { priority: "low" }).then(async (response) => {
         if (!response.ok) throw new Error(`${url.pathname} answered HTTP ${response.status}`);
-        return response;
+        // Read to its end now, used or not: an answer nobody reads is a request the
+        // service worker (sw.js) is still busy with, and a new version's waits for it.
+        return new Response(await response.blob());
       });
     }
     // Settled here so that a download nobody waits for is not reported.

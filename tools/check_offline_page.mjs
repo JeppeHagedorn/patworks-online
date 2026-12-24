@@ -313,6 +313,26 @@ await order("the workers are stopped while they save", B, async (t) => {
   check("stopped while they save: nothing half-way is left", await t.watch.evaluate(async () => (await caches.keys()).length), 1);
 });
 
+// Three tries, since an installed worker rarely waits although nothing holds it (see settled()); with an answer that nobody reads it waits every time.
+let held = 0;
+for (let k = 1; k <= 3 && held === k - 1; k++) {
+  await order(`a page that loads the engine's extras and never uses them (try ${k})`, B, async (t) => {
+    // (Not kept by the browser: only an answer that comes from the network keeps the worker busy.)
+    t.site.cacheControl = "no-store";
+    await t.page.evaluate(async () => {
+      globalThis.own = await import(new URL("patworks.js", location.href).href);
+      await globalThis.own.load();
+    });
+    t.site.version = C;
+    await t.update();
+    await until("the new version saved", async () => (await t.copies()).some(([, tags]) => tags === "C"));
+    if (!(await until("the new worker active", async () => !(await t.state()).waiting && !(await t.state()).installing, 8000).catch(() => false))) return void held++;
+    await until("the copy of C alone", async () => (await t.copies()).length === 1, 10000);
+    check("... and the extras work when they are used", await t.page.evaluate(async () => (await globalThis.own.regressionStatistics([1, 2, 3, 4], [1.5, 1.8, 3.3, 4.6])).summary.length), 1);
+  });
+}
+check("a page with unused extras does not keep the new version waiting", held < 3, true);
+
 await browser.close();
 if (failures) {
   console.error(`${failures} check(s) failed.`);

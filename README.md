@@ -7779,8 +7779,9 @@ node tools/check_glucose.mjs
 - `tools/check_offline_page.mjs` publishes new versions under an open page in
   Chromium, with files held back, slow or failing, two tabs, a reload in between and workers
   stopped while they save; it counts the complete copies all the time, and
-  after each order the page must start with the server gone. With
-  `--worker17` the new versions have the worker as it was, and five of these fail.
+  after each order the page must start with the server gone. It also holds that a
+  page with unused engine extras does not keep the new worker waiting. With
+  `--worker17` the new versions have the worker as it was, and several of these fail.
 - `tools/check_moved.mjs` holds `web/app.js` and its modules together: what
   `app.js` hands to a module is what it takes and never a variable that is set
   again, no file sets a variable it imports, and every name imported is
