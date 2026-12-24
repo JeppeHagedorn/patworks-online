@@ -160,14 +160,14 @@ impl Preprocessing {
 }
 
 impl FittedPreprocessing {
-    /// Every step as a stage of an exported model, numbered from `first`
+    /// Every step as stages of an exported model, numbered from `first`
     /// (1-based) in refusals.
     pub fn portable_stages(&self, first: usize) -> Result<Vec<crate::preprocess::portable::Stage>> {
-        self.fitted
-            .iter()
-            .enumerate()
-            .map(|(k, f)| f.portable_stage(first + k))
-            .collect()
+        let mut stages = Vec::new();
+        for (k, f) in self.fitted.iter().enumerate() {
+            stages.extend(f.portable_stages(first + k)?);
+        }
+        Ok(stages)
     }
 
     pub fn transform(&self, x: &Mat) -> Result<Mat> {

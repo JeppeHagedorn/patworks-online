@@ -39,7 +39,7 @@ const SET = { files: 60, digest: "36caf66717b5066c704efee1b33d1390f4125c88f469d8
 // The numbers that a correction changes on purpose, after it; `made`: this engine has the correction.
 const CHANGED = {
   // The last point after a linear baseline is exactly 0, so Autoscale no longer makes its rounding noise a predictor (was 1.1113411103 and 1.2217677910).
-  "linear-autoscale": { made: false, rmsecv: 1.1051564120, rmsep: 1.2146127098 },
+  "linear-autoscale": { made: true, rmsecv: 1.1051564120, rmsep: 1.2146127098 },
 };
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));

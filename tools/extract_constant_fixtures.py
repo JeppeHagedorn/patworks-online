@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Transcribe PATworks' tests of constant channels into one fixture.
+"""Transcribe PATworks' tests of constant channels and exact zeros into one fixture.
 
     python3 -I tools/extract_constant_fixtures.py /path/to/patworks
 
@@ -16,6 +16,10 @@ Sources in the PATworks repository (tests/):
                                 preparePLSBlocks, resamplePLS1, FoldGram, the
                                 scalers, SpectralSpaceTransform)
   PLSModelTest.m                SIMPLS deflates predictors in small units
+  FiltersTest.m                 derivatives that are 0 by definition are
+                                exactly 0: at mirrored ends, of a constant
+  RemainingBaselineTest.m       a baseline is exact where it touches the
+                                spectrum
 
 The data are the tests' own formulas, evaluated here. The expected numbers
 are the closed forms the tests assert, evaluated in NumPy from the varying
@@ -83,6 +87,8 @@ def main():
         sys.exit(f"PATworks checkout is at {head}, this script is pinned to {COMMIT}")
     c = Source(root, "ConstantChannelScalingTest.m")
     pls = Source(root, "PLSModelTest.m")
+    filters = Source(root, "FiltersTest.m")
+    baselines = Source(root, "RemainingBaselineTest.m")
 
     t = np.arange(1.0, 25)
     X = training_data(t)
@@ -198,10 +204,55 @@ def main():
         "Z": Zs.tolist(), "y": ys.tolist(), "components": 4, "units": [1, 1e-8, 1e-15, 1e-17, 1e-20],
         "expected": (design @ np.linalg.lstsq(design, ys, rcond=None)[0]).tolist(),
     }
+    # Indices are 0-based here, as in the port.
+    wave = 1 + np.sin(np.outer(np.arange(1, 21), np.arange(1, 24)) / 7)
+    eps = np.finfo(float).eps
+    rounded = 0.1 * (1 + eps * (np.arange(23) % 2))
+    levels = np.vstack([np.tile([[0.1], [np.pi], [1e5]], (1, 23)), rounded, np.cos(np.arange(1, 24))])
+    raised = wave + np.arange(1, 21)[:, None] / 9
+    sg = lambda window, order, derivative, padding: {"step": "SavGol", "Window": window, "PolyOrder": order, "Derivative": derivative, "PaddingMode": padding}
+    zeros = {
+        "mirrored": {
+            "source": filters.pin("derivativeAtAMirroredEndIsExactlyZero", "X = 1 + sin((1:20).' * (1:23) / 7);",
+                                  "filters = {patworks.preprocessing.SavGol(Window=5, PolyOrder=3, Derivative=1, PaddingMode=\"mirror\"), ...",
+                                  "patworks.preprocessing.SavGol(Window=9, PolyOrder=4, Derivative=3, PaddingMode=\"mirror\"), ...",
+                                  "patworks.preprocessing.NorrisWilliamsDerivative(Window=5, GapSize=5, PaddingMode=\"mirror\")};",
+                                  "testCase.verifyEqual(D(:, [1 end]), zeros(20, 2));", "testCase.verifyGreaterThan(min(max(abs(D(:, 2:end-1)))), 1e-6);",
+                                  "testCase.verifyEqual(scaler.Scale([1 end]), [1 1]);", "Window=4, GapSize=5, PaddingMode=\"reflect\"), X);",
+                                  "testCase.verifyEqual(D(:, end), zeros(20, 1));", "testCase.verifyGreaterThan(max(abs(D(:, 1))), 1e-6);"),
+            "X": wave.tolist(), "atLeast": 1e-6,
+            "steps": [sg(5, 3, 1, "mirror"), sg(9, 4, 3, "mirror"),
+                      {"step": "NorrisWilliamsDerivative", "Window": 5, "GapSize": 5, "PaddingMode": "mirror"}],
+            "ends": [0, 22], "even": {"step": "NorrisWilliamsDerivative", "Window": 4, "GapSize": 5, "PaddingMode": "reflect"}, "evenEnds": [22],
+        },
+        "constants": {
+            "source": filters.pin("derivativeOfAConstantSpectrumIsExactlyZero", "noisy = 0.1 * (1 + eps * mod(0:22, 2));",
+                                  "X = [repmat([0.1; pi; 1e5], 1, 23); noisy; cos(1:23)];", "for mode = [\"interp\" \"mirror\" \"nearest\" \"wrap\"]", "for d = 1:2",
+                                  "Window=9, PolyOrder=3, Derivative=d, PaddingMode=mode), X);", "testCase.verifyEqual(D(constant, :), zeros(4, 23));",
+                                  "testCase.verifyGreaterThan(max(abs(D(5, :))), 0.01);", "Window=5, GapSize=5, Derivative=2), X);",
+                                  "D = fitTransform(patworks.preprocessing.SIMCADerivative(Window=9), X);", "testCase.verifyEqual(D(constant, :), zeros(4, 15));",
+                                  "Derivative=1, PaddingMode=\"constant\"), ones(1, 11));", "testCase.verifyEqual(D([1 6 11]), [0.3 0 -0.3], AbsTol=1e-14);"),
+            "X": levels.tolist(), "rows": [0, 1, 2, 3], "atLeast": 0.01,
+            "steps": [sg(9, 3, d, mode) for mode in ("interp", "mirror", "nearest", "wrap") for d in (1, 2)]
+            + [{"step": "NorrisWilliamsDerivative", "Window": 5, "GapSize": 5, "Derivative": 2}, {"step": "SIMCADerivative", "Window": 9}],
+            "zeroPadding": {"step": sg(5, 2, 1, "constant"), "width": 11, "at": [0, 5, 10], "expected": [0.3, 0.0, -0.3], "absTol": 1e-14},
+        },
+        "baselines": {
+            "source": baselines.pin("baselinesAreExactWhereTheyTouchTheSpectrum", "X = 1 + sin((1:20).' * (1:23) / 7) + (1:20).' / 9;",
+                                    "testCase.verifyEqual(Z(:, [1 end]), zeros(20, 2));", "expected = X(:, 12) - (X(:, 1) + X(:, end)) / 2;",
+                                    "testCase.verifyEqual(Z(:, 12), expected, AbsTol=1e-14);", "anchors = [1 8 15 23];",
+                                    "testCase.verifyEqual(Z(:, anchors), zeros(20, 4));", "Z = fitTransform(patworks.preprocessing.SNIPBaseline(Transform=\"lls\"), X);"),
+            "X": raised.tolist(),
+            "steps": [{"step": {"step": "LinearBaseline"}, "zeros": [0, 22]},
+                      {"step": {"step": "SplineBaseline", "Indices": [0, 7, 14, 22]}, "zeros": [0, 7, 14, 22]},
+                      {"step": {"step": "SNIPBaseline", "Transform": "lls"}, "zeros": [0, 22]}],
+            "middle": 11, "expected": (raised[:, 11] - (raised[:, 0] + raised[:, -1]) / 2).tolist(), "absTol": 1e-14,
+        },
+    }
     out = {
         "_comment": f"Generated by tools/extract_constant_fixtures.py from PATworks {COMMIT}; do not edit.",
         "data": data, "columnSD": column_sd, "regression": regression, "leastSquares": least_squares,
-        "scalers": scalers, "simca": simca, "pls": partial, "simpls": simpls,
+        "scalers": scalers, "simca": simca, "pls": partial, "simpls": simpls, "zeros": zeros,
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/constant_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")) + "\n")

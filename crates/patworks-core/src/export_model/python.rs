@@ -28,6 +28,15 @@ def _finite(f):
 
 pub const IMPUTER_NOTE: &str = " NaN marks a missing channel; the fitted imputer fills it.";
 
+/// The engine's rule (snv.rs `constant_to_rounding`), PATworks' `_flat`: such
+/// a spectrum has a derivative of exactly 0.
+pub const CONSTANT: &str = r#"
+def _constant(values):
+    # Constant up to the rounding of its own values.
+    lo, hi = min(values), max(values)
+    return hi - lo <= len(values)*2.220446049250313e-16*max(abs(lo), abs(hi))
+"#;
+
 /// The engine's rule (snv.rs `flat_rows`), used before SNV and MSC.
 pub const FLAT: &str = r#"
 def _flat(row, dif):
@@ -52,6 +61,9 @@ def _snv(row):
 
 pub const WINDOW: &str = r#"
 def _window(x, idx, kernel, edges):
+    if 0 not in idx and _constant(x):
+        # Smoothing weights sum to 1, derivative weights to 0.
+        return [x[0]*round(math.fsum(kernel))]*(len(idx) - len(kernel) + 1)
     w = len(kernel)
     padded = [0.0 if i == 0 else x[i-1] for i in idx]
     n = len(idx) - w + 1

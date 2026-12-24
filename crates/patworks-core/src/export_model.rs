@@ -27,6 +27,7 @@ use crate::matrix::Mat;
 use crate::outliers::{check_confidence, linear_percentile, Latent};
 use crate::pls::Pls;
 use crate::preprocess::portable::{invalid, Stage};
+use crate::snv::constant_to_rounding;
 use crate::svd::svd_econ;
 
 /// The model at the end of an exported pipeline.
@@ -448,6 +449,11 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
             deviation.iter().map(|v| v / sd).collect()
         }
         Stage::Select(columns) => return Some(columns.iter().map(|&j| x[j]).collect()),
+        Stage::Zero(columns) => {
+            let mut out = x.to_vec();
+            columns.iter().for_each(|&j| out[j] = 0.0);
+            return Some(out);
+        }
         Stage::Scale { center, scale } => x
             .iter()
             .zip(center)
@@ -469,6 +475,10 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
         } => {
             let w = kernel.len();
             let half = edges.len() / (2 * w);
+            if !indices.contains(&0) && constant_to_rounding(x) {
+                // Smoothing weights sum to 1, derivative weights to 0.
+                return Some(vec![x[0] * sum(kernel.iter().copied()).round(); p]);
+            }
             let padded: Vec<f64> = indices
                 .iter()
                 .map(|&i| if i == 0 { 0.0 } else { x[i - 1] })
@@ -525,7 +535,7 @@ impl Program {
         for (k, stage) in stages.iter().enumerate() {
             let fits = match stage {
                 Stage::Snv => true,
-                Stage::Select(c) => c.iter().all(|&j| j < p),
+                Stage::Select(c) | Stage::Zero(c) => c.iter().all(|&j| j < p),
                 Stage::Scale { center, scale } => center.len() == p && scale.len() == p,
                 Stage::Impute(fill) => fill.len() == p && k == 0,
                 Stage::Window {
@@ -711,7 +721,10 @@ impl Program {
         let mut columns: Vec<usize> = (0..self.width).collect();
         let mut clean = raw.to_vec();
         let mut moved = vec![clean.clone(); 8];
+        // The number of the step: a Zero stage belongs to the step before it.
+        let mut step = 0;
         for (k, stage) in self.stages.iter().enumerate() {
+            step += usize::from(!matches!(stage, Stage::Zero(_)));
             if let Stage::Select(kept) = stage {
                 columns = kept.iter().map(|&j| columns[j]).collect();
             }
@@ -730,10 +743,10 @@ impl Program {
                     let place = if k + 2 == count {
                         "the scaling inside the model".to_string()
                     } else {
-                        format!("step {} (a scaler)", k + 1)
+                        format!("step {step} (a scaler)")
                     };
                     return format!(
-                        "The cause is variable {} (0-based column of the spectrum): after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (paddingMode \"mirror\" makes a derivative zero at both ends: use another).",
+                        "The cause is variable {} (0-based column of the spectrum): after the steps before it, it is constant to rounding in the calibration rows, and {place} divides it by {:.1e}, which turns that rounding into a full-size variable. Remove the variable with a selector before the scaling, or avoid what makes it constant (a derivative where every spectrum is flat, for example).",
                         columns[at], scale[at]
                     );
                 }
@@ -745,8 +758,7 @@ impl Program {
                 .collect();
             let (Some(next), Some(rows)) = (next, rows) else {
                 return format!(
-                    "Step {} refuses this row once its values are rounded: the row is flat to rounding.",
-                    k + 1
+                    "Step {step} refuses this row once its values are rounded: the row is flat to rounding."
                 );
             };
             (clean, moved) = (next, rows);
@@ -791,13 +803,17 @@ impl Program {
             .replace("@WIDTH@", &self.width.to_string());
         let snv = has(|s| matches!(s, Stage::Snv));
         let scatter = has(|s| matches!(s, Stage::Scatter { .. }));
+        let window = has(|s| matches!(s, Stage::Window { .. }));
+        if window {
+            out += python::CONSTANT;
+        }
         if snv || scatter {
             out += python::FLAT;
         }
         if snv {
             out += python::SNV;
         }
-        if has(|s| matches!(s, Stage::Window { .. })) {
+        if window {
             out += python::WINDOW;
         }
         if scatter {
@@ -815,6 +831,10 @@ impl Program {
                 Stage::Select(columns) => {
                     constant("KEEP", whole_list(columns));
                     format!("    x = [x[i] for i in {tag}_KEEP]\n")
+                }
+                Stage::Zero(columns) => {
+                    constant("ZERO", whole_list(columns));
+                    format!("    for i in {tag}_ZERO:\n        x[i] = 0.0\n")
                 }
                 Stage::Scale { center, scale } => {
                     constant("OFFSET", list(center));

@@ -2829,7 +2829,26 @@ every group. `standardScale()` keeps scikit-learn's test, which found these
 channels already.
 
 This finds only columns whose values are equal. A step that leaves rounding
-error there (a different 10⁻¹⁶ in each row) leaves a column that varies.
+error there (a different 10⁻¹⁶ in each row) leaves a column that varies. So
+what a step makes 0 by definition is now exactly 0, as in PATworks 1.2.0:
+
+- the first and last channel after `linearBaseline()`, the anchors of
+  `splineBaseline()`, and with `snipBaseline({ transform: "lls" })` every
+  point that was never clipped (always the two ends);
+- the ends of an odd derivative (`savgol()`, `norrisWilliams()`) where the
+  padding mirrors the spectrum: both with `mirror` and an odd kernel, the last
+  with `reflect` and an even one;
+- the derivative of a constant spectrum, except with `paddingMode:
+  "constant"`, which puts zeros beside it. SNV or MSC then refuses that
+  spectrum as flat; with `interp` it used to get a prediction made of
+  rounding.
+
+On the page this changes a linear baseline followed by Autoscale: its last
+channel was a predictor made of rounding (beer, 5 latent variables: RMSEP
+1.2218 before, 1.2146 now; RMSECV 1.1113 and 1.1052). One case stays, in
+PATworks too: a stretch where every spectrum is flat, each at a level of its
+own. Its derivative is about 10⁻¹⁶ and differs from row to row, so
+Autoscale gives it full weight.
 
 SIMPLS measures its deflation against the loading itself, no longer against
 1: predictors in units below about 10⁻¹⁶ gave the first component again and
@@ -6788,11 +6807,11 @@ cause it:
   SNV, then MLR gives coefficients near 1e14 and predictions that two correct
   programs round 0.4 apart, while SNV first and then the six channels is
   exported.
-- A scaler on a variable that is constant to rounding. The first derivative
-  with `paddingMode: "mirror"` is zero at both ends; StandardScaler divides
-  what rounding leaves there (1e-17 on beer) by its own size, and the beer
-  predictions then differ by up to 0.03. The message names the variable. Use
-  another padding mode, or select that variable away before the scaler.
+- A scaler on a variable that is constant to rounding, such as the derivative
+  where every spectrum is flat, each at a level of its own: StandardScaler
+  divides what rounding leaves there (about 1e-16) by its own size. The
+  message names the variable. Select it away before the scaler. (The ends of a
+  mirrored derivative are exactly 0, here and in the exported source.)
 - A small signal on a baseline of about 1e5 or more, before steps that round
   each variable on its own. Subtract the baseline before fitting.
 
@@ -7369,6 +7388,9 @@ node tools/check_glucose.mjs
   calibration rows of every scaled model and scaler and compares it with the
   result without them, PATworks' tests (`constant_patworks.json`) and NumPy
   (`constant_reference.json`), also in folds, a grid search and a bootstrap.
+  It also looks for exact zeros where a derivative or a baseline is 0 by
+  definition, compares these steps with SciPy, and runs 480 preprocessing
+  chains of the page on beer: none may leave a channel of rounding.
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -8648,10 +8670,11 @@ identifiers. Indices and fold numbers are 0-based.
     `confidence` x (n - 1) is a whole number (n = 21, 41, ... at 0.95).
   - A model whose exported arithmetic does not reproduce the engine on the
     unprocessed calibration rows, or whose steps or coefficients amplify
-    rounding beyond 1e-10 + 1e-10 relative (a scaler on a mirrored
-    derivative, for example), is refused, and so is a bundle whose probes'
-    prediction, T², Q or leverage `verify.py` would reject. PATworks exports
-    both without a check, so its source can predict differently.
+    rounding beyond 1e-10 + 1e-10 relative (a scaler on the derivative of a
+    stretch that is flat in every spectrum, for example), is refused, and so
+    is a bundle whose probes' prediction, T², Q or leverage `verify.py` would
+    reject. PATworks exports both without a check, so its source can predict
+    differently.
   - GroupCenter "centroid", VastScaler and BlockScaler are exported as the
     linear maps they are at prediction.
 <!-- wave 9 export: end -->
@@ -8909,11 +8932,13 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/extract_missing_fixtures.py`. Both are read by the engine's tests and by
   `tools/check_missing.mjs`.
 - `crates/patworks-core/tests/fixtures/constant_patworks.json` is transcribed
-  from PATworks b882c28 (ConstantChannelScalingTest, PLSModelTest) by
-  `tools/extract_constant_fixtures.py`, and `constant_reference.json` beside it
-  is written by `tools/make_constant_reference.py` (NumPy, from the
-  definitions, with exact zeros for the centred constant channels). Both are
-  read by the engine's tests and by `tools/check_constant.mjs`.
+  from PATworks b882c28 (ConstantChannelScalingTest, PLSModelTest, FiltersTest,
+  RemainingBaselineTest) by `tools/extract_constant_fixtures.py`, and
+  `constant_reference.json` beside it is written by
+  `tools/make_constant_reference.py` (NumPy and SciPy, from the definitions,
+  with exact zeros for the centred constant channels and where a derivative or
+  a baseline is 0). Both are read by the engine's tests and by
+  `tools/check_constant.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
   beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a
   fixed-seed generator (`tools/make_saved_analyses.mjs`); `index.json` gives each file's commit.

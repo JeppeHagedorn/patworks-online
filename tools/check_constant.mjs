@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Channels that repeat one value, through the public API (web/patworks.js) on
-// the built WebAssembly modules: they get scale 1 and change nothing.
+// the built WebAssembly modules: they get scale 1 and change nothing. And
+// channels that a derivative or a baseline makes 0 by definition: they are
+// exactly 0, so no scaler makes a predictor of the rounding there.
 //
 // The mean of repeated decimals is off by rounding, so their computed standard
 // deviation is about 1e-14 or 1e-13 and not 0. Divided by it, a new row that
@@ -17,6 +19,10 @@
 //    and GroupCenter.
 // 3. The routes that refit: cross-validation, searches, the bootstrap and the
 //    comparison of all four PLS algorithms.
+// 4. Exact zeros: PATworks' FiltersTest and RemainingBaselineTest, SciPy, the
+//    beer errors of a linear baseline before autoscaling (NumPy), and every
+//    chain of the page's preprocessing on beer: none may leave a channel of
+//    rounding to an autoscaler.
 //
 //   node tools/check_constant.mjs
 //
@@ -25,6 +31,7 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { parsePreprocess, preprocessCalls } from "../web/analysis.js";
 import * as pw from "../web/patworks.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -259,5 +266,61 @@ console.log("Routes that refit in folds and resamples");
   close("bootstrapPLS: the intervals of the coefficients", intervals(e), intervals(c), 1e-8);
 }
 
-console.log(failures ? `\n${failures} of ${count} checks failed.` : `\nConstant channels: ${count} checks passed.`);
+// ------------------------------------------------------------------ 4: exact zeros
+console.log("Zero by definition: derivatives and baselines");
+{
+  const run = async ({ step, ...options }, rows) => {
+    const { X, rows: n } = await (await pw.fitSteps([pw.step(step, options)], data(rows))).transform(data(rows));
+    return Array.from({ length: n }, (_, i) => Array.from(X.subarray((i * X.length) / n, ((i + 1) * X.length) / n)));
+  };
+  const name = ({ step, ...options }) => `${step} ${Object.values(options).join(" ")}`;
+  const { mirrored, constants, baselines } = patworks.zeros;
+  const zero = (Z, columns) => Z.every((r) => columns.every((j) => r[j] === 0));
+  for (const step of mirrored.steps) check(`${name(step)}: both ends exactly 0`, zero(await run(step, mirrored.X), mirrored.ends));
+  check(`${name(mirrored.even)}: the last channel exactly 0`, zero(await run(mirrored.even, mirrored.X), mirrored.evenEnds));
+  for (const step of constants.steps) {
+    const Z = await run(step, constants.X);
+    check(`${name(step)}: a constant spectrum gives exactly 0`, constants.rows.every((i) => Z[i].every((v) => v === 0)) && Z[4].some((v) => Math.abs(v) > (step.step === "SavGol" ? constants.atLeast : 0)));
+  }
+  const { step, width, at, expected, absTol } = constants.zeroPadding;
+  const [ones] = await run(step, [column(width, 1)]);
+  close("... but not beside padding with zeros", at.map((j) => ones[j]), expected, absTol);
+  for (const { step: s, zeros } of baselines.steps) check(`${name(s)}: exactly 0 where the baseline touches`, zero(await run(s, baselines.X), zeros));
+  let largest = 0;
+  for (const c of numpy.zeros) largest = Math.max(largest, apart((await run(c.step, patworks.zeros[c.case].X)).slice(0, 6).flat(), c.expected.flat()));
+  check(`${numpy.zeros.length} steps against SciPy (${largest.toExponential(1)})`, largest <= 1e-12);
+}
+{
+  const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")));
+  const [cal, test] = [beer.role("calibration"), beer.role("test")];
+  const steps = (token) => preprocessCalls(token).map(({ fn, options }) => (options ? pw[fn](options) : pw[fn]()));
+  for (const { chain, model, components, rmsep, rmsecv } of numpy.beer) {
+    const make = () => pw.pipeline(...steps(chain), pw[model]({ components }));
+    const { rmse } = await (await make().fit(cal)).score(test);
+    const cv = await pw.crossValidate(make(), cal, { method: "venetian", folds: 5 });
+    close(`beer, ${chain}, ${model} ${components}: RMSEP ${rmsep.toFixed(4)} and RMSECV ${rmsecv.toFixed(4)} from NumPy`, [rmse, cv.rmse], [rmsep, rmsecv], 1e-9);
+  }
+  // Every chain of a baseline, a scatter correction and a filter before Autoscale.
+  const baseline = ["", "linear", "rubberband", "detrend(1)", "detrend(2)", "asls(1e5,0.01)"];
+  const scatter = ["", "snv", "msc", "emsc(2)", "rnv(25)", "band(1100,1300)", "peak(1200)", "vector(2)", "range(minmax)", "range(max)"];
+  const filter = ["", "sg(15,2,0)", "sg(15,2,1)", "sg(15,2,2)", "nw(5,3,1)", "nw(5,3,2)", "whittaker(1e3)", "mean(5)"];
+  let [chains, exact, noise] = [0, 0, []];
+  for (const b of baseline) for (const s of scatter) for (const f of filter) {
+    const token = [b, s, f].filter(Boolean).join(">") || "none";
+    if (parsePreprocess(token) === null) throw new Error(`not a chain of the page: ${token}`);
+    const { X } = token === "none" ? cal : await (await pw.fitSteps(steps(token), cal)).transform(cal);
+    chains++;
+    const sds = Array.from({ length: cal.cols }, (_, j) => {
+      const values = Array.from({ length: cal.rows }, (_, i) => X[i * cal.cols + j]);
+      const mean = values.reduce((a, v) => a + v, 0) / cal.rows;
+      return values.every((v) => v === values[0]) ? 0 : Math.sqrt(values.reduce((a, v) => a + (v - mean) ** 2, 0) / (cal.rows - 1));
+    });
+    const top = Math.max(...sds);
+    if (sds.some((sd) => sd === 0)) exact++;
+    if (sds.some((sd) => sd > 0 && sd < 1e-11 * top)) noise.push(token);
+  }
+  check(`beer: ${chains} chains leave no channel of rounding before Autoscale (${exact} have a constant one)`, chains === 480 && exact > 0 && noise.length === 0, noise.join(", "));
+}
+
+console.log(failures ? `\n${failures} of ${count} checks failed.` : `\nConstant channels and exact zeros: ${count} checks passed.`);
 process.exit(failures ? 1 : 0);

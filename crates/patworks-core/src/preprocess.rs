@@ -2780,6 +2780,7 @@ impl Fitted {
                 let left = (kernel.len() - 1) / 2;
                 let right = kernel.len() - left - 1;
                 correlate_rows(x, &mut out, &flipped, left, right, *padding);
+                derivative_zeros(x, &mut out, kernel, *padding);
             }
             (Step::MeanFilter { window, padding }, _) => {
                 let kernel = vec![1.0 / *window as f64; *window];
@@ -2833,6 +2834,10 @@ impl Fitted {
                     for (v, f) in row.iter_mut().zip(&fraction) {
                         *v -= first + (last - first) * f;
                     }
+                    // The line passes through both ends. Rounding there would
+                    // become a predictor when a later step scales it.
+                    row[0] = 0.0;
+                    row[p - 1] = 0.0;
                 }
             }
             (Step::VectorNormalizer { l_norm }, _) => {
@@ -3276,6 +3281,43 @@ fn factorial(k: usize) -> f64 {
     (1..=k).map(|v| v as f64).product()
 }
 
+/// Where the filter `kernel` gives 0 for every spectrum, in exact arithmetic
+/// (PATworks `derivativeZeros`): the output channels, and whether a constant
+/// spectrum gives 0 everywhere.
+///
+/// An odd derivative vanishes where the padding reflects the spectrum about
+/// the point at which it is evaluated: both ends with `mirror` and an odd
+/// kernel, the last channel with `reflect` and an even one (which evaluates
+/// half a channel to the right). A constant spectrum has no derivative, unless
+/// the padding puts zeros beside it.
+fn zeros_of(kernel: &[f64], padding: Padding, p: usize) -> (Vec<usize>, bool) {
+    let tolerance = 1e-8 * kernel.iter().map(|h| h.abs()).sum::<f64>();
+    let constants = padding != Padding::Constant && kernel.iter().sum::<f64>().abs() <= tolerance;
+    let mirrored = kernel.iter().zip(kernel.iter().rev());
+    let odd = mirrored.map(|(a, b)| (a + b).abs()).sum::<f64>() <= tolerance;
+    let ends = match (padding, kernel.len() % 2) {
+        (Padding::Mirror, 1) if odd => vec![0, p - 1],
+        (Padding::Reflect, 0) if odd => vec![p - 1],
+        _ => vec![],
+    };
+    (ends, constants)
+}
+
+/// Set what [`zeros_of`] names in `out`, the filtered rows of `x`, to exactly
+/// 0. As a sum of products it is about 1e-17, which scaling each channel to
+/// unit variance turns into a predictor, and SNV into a spectrum.
+fn derivative_zeros(x: &Mat, out: &mut Mat, kernel: &[f64], padding: Padding) {
+    let (ends, constants) = zeros_of(kernel, padding, x.cols);
+    for i in 0..x.rows {
+        let flat = constants && crate::snv::constant_to_rounding(x.row(i));
+        let row = out.row_mut(i);
+        if flat {
+            row.fill(0.0);
+        }
+        ends.iter().for_each(|&j| row[j] = 0.0);
+    }
+}
+
 fn savgol_rows(
     x: &Mat,
     h: &[f64],
@@ -3332,6 +3374,7 @@ fn savgol_rows(
             }
         }
     }
+    derivative_zeros(x, &mut out, h, padding);
     out
 }
 

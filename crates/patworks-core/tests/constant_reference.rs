@@ -1,6 +1,8 @@
-//! Channels that repeat one value, in every scaled model: PATworks' tests of
-//! 1.2.0 (`constant_patworks.json`, tools/extract_constant_fixtures.py:
-//! ConstantChannelScalingTest and PLSModelTest) and NumPy numbers that never
+//! Channels that repeat one value, in every scaled model, and channels that a
+//! derivative or a baseline makes exactly 0: PATworks' tests of 1.2.0
+//! (`constant_patworks.json`, tools/extract_constant_fixtures.py:
+//! ConstantChannelScalingTest, PLSModelTest, FiltersTest and
+//! RemainingBaselineTest) and NumPy numbers that never
 //! round a constant channel's mean (`constant_reference.json`,
 //! tools/make_constant_reference.py). The same cases run through the public
 //! API in tools/check_constant.mjs.
@@ -28,6 +30,7 @@ use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
 use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
 use patworks_core::regressors::sbc::{Sbc, SbcOptions};
 use patworks_core::simca::{Simca, SimcaOptions};
+use patworks_core::supervised_pipeline::Chain;
 use patworks_core::transfer::{SstOptions, Transfer};
 use patworks_core::Mat;
 
@@ -524,4 +527,99 @@ fn group_center_gives_a_channel_constant_within_groups_scale_one() {
     let scale = vector(&reference, "groupCenter.scale");
     close("pooled scale", &m.scale, &scale, 1e-12);
     assert_eq!(m.scale[s.x.cols..], vec![1.0; s.dead.len()]);
+}
+
+/// One step, fitted on the rows it transforms.
+fn apply(step: &Value, x: &Mat) -> Mat {
+    let chain = Chain::from_json(&Value::Array(vec![step.clone()])).unwrap();
+    let y = vec![0.0; x.rows];
+    let (fitted, out) = chain.fit_transform(x, &y, None).unwrap();
+    assert_eq!(fitted.transform(x).unwrap().data, out.data);
+    out
+}
+
+#[test]
+fn derivatives_are_exactly_zero_where_they_are_zero_by_definition() {
+    let f = load("constant_patworks.json");
+    // At the ends that the padding mirrors.
+    let x = matrix(&f, "zeros.mirrored.X");
+    let least = number(&f, "zeros.mirrored.atLeast");
+    let largest = |z: &Mat, j: usize| z.column(j).iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    for step in at(&f, "zeros.mirrored.steps").as_array().unwrap() {
+        let z = apply(step, &x);
+        for j in 0..z.cols {
+            if j == 0 || j == z.cols - 1 {
+                assert_eq!(largest(&z, j), 0.0, "{} channel {j}", step.to_json());
+            } else {
+                assert!(largest(&z, j) > least, "{} channel {j}", step.to_json());
+            }
+        }
+        let scaler = Step::from_json(&Value::parse(r#"{"step":"StandardScaler"}"#).unwrap());
+        let scaled = scaler.unwrap().fit(&z, None).unwrap().transform(&z).unwrap();
+        assert_eq!((largest(&scaled, 0), largest(&scaled, z.cols - 1)), (0.0, 0.0));
+    }
+    let z = apply(at(&f, "zeros.mirrored.even"), &x);
+    assert_eq!(largest(&z, z.cols - 1), 0.0);
+    assert!(largest(&z, 0) > least);
+    // Across samples the first and the last row are the ends.
+    let across = r#"{"step":"SavGol","window":5,"polyOrder":3,"derivative":1,"paddingMode":"mirror","dimension":1}"#;
+    let z = apply(&Value::parse(across).unwrap(), &x);
+    assert!([0, 19].iter().all(|&i| z.row(i).iter().all(|v| *v == 0.0)));
+    assert!(z.row(1).iter().any(|v| v.abs() > least));
+    // Of a constant spectrum, also with rounding on it.
+    let x = matrix(&f, "zeros.constants.X");
+    let least = number(&f, "zeros.constants.atLeast");
+    for step in at(&f, "zeros.constants.steps").as_array().unwrap() {
+        let z = apply(step, &x);
+        for i in 0..4 {
+            assert!(z.row(i).iter().all(|v| *v == 0.0), "{} row {i}", step.to_json());
+        }
+        // PATworks asks it of SavGol only; of all of them, that the rule stops there.
+        let floor = if step.to_json().contains("SavGol") { least } else { 0.0 };
+        assert!(z.row(4).iter().any(|v| v.abs() > floor), "{}", step.to_json());
+    }
+    // Not where the padding puts zeros beside it.
+    let case = at(&f, "zeros.constants.zeroPadding");
+    let width = number(case, "width") as usize;
+    let z = apply(at(case, "step"), &Mat::new(1, width, vec![1.0; width]).unwrap());
+    let own: Vec<f64> = vector(case, "at").iter().map(|j| z.data[*j as usize]).collect();
+    close("zero padding", &own, &vector(case, "expected"), number(case, "absTol"));
+}
+
+#[test]
+fn baselines_are_exact_where_they_touch_the_spectrum() {
+    let f = load("constant_patworks.json");
+    let x = matrix(&f, "zeros.baselines.X");
+    for case in at(&f, "zeros.baselines.steps").as_array().unwrap() {
+        let z = apply(at(case, "step"), &x);
+        for j in vector(case, "zeros") {
+            let column = z.column(j as usize);
+            assert!(column.iter().all(|v| *v == 0.0), "{} {j}", case.to_json());
+        }
+        if case.to_json().contains("LinearBaseline") {
+            let middle = z.column(number(&f, "zeros.baselines.middle") as usize);
+            let expected = vector(&f, "zeros.baselines.expected");
+            close("the middle", &middle, &expected, number(&f, "zeros.baselines.absTol"));
+        }
+    }
+}
+
+#[test]
+fn derivatives_and_baselines_against_numpy() {
+    let (f, reference) = (load("constant_patworks.json"), load("constant_reference.json"));
+    let cases = at(&reference, "zeros").as_array().unwrap();
+    assert_eq!(cases.len(), 17);
+    for case in cases {
+        let name = at(case, "case").as_str().unwrap();
+        let x = matrix(&f, &format!("zeros.{name}.X"));
+        let z = apply(at(case, "step"), &x);
+        let expected = matrix(case, "expected");
+        assert_eq!(z.cols, expected.cols);
+        for i in 0..expected.rows {
+            // Values near 1 (the constant 1e5 gives exact zeros), third
+            // derivatives and a cubic spline of 23 channels: a few eps times
+            // sums of at most 1e2 terms.
+            close(&at(case, "step").to_json(), z.row(i), expected.row(i), 1e-12);
+        }
+    }
 }

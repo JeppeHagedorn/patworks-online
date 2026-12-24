@@ -23969,8 +23969,8 @@ function withExportProgram(fitted, stages, calibration, own, confidence, probes,
  * arithmetic does not give the engine's predictions of the calibration rows
  * within 1e-10 + 1e-10 relative, or in which rounding alone could move a
  * prediction further: MLR on variables that are collinear after SNV or MSC,
- * a scaler on a variable that is constant to rounding (the ends of a
- * mirrored derivative), a small signal on a very large baseline. The whole
+ * a scaler on a variable that is constant to rounding (the derivative where
+ * every spectrum is flat), a small signal on a very large baseline. The whole
  * program is run for this on the unprocessed rows of the fit, which must not
  * have been edited since; with calibration, assess() too.
  *

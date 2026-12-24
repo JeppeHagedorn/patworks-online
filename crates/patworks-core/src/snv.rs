@@ -32,6 +32,22 @@ pub fn snv(x: &Mat) -> Result<Mat> {
     Ok(out)
 }
 
+/// `flatRows` of PATworks: is the range of `values` at most `p * eps` times
+/// their largest absolute value? A constant spectrum is, also with the
+/// rounding a smoothing step leaves on it. Not one with a value that is not
+/// finite.
+pub(crate) fn constant_to_rounding(values: &[f64]) -> bool {
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for v in values {
+        if !v.is_finite() {
+            return false;
+        }
+        low = low.min(*v);
+        high = high.max(*v);
+    }
+    high - low <= values.len() as f64 * f64::EPSILON * low.abs().max(high.abs())
+}
+
 /// Rows whose spread is numerically zero: population standard deviation at
 /// most `1e-12` times the largest absolute value in the row (or exactly zero).
 ///

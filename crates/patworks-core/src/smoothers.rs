@@ -3019,9 +3019,13 @@ impl FittedSmoother {
                     let row = x.row(i);
                     let ys: Vec<f64> = indices.iter().map(|&k| row[k]).collect();
                     spline_eval(&xs, &ys, &all, &mut baseline);
-                    for (v, b) in z.row_mut(i).iter_mut().zip(&baseline) {
+                    let out = z.row_mut(i);
+                    for (v, b) in out.iter_mut().zip(&baseline) {
                         *v -= b;
                     }
+                    // The spline passes through its anchors: exactly 0 there,
+                    // or a later scaler makes a predictor of the rounding.
+                    indices.iter().for_each(|&k| out[k] = 0.0);
                 }
                 z
             }
@@ -3071,6 +3075,11 @@ impl FittedSmoother {
                 for i in 0..n {
                     let row = x.row(i);
                     let out = z.row_mut(i);
+                    if crate::snv::constant_to_rounding(row) {
+                        // The derivative of a constant is 0, not rounding.
+                        out[offset..offset + valid].fill(0.0);
+                        continue;
+                    }
                     for j in 0..valid {
                         out[offset + j] = coefficients
                             .iter()
@@ -3216,6 +3225,7 @@ impl FittedSmoother {
                     } else {
                         row.to_vec()
                     };
+                    let start = lls.then(|| v.clone());
                     for &k in &widths {
                         if 2 * k >= p {
                             continue;
@@ -3225,10 +3235,17 @@ impl FittedSmoother {
                             v[j] = old[j].min((old[j - k] + old[j + k]) / 2.0);
                         }
                     }
-                    if *lls {
-                        for (value, original) in v.iter_mut().zip(row) {
-                            let e = ((*value).exp() - 1.0).exp() - 1.0;
-                            *value = (e * e - 1.0).min(*original);
+                    if let Some(start) = &start {
+                        for ((value, original), s) in v.iter_mut().zip(row).zip(start) {
+                            // A value that was never clipped (always the two
+                            // ends) is its own baseline: the way there and
+                            // back would leave rounding.
+                            *value = if value == s {
+                                *original
+                            } else {
+                                let e = ((*value).exp() - 1.0).exp() - 1.0;
+                                (e * e - 1.0).min(*original)
+                            };
                         }
                     }
                     b.row_mut(i).copy_from_slice(&v);

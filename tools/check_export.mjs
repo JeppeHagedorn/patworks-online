@@ -407,13 +407,12 @@ console.log("Only what computes what the engine computes is exported");
   await refused("six beer channels + SNV + MLR", () => pw.exportModel(after), "UNSUPPORTED_EXPORT", "patworks:io:UnsupportedExport");
   const six = await pw.pipeline(pw.snv(), channels, pw.mlr()).fit(cal);
   passes("SNV + six beer channels + MLR", (await pw.exportBundle(six, beer.role("test"))).files, ["PASS reference.tsv (20 rows)"]);
-  // A mirrored first derivative is zero at both ends up to rounding, and a
-  // scaler divides that rounding by its own size: refused by the plain call,
-  // with the variable and the step. Another padding leaves a signal there.
+  // A mirrored first derivative is exactly zero at both ends, in the engine
+  // and in Python (_S1_ZERO), so a scaler finds no rounding there to divide by.
   const beers = beer.role("test");
   const spectra = Array.from({ length: beers.rows }, (_, i) => beers.X.subarray(i * beers.cols, (i + 1) * beers.cols));
   for (const paddingMode of ["mirror", "interp"]) {
-    let [refusals, other, largest] = [0, "", 0];
+    let [other, largest] = ["", 0];
     for (const window of [7, 11, 15]) {
       for (const first of [[], [pw.snv()]]) {
         for (const model of [pw.pls({ components: 4 }), pw.pcr({ components: 4 })]) {
@@ -421,18 +420,60 @@ console.log("Only what computes what the engine computes is exported");
           try {
             const { source } = await pw.exportModel(fitted);
             const engine = await fitted.predict(beers);
+            if (source.includes(`_S${first.length + 2}_ZERO = [0, 925]`) !== (paddingMode === "mirror")) other = "the zero ends in the source";
             largest = Math.max(largest, worst(call(source, spectra.map((x) => ["predict", list(x)])).map((o) => o.value?.[0]), engine.values));
           } catch (error) {
-            const cause = `The cause is variable (0|925) .* step ${first.length + 2} \\(a scaler\\) divides it by .*paddingMode`;
-            if (error.code === "UNSUPPORTED_EXPORT" && new RegExp(cause).test(error.message) && !error.message.includes("largest coefficient")) refusals++;
-            else other = `${error.code} ${error.message}`;
+            other = `${error.code} ${error.message}`;
           }
           fitted.dispose();
         }
       }
     }
-    if (paddingMode === "mirror") check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all refused with the cause (${refusals} of 12)`, refusals === 12, other || `Python differs by ${largest.toExponential(1)} of the tolerance`);
-    else check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all exported, the test beers as the engine (${largest.toExponential(1)} of the tolerance)`, refusals === 0 && !other && largest <= 1, other);
+    check(`beer, ${paddingMode} derivative + StandardScaler + PLS or PCR: all exported, the test beers as the engine (${largest.toExponential(1)} of the tolerance)`, !other && largest <= 1, other);
+  }
+  // Where every spectrum is flat at a level of its own, the derivative is
+  // rounding that differs from row to row: a scaler divides that by its own
+  // size, and the plain call refuses with the variable and the step.
+  {
+    const clipped = cal.X.slice();
+    for (let i = 0; i < cal.rows; i++) clipped.fill(1.1 + 0.137 * i, i * cal.cols + 400, i * cal.cols + 440);
+    let [refusals, other] = [0, ""];
+    for (const window of [7, 11, 15]) {
+      for (const model of [pw.pls({ components: 4 }), pw.pcr({ components: 4 })]) {
+        const fitted = await pw.pipeline(pw.savgol({ window, polyOrder: 2, derivative: 1 }), pw.standardScale(), model).fit(new pw.Dataset({ ...cal, X: clipped }));
+        const error = await pw.exportModel(fitted).then(() => null, (e) => e);
+        const cause = /The cause is variable 4[0-3]\d .* step 2 \(a scaler\) divides it by .*where every spectrum is flat/;
+        if (error?.code === "UNSUPPORTED_EXPORT" && cause.test(error.message) && !error.message.includes("largest coefficient")) refusals++;
+        else other = error ? `${error.code} ${error.message}` : "accepted";
+        fitted.dispose();
+      }
+    }
+    check(`beer with a flat stretch, derivative + StandardScaler + PLS or PCR: all refused with the cause (${refusals} of 6)`, refusals === 6, other);
+  }
+  // A flat scan has no derivative, whatever its level: the engine and the
+  // exported program refuse it before SNV or MSC. Padding with zeros puts a
+  // step at both ends instead: there both give the same prediction.
+  {
+    const levels = [0.1, 0.3, 1.1, 2.7, 1 / 3, 1000.1, 1234.567, 65535];
+    const scans = dataset(levels.map((v) => Array(cal.cols).fill(v)), null, cal.axis, { axisName: cal.axisName, axisUnit: cal.axisUnit });
+    const filters = [
+      ...["nearest", "mirror", "wrap", "interp", "constant"].flatMap((paddingMode) => [1, 2].map((derivative) => [`savgol ${derivative}, ${paddingMode}`, paddingMode, pw.savgol({ window: 15, polyOrder: 2, derivative, paddingMode })])),
+      ...["nearest", "mirror", "reflect", "constant"].map((paddingMode) => [`norrisWilliams, ${paddingMode}`, paddingMode, pw.norrisWilliams({ window: 5, gapSize: 5, paddingMode })]),
+      ["savgol smoothing, interp", "interp", pw.savgol({ window: 15, polyOrder: 2, paddingMode: "interp" })],
+      ["meanFilter, nearest", "nearest", pw.meanFilter({ window: 5 })],
+    ];
+    for (const [name, paddingMode, filter] of filters) {
+      for (const [scatter, step] of [["SNV", pw.snv()], ["MSC", pw.msc()]]) {
+        const fitted = await pw.pipeline(filter, step, pw.pls({ components: 4 })).fit(cal);
+        const { source } = await pw.exportModel(fitted);
+        const engine = [];
+        for (let i = 0; i < levels.length; i++) engine.push(await fitted.predict(scans.take([i])).then((r) => r.values[0], (e) => e.code));
+        const own = call(source, levels.map((v) => ["predict", list(Array(cal.cols).fill(v))])).map((o) => o.value?.[0] ?? o.error);
+        if (paddingMode === "constant") check(`flat scans, ${name} + ${scatter}: both predict the same`, worst(own, engine) <= 1, JSON.stringify([engine, own]));
+        else check(`flat scans, ${name} + ${scatter}: refused by the engine and by Python at all ${levels.length} levels`, engine.every((e) => e === "FLAT_SPECTRUM") && own.every((o) => o === "ValueError"), JSON.stringify([engine, own]));
+        fitted.dispose();
+      }
+    }
   }
   // The same small signal on baselines of 10 and 1e6: what the first step
   // rounds, a later one or the coefficients amplify. New rows are compared

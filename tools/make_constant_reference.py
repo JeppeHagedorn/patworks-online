@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""NumPy reference for constant channels in scaled models and scalers.
+"""NumPy reference for constant channels in scaled models and scalers, and
+for channels that a derivative or a baseline makes 0.
 
     python3 -I tools/make_constant_reference.py
 
@@ -14,6 +15,11 @@ problem, LS-SVM by a dense solve, SIMCA and BatchMonitor by SVD, the
 transfer map by pinv), which share no code with the port; PCR and MLR are
 least squares on the SVD scores, written here.
 
+Derivatives and baselines ("zeros"): SciPy's savgol_filter and CubicSpline
+and the definitions of the others, with 0 written where the definition says
+0. "beer" holds the errors of page chains with a linear baseline before
+autoscaling, on the beer data, with the last channel exactly 0.
+
 "moved" adds to the constant channels of the new rows: a model that divides
 by a rounding SD answers with another prediction there.
 
@@ -26,6 +32,8 @@ import json
 import pathlib
 
 import numpy as np
+from scipy.interpolate import CubicSpline
+from scipy.signal import savgol_filter
 
 HERE = pathlib.Path(__file__).resolve().parent
 FIXTURES = HERE.parent / "crates/patworks-core/tests/fixtures"
@@ -43,7 +51,8 @@ classifiers = module("make_classifiers_reference")
 monitoring = module("make_monitoring_reference")
 transfer = module("make_transfer_reference")
 
-data = json.loads((FIXTURES / "constant_patworks.json").read_text())["data"]
+patworks = json.loads((FIXTURES / "constant_patworks.json").read_text())
+data = patworks["data"]
 X, y, Xnew, dead = (np.array(data[k]) for k in ("X", "y", "Xnew", "dead"))
 n, p = X.shape
 MOVED = 1e-9
@@ -192,10 +201,94 @@ residual = np.vstack([X[groups == g] - X[groups == g].mean(0) for g in (1, 2)])
 group_center = {"groups": groups.tolist(), "groupMeans": [np.concatenate([X[groups == g].mean(0), g * dead]).tolist() for g in (1, 2)],
                 "scale": np.concatenate([np.sqrt((residual ** 2).sum(0) / (n - 2)), ones]).tolist()}
 
+# ------------------------------------------------------------------ zeros by definition
+
+PAD = {"nearest": "edge", "mirror": "reflect", "reflect": "symmetric", "wrap": "wrap"}
+
+
+def filtered(A, spec):
+    """The derivative steps of the fixture, row by row, from their definitions."""
+    window, mode = spec.get("Window"), spec.get("PaddingMode", "nearest")
+    if spec["step"] == "SavGol":
+        return savgol_filter(A, window, spec["PolyOrder"], deriv=spec["Derivative"], mode=mode, axis=1)
+    if spec["step"] == "SIMCADerivative":
+        # The slope of the least-squares parabola over the window: sum t x / sum t^2.
+        t = np.arange(window) - window // 2
+        return np.lib.stride_tricks.sliding_window_view(A, window, axis=1) @ (t / (t @ t))
+    # Norris-Williams: a moving mean, then the difference across the gap over its size.
+    gap, ones = spec["GapSize"], np.full(window, 1 / window)
+    difference = np.zeros(gap)
+    if spec.get("Derivative", 1) == 1:
+        difference[[0, -1]] = 1 / gap, -1 / gap
+    else:
+        difference[[0, gap // 2, -1]] = 1 / gap, -2 / gap, 1 / gap
+    kernel = np.convolve(ones, difference)
+    left = (len(kernel) - 1) // 2
+    padded = np.pad(A, ((0, 0), (left, len(kernel) - 1 - left)), mode=PAD[mode])
+    return np.array([np.convolve(row, kernel, "valid") for row in padded])
+
+
+def corrected(A, spec):
+    """The baseline steps of the fixture."""
+    m = A.shape[1]
+    at = np.arange(m)
+    if spec["step"] == "LinearBaseline":
+        return A - (A[:, :1] + (A[:, -1:] - A[:, :1]) * at / (m - 1))
+    if spec["step"] == "SplineBaseline":
+        anchors = spec["Indices"]
+        return A - CubicSpline(anchors, A[:, anchors], axis=1, bc_type="not-a-knot")(at)
+    # SNIP on the log-log-square-root scale, widths 1 to 40 (its default) as far as they fit.
+    start = np.log(np.log(np.sqrt(A + 1) + 1) + 1)
+    v = start.copy()
+    for w in range(1, min(40, (m - 1) // 2) + 1):
+        v[:, w:m - w] = np.minimum(v[:, w:m - w], (v[:, :m - 2 * w] + v[:, 2 * w:]) / 2)
+    back = (np.exp(np.exp(v) - 1) - 1) ** 2 - 1
+    return np.where(v == start, 0, A - np.minimum(back, A))
+
+
+zero = patworks["zeros"]
+exact = []
+for case, spec, columns in [("mirrored", s, zero["mirrored"]["ends"]) for s in zero["mirrored"]["steps"]] + [
+        ("mirrored", zero["mirrored"]["even"], zero["mirrored"]["evenEnds"])] + [("constants", s, []) for s in zero["constants"]["steps"]] + [
+        ("baselines", s["step"], s["zeros"]) for s in zero["baselines"]["steps"]]:
+    A = np.array(zero[case]["X"])
+    Z = (corrected if case == "baselines" else filtered)(A, spec)
+    Z[:, columns] = 0
+    if case == "constants":
+        Z[zero[case]["rows"]] = 0
+    # The rows of constants in full; of the others the first six.
+    exact.append({"case": case, "step": spec, "expected": Z[:6].tolist()})
+
+study = json.loads((HERE.parent / "web/data/beer.json").read_text())
+Xc, Xt = (np.array(study[s]["X"], float) for s in ("calibration", "test"))
+yc, yt = (np.array(study[s]["y"], float) for s in ("calibration", "test"))
+
+
+def linear(A):
+    Z = corrected(A, {"step": "LinearBaseline"})
+    Z[:, [0, -1]] = 0
+    return Z
+
+
+def vector(A):
+    return A / np.sqrt((A ** 2).sum(1, keepdims=True))
+
+
+beer = []
+venetian = np.arange(len(yc)) % 5
+for chain, prepare in (("linear>autoscale", linear), ("linear>vector(2)>autoscale", lambda A: vector(linear(A)))):
+    A, B = prepare(Xc), prepare(Xt)
+    for name, predict, count in (("pls", pls, 3), ("pls", pls, 5), ("pcr", pcr, 5)):
+        held = np.empty(len(yc))
+        for k in range(5):
+            held[venetian == k] = predict(A[venetian != k], yc[venetian != k], A[venetian == k], count, True)
+        rms = [float(np.sqrt(np.mean(e ** 2))) for e in (predict(A, yc, B, count, True) - yt, held - yc)]
+        beer.append({"chain": chain, "model": name, "components": count, "rmsep": rms[0], "rmsecv": rms[1]})
+
 out = {
     "_comment": "Generated by tools/make_constant_reference.py (NumPy); do not edit.",
     "moved": MOVED, "regression": regression, "simca": simca, "monitor": monitor, "sbc": sbc, "sst": sst,
-    "scalers": scalers, "featureMode": feature_mode, "groupCenter": group_center,
+    "scalers": scalers, "featureMode": feature_mode, "groupCenter": group_center, "zeros": exact, "beer": beer,
 }
 target = FIXTURES / "constant_reference.json"
 target.write_text(json.dumps(out, separators=(",", ":"), allow_nan=False) + "\n")
