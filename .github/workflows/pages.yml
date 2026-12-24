@@ -217,7 +217,7 @@ jobs:
         run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
         run: node tools/check_saved_analyses.mjs
-      - name: Files and spectra that need a word of their own (later formats)
+      - name: Files and spectra that need a word of their own (later formats, hidden with other columns)
         run: node tools/check_gaps_page.mjs
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
         run: node tools/check_monitor_page.mjs

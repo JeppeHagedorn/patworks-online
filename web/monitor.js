@@ -139,7 +139,11 @@ function blindStudies() {
       splits.add(base);
     }
   }
-  return { hidden: [...hidden], splits: [...splits], recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")) };
+  // The same file with other columns chosen is a study of its own there (`~read-…`), and here it is that file: hidden while any of
+  // them is. Only now, once the split in use for each is known: a later split of another one, not hidden, would else decide.
+  const withFile = (keys_) => [...new Set([...keys_].flatMap((key) => [key, key.replace(/~read-[0-9a-f]{16}$/, "")]))];
+  // (Not in `recorded`: a record made with other columns does not say that this study was locked here.)
+  return { hidden: withFile(hidden), splits: withFile(splits), recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")) };
 }
 
 // ------------------------------------------------------------------ workers

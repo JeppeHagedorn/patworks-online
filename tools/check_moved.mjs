@@ -49,6 +49,19 @@ const SINCE = {
   writeOthersAgain: "new: was a part of roomFreed",
   roomFreed: "calls writeOthersAgain for that part",
   openAnalysisNow: "a file of format 5 or above gets a sentence of its own",
+  // A file with other columns chosen (`~read-…`) is a study of its own; hidden with some, hidden with all:
+  HIDDEN_HOW: "new: what the log then says",
+  EXPOSURE_KINDS: "has HIDDEN_HOW",
+  seenExposures: "new: the entries that say that test results were seen",
+  testSeen: "asks seenExposures",
+  familySeen: "asks seenExposures",
+  summarised: "asks seenExposures, and keeps a log that says of nothing seen",
+  fileKeyOf: "new",
+  otherReadings: "new",
+  hiddenReadings: "new",
+  fileRecordHidden: "asks the file with other columns too",
+  switchStudy: "a file whose test set is hidden with other columns opens hidden",
+  start: "a script run is logged for the file with other columns too, while they are hidden",
 };
 
 let failures = 0;

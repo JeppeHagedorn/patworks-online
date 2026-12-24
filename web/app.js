@@ -24,7 +24,7 @@ import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
 import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
-import { COPIED_BUDGET, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
+import { COPIED_BUDGET, HIDDEN_HOW, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, fileKeyOf, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, seenExposures, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
 import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
 import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, testHidden } from "./locked-model.js";
 import { ask, blindLogText, connectLogViews, kB, logCsv, removeCopiedEntries, showStorageWarning, sizeOf, summaryGain, updateBlind } from "./log-views.js";
@@ -5939,6 +5939,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   const sameDesign = keep && !resumed && !locked;
   if (!sameDesign) leaveBatchDesign();
   const reason = sameDesign && study.info.batches ? typedReason(reasonInForce()) : null;
+  const [hiddenElsewhere] = hiddenReadings(nextInfo.key); // (asked while the study left is still the one on screen)
   putStudy(next);
   study.info = nextInfo;
   putStudyDataset(dataset);
@@ -5973,6 +5974,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   const blindNow = resolveBlind(nextInfo.key, stored, record);
   state.blind = hasTest() && blindNow.blind;
   state.revealed = state.blind && blindNow.revealed;
+  // The same file with other columns chosen hides its test set: this one opens hidden too, and its log says so. (Not once it was
+  // locked itself: that is taken back only by hand.) Else choosing another column of reference values would show the test results.
+  const hides = Boolean(hiddenElsewhere) && hasTest() && !state.blind;
+  if (hides) state.blind = true;
   if (state.blind) state.audit = true; // (as at the start: also when the record is missing, or written without it)
   // Settings carried over must fit the new study: no more folds than rows.
   if (state.cvMethod !== "loo") state.folds = Math.max(2, Math.min(state.folds, study.cal.y.length));
@@ -5984,6 +5989,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   if (!hasResponse()) state.model = "plsda";
   else if (state.model === "plsda" && !state.classes) state.model = "pls";
   loadCuration();
+  if (hides) {
+    state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, stored?.exposures), how: HIDDEN_HOW, model: info().name.slice(0, 300), key: `hidden:${hiddenElsewhere}`.slice(0, 300) })];
+    oweBlind(info().key); // (stored below, with the entry)
+  }
   // A study with batches has its own design (a split of the file on screen keeps the one in use).
   if (sameDesign) carryReason(reason);
   else openBatchDesign();
@@ -6823,10 +6832,30 @@ function resumeSplitLater() {
     $("file-status").textContent = `The split chosen in this page for this file could not be shown again (${error?.message ?? error}); reload to return to it.`;
   });
 }
-/** Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record. */
+/** The other studies of a study's file, each the file with other columns chosen: their keys, with the file's own roles. */
+function otherReadings(key) {
+  const [file, own] = [fileKeyOf(key), baseKeyOf(key)];
+  const keys = new Set([file]);
+  const add = (other) => typeof other === "string" && fileKeyOf(other) === file && keys.add(baseKeyOf(other));
+  try {
+    for (let i = 0; i < localStorage.length; i++) add(/^patworks-online:(.+):logs:v4$/.exec(localStorage.key(i) ?? "")?.[1]);
+  } catch {
+    // no storage
+  }
+  for (const other of [...studyRecords.keys(), ...owedBlind.keys()]) add(other);
+  if (study?.info) add(info().key);
+  return [...keys].filter((other) => other !== own);
+}
+/** Those of them whose test set is hidden, or that of the split in use for them (then by its key). */
+const hiddenReadings = (key) => otherReadings(key).flatMap((other) => [other, activeSplit(other)?.key]).filter((other) => other && recordHidden(other));
+/**
+ * Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record; and
+ * unless it was locked here, also while it is with other columns chosen: it opens hidden then (switchStudy).
+ */
 function fileRecordHidden(baseKey) {
   if (study?.info?.key === baseKey && result) return Boolean(state.blind && !state.revealed) || heldBack();
-  return isHiddenState(resolveBlind(baseKey, readRecord(baseKey), studyRecords.get(baseKey)));
+  const own = resolveBlind(baseKey, readRecord(baseKey), studyRecords.get(baseKey));
+  return isHiddenState(own) || (!own.blind && otherReadings(baseKey).some(recordHidden));
 }
 /** A sequence number after every own curation entry of the file and its splits. */
 function familyNextSeq(baseKey) {
@@ -6847,7 +6876,7 @@ function familySeen() {
   if (readNotes(baseKey).shown.length) return true;
   return [baseKey, ...splitFamily(baseKey)].some((key) => {
     const record = readRecord(key);
-    return seenKeys.has(key) || record?.revealed === true || ownExposures(record?.exposures ?? []).length > 0 || ownExposures(studyRecords.get(key)?.exposures ?? []).length > 0;
+    return seenKeys.has(key) || record?.revealed === true || seenExposures(record?.exposures ?? []).length > 0 || seenExposures(studyRecords.get(key)?.exposures ?? []).length > 0;
   });
 }
 /** Does the blind-mode log run, for the study on screen or the same file with other roles? */
@@ -7711,8 +7740,8 @@ async function start(saved) {
           logExposure("script run while blind (a script can read test results)");
           updateBlind();
         }
-        // Other blind records a script can read: beer's (its own, and its split's), and the file's own under a split.
-        const offscreen = new Set([...hiddenBeerKeys(), ...(info().split && recordHidden(info().split.baseKey) ? [info().split.baseKey] : [])]);
+        // Other blind records a script can read: beer's (its own, and its split's), the file's own under a split, and the file's with other columns.
+        const offscreen = new Set([...hiddenBeerKeys(), ...hiddenReadings(info().key), ...(info().split && recordHidden(info().split.baseKey) ? [info().split.baseKey] : [])]);
         for (const key of offscreen) if (key !== info().key) logToBeer("script run while blind (a script can read test results)", key);
       },
     });

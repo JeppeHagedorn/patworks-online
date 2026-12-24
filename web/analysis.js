@@ -1505,13 +1505,13 @@ function noOutliers(n, others) {
   return { limits: { t2: NaN, t2Calibration: NaN, q: NaN, qChiSquare: NaN, qPercentile: NaN, dmodx: NaN }, own: none(n), other: none(others) };
 }
 
-/** A text as the start of a sentence (k-NN stays as it is). */
 /** Why a saved analysis of a later format than 4, the last one that this version reads, does not open; "" for any other file. */
 export const newerFormat = (saved, name) =>
   saved?.schema === "patworks.analysis" && Number.isSafeInteger(saved.version) && saved.version > 4
     ? `${name} was saved by a newer version of this page (format ${saved.version}). Open it with the page online, so that it updates; nothing changed.`
     : "";
 
+/** A text as the start of a sentence (k-NN stays as it is). */
 export const capitalised = (text) => (text.startsWith("k-NN") ? text : text.charAt(0).toUpperCase() + text.slice(1));
 
 function classDefinition(settings) {

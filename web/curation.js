@@ -5,7 +5,7 @@
 import { nearestIndex, keptRanges } from "./analysis.js";
 import { isPressed, released, whenReleased } from "./press.js";
 import { curationRecords, hasTest, info, operations, outdated, putOperations, refreshBusy, result, splitBusy, state, study } from "./page-state.js";
-import { MAX_ID, cleanReason, cleanTime, copiedSize, fullKeyOf, mergeCurationLogs, nextSeq, ownExposures, provenanceText, replayCuration, sameRange, secret, shortTime, signEntry } from "./log-entries.js";
+import { MAX_ID, cleanReason, cleanTime, copiedSize, fullKeyOf, mergeCurationLogs, nextSeq, provenanceText, replayCuration, sameRange, secret, seenExposures, shortTime, signEntry } from "./log-entries.js";
 import { ELSEWHERE, combine, commitNow, generations, hasLocks, heldRecord, holdRecord, holdWrites, isElsewhere, putRefusedForSpace, putUnstored, readRecord, saveLogs, unstoredOwn, withStudyLock, writeMerged } from "./records.js";
 import { heldBack, testHidden } from "./locked-model.js";
 import { curationDrawn, kB, logList, logPage, putCurationDrawn, showStorageWarning, updateBlind } from "./log-views.js";
@@ -102,7 +102,7 @@ export function loadCuration() {
  * another tab stored) has an entry? Copied entries never count. (What a
  * decision asks is familySeen: also before, and with other roles.)
  */
-export const testSeen = () => hasTest() && (!testHidden() || ownExposures().length > 0 || ownExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true);
+export const testSeen = () => hasTest() && (!testHidden() || seenExposures().length > 0 || seenExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true);
 
 const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" };
 

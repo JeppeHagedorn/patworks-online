@@ -756,6 +756,17 @@ merged, never shortened, across tabs and with the log of any saved analysis
 that is opened, and it is written into the recipe and into saved analyses.
 Opening a saved analysis while the test set is hidden keeps it hidden.
 
+A file read with other columns (another column of reference values, say) is a
+study with logs of its own: its key is the file's with `~read-` and 16 hex
+digits, before any `~split-`. (The page has no such choice yet; the rule is
+there before it.) While the test set of a file is hidden with some columns, its own
+or that of the split in use, the file opens hidden with any others too, unless it was locked
+with those, and the log says "opened with its test results hidden, as they are
+with other columns of the file". That line does not count as test results seen.
+A lock shows the results of the columns on screen only. A script run meanwhile
+is logged for all of them, as it can read the whole file, and the Monitoring
+view keeps the references of such a file hidden.
+
 A study in which a model was locked opens with that model (the one locked last)
 and its test results, and opening it adds nothing to the log; the page says when
 the model was locked. If that model cannot be built any more, because samples or
@@ -7486,7 +7497,9 @@ node tools/check_glucose.mjs
   `check_saved_analyses` take the same choice, but only the last has been run
   outside Chromium (in WebKit, by CI).
 - `tools/check_gaps_page.mjs` opens in the page what it cannot take, or takes
-  only with a word about it: a saved analysis of a format later than 4.
+  only with a word about it: a saved analysis of a format later than 4, and a
+  file whose test set is hidden with other columns chosen (the records of those
+  are put in storage by the check).
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
   `tools/fixtures/saved` (60 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds

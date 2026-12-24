@@ -663,7 +663,7 @@ function analysisSettings(saved, fileName) {
   const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
-    const words = { split: "a calibration/test split chosen in the workbench", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
+    const words = { split: "a calibration/test split chosen in the workbench", "column-choice": "the columns chosen when the spectra were opened", "filled-gaps": "its gaps filled", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
     const why = lacking.length ? `: it needs ${lacking.slice(0, 5).map((name) => (Object.hasOwn(words, name) ? words[name] : String(name).slice(0, 60))).join(", ")}` : "";
     throw fail(`${fileName} is not a saved analysis of a version this view reads${why}.`);
   }

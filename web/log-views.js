@@ -3,7 +3,7 @@
 
 import { isPressed, whenReleased } from "./press.js";
 import { curationRecords, info, outdated, result, state, study, studyRecords } from "./page-state.js";
-import { SUMMARY_HOW, baseKeyOf, copiedSize, fullKeyOf, isOwn, lockedHere, nextSeq, orderOf, provenanceText, readRaw, replayCuration, sameModelKey, secret, shortTime, signEntry } from "./log-entries.js";
+import { SUMMARY_HOW, baseKeyOf, copiedSize, fullKeyOf, isOwn, lockedHere, nextSeq, orderOf, provenanceText, readRaw, replayCuration, sameModelKey, secret, seenExposures, shortTime, signEntry } from "./log-entries.js";
 import { ELSEWHERE, NO_LOCKS, combine, failedWrites, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, isElsewhere, owedHides, owedKept, putRefusedForSpace, putRoomWanted, readRecord, refusedForSpace, roomWanted, saveNow, storageSituation, unstored, updateOutdated, withStudyLock, writeMerged, writeOthersAgain } from "./records.js";
 import { HELD_SHOWN, WHY_LONGEST, heldText, holding, keepWaiting, lockAmong, shownEntries, testHidden } from "./locked-model.js";
 import { curationKey, curationLogText, curationStatus, followLog, notStored, updateCuration } from "./curation.js";
@@ -191,17 +191,18 @@ function withModels(key, log) {
 function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = false } = {}) {
   const ownCuration = held.curation.filter(isOwn);
   const ownBlind = held.exposures.filter(isOwn);
+  const seen = seenExposures(ownBlind).length > 0; // (a log that only says that it opened hidden is short: it stays as it is)
   const now = replayCuration(held.curation, studyKey === info().key ? study.cal.ids : null);
   const top = (log) => log.reduce((m, e) => Math.max(m, orderOf(e) || 0), 0);
   const curationSummary = signEntry(
     {
       at, seq: nextSeq(held.curation), action: "summary", excluded: now.excluded, ranges: now.excludedRanges,
       covers: { seq: top(ownCuration), count: ownCuration.length }, reason: "",
-      testSeen: ownBlind.length > 0 || held.revealed === true || seenBefore(studyKey, ownCuration) || (studyKey === info().key && familySeen()), file: fileName,
+      testSeen: seen || held.revealed === true || seenBefore(studyKey, ownCuration) || (studyKey === info().key && familySeen()), file: fileName,
     },
     { studyKey },
   );
-  const blindSummary = ownBlind.length
+  const blindSummary = seen
     ? signEntry(
         {
           at, seq: nextSeq(held.exposures), how: downloaded ? "earlier entries summarised (kept in full in a downloaded log file)" : SUMMARY_HOW,
@@ -214,7 +215,7 @@ function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = fal
   if (!curationSummary?.mac || (blindSummary && !blindSummary.mac)) return null;
   return {
     ...held, generation: held.generation + 1, resetAt: at,
-    exposures: [...(keepCopied ? held.exposures.filter((e) => !isOwn(e)) : []), ...(blindSummary ? [blindSummary] : [])],
+    exposures: [...(keepCopied ? held.exposures.filter((e) => !isOwn(e)) : []), ...(blindSummary ? [blindSummary] : ownBlind)],
     // This browser's split entries stay as they are: they say which split is in use (see the split section).
     curation: [...(keepCopied ? held.curation.filter((e) => !isOwn(e)) : []), ...ownCuration.filter((e) => e.split), curationSummary],
   };
