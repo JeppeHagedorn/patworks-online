@@ -66,6 +66,13 @@ const PLACES = {
 };
 /** The name of a card for a message; in stages with its stage: "Batches in stage 3 Splits". (Under Node there is no page.) */
 export const placeOf = (card) => (globalThis.document?.documentElement.dataset.view === "stages" ? `${card} in stage ${PLACES[card]}` : card);
+/** A text that may have been written in the other view, as the one on screen says it: a stage is named where there are stages, and only there. */
+export function placedText(text) {
+  if (placeOf("Batches") === "Batches") return Object.entries(PLACES).reduce((said, [card, stage]) => said.replaceAll(`${card} in stage ${stage}`, card), text);
+  return text.replace(SENT_TO, (_, under = "", card = "Calibration and test") => under + placeOf(card));
+}
+// ("Calibration and test (which is open) now offers …": splitFileProblem() in app.js.)
+const SENT_TO = new RegExp(`\\b(?:(under )(${Object.keys(PLACES).join("|")})\\b(?! in stage )|Calibration and test(?: \\(which is open\\))?(?= now offers))`, "g");
 
 // What opening a study with batches, or one locked here, replaced, for the next study: the design in use before (`design`), and
 // the preprocessing, model and choice of components that the model it opened with brought with it

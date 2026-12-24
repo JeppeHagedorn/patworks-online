@@ -11,6 +11,7 @@
 // A stage never changes while a control is pressed (press.js), and a field
 // typed in is left first, so that its value counts.
 
+import { placedText } from "./page-state.js";
 import { whenReleased } from "./press.js";
 
 /** Every stage: its group in the list (none: not in the list), its number there, its name (in the list: a shorter one), and the question it answers. */
@@ -172,6 +173,9 @@ export function attachStages(host) {
   const openedHere = new Set(); // panels opened with a stage
   let toldAt = 0; // when the message came
   let sends = new Set(); // the stages it names that were not on screen since
+  let told = null; // the watch over it
+  let saidInPage = now === PAGE; // it came in one page, where it names none
+  const named = () => new Set(STAGES.filter((stage) => message.textContent.includes(` in stage ${listName(stage)}`)).map(({ id }) => id));
   // How far each stage was scrolled, and its settings. (Read while the address is still that of the stage: Back can scroll before it says so.)
   const at = new Map([[PAGE, scrollY]]);
   const sideAt = new Map();
@@ -189,10 +193,23 @@ export function attachStages(host) {
     if (now === "splits" && host.showSplit(true)) openedHere.add("split");
   }
 
+  /** What was written in the other view sends to a card as this one says it. (Not in a script, and not what a person wrote in a log.) */
+  function reword() {
+    const put = (from, to, key, text) => {
+      const placed = placedText(text);
+      if (placed !== text && !from.closest("pre, code, textarea, script, :is(.curation-log, .blind-status) ol")) to[key] = placed;
+    };
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) put(texts.currentNode.parentElement, texts.currentNode, "data", texts.currentNode.data);
+    for (const node of document.querySelectorAll("[data-room]")) put(node, node.dataset, "room", node.dataset.room);
+    told.takeRecords(); // (no news)
+  }
+
   function showPage() {
     delete root.dataset.view;
     delete root.dataset.stage;
     delete root.dataset.message;
+    reword();
     for (const { line, place } of lines) if (place.parentNode) place.replaceWith(line);
     for (const panel of openedHere) panel === "split" ? host.showSplit(false) : (panel.open = false);
     openedHere.clear();
@@ -205,15 +222,19 @@ export function attachStages(host) {
     const field = document.activeElement;
     if (field?.matches("input, select, textarea")) field.blur(); // (its value counts now, in every browser)
     const first = now === null;
+    const other = now === PAGE;
     now = next;
     if (next === PAGE) return showPage();
     const stage = STAGES.find(({ id }) => id === next);
-    // The message was for the stage it was said in. It stays when it sends to this one, or to one not yet on screen, or has only just come.
-    if (sends.size) root.dataset.message = ""; // (as before a visit to one page)
-    const here = sends.delete(next);
-    if (!here && !sends.size && performance.now() - toldAt > 2000) delete root.dataset.message;
     root.dataset.view = "stages";
     root.dataset.stage = next;
+    if (first || other) reword();
+    if (saidInPage) sends = named();
+    saidInPage = false;
+    // The message was for the stage it was said in. It stays when it sends to this one, or to one not yet on screen, or has only just come.
+    if (sends.size) root.dataset.message = ""; // (also after a visit to one page)
+    const here = sends.delete(next);
+    if (!here && !sends.size && performance.now() - toldAt > 2000) delete root.dataset.message;
     history.scrollRestoration = "manual";
     toStages.href = `#stage=${next}`; // (from one page back to the stage that was on screen last)
     title.textContent = stage.name;
@@ -350,11 +371,14 @@ export function attachStages(host) {
   const tell = () =>
     whenReleased(() => {
       toldAt = performance.now();
-      sends = new Set(STAGES.filter((stage) => stage.id !== now && message.textContent.includes(` in stage ${listName(stage)}`)).map(({ id }) => id));
+      sends = named();
+      sends.delete(now);
+      saidInPage = now === PAGE;
       if (now !== PAGE && message.textContent.trim()) root.dataset.message = "";
       else delete root.dataset.message;
     });
-  new MutationObserver(tell).observe(message, { childList: true, characterData: true, subtree: true });
+  told = new MutationObserver(tell);
+  told.observe(message, { childList: true, characterData: true, subtree: true });
   // (The page gets as much longer as it is high: what stands last can be scrolled above it.)
   new ResizeObserver(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px")).observe(message);
   if (now === null) tell(); // (written while this was loading)

@@ -917,6 +917,66 @@ section("where a text sends to", async () => {
   await page.context().close();
 });
 
+section("a text written in one view and read in the other", async () => {
+  const page = await opened("/?lv=4");
+  const texts = () => page.evaluate(() => {
+    const found = [];
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) if (!walk.currentNode.parentElement.closest("script, pre, textarea")) found.push(walk.currentNode.data);
+    for (const node of document.querySelectorAll("[data-room]")) found.push(node.dataset.room);
+    return found;
+  });
+  const cards = "Curation|Calibration and test|Cross-validation|Batches|Preprocessing|Latent variables|Classes";
+  const placed = async () => (await texts()).filter((text) => new RegExp(`(${cards}) in stage \\d`).test(text)).length;
+  const bare = async () => (await texts()).filter((text) => new RegExp(`\\bunder (${cards})\\b(?! in stage \\d)|which is open`).test(text));
+  const said = () => page.evaluate(() => { const line = document.getElementById("file-status"); return [!document.documentElement.dataset.stage || "message" in document.documentElement.dataset, (/[^.]* now offers/.exec(line.textContent) ?? [line.textContent])[0].trim()]; });
+  // A note on the recipe's card, the hint of the plot, and the line about a file.
+  const recipe = JSON.parse(await page.textContent("#recipe"));
+  recipe.validation = { ...recipe.validation, design: "venetian", designFolds: 5, split: "whole-batches" };
+  await page.setInputFiles("#recipe-open", { name: "whole.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(recipe)) });
+  await page.waitForFunction(() => /whole\.json/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy && !document.getElementById("recipe-card").hidden, null, { timeout: 30000 });
+  await idle(page);
+  await click(page, "drag-exclude");
+  await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
+  await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  const inPage = [await placed(), (await texts()).filter((text) => new RegExp(`\\bunder (${cards})\\b`).test(text)).length >= 2, await said()];
+  await page.waitForTimeout(2100);
+  await page.tap("#view-stages");
+  await at(page, "data");
+  const inStages = [await bare(), await placed() >= 3, await said()];
+  await page.evaluate(() => (location.hash = "stage=model"));
+  await at(page, "model");
+  const later = await said();
+  await page.tap("#view-page");
+  await at(page, null);
+  const back = [await placed(), (await said())[1]];
+  await page.tap("#view-stages");
+  await at(page, "model");
+  const again = [await bare(), await said()];
+  const SPLITS = [true, "Calibration and test in stage 3 Splits now offers"];
+  check("written in one page: it names no stage there; in stages it names them, the message stays until that one, and no stage is named in one page again", [inPage, inStages, later, back, again], [[0, true, [true, "Calibration and test (which is open) now offers"]], [[], true, SPLITS], SPLITS, [0, "Calibration and test now offers"], [[], SPLITS]]);
+  await page.tap("#status-close");
+  for (const [button, stage] of [["#view-page", null], ["#view-stages", "model"]]) (await page.tap(button), await at(page, stage));
+  check("... and closed, it does not come back with the view", (await said())[0], false);
+  // Written in stages: the hint, the note and the message, read in one page.
+  await page.setInputFiles("#analysis-open", { name: "none.json", mimeType: "application/json", buffer: Buffer.from("{}") });
+  await page.waitForFunction(() => /none\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await page.waitForTimeout(2100);
+  await page.tap("#view-page");
+  await at(page, null);
+  await page.evaluate(() => (location.hash = "stage=select"));
+  await at(page, "select");
+  check("a message that names no stage goes with the view", (await said())[0], false);
+  await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
+  await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  for (const id of ["drag-window", "drag-exclude"]) await click(page, id);
+  const written = [await bare(), await said()];
+  await page.tap("#view-page");
+  await at(page, null);
+  check("written in stages, read in one page: no text names a stage", [written, await placed(), await said()], [[[], SPLITS], 0, [true, "Calibration and test now offers"]]);
+  await page.context().close();
+});
+
 section("a message, and the red words of a split", async () => {
   const page = await openedAt("data");
   const said = () => page.evaluate(() => ("message" in document.documentElement.dataset ? document.getElementById("file-status").textContent : null));

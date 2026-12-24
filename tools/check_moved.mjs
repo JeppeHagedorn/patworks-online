@@ -168,6 +168,8 @@ const SINCE = {
   stages: "new",
   PLACES: "new: the stages of the cards that messages send to",
   placeOf: "new: the name of a card, in stages with its stage",
+  placedText: "new: a text of the other view in the words of this one",
+  SENT_TO: "new: what sends to a card, for placedText",
   CURATION_WAITS: "how the message begins: the rest names the stage of Batches",
   curationWaitsText: "new: the whole of it",
   curationWaits: "says curationWaitsText",

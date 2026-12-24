@@ -19,7 +19,7 @@
 
 import { declared, planOf as contractOf } from "./contract.js";
 import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, plainWords, preprocessAxisProblem, preprocessToken } from "./analysis.js";
-import { placeOf } from "./page-state.js";
+import { placedText, placeOf } from "./page-state.js";
 
 /** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
@@ -490,7 +490,7 @@ export function attachRecipeCard(host) {
     if (!next) return;
     title.textContent = `Recipe from ${next.name}`;
     text.textContent = next.text;
-    notes.replaceChildren(...next.notes.map((note) => line("li", { textContent: note })));
+    notes.replaceChildren(...next.notes.map((note) => line("li", { textContent: placedText(note) })));
     notes.hidden = !next.notes.length;
     for (const [element, shown] of [[state, !next.fitting], [undo, !next.fitting], [close, !next.fitting], [stop, next.fitting && host.canStop()]]) element.hidden = !shown;
     row.hidden = Boolean(next.fitting) && stop.hidden;
