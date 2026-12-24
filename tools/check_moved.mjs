@@ -96,7 +96,7 @@ const SINCE = {
   diagnosticsHost: "hands over keepRoom",
   // The page in stages:
   start: "begins with bindStages",
-  bindStages: "new: loads stages.js for an address that names a stage",
+  bindStages: "new: loads stages.js for an address that names a stage, and remembers the view chosen",
   lockSeen: "new: the lock in the log, read once",
   lockedModel: "new: which model was locked last",
   stageFacts: "new: what the list of the stages and the bar say",

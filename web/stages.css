@@ -150,4 +150,10 @@
 [data-view="stages"] .checks-card .inline select { min-width: 0; }
 #stage-nav b { font-size: clamp(11px, 3.4vw, 13px); }
 }
-@media print { #stage-nav, #model-bar, #status-close { display: none !important; } }
+/* On paper: the stage on screen, and after it the model on screen. */
+@media print {
+#stage-nav, #status-close, #bar-lock, [data-view="stages"] .file-actions { display: none !important; }
+[data-view="stages"] main .card { break-inside: avoid; }
+[data-view="stages"] #model-bar { display: flex; flex-wrap: wrap; gap: 8px 32px; align-items: baseline; border-top: 1px solid var(--axis); padding-top: 8px; break-inside: avoid; }
+#model-bar .bar-name { margin-right: 8px; }
+}

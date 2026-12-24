@@ -7597,9 +7597,19 @@ function bringUp(target) {
   if (!stages?.now()) focusLater(element);
   else if (element && !element.hidden) stages.bringUp(element);
 }
-/** The page in stages, for an address that names one: its part of the page is loaded with the first. */
+/** The page in stages, for an address that names one: its part of the page is loaded with the first. The view chosen with a button is the one the page opens in next time (boot.js). */
 function bindStages() {
   const view = document.documentElement.dataset;
+  for (const name of ["stages", "page"]) {
+    $(`view-${name}`).addEventListener("click", () => {
+      try {
+        localStorage.setItem("patworks-online:view:v1", name);
+      } catch {
+        // Storage is full or refused: the choice lasts for this visit.
+      }
+      if (name === "stages") load(); // (the address may name one already, if it could not load before)
+    });
+  }
   const named = () => location.hash.startsWith("#stage=");
   const load = () => {
     if (stages || stagesLoading || !(named() || view.view === "stages")) return;
@@ -7643,7 +7653,7 @@ function stageFacts() {
   const tiles = classMode() ? [["Bal. acc. CV", "ctile-cv-ba"], ["Bal. acc. test", "ctile-test-ba"]] : [["RMSEC", "tile-rmsec"], ["RMSECV", "tile-rmsecv"], ["RMSEP", "tile-rmsep"]];
   const [words, message] =
     visible("outdated") ? ["Updated in another tab", "outdated"]
-    : $("app").classList.contains("stale") ? ["Fitting…"]
+    : $("app").classList.contains("stale") ? (visible("recipe-card") && visible("recipe-stop") ? ["Fitting the recipe…", "recipe-stop"] : ["Fitting…"])
     : notFitted ? ["The last change was not fitted.", visible("error") ? "error" : visible("batch-refusal") ? "batch-refusal" : null]
     : visible("storage-warning") ? ["A message about storage", "storage-warning"]
     : result && hasTest() && hidden ? ["Test results hidden"]

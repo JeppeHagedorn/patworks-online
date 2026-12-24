@@ -4,10 +4,26 @@
 // itself; this covers the rest. A plain script, so it runs even when the
 // module graph fails.
 (function () {
-  // The page in stages (stages.js): what the address asks for is set before anything is drawn. A stage in the address
-  // decides; ?view=stages opens the first one, and the address then says so.
+  if (!document.currentScript.hasAttribute("data-views")) return; // (monitor.html has one view)
+  var FIRST = "page"; // the view of a page opened for the first time: "page" or "stages"
+  // The page in stages (stages.js): the view is set before anything is drawn. A stage in the address decides, then
+  // ?view=stages or ?view=page (for this visit). Without either it is the view chosen last with the buttons, but not when
+  // the page is loaded again or returned to: then it was one page, and stays so. Stages without a stage begin with the
+  // first, and the address then says so.
   var stage = /^#stage=(.*)$/.exec(location.hash);
-  if (stage || /[?&]view=stages(&|$)/.test(location.search)) {
+  var view = stage ? "stages" : (/[?&]view=(stages|page)(&|$)/.exec(location.search) || [])[1];
+  if (!view) {
+    var load = window.performance && performance.getEntriesByType && performance.getEntriesByType("navigation")[0];
+    view = "page";
+    if (!load || !/^(reload|back_forward)$/.test(load.type)) {
+      try {
+        view = localStorage.getItem("patworks-online:view:v1") || FIRST;
+      } catch (error) {
+        view = FIRST; // (no storage here)
+      }
+    }
+  }
+  if (view === "stages") {
     var known = /^(data|explore|splits|preprocess|select|model|compare|validate|predict|transfer|code)$/;
     document.documentElement.setAttribute("data-view", "stages");
     document.documentElement.setAttribute("data-stage", stage && known.test(stage[1]) ? stage[1] : "data");

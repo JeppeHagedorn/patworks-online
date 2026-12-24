@@ -81,6 +81,43 @@ iPLS paper. A selected calibration beer can be excluded from the calibration,
 and ranges of wavelengths from the model (see *Curation*); every table and
 plot can be exported as CSV (see *Export*).
 
+## One page or stages
+
+The page opens as one: every setting, plot and card under each other. **Stages**
+at the top shows one step of the work at a time, of the same cards, and *One
+page* goes back. Nothing is fitted again and nothing is lost by it.
+
+| Group | Stages |
+| --- | --- |
+| Data | 1 Data, 2 Explore |
+| Build | 3 Splits, 4 Preprocess, 5 Select, 6 Model, 7 Compare |
+| Judge | 8 Validate |
+| Use | 9 Predict and monitor (a card that leads to the [Monitoring view](#monitoring-view)) |
+| Studies | Transfer |
+
+- The list of the stages is at the left; on a screen that is held upright (up to
+  900 px) it is two rows on top. It says of each stage what is in use ("SNV", "PLS,
+  7 LV") and marks it: ✓ done, ! out of date, – skipped, ○ not started. *Code* in the
+  header shows the generated code and the script cell.
+- The bar at the bottom has the model on screen and the errors of the tiles in every
+  stage; what a tile hides it hides too. *Lock…* goes to the button that locks, and
+  locks nothing itself.
+- For PLS-DA, Compare and Transfer leave the list: they have nothing to show.
+- Each stage has its own address (`#stage=data`, `explore`, `splits`, `preprocess`,
+  `select`, `model`, `compare`, `validate`, `predict`, `transfer`, `code`), so links,
+  Back, Forward and a reload work, also together with the settings in the address:
+  `?lv=4#stage=model`. An address without a stage opens the view chosen last with the
+  two buttons, `?view=page` or `?view=stages` one of them for that visit.
+- That choice is the only thing kept (in the browser's storage). Neither view nor
+  stage is written into a saved analysis, a log or a script.
+- Printed is the stage on screen, with the model after it; for everything on paper,
+  go to one page first.
+
+A new card needs the names of its stages in `data-stages` in `index.html`;
+`tools/check_stages.mjs` fails without them. Which view a page opens in for the
+first time is one line of `web/boot.js` (`FIRST`). Checked in Chromium; not yet
+tried on an iPad.
+
 ## Preprocessing and model in the page
 
 The *Preprocessing* card has one block per slot of a chain that is always
@@ -7390,13 +7427,13 @@ node tools/check_glucose.mjs
   exported. With `--from=fdab075` it also compares every declaration of
   `app.js` before its logs and records became modules with where it was moved
   to: the same text, once, but for the list in it of what was changed on purpose since. No browser.
-- `tools/check_stages.mjs` holds the page in stages (`#stage=model`; no button
-  leads there yet) to its design. In one page, at 320 to 1366 px, every
+- `tools/check_stages.mjs` holds the page [in stages](#one-page-or-stages) to its design. In one page, at 320 to 1366 px, every
   element with an id stands where it stands without the wrappers (0.01 px).
   Each card and group of settings belongs to a stage, and each stage shows
   something, for beer, PLS-DA and own spectra with and without a test set.
   Links, Back, Forward and a reload show the stage of the address, never under
-  a finger. The list and the bar say what the cards say, and hide what the
+  a finger. *Stages* and *One page* lose nothing and fit nothing again, and the
+  view chosen last is the one a new page opens in. The list and the bar say what the cards say, and hide what the
   tiles hide; Lock… locks nothing by itself. At 320 to 1366 px no stage scrolls
   sideways, and what can be pressed is 44 px high. A recipe, a message or a
   split in another stage is shown there. No text names a place that only one
@@ -7621,7 +7658,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.css` (which parts of the page each stage shows; no button leads there yet), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

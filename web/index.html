@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PATworks">
 <meta name="theme-color" content="#1b64be">
-<script src="boot.js"></script>
+<script src="boot.js" data-views></script>
 </head>
 <body>
 <header class="masthead">
@@ -35,6 +35,9 @@
       <label data-stages="data preprocess" class="button" for="recipe-open">Open recipe…</label>
       <input type="file" id="recipe-open" class="visually-hidden" accept=".json,application/json">
       <a class="button only-stages" id="open-code" href="#stage=code">Code</a>
+      <!-- The two views of the page (stages.js). The links work by themselves too: before it runs, and in a new tab. -->
+      <a data-stages="none" class="button view-switch" id="view-stages" href="#stage=data" title="One step of the work at a time">Stages</a>
+      <a class="button view-switch only-stages" id="view-page" href="?view=page" title="All of the page at once">One page</a>
     </div>
     <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … or .opus) and MRSpectra (.mrspectra with its .json sidecar) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>

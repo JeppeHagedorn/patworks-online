@@ -83,6 +83,8 @@ a { color: var(--accent); }
 .file-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 label.button { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; font-size: 14px; }
 label.button:hover { border-color: var(--ink-2); }
+/* Stages and One page: links that look as the buttons beside them, 44 px high. */
+a.view-switch { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); text-decoration: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .visually-hidden:focus-visible + label, input.visually-hidden:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 700px) { .masthead-side { align-items: flex-start; } .file-actions { justify-content: flex-start; } }

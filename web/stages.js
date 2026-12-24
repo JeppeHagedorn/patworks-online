@@ -150,6 +150,15 @@ export function attachStages(host) {
   // The header is as high as its buttons need; what stands beside the page begins under it.
   new ResizeObserver(([{ target }]) => root.style.setProperty("--head", `${target.offsetHeight}px`)).observe(document.querySelector(".masthead"));
 
+  // The way back to one page: the same address without a stage. (With a key held it is a link like others: a new tab.)
+  const [toStages, toPage] = [$("view-stages"), $("view-page")];
+  toPage.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    history.pushState(null, "", location.pathname + location.search);
+    follow(() => toStages.focus({ preventScroll: true }));
+  });
+
   let now = root.dataset.view === "stages" ? null : PAGE; // what is on screen (null: a stage that boot.js set, still without its list)
   let wanted = now; // what the address asked for last
   let empty = []; // the stages without anything to show
@@ -194,6 +203,7 @@ export function attachStages(host) {
     root.dataset.view = "stages";
     root.dataset.stage = next;
     history.scrollRestoration = "manual";
+    toStages.href = `#stage=${next}`; // (from one page back to the stage that was on screen last)
     title.textContent = stage.name;
     asks.textContent = stage.asks;
     for (const { line, place } of lines) {

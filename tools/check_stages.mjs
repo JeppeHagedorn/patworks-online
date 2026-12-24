@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// The page in stages (web/stages.css): one page or one stage of the work at a
-// time, of the same cards. No button leads to the stages yet: the address does
-// (#stage=model, or ?view=stages).
+// The page in stages (web/stages.js, stages.css): one page or one stage of the
+// work at a time, of the same cards. Stages and One page in the header switch,
+// and so does the address (#stage=model, ?view=stages, ?view=page).
 //   - the wrappers and the names of the stages change nothing in one page:
 //     every element with an id stands where it stands without them;
 //   - every part of the page belongs to a stage, a new card too, and every
 //     stage shows something, for beer, PLS-DA and spectra of one's own with
 //     and without a test set;
 //   - the address decides what is on screen: links, Back, Forward, a reload;
-//     and a stage changes under no finger, nor loses a value typed in;
+//     and a stage changes under no finger, nor loses a value typed in; the two
+//     buttons lose nothing, and the view chosen last is the one a new page has;
 //   - in every stage nothing scrolls sideways, and what a finger can press is
 //     44 px high; a plot drawn while hidden is as if it had been on screen;
 //   - no text names a place that only one of the two views has;
@@ -264,6 +265,102 @@ section("the address decides", async () => {
   await page.context().close();
 });
 
+section("the two buttons, and the view that is remembered", async () => {
+  const page = await opened("/?lv=4");
+  const drawn = () => page.evaluate(() => globalThis.patworksPage.engine().drawn);
+  const focused = () => page.evaluate(() => document.activeElement.id);
+  const remembered = () => page.evaluate(() => localStorage.getItem("patworks-online:view:v1"));
+  /** The view of a page newly opened at an address, in the same browser; and that nothing else was on screen before (what was set when the document was read, before any module ran). */
+  const fresh = async (address) => {
+    const next = await page.context().newPage();
+    await next.addInitScript(() => document.addEventListener("DOMContentLoaded", () => (globalThis.atFirst = document.documentElement.dataset.view ?? "page")));
+    await next.goto(origin + address);
+    await loadedPage(next);
+    if (await next.evaluate(() => document.documentElement.dataset.view === "stages")) await next.locator("#stage-nav").waitFor({ timeout: 30000 });
+    const [view, stage, , , at] = await where(next);
+    const first = await next.evaluate(() => globalThis.atFirst);
+    await next.close();
+    return [first, view, stage, at];
+  };
+  for (const { width, height } of SIZES) {
+    await page.setViewportSize({ width, height });
+    const button = await page.evaluate(() => { const box = document.getElementById("view-stages").getBoundingClientRect(); return [box.height, box.right <= innerWidth && box.bottom < innerHeight, document.getElementById("view-page").checkVisibility()]; });
+    check(`${width} x ${height}: Stages is in the header of the page as one, 44 px high`, button, [44, true, false]);
+  }
+  check("nothing chosen yet: a page opens as one", [await remembered(), await fresh("/")], [null, ["page", "page", null, ""]]);
+  await page.evaluate(() => scrollTo(0, 40));
+  await page.waitForTimeout(100);
+  const fits = await drawn();
+  await page.tap("#view-stages");
+  await at(page, "data");
+  check("a tap on Stages: Data, its title has the keyboard", [await where(page), await focused(), await page.evaluate(() => [document.getElementById("view-page").checkVisibility(), document.getElementById("view-stages").checkVisibility()])], [["stages", "data", "Data", "#stage=data", "?lv=4#stage=data"], "stage-title", [true, false]]);
+  await page.evaluate(() => (location.hash = "stage=model"));
+  await at(page, "model");
+  await page.tap("#view-page");
+  await at(page, null);
+  check("a tap on One page in Model: one page, as far down as it was, the keyboard on Stages, no stage in the address", [(await where(page)).filter((_, k) => k !== 3), await focused(), await page.evaluate(() => scrollY)], [["page", null, null, "?lv=4"], "view-stages", 40]);
+  check("... nothing was fitted again for it", await drawn(), fits);
+  await page.reload();
+  await loadedPage(page);
+  check("... a reload stays there, and so does a page newly opened", [(await where(page)).slice(0, 2), await remembered(), await fresh("/")], [["page", null], "page", ["page", "page", null, ""]]);
+  await page.goBack();
+  await page.locator("#stage-nav").waitFor({ timeout: 30000 });
+  check("... and Back from there is the stage", (await where(page)).slice(0, 2), ["stages", "model"]);
+  await page.goForward();
+  await at(page, null);
+  await page.tap("#view-stages");
+  await at(page, "model");
+  check("Stages again: the stage that was on screen last", (await where(page))[4], "?lv=4#stage=model");
+  check("a page newly opened is now in stages, from the start, and its address says so", [await remembered(), await fresh("/"), await fresh("/?lv=5")], ["stages", ["stages", "stages", "data", "#stage=data"], ["stages", "stages", "data", "?lv=5#stage=data"]]);
+  check("?view=page is one page for that visit; a stage in the address decides whatever is asked or remembered", [await fresh("/?view=page"), await fresh("/?view=page#stage=select"), await remembered()], [["page", "page", null, "?view=page"], ["stages", "stages", "select", "?view=page#stage=select"], "stages"]);
+  const monitoring = await page.context().newPage();
+  await monitoring.goto(`${origin}/monitor.html`);
+  await monitoring.waitForFunction(() => globalThis.patworksMonitor, null, { timeout: 60000 });
+  check("... and the Monitoring page has nothing of it", await monitoring.evaluate(() => [location.pathname + location.search + location.hash, document.documentElement.dataset.view ?? null]), ["/monitor.html", null]);
+  await monitoring.close();
+  await page.goBack();
+  await at(page, null);
+  await page.reload();
+  await loadedPage(page);
+  check("Back to the page as one, then a reload: it stays, though stages are remembered", [(await where(page)).slice(0, 2), await remembered()], [["page", null], "stages"]);
+  await page.evaluate(() => localStorage.setItem("patworks-online:view:v1", "page"));
+  check("?view=stages is for that visit too", [await fresh("/?view=stages"), await remembered(), await fresh("/")], [["stages", "stages", "data", "#stage=data"], "page", ["page", "page", null, ""]]);
+  await page.context().close();
+
+  // A study of one's own goes from view to view; and storage that takes nothing changes only what is remembered.
+  const own = await opened("/");
+  await own.evaluate(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function setItem(key, value) {
+      if (/:view:/.test(key)) throw new DOMException("full", "QuotaExceededError");
+      return set.call(this, key, value);
+    };
+  });
+  const csv = [["id", "protein", ...Array.from({ length: 40 }, (_, j) => 1100 + 10 * j)], ...Array.from({ length: 16 }, (_, i) => [`S${i + 1}`, 5 + ((i * 7) % 11) / 2, ...Array.from({ length: 40 }, (_, j) => (0.3 + 0.01 * ((i * 7) % 11) * Math.exp(-(((j - 20) / 6) ** 2)) + 0.05 * ((i * 5) % 7) * Math.exp(-(((j - 32) / 5) ** 2)) + 0.001 * Math.sin(i * 13 + j * 3)).toFixed(5))])].map((row) => row.join(",")).join("\n");
+  await openSpectra(own, { name: "own.csv", mimeType: "text/csv", buffer: Buffer.from(csv) }, "own.csv");
+  const said = await own.textContent("#file-status");
+  const seen = [];
+  for (const [button, stage] of [["#view-stages", "data"], ["#view-page", null], ["#view-stages", "data"]]) {
+    await own.tap(button);
+    await at(own, stage);
+    seen.push(await own.evaluate(() => globalThis.patworksPage.numbers().ids.length));
+  }
+  check("spectra of one's own stay open from view to view; a full storage is not reported, and only the choice is not kept", [seen, await own.evaluate(() => localStorage.getItem("patworks-online:view:v1")), (await own.textContent("#file-status")) === said], [[16, 16, 16], null, true]);
+  await own.context().close();
+});
+
+section("on paper", async () => {
+  const page = await openedAt("validate", {}, "/?lv=4&blind=1");
+  await page.emulateMedia({ media: "print" });
+  const print = () => page.evaluate(() => {
+    const seen = (id) => document.getElementById(id).checkVisibility();
+    const [main, bar] = [document.querySelector("main"), document.getElementById("model-bar")].map((element) => element.getBoundingClientRect());
+    return [["stage-title", "chart-predicted", "model-bar", "stage-nav", "bar-lock", "analysis-save", "chart-spectra"].map(seen), getComputedStyle(document.getElementById("model-bar")).position, bar.top >= main.bottom, document.getElementById("tile-rmsep").textContent, [...document.querySelectorAll(".bar-value")].at(-1).textContent];
+  });
+  check("a stage on paper: its title and cards, then the model on screen; no list, no buttons of the header, no other stage; what is hidden stays hidden", await print(), [[true, true, true, false, false, false, false], "static", true, "hidden", "hidden"]);
+  await page.context().close();
+});
+
 section("a stage changes under no finger", async () => {
   const page = await openedAt("select");
   await page.evaluate(() => (location.hash = "stage=preprocess"));
@@ -472,7 +569,7 @@ section("in every stage: widths, heights, dialogs", async () => {
       dialog.close();
       return [Math.round(left + right - document.documentElement.clientWidth), Math.round(top + bottom - innerHeight)];
     });
-    check(`${size.width} x ${size.height}: the header of Data is one row, and a question stands in the middle`, [header, off], [[63, "63px"], [0, 0]]);
+    check(`${size.width} x ${size.height}: the header of Data is one row (upright: the buttons under the name), and a question stands in the middle`, [header, off], [size.width > 900 ? [63, "63px"] : [88, "88px"], [0, 0]]);
   }
   await page.context().close();
 });
@@ -543,6 +640,13 @@ section("something happens in another stage", async () => {
   await page.evaluate(() => globalThis.readOn());
   await page.waitForFunction(() => document.getElementById("recipe-text").textContent === "Fitting its model…", null, { timeout: 20000 });
   const stayed = (await where(page))[1];
+  await page.waitForFunction(() => document.getElementById("bar-message").checkVisibility(), null, { timeout: 5000 });
+  const words = await page.evaluate(() => document.getElementById("bar-message").textContent);
+  await page.tap("#bar-message");
+  await at(page, "preprocess");
+  check("... the bar says that the recipe is being fitted, and leads to its Stop", [words, await page.evaluate(() => [document.activeElement.id, document.activeElement.checkVisibility()])], ["Fitting the recipe…", ["recipe-stop", true]]);
+  await page.goBack();
+  await at(page, "validate");
   await page.evaluate(() => globalThis.patworksPage.slowWorker());
   await page.waitForFunction(() => /^Opened first\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
   check("a recipe whose person has gone on: they stay where they are", [stayed, (await where(page))[1]], ["validate", "validate"]);
