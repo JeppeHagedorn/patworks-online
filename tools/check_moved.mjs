@@ -62,6 +62,9 @@ const SINCE = {
   fileRecordHidden: "asks the file with other columns too",
   switchStudy: "a file whose test set is hidden with other columns opens hidden",
   start: "a script run is logged for the file with other columns too, while they are hidden",
+  // A number that a correction of the engine changed: why
+  update: "says which limit of T² and Q a model does not have",
+  openedText: "says so of a model that was locked before the correction",
 };
 
 let failures = 0;

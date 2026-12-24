@@ -12,7 +12,7 @@
 
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, newerFormat, plainWords } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, NOISE_REMOVED, beforeCorrection, changedNumbers, newerFormat, plainWords } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
 import { declared } from "./contract.js";
@@ -808,6 +808,12 @@ function sharesRow(data, seq) {
   return false;
 }
 
+/** Why a saved analysis from before a correction of the engine gives other numbers: { reason, corrected: it is that for certain }, or {}. */
+function changeSince(saved, { preprocess, recipe = null }) {
+  const reason = beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(preprocess, recipe && [...recipe.steps, recipe.model]) : "";
+  return reason ? { reason, corrected: reason === NOISE_REMOVED } : {};
+}
+
 async function fitOrCached(spec) {
   const key = JSON.stringify({ ...spec, files: spec.files ? keyOf(spec.files) : null, analysis: spec.analysis ? keyOf([spec.analysis]) : null });
   if (calibrations.has(key)) return calibrations.get(key);
@@ -934,6 +940,7 @@ async function fitOrCached(spec) {
         rows: values.length,
         maxDifference: diff,
         reproduces: comparable && diff <= 1e-9,
+        ...(comparable && diff > 1e-9 ? changeSince(saved, settings) : {}),
         rmsecvSaved: saved.results?.rmsecv ?? null,
       };
     }

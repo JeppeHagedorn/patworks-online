@@ -9,7 +9,7 @@
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { canonicalStep, declared } from "./contract.js";
-import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, newerFormat } from "./analysis.js";
+import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, beforeCorrection, changedNumbers, newerFormat, undefinedLimits } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
@@ -3498,7 +3498,9 @@ async function openAnalysisNow(file) {
   else if (classMode()) verdict = classDiffer ? `${classDiffer} of the ${compared} saved class predictions differ` : `all ${compared} saved class predictions match`;
   else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${withUnit(worst.toExponential(1))}`;
   else verdict = `the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`;
-  status.textContent = [`Opened ${file.name}: ${verdict}.`, ...notes].join(" ");
+  // (Of other numbers alone: the other verdicts say why themselves.)
+  const reason = verdict.includes(" differ") && beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(state.preprocess, recipe && [...recipe.steps, recipe.model]) : "";
+  status.textContent = [`Opened ${file.name}: ${verdict}.`, reason, ...notes].filter(Boolean).join(" ");
 }
 
 // ---------------------------------------------------------------- recipes (recipe-card.js)
@@ -4247,14 +4249,9 @@ function update() {
     const finite = (key) => Number.isFinite(result.outliers.limits[key]);
     const t2Drawn = [...(finite("t2Calibration") ? ["a calibration"] : []), ...(finite("t2") ? [`a new ${info().noun}`] : [])];
     const drawn = [...(t2Drawn.length ? [`T² for ${t2Drawn.join(" and for ")}`] : []), ...(finite("q") ? ["Q by Jackson–Mudholkar"] : [])];
-    const undefinedLimits = [
-      ...(finite("t2Calibration") ? [] : ["calibration T²"]),
-      ...(finite("t2") ? [] : ["T² for new rows"]),
-      ...(finite("q") ? [] : ["Q (the calibration residuals are numerically zero)"]),
-    ];
     $("outliers-hint").textContent = result.outliers.none ??
       `The ${short(lv, pls.model, true)} ${MODEL_NAMES[pls.model]} model${pls.model === "pcr" ? " (read as the PCA of the spectra it regresses on)" : ""}; ${drawn.length ? `dashed lines are 95 % limits (${drawn.join(", ")})` : "no 95 % limit is defined"}. ` +
-      (undefinedLimits.length ? `Undefined here: ${undefinedLimits.join(", ")}. ` : "") +
+      undefinedLimits(result.outliers.limits, { rows: result.nIncluded, components: lv, own: true }).map((why) => `${why} `).join("") +
       (cal.length ? `Beyond a limit, calibration: ${list(cal)}. ` : `No calibration ${info().noun} beyond a limit. `) +
       (excludedCount ? (out.length ? `Excluded, as new samples: ${list(out)}. ` : `No excluded ${info().noun} beyond a limit. `) : "") +
       (hasTest() ? (test.length ? `Test: ${list(test)}.` : `No test ${info().noun} beyond a limit.`) : "") +

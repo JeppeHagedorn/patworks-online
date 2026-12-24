@@ -1335,7 +1335,10 @@ the model plane) against its Hotelling T² (its distance inside the plane)
 for the chosen PLS model, with 95 % limits, and names the samples beyond a
 limit. Tap a point to follow that beer through the other plots. The hint
 recalls that at 95 % about one in twenty is expected beyond each limit by
-chance.
+chance. Where a model has no limit for T² or Q, no line is drawn and nothing is
+flagged, and the hint says which and why ("No Q limit: this model leaves no
+residual variation."); so does the Monitoring view, which then counts no
+sample beyond it.
 
 From code, `fitted.diagnostics(dataset, { confidence })` scores every row of
 `dataset` as a new sample; `fitted.diagnostics()` (or `{ cohort:
@@ -2873,7 +2876,16 @@ what a step makes 0 by definition is now exactly 0, as in PATworks 1.2.0:
 
 On the page this changes a linear baseline followed by Autoscale: its last
 channel was a predictor made of rounding (beer, 5 latent variables: RMSEP
-1.2218 before, 1.2146 now; RMSECV 1.1113 and 1.1052). One case stays, in
+1.2218 before, 1.2146 now; RMSECV 1.1113 and 1.1052). So does a normalisation
+by a band, a peak, a vector norm or the maximum between the two; no other chain
+of the controls changes. A saved analysis from before opens
+and says why its predictions differ. The Monitoring view gives the same reason
+without an alarm; a file from after the correction, or with another
+chain, keeps the alarm. For a recipe with a scaler or a scaled model that the
+correction can concern the page says that it can be the reason, and the
+Monitoring view keeps its alarm. A study whose model was locked
+before says on opening that its test result can differ a little from the
+one you saw; the lock stays. One case stays, in
 PATworks too: a stretch where every spectrum is flat, each at a level of its
 own. Its derivative is about 10⁻¹⁶ and differs from row to row, so
 Autoscale gives it full weight.
@@ -7499,7 +7511,9 @@ node tools/check_glucose.mjs
 - `tools/check_gaps_page.mjs` opens in the page what it cannot take, or takes
   only with a word about it: a saved analysis of a format later than 4, and a
   file whose test set is hidden with other columns chosen (the records of those
-  are put in storage by the check).
+  are put in storage by the check); the reason for a number that a correction
+  changed, in the page, on opening a locked study and in the Monitoring view; and
+  the limits a model does not have.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
   `tools/fixtures/saved` (60 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
@@ -7508,7 +7522,8 @@ node tools/check_glucose.mjs
   SHA-256 are checked, and the size and a checksum of the whole set). A new name in `requires` needs its files, blind and not blind,
   added with `tools/make_saved_analyses.mjs`. Two of them hold a linear baseline
   followed by Autoscale, written before the correction of the noise at the last
-  point: from that correction on they are held to its numbers instead.
+  point: from that correction on they are held to its numbers instead, and the
+  page must say why they differ (and say it of no other file).
 - `tools/check_page.mjs` opens the page in headless Chromium (needs
   Playwright) and checks the numbers shown, a drag selection, a hover, console
   errors and outside requests; then, on an emulated iPad with touch input, the

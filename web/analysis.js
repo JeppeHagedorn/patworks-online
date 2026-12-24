@@ -1511,6 +1511,58 @@ export const newerFormat = (saved, name) =>
     ? `${name} was saved by a newer version of this page (format ${saved.version}). Open it with the page online, so that it updates; nothing changed.`
     : "";
 
+// Versions of this page before PATworks 1.2.0's rule for channels that repeat one value left rounding noise where a step gives exactly
+// 0, and a scaler made a predictor of it. When the correction was published, and the engines published last before it (their
+// buildId): an offline copy went on with those for a while.
+const CORRECTED_AT = Date.parse("2026-12-24T13:57:34Z");
+const BUILDS_BEFORE = ["41c1ac688f38", "cb7d3c99f29d"];
+/** Whether a log entry (its `at`), or a saved analysis (its savedAt and app.build), is from before that correction. False when it does not say. */
+export const beforeCorrection = (at, build = null) => Date.parse(at) < CORRECTED_AT || BUILDS_BEFORE.includes(build);
+export const NOISE_REMOVED = "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0.";
+const CONSTANT_RULE = "This version treats constant channels in another way, as PATworks 1.2.0; that can be the reason.";
+const KEEP_ZERO = ["BandNormalizer", "PeakNormalizer", "VectorNormalizer", "RangeNormalizer", "RangeSelector", "IndexSelector"]; // (a zero stays 0)
+const SCALED = ["pcr", "knn", "knnRegression", "LSSVM", "KernelPLS", "LocallyWeightedPLS", "simca"];
+/**
+ * Why a model of before that correction gives other numbers now, or "": of the
+ * chain of the page's controls (a token), or of the steps of a recipe as they
+ * are saved, its model last. NOISE_REMOVED where the noise was always there: after
+ * a linear baseline, unless a scatter correction or a filter comes between it
+ * and the scaling. For a recipe that scales in another way it depends on the
+ * spectra, so the sentence says "can be".
+ */
+export function changedNumbers(token, steps = null) {
+  if (!steps) {
+    const chain = parsePreprocess(token);
+    const kept = chain && (!chain.scatter || ["band", "peak", "vector"].includes(chain.scatter.method) || chain.scatter.to === "max");
+    return kept && chain.baseline?.method === "linear" && !chain.filter && chain.scaling?.method === "autoscale" ? NOISE_REMOVED : "";
+  }
+  let noise = false; // the last point is 0 but for rounding, since a linear baseline
+  let ends = false; // ... or other points are, or could be
+  for (const { op, ...o } of steps) {
+    const scales = (op === "StandardScaler" && o.WithStd !== false) || op === "ParetoScaler" || o.PooledScale === true || ["sample-std", "vast"].includes(o.Scaling);
+    if (noise && op === "StandardScaler" && scales) return NOISE_REMOVED;
+    if ((ends && (scales || o.scale === true)) || (SCALED.includes(op) && o.scale === true) || (scales && !["StandardScaler", "ParetoScaler"].includes(op))) return CONSTANT_RULE;
+    noise = op === "LinearBaseline" || (noise && KEEP_ZERO.includes(op) && o.UseMin !== true);
+    ends ||= noise || op === "SplineBaseline" || op === "SNIPBaseline" || (["SavGol", "NorrisWilliamsDerivative"].includes(op) && o.Derivative % 2 === 1 && ["mirror", "reflect"].includes(o.PaddingMode));
+  }
+  return "";
+}
+
+/**
+ * A sentence for each 95 % limit of T² and Q that a model does not have: no
+ * line is drawn and nothing is flagged, which looks like "all is well".
+ * `limits` as core.outlierStatistics and diagnostics() give them. `own`: the
+ * calibration rows are judged too, by a limit of their own.
+ */
+export function undefinedLimits(limits, { rows, components, own = false }) {
+  const none = [limits.t2, ...(own ? [limits.t2Calibration] : [])].map((value) => !Number.isFinite(value));
+  const whose = own && !none[0] ? " for the calibration" : "";
+  return [
+    ...(none.includes(true) ? [`No T² limit${whose}: ${rows} calibration rows are too few for ${components} component${components === 1 ? "" : "s"}.`] : []),
+    ...(Number.isFinite(limits.q) ? [] : ["No Q limit: this model leaves no residual variation."]),
+  ];
+}
+
 /** A text as the start of a sentence (k-NN stays as it is). */
 export const capitalised = (text) => (text.startsWith("k-NN") ? text : text.charAt(0).toUpperCase() + text.slice(1));
 
