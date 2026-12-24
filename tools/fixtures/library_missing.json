@@ -93,31 +93,7 @@
    "KNN classification",
    "PLSDA"
   ],
-  "validation": [
-   "bootstrapPCA",
-   "bootstrapPLS",
-   "imputedCrossValidate",
-   "nestedValidate",
-   "assessSpectralPrecision",
-   "challengeModel",
-   "compareChallenges",
-   "propagateSpectralUncertainty",
-   "writeValidationReport",
-   "accuracy",
-   "classificationReport",
-   "detectionPerformance",
-   "evaluate+rmse",
-   "matthewsCorrelation",
-   "pairedClassifierComparison",
-   "pairedModelComparison",
-   "randomizationTest",
-   "regressionStatistics",
-   "rpd",
-   "summarizeWorkflow",
-   "fitNetAnalyteSignal",
-   "recipe",
-   "openRecipe"
-  ],
+  "validation": [],
   "monitoring": [
   ],
   "studies": [
