@@ -24,7 +24,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
-import { idle, openSpectra } from "./saved_analyses.mjs";
+import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { CHANGES, movedByResults, pressWhile } from "./presses.mjs";
 import { STAGES as LISTED, emptyStages, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
 
@@ -73,7 +73,7 @@ const asClasses = async (page) => {
     source.dispatchEvent(new Event("change", { bubbles: true }));
   });
   await idle(page);
-  await chosen(page, "model", "plsda");
+  if (await page.evaluate(() => globalThis.patworksPage.state().model !== "plsda")) await chosen(page, "model", "plsda");
 };
 
 const STAGES = LISTED.map((stage) => stage.id);
@@ -475,6 +475,149 @@ section("in every stage: widths, heights, dialogs", async () => {
   await page.context().close();
 });
 
+section("something happens in another stage", async () => {
+  const page = await openedAt("data");
+  const said = () => page.evaluate(() => {
+    const [line, close, bar] = ["file-status", "status-close", "model-bar"].map((id) => document.getElementById(id).getBoundingClientRect());
+    const over = document.elementFromPoint(line.x + 20, line.y + line.height / 2)?.id;
+    return "message" in document.documentElement.dataset ? [document.getElementById("file-status").textContent, over, Math.round(bar.top - line.bottom), close.width, close.height, close.right <= line.right && close.bottom <= line.bottom] : null;
+  });
+  const recipeText = () => page.evaluate(() => document.getElementById("recipe").textContent);
+  const give = (text, name = "other.json") => page.setInputFiles("#recipe-open", { name, mimeType: "application/json", buffer: Buffer.from(text) });
+  const first = await recipeText();
+  check("no message yet, and no room for one", [await said(), await page.isVisible("#status-close")], [null, false]);
+
+  // The message line: over the page, where it moves nothing; not under a finger.
+  const places = () => page.evaluate(() => [...document.querySelectorAll("header :is(button, label), main :is(button, select, canvas)")].filter((element) => element.id !== "status-close" && element.checkVisibility()).map((element) => { const { x, y } = element.getBoundingClientRect(); return `${element.id} ${x},${y}`; }).join());
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(300);
+    const before = await places();
+    await give("{}", "none.json");
+    await page.waitForFunction(() => /none\.json/.test(document.getElementById("file-status").textContent) && "message" in document.documentElement.dataset, null, { timeout: 20000 });
+    const now = await said();
+    check(`${size.width} x ${size.height}: a file refused is said just above the bar, with a Close; nothing moved, and the stage stays`, [/^none\.json was not opened/.test(now[0]), ...now.slice(1), (await places()) === before, (await where(page))[1]], [true, "file-status", 8, 44, 44, true, true, "data"]);
+    // The end of the page comes out from under it, so that it covers nothing for good.
+    await page.evaluate(() => scrollTo(0, 1e6));
+    await page.waitForTimeout(100);
+    check("... and the last lines of the page can be scrolled above it", await page.evaluate(() => document.getElementById("footer").getBoundingClientRect().bottom <= document.getElementById("file-status").getBoundingClientRect().top), true);
+    await page.tap("#status-close");
+    check("... closed", [await said(), await page.evaluate(() => document.activeElement.id)], [null, "stage-title"]);
+  }
+  await page.setViewportSize(SIZES[0]);
+  let held = null;
+  const press = await pressWhile(page, "#preset-full", async () => {
+    await page.evaluate(() => (document.getElementById("file-status").textContent = "Written while a button is pressed."));
+    await page.waitForTimeout(100);
+    held = await said();
+  }, { how: "touch" });
+  check("written while a button is pressed: shown once the press has its click", [press[0], held, press[2] !== null, (await said())?.[0]], [true, null, true, "Written while a button is pressed."]);
+
+  // A recipe: Preprocess, where its card has the Stop, for who is still where the file was chosen.
+  await chosen(page, "pre-filter", "sg1");
+  const other = await recipeText();
+  await chosen(page, "pre-filter", "none");
+  await page.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await give(other);
+  await at(page, "preprocess");
+  check("a recipe chosen in Data: Preprocess, while it is fitted, with its card first", await page.evaluate(() => [document.getElementById("recipe-text").textContent, document.getElementById("recipe-card").getBoundingClientRect().bottom < document.getElementById("chart-spectra").getBoundingClientRect().top]), ["Fitting its model…", true]);
+  await page.evaluate(() => globalThis.patworksPage.slowWorker());
+  await idle(page);
+  await page.waitForFunction(() => /^Opened other\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await page.goBack();
+  await at(page, "data");
+  await page.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await page.evaluate(() => { // (gone on before the file is read)
+    const read = File.prototype.text;
+    File.prototype.text = async function text() {
+      await new Promise((done) => (globalThis.readOn = done));
+      return read.call(this);
+    };
+  });
+  await give(first, "first.json");
+  await page.waitForFunction(() => globalThis.readOn, null, { timeout: 10000 });
+  await page.tap('#stage-nav li a[href="#stage=validate"]');
+  await at(page, "validate");
+  await page.evaluate(() => globalThis.readOn());
+  await page.waitForFunction(() => document.getElementById("recipe-text").textContent === "Fitting its model…", null, { timeout: 20000 });
+  const stayed = (await where(page))[1];
+  await page.evaluate(() => globalThis.patworksPage.slowWorker());
+  await page.waitForFunction(() => /^Opened first\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  check("a recipe whose person has gone on: they stay where they are", [stayed, (await where(page))[1]], ["validate", "validate"]);
+
+  // The Stop of a long fit (with a recipe whose steps the controls cannot show in use).
+  const swapped = JSON.parse(other);
+  swapped.steps.splice(0, 2, swapped.steps[1], swapped.steps[0]);
+  await page.evaluate(() => (globalThis.readOn = null));
+  await give(JSON.stringify(swapped), "swapped.json");
+  await page.waitForFunction(() => globalThis.readOn, null, { timeout: 10000 });
+  await page.evaluate(() => globalThis.readOn());
+  await page.waitForFunction(() => /^Opened swapped\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await page.evaluate(() => globalThis.patworksPage.slowWorker({ hold: true }));
+  await page.evaluate(() => ((document.getElementById("cv-folds").value = "7"), document.getElementById("cv-folds").dispatchEvent(new Event("change", { bubbles: true }))));
+  await page.locator("#fit-bar").waitFor({ timeout: 20000 });
+  const [stop, over] = await page.evaluate(() => {
+    const [box, line, bar] = ["fit-bar", "file-status", "model-bar"].map((id) => document.getElementById(id).getBoundingClientRect());
+    return [Math.round(bar.top - box.bottom), line.bottom <= box.top];
+  });
+  check("the Stop of a long fit stands 8 px above the bar, and the message above it", [stop, over], [8, true]);
+  await page.evaluate(() => globalThis.patworksPage.slowWorker());
+  await idle(page);
+  await page.context().close();
+});
+
+section("the way to a card in another stage", async () => {
+  const page = await openedAt("splits");
+  await page.waitForFunction(() => document.getElementById("split-replace") && !document.getElementById("split-replace").disabled, null, { timeout: 30000 });
+  await click(page, "split-replace");
+  await click(page, "split-preview");
+  await applySplitCard(page, { blind: false });
+  const withSplit = await page.evaluate(() => document.getElementById("recipe").textContent);
+  /** What has the keyboard; is it in view, with nothing over it. */
+  const focused = () => page.evaluate(() => {
+    const element = document.activeElement;
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [element.id, element.contains(document.elementFromPoint(x + width / 2, y + height / 2))];
+  });
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.evaluate(() => (location.hash = "stage=model"));
+    await at(page, "model");
+    await page.tap("#split-banner-restore");
+    await at(page, "splits");
+    await page.waitForTimeout(200);
+    check(`${size.width} x ${size.height}: the notice of a split stands in Model too, and leads to its Restore in Splits`, await focused(), ["split-confirm", true]);
+  }
+  await page.context().close();
+
+  const plain = await openedAt("preprocess");
+  await plain.setInputFiles("#recipe-open", { name: "split.json", mimeType: "application/json", buffer: Buffer.from(withSplit) });
+  await plain.waitForFunction(() => /^Opened split\.json/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+  await plain.tap("#recipe-split");
+  await at(plain, "splits");
+  await plain.waitForTimeout(200);
+  check("the rows of a recipe are shown in Splits", await plain.evaluate(() => [document.activeElement.id, document.getElementById("split-apply").checkVisibility()]), ["split-title", true]);
+  await plain.context().close();
+
+  // Batches: a cross-validation that is not used says so in every stage.
+  const own = await openedAt("splits");
+  const csv = [["id", "batch", "protein", ...Array.from({ length: 40 }, (_, j) => 1100 + 10 * j)], ...Array.from({ length: 20 }, (_, i) => [`S${i + 1}`, `B${1 + (i >> 2)}`, 5 + ((i * 7) % 11) / 2, ...Array.from({ length: 40 }, (_, j) => (0.3 + 0.01 * ((i * 7) % 11) * Math.exp(-(((j - 20) / 6) ** 2)) + 0.05 * ((i * 5) % 7) * Math.exp(-(((j - 32) / 5) ** 2)) + 0.001 * Math.sin(i * 13 + j * 3)).toFixed(5))])].map((row) => row.join(",")).join("\n");
+  await openSpectra(own, { name: "batches.csv", mimeType: "text/csv", buffer: Buffer.from(csv) }, "batches.csv");
+  await chosen(own, "cv-method", "venetian");
+  await click(own, "batch-whole");
+  await own.waitForFunction(() => !document.getElementById("batch-refusal").hidden, null, { timeout: 30000 });
+  await own.evaluate(() => (location.hash = "stage=code"));
+  await at(own, "code");
+  await own.evaluate(() => scrollTo(0, 2000));
+  await own.tap("#bar-message");
+  const refusal = await own.evaluate(() => [document.getElementById("bar-message").textContent, document.activeElement.id, document.documentElement.dataset.stage]);
+  await own.tap("#batch-keep");
+  await idle(own);
+  await own.waitForTimeout(200);
+  check("a split of batches not used: the bar leads to why, in Code too; Keep batches whole there leaves the keyboard on the page", [refusal, await own.evaluate(() => [document.activeElement.id, document.getElementById("batch-refusal").hidden, document.documentElement.dataset.stage])], [["The last change was not fitted.", "batch-refusal", "code"], ["stage-title", true, "code"]]);
+  await own.context().close();
+});
+
 section("a plot in another stage", async () => {
   /** The coefficients after a change of the preprocessing, made while they are on screen or in another stage. */
   const drawn = async (stage) => {
@@ -556,6 +699,7 @@ section("no result moves a control", async () => {
     ["classes (PLS-DA)", "/", asClasses, forClasses],
     // Each stage, measured one after the other. The split card is left out: its own controls can still move when its picture is drawn again.
     ["in stages, all of them", "/#stage=data", async () => {}, CHANGES, { stages: STAGES, leave: "#split-card", widths: [375, 768, 1024, 1194] }],
+    ["in stages, classes (PLS-DA)", "/#stage=data", asClasses, forClasses, { stages: STAGES.filter((id) => !["splits", "compare", "transfer"].includes(id)), widths: [768, 1024] }],
     ["in stages, blind, with the results of two checks", "/?blind=1#stage=data", async (page) => {
       for (const id of ["ipls", "grid"]) await run(page, id);
     }, changes, { stages: ["model", "select", "compare", "validate"], leave: "#split-card" }],

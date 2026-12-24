@@ -139,6 +139,12 @@ export function attachStages(host) {
   const lock = make("button", { id: "bar-lock", type: "button", hidden: true }, "Lock…");
   bar.append(make("div", { id: "bar-words" }, says, toMessage), make("div", { id: "bar-end" }, lock));
   document.querySelector("main").after(bar);
+  // The line that says what became of a file or a press stands over the page, just above the bar, so that it moves nothing: from
+  // the moment it is written until the next one, or its Close.
+  const message = $("file-status");
+  const close = make("button", { id: "status-close", type: "button" }, "×");
+  close.setAttribute("aria-label", "Close the message");
+  message.after(close);
   const lines = ["lede", "engine", "offline-status"].map((id) => ({ line: $(id), place: document.createComment(id) }));
 
   // The header is as high as its buttons need; what stands beside the page begins under it.
@@ -169,6 +175,7 @@ export function attachStages(host) {
   function showPage() {
     delete root.dataset.view;
     delete root.dataset.stage;
+    delete root.dataset.message;
     for (const { line, place } of lines) if (place.parentNode) place.replaceWith(line);
     for (const panel of openedHere) panel === "split" ? host.showSplit(false) : (panel.open = false);
     openedHere.clear();
@@ -291,8 +298,9 @@ export function attachStages(host) {
     const reach = () => {
       const fixed = getComputedStyle(side).position === "fixed" && side.contains(element);
       const upper = fixed ? side.getBoundingClientRect().top : nav.offsetWidth < innerWidth / 2 ? nav.getBoundingClientRect().top : nav.offsetHeight;
+      const lower = (!fixed && "message" in root.dataset ? message : bar).getBoundingClientRect().top;
       const { top, bottom } = element.getBoundingClientRect();
-      if (top < upper || bottom > bar.getBoundingClientRect().top) (fixed ? side : window).scrollBy(0, top - upper - 12);
+      if (top < upper || bottom > lower) (fixed ? side : window).scrollBy(0, top - upper - 12);
       if (!element.matches("button, input, select, textarea, a[href], summary, [tabindex]")) element.tabIndex = -1;
       element.focus({ preventScroll: true });
     };
@@ -303,6 +311,21 @@ export function attachStages(host) {
   toMessage.addEventListener("click", () => {
     const { message } = host.facts().bar;
     if (message) bringUp($(message));
+  });
+
+  // (Shown once no control is pressed: it would come between the finger and what it presses.)
+  const tell = () =>
+    whenReleased(() => {
+      if (now !== PAGE && message.textContent.trim()) root.dataset.message = "";
+      else delete root.dataset.message;
+    });
+  new MutationObserver(tell).observe(message, { childList: true, characterData: true, subtree: true });
+  // (The page gets as much longer as it is high: what stands last can be scrolled above it.)
+  new ResizeObserver(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px")).observe(message);
+  if (now === null) tell(); // (written while this was loading)
+  close.addEventListener("click", () => {
+    delete root.dataset.message;
+    title.focus({ preventScroll: true });
   });
 
   let waits = false;

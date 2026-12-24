@@ -1524,7 +1524,8 @@ function bindBatchControls() {
     if (state.batchSource === "column" && state.batchWhole && info().batches?.byId) setBatches(null);
     Object.assign(state, { batchSource: "column", batchWhole: true });
     compute();
-    focusLater("cv-method");
+    if ($("cv-method").getClientRects().length) focusLater("cv-method");
+    else $("stage-title")?.focus({ preventScroll: true }); // (the refusal shows in every stage, and is gone with its button)
   });
 }
 
@@ -3677,8 +3678,9 @@ function loadRecipeCard() {
 }
 const recipePartMissing = (error) => `the part of the page that reads recipes could not load (${error?.message ?? error}). Reload the page while online.`;
 let openingRecipe = false;
-const openRecipe = (file) =>
-  openInTurn(file, async () => {
+const openRecipe = (file) => {
+  const from = stages?.now(); // (where it was chosen)
+  return openInTurn(file, async () => {
     const status = $("file-status");
     if (outdated) {
       status.textContent = `${file.name} was not opened: ${OUTDATED}`;
@@ -3693,11 +3695,13 @@ const openRecipe = (file) =>
     }
     openingRecipe = true;
     try {
-      await card.open(file);
+      // Its card, with the Stop of its fit, is in Preprocess: shown to who is still where the file was chosen.
+      await card.open(file, () => from && stages.now() === from && stages.go("preprocess"));
     } finally {
       openingRecipe = false;
     }
   });
+};
 
 /** Leave the recipe whose steps the controls cannot show: the preprocessing they had comes back, with its model and number of components. `seen`: the recipe that the button pressed was drawn for (stepsKey). */
 function useControls(seen) {
@@ -3796,7 +3800,7 @@ function recipeHost() {
     offerSplit: (split, name) => {
       offeredSplits.add(splitDigest(split.testIds));
       offerFileSplit(split, name);
-      focusLater($("split-title")); // (the card opens above this one)
+      bringUp("split-title"); // (the card opens above this one, or in Splits)
     },
     focusLater,
   };
@@ -7301,7 +7305,7 @@ function bindSplitCard() {
     // Restore needs the confirmation first (always, on a split): the focus goes to it.
     showSplitCard(true).then(() => {
       splitCard?.refresh();
-      focusLater($("split-seen").hidden ? $("split-restore") : $("split-confirm"));
+      bringUp($("split-seen").hidden ? "split-restore" : "split-confirm");
     });
   });
   updateSplitLine();
@@ -7587,6 +7591,12 @@ function attachDiagnostics() {
 
 let stages = null;
 let stagesLoading = null;
+/** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
+function bringUp(target) {
+  const element = typeof target === "string" ? $(target) : target;
+  if (!stages?.now()) focusLater(element);
+  else if (element && !element.hidden) stages.bringUp(element);
+}
 /** The page in stages, for an address that names one: its part of the page is loaded with the first. */
 function bindStages() {
   const view = document.documentElement.dataset;
@@ -7891,6 +7901,9 @@ async function start(saved) {
     logCsv: (which) => logCsv(which),
     logLines: (which) => (which === "blind" ? state.exposures.map(blindLogText) : state.curationLog.map((entry) => curationLogText(entry, shortTime))),
     state: () => structuredClone(state),
+    // The page in stages: the stage on screen (null: one page); and an element shown, with its stage first (`target`: its id).
+    stage: () => stages?.now() ?? null,
+    bringUp,
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, busy: Boolean(engine.busy), drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),

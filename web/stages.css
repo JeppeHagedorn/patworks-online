@@ -4,6 +4,7 @@
    attribute (messages); "none" is for what only the one-page view has. */
 .side, .cards { display: contents; }
 :root:not([data-view="stages"]) .only-stages { display: none; }
+:root:not([data-view="stages"][data-message]) #status-close { display: none; }
 :root:not([data-view="stages"]) :is(#stage-nav, #stage-head, #stage-about, #model-bar) { display: none; } /* (made by stages.js: back in one page) */
 
 [data-view="stages"][data-stage="data"] [data-stages]:not([data-stages~="data"]),
@@ -23,8 +24,8 @@
    them, the plot first. The three at the edges are fixed between their neighbours (top and bottom), so that no height of the
    window is needed: Safari has several. --head is the height of the header, which stages.js measures. */
 @media screen {
-[data-view="stages"] { --head: 63px; --foot: calc(60px + env(safe-area-inset-bottom)); --edge: 12px; scroll-padding: calc(var(--head) + 12px) 0 calc(var(--foot) + 12px); }
-[data-view="stages"] body { display: block; max-width: none; padding: calc(var(--head) + 8px) 336px calc(var(--foot) + 12px) 188px; }
+[data-view="stages"] { --head: 63px; --foot: calc(60px + env(safe-area-inset-bottom)); --said: 0px; --edge: 12px; --left: 188px; --right: 336px; scroll-padding: calc(var(--head) + 12px) 0 calc(var(--foot) + var(--said) + 12px); }
+[data-view="stages"] body { display: block; max-width: none; padding: calc(var(--head) + 8px) var(--right) calc(var(--foot) + var(--said) + 12px) var(--left); }
 [data-view="stages"] .masthead { position: fixed; z-index: 5; inset: 0 0 auto; min-height: 63px; flex-wrap: nowrap; align-items: center; padding: 8px var(--edge); background: var(--surface); border-bottom: 1px solid var(--border); }
 [data-view="stages"] h1 { font-size: 16px; white-space: nowrap; }
 [data-view="stages"] .masthead-side { flex: 1 1 auto; min-width: 0; align-items: flex-end; gap: 0; }
@@ -59,6 +60,7 @@
 [data-view="stages"] main > .side { order: 2; } /* (what is in it has its own space) */
 [data-stage="data"] [data-first~="data"], [data-stage="explore"] [data-first~="explore"], [data-stage="preprocess"] [data-first~="preprocess"], [data-stage="select"] [data-first~="select"], [data-stage="model"] [data-first~="model"], [data-stage="validate"] [data-first~="validate"] { order: 1 !important; }
 /* The spectra also show the sample chosen in Model: after the plots of the model. */
+[data-view="stages"] main > .recipe-card { order: 0; } /* (what was opened last) */
 [data-stage="model"] [data-first~="data"], [data-stage="model"] :is(.diagnostics-card, .cards .tables > *) { order: 4 !important; }
 
 /* The settings. The buttons that exclude stand above what a result can make longer: the tiles and the log. */
@@ -70,7 +72,7 @@
 [data-view="stages"] .side > .blind-status { order: 4; }
 [data-view="stages"] .side .selection p { flex-basis: 100%; }
 /* A stage without settings has no such column: what must be seen in every stage stands over its cards. */
-[data-view="stages"]:is([data-stage="predict"], [data-stage="transfer"], [data-stage="code"]) body { padding-right: var(--edge); }
+[data-view="stages"]:is([data-stage="predict"], [data-stage="transfer"], [data-stage="code"]) { --right: var(--edge); }
 [data-view="stages"]:is([data-stage="predict"], [data-stage="transfer"], [data-stage="code"]) main > .side { order: 0; position: static; width: auto; padding: 0; overflow: visible; }
 
 /* The panel that a stage is for has the stage's title. */
@@ -87,6 +89,14 @@
 #model-bar #bar-message { font-size: 13px; text-align: left; max-width: 100%; border-color: var(--critical); }
 #bar-end { text-align: right; }
 [data-view="stages"] .fit-bar { bottom: calc(var(--foot) + 8px); }
+
+/* What became of a file or a press: over the page and above the bar, where it moves nothing. Until it is shown it is there for a
+   screen reader. */
+[data-view="stages"]:not([data-message]) #file-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[data-view="stages"][data-message] #file-status { position: fixed; z-index: 5; inset: auto calc(var(--right) + 8px) calc(var(--foot) + 8px) calc(var(--left) + 8px); box-sizing: border-box; min-height: 46px; max-height: 40%; overflow-y: auto; margin: 0; padding: 12px 56px 12px 14px; color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); text-align: left; }
+[data-view="stages"][data-message] #status-close { position: fixed; z-index: 6; right: calc(var(--right) + 9px); bottom: calc(var(--foot) + 9px); width: 44px; min-width: 44px; border: 0; background: none; color: var(--ink); font-size: 22px; line-height: 1; }
+/* (The Stop of a long fit has that place when it is there.) */
+[data-view="stages"]:has(.fit-bar:not([hidden])) :is(#file-status, #status-close) { margin-bottom: 64px !important; }
 
 /* 44 px for a finger, also where the page as one has less. */
 [data-view="stages"] :is(select, button, label.button, a.button, input:not([type="checkbox"], [type="radio"], [type="file"])) { min-height: 44px; }
@@ -110,8 +120,8 @@
 /* Upright: the header goes with the page, the stages stay on top of it in two rows (the groups, then the stages of one),
    and the settings follow the plot. */
 @media screen and (max-width: 900px) {
-[data-view="stages"] { --edge: 16px; scroll-padding-top: 124px; }
-[data-view="stages"] body { padding: 0 var(--edge) calc(var(--foot) + 12px) !important; }
+[data-view="stages"][data-stage] { --edge: 16px; --left: 16px; --right: 16px; scroll-padding-top: 124px; }
+[data-view="stages"] body { padding-top: 0; }
 [data-view="stages"] .masthead { position: static; margin: 0 calc(-1 * var(--edge)); flex-wrap: wrap; }
 #stage-nav { position: sticky; top: 0; bottom: auto; width: auto; display: flex; flex-direction: column; gap: 6px; margin: 0 calc(-1 * var(--edge)); padding: 8px var(--edge); background: var(--page); border-bottom: 1px solid var(--border); overflow: visible; }
 #stage-nav h2, #stage-nav .stage-group:not(.listed) { display: none; }
@@ -140,4 +150,4 @@
 [data-view="stages"] .checks-card .inline select { min-width: 0; }
 #stage-nav b { font-size: clamp(11px, 3.4vw, 13px); }
 }
-@media print { #stage-nav, #model-bar { display: none; } }
+@media print { #stage-nav, #model-bar, #status-close { display: none !important; } }

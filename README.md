@@ -7388,14 +7388,19 @@ node tools/check_glucose.mjs
   exported. With `--from=fdab075` it also compares every declaration of
   `app.js` before its logs and records became modules with where it was moved
   to: the same text, once, but for the list in it of what was changed on purpose since. No browser.
-- `tools/check_stages.mjs` holds the parts of the page to the stages of
-  `web/stages.css`, with the view set by hand, as no button leads there yet: at 320 to 1366 px every
-  element with an id stands where it stands without the wrappers (0.01 px); each
-  card and group of settings belongs to a stage, and each stage but the one for the Monitoring
-  page shows something, for beer, PLS-DA and own spectra with and without a test
-  set; no text names a place that only one view has; *Reload* and *Save analysis*
-  work on a page that a newer build made out of date; and no result moves a control
-  or a plot in one page, with test results hidden, a sample excluded, three checks run, and PLS-DA.
+- `tools/check_stages.mjs` holds the page in stages (`#stage=model`; no button
+  leads there yet) to its design. In one page, at 320 to 1366 px, every
+  element with an id stands where it stands without the wrappers (0.01 px).
+  Each card and group of settings belongs to a stage, and each stage shows
+  something, for beer, PLS-DA and own spectra with and without a test set.
+  Links, Back, Forward and a reload show the stage of the address, never under
+  a finger. The list and the bar say what the cards say, and hide what the
+  tiles hide; Lock… locks nothing by itself. At 320 to 1366 px no stage scrolls
+  sideways, and what can be pressed is 44 px high. A recipe, a message or a
+  split in another stage is shown there. No text names a place that only one
+  view has; *Reload* and *Save analysis* work on a page that a newer build made
+  out of date; and no result moves a control or a plot, in one page or in any
+  stage (but for the split card's own).
 - `tools/check_page_turns.mjs` does two things at once in the page, with the
   worker slowed or a study's log held by another tab: the same saved analysis
   opened twice, or in two tabs, has its entries in the logs once; of a split and

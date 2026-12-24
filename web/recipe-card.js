@@ -505,8 +505,8 @@ export function attachRecipeCard(host) {
     drawState();
   }
 
-  /** Open the recipe in `file`. Refused, not fitted or stopped: everything stays as it was, and the status line says why. */
-  async function open(file) {
+  /** Open the recipe in `file`. Refused, not fitted or stopped: everything stays as it was, and the status line says why. `begins`: called once the card is there and its model is being fitted. */
+  async function open(file, begins = () => {}) {
     const name = host.clipped(host.nameOf(file), 80);
     const not = (why, more = "") => say(`${name} was not opened: ${why.replace(/^[A-Z](?=[a-z]* )/, (c) => c.toLowerCase())}${/[.!?]$/.test(why) ? "" : "."}${more} Nothing changed.`);
     if (file.size > MAX_BYTES) return not(`it is ${(file.size / 1e6).toFixed(0)} MB, and a recipe is far smaller.`);
@@ -525,6 +525,7 @@ export function attachRecipeCard(host) {
     const before = current;
     say(`Fitting the model of ${name}…`);
     draw({ name, digest, text: "Fitting its model…", notes: [], fitting: true });
+    begins();
     let done;
     try {
       done = await host.change({
