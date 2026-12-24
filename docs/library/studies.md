@@ -248,6 +248,7 @@ for (const regularization of [0, 1, 1e3, 1e6]) {
 - Needs: response
 - Compare with: CLS, PLS, EPO, DynamicOrthogonalProjection
 - Evidence: mixture_patworks.json#cases[augmentationRemovesInterferentBias_supplied]; mixture_reference.json#pacls[augmented_residual]
+- Time: 7 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -279,7 +280,8 @@ print(`PLS with 1 to ${most} components: RMSECV ${Math.min(...pls.rmsecv).toFixe
 const unit = whole ? cal.groups : cal.ids;
 const turn = [...new Set(unit)];
 const [half, others] = [0, 1].map((part) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit[i]) % 2 === part)));
-const middle = Array.from({ length: cal.cols }, (_, j) => cal.X.filter((_, k) => k % cal.cols === j).reduce((a, b) => a + b, 0) / cal.rows);
+const middle = Array(cal.cols).fill(0); // the mean spectrum
+cal.X.forEach((v, k) => (middle[k % cal.cols] += v / cal.rows));
 const height = 0.1 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
 const band = middle.map((_, j) => height * Math.exp(-(((j - 0.4 * cal.cols) / Math.max(1, cal.cols / 20)) ** 2)));
 const disturbed = new pw.Dataset({ ...others, X: others.X.map((v, k) => v + (Math.floor(k / cal.cols) % 4) * band[k % cal.cols]) });
@@ -304,6 +306,7 @@ print(`error of the other half ${judged[0]}; with a band of something new ${judg
 - Needs: pure spectra
 - Compare with: CLS, PACLS, PLS, GLSW
 - Evidence: regressors_patworks.json#sbc[agrees with the dense covariance oracle (ridge 0.15)]; regressors_reference.json#sbc
+- Time: 7 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -321,7 +324,8 @@ print(`error of the other half ${judged[0]}; with a band of something new ${judg
 ```js
 // Your spectra are the noise: they hold nothing of an analyte that is made up here, a small band, of which the judged half gets known amounts.
 const p = cal.cols;
-const middle = Array.from({ length: p }, (_, j) => cal.X.filter((_, k) => k % p === j).reduce((a, b) => a + b, 0) / cal.rows);
+const middle = Array(p).fill(0); // the mean spectrum
+cal.X.forEach((v, k) => (middle[k % p] += v / cal.rows));
 const height = 0.01 * (middle.reduce((a, b) => Math.max(a, b)) - middle.reduce((a, b) => Math.min(a, b)));
 const analyteSpectrum = middle.map((_, j) => height * Math.exp(-(((j - 0.4 * p) / Math.max(1, p / 20)) ** 2)));
 const unit = whole ? cal.groups : cal.ids; // every second sample, or batch where batches are kept whole, is judged
