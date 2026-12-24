@@ -3597,9 +3597,18 @@ const fix = await pw.removeCosmicRays(dataset, {
   a value of the group was changed since (`STALE_HANDLE`).
 - `fix.thresholds` lists what was used; `fix.warnings` names groups with scans
   in more than one role, groups whose offset could not be fitted, and a noise
-  that looks too low.
+  that looks too low: scans with `GlobalMismatch` and a noise ratio over 1.5.
 - A noise ratio near 1 says that `gain` and the read noise are right. Far
   above 1 the limit is too low and good channels are flagged.
+- The scans of a group may differ by one scale and one offset, nothing else. A
+  background that changes while the bands stay, as when fluorescence fades
+  under the laser, is neither. If its level changes between the scans by about
+  20 % or more, a real narrow band can look like a cosmic ray and be cut; a
+  very sharp one now and then from about 10 %. That holds with several bands
+  too, and with 3 to 5 scans as with two. Often no warning says so, and the
+  noise ratio stays near 1. Subtracting the dark signal does not help. Look at
+  the events with `detectOnly` first: a hit where the other scans have a band
+  is suspect.
 - Two scans of a weak spectrum on a level background do not show whether they
   differ by a scale or by an offset. The line then goes through zero, with a
   warning. That is right for scans that differ in laser power or exposure. If
@@ -3655,7 +3664,8 @@ photon transfer) and an independent NumPy reference
 events and donors). All of these spectra are simulated; MATLAB was not run.
 In Node on a busy machine, 1,000 scans of 4,000 channels took 4 s in pairs and
 16 s as one group (not measured on an iPad). The three add 81 kB to the extras
-module (27 kB gzipped) and 9 kB gzipped to `patworks.js`.
+module (27 kB gzipped); `web/scans.js`, which loads with the first call, is
+10 kB gzipped.
 
 ## Steps in branches: ColumnTransformer, FeatureUnion, PCA and band features
 

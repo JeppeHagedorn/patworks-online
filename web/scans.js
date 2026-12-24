@@ -284,7 +284,7 @@ export function functions({ Dataset, PatworksError, callback, hampel, labelsOf, 
     const events = [];
     const perRow = new Array(rows); // the flagged channels of a row: { columns, values, donors, counts }
     const unfitted = [];
-    const noisy = []; // the noise ratio of every scan that differs from its group by more than the noise
+    const noisy = []; // the noise ratio of every refused scan that differs from its group by clearly more than the noise
     for (const [g, group] of groups.entries()) {
       const alone = group.method === "none";
       const { print, facts, changes, replacements } = alone ? { facts: { reason: "", scans: [{}], events: [] }, changes: [], replacements: [] } : compare(group);
@@ -312,7 +312,7 @@ export function functions({ Dataset, PatworksError, callback, hampel, labelsOf, 
           row, id: ids[row], group: group.label, method: group.method, scale: fact.scale ?? NaN, offset: fact.offset ?? NaN, offsetFitted: fact.offsetFitted ?? false, noiseRatio: fact.noiseRatio ?? NaN,
           flagged, replaced: o.detectOnly ? 0 : flagged, review: fact.review ?? 0, disposition: state, reason,
         };
-        if (fact.mismatch && fact.noiseRatio > o.maxNoiseRatio) noisy.push(fact.noiseRatio);
+        if (fact.mismatch && fact.noiseRatio > Math.min(1.5, o.maxNoiseRatio)) noisy.push(fact.noiseRatio);
       });
       if (o.offset && !alone && group.method !== "ubs" && !facts.reason && facts.scans.some((scan) => !scan.offsetFitted)) unfitted.push(group.label);
       yield { stage: "groups", done: g + 1, total: groups.length };
@@ -353,8 +353,9 @@ export function functions({ Dataset, PatworksError, callback, hampel, labelsOf, 
     }
     if (noisy.length) {
       const middle = noisy.sort((a, b) => a - b)[noisy.length >> 1];
+      const limit = `the limit is ${shown(o.maxNoiseRatio)}${middle > o.maxNoiseRatio ? "" : `, but more than ${shown(+(100 * o.maxFlagFraction).toPrecision(3))} % of the channels are over the threshold`}`;
       warnings.push(
-        `${noisy.length} of ${rows} scans differ from their group by more than the noise of gain ${shown(+o.gain.toPrecision(3))} and read noise ${shown(+Math.sqrt(o.readVariance).toPrecision(3))} (noise ratio ${middle.toPrecision(3)}; the limit is ${shown(o.maxNoiseRatio)}), so nothing in them was repaired. If most scans do, the gain or the read noise is too low for these data: measure them with estimateDetectorNoise, or raise them until noiseRatio is near 1.`,
+        `${noisy.length} of ${rows} scans differ from their group by more than the noise of gain ${shown(+o.gain.toPrecision(3))} and read noise ${shown(+Math.sqrt(o.readVariance).toPrecision(3))} (noise ratio ${middle.toPrecision(3)}; ${limit}), so nothing in them was repaired. If most scans do, the gain or the read noise is too low for these data: measure them with estimateDetectorNoise, or raise them until noiseRatio is near 1.`,
       );
     }
     const thresholds = {

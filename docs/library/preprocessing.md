@@ -1512,7 +1512,7 @@ print(`dark signal left in: gain ${without.gain.toFixed(2)}`);
 - Stage: preprocess
 - Purpose: Finds spikes that only one of several scans of the same sample has, and repairs them from the other scans.
 - Use it when: You have two or more raw Raman scans of each sample. A narrow band is in every scan and stays; a cosmic ray is in one. Subtract the dark signal first, and take gain and read noise from estimateDetectorNoise. They fit your scans when noiseRatio, given for each scan, is near 1. Look at the hits with detectOnly before you change anything. Keep all scans of a sample in one fold afterwards: repaired scans share values.
-- Not when: The background changes by about 20 % or more between the scans of a sample, as when fluorescence bleaches: a real narrow band can then be cut like a cosmic ray, a very sharp one even below 20 %. Subtracting the dark signal does not help; noiseRatio does not show it. The scans are absorbances, normalised, averaged or of different samples. A noise value far too low refuses all scans; a little too low replaces good channels. A hit at one place in both scans of a pair stays.
+- Not when: The background changes by about 20 % or more between the scans of a sample, as when fluorescence fades: a real narrow band can then be cut like a cosmic ray, with 3 to 5 scans too. Subtracting the dark signal does not help; noiseRatio does not show it. The scans are absorbances, normalised, averaged or of different samples. A noise value far too low refuses all scans; a little too low replaces good channels. A hit at one place in both scans of a pair stays.
 - Also called: raman, spike, cosmic ray, replicate, ccd, despike
 - Needs: repeats
 - Compare with: estimateDetectorNoise, HampelFilter
