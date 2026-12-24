@@ -884,7 +884,7 @@ section("no text names a place that only one view has", () => {
   check(`the texts of index.html and ${files.length - 1} modules`, [files.length > 30, found], [true, []]);
   // A message that sends to a card says in which stage it is (placeOf). Not those that stand in the same stage, or in a script.
   const cards = ["Curation", "Calibration and test", "Cross-validation", "Batches", "Preprocessing", "Latent variables", "Classes"];
-  const here = [/restore them under Curation/, /see the message under Batches/, /Under Batches, first keep batches whole/];
+  const here = [/see the message under Batches/, /Under Batches, first keep batches whole/];
   const bare = files.slice(1).flatMap((name) => readFileSync(join(web, name), "utf8").split("\n").filter((line) => !/^\s*(\/\/|\/?\*)/.test(line) && new RegExp(`\\bunder (${cards.join("|")})\\b`, "i").test(line) && !here.some((one) => one.test(line))).map((line) => `${name}: ${line.trim().slice(0, 120)}`));
   check("no message sends to a card without its stage", bare, []);
   const were = globalThis.document;
@@ -893,6 +893,28 @@ section("no text names a place that only one view has", () => {
   const wrong = cards.filter((card) => !names.some((name) => placeOf(card) === `${card} in stage ${name}`));
   globalThis.document = were;
   check("... by a name that the list has, and in one page by its own", [wrong, placeOf("Batches")], [[], "Batches"]);
+});
+
+section("where a text sends to", async () => {
+  // The Spectra plot stands in five stages, the list with Restore in two.
+  const page = await openedAt("select");
+  await click(page, "drag-exclude");
+  await idle(page);
+  const seen = [];
+  for (const stage of ["data", "explore", "preprocess", "select", "model"]) {
+    await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+    await at(page, stage);
+    seen.push(await page.evaluate(() => { const hint = document.getElementById("spectra-hint"); return hint.checkVisibility() && /; restore them under Curation in stage 1 Data\.$/.test(hint.textContent); }));
+  }
+  await page.evaluate(() => ((document.getElementById("exclude-id").value = "C7"), document.getElementById("exclude-id-button").click()));
+  await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 1, null, { timeout: 30000 });
+  await idle(page);
+  const restore = () => page.evaluate(() => [...document.querySelectorAll("#curation button")].filter((button) => button.textContent === "Restore" && button.checkVisibility()).length);
+  const inModel = await restore();
+  await page.evaluate(() => (location.hash = "stage=data"));
+  await at(page, "data");
+  check("dragging to exclude: in each stage with the plot its hint names the stage that has the list with Restore", [seen, inModel, await restore()], [[true, true, true, true, true], 0, 1]);
+  await page.context().close();
 });
 
 section("a message, and the red words of a split", async () => {

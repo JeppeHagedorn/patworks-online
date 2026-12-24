@@ -58,6 +58,7 @@ const WORDS = {
     ['instead (under Preprocessing).");', 'instead (under ${placeOf("Preprocessing")}).`);'],
   ],
   fitWithoutRule: [["again under Latent variables to", 'again under ${placeOf("Latent variables")} to']],
+  spectraHint: [["restore them under Curation.`", 'restore them under ${placeOf("Curation")}.`']],
   changeTogether: [["(see the warning above)", "(see the warning)"]],
   setStudyText: [
     ["public module, with the settings above", "public module, with the page's settings"],

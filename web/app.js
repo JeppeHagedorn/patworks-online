@@ -4491,7 +4491,7 @@ function spectraHint(shown) {
   const corrected = correctedWord(shown);
   if (state.view === "model" && result.features) return `What the model sees: ${result.p} features that the recipe's steps compute from the spectra (${featureNames()}), numbered from 1. Choose the window in the raw view.`;
   return state.dragMode === "exclude"
-    ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under Curation.`
+    ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under ${placeOf("Curation")}.`
     : state.view === "raw"
       ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}${classMode() ? " Coloured by true class." : ""}`
       : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept && shown.recipe ? " (those the recipe keeps)" : result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
