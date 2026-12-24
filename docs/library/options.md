@@ -6,4 +6,6 @@ A row here describes the option of this name in every entry whose own table leav
 | --- | --- | --- | --- | --- |
 | axis | Axis values, if the data carry none | axis units | none | leave out |
 | onProgress | A function of yours that is told how far it is | | none | leave out |
+| positionUnits | How places and widths along the axis are read: "axis" in its units, "index" in points, places from 0. "auto" takes the units when there is an axis | | | leave out; "index" to think in points |
+| prefixFeatureNames | Puts the name of the branch before the name of each column | | true | true |
 | seed | Start of the random numbers: the same number gives the same result | | 2300 | leave out; another number shows how much chance matters |

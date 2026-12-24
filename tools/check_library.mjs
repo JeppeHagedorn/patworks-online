@@ -18,10 +18,15 @@
 //     cross-validation the page writes, with batches kept whole (many and few,
 //     equal and not), and with the models it says it takes and no other; it
 //     prints what it says, no NaN, and draws no gap. On beer it prints the
-//     numbers written below;
+//     numbers written below. Three channels and raw counts are among the
+//     studies;
 //   - what it calls is watched: each cross-validation is given the design on
 //     screen, and with batches kept whole each function that can keep them
-//     together is told to, or the example says why not;
+//     together is told to, or the example says why not. A part of the study
+//     splits no batch that is kept whole, and an error is that of the spectra
+//     as measured, not of copies made from them;
+//   - the advice is short enough for the drawer, and where a run of the
+//     engine can show a sentence of it, it does;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
 //     network, no folds of its own.
@@ -103,6 +108,8 @@ const DIFFERS = {
   "MCUVESelector.threshold": "filled in, which PATworks does later",
   "FoldPLSSelector.supportModel": "the model PATworks makes when none is given",
   "IntervalPLSSelector.modelOptions": "the one option that is taken, at its default",
+  "estimateDetectorNoise.saturationLevel": "none stands for no such level, as Inf there",
+  "removeCosmicRays.saturationLevel": "none stands for no such level, as Inf there",
 };
 /** Compare every known default with PATworks' source. Returns { same, faults }. */
 function sourceFaults(built, only = null) {
@@ -157,6 +164,7 @@ function changed(first, second, { option, from, to }) {
 function otherValues({ d, c, k }) {
   if (c) return c.filter((choice) => choice !== d);
   if (typeof d === "boolean" || k === "flag") return [!d];
+  if (typeof d === "string") return [`${d}2`];
   if (typeof d === "number") return Number.isInteger(d) ? [d + 1, 2 * d + 1, Math.max(1, Math.floor(d / 2))] : [d / 2, d < 1 ? (1 + d) / 2 : 2 * d];
   if (d && typeof d === "object" && !Array.isArray(d)) return Object.entries(d).filter(([, value]) => typeof value === "number").map(([key, value]) => ({ ...d, [key]: value - 1 }));
   return [];
@@ -169,6 +177,8 @@ const NOT_SHOWN = {
 };
 /** What else an option needs before it can be shown, beside its "only with". */
 const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
+/** A script that shows a default where the example cannot: it calls the function twice, and the options of the second call are refused with the default. */
+const SHOWN_BY = { "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);" };
 /** The defaults a person wrote, by behaviour, and each "only with". Returns { shown, faults }. */
 async function behaviourFaults(entry, given) {
   const faults = [];
@@ -178,7 +188,7 @@ async function behaviourFaults(entry, given) {
     const name = `${entry.name}.${option.n}`;
     if (!(written.has(option.n) || option.only) || nothing(option.d) || name in NOT_SHOWN) continue;
     const partner = { ...(option.only && { [option.only[0]]: option.only[1] }), ...(option.only && SHOWN_WITH[name]) };
-    const result = async (options) => runWith(pw, entry.code, given, entry.js, { ...partner, ...options });
+    const result = async (options) => runWith(pw, SHOWN_BY[name] ?? entry.code, given, entry.js, { ...partner, ...options });
     // (the example itself may give the option: left out means given as undefined, which every function reads so)
     const without = await result({ [option.n]: undefined });
     if (without.error) {
@@ -280,8 +290,18 @@ function wordFaults({ code, fields }) {
   // Whole batches left out are always fair; any other design must be the one on screen.
   const whole = /method: "groups"/.test(code) && !/method: "(?!groups")/.test(code);
   if (new RegExp(`\\bpw\\.(?:${FOLDED})\\(`).test(text) && !/(?<![.\w$])folds(?![\w$:])/.test(text) && !whole && fields.Stage !== "splits") faults.push("it cross-validates with folds of its own, which can split a batch; use `folds`, the design on screen");
+  // A window of a fixed number of points is a good one for one study only, and the errors would tell of the window.
+  if (new RegExp(`\\bpw\\.(?:${FOLDED})\\(`).test(text) && /\bwindow: \d+\s*[,}]/.test(text)) faults.push("it judges a window of a fixed number of points; take the window from cal.cols");
+  const unused = [...code.matchAll(/for \(const \[([\w, ]+)\] of (\[\[.*\]\])\) \{/g)].filter(([, , rows]) => rows.split(/\], \[(?=")/).every((row) => /, \[\]\]*$/.test(row)));
+  if (unused.length) faults.push(`its loop carries an empty list in every row: ${unused[0][1].split(", ").at(-1)}`);
+  for (const line of code.split("\n")) if (line.length > LONGEST_LINE) faults.push(`a line of ${line.length} characters, more than ${LONGEST_LINE}: ${line.slice(0, 60)}...`);
   return faults;
 }
+/** What the drawer (440 px) holds without a long scroll: words of "Use it when" or "Not when", characters of a line of code. */
+const MOST_WORDS = 90;
+const LONGEST_LINE = 280;
+const lengthFaults = ({ name, fields }) =>
+  ["Use it when", "Not when"].map((field) => [field, (fields[field] ?? "").split(/\s+/).length]).filter(([, words]) => words > MOST_WORDS).map(([field, words]) => `${name}: "${field}" has ${words} words, more than ${MOST_WORDS}`);
 
 /** What an example calls of an engine whose options are asked for once. */
 const known = new Map();
@@ -317,6 +337,13 @@ async function callFaults(entry, given, done) {
   const { cal, folds, whole } = given;
   const same = (a, b) => a === b || (a?.length > 0 && a.length === b?.length && typeof a !== "string" && Array.from(a).every((v, i) => v === b[i]));
   const alone = [];
+  // Copies made from the spectra may train a model. What it is judged by are the spectra as measured.
+  for (const { name, args, result } of done.seen) {
+    const rows = args.find((arg) => arg instanceof pw.Dataset);
+    if (name !== "crossValidate" || !rows || rows.rows <= cal.rows || !cal.ids.every((id, i) => rows.ids[i] === id)) continue;
+    const errors = result.outOfFold.map((column) => Math.sqrt(cal.y.reduce((sum, y, i) => sum + (column[i] - y) ** 2, 0) / cal.rows));
+    if (!done.text.includes(Math.min(...errors).toFixed(4))) faults.add(`pw.crossValidate() on ${rows.rows} rows: the example does not print the error of the ${cal.rows} spectra as measured (${Math.min(...errors).toFixed(4)})`);
+  }
   // (an example may try whole batches first; what it shows is its last outlier map)
   const map = done.seen.filter(({ name }) => name === "mccvOutlierMap").at(-1);
   const still = map ? map.result.rows.filter(onlyRounding).length : 0;
@@ -361,6 +388,40 @@ async function callFaults(entry, given, done) {
   return [...faults];
 }
 
+/** Examples whose parts of the study may share a batch, each with the reason. */
+const SHARED = {
+  MinMaxScaler: "it asks how far later readings leave the range of the first ones, in the order of the file, and judges no error",
+  GLSW: "the filter learns the difference between two instruments, not the samples; the example says that the standards had better be others",
+  PiecewiseDirectStandardization: "the same: it learns the way from one instrument to the other",
+};
+/**
+ * Run an example as runSeen() does, and note in `split` the batches of which
+ * two parts of `cal`'s rows without a row in common, as one to fit and one to
+ * judge, both hold scans. A single row, as for a plot, is no part.
+ */
+async function runParted(entry, given) {
+  const { prototype } = pw.Dataset;
+  const { take } = prototype;
+  const { cal } = given;
+  const parts = [];
+  prototype.take = function (indices, ...more) {
+    const list = Array.from(indices);
+    if (cal.groups && this.rows === cal.rows && list.length > 1) parts.push(list);
+    return take.call(this, indices, ...more);
+  };
+  try {
+    const done = await runSeen(pw, entry.code, given);
+    const split = new Set();
+    for (const [k, one] of parts.entries()) {
+      const batches = new Set(one.map((i) => cal.groups[i]));
+      for (const other of parts.slice(k + 1)) if (!other.some((i) => one.includes(i))) for (const i of other) if (batches.has(cal.groups[i])) split.add(cal.groups[i]);
+    }
+    return { ...done, split: [...split] };
+  } finally {
+    prototype.take = take;
+  }
+}
+
 /** Whether a study has what an entry needs. */
 function fits({ fields }, given) {
   const { cal, fresh } = given;
@@ -395,13 +456,24 @@ const ON_BEER = {
   limitOfDetection: ["detection limit 3.076 to 4.321"],
   mccvOutlierMap: ["9 of 40 samples stand out"],
   design: ["18 runs, 10 effects"],
+  // The filter takes away nearly all of a difference between two instruments; with the mean difference left in, 0.8046 stays.
+  GLSW: ["without GLSW: the second instrument moves a prediction by 1.3922", "alpha 0.005: the second instrument moves a prediction by 0.0118"],
+  // A window that suits 926 points: with 3 points the branches gave 1.9509, and the derivative alone with 5 gave 1.9970.
+  ColumnTransformer: ["SNV alone: RMSECV 1.4463", "in the second half: RMSECV 0.8061"],
+  FeatureUnion: ["derivative alone: RMSECV 0.5163"],
+  Augmenter: ["copies kept with their original: RMSECV 1.1415"],
 };
 
 const all = studies(pw);
 /** Beer without its references: for what says it needs none. */
 all["beer without references"] = asNew(pw, all.beer);
+/** Instruments with a few filters, and a study in raw counts. */
+for (const cols of [3, 5]) all[`24x${cols} filter instrument`] = synthetic(pw, { cols, test: 4 });
+all["24x40 counts"] = ((study) => new pw.Dataset({ ...study, X: study.X.map((v) => Math.max(1, Math.round(1e4 * v + 500))) }))(synthetic(pw, { test: 4 }));
+/** The model on screen with that many components, or as many as the channels allow. */
+const upTo = (study, components) => ({ model: pw.pls({ components: Math.min(components, study.cols - 1) }) });
 /** Every study an entry fits, as [name, study]: one for an entry that uses none of the study. */
-const studiesFor = (entry, given = (study) => setting(pw, study)) => {
+const studiesFor = (entry, given = (study) => setting(pw, study, upTo(study, 4))) => {
   const fitting = Object.entries(all).filter(([, study]) => fits(entry, given(study)));
   return /\b(?:cal|fresh|template)\b/.test(bare(entry.code)) ? fitting : fitting.slice(0, 1);
 };
@@ -412,7 +484,7 @@ async function studyFaults(entry, told = null) {
   const fitting = studiesFor(entry);
   if (!fitting.length) faults.push(`${entry.name}: it fits none of the studies`);
   for (const [name, study] of fitting) {
-    const done = await run(pw, entry.code, setting(pw, study));
+    const done = await run(pw, entry.code, setting(pw, study, upTo(study, 4)));
     const wrong = runFaults(entry, done);
     if (study === all.beer || (entry.name === "SIMCA" && study === all["beer classes"])) for (const text of ON_BEER[entry.name] ?? []) if (!done.text.includes(text)) wrong.push(`on beer it prints not "${text}", but: ${done.text}`);
     faults.push(...wrong.map((what) => `${entry.name} on ${name}: ${what}`));
@@ -436,15 +508,15 @@ async function pageDesigns(cal) {
 /**
  * Examples on each of those designs, and on studies with few batches, or of
  * unequal size, that are kept whole; with what they call. One that uses
- * neither the design nor `whole` nor the batches runs once, with batches kept
- * whole.
+ * neither the design nor `whole` nor the batches, nor takes a part of the
+ * rows, runs once, with batches kept whole.
  * Returns { runs, faults }.
  */
 async function designFaults(entry, inBatches) {
   const faults = [];
   let runs = 0;
   if (!/\b(?:cal|fresh|template)\b/.test(bare(entry.code))) return { runs, faults };
-  const uses = /(?<![.\w$])(?:folds|whole|cal\.groups)(?![\w$:])/.test(bare(entry.code));
+  const uses = /(?<![.\w$])(?:folds|whole|cal\.groups)(?![\w$:])|\.(?:take|select)\(cal\./.test(bare(entry.code));
   const kind = /\bclasses\b/.test(entry.fields.Needs) ? "classes" : "response";
   const cases = Object.entries(await pageDesigns(inBatches[kind].role("calibration"))).map(([name, design]) => [name, inBatches[kind], ...design]);
   for (const [name, sizes] of Object.entries(FEW)) {
@@ -460,9 +532,10 @@ async function designFaults(entry, inBatches) {
     const parts = folds.foldIds ?? (whole ? cal.groups : null);
     const smallest = parts ? cal.rows - Math.max(...[...new Set(parts)].map((part) => parts.filter((other) => other === part).length)) : cal.rows;
     const given = setting(pw, study, { model: pw.pls({ components: Math.min(LARGER[name.split(", ")[1]?.split(" (")[0]] ?? 3, smallest) }), folds, whole });
-    const done = await runSeen(pw, entry.code, given);
+    const done = await runParted(entry, given);
     runs++;
-    faults.push(...runFaults(entry, done).concat(done.error ? [] : await callFaults(entry, given, done)).map((what) => `${entry.name}, cross-validation ${name}: ${what}`));
+    const parted = whole && done.split.length && !(entry.name in SHARED) && !/one by one/.test(done.text) ? [`it fits on one part and judges on another, and both hold scans of ${done.split[0]}, which is kept whole`] : [];
+    faults.push(...runFaults(entry, done).concat(parted, done.error ? [] : await callFaults(entry, given, done)).map((what) => `${entry.name}, cross-validation ${name}: ${what}`));
   }
   return { runs, faults };
 }
@@ -499,6 +572,133 @@ const few = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, cla
 const instrument = { response: synthetic(pw, { cols: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 8, classes: 3, test: 4 }) };
 /** The study a written default is shown on: it must fit, and be quick. */
 const quick = (entry) => [all["beer 1100-1328 nm"], ...Object.values(all)].map((study) => setting(pw, study, /\bclasses\b/.test(entry.fields.Needs) ? {} : { model: pw.pls({ components: 3 }) })).find((given) => fits(entry, given));
+
+// ---------------------------------------------------------------- the advice
+
+/** What a step makes of a dataset, and the largest size of a value in it. */
+const after = async (data, ...steps) => (await pw.fitSteps(steps, data)).transform(data);
+const largest = ({ X }) => X.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+/** Rows of numbers as a dataset. */
+const rowsAs = (rows) => new pw.Dataset({ ...synthetic(pw, { rows: rows.length, cols: rows[0].length }), X: Float64Array.from(rows.flat()) });
+/** What the example of an entry prints on beer; `change` is what is replaced in its code first. */
+const printed = async (name, study = "beer", ...change) => {
+  const { code } = examples.find((entry) => entry.name === name);
+  if (change.some(([from]) => !code.includes(from))) throw new Error(`the example of ${name} has changed`);
+  const { text, error } = await run(pw, change.reduce((changed, [from, to]) => changed.replace(from, () => to), code), setting(pw, all[study]));
+  if (error) throw error;
+  return text;
+};
+const numberIn = (text, pattern) => Number(pattern.exec(text)[1]);
+/**
+ * Sentences of the advice a run can show: what the entry must say, what it said
+ * before and may not say again, and the run, which gives true when it is so.
+ */
+const SAYS = {
+  GLSW: {
+    says: /Between two instruments it is often the largest part.*so take false.*false for "paired", true for "grouped"/,
+    was: [/ Between two instruments it is often.*?\| \|.*?\|/, " | | true |"],
+    shown: async () => {
+      // An axis that is off by half a point: with the mean left in, GLSW does not help.
+      const { cal, template } = setting(pw, all.beer);
+      const moved = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => ((k + 1) % cal.cols ? v + 0.5 * (cal.X[k + 1] - v) : v)) });
+      const shift = async (...filter) => {
+        const [rows, there] = filter.length ? await Promise.all([after(cal, ...filter), pw.fitSteps(filter, cal).then((fitted) => fitted.transform(moved))]) : [cal, moved];
+        const fitted = await template.fit(rows);
+        const [a, b] = [await fitted.predict(rows), await fitted.predict(there)];
+        return a.values.reduce((sum, v, i) => sum + Math.abs(b.values[i] - v), 0) / cal.rows;
+      };
+      const paired = (center) => pw.glsw({ alpha: 0.02, mode: "paired", center, xReference: cal, xExternal: moved });
+      const without = await shift();
+      return (await shift(paired(true))) > 0.8 * without && (await shift(paired(false))) < 0.25 * without;
+    },
+  },
+  OPLEC: {
+    says: /all positive prove nothing: on beer from 1100 to 1328 nm they are, and the error is 16 times as large/,
+    was: [/ Path lengths that are all positive.*? without the step\./, ""],
+    shown: async () => {
+      const text = await printed("OPLEC", "beer 1100-1328 nm");
+      return /, 0 of 40 of them/.test(text) && Math.round(numberIn(text, /with it (\S+)/) / numberIn(text, /without OPLEC (\d+\.\d+)/)) === 16;
+    },
+  },
+  Transformer: {
+    says: /A wrong option shows up only then in most of those functions too; pw\.snv\(\) and some others refuse it at once/,
+    was: [/- Not when: .*/, "- Not when: You write a new script: pw.snv() and the like refuse a wrong name or option as soon as you make them. This one finds a wrong name or option only when the step is fitted."],
+    shown: async () => {
+      const made = (js) => {
+        try {
+          return Boolean(pw[js]({ windw: 3 })?.op);
+        } catch (error) {
+          return /windw/.test(error.message) ? false : null;
+        }
+      };
+      const told = now.entries.filter(({ js, fields }) => fields.Stage === "preprocess" && typeof pw[js] === "function").map(({ js }) => made(js));
+      return made("savgol") && made("snv") === false && told.filter((late) => late).length > told.filter((late) => late === false).length;
+    },
+  },
+  BandNormalizer: {
+    says: /as after SNV or in a derivative, gives huge values without meaning, and nothing warns you/,
+    was: ["gives huge values without meaning, and nothing warns you", "cannot be divided by"],
+    shown: async () => largest(await after(all.beer.role("calibration"), pw.snv(), pw.bandNormalize({ start: 1100, end: 1500 }))) > 1000,
+  },
+  PQN: {
+    says: /Derivatives and SNV spectra give factors without meaning, and nothing warns you/,
+    was: ["give factors without meaning, and nothing warns you", "cannot be used"],
+    shown: async () => {
+      const spectra = await after(all.beer.role("calibration"), pw.snv());
+      return Math.min(...(await (await pw.fitSteps([pw.pqn()], spectra)).dilutionFactors(spectra))) > 100;
+    },
+  },
+  AddNoise: {
+    says: /1 when one count is one electron, else √gain, with the gain in counts per electron/,
+    was: [/a factor before the square root.*?per electron \|/, "a factor, 1 for raw counts |"],
+    shown: async () => {
+      // Light of 4000 counts on a detector with 2 counts per electron: 2000 electrons, so an SD of 2 √2000 counts.
+      const flat = rowsAs(Array.from({ length: 50 }, () => Array(200).fill(4000)));
+      const noisy = await pw.augmentation.addNoise({ distribution: "poisson", scale: Math.SQRT2, seed: 1 }).fitTransform(flat);
+      const sd = Math.sqrt(noisy.X.reduce((sum, v) => sum + (v - 4000) ** 2, 0) / noisy.X.length);
+      return Math.abs(sd / (2 * Math.sqrt(2000)) - 1) < 0.03;
+    },
+  },
+  estimateDetectorNoise: {
+    says: /the gain comes out too low, or, when the read variance is fitted too, that one does, even below zero/,
+    was: [/it counts as light: the gain.*?below zero/, "it counts as light and the gain comes out too low"],
+    shown: async () => {
+      const text = await printed("estimateDetectorNoise", "beer", ["groups: levels, readVariance: dark.readVariance }", "groups: levels }"], ["${without.gain.toFixed(2)}", "${without.gain.toFixed(2)}, read variance ${without.readVariance}"]);
+      return Math.abs(numberIn(text, /left in: gain (\S+),/) - 2) < 0.15 && numberIn(text, /read variance (\S+)/) < 0 && numberIn(await printed("estimateDetectorNoise"), /left in: gain (\S+)/) < 1.7;
+    },
+  },
+  ArPLS: {
+    says: /With λ too large.*: lower λ\. On spectra with almost no noise it can do so at any λ.*use airPLS or AsLS/,
+    was: [/With λ too large.*?use airPLS or AsLS there\./, "On very smooth spectra, or with λ too large for the bend of the background, the baseline can end far below the spectrum and leave most of it there: lower λ, or try airPLS."],
+    shown: async () => {
+      const points = Array.from({ length: 800 }, (_, j) => j);
+      const peaks = points.map((j) => Math.exp(-(((j - 200) / 12) ** 2)) + 0.7 * Math.exp(-(((j - 500) / 18) ** 2)));
+      const data = rowsAs([peaks.map((v, j) => v + 2 * ((2 * j) / 799 - 1) ** 2)]);
+      const noisy = await pw.augmentation.addNoise({ scale: 0.01, seed: 1 }).fitTransform(data);
+      const rest = async (rows, step) => Math.sqrt((await after(rows, step)).X.reduce((sum, v, j) => sum + (v - peaks[j]) ** 2, 0) / 800);
+      const smooth = [];
+      for (const lambda of [1e4, 1e5, 1e6, 1e7]) smooth.push(await rest(data, pw.arpls({ lambda })));
+      return Math.min(...smooth) > 0.5 && (await rest(data, pw.airpls({ lambda: 1e5 }))) < 0.05 && (await rest(data, pw.asls({ lambda: 1e5, asymmetry: 0.01 }))) < 0.05 && (await rest(noisy, pw.arpls({ lambda: 1e5 }))) < 0.05 && (await rest(noisy, pw.arpls({ lambda: 1e10 }))) > 0.5;
+    },
+  },
+  EPO: {
+    says: /then change the prediction much less/,
+    was: ["change the prediction much less", "give the same prediction"],
+    shown: async () => {
+      const [without, left] = [...(await printed("EPO")).matchAll(/move a prediction by (\S+);/g)].map(([, v]) => Number(v));
+      return left > 0.01 && left < without / 3;
+    },
+  },
+};
+/** What is wrong with the sentences of SAYS; `text` gives the block of an entry. */
+const saidFaults = (block, names = Object.keys(SAYS)) => names.filter((name) => !SAYS[name].says.test(block(name))).map((name) => `${name} does not say ${SAYS[name].says}`);
+/** The text of one entry in the sources. */
+function blockOf(texts, name) {
+  const { file } = now.entries.find((entry) => entry.name === name);
+  const start = texts[file].indexOf(`## ${name}\n`);
+  const end = texts[file].indexOf("\n## ", start + 1);
+  return texts[file].slice(start, end < 0 ? undefined : end);
+}
 
 // ------------------------------------------------------------------- run it
 
@@ -569,6 +769,10 @@ const total = async (of, ...more) => {
 const behaviour = await total((entry) => behaviourFaults(entry, quick(entry)));
 check(`${behaviour.shown} written defaults and options that need another one: the default does what leaving it out does, another value does not (${Object.keys(NOT_SHOWN).length} cannot be shown)`, behaviour.faults);
 check(`${examples.length} examples use no study, file, network or folds of their own`, examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)));
+check(`the advice fits the drawer: at most ${MOST_WORDS} words in "Use it when" and in "Not when"`, now.entries.flatMap(lengthFaults));
+const notShown = [];
+for (const [name, { shown }] of Object.entries(SAYS)) if (!(await shown())) notShown.push(`${name}: the engine does not do what ${SAYS[name].says} says`);
+check(`${Object.keys(SAYS).length} entries say what a run of the engine shows`, [...saidFaults((name) => blockOf(sources, name)), ...notShown]);
 const onStudies = await total((entry) => studyFaults(entry));
 check(`${examples.length} examples on ${Object.keys(all).length} studies: ${onStudies.runs - onStudies.faults.length} of ${onStudies.runs} runs print what they say`, onStudies.faults);
 const onDesigns = await total(designFaults, inBatches);
@@ -588,12 +792,10 @@ check(`... with the models they say they take, and no other: ${onModels.runs} ru
 /** The sources with a text of one entry replaced; throws when it is not there, so that no fault is planted in nothing. */
 function spoilt(name, from, to) {
   const { file } = now.entries.find((entry) => entry.name === name);
-  const start = sources[file].indexOf(`## ${name}\n`);
-  const end = sources[file].indexOf("\n## ", start + 1);
-  const block = sources[file].slice(start, end < 0 ? undefined : end);
+  const block = blockOf(sources, name);
   const changed = block.replace(from, () => to);
   if (changed === block) throw new Error(`${name} does not hold ${from}`);
-  return { ...sources, [file]: sources[file].slice(0, start) + changed + (end < 0 ? "" : sources[file].slice(end)) };
+  return { ...sources, [file]: sources[file].replace(block, () => changed) };
 }
 const building = async (name, from, to, context = ctx) => build(spoilt(name, from, to), context, { only: [name] });
 /** An entry with an example, from spoilt sources. */
@@ -664,6 +866,24 @@ const planted = {
   "a model it leaves out": async () => (await modelFaults(await entryFrom("limitOfDetection", "- Model: pls, pcr", "- Model: pls"), instrument)).faults,
   "a need it does not name": async () => (await studyFaults(await entryFrom("GroupCenter", "- Needs: batches, response", "- Needs: response"))).faults,
   "built files that are older than a source": async () => staleFaults(await build({ ...sources, studies: sources.studies.replace("MCR-ALS", "MCR") }, ctx), committed),
+  "too many words for the drawer": async () => (await building("removeCosmicRays", "- Not when: ", `- Not when: ${"One more word. ".repeat(20)}`)).entries.flatMap(lengthFaults),
+  "a line of code too long for the drawer": async () => wordFaults(await entryFrom("estimateDetectorNoise", 'const about = { name: "made up", axis', `const about = { name: "${"made up ".repeat(30)}", axis`)),
+  "a window of three points whatever the study": async () => wordFaults(await entryFrom("ColumnTransformer", "2 * Math.max(1, Math.round(cal.cols / 40)) + 1", "3")),
+  "a loop that carries nothing": async () => wordFaults(await entryFrom("AddNoise", '[name, copies] of [["no copies", 0], ["3 copies of each", 3]]', '[name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]')),
+  "copies among the spectra that judge": async () => onBatches("Augmenter", /const best = .*/, "const best = ({ rmsecv }) => Math.min(...rmsecv).toFixed(4);"),
+  "half of the samples that splits a batch": async () => onBatches("OSC", "whole ? cal.groups : cal.ids", "cal.ids"),
+  "the correlation of two samples": async () => onBatches("OSC", 'return "unknown"', "return (0 / 0).toFixed(3)"),
+  "a mean difference between two instruments that stays": async () => (await studyFaults(await entryFrom("GLSW", "center: false, xReference", "center: true, xReference"))).faults,
+  "spectra in counts read as absorbances": async () => (await studyFaults(await entryFrom("IntensityConverter", "const spectra = most > 10", "const spectra = most < 0"))).faults,
+  "a polynomial of degree 5 on 5 channels": async () => (await studyFaults(await entryFrom("IModPolyBaseline", "Math.min(order, cal.cols - 2)", "order"))).faults,
+  "a window of one point on 3 channels": async () => (await studyFaults(await entryFrom("SIMCADerivative", "Math.max(3, ", "Math.max(1, "))).faults,
+  "a band wider than 3 channels": async () => (await studyFaults(await entryFrom("SpectralBandFeatures", "Math.min(2, Math.floor((cal.cols - 1) / 2))", "2"))).faults,
+  "three species in 3 channels": async () => (await studyFaults(await entryFrom("OPLEC", "Math.min(3, cal.cols - 1, training - 1)", "3"))).faults,
+  "three components in 3 channels after SNV": async () => (await studyFaults(await entryFrom("OPLSFilter", "Math.min(2, cal.cols - 2)", "2"))).faults,
+  "four levels of 3 channels": async () => (await studyFaults(await entryFrom("FeatureModeScaler", "Math.min(4, cal.cols)", "4"))).faults,
+  "an SNV of a single channel": async () => (await studyFaults(await entryFrom("ColumnTransformer", '["bands", "passthrough"', '["bands", pw.snv()'))).faults.filter((fault) => fault.includes("24x3")),
+  "a gain that misses what the detector was made with": async () => (await studyFaults(await entryFrom("estimateDetectorNoise", "scale: 1, seed: 10", "scale: 1, seed: 1"))).faults,
+  ...Object.fromEntries(Object.entries(SAYS).map(([name, { was }]) => [`${name} saying what it said before`, async () => saidFaults((entry) => blockOf(spoilt(name, ...was), entry), [name])])),
   "an entry that loses its advice": async () => missingFaults({ entries: now.entries.map((entry) => (entry.name === "MCR" ? { ...entry, written: false } : entry)) }, listing),
   "a longer list of missing entries": async () => missingFaults({ entries: now.entries.map((entry) => (entry.name === "MCR" ? { ...entry, written: false } : entry)) }, { ...listing, missing: { ...listing.missing, studies: [...(listing.missing.studies ?? []), "MCR"] } }),
 };
