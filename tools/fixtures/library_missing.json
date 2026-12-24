@@ -68,11 +68,7 @@
    "SPASelector"
   ],
   "regression": [],
-  "classification": [
-   "DiscriminantAnalysis",
-   "KNN classification",
-   "PLSDA"
-  ],
+  "classification": [],
   "validation": [
    "bootstrapPCA",
    "bootstrapPLS",

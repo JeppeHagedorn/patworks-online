@@ -539,6 +539,8 @@ const ON_BEER = {
   PredictionEnsemble: ["derivative: RMSECV 0.8328", "mean: RMSECV 1.0630", "weighted: RMSECV 0.9110; weights with all samples: raw 0.16, SNV 0.15, derivative 0.69"],
   SPORT: ["derivative alone: RMSECV 0.8328 with 4 components, 0.5163 at best of 6", "SNV 1 + derivative 3: RMSECV 0.5639"],
   modelContributions: ["put at 1016", "48 % of it lies within the band, its largest share at 2192", "compared with the usual share at each wavelength, the largest is at 1014"],
+  DiscriminantAnalysis: ["40 spectra; the largest class for all of them: 14 right", "4 components: PLS-DA 18 right, LDA on PCA scores 26, QDA on PCA scores 24", "LDA on whole spectra: 40 right in the calibration, 24 in cross-validation"],
+  "KNN classification": ["PLS-DA: 19 at best with 1 to 4 components", "1 nearest: 17 right on whole spectra, 25 on 4 PCA scores", "9 nearest: 14 right on whole spectra, 22 on 4 PCA scores"],
   plsInnerRelations: ["component 3: r 0.99, a curve explains 0 % of the rest; references bent on purpose: r 0.93, a curve explains 72 % of the rest"],
 };
 /** What an example must print on a study that leaves it little to show, so that it says so. */
@@ -586,7 +588,7 @@ async function studyFaults(entry, told = null) {
   for (const [name, study] of fitting) {
     const done = await run(pw, entry.code, setting(pw, study, upTo(study, 4)));
     const wrong = runFaults(entry, done);
-    if (study === all.beer || (entry.name === "SIMCA" && study === all["beer classes"])) for (const text of ON_BEER[entry.name] ?? []) if (!done.text.includes(text)) wrong.push(`on beer it prints not "${text}", but: ${done.text}`);
+    if (study === all.beer || (/\bclasses\b/.test(entry.fields.Needs) && study === all["beer classes"])) for (const text of ON_BEER[entry.name] ?? []) if (!done.text.includes(text)) wrong.push(`on beer it prints not "${text}", but: ${done.text}`);
     for (const text of ON_LITTLE[name]?.[entry.name] ?? []) if (!done.text.includes(text)) wrong.push(`it prints not "${text}", but: ${done.text}`);
     faults.push(...wrong.map((what) => `${entry.name} on ${name}: ${what}`));
     told?.(`${wrong.length ? "FAIL" : "ok  "} ${name}, ${done.ms.toFixed(0)} ms\n       ${wrong.concat(done.text).join("\n").replace(/\n/g, "\n       ")}`);
@@ -784,6 +786,13 @@ const noisyRows = (rows, cols, value, seed = 1) => {
   const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
   return Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => value(i, j) + 0.01 * normal()));
+};
+/** How many spectra got the class they have. */
+const rightIn = ({ labels }, { classes }) => labels.filter((label, i) => label === classes[i]).length;
+/** The values of a list in another order; always the same for the same `seed`. */
+const dealtOut = (values, seed = 1) => {
+  let state = seed;
+  return Array.from(values, (value) => [(state = (state * 48271) % 2147483647), value]).sort((a, b) => a[0] - b[0]).map(([, value]) => value);
 };
 const refused = (call) => call().then(() => false, () => true);
 const SAYS = {
@@ -1426,6 +1435,81 @@ const SAYS = {
       return [0, 1, 2, 3].every((k) => Math.abs(slope(k) - 1) < 1e-8);
     },
   },
+  DiscriminantAnalysis: [
+    {
+      says: /with more wavelengths than samples it names every calibration sample correctly, even when the class names are dealt out at random, and only cross-validation shows it/,
+      was: ["even when the class names are dealt out at random, and only cross-validation shows it", "which shows that the classes differ"],
+      shown: async () => {
+        const { cal, folds } = setting(pw, all["beer classes"]);
+        for (let seed = 1; seed <= 3; seed++) {
+          const dealt = new pw.Dataset({ ...cal, classes: dealtOut(cal.classes, seed) });
+          const model = pw.pipeline(pw.snv(), pw.discriminantAnalysis());
+          if (rightIn(await (await model.fit(dealt)).predict(dealt), dealt) !== cal.rows || rightIn((await pw.crossValidate(model, dealt, folds)).predictions, dealt) > cal.rows / 2) return false;
+        }
+        return true;
+      },
+    },
+    {
+      says: /A sample of no known class still gets one, often with a probability near 1/,
+      was: ["often with a probability near 1", "with a low probability"],
+      shown: async () => {
+        // Spectra three times as strong as any of the calibration.
+        const { cal } = setting(pw, all["beer classes"]);
+        const odd = new pw.Dataset({ ...cal, X: cal.X.map((v) => 3 * v) });
+        const { probabilities, classes } = await (await pw.pipeline(pw.pca({ numComponents: 3 }), pw.discriminantAnalysis()).fit(cal)).predict(odd);
+        const highest = cal.ids.map((_, i) => Math.max(...probabilities.subarray(i * classes.length, (i + 1) * classes.length)));
+        return highest.filter((p) => p > 0.99).length === cal.rows;
+      },
+    },
+  ],
+  "KNN classification": [
+    {
+      says: /"cosine" ignores their size, and after SNV gives the same neighbours/,
+      was: ["and after SNV gives the same neighbours", "and after SNV gives other neighbours"],
+      shown: async () => {
+        const { cal } = setting(pw, all["beer classes"]);
+        const near = async (distance) => (await (await pw.pipeline(pw.snv(), pw.knn({ neighbors: 3, distance })).fit(cal)).neighbors(cal)).index;
+        return JSON.stringify(await near("cosine")) === JSON.stringify(await near("euclidean"));
+      },
+    },
+    {
+      says: /If other scans of the same sample or batch are among the neighbours, it finds the sample, not the class; keep them in one fold/,
+      was: ["it finds the sample, not the class; keep them in one fold", "all the better"],
+      shown: async () => {
+        // Every spectrum twice, with a little noise: all 80 right when the two scans may lie in different folds, 36 when they may not.
+        const { cal } = setting(pw, all["beer classes"]);
+        const spectra = pw.preprocess(cal, [pw.snv()]);
+        const rows = Array.from({ length: 2 * cal.rows }, (_, i) => i >> 1);
+        const wobble = noisyRows(rows.length, cal.cols, () => 0, 5).flat();
+        const twice = new pw.Dataset({ name: "twice", axis: cal.axis, axisUnit: cal.axisUnit, X: Float64Array.from(rows.flatMap((i) => Array.from(spectra.X.subarray(i * cal.cols, (i + 1) * cal.cols))), (v, k) => v + 0.3 * wobble[k]), y: Float64Array.from(rows, (i) => cal.y[i]), classes: rows.map((i) => cal.classes[i]), className: cal.className, ids: rows.map((i, k) => `${i}-${k}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, k) => k) });
+        const right = async (foldIds) => rightIn((await pw.crossValidate(pw.pipeline(pw.knn({ neighbors: 1 })), twice, { foldIds })).predictions, twice);
+        return (await right(rows.map((_, k) => k % 5))) === twice.rows && (await right(rows.map((i) => i % 5))) < twice.rows / 2;
+      },
+    },
+  ],
+  PLSDA: [
+    {
+      says: /The classes are parts of a number, such as low and high content: predict the number with PLS and cut that/,
+      was: ["predict the number with PLS and cut that", "PLS-DA is then better than PLS"],
+      shown: async () => {
+        const { cal, folds } = setting(pw, all["beer classes"]);
+        const { outOfFold } = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 6 })), cal, folds);
+        const cut = outOfFold.map((values) => cal.classes.filter((name, i) => name === (values[i] < 10.6 ? "low" : values[i] < 11.5 ? "medium" : "high")).length);
+        const named = [];
+        for (let components = 1; components <= 6; components++) named.push(rightIn((await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components })), cal, folds)).predictions, cal));
+        return Math.max(...named) === 19 && cut.slice(2).every((count) => count > 30);
+      },
+    },
+    {
+      says: /the components with the largest scores decide, and later ones may change nothing/,
+      was: ["and later ones may change nothing", "and later ones make it follow noise"],
+      shown: async () => {
+        const { cal, folds } = setting(pw, all["beer classes"]);
+        const labels = async (components) => (await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components })), cal, folds)).predictions.labels.join();
+        return (await labels(4)) === (await labels(12));
+      },
+    },
+  ],
   EPO: {
     says: /then change the prediction much less/,
     was: ["change the prediction much less", "give the same prediction"],
