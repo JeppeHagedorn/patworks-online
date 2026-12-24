@@ -828,6 +828,7 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
   const nuisance = Array.from({ length: 3 }, (_, i) => Array.from({ length: beer.cols }, (_, j) => Math.sin(((i + 1) * j) / 200 + 1)));
   const nuisanceFiles = [];
   for (const steps of [[pw.epo({ xExternal: nuisance })], [pw.glsw({ xExternal: nuisance, alpha: 0.02 }), pw.snv()]]) nuisanceFiles.push(await saveRecipe(pw.pls({ components: 2 }), steps));
+  const originFile = await saveRecipe(pw.pcr({ components: 3, fitIntercept: false }), []);
   // A recipe whose step reads the batch of every row, with batches that are in no column of the file: they were given in the workbench.
   await stepped.setInputFiles("#spectra-open", csvFile("beer-study.csv", beerCsv));
   await stepped.waitForFunction(() => /^Opened beer-study\.csv/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy);
@@ -882,6 +883,17 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
       `analysis: one of a recipe with ${op} on nuisance spectra is fitted with them, reproduced to the last bit, charted, and the code panel prints the same`,
       [fitted ? fitted.rmsecv === file.results.rmsecv : text, fitted?.reproduction?.maxDifference, printed.includes(`RMSECV ${file.results.rmsecv.toFixed(4)}`) || printed, printed.some((l) => l.startsWith(`flagged ${run?.checks.count} of ${run?.ids.length}`)), run?.calibration.settings.recipe?.steps[0].op],
       [true, 0, true, true, op],
+    );
+  }
+  // Its T² and Q have no limits: the calibration is fitted, and neither the chart nor the code goes on to the sequence.
+  {
+    const [text, fitted] = await openStepped("origin", originFile);
+    const [, printed] = await chartAndCode();
+    const why = "New spectra cannot be charted on it: the PCR of the recipe steps.json has no intercept, so its scores are not centred, and there are no limits for T² and Q to check a new spectrum against.";
+    check(
+      "analysis: a PCR without an intercept is reproduced, and the view says why it charts nothing on it; the code panel says the same and prints the calibration",
+      [fitted?.rmsecv === originFile.results.rmsecv, text.includes(why), await v.textContent("#chart-status"), printed, (await v.textContent("#chart-code")).split("\n").at(-1)],
+      [true, true, why, [`RMSECV ${originFile.results.rmsecv.toFixed(4)}`], `// 2) ${why}`],
     );
   }
   const recipeRefusals = [];

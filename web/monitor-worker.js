@@ -1007,6 +1007,7 @@ function calibrationOut(c) {
     preprocessText: c.settings.recipe ? `the steps of the recipe ${c.settings.recipe.name} (${c.settings.recipe.steps.map(({ op }) => (op === "snv" ? "SNV" : op)).join(", ") || "none"})` : describePreprocess(c.settings.preprocess),
     stepsCode: c.stepsCode,
     givenBatches: c.givenBatches,
+    noChart: noChartOn(c),
     warnings: c.warnings,
   };
 }
@@ -1070,6 +1071,12 @@ function chartOf(chartOptions, reference, values) {
   }
 }
 
+/** Why new spectra cannot be charted on this calibration (diagnostics() refuses its model), in words; null when they can. */
+function noChartOn({ settings: { recipe } }) {
+  if (recipe?.model.op !== "pcr" || recipe.model.fitIntercept) return null;
+  return `New spectra cannot be charted on it: the PCR of the recipe ${recipe.name} has no intercept, so its scores are not centred, and there are no limits for T² and Q to check a new spectrum against.`;
+}
+
 /**
  * The control chart of a sequence. With references: EWMA and CUSUM of the
  * residuals, referenced on the calibration's cross-validated residuals.
@@ -1081,6 +1088,7 @@ function chartOf(chartOptions, reference, values) {
  */
 async function controlChart(job) {
   const c = await calibrate(job.calibration);
+  if (noChartOn(c)) throw fail(noChartOn(c));
   const read = await sequenceOf(job.sequence, job);
   const { dataset, order: used } = ordered(read, job.order, "none");
   const placed = sequenceOrder(read, dataset, used);

@@ -1087,6 +1087,7 @@ function calibrationParts(c) {
     else if (r.comparable) parts.push(strong(`Differs from ${c.analysisName}`, "alarm"), `: the saved cross-validated predictions differ by up to ${sig(r.maxDifference)} (another build, or settings this view cannot represent). `);
     else parts.push(strong(`Not compared with ${c.analysisName}`, "alarm"), `: ${r.why}. `);
   }
+  if (c.noChart) parts.push(`${c.noChart} `);
   if (c.warnings?.length) parts.push(c.warnings.join(" "));
   return parts;
 }
@@ -1902,7 +1903,7 @@ function chartCode() {
   const rows = c?.givenBatches ? "rows" : "cal";
   const lines = [
     `// Prediction control chart, as the Monitoring view computes it.`,
-    ...needsLine([...study.needs, ...(seq?.needs ?? [])]),
+    ...needsLine([...study.needs, ...(c?.noChart ? [] : (seq?.needs ?? []))]),
     `const pw = await import("./patworks.js");`,
     `await pw.load();`,
     oneLine(`// 1) The calibration${c?.analysisName ? ` of ${c.analysisName}` : ""}.`),
@@ -1918,7 +1919,8 @@ function chartCode() {
     `const fitted = await template.fit(cal);`,
     ...(crossValidated ? [`print(\`RMSECV \${cv.rmse.toFixed(4)}\`);`] : []),
   ];
-  if (seq) {
+  if (c?.noChart) lines.push(oneLine(`// 2) ${c.noChart}`));
+  else if (seq) {
     const withRefs = seqSummary.references > 0 && !hiddenHere;
     if (hiddenHere) lines.push(`// (Blind: the new spectra's references are not used.)`);
     const process = !withRefs && Number.isFinite(job.setPoint) && job.processSd > 0;

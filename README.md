@@ -1061,7 +1061,8 @@ leave a single variable.
   it is gone, or was too large to be kept, the page says so, holds the test results
   back in blind mode, and takes the steps from the recipe file when that is opened
   again, and keeps them again. Saved analyses hold the steps, and
-  the monitoring view fits PLS and PCR with them.
+  the monitoring view fits PLS and PCR with them. (On a PCR without an intercept it
+  charts no new spectra: T² and Q have no limits then, and the view says so.)
 - **Without a result** (the first fit was stopped or failed), a recipe in use stays
   listed, and the page says so, with *Fit it again* where that can help. A step that
   needs batches (`GroupCenter`) cannot be fitted once batches given in the page are
