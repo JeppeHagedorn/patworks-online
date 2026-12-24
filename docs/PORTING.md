@@ -20,7 +20,6 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 **Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
-- `datasets.load("glucose")` returns 728 different spectra of 37 batches; the glucose check still groups by the five sets of the file.
 - `PCAImputer`, a new step (wave 12).
 
 ## patworks
@@ -403,7 +402,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it (glucose since b882c28: 728 spectra of 37 batches, each spectrum once) |
+| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it (glucose is not hosted; `tools/check_glucose.mjs` runs it as b882c28 loads it, 728 spectra of 37 batches) |
 | `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files, so it needs a MAT reader |
 | `loadCoffee` | planned, wave 13 | – | – | package A13 |
 | `loadFermentationTest` | planned, wave 13 | – | – | package A13 |

@@ -18,7 +18,7 @@ interactive plots.
 | Is WebAssembly the same as native? | The same checks pass through the built `.wasm` module with the same differences. |
 | Is it fast enough to be interactive? | On beer (40 × 926), SNV + 5-fold CV of 10 latent variables + PLS + PCA takes about 20 ms; a 115-variable window takes about 2 ms. |
 | Does it reproduce the handoff's first calculation? | Yes. SNV, full range, 4-LV PLS1: RMSECV 1.1864142820, RMSEP 0.7921665930, bias +0.0042708778, R² 0.8946486220, and T1 + T2 carry 70.32 % of the squared test error, as in Appendix A2. Row-level predictions agree with the handoff's independent deflation oracle to 3.0e-14 % Plato. |
-| A larger real study? | Glucose (786 × 2729, five runs held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus run-weighted RMSE reversal of Appendix A3 is reproduced, also through the public API with the runs as groups. About 0.5 s in WebAssembly under Node. |
+| A larger real study? | Glucose (786 rows × 2729, its five sets held out in turn, 12 LV): all 786 predictions agree with the oracle to 2.6e-12 g/L, and the pooled versus set-weighted RMSE reversal of Appendix A3 is reproduced, also through the public API with the sets as groups. About 0.5 s in WebAssembly under Node. The sets are not separate runs: PATworks 1.2.0 found 728 different spectra of 37 batches in the file, with the same 22 batches in sets 1 and 2. With each batch left out in turn (SNV, 12 LV) the RMSECV is 3.07 g/L, as an independent NumPy calculation gives it (see *Build and test*). |
 | Own data? | *Open spectra…* analyses a CSV file in the page, with every chart, tile and tool; `pw.datasets.fromCSV` reads spectra one per row or one per column, comma, semicolon or tab, Danish decimal commas included, and refuses ambiguous files with typed errors; a batch/run column gives grouped validation and per-batch scoring in the script cell. Opening beer as a CSV reproduces Appendix A2 in the page. |
 | Offline? | After one online visit the page, its worker and the script cell work with no network (a network-first service worker keeping one complete copy), and it can be added to the Home Screen. Checked in Chromium, not yet on an iPad. |
 | Can an analysis be written, run and recovered on the iPad itself? | In emulation, yes: the *Script* cell runs JavaScript against the API in a Web Worker (Stop always works), and *Save analysis* / *Open analysis…* write and restore a file with the settings, the script, the blind-mode log and every prediction; reopening recomputes and compares. Not yet tried on a real iPad. |
@@ -5252,9 +5252,9 @@ dataset's groups (`dataset.groups`, `dataset.groupNames()`), and:
 
 Checked against the handoff: the hand example of Appendix A1.5 (pooled √3,
 equal-batch √2, mean batch RMSE 1, and duplicating a batch moves the pooled
-score only), and the glucose study of A3 through the API (each of five runs
-held out, 12 LV): pooled RMSE prefers raw spectra (2.9655 against 2.9954)
-while both run-weighted summaries prefer SNV (`tools/check_glucose.mjs`).
+score only), and the glucose study of A3 through the API (each of its five
+sets held out, 12 LV): pooled RMSE prefers raw spectra (2.9655 against 2.9954)
+while both set-weighted summaries prefer SNV (`tools/check_glucose.mjs`).
 
 ```js
 const data = pw.datasets.fromCSV(files["runs.csv"]);            // with a "run" column
@@ -7635,9 +7635,16 @@ node tools/check_glucose.mjs
 - `tools/check_monitor_page.mjs` opens the monitoring view in headless
   Chromium (see *Monitoring view*), desktop and emulated iPad, online and
   offline.
-- `tools/check_glucose.mjs` runs the glucose study (Appendix A3) through the
-  module. It needs the PATworks checkout once, to write `local-data/` (not
-  committed) with `tools/convert_glucose.py`.
+- `tools/check_glucose.mjs` runs the glucose study through the module: the
+  786 rows with the five sets held out (Appendix A3), and the 728 different
+  spectra with the 37 real batches held out (RMSECV 3.0685 g/L at 12 LV,
+  7.4221 at 4 LV; `tools/make_glucose_reference.py`). It needs the PATworks
+  checkout once, to write `local-data/` (not committed) with
+  `tools/convert_glucose.py`; a `local-data/` from before the batches were
+  added must be written again. It also shows what a shared batch does. Set 2
+  predicted from the other sets, which hold the same batches, has an RMSEP of
+  2.45 g/L; 2.93 when the batch being predicted is left out of the training
+  rows; 7.30 from the 16 batches that are not in set 2 at all.
 - Benchmarks (see [BENCHMARKS.md](BENCHMARKS.md)): `examples/bench.rs`
   (native), `tools/bench_wasm.mjs` (Node), `tools/bench_browser.mjs`
   (Chromium, through `web/bench.html`), `tools/bench_python.py` (NumPy,

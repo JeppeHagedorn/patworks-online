@@ -246,7 +246,7 @@ jobs:
           git -C "$RUNNER_TEMP/patworks" sparse-checkout set "+patworks/+datasets/data/studies"
           python -m pip install --quiet numpy scipy
           python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
-      - name: Glucose, each run held out, through WebAssembly
+      - name: Glucose, each set and each batch held out, through WebAssembly
         run: node tools/check_glucose.mjs
 
   # The core of the page in WebKit, the engine Safari is built on. This is

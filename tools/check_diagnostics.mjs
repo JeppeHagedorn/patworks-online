@@ -345,7 +345,7 @@ try {
   console.log("\nGlucose: local-data/glucose.json not found, skipped (see tools/convert_glucose.py).");
 }
 if (glucoseMeta) {
-  console.log("\nGlucose, batch 5 held out:");
+  console.log("\nGlucose, set 5 held out:");
   const buffer = readFileSync(root + "local-data/glucose.X.f64");
   const X = new Float64Array(buffer.buffer, buffer.byteOffset, buffer.length / 8);
   const data = new pw.Dataset({
