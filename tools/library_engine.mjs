@@ -22,8 +22,8 @@ export async function loadEngine() {
 
 // ------------------------------------------------------------------ studies
 
-/** A made-up study: three bands, one of which follows the response; always the same for the same arguments. `batches` is their number, taken in turn, or the size of each: then they follow each other, and test rows are of a new one. */
-export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, test = 0, falling = true, seed = 1, negative = false } = {}) {
+/** A made-up study: three bands, one of which follows the response; always the same for the same arguments. `batches` is their number, taken in turn, or the size of each: then they follow each other, and test rows are of a new one. With `repeats` a batch is one sample, scanned that many times: its rows have one content and one reference value. */
+export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, test = 0, falling = true, seed = 1, negative = false, repeats = false } = {}) {
   let state = seed;
   const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
   const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
@@ -31,15 +31,21 @@ export function synthetic(pw, { rows = 24, cols = 40, batches = 0, classes = 0, 
   const band = (centre, width) => axis.map((_, j) => Math.exp(-0.5 * ((j / cols - centre) / width) ** 2));
   const [A, B, C] = [band(0.3, 0.05), band(0.6, 0.1), band(0.8, 0.07)];
   const [y, X, labels, groups, ids, roles] = [[], [], [], [], [], []];
+  const sample = new Map(); // batch => the row that was its first scan
   const inTurn = Array.isArray(batches) ? batches.flatMap((size, k) => Array(size).fill(k)) : null;
   for (let i = 0; i < rows + test; i++) {
-    const content = 5 + 5 * uniform();
-    const other = 1 + uniform();
+    let content = 5 + 5 * uniform();
+    let other = 1 + uniform();
     const kind = classes ? i % classes : 0;
     const batch = inTurn ? inTurn[i] ?? batches.length : batches ? i % batches : 0;
     const scale = 0.9 + 0.2 * uniform();
     const offset = 0.1 * uniform();
-    y.push(content + (classes ? 0 : 0.05 * normal()));
+    let reference = content + (classes ? 0 : 0.05 * normal());
+    if (repeats) {
+      if (!sample.has(batch)) sample.set(batch, { content, other, reference });
+      ({ content, other, reference } = sample.get(batch));
+    }
+    y.push(reference);
     labels.push(`class ${"ABC"[kind]}`);
     groups.push(`batch ${batch + 1}`);
     ids.push(`s${i + 1}`);
@@ -310,7 +316,7 @@ export const optionsIn = (args) => (plain(args.at(-1)) ? args.at(-1) : {});
 /** The names of the options a function takes, from its refusal when the example gives it an unknown one; none where it does not say. */
 export async function namesOf(pw, code, given, name) {
   const { calls } = await runWith(pw, code, given, name, { __x: 1 });
-  return namesIn(calls.find((call) => call.error)?.error.message ?? "")?.map(camel) ?? [];
+  return namesIn(calls.find((call) => call.error)?.error.message ?? "")?.map(written) ?? [];
 }
 
 // ------------------------------------------------------------------ options
@@ -325,6 +331,8 @@ export function namesIn(message) {
 
 /** The name of an option as JavaScript writes it: the engine's steps print PATworks' (Lambda, NJobs). */
 export const camel = (name) => name[0].toLowerCase() + name.slice(1);
+/** The same for a function that lists its own names: a matrix keeps its capital there (F, P0). */
+const written = (name) => (/^[A-Z]\d*$/.test(name) ? name : camel(name));
 /** Taken so that a script of PATworks runs, and without a meaning here: a page has one worker; `xAxis` is another word for `axis`. */
 export const IGNORED = ["nJobs", "xAxis"];
 
@@ -339,7 +347,7 @@ export function toldBy(refusals) {
   const low = /at least (-?\d+(?:\.\d+)?)(?! per row)/.exec(all);
   if (low) told.low = [Number(low[1]), false];
   else if (/\+ 1 \(PATworks' 1-based/.test(all)) told.low = [0, false];
-  else if (/(?:must be|\ba) positive\b/.test(all)) told.low = [0, true];
+  else if (/(?:must be|\ba) positive\b(?! semi)/.test(all)) told.low = [0, true];
   return told;
 }
 
@@ -458,7 +466,7 @@ export async function exampleOptions(pw, code, given, name) {
   const { calls } = await runWith(pw, code, given, name, BARE);
   const printed = plain(calls[0]?.result?.options) ? calls[0].result.options : {};
   const facts = [];
-  for (const option of [...new Set(names.map(camel))].filter((n) => !IGNORED.includes(n))) {
+  for (const option of [...new Set(names.map(written))].filter((n) => !IGNORED.includes(n))) {
     const refusals = [];
     for (const value of ["__x", -1, 1.5]) refusals.push(await ask({ [option]: value }));
     facts.push({ name: option, ...(option in printed ? { default: nothing(printed[option]) ? null : printed[option] } : {}), ...toldBy(refusals.filter((m) => about(m, option))) });

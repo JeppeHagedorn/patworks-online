@@ -396,18 +396,20 @@ plot.line({ x: Array.from(cal.axis), ys: [Array.from(first.X), Array.from((await
 | remainder | The columns no branch names: "drop" leaves them out, "passthrough" puts them behind the others as they are | | "drop" | "drop" |
 
 <!-- expect: SNV alone: RMSECV \d+\.\d{4} with \d+ components? -->
-<!-- expect: SNV, then a derivative in the second half: RMSECV \d+\.\d{4} with \d+ components? -->
+<!-- expect: SNV, then (a derivative in the second half|two branches as they are \(the second holds one channel, whose derivative is 0\)): RMSECV \d+\.\d{4} with \d+ components? -->
 ```js
 // After SNV: the first half of the axis as it is, a derivative on the second. No branch names the last tenth, so it is dropped; the other model leaves it out too.
 const last = cal.cols - 1 - Math.ceil(cal.cols / 10);
 const middle = Math.floor(cal.cols / 2);
 const region = (from, to) => ({ start: Math.min(cal.axis[from], cal.axis[to]), end: Math.max(cal.axis[from], cal.axis[to]) });
-const slope = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 40)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
+const single = middle === last; // the second half is one channel, as with 3 or 4 in all: its derivative is 0 and tells nothing
+const slope = single ? "passthrough" : pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 40)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
+const treated = single ? "two branches as they are (the second holds one channel, whose derivative is 0)" : "a derivative in the second half";
 const branches = pw.columnTransformer([["bands", "passthrough", region(0, middle - 1)], ["slopes", slope, region(middle, last)]]);
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const model = pw.pls({ components: Math.max(1, Math.min(6, last - 1, cal.rows - largest - 2)) });
-for (const [name, step] of [["SNV alone", pw.selectRange(region(0, last))], ["SNV, then a derivative in the second half", branches]]) {
+for (const [name, step] of [["SNV alone", pw.selectRange(region(0, last))], [`SNV, then ${treated}`, branches]]) {
   const cv = await pw.crossValidate(pw.pipeline(pw.snv(), step, pw.standardScale(), model), cal, folds);
   print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
 }

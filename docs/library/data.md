@@ -90,7 +90,7 @@
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
 - Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one.
-- Also called: export deploy python hand over numpy code
+- Also called: export, deploy, python, hand over, numpy, code
 - Needs: response
 - Model: pls, pcr
 - Evidence: export_patworks.json#limits; export_reference.json#cases.LimitsBeerPCR

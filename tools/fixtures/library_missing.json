@@ -119,39 +119,8 @@
    "openRecipe"
   ],
   "monitoring": [
-   "movingBlockSD",
-   "alignMeasurements",
-   "BatchMonitor",
-   "kalmanFilter",
-   "kalmanModel",
-   "replayReferenceRun",
-   "variogram"
   ],
   "studies": [
-   "BiasCorrectedRegressor",
-   "CLS",
-   "correctBias",
-   "DomainInvariantPLS",
-   "PACLS",
-   "SBC",
-   "CanonicalCorrelationTransfer",
-   "checkMetadataFunction",
-   "DirectStandardization",
-   "DynamicOrthogonalProjection",
-   "LoadingSpaceStandardization",
-   "MetadataFunctionTransformer",
-   "PiecewiseSpectralRegistration",
-   "SpectralRegistration",
-   "SpectralSpaceTransform",
-   "TransferOrthogonalProjection",
-   "MultiwayPCA",
-   "asca",
-   "designSpaceMC",
-   "desirability",
-   "FactorSchema",
-   "fitResponseSurface",
-   "joinSpectra",
-   "modelMatrix"
   ]
  },
  "first": {
