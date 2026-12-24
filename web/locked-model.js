@@ -384,7 +384,7 @@ export function openedText(study_ = "It") {
     }
     const { recipe, preprocess } = seen.settings;
     if (beforeCorrection(seen.entry.at) && changedNumbers(preprocess, recipe && [...recipe.steps, recipe.model]) === NOISE_REMOVED) {
-      said.push("Since then a rounding fault after a linear baseline was corrected, so its test result can differ a little from the one you saw.");
+      said.push("Since then a rounding fault after a linear baseline was corrected, so its test result can differ from the one you saw.");
     }
     if (result.request.batch?.whole && result.units && !howOf(seen).unit) said.push(`Its errors are given with ${UNIT_LABELS[unitOf()]}; the log's own words say how they were given then.`);
   } else if (opened) {

@@ -2877,14 +2877,18 @@ what a step makes 0 by definition is now exactly 0, as in PATworks 1.2.0:
 On the page this changes a linear baseline followed by Autoscale: its last
 channel was a predictor made of rounding (beer, 5 latent variables: RMSEP
 1.2218 before, 1.2146 now; RMSECV 1.1113 and 1.1052). So does a normalisation
-by a band, a peak, a vector norm or the maximum between the two; no other chain
+by a band, a peak, a vector norm, the maximum or the range between the two
+(the range only where spectra lie above their baseline, as absorbance and Raman
+bands do: the 0 of the ends is then their minimum and stays 0); no other chain
 of the controls changes. A saved analysis from before opens
-and says why its predictions differ. The Monitoring view gives the same reason
+and says why its predictions differ, or why the lowest RMSECV or the van der
+Voet rule now chooses another number of components; it says nothing of it when they
+match. The Monitoring view gives the same reason
 without an alarm; a file from after the correction, or with another
 chain, keeps the alarm. For a recipe with a scaler or a scaled model that the
 correction can concern the page says that it can be the reason, and the
 Monitoring view keeps its alarm. A study whose model was locked
-before says on opening that its test result can differ a little from the
+before says on opening that its test result can differ from the
 one you saw; the lock stays. One case stays, in
 PATworks too: a stretch where every spectrum is flat, each at a level of its
 own. Its derivative is about 10⁻¹⁶ and differs from row to row, so
@@ -4738,7 +4742,9 @@ spectrum, by the axis values (at its ends with the nearest value), over the
 whole spectrum before any window; that is `pw.fittedImputer({ strategy:
 "interpolate" })`, and it learns nothing from other spectra. *Cancel* opens
 nothing. The question names the longest gap (over 10 points, a straight line
-may hide a peak) and ranges without a value in any spectrum, which are filled
+may hide a peak) and ranges without a value in any spectrum, or in any
+calibration spectrum (a model learns them from filled values alone, and is
+tested on measured ones), which are filled
 too: exclude them under *Curation* if the model should not use them. Points at
 the ends of the axis that no spectrum has are left out, like a smaller window.
 The status line, the line of the study under the title and the generated code
@@ -4749,7 +4755,10 @@ A recipe whose first step fills gaps (`fittedImputerStep()`) gets the spectra
 as they were in the file, and fills them by its own rule in every fold: in the
 fit, *Run it here*, the permutation test, *Sample diagnostics* and
 *Calibration transfer* (whose standards are taken from the filled spectra, as
-a transfer needs every point). Interval PLS takes complete spectra only, and
+a transfer needs every point). The line under the title and the code then say
+that the model fills them. A step that fills gaps later in a recipe finds none,
+as the page has filled them before the first step; the recipe card says so.
+(A script that gives such a pipeline the spectra with their gaps is refused.) Interval PLS takes complete spectra only, and
 says so for such a recipe. *Compare* fits its own candidates, which do
 not fill gaps, on the filled spectra. A split chosen in the page is chosen on
 the filled spectra whatever the model. Beer with 1,128 gaps, SNV and 4 LV:

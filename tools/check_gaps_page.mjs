@@ -19,7 +19,7 @@
 // Exits non-zero on any failure.
 
 import { readFileSync } from "node:fs";
-import { beforeCorrection, changedNumbers, gapWords, gapsOfParts, spectraGaps, undefinedLimits } from "../web/analysis.js";
+import { beforeCorrection, changedNumbers, gapWords, gapsOfParts, onlyInTest, spectraGaps, undefinedLimits } from "../web/analysis.js";
 import * as pw from "../web/patworks.js";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { synthetic } from "./page_fixtures.mjs";
@@ -34,6 +34,8 @@ const check = (what, actual, wanted = true) => {
 };
 
 const { origin, close } = await servePage();
+// The page before the correction that changes numbers: what it saves is opened in this one.
+const earlier = await servePage({ commit: "fdab075fa23f3e4c66b29037165ac0a552cc0ebc" });
 const browser = await launchBrowser();
 const errors = [];
 const sections = [];
@@ -229,25 +231,27 @@ section("other columns of a file", async () => {
 // ---------------------------------------------------------------- why a number differs
 const NOISE = "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0.";
 const CONSTANT = "This version treats constant channels in another way, as PATworks 1.2.0; that can be the reason.";
-const SINCE = "Since then a rounding fault after a linear baseline was corrected, so its test result can differ a little from the one you saw.";
+const SINCE = "Since then a rounding fault after a linear baseline was corrected, so its test result can differ from the one you saw.";
 
 section("reasons, without a page", async () => {
   // Both engines, the last before the correction and the first after it, fitted each of these 990 chains on beer, with PLS and with PCR of 5
-  // components: the predictions of these six differ by more than 1e-9 (by 0.02 to 0.17).
+  // components: the predictions of six differ by more than 1e-9 (by 0.02 to 0.17). The seventh, with range(minmax), does where the spectra
+  // lie above their baseline, so that the 0 of the ends is their minimum (see "files of the page before").
   const chains = [];
   for (const b of ["", "linear", "detrend(1)", "rubberband", "asls(1e5,0.01)"]) {
     for (const s of ["", "snv", "msc", "emsc(2)", "rnv(25)", "band(1100,1300)", "peak(1200)", "vector(1)", "vector(2)", "range(minmax)", "range(max)"]) {
       for (const f of ["", "sg(15,2,0)", "sg(15,2,1)", "nw(5,5,1)", "mean(5)", "whittaker(1e2)"]) for (const c of ["", "pareto", "autoscale"]) chains.push([b, s, f, c].filter(Boolean).join(">") || "none");
     }
   }
-  const six = ["", "band(1100,1300)", "peak(1200)", "vector(1)", "vector(2)", "range(max)"].map((s) => ["linear", s, "autoscale"].filter(Boolean).join(">"));
-  check("the chains of the controls that the correction changes, and no others", chains.filter((token) => changedNumbers(token) !== ""), six);
+  const seven = ["", "band(1100,1300)", "peak(1200)", "vector(1)", "vector(2)", "range(minmax)", "range(max)"].map((s) => ["linear", s, "autoscale"].filter(Boolean).join(">"));
+  check("the chains of the controls that the correction changes, and no others", chains.filter((token) => changedNumbers(token) !== ""), seven);
   check("... also after a spike filter", changedNumbers("hampel(7,3)>linear>autoscale"), NOISE);
   const pls = { op: "pls1", components: 3, scale: false };
   const scaler = { op: "StandardScaler", WithMean: true, WithStd: true };
   const mirrored = { op: "SavGol", Window: 15, PolyOrder: 2, Derivative: 1, PaddingMode: "mirror" };
   for (const [what, steps, wanted] of [
     ["a linear baseline, a vector norm, a scaler", [{ op: "LinearBaseline" }, { op: "VectorNormalizer", LNorm: 2 }, scaler, pls], NOISE],
+    ["a linear baseline, a min-max normalisation, a scaler", [{ op: "LinearBaseline" }, { op: "RangeNormalizer", UseMin: true }, scaler, pls], NOISE],
     ["a linear baseline, SNV, a scaler", [{ op: "LinearBaseline" }, { op: "snv" }, scaler, pls], CONSTANT],
     ["a linear baseline and a scaled model", [{ op: "LinearBaseline" }, { ...pls, scale: true }], CONSTANT],
     ["a mirrored first derivative and a scaler", [mirrored, scaler, pls], CONSTANT],
@@ -311,6 +315,75 @@ section("numbers that differ, in the page", async () => {
   const status = await openAnalysis(blind, oldBlind, "blind.json");
   check("blind: the reason, and no test result", [status.includes(NOISE), (await blindness(blind)).hidden, (await blindness(blind)).tile], [true, true, false]);
   await blind.context().close();
+});
+
+/** 24 calibration and 8 test spectra with bands above a falling baseline, as absorbance and Raman spectra are; made up, with rounding of their own. */
+const peaks = (() => {
+  let s = 12345;
+  const random = () => (s = (s * 48271) % 2147483647) / 2147483647;
+  const axis = Array.from({ length: 80 }, (_, j) => 1000 + 10 * j);
+  const rows = Array.from({ length: 32 }, (_, i) => {
+    const [y, other, offset, slope] = [5 + 10 * random(), random(), 1.1 + 0.3 * random(), 0.05 * random() - 1];
+    const band = (t, centre, width) => Math.exp(-0.5 * ((t - centre) / width) ** 2);
+    const values = axis.map((_, j) => ((t) => offset + slope * t + 0.05 * y * band(t, 0.5, 0.08) + 0.3 * other * band(t, 0.3, 0.06) + 0.4 * band(t, 0.7, 0.05) + 0.002 * random() * Math.sin(Math.PI * t))(j / 79));
+    return [`P${i + 1}`, i % 4 === 3 ? "test" : "calibration", y, ...values.map((v) => v.toFixed(5))].join(",");
+  });
+  return `${["id", "role", "made-up content (%)", ...axis].join(",")}\n${rows.join("\n")}\n`;
+})();
+
+section("files of the page before the correction", async () => {
+  /** What the page before the correction saves with these settings, after `prepare`. */
+  const savedBefore = async (query, data = null, prepare = null) => {
+    const context = await newContext();
+    const page = await watched(context);
+    await page.goto(`${earlier.origin}/${query}`);
+    await page.waitForFunction(() => globalThis.patworksPage?.engine().worker && globalThis.patworksPage.engine().drawn > 0, null, { timeout: 60000 });
+    await idle(page);
+    if (data) await openCsv(page, data, "peaks.csv");
+    await prepare?.(page);
+    const saved = await save(page);
+    await context.close();
+    return saved;
+  };
+  const context = await newContext();
+  const page = await go(context);
+  const said = async (saved, name) => {
+    const status = await openAnalysis(page, saved, name);
+    return [/: ([a-z ]*)/.exec(status)[1].trim(), / differ from the saved ones /.test(status), / saved predictions match/.test(status), status.includes(NOISE), status.includes(CONSTANT)];
+  };
+
+  // Every saved number is found again: nothing needs a reason, though the word "difference" is there.
+  const scaled = pw.recipe({ study: beer, window: [1000, 1800], template: pw.pipeline(pw.snv(), pw.lssvm()), validation: { method: "venetian", folds: 5, blockSize: 1 } });
+  delete scaled.study.sha256;
+  const lssvm = await savedBefore("", null, (tab) => openRecipe(tab, scaled, "lssvm.json"));
+  check("an LS-SVM recipe that scales, saved before", [lssvm.settings.model, lssvm.settings.recipe?.model.scale], ["LSSVM", true]);
+  check("... matches, and no reason is given for a difference that is not there", await said(lssvm, "lssvm.json"), ["all", false, true, false, false]);
+  const lastOut = await savedBefore(`?lv=5&pre=${encodeURIComponent("linear>autoscale")}`, null, async (tab) => {
+    await openAll(tab);
+    await tab.evaluate(() => { document.getElementById("range-from").value = "2248"; document.getElementById("range-to").value = "2250"; document.getElementById("exclude-range-button").click(); });
+    await tab.waitForFunction(() => globalThis.patworksPage.state().excludedRanges.length === 1);
+    await idle(tab);
+  });
+  check("a linear baseline and Autoscale without the last variable, saved before", lastOut.settings.excludedRanges, [[2248, 2250]]);
+  check("... matches, and no reason is given", await said(lastOut, "last-out.json"), ["all", false, true, false, false]);
+
+  // The correction makes the lowest RMSECV choose another number of components.
+  const counted = await savedBefore(`?lv=auto&from=400&to=2250&pre=${encodeURIComponent("linear>range(max)>autoscale")}`);
+  const status = await openAnalysis(page, counted, "auto.json");
+  check("the lowest RMSECV chooses another number of components: the page says why", status.startsWith(`Opened auto.json: the saved model had 8 LV, this one has 9 LV. ${NOISE} `) || status);
+  check("... the same made after the correction: no reason is made up", (await openAnalysis(page, later(counted), "auto-later.json")).includes(NOISE), false);
+
+  // Bands above the baseline: the min-max normalisation keeps the 0 of the ends.
+  const setTwo = async (tab) => choose(tab, "lv", "2");
+  const minmax = await savedBefore(`?pre=${encodeURIComponent("linear>range(minmax)>autoscale")}`, peaks, setTwo);
+  await openCsv(page, peaks, "peaks.csv");
+  check("a linear baseline, min-max and Autoscale, bands above the baseline: the page says why", await said(minmax, "minmax.json"), ["the predictions differ from the saved ones by up to", true, false, true, false]);
+  const view = await watched(context);
+  await view.goto(`${origin}/monitor.html`);
+  await view.waitForFunction(() => globalThis.patworksMonitor);
+  const [text, alarms] = await calibrated(view, minmax, "minmax.json", asFile(peaks, "peaks.csv"));
+  check("... and the Monitoring view, without an alarm", [/differ by up to \d/.test(text), text.includes(NOISE), /another build/.test(text), alarms], [true, true, false, []]);
+  await context.close();
 });
 
 section("a model locked before the correction", async () => {
@@ -497,6 +570,10 @@ section("gaps, without a page", async () => {
   check("spectra without gaps have none", spectraGaps({ axis: [1, 2], rows: 1, cols: 2, X: Float64Array.of(1, 2) }), null);
   const parts = gapsOfParts({ roles: ["calibration", "test", "calibration"], cols: 5 }, found.cells);
   check("... and their places in the calibration and the test part", [[...parts.cal], [...parts.test]], [[1, 2, 7], [0, 2]]);
+  // Seven rows' gaps in five columns: 11 has none, 12 and 13 have values in test spectra only, 14 in none, 15 in a calibration spectrum only.
+  const taught = { roles: ["calibration", "test", "calibration", "test"], cols: 5, axis: [11, 12, 13, 14, 15] };
+  check("the runs that no calibration spectrum has, and a test spectrum has", onlyInTest(taught, [1, 2, 3, 8, 9, 11, 12, 13, 14, 18, 19]), [[12, 13]]);
+  check("... also at both ends, and none without test spectra", [onlyInTest(taught, [0, 4, 10, 14]), onlyInTest({ ...taught, roles: Array(4).fill("calibration") }, [1, 6, 11, 16])], [[[11, 11], [15, 15]], []]);
   const of = (more) => ({ ends: [0, 0], count: 312, spectra: 14, longest: { points: 6, from: 1200, to: 1210 }, nowhere: [], ...more });
   const LINE = "They can be filled with a straight line between the neighbouring values of the same spectrum (at its ends: with the nearest value).";
   for (const [what, gaps, wanted] of [
@@ -508,6 +585,9 @@ section("gaps, without a page", async () => {
     ["ends", of({ ends: [1, 3] }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE} The first point and the last 3 points of the axis have no value in any spectrum and are left out.`],
     ["ends only", of({ ends: [0, 2], count: 0, spectra: 0, longest: null }), "no value at the last 2 points of the axis in any spectrum. They can be left out, like a smaller window."],
   ]) check(`the question: ${what}`, gapWords(gaps, { rows: 60, unit: "nm" }).question, wanted);
+  const both = gapWords(of({ nowhere: [[1200, 1258]] }), { rows: 60, unit: "nm", untaught: [[1300, 1300], [1310, 1320]] });
+  const NAMED = " 1200 to 1258 nm has no value in any spectrum; exclude that range under Curation if the model should not use it. 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum; exclude those ranges under Curation if the model should not use them.";
+  check("ranges that only test spectra have are named, in the question and in both lines of what became of the gaps", [both.question, both.filled, both.own].map((said) => said.endsWith(NAMED)), [true, true, true]);
 });
 
 section("beer with gaps", async () => {
@@ -552,6 +632,9 @@ section("gaps in every route that fits the model", async () => {
     if (own) {
       const status = await openRecipe(page, meanRecipe, "mean.json");
       check("a recipe whose first step fills gaps is opened", /^Opened mean\.json/.test(status));
+      const LEFT = "1128 points without a value (gaps) in 60 spectra are left as in the file: the first step of this model fills the gaps itself, in every fold.";
+      check("... and the line of the study says that it fills them, no longer that a straight line does", await page.textContent("#lede").then((line) => [line.includes(LEFT), line.includes("straight line")]), [true, false]);
+      check("... as the code does", await page.textContent("#code").then((code) => [code.includes(`// ${LEFT}`), code.includes("straight line")]), [true, false]);
       check("... and the card says that it gets the gaps", (await page.textContent("#recipe-steps")).includes("The first step fills the gaps of these spectra itself, in every fold: it gets them as they are in the file."));
     }
     const name = own ? "a recipe with its own mean" : "filled at opening";
@@ -594,6 +677,19 @@ section("gaps in every route that fits the model", async () => {
     check(`${name}: ... and its code gives the card's numbers`, near(Object.values(printed), [moved.rmsep.primary, moved.rmsep.untransferred, moved.rmsep.transferred].filter(Boolean).map((v) => v.rmse), 1e-10) || printed, true);
     routes[`${what} transferred`] = moved.rmsep.transferred.rmse;
   }
+  // The same filling as a second step never sees a gap.
+  const LATE = "Step 2 (FittedImputer) finds no gaps here: only a first step gets them. Those of these spectra were filled with straight lines when the file was opened.";
+  const late = pw.recipe({ study: beer, window: [400, 2250], template: pw.pipeline(pw.snv(), pw.fittedImputerStep({ strategy: "mean" }), pw.pls({ components: 4, scale: false })), validation: { method: "venetian", folds: 5, blockSize: 1 } });
+  delete late.study.sha256;
+  await openRecipe(page, late, "late.json");
+  check("a recipe that fills gaps in its second step has the numbers of the filled spectra, and the card says why", [near(await numbers(page), FILLED), (await page.textContent("#recipe-steps")).includes(LATE)], [true, true]);
+  check("... and the line of the study says again that a straight line fills them", (await page.textContent("#lede")).includes("60 spectra are filled with a straight line"));
+  await openRecipe(page, meanRecipe, "mean.json");
+  await click(page, "recipe-leave");
+  check("... as it does when the controls are used again after a recipe that fills them itself", (await page.textContent("#lede")).includes("60 spectra are filled with a straight line"));
+  await click(page, "study-beer");
+  await openRecipe(page, late, "late.json");
+  check("on spectra without gaps the card has no word about them", /gaps/.test(await page.textContent("#recipe-steps")), false);
   check("Compare fits its own candidates on the filled spectra in both cases", [routes.filled.length > 0, JSON.stringify(routes.filled) === JSON.stringify(routes.own), JSON.stringify(routes.filled).includes("1.17802777")], [true, true, true]);
   await context.close();
 });
@@ -621,6 +717,7 @@ section("gaps and a split, batches or classes", async () => {
   await choose(page, "lv", "4");
   check("a recipe that fills gaps itself gets them back in the split, too", near(await numbers(page), direct));
   check("... and Run it here: the split on the filled spectra, the model on those with gaps", [SPLIT.test(await ranCode(page)), /const filled = /.test(await page.textContent("#code"))], [true, true]);
+  check("... and the code says what is filled for the split alone", /spectra are filled with a straight line[^]*const complete = [^]*\/\/ Filled for the split alone: the first step of this model fills the gaps itself/.test(await page.textContent("#code")));
   await context.close();
 
   // Classes: made from the response at a cut point; and a file with a column of batches.
@@ -752,6 +849,12 @@ section("what is no gap, and gaps at the ends", async () => {
   check("a long range without a value anywhere is filled, and named", ["the longest gap is 11 points (1340 to 1440)", "A straight line may hide a peak there.", "1340 to 1440 has no value in any spectrum; exclude that range under Curation if the model should not use it.", "The last point of the axis has no value in any spectrum and is left out."].map((text) => hole.question.includes(text)), [true, true, true, true]);
   check("... and Run it here fills it and leaves the end out", [/^Same results/.test(await ranCode(page)), /\.window\(1100, 1480\)/.test(await page.textContent("#code"))], [true, true]);
 
+  // A point that no calibration spectrum has, and a test spectrum has: in the middle, and at the end.
+  const untaught = await asked(page, asFile(holed((lines) => { for (const line of lines.slice(1)) if (line[1] === "calibration") for (const c of [30, 39]) line[3 + c] = ""; }), "untaught.csv"));
+  const UNTAUGHT = "1400, 1490 have no value in any calibration spectrum; exclude those ranges under Curation if the model should not use them.";
+  check("points that only test spectra have are named, in the question, the status line and the line of the study", [untaught.question, untaught.status, await page.textContent("#lede")].map((said) => said.includes(UNTAUGHT)), [true, true, true]);
+  check("... and stay in the spectra", / 32 spectra of 40 points/.test(untaught.status));
+
   // JCAMP-DX files, where a missing value is a question mark, with a table of reference values.
   const lines = table.trim().split("\n").map((line) => line.split(","));
   const axis = lines[0].slice(3);
@@ -796,6 +899,24 @@ section("saved analyses and the Monitoring view with gaps", async () => {
   await openRecipe(page, { ...pw.recipe({ study: beer, window: [400, 2250], template: pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false, missingX: "em" })), validation: { method: "venetian", folds: 5, blockSize: 1 } }) }, "em.json").then((status) =>
     check("a recipe whose PLS takes missing values is refused, with the reason", status.includes("PLS with missing values (em) gives no curve over the number of components, which the page shows. A script can still use it"), true));
 
+  // A study locked with that recipe opens with it, and says who fills the gaps; beer, locked with the same recipe, has none.
+  const locks = await go(await newContext(), "/?blind=1&pre=snv&lv=4");
+  await openRecipe(locks, meanRecipe, "mean.json");
+  await click(locks, "reveal");
+  await asked(locks, asFile(beerGaps, "beer-gaps.csv"));
+  if (!(await locks.evaluate(() => globalThis.patworksPage.state().blind))) await click(locks, "blind");
+  await openRecipe(locks, meanRecipe, "mean.json");
+  await click(locks, "reveal");
+  const gapsOnCard = async () => /The first step fills the gaps of these spectra/.test(await locks.textContent("#recipe-steps"));
+  const cards = [await gapsOnCard()];
+  await click(locks, "study-beer");
+  cards.push(await locks.evaluate(() => globalThis.patworksPage.state().recipe !== null), await gapsOnCard());
+  const { status: reopened } = await asked(locks, asFile(beerGaps, "beer-gaps.csv"));
+  cards.push(await gapsOnCard());
+  check("the card speaks of gaps where there are some, also when two studies open with the same recipe", cards, [true, true, false, true]);
+  check("a study locked with a recipe that fills gaps itself: the status line says so, not that a straight line does", [near(await numbers(locks), OWN), / are left as in the file: the first step of this model fills the gaps itself/.test(reopened), /straight line/.test(reopened)], [true, true, false]);
+  await locks.context().close();
+
   const view = await watched(context);
   await view.goto(`${origin}/monitor.html`);
   await view.waitForFunction(() => globalThis.patworksMonitor);
@@ -818,6 +939,7 @@ console.log("");
 check("no page logged an error", errors, []);
 await browser.close();
 close();
+earlier.close();
 if (failures) {
   console.error(`${failures} check(s) failed`);
   process.exit(1);

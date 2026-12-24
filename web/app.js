@@ -9,7 +9,7 @@
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { canonicalStep, declared, planOf } from "./contract.js";
-import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, spectraGaps, gapWords, gapsOfParts, withGaps, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, beforeCorrection, changedNumbers, newerFormat, undefinedLimits } from "./analysis.js";
+import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, spectraGaps, onlyInTest, gapWords, gapsOfParts, withGaps, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, beforeCorrection, changedNumbers, newerFormat, undefinedLimits } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
@@ -847,6 +847,8 @@ const batchesOf = (dataset) => (dataset.groups ? { source: { kind: "column", col
 const shownStudy = () => result?.fittedOn ?? { study, dataset: studyDataset };
 /** Whether a model fills the gaps itself (its first step does: contract.js), so that it gets the spectra as they were in the file. */
 const fillsGaps = (template) => Boolean(info().gaps?.count) && planOf(template, "fit").missing;
+/** The same of the model of a recipe (null: that of the controls, which have no such step). */
+const recipeFillsGaps = (recipe) => Boolean(recipe) && fillsGaps({ steps: [...recipe.steps, recipe.model] });
 const withTheirGaps = new WeakMap(); // the study's dataset with its gaps back, by the dataset
 /**
  * The spectra a model is fitted on: complete, as the page filled them at
@@ -2206,12 +2208,13 @@ function gapSource(source, own) {
   const [, read, window] = /^const data = ([\s\S]*)\.window\(([^()]*)\);$/.exec(source[source.length - 1]);
   const { axis } = study;
   const opened = `${read}${gaps.ends[0] || gaps.ends[1] ? `.window(${axis[0]}, ${axis[axis.length - 1]})` : ""}`;
-  const said = `// ${oneLine(gapsText())}`;
-  if (own && !info().split) return [...source.slice(0, -1), said, OWN_GAPS, `const data = ${opened}.window(${window});`];
+  const itself = own && !info().split;
+  const said = `// ${oneLine(gapsText(itself))}`;
+  if (itself) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   if (!gaps.count) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   return [...source.slice(0, -1), `const opened = ${opened};`, said, `const complete = await (await pw.fittedImputer({ strategy: "interpolate" }).fit(opened)).transform(opened);`, `const data = complete.window(${window});`];
 }
-const OWN_GAPS = "// Not here: the first step of this model fills the gaps itself, in every fold, so it gets the spectra as they are in the file.";
+const OWN_GAPS = "// Filled for the split alone: the first step of this model fills the gaps itself, in every fold, so it gets them back here.";
 /** Code that gives rows of the window (`rows`, a dataset there) their gaps back, from `opened`. */
 const gapsBack = (rows, shown) => `new pw.Dataset({ ...${rows}, X: opened.window(${shown.from}, ${shown.to}).select(${rows}.ids).X })`;
 
@@ -2225,7 +2228,7 @@ const groupOption = () => (info().readOptions?.group !== undefined ? `, group: $
  * (cvCode) need after it. `own`: whether the model fills the gaps itself (that
  * on screen, unless said).
  */
-function dataCode(shown, excludedIds, own = Boolean(shown.recipe) && fillsGaps({ steps: [...shown.recipe.steps, shown.recipe.model] })) {
+function dataCode(shown, excludedIds, own = recipeFillsGaps(shown.recipe)) {
   const curated = excludedIds.length > 0;
   const plan = info().plan;
   const read = groupOption() ? `, { ${groupOption().slice(2)} }` : "";
@@ -3574,16 +3577,18 @@ async function openAnalysisNow(file) {
     notes.push(`${decidedHere === decidedBefore ? "Another tab of this browser changed the exclusions since" : "The exclusions were changed since"}; the page follows its log (now ${state.excluded.length ? idList(excludedIdsOf(state.excluded)) : "none"} excluded) and fits the model again.`);
   }
   let verdict;
-  if (savedLv !== null && savedLv !== lv) verdict = `the saved model had ${short(savedLv)}, this one has ${short(lv)}`;
+  let differs = false; // other numbers, or (chosen by a rule) another count: what a correction of the engine can change
+  if (savedLv !== null && savedLv !== lv) [verdict, differs] = [`the saved model had ${short(savedLv)}, this one has ${short(lv)}`, true];
   else if (mismatchedShape) verdict = "the saved predictions do not fit this model";
   else if (foldsDiffer) verdict = "its cross-validation folds are not those of its settings here";
   else if (Array.isArray(r.excludedIds) && r.excludedIds.join("\n") !== excludedAfter.join("\n")) verdict = "its results were saved with other exclusions";
   else if (!compared) verdict = "it holds no predictions to compare";
-  else if (classMode()) verdict = classDiffer ? `${classDiffer} of the ${compared} saved class predictions differ` : `all ${compared} saved class predictions match`;
+  else if (classMode() && classDiffer) [verdict, differs] = [`${classDiffer} of the ${compared} saved class predictions differ`, true];
+  else if (classMode()) verdict = `all ${compared} saved class predictions match`;
   else if (worst <= 1e-9) verdict = `all ${compared} saved predictions match, largest difference ${withUnit(worst.toExponential(1))}`;
-  else verdict = `the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`;
-  // (Of other numbers alone: the other verdicts say why themselves.)
-  const reason = verdict.includes(" differ") && beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(state.preprocess, recipe && [...recipe.steps, recipe.model]) : "";
+  else [verdict, differs] = [`the predictions differ from the saved ones by up to ${withUnit(worst.toExponential(1))}`, true];
+  // (The other verdicts say why themselves, or that nothing differs.)
+  const reason = differs && beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(state.preprocess, recipe && [...recipe.steps, recipe.model]) : "";
   status.textContent = [`Opened ${file.name}: ${verdict}.`, reason, ...notes].filter(Boolean).join(" ");
 }
 
@@ -3801,8 +3806,15 @@ function showRecipeInUse() {
   if (isRecipeModel(state.recipe?.kind)) noCount();
 }
 
+/** Who fills the gaps of the spectra on screen, for a recipe that has a step for it; "" without either. */
+function recipeGapsText(recipe) {
+  if (!info().gaps?.count) return "";
+  if (recipeFillsGaps(recipe)) return "The first step fills the gaps of these spectra itself, in every fold: it gets them as they are in the file.";
+  const k = recipe.steps.findIndex((step) => declared(step)?.missing === "accepts");
+  return k < 0 ? "" : `Step ${k + 1} (${recipe.steps[k].op}) finds no gaps here: only a first step gets them. Those of these spectra were filled with straight lines when the file was opened.`;
+}
 /** All that is drawn of a recipe's steps, as text. */
-const stepsKey = (recipe) => (recipe ? `${recipe.digest}|${recipe.model.components}|${recipe.name}|${recipe.why}` : "");
+const stepsKey = (recipe) => (recipe ? `${recipe.digest}|${recipe.model.components}|${recipe.name}|${recipe.why}|${recipeGapsText(recipe)}` : "");
 let stepsDrawn = ""; // the recipe whose steps are drawn
 /** The steps of the recipe in use, in the place of the preprocessing controls, which cannot show them. */
 function showRecipeSteps() {
@@ -3821,13 +3833,13 @@ function showRecipeSteps() {
   list.append(...recipe.words.map((text) => line("li", { textContent: text })));
   const leave = line("button", { type: "button", id: "recipe-leave", textContent: "Use the controls instead" });
   leave.addEventListener("click", () => useControls(key));
-  const itself = fillsGaps({ steps: [...recipe.steps, recipe.model] }) && line("p", { className: "hint", textContent: "The first step fills the gaps of these spectra itself, in every fold: it gets them as they are in the file." });
+  const ofGaps = recipeGapsText(recipe);
   box.replaceChildren(
     line("h3", { id: "recipe-steps-title", textContent: `Recipe from ${recipe.name}` }),
     line("p", { className: "hint", textContent: recipe.why ? `These steps cannot be changed here. ${recipe.why}` : "These steps cannot be changed here." }),
     list,
     ...(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : []),
-    ...(itself ? [itself] : []),
+    ...(ofGaps ? [line("p", { className: "hint", textContent: ofGaps })] : []),
     leave,
   );
 }
@@ -4259,6 +4271,7 @@ function update() {
   const shown = displayed();
   if (!result) return;
   if (textsWithBatches !== Boolean(shown.batch)) setStudyText();
+  if (ledeOwnGaps !== recipeFillsGaps(shown.recipe)) showLede();
   const { cv, pls, pca, timings } = result;
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
@@ -5971,6 +5984,19 @@ function beerInfo(dataset) {
   };
 }
 
+let ledeOwnGaps = false; // whether the line of the study says that the model on screen fills the gaps itself
+/** The line of the study under the title (update() writes it again when who fills the gaps has changed). */
+function showLede() {
+  const i = info();
+  const nTest = study.test.y.length;
+  ledeOwnGaps = recipeFillsGaps(displayed().recipe);
+  if (i.bundled) $("lede").innerHTML = ledeHtml;
+  else {
+    $("lede").textContent =
+      `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
+      `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText()}` : ""} Computed in your browser; nothing is uploaded.`;
+  }
+}
 let textsWithBatches = false;
 /** The page's fixed texts for the study on screen (update() writes them again when its model has batches and the last had none, or the reverse). */
 function setStudyText() {
@@ -5979,12 +6005,7 @@ function setStudyText() {
   const n = study.cal.y.length + study.test.y.length;
   const nTest = study.test.y.length;
   const unitPrefix = i.unit ? `${i.unit}, ` : "";
-  if (i.bundled) $("lede").innerHTML = ledeHtml;
-  else {
-    $("lede").textContent =
-      `${i.name}: ${n} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-      `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText()}` : ""} Computed in your browser; nothing is uploaded.`;
-  }
+  showLede();
   $("tile-rmsec-note").textContent = `${unitPrefix}calibration fit`;
   $("tile-rmsep-note").textContent = nTest ? `${unitPrefix}${nTest} test ${i.nouns}` : "no test set";
   $("ramp-unit").textContent = i.unit;
@@ -6160,8 +6181,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   return fitted;
 }
 
-/** What the page did with the gaps of the study on screen, in words. */
-const gapsText = () => gapWords(info().gaps, { rows: studyDataset.rows, unit: info().axisUnit }).filled;
+/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that on screen fills them itself). */
+function gapsText(own = recipeFillsGaps(displayed().recipe)) {
+  const { gaps, axisUnit: unit } = info();
+  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells) })[own ? "own" : "filled"];
+}
 
 /**
  * Spectra complete before the page takes them: gaps are filled along each
@@ -6174,7 +6198,8 @@ async function withoutGaps(dataset, who) {
   if (!gaps) return { dataset, gaps };
   const [first, last] = [gaps.ends[0], dataset.cols - gaps.ends[1]];
   if (last - first < 10) return { why: `its spectra have ${last - first} points with a value; the page needs at least 10.` };
-  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
+  const untaught = onlyInTest({ roles: dataset.roles, cols: last - first, axis: dataset.axis.slice(first, last) }, gaps.cells);
+  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
   try {
     const inside = last - first < dataset.cols ? dataset.window(dataset.axis[first], dataset.axis[last - 1]) : dataset;
     if (!gaps.count) return { dataset: inside, gaps };

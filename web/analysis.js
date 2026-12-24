@@ -103,16 +103,41 @@ export function spectraGaps({ X, rows, cols, axis }) {
   return { ends: [first, cols - last], cells: Uint32Array.from(cells), count: cells.length, spectra, longest, nowhere };
 }
 
+/**
+ * The runs of points that test spectra have and no calibration spectrum has,
+ * [from, to] each: a model learns there from filled values only. `cells`: the
+ * gaps, as positions in the X of a dataset with these roles, columns and axis.
+ */
+export function onlyInTest({ roles, cols, axis }, cells) {
+  const calibration = roles.map((role) => role === "calibration");
+  const learned = calibration.filter(Boolean).length;
+  const [missing, untested] = [new Uint32Array(cols), new Uint32Array(cols)];
+  for (const at of cells) (calibration[Math.floor(at / cols)] ? missing : untested)[at % cols]++;
+  const only = (j) => missing[j] === learned && untested[j] < roles.length - learned;
+  const runs = [];
+  for (let j = 0; j < cols; j++) if (only(j)) j > 0 && only(j - 1) ? (runs.at(-1)[1] = axis[j]) : runs.push([axis[j], axis[j]]);
+  return runs;
+}
+
 /** A straight line over more points than this may hide a peak. */
 const LONG_GAP = 10;
-/** What the page says of the gaps of `rows` spectra: `question` (after the file's name and "has"), and `filled`, once they are. `unit`: of the axis. */
-export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "" }) {
+/**
+ * What the page says of the gaps of `rows` spectra: `question` (after the
+ * file's name and "has"), `filled`, once they are, and `own`, for a model whose
+ * first step fills them itself. `unit`: of the axis; `untaught`: onlyInTest().
+ */
+export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [] }) {
   const at = (from, to) => `${[...new Set([from, to])].map((v) => Number(v.toPrecision(8))).join(" to ")}${unit ? ` ${unit}` : ""}`;
   const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
   const sides = [ends[0] ? `the first ${ends[0] === 1 ? "point" : points(ends[0])}` : "", ends[1] ? `the last ${ends[1] === 1 ? "point" : points(ends[1])}` : ""].filter(Boolean).join(" and ");
   const several = ends[0] + ends[1] > 1;
-  const none = nowhere.map(([from, to]) => at(from, to));
-  const inside = !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any spectrum; exclude ${none.length > 1 ? "those ranges" : "that range"} under Curation if the model should not use ${none.length > 1 ? "them" : "it"}.`;
+  const without = (runs, any) => {
+    const none = runs.map(([from, to]) => at(from, to));
+    return !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; exclude ${none.length > 1 ? "those ranges" : "that range"} under Curation if the model should not use ${none.length > 1 ? "them" : "it"}.`;
+  };
+  const inside = `${without(nowhere, "spectrum")}${without(untaught, "calibration spectrum")}`;
+  const gone = sides ? `${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "";
+  const found = `${points(count)} without a value (${count === 1 ? "a gap" : "gaps"}) in ${spectra} ${spectra === 1 ? "spectrum" : "spectra"} ${count === 1 ? "is" : "are"}`;
   return {
     question: [
       ...(count ? [
@@ -120,13 +145,11 @@ export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, uni
         `${count === 1 ? "It" : "They"} can be filled with a straight line between the neighbouring values of the same spectrum (at its ends: with the nearest value).`,
         longest.points > LONG_GAP ? " A straight line may hide a peak there." : "",
         inside,
-        sides ? ` ${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "",
+        gone && ` ${gone}`,
       ] : [`no value at ${sides} of the axis in any spectrum. ${several ? "They" : "It"} can be left out, like a smaller window.`]),
     ].join(""),
-    filled: [
-      count ? `${points(count)} without a value (${count === 1 ? "a gap" : "gaps"}) in ${spectra} ${spectra === 1 ? "spectrum" : "spectra"} ${count === 1 ? "is" : "are"} filled with a straight line between the neighbouring values of the same spectrum.${inside}` : "",
-      sides ? `${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "",
-    ].filter(Boolean).join(" "),
+    filled: [count ? `${found} filled with a straight line between the neighbouring values of the same spectrum.${inside}` : "", gone].filter(Boolean).join(" "),
+    own: [`${found} left as in the file: the first step of this model fills the gaps itself, in every fold.${inside}`, gone].filter(Boolean).join(" "),
   };
 }
 
@@ -1610,13 +1633,16 @@ const SCALED = ["pcr", "knn", "knnRegression", "LSSVM", "KernelPLS", "LocallyWei
  * chain of the page's controls (a token), or of the steps of a recipe as they
  * are saved, its model last. NOISE_REMOVED where the noise was always there: after
  * a linear baseline, unless a scatter correction or a filter comes between it
- * and the scaling. For a recipe that scales in another way it depends on the
- * spectra, so the sentence says "can be".
+ * and the scaling. (A min-max normalisation keeps the 0 only of spectra that
+ * lie above their baseline; of others the numbers do not change, and then
+ * there is no difference to explain: ask only about numbers that differ.) For
+ * a recipe that scales in another way it depends on the spectra, so the
+ * sentence says "can be".
  */
 export function changedNumbers(token, steps = null) {
   if (!steps) {
     const chain = parsePreprocess(token);
-    const kept = chain && (!chain.scatter || ["band", "peak", "vector"].includes(chain.scatter.method) || chain.scatter.to === "max");
+    const kept = chain && (!chain.scatter || ["band", "peak", "vector", "range"].includes(chain.scatter.method));
     return kept && chain.baseline?.method === "linear" && !chain.filter && chain.scaling?.method === "autoscale" ? NOISE_REMOVED : "";
   }
   let noise = false; // the last point is 0 but for rounding, since a linear baseline
@@ -1625,7 +1651,7 @@ export function changedNumbers(token, steps = null) {
     const scales = (op === "StandardScaler" && o.WithStd !== false) || op === "ParetoScaler" || o.PooledScale === true || ["sample-std", "vast"].includes(o.Scaling);
     if (noise && op === "StandardScaler" && scales) return NOISE_REMOVED;
     if ((ends && (scales || o.scale === true)) || (SCALED.includes(op) && o.scale === true) || (scales && !["StandardScaler", "ParetoScaler"].includes(op))) return CONSTANT_RULE;
-    noise = op === "LinearBaseline" || (noise && KEEP_ZERO.includes(op) && o.UseMin !== true);
+    noise = op === "LinearBaseline" || (noise && KEEP_ZERO.includes(op));
     ends ||= noise || op === "SplineBaseline" || op === "SNIPBaseline" || (["SavGol", "NorrisWilliamsDerivative"].includes(op) && o.Derivative % 2 === 1 && ["mirror", "reflect"].includes(o.PaddingMode));
   }
   return "";
