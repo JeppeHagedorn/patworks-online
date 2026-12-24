@@ -25,12 +25,16 @@
 ```js
 // Predictions of the new spectra with an interval. The reference values of these samples are not used.
 const calibrationFraction = 0.4;
-const units = whole ? new Set(cal.groups).size : cal.rows; // whole batches are set aside when they are kept whole
-const setAside = Math.floor(units * calibrationFraction);
-const coverage = [0.95, 0.9, 0.8, 0.7].find((c) => Math.ceil((setAside + 1) * c) <= setAside) ?? 0.5; // the highest that so few allow
-const model = await pw.splitConformal(template, { coverage, calibrationFraction, groups: whole }).fit(cal);
+const fit = async (groups) => {
+  const setAside = Math.floor((groups ? new Set(cal.groups).size : cal.rows) * calibrationFraction);
+  const coverage = [0.95, 0.9, 0.8, 0.7].find((c) => Math.ceil((setAside + 1) * c) <= setAside) ?? 0.5; // the highest that so few allow
+  return pw.splitConformal(template, { coverage, calibrationFraction, groups }).fit(cal);
+};
+let byBatch = whole; // whole batches are set aside when they are kept whole
+const model = await fit(byBatch).catch((error) => (whole ? fit((byBatch = false)) : Promise.reject(error))); // no when the batches that are left are too small for the model
 const p = await model.predict(fresh);
-print(`${model.calibrationCount} ${whole ? "batches" : "samples"} set the width: every prediction +- ${p.width.toFixed(3)} at ${100 * coverage} % coverage`);
+print(`${model.calibrationCount} ${byBatch ? "batches" : "samples"} set the width: every prediction +- ${p.width.toFixed(3)} at ${100 * model.coverage} % coverage`);
+if (whole && !byBatch) print("Samples were set aside one by one: without whole batches too few samples were left for this model. For a new batch the interval is then too narrow.");
 table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3), lower: +p.lower[i].toFixed(3), upper: +p.upper[i].toFixed(3) })));
 ```
 
@@ -95,10 +99,10 @@ table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3
 ```js
 // The model on screen against 99 shuffles of the reference values.
 const sizes = [...new Set(cal.groups)].map((batch) => cal.groups.filter((other) => other === batch).length);
-const batches = whole && sizes.length >= 7 && new Set(sizes).size === 1; // as the page: at least 7 batches, all of one size
+const batches = sizes.length >= 7 && new Set(sizes).size === 1; // as the page, whatever the folds are: at least 7 batches, all of one size
 const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: batches });
 print(`observed RMSECV ${test.observedStatistic.toFixed(4)}, p = ${test.pValue.toFixed(3)} (99 shuffles of ${batches ? "whole batches" : "single samples"}, smallest possible 0.010)`);
-if (whole && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
+if (sizes.length > 1 && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
 print("Every shuffle keeps the settings of the model on screen. If you picked its number of components from the RMSECV curve, p comes out too low; choosing it again in every shuffle is the honest test.");
 ```
 

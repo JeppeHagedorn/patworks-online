@@ -103,7 +103,7 @@
 | returnSamples | Keeps the samples drawn in each round | | false |
 
 <!-- expect: kept \d+ of \d+ -->
-<!-- expect: chosen in every fold: RMSECV \d+\.\d{4} with [12] components?; full spectrum \d+\.\d{4} with 3, at best \d+\.\d{4} with \d+ -->
+<!-- expect: chosen in every fold: RMSECV \d+\.\d{4} with [12] components?; full spectrum \d+\.\d{4} with [123], at best \d+\.\d{4} with \d+ -->
 ```js
 // Which wavelengths does CARS keep, and does the model gain when they are chosen again in every fold?
 const validated = (...steps) => pw.crossValidate(pw.pipeline(pw.snv(), ...steps), cal, folds);
@@ -115,10 +115,11 @@ const cars = await pw.carsSelect(pw.preprocess(cal, [pw.snv()]), settings);
 const kept = Array.from(cars.selected.axis, (a) => +a.toFixed(1));
 print(`kept ${kept.length} of ${cal.cols}: ${kept.slice(0, 20).join(", ")}${kept.length > 20 ? ", ..." : ""}`);
 const full = await validated(pw.pls({ components: Math.min(10, cal.cols, ...training.map((rows) => rows.length - 1)) }));
+const three = Math.min(3, full.rmsecv.length); // fewer where a training set is that small
 let components = 2;
 const chosen = () => validated(pw.carsSelector(settings), pw.pls({ components }));
 const inside = await chosen().catch(() => ((components = 1), chosen())); // 1 where a fold keeps a single wavelength
-print(`chosen in every fold: RMSECV ${inside.rmse.toFixed(4)} with ${components} component${components > 1 ? "s" : ""}; full spectrum ${full.rmsecv[2].toFixed(4)} with 3, at best ${Math.min(...full.rmsecv).toFixed(4)} with ${full.bestComponents}`);
+print(`chosen in every fold: RMSECV ${inside.rmse.toFixed(4)} with ${components} component${components > 1 ? "s" : ""}; full spectrum ${full.rmsecv[three - 1].toFixed(4)} with ${three}, at best ${Math.min(...full.rmsecv).toFixed(4)} with ${full.bestComponents}`);
 if (whole && !byBatch) print("CARS drew samples one by one: a fold leaves fewer than 2 whole batches to draw from. Its choice can then follow a batch.");
 ```
 

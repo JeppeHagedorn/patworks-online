@@ -341,8 +341,9 @@
 <!-- expect: leaving whole batches out: RMSECV \d+\.\d{4} without, \d+\.\d{4} with -->
 ```js
 // Does centring within batches help to predict a batch the model has not seen?
-const components = 3;
 const batches = [...new Set(cal.groups)];
+const largest = Math.max(...batches.map((batch) => cal.groups.filter((other) => other === batch).length));
+const components = Math.min(3, cal.rows - largest); // no more than there are samples without the largest batch
 const scheme = { method: "groups", folds: Math.min(5, batches.length) };
 const without = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), cal, scheme);
 const within = await pw.crossValidate(pw.pipeline(pw.snv(), pw.groupCenterStep({ unseenGroup: "centroid" }), pw.pls({ components })), cal, scheme);

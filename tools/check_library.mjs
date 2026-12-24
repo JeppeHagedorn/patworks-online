@@ -302,7 +302,10 @@ const folded = new RegExp(`^(?:${FOLDED})$`);
  *     of its own, because it draws or shuffles samples, is given the batches.
  *     Without them only where the engine refuses them for this study, or
  *     where so few batches are shuffled that no low p can come out; then the
- *     example must print that it took samples "one by one".
+ *     example must print that it took samples "one by one". A permutation
+ *     test does so whatever the folds are, as the page's does;
+ *   - an outlier map leaves at least two samples or batches out: with one,
+ *     each sample always meets the same model, and rounding is its spread.
  * An entry about a way of splitting is about splits of its own.
  */
 async function callFaults(entry, given, done) {
@@ -311,7 +314,12 @@ async function callFaults(entry, given, done) {
   const { cal, folds, whole } = given;
   const same = (a, b) => a === b || (a?.length > 0 && a.length === b?.length && typeof a !== "string" && Array.from(a).every((v, i) => v === b[i]));
   const alone = [];
-  for (const { name, args } of done.seen) {
+  const inBatches = cal.groups ? cal.groupNames().length > 1 : false;
+  for (const { name, args, result } of done.seen) {
+    if (name === "mccvOutlierMap") {
+      const still = result.rows.filter((row) => row.errorSD < 1e-9 * row.meanAbsError).length;
+      if (still) faults.add(`pw.mccvOutlierMap() gives ${still} samples a spread that is only rounding: each always meets the same model; leave at least 2 out`);
+    }
     const options = optionsIn(args);
     const rows = args.find((arg) => arg instanceof pw.Dataset);
     if (folded.test(name) && !(name === "permutationTest" && typeof args[0] === "function")) {
@@ -324,7 +332,7 @@ async function callFaults(entry, given, done) {
       }
       if (name !== "permutationTest") continue;
     }
-    if (!whole || name.startsWith("datasets.")) continue;
+    if (!(name === "permutationTest" ? inBatches : whole) || name.startsWith("datasets.")) continue;
     const key = (await optionsOf(entry, given, name)).find((option) => option === "groups" || option === "groupField");
     if (!key) continue;
     const value = options[key];
@@ -337,7 +345,9 @@ async function callFaults(entry, given, done) {
     const extra = Object.fromEntries(alone.map(([name, key]) => [name, { [key]: key === "groups" ? true : cal.groupName }]));
     const few = cal.groupNames().length < MIN_GROUPS_EXCHANGED;
     const rest = alone.filter(([name]) => !(name === "permutationTest" && few));
-    const refused = rest.length > 0 && (await runSeen(pw, entry.code, given, (name) => extra[name])).error !== null;
+    // (an outlier map skips a split that is too small for the model; then some samples are never judged)
+    const cannot = ({ error, seen }) => error !== null || seen.some(({ name, result }) => name === "mccvOutlierMap" && result.rows.some((row) => row.testCount < 2));
+    const refused = rest.length > 0 && cannot(await runSeen(pw, entry.code, given, (name) => extra[name]));
     const names = [...new Set((refused ? [] : rest).map(([name, key]) => `pw.${name}() is not told in "${key}" that batches are kept whole`))];
     for (const fault of names) faults.add(fault);
     if (!names.length && !/one by one/.test(done.text)) faults.add(`it takes single samples of batches that are kept whole and does not print so ("one by one")`);
@@ -420,23 +430,30 @@ async function pageDesigns(cal) {
 /**
  * Examples on each of those designs, and on studies with few batches, or of
  * unequal size, that are kept whole; with what they call. One that uses
- * neither the design nor `whole` runs once, with batches kept whole.
+ * neither the design nor `whole` nor the batches runs once, with batches kept
+ * whole.
  * Returns { runs, faults }.
  */
 async function designFaults(entry, inBatches) {
   const faults = [];
   let runs = 0;
   if (!/\b(?:cal|fresh|template)\b/.test(bare(entry.code))) return { runs, faults };
-  const uses = /(?<![.\w$])(?:folds|whole)(?![\w$:])/.test(bare(entry.code));
+  const uses = /(?<![.\w$])(?:folds|whole|cal\.groups)(?![\w$:])/.test(bare(entry.code));
   const kind = /\bclasses\b/.test(entry.fields.Needs) ? "classes" : "response";
   const cases = Object.entries(await pageDesigns(inBatches[kind].role("calibration"))).map(([name, design]) => [name, inBatches[kind], ...design]);
   for (const [name, sizes] of Object.entries(FEW)) {
     const study = few[kind][name];
     const { foldIds } = await pw.makeSplits(study.role("calibration"), { method: "group", groups: true, numFolds: 2, seed: 7201 });
-    cases.push([`one batch at a time, ${name} (${sizes})`, study, { method: "groups" }, true], [`2 folds of whole batches, ${name} (${sizes})`, study, { foldIds }, true]);
+    // (SIMCA wants three rows of each class in every training set: with these batches no design that keeps them whole gives it that)
+    if (kind === "classes" && SMALL.includes(name)) continue;
+    cases.push([`one batch at a time, ${name} (${sizes})`, study, { method: "groups" }, true], [`2 folds of whole batches, ${name} (${sizes})`, study, { foldIds }, true], [`venetian, ${name} (${sizes})`, study, { method: "venetian", folds: 5, blockSize: 1 }, false]);
   }
   for (const [name, study, folds, whole] of uses ? cases : cases.slice(0, 1)) {
-    const given = setting(pw, study, { model: pw.pls({ components: 3 }), folds, whole });
+    // The model on screen has no more components than the page allows: the rows of the smallest training set.
+    const cal = study.role("calibration");
+    const parts = folds.foldIds ?? (whole ? cal.groups : null);
+    const smallest = parts ? cal.rows - Math.max(...[...new Set(parts)].map((part) => parts.filter((other) => other === part).length)) : cal.rows;
+    const given = setting(pw, study, { model: pw.pls({ components: Math.min(LARGER[name.split(", ")[1]?.split(" (")[0]] ?? 3, smallest) }), folds, whole });
     const done = await runSeen(pw, entry.code, given);
     runs++;
     faults.push(...runFaults(entry, done).concat(done.error ? [] : await callFaults(entry, given, done)).map((what) => `${entry.name}, cross-validation ${name}: ${what}`));
@@ -468,7 +485,10 @@ async function modelFaults(entry, study) {
 
 const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 60, classes: 3, batches: 5, test: 4 }) };
 /** Batches kept whole as they come: their sizes. (With this seed CARS keeps a single wavelength in some folds.) */
-const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3] };
+const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1] };
+const SMALL = ["a large and a small batch", "a batch of two scans", "four single scans"];
+/** The components of the model on screen where they are not 3: more than all but 2 of the batches may have rows. */
+const LARGER = { "four single scans": 4 };
 const few = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, classes]) => [kind, Object.fromEntries(Object.entries(FEW).map(([name, sizes]) => [name, synthetic(pw, { rows: sizes.reduce((a, b) => a + b), batches: sizes, classes, test: 4, seed: 2 })]))]));
 const instrument = { response: synthetic(pw, { cols: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 8, classes: 3, test: 4 }) };
 /** The study a written default is shown on: it must fit, and be quick. */
@@ -606,22 +626,29 @@ const planted = {
   "folds of its own": async () => wordFaults(await entryFrom("ResidualControlChart", "crossValidate(template, cal, folds)", "crossValidate(template, cal, { folds: 5 })")),
   "folds of its own beside the word `folds`": async () => onBatches("permutationTest", "cv: folds, numPermutations: 99, groups: batches });", "cv: { folds: 5 }, numPermutations: 99, groups: batches });\nfolds;"),
   "folds of its own inside another cross-validation": async () => nestedFaults("{ folds: 3 }"),
-  "batches forgotten in the outlier map": async () => onBatches("mccvOutlierMap", "{ groups }", "{}"),
+  "batches forgotten in the outlier map": async () => onBatches("mccvOutlierMap", "{ groups, sampleFraction", "{ sampleFraction"),
+  "one batch left out of each split of the outlier map": async () => onBatches("mccvOutlierMap", "Math.min(0.8, 1 - 2 / units)", "0.8"),
+  "an outlier map with samples that are never judged": async () => onBatches("mccvOutlierMap", "map.rows.every((r) => r.testCount > 1)", "true"),
+  "a permutation test that follows the folds, not the page": async () => onBatches("permutationTest", "const batches = sizes", "const batches = whole && sizes"),
+  "batches shuffled apart without a word where the folds split them": async () => onBatches("permutationTest", "if (sizes.length > 1 && !batches)", "if (whole && !batches)"),
+  "whole batches set aside that the model cannot do without": async () => onBatches("SplitConformalRegressor", /\.catch\(\(error\) => .*?\); \/\//, "; //"),
+  "more components than there are samples without the largest batch": async () => onBatches("GroupCenter", "Math.min(3, cal.rows - largest)", "3"),
+  "more components than the smallest training set has rows": async () => onBatches("CARSSelector", "Math.min(3, full.rmsecv.length)", "3"),
   "batches forgotten in the permutation test": async () => onBatches("permutationTest", ", groups: batches", ""),
-  "batches forgotten in the intervals": async () => onBatches("SplitConformalRegressor", ", groups: whole", ""),
+  "batches forgotten in the intervals": async () => onBatches("SplitConformalRegressor", "calibrationFraction, groups }", "calibrationFraction }"),
   "batches forgotten in a selection": async () => onBatches("CARSSelector", "{ numComponents: 3, groupField: byBatch ? cal.groupName : \"\" }", "{ numComponents: 3 }"),
-  "batches of another column": async () => onBatches("mccvOutlierMap", "{ groups }", "{ groups: groups && cal.ids.map((_, i) => String(i % 5)) }"),
+  "batches of another column": async () => onBatches("mccvOutlierMap", "{ groups, sampleFraction", "{ groups: groups && cal.ids.map((_, i) => String(i >> 2)), sampleFraction"),
   "batches of unequal size shuffled whole": async () => onBatches("permutationTest", " && new Set(sizes).size === 1", ""),
   "too few batches shuffled whole": async () => onBatches("permutationTest", "sizes.length >= 7", "sizes.length >= 2"),
   "enough batches not shuffled whole": async () => onBatches("permutationTest", "sizes.length >= 7", "sizes.length >= 8"),
-  "too few batches for the outlier map": async () => onBatches("mccvOutlierMap", " && batches >= 4", ""),
+  "too few batches for the outlier map": async () => onBatches("mccvOutlierMap", "whole && batches >= 4 ?", "whole ?"),
   "too few batches for a selection": async () => onBatches("CARSSelector", /whole && training\.every\(.*?\) > 1\)|whole && training\.every\(.*\.size > 1\)/, "whole"),
   "a selection that keeps one wavelength": async () => onBatches("CARSSelector", ".catch(() => ((components = 1), chosen()))", ""),
   "single samples taken without a word": async () => onBatches("mccvOutlierMap", "drawn one by one: ", "drawn: "),
   "an option that works only with another one": async () => (await behaviourFaults(await entryFrom("limitOfDetection", "alpha (only with multiplier: null)", "alpha"), beer)).faults,
   "the same, repeated in the result under another name": async () => (await behaviourFaults(await entryFrom("design", 'numStarts (only with family: "d-optimal")', "numStarts"), beer)).faults,
   "the name of a work package": async () => (await build(sources, { ...ctx, rows: ctx.rows.map((row) => (row.title === "PredictionGateway" ? { ...row, note: "see package A10" } : row)) }, { only: [] })).faults,
-  "components of two models left unsaid": async () => (await studyFaults(await entryFrom("CARSSelector", " with 3, at best", ", at best"))).faults,
+  "components of two models left unsaid": async () => (await studyFaults(await entryFrom("CARSSelector", " with ${three}, at best", ", at best"))).faults,
   "a permutation test silent about its number of components": async () => (await studyFaults(await entryFrom("permutationTest", /print\("Every shuffle keeps.*\n/, ""))).faults,
   "an example that prints something else": async () => (await studyFaults(await entryFrom("ResidualControlChart", "print(`first alarm", "print(`first alert"))).faults,
   "an example that stops": async () => (await studyFaults(await entryFrom("PiecewiseDirectStandardization", "cal.ids.filter((_, i) => i % 4 === 0)", "cal.ids.filter((_, i) => i % 4 === 9)"))).faults,

@@ -63,18 +63,20 @@
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | numResamples | Random splits | splits | 250 | 250 |
-| sampleFraction | Share of the samples that trains the model in each split | | 0.8 | 0.8 |
-| groups | Keeps the scans of a batch together; needs at least 4 batches | | none | true when samples were scanned more than once |
+| sampleFraction | Share of the samples, or of the batches, that trains the model in each split. At least 2 must be left out: with 1, a sample always meets the same model, and the SD of its error is only rounding | | 0.8 | 0.8; with 4 to 7 whole batches 1 - 2 / batches |
+| groups | Keeps the scans of a batch together; needs at least 4 batches, and with fewer than 8 a smaller sampleFraction, so that 2 are left out | | none | true when samples were scanned more than once |
 | thresholdZ | How far from the middle a sample must lie to be flagged | robust SD | 3 | 3 |
 
 <!-- expect: \d+ of \d+ samples stand out -->
 ```js
 // Error of every sample over 250 random splits: high mean = suspicious reference, high spread = pulls the model.
 const batches = new Set(cal.groups).size;
-const groups = whole && batches >= 4; // fewer cannot be split again and again
-const map = await pw.mccvOutlierMap(template, cal, { groups });
+const draw = (groups, units) => pw.mccvOutlierMap(template, cal, { groups, sampleFraction: Math.min(0.8, 1 - 2 / units) }); // leaves at least 2 out: with 1, a sample always meets the same model
+let map = whole && batches >= 4 ? await draw(true, batches) : null; // fewer cannot be split again and again
+const byBatch = map !== null && map.rows.every((r) => r.testCount > 1); // no when the batches that are left are too small for the model
+if (!byBatch) map = await draw(false, cal.rows);
 print(`${map.flaggedIds.length} of ${cal.rows} samples stand out${map.flaggedIds.length ? `: ${map.flaggedIds.join(", ")}` : ""}`);
-if (whole && !groups) print(`Samples were drawn one by one: whole batches need at least 4 of them, and there are ${batches}. A batch that is wrong as a whole can then stay hidden.`);
+if (whole && !byBatch) print(`Samples were drawn one by one: ${batches < 4 ? `whole batches need at least 4 of them, and there are ${batches}` : "with 2 batches left out, the others hold too few samples for this model"}. A batch that is wrong as a whole can then stay hidden.`);
 table(map.rows.slice().sort((a, b) => b.meanAbsError - a.meanAbsError).slice(0, 5).map((r) => ({ id: r.id, "mean error": +r.meanAbsError.toFixed(3), "SD of error": +r.errorSD.toFixed(3), verdict: r.category })));
 plot.scatter({ x: map.rows.map((r) => r.meanAbsError), y: map.rows.map((r) => r.errorSD), labels: map.rows.map((r) => r.id), xLabel: "mean absolute error", yLabel: "SD of the error", title: "Outlier map" });
 ```

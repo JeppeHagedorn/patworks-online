@@ -80,7 +80,7 @@ It runs in the Script cell on the study, the model and the cross-validation on s
 | `whole` | true when batches are kept whole. A function with an option `groups` or `groupField`, because it draws or shuffles samples, is then told to keep them together |
 | `print`, `table`, `plot`, `save` | the output of the Script cell |
 
-The check watches these calls, on studies of 2 to 8 batches of equal and of unequal size. If a method cannot take so few whole batches, or batches of unequal size, let the example take single samples and print why, with the words "one by one": see `mccvOutlierMap` and `permutationTest`. An example never stops with an error for this reason.
+The check watches these calls, on studies of 2 to 8 batches of equal and of unequal size. A permutation test follows the page instead of `whole`: it shuffles whole batches from 7 on, all of one size, whatever the folds are. If a method cannot take so few whole batches, or batches of unequal size, let the example take single samples and print why, with the words "one by one": see `mccvOutlierMap` and `permutationTest`. A training set can hold as few as 2 samples: do not ask for more components than that, nor print the error of a third one that is not there. An example never stops with an error for these reasons.
 
 It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
 

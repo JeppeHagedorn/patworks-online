@@ -279,16 +279,20 @@ export async function runWith(pw, code, given, name, options) {
 /**
  * Run an example and note every call of a function of patworks.js in it,
  * also of one that a function of the example makes later. Returns run()'s
- * result and `seen`: [{ name, args }], as they were given. `add` (name =>
- * options, or nothing) gives calls these options too.
+ * result and `seen`: [{ name, args, result }], as they were given and what
+ * they gave back. `add` (name => options, or nothing) gives calls these
+ * options too.
  */
 export async function runSeen(pw, code, given, add = () => null) {
   const seen = [];
   const watched = (name, f) =>
     function (...args) {
-      seen.push({ name, args });
+      const call = { name, args, result: undefined };
+      seen.push(call);
       const more = add(name);
-      return f.apply(this, more ? withOptions(args, more) : args);
+      const result = f.apply(this, more ? withOptions(args, more) : args);
+      if (!(result instanceof Promise)) return (call.result = result);
+      return result.then((value) => (call.result = value));
     };
   const all = (owner, before = "") =>
     Object.fromEntries(
