@@ -24536,14 +24536,14 @@ Object.assign(datasets, {
 
 // ------------------------------------- Excel workbooks and importSpectra
 // pw.datasets.fromXLSX (PATworks' readTable of an .xlsx or .xlsm file:
-// web/table.js unpacks the sheet and reads it as fromTable reads a CSV
-// file) and pw.datasets.importSpectra (PATworks' importSpectra: one
+// web/workbook.js, loaded at the first one, unpacks the sheet, and table.js
+// reads it as fromTable reads a CSV file) and pw.datasets.importSpectra (PATworks' importSpectra: one
 // file of any supported format, the reader chosen by its extension, a
 // tidy table told from a plain numeric matrix by its header, and the
 // MissingVariables and Metadata of PATworks applied after reading). Both
 // are async: a workbook is unpacked with the platform's DecompressionStream.
 
-import { tidyTable, plainMatrix as plainTableMatrix, headerNumbers, readWorkbook, isZip, XLSX_LIMITS } from "./table.js";
+import { tidyTable, plainMatrix as plainTableMatrix, headerNumbers, isZip, XLSX_LIMITS } from "./table.js";
 import { splitCsv, detectDelimiter } from "./csv.js";
 
 function checkRepeatedIds({ repeatedIds }) {
@@ -24582,6 +24582,14 @@ function checkTableAxis(fields) {
       throw new PatworksError("AXIS_NOT_MONOTONIC", `The axis must be strictly increasing or decreasing; it is not at column "${fields.source.spectraColumns[k]}" (${fields.axis[k - 1]}, ${fields.axis[k]}).`);
     }
   }
+}
+
+/** readWorkbook of workbook.js, which is loaded with the first workbook. */
+async function readWorkbook(...args) {
+  const reader = await import("./workbook.js").catch((error) => {
+    throw new PatworksError("LOAD_FAILED", `The reader of Excel workbooks did not load; is the device offline? (${error.message})`);
+  });
+  return reader.readWorkbook(...args);
 }
 
 /** { name, bytes } from the bytes of a workbook, or { name, bytes } itself. */

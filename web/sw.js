@@ -23,7 +23,8 @@ const PREFIX = "patworks-online:copy:";
 // 13: the fit shared by the page and patworks.js (fit-core.js).
 // 14: the recipe card (recipe-card.js), the fit of a recipe (recipe-fit.js) and what is shown of its model (recipe-views.js).
 // 15: the code of the logs, records, locks and curation, taken out of app.js (page-state.js and the files after it in the list).
-// 16: information about the samples (sample-table.js, which patworks.js imports) and a plan of what to leave out (curation-plan.js, loaded on first use).
+// 16: information about the samples (sample-table.js, which patworks.js imports) a plan of what to leave out (curation-plan.js) and
+// the reader of Excel workbooks (workbook.js, out of table.js), both loaded on first use.
 const PROTOCOL = 16;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
@@ -57,6 +58,7 @@ const ASSETS = [
   "opus.js",
   "mrspectra.js",
   "table.js",
+  "workbook.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",

@@ -5299,7 +5299,7 @@ const d = await pw.datasets.importSpectra({ name: "run.jdx", bytes: files["run.j
 d.source.import;                               // { method: "jcamp", bytes, sha256, excludedVariables, ... }
 ```
 
-- **Workbooks** (`fromXLSX`, the workbook section of `web/table.js`): the zip
+- **Workbooks** (`fromXLSX`, `web/workbook.js`): the zip
   directory, the package and workbook relationships, the shared strings
   (rich-text runs joined, phonetic runs left out), the cell styles and the
   chosen sheet are read; the sheet's used range (from the first row and
@@ -8105,7 +8105,7 @@ identifiers. Indices and fold numbers are 0-based.
   numbers once a column has gaps). A time knows whether its zone was given.
   Class labels are stacked when every part has them (PATworks takes the first
   part's class column, with missing labels where another has none).
-- **Excel workbooks and importSpectra** (`table.js`, `fromXLSX`,
+- **Excel workbooks and importSpectra** (`workbook.js`, `table.js`, `fromXLSX`,
   `importSpectra`) follow `readTable` on an Excel file and `importSpectra`
   with `patworks:io:UnsupportedImportFormat` as `UNSUPPORTED_FORMAT`,
   `NonNumericSpectra` as `NON_NUMERIC_SPECTRA`, `ImportMetadata` as
