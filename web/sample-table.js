@@ -85,8 +85,20 @@ const HOUR = /^\d{1,2}:\d\d(\D|$)/;
 const PERIOD = /^((q|h|kw|cw|wk?|week|quarter)[. ]*\d{1,2}[-./ ]+|(0?[1-9]|1[0-2])[-/ ])(19|20)\d\d$/i;
 const SHORT_PERIOD = /^(?:q|kw|cw|wk|week|quarter)[. ]*\d{1,2}[-./' ]+(\d\d)$/i;
 const MONTH_YEAR = /^(0?[1-9]|1[0-2])\.(19|20)\d\d$/;
-const QUANTITY = /^([+-]?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?)\s*(\D*)$/i;
+const YEAR_MONTH = /^(19|20)\d\d\.(0?[1-9]|1[0-2])$/;
+const QUANTITY = /^([+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?)(\s*)(\D*)$/i;
 const CLOCK = [/^ms$/, /^s(ec(ond)?s?)?$/, /^min(ute)?s?$/, /^h(rs?|ours?)?$/, /^d(ays?)?$/, /^w(ks?|eeks?)?$/, /^months?$/, /^y(rs?|ears?)?$/];
+
+// Units that hold the same quantity: "mg" and "g", "ml" and "L", "ppm" and "%". Any other word behind a number is a unit of its own.
+const PREFIXED = /^(da|[fpnuµμmcdhkKMGT])?(mol|Pa|bar|Hz|eV|[glLmMVWJAN])$/;
+const UNIT_WORD = /^(nano|micro|milli|centi|kilo)?(gram|lit(?:er|re)|met(?:er|re))s?$/i;
+const WORD_PREFIX = { nano: "n", micro: "u", milli: "m", centi: "c", kilo: "k" };
+const OTHER_UNITS = [
+  ["lb", /^(lbs?|pounds?)$/i, "g"], ["oz", /^(oz|ounces?)$/i, "g"], ["t", /^(t|tons?|tonnes?)$/, "g"],
+  ["%", /^(%|percent)$/i, "share"], ["\u2030", /^\u2030$/, "share"], ["ppm", /^ppm$/i, "share"], ["ppb", /^ppb$/i, "share"], ["ppt", /^ppt$/i, "share"],
+  ["\u00b0C", /^(\u00b0 ?|deg ?)C$/i, "K"], ["\u00b0F", /^(\u00b0 ?|deg ?)F$/i, "K"], ["K", /^K$/, "K"],
+  ["psi", /^psi$/i, "Pa"], ["atm", /^atm$/i, "Pa"], ["torr", /^(torr|mmhg)$/i, "Pa"],
+];
 
 const quoted = (value) => `"${value}"`;
 
@@ -114,13 +126,48 @@ function yearsBack(sorted, year) {
   return null;
 }
 
-/** "0.25 h" as { value, size: 0.25, unit: "h" (one for "h" and "hours"), clock (which unit of time, or -1) }; null when it is no number with a unit or without one. */
-function quantity(value) {
-  const m = QUANTITY.exec(value);
+/** A unit as { unit: one for "h" and "hours" or "l" and "L", kind: one for "mg" and "g" (null: not a known unit), clock: which unit of time, or -1 }. */
+function unitOf(written) {
+  const text = written.trim().replace(/\.$/, "");
+  const parts = text.split("/");
+  if (parts.length > 1) {
+    const units = parts.map(unitOf);
+    return { unit: units.map(({ unit }) => unit).join("/"), kind: units.some(({ kind }) => kind) ? units.map(({ kind, unit }) => kind ?? unit).join("/") : null, clock: -1 };
+  }
+  const clock = CLOCK.findIndex((pattern) => pattern.test(text.toLowerCase()));
+  if (clock >= 0) return { unit: `time ${clock}`, kind: "time", clock };
+  const word = UNIT_WORD.exec(text);
+  const m = PREFIXED.exec(word ? (WORD_PREFIX[word[1]?.toLowerCase()] ?? "") + word[2][0].toLowerCase() : text);
+  if (m) {
+    const base = m[2] === "L" ? "l" : m[2];
+    return { unit: (m[1] ?? "").replace(/[µμ]/, "u").replace("K", "k") + base, kind: base === "bar" ? "Pa" : base, clock };
+  }
+  const other = OTHER_UNITS.find(([, pattern]) => pattern.test(text));
+  return other ? { unit: other[0], kind: other[2], clock } : { unit: text, kind: null, clock };
+}
+
+/** "0.25 h" as { value, size: 0.25, number: "0.25", apart (a space before the unit), and what unitOf() gives }; null when it is no number with a unit or without one. `plain`: the entry as plainNumbers() gives it. */
+function quantity(value, plain = value) {
+  const m = QUANTITY.exec(plain);
   if (!m) return null;
-  const unit = m[2].trim().replace(/\.$/, "");
-  const clock = CLOCK.findIndex((pattern) => pattern.test(unit.toLowerCase()));
-  return { value, size: Number(m[1].replace(",", ".")), unit: clock < 0 ? unit : clock, clock };
+  const number = m[1].replace(",", ".").replace("+", "");
+  return { value, size: Number(number), number, apart: m[2] !== "" && m[3] !== "", ...unitOf(m[3]) };
+}
+
+/**
+ * Entries with the numbers they begin with in one form: a minus sign for a
+ * dash, no marks between thousands. Which mark that is, one entry can say for
+ * all: "1,234.5" and "1,234,567" the comma, "1.234,5" the point; a space or
+ * an apostrophe always. Null when another entry then contradicts it ("0,5").
+ */
+function plainNumbers(values) {
+  let out = values.map((value) => value.replace(/^[\u2212\u2012\u2013\ufe63\uff0d](?=[\d.,])/, "-").replace(/^[+-]?\d{1,3}([ '\u2019\u00a0\u2009\u202f])\d{3}(?:\1\d{3})*(?!\d)/, (number) => number.replace(/[^\d+-]/g, "")));
+  const some = (pattern) => out.some((value) => pattern.test(value));
+  const comma = some(/^[+-]?\d{1,3}((,\d{3})+\.\d|(,\d{3}){2,}(?![\d,]))/);
+  const point = some(/^[+-]?\d{1,3}(\.\d{3})+,\d/);
+  if (comma) out = out.map((value) => value.replace(/^[+-]?\d{1,3}(,\d{3})+(?![\d,])/, (number) => number.replaceAll(",", "")));
+  if (point) out = out.map((value) => value.replace(/^[+-]?\d{1,3}(\.\d{3})+(?![\d.])/, (number) => number.replaceAll(".", "")));
+  return (comma && !point && some(/^[+-]?\d*,\d/)) || (point && !comma && some(/^[+-]?\d*\.\d/)) ? null : out;
 }
 
 /** Why text cannot be put in order, or null; `natural` compares two entries, `time`: the order is one in time, so that names with years are none. */
@@ -151,77 +198,156 @@ function noOrder(written, natural, time) {
   const marks = new Map(values.map((value) => [YEAR_FIRST.exec(value)?.[2] ?? "", value]));
   if (marks.size > 1) return `the dates are written in several ways (${[...marks.values()].slice(0, 2).map(quoted).join(", ")})`;
   const zoned = values.find((value) => readTime(value)?.zone === "given");
-  const plain = values.find((value) => readTime(value)?.zone !== "given");
-  if (zoned !== undefined && plain !== undefined) return "some entries have a time zone and some have none";
+  const bare = values.find((value) => readTime(value)?.zone !== "given");
+  if (zoned !== undefined && bare !== undefined) return "some entries have a time zone and some have none";
   const sorted = written.slice().sort(natural);
   const months = values.every((value) => MONTH_YEAR.test(value));
-  const back = yearsBack(sorted, (value) => (!months && QUANTITY.test(value) ? null : yearIn(value, time)));
+  const plain = plainNumbers(sorted) ?? sorted;
+  const amounts = new Map(sorted.map((value, i) => [value, quantity(value, plain[i])]));
+  const back = yearsBack(sorted, (value) => (!months && amounts.get(value) ? null : yearIn(value, time)));
   if (back) return `${quoted(back[0])} would come before ${quoted(back[1])}, against their years (write the year first: 2025-12, 2025-Q4)`;
   // Numbers: "0.25 h" would come after "0.5 h". Numbers in one unit throughout are left to byValue().
-  const numbers = sorted.map(quantity).filter(Boolean);
-  const units = new Map(numbers.map((number) => [number.unit, number.value]));
-  const several = `the numbers are in several units (${[...units.values()].slice(0, 2).map(quoted).join(", ")})`;
-  if (units.size > 1 && numbers.every(({ clock }) => clock >= 0)) return several;
+  const numbers = sorted.map((value) => amounts.get(value)).filter(Boolean);
+  const units = new Map(numbers.map((number) => [number.unit, number]));
+  const several = (list) => `the numbers are in several units (${list.slice(0, 2).map(({ value }) => quoted(value)).join(", ")})`;
+  if (units.size > 1 && numbers.every(({ clock }) => clock >= 0)) return several([...units.values()]);
+  for (const { kind } of units.values()) {
+    const alike = [...units.values()].filter((number) => kind !== null && kind !== "time" && number.kind === kind);
+    if (alike.length > 1) return several(alike);
+  }
   if (units.size > 1 || numbers.length < sorted.length) {
-    const largest = new Map();
-    const wrong = numbers.find(({ size, unit }) => {
-      const before = largest.get(unit) ?? size;
-      largest.set(unit, Math.max(before, size));
-      return before > size;
-    });
-    const other = written.find((value) => !quantity(value));
-    if (wrong) return other === undefined ? several : `some entries are numbers (${quoted(wrong.value)}) and some are not (${quoted(other)})`;
+    /** The first number that stands behind a larger one of its unit. */
+    const wrong = (unitFor) => {
+      const largest = new Map();
+      return numbers.find((number) => {
+        const before = largest.get(unitFor(number)) ?? number.size;
+        largest.set(unitFor(number), Math.max(before, number.size));
+        return before > number.size;
+      });
+    };
+    const other = sorted.find((value) => !amounts.get(value));
+    const one = wrong(({ unit }) => unit);
+    if (one) return other === undefined ? several([...units.values()]) : `some entries are numbers (${quoted(one.value)}) and some are not (${quoted(other)})`;
+    // "0.5 h" and "0.25": a number without its unit is taken to have that of the others.
+    const [known, ...more] = [...units.values()].filter(({ unit }) => unit !== "");
+    if (units.has("") && known?.kind && !more.length && wrong(() => "")) return `some entries have a unit (${quoted(known.value)}) and some have none (${quoted(units.get("").value)})`;
   }
   return null;
 }
 
-/** The sizes of text that is numbers throughout, all in one unit or none; null for other text. Throws `refuse` where 1,200 beside 900 may be either. */
-function byValue(values, refuse) {
-  const numbers = values.map(quantity);
+/**
+ * The sizes of text that is numbers throughout, all in one unit or none; null
+ * for other text. Throws `refuse` where 1,200 beside 900 may be either, and
+ * where 1.10 beside 1.9 may be the lot behind it.
+ */
+function byValue(values, natural, refuse) {
+  const plain = plainNumbers(values);
+  if (!plain) throw refuse("the comma and the point are decimal marks in some entries and part thousands in others");
+  const numbers = values.map((value, i) => quantity(value, plain[i]));
   if (!numbers.every((number) => number && number.unit === numbers[0].unit)) return null;
-  const commas = values.filter((value) => value.includes(","));
-  if (commas.length && commas.every((value) => /^[+-]?[1-9]\d{0,2},\d{3}(\D|$)/.test(value))) {
-    const thousands = values.map((value, i) => numbers[i].size * (value.includes(",") ? 1000 : 1));
+  if (values.every((value) => YEAR_MONTH.test(value))) return null; // 2025.9, 2025.10
+  const commas = values.filter((_, i) => plain[i].includes(","));
+  if (commas.length && plain.every((value) => !value.includes(",") || /^[+-]?[1-9]\d{0,2},\d{3}(\D|$)/.test(value))) {
+    const thousands = plain.map((value, i) => numbers[i].size * (value.includes(",") ? 1000 : 1));
     const rows = values.map((_, i) => i).sort((a, b) => numbers[a].size - numbers[b].size);
     if (rows.some((row, k) => k > 0 && thousands[rows[k - 1]] > thousands[row])) throw refuse(`entries such as ${quoted(commas[0])} do not say whether the comma is a decimal mark`);
+  }
+  const label = likeLabels(numbers);
+  if (label) {
+    const sorted = numbers.slice().sort((a, b) => natural(a.value, b.value));
+    if (sorted.some(({ size }, k) => k > 0 && sorted[k - 1].size > size)) throw refuse(`${quoted(label[0])} beside ${quoted(label[1])} may be a label or a number (write L${label[0]} for a label, and numbers with equally many decimals)`);
   }
   return numbers.map(({ size }) => size);
 }
 
-/** Why numbers are no order in time, or null: 12.2025 and 1.2026, or 31012026, read as numbers. */
+/**
+ * Two entries that show that numbers may be labels counted up behind a point
+ * (lots 1.9, 1.10), or null: one number written in two ways, or a last zero
+ * where another entry has fewer decimals. Not with an exponent, a minus sign,
+ * a unit of time or a unit behind a space.
+ */
+function likeLabels(numbers) {
+  if (numbers.some(({ number, size, clock, apart }) => clock >= 0 || apart || size < 0 || !/^\d+(\.\d+)?$/.test(number))) return null;
+  const seen = new Map();
+  for (const one of numbers) {
+    const other = seen.get(one.size);
+    if (other && other.number !== one.number) return one.number.length > other.number.length ? [one.value, other.value] : [other.value, one.value];
+    seen.set(one.size, one);
+  }
+  const decimals = numbers.map(({ number }) => number.split(".")[1] ?? "");
+  if (decimals.some((text) => /^0\d/.test(text))) return null; // 1.05: decimals
+  const fewest = decimals.reduce((least, { length }) => (length ? Math.min(least, length) : least), Infinity);
+  const zero = decimals.findIndex((text) => text.length > fewest && text.endsWith("0"));
+  return zero < 0 ? null : [numbers[zero].value, numbers[decimals.findIndex((text) => text.length === fewest)].value];
+}
+
+/** Why numbers are no order in time, or null: 12.2025 and 1.2026, 2025.9 and 2025.11, or 31012026, read as numbers. */
 function noTime(values) {
   const all = (text, pattern) => values.every((v) => Number(text(v)) === v && pattern.test(text(v)));
   const month = (v) => v.toFixed(4);
   const day = (v) => String(v).padStart(8, "0");
   const back = all(month, MONTH_YEAR) ? yearsBack(values.slice().sort((a, b) => a - b), (v) => Number(month(v).slice(-4))) : null;
   if (back) return `entries such as ${month(back[0])} and ${month(back[1])} are a month and a year (write 2025-12)`;
+  if (all(String, YEAR_MONTH)) {
+    // 2025.10 is the number 2025.1, before 2025.9; 2025.01 to 2025.12 are in order.
+    const early = values.find((v) => /\.[2-9]$/.test(String(v)) && values.some((w) => Math.floor(w) === Math.floor(v) && /\.1\d?$/.test(String(w))));
+    if (early !== undefined) return `entries such as ${early} are a year and a month, and October, 2025.10, is the number 2025.1 (write 2025-09)`;
+  }
   return all(day, PACKED) && !all(day, YEAR_FIRST) && new Set(values).size > 1 ? `entries such as ${day(values[0])} do not say which number is the day (write 2026-01-31)` : null;
 }
 
 /**
- * The positions of the rows in the order of a column without missing entries:
- * numbers and times by value, text in natural order ("R2" before "R10",
- * whatever the language of the device), or by value when it is numbers or
- * moments throughout. Equal entries keep their order. INVALID_ORDER for text
- * with dates or times that this order gets wrong; `time`: the order is to be
- * one in time, not one of names, so more is refused.
+ * Two of the numbers `values`, first the smaller, that go back in time if they
+ * are days with a year of two digits behind them (281125, 50126), or null.
+ * Numbers that may as well have the year in front (251128: in order) are read
+ * the way that puts them in fewer years.
+ */
+export function shortDays(values) {
+  if (!values.every((v) => Number.isInteger(v) && v >= 10000 && v <= 999999)) return null;
+  const parts = values.map((v) => [Math.floor(v / 10000), Math.floor(v / 100) % 100, v % 100]);
+  /** How many years the entries reach over, read with the day, month and year at these places; Infinity when one is no day. */
+  const reach = (d, m, y) => {
+    if (!parts.every((part) => part[d] >= 1 && part[d] <= 31 && part[m] >= 1 && part[m] <= 12)) return Infinity;
+    const years = [...new Set(parts.map((part) => part[y]))].sort((a, b) => a - b);
+    return years.at(-1) - years[0];
+  };
+  const inOrder = reach(2, 1, 0);
+  const rows = values.map((_, i) => i).sort((a, b) => values[a] - values[b]);
+  for (const [d, m] of [[0, 1], [1, 0]]) {
+    if (reach(d, m, 2) === Infinity || reach(d, m, 2) >= inOrder) continue;
+    const at = parts.map((part) => part[2] * 10000 + part[m] * 100 + part[d]);
+    const back = rows.findIndex((row, k) => k > 0 && at[rows[k - 1]] > at[row]);
+    if (back > 0) return [values[rows[back - 1]], values[rows[back]]];
+  }
+  return null;
+}
+
+/**
+ * The order of a column without missing entries, as { rows, equal }: the
+ * positions of the rows, and whether two of them are equal in it. Numbers and
+ * times go by value, text in natural order ("R2" before "R10", whatever the
+ * language of the device), or by value when it is numbers or moments
+ * throughout. Equal entries ("2 h", "2 hours") keep the order of the rows.
+ * INVALID_ORDER for text with dates or times that this order gets wrong;
+ * `time`: the order is to be one in time, not one of names, so more is refused.
  */
 export function orderOf({ name, type, values }, time = false) {
-  const rows = values.map((_, i) => i);
   const refuse = (kind, why) => new SampleError("INVALID_ORDER", `${name} ${kind}: ${why}, so they cannot be put in order.`, { column: name });
+  const by = (compare) => ({ rows: values.map((_, i) => i).sort((a, b) => compare(a, b) || a - b), equal: (a, b) => compare(a, b) === 0 });
   if (type !== "text") {
     const why = time && type === "number" ? noTime(values) : null;
     if (why) throw refuse("holds numbers", why);
-    return rows.sort((a, b) => values[a] - values[b] || a - b);
+    return by((a, b) => values[a] - values[b]);
   }
   // Text of a script that is dates and times throughout goes by the moment.
   const times = values.map(readTime);
-  if (times.every(Boolean) && new Set(times.map(({ zone }) => zone)).size === 1) return rows.sort((a, b) => times[a].at - times[b].at || a - b);
+  if (times.every(Boolean) && new Set(times.map(({ zone }) => zone)).size === 1) return by((a, b) => times[a].at - times[b].at);
   const natural = new Intl.Collator("en", { numeric: true }).compare;
   const why = noOrder(values, natural, time);
   if (why) throw refuse("is text", why);
-  const sizes = byValue(values, (what) => refuse("is text", what));
-  return rows.sort((a, b) => (sizes ? sizes[a] - sizes[b] : 0) || natural(values[a], values[b]) || (values[a] < values[b] ? -1 : values[a] > values[b] ? 1 : a - b));
+  const sizes = byValue(values, natural, (what) => refuse("is text", what));
+  // (Whole numbers too long for a number differ as text only.)
+  return by((a, b) => (sizes && (sizes[a] - sizes[b] || Math.abs(sizes[a]) <= Number.MAX_SAFE_INTEGER) ? sizes[a] - sizes[b] : natural(values[a], values[b])));
 }
 
 const frozenColumn = ({ name, type, unit, values, text, zone }) =>
@@ -384,6 +510,7 @@ export function joined(given, key, own, ids) {
   let read; // (places, asKey): the columns there, for sampleTable()
   let rows;
   let notes = [];
+  const unlike = [];
   if (typeof given === "string") {
     const columns = textColumns(given);
     names = columns.map(({ name }) => name);
@@ -418,9 +545,13 @@ export function joined(given, key, own, ids) {
     if (at.has(value)) refuse("DUPLICATE_KEY", `The table has "${entryText(there, i)}" twice in ${names[places[0]]}; each key may occur once.`, { column: names[places[0]], key: entryText(there, i), id: "patworks:data:DuplicateKey" });
     at.set(value, i);
   }
+  if (own.type === "text" && there.type === "number" && own.values.some((value) => /^\s*\d+[.,]\d+\s*$/.test(value ?? ""))) {
+    unlike.push(`${own.name} is text here and numbers in the table, where 1.10 is 1.1: if these are labels, give the table with labels too (as its groups, or as text).`);
+  }
   const positions = ids.map((_, i) => at.get(entry(own, i)) ?? -1);
   const others = names.flatMap((_, j) => (j === places[0] ? [] : [j]));
-  return { table: others.length ? sampleTable(read(others), all).take(positions, ids) : null, lost: ids.filter((_, i) => positions[i] < 0), notes };
+  const table = others.length ? sampleTable(read(others), all).take(positions, ids) : null;
+  return { table, lost: ids.filter((_, i) => positions[i] < 0), notes: [...notes, ...unlike] };
 }
 
 /**

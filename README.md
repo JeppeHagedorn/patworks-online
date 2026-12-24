@@ -5086,36 +5086,47 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   split groups.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
   too) puts the rows in the order of a column first; without it they count as
-  they stand in the file. The splits are still positions in `data`. Numbers
-  and times go by value, and so does text that is numbers throughout, in one
-  unit or none (`0.25 h` before `0.5 h`); other text goes in natural order
-  (`R2` before `R10`), equal entries as they stand. `warnings` always says when
-  the column is text, with its first and last entry, and when equal entries
-  lie on both sides of a cut. Not in PATworks.
+  they stand in the file. The splits are still positions in `data`. Numbers and
+  times go by value, and so does text that is numbers throughout, in one unit
+  or none (`0.25 h` before `0.5 h`, `900.0` before `1,234.5`); other text goes
+  in natural order (`R2` before `R10`), equal entries as they stand (`2 h` and
+  `2 hours` are equal). `warnings` always says when the column is text, with
+  its first and last entry, when equal entries lie on both sides of a cut, and
+  when numbers such as 281125 and 50126 may be days with a year of two digits,
+  which go back in time in this order. Not in PATworks.
 - **`INVALID_ORDER`** is text with dates or times that this order is known to
   get wrong, and one such entry is enough: `01/02/2026` and `28.11.`; the name
   of a month beside a number (`31-Jan-2026`, `28th November`; English, German,
   French, Italian, Spanish, Portuguese, Dutch and Scandinavian names); AM and
   PM; dates or numbers beside an entry that is none (`not noted`); times with
-  and without a zone; numbers in several units (`30 min`, `2 h`). Also entries
-  whose years come out of order when a number stands before the year
-  (`12/2025`, `01/2026`; `Q4 2025`; `W50 2025`). `orderBy`, an order in time,
-  refuses more than `sortBy`: any years out of order (`Winter 2025`,
-  `Spring 2026`), days and months such as `28/11`, and numbers that are a month
-  and a year (12.2025, 1.2026). No list of forms is complete: look at the
-  warning, and write `2026-01-31 14:05`, or the year first (`2025-12`,
-  `2025-Q4`). A number column of days and months (28.11, 9.01) cannot be told
-  from other numbers. Some names are refused that are no dates: `1 May` for a
-  person called May, codes such as `1-2-10` unless another one (`1-10-2`) shows
-  that they are none, `1/2` in `orderBy`, and a number from 1900 to 2099 behind
-  another number, which counts as a year. Add a column of numbers for those.
+  and without a zone; numbers in several units of one quantity (`30 min`,
+  `2 h`; `500 mg`, `1 g`: units of time, mass, length, volume, amount,
+  pressure, temperature, shares and their ratios), or a few without the unit
+  that the others have, where that changes the order (`0.5 h`, `0.25`); and
+  numbers that may be labels, such as lots `1.9` and `1.10`, or `1.1` and
+  `1.10`, where a label and a number stand in different places (write `L1.10`
+  for a label, and numbers with equally many decimals). Also entries whose
+  years come out of order when a number stands before the year (`12/2025`,
+  `01/2026`; `Q4 2025`; `W50 2025`). `orderBy`, an order in time, refuses more
+  than `sortBy`: any years out of order (`Winter 2025`, `Spring 2026`), days
+  and months such as `28/11`, and numbers that are a month and a year (12.2025,
+  1.2026) or a year and a month without its zero (2025.9 and 2025.10, which is
+  the number 2025.1). No list of forms is complete: look at the warning, and
+  write `2026-01-31 14:05`, or the year first (`2025-12`, `2025-Q4`). A number
+  column of days and months (28.11, 9.01) cannot be told from other numbers.
+  Some names are refused that are no dates: `1 May` for a person called May,
+  codes such as `1-2-10` unless another one (`1-10-2`) shows that they are
+  none, `1/2` in `orderBy`, and a number from 1900 to 2099 behind another
+  number, which counts as a year. Add a column of numbers for those.
 - **`data.join(table, { key: "id" })`** adds the columns of a table whose key
   column has this dataset's entries: another dataset (its `samples`, groups
-  and classes), `{ columns }`, or the text of a CSV file. Numbers match by value, times as
-  moments, all else as written (`"1.10"` is not `"1.1"`). Groups or classes `1.1` and
-  `1.10` that the other dataset's samples hold as one number come as text. Rows without a match
-  get missing entries, and `source.notes` names them. A key twice in the
-  table is `DUPLICATE_KEY`.
+  and classes), `{ columns }`, or the text of a CSV file. Numbers match by
+  value, times as moments, all else as written (`"1.10"` is not `"1.1"`).
+  Groups are text, also when they look like numbers: lots that are to be told
+  apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both files.
+  `source.notes` says when they are text on one side and numbers on the other.
+  Rows without a match get missing entries, and `source.notes` names them. A
+  key twice in the table is `DUPLICATE_KEY`.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
   of a list, or for which a function `(value, { id, position, text })` is true.
   No row is `EMPTY`: a dataset has at least one. **`data.sortBy("Time")`**

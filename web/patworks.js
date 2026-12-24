@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
-import { entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { entryLabel, entryText, isMissing, joined, orderOf, sampleTable, shortDays, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -582,23 +582,30 @@ export class Dataset {
   join(table, options = {}) {
     onlyOptions("join()", options, ["key"]);
     const { key = "id" } = options;
-    const own = findColumn(this, key);
+    const own = joinKey(this, key);
     let given = table;
-    let left = [];
+    const left = [];
     if (table instanceof Dataset) {
       // Its groups and classes too: fromCSV reads a column headed Batch as the groups. Here they give way to a column of that name.
       const mine = [...labelColumns(this).map((column) => column.name.normalize("NFC")), ...(this.samples?.names ?? [])];
       const labels = labelColumns(table).map((column) => ({ ...column, name: column.name.normalize("NFC") })).filter(({ name }) => !["id", "role"].includes(name) && !tableColumn(table, name));
       const taken = labels.filter(({ name }) => name !== key.normalize("NFC") && mine.includes(name));
       if (!table.samples && !labels.some(({ name }) => name !== key.normalize("NFC") && !mine.includes(name))) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
-      // The groups "1.1" and "1.10" may stand in its samples as numbers, where they are one entry: then the labels are brought, except as the key of numbers.
+      // The groups "1.1" and "1.10" may stand in its samples as numbers, where they are one entry: then the labels are brought.
+      // As the key they are what text is compared with, always ("1.10" alone is there the number 1.1 too), and never numbers or times.
+      const keyed = table.samples?.column(key);
       const columns = (table.samples?.columns ?? []).map((column) => {
         const label = labelColumns(table).find(({ name }) => name.normalize("NFC") === column.name);
-        const asNumbers = own.type !== "text" && [column.name, nameAndUnit(column.name).name].includes(key.normalize("NFC"));
-        return label && !asNumbers && !saysAlike(label.values, column) ? { ...label, name: column.name } : column;
+        const typed = column === keyed ? own.type !== "text" : !label || saysAlike(label.values, column);
+        return label && !typed ? { ...label, name: column.name } : column;
       });
       given = { ids: table.ids, columns: [...labels.filter((column) => !taken.includes(column)), ...columns] };
-      left = taken.map(({ name }) => `The ${name} of the joined dataset is left out: this dataset has a column of that name.`);
+      const code = keyed?.type === "number" && own.type === "number" && labelColumns(table).find(({ name, values }) => name.normalize("NFC") === keyed.name && !sameLabels(values, keyed));
+      if (code) {
+        const at = code.values.findIndex((label, i) => String(label) !== entryLabel(keyed, i));
+        left.push(`${own.name} is numbers here and text in the joined dataset, where ${code.values[at]} counts as ${keyed.values[at]}: if these are labels, make them the groups here too.`);
+      }
+      for (const { name } of taken) left.push(`The ${name} of the joined dataset is left out: this dataset has a column of that name.`);
     }
     const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids));
     if (!added) return this;
@@ -746,6 +753,15 @@ function saysAlike(labels, column) {
   const { type, values } = column;
   const read = (label) => (type === "number" ? Number(label.replace(",", ".")) : type === "time" ? readTime(label)?.at : undefined);
   return labels.every((label, i) => String(label) === entryLabel(column, i) || read(String(label)) === values[i]) && (type !== "number" || new Set(labels).size === new Set(values).size);
+}
+
+/** The column by which join() looks up the rows: groups and classes that are text as they are written ("1.10" is not 1.1), or as the times they are throughout. */
+function joinKey(dataset, key) {
+  const column = findColumn(dataset, key);
+  const label = labelColumns(dataset).find(({ name }) => name.normalize("NFC") === column.name.normalize("NFC"));
+  if (label?.type !== "text") return column;
+  const typed = tableColumn(dataset, label.name);
+  return typed?.type === "time" && saysAlike(label.values, typed) ? typed : label;
 }
 
 /** Refuse a column with a missing entry, naming the rows. */
@@ -11295,15 +11311,18 @@ function centre(values, median) {
 /**
  * The rows of `dataset` in the order of the column called `name` (`time`: as
  * an order in time): { name, rows, warnings(splits) }: that the column is
- * text, and where equal entries lie on both sides of a cut.
+ * text, or numbers that may be days, and where entries that are equal in that
+ * order lie on both sides of a cut.
  */
 function rowOrder(dataset, name, time = false) {
   const column = findColumn(dataset, name);
   requireEntries(dataset, column);
-  const rows = samplesCall(() => orderOf(column, time));
+  const { rows, equal } = samplesCall(() => orderOf(column, time));
   const byText = column.type === "text" ? [`${column.name} is text, ordered from ${shown(column.values[rows[0]])} to ${shown(column.values[rows.at(-1)])}: check that this is the order in time.`] : [];
+  const days = time && column.type === "number" ? shortDays(column.values) : null;
+  if (days) byText.push(`${column.name} goes by value, ${days[0]} before ${days[1]}: if these are days with a year of two digits, that is not the order in time (write 2026-01-31).`);
   const cutTies = (splits) => {
-    const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (column.values[trainIndices.at(-1)] === column.values[testIndices[0]] ? [{ k, text: entryText(column, testIndices[0]) }] : []));
+    const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (equal(trainIndices.at(-1), testIndices[0]) ? [{ k, text: [...new Set([trainIndices.at(-1), testIndices[0]].map((row) => entryText(column, row)))].join(", ") }] : []));
     if (!tied.length) return [];
     return [`Split${tied.length > 1 ? "s" : ""} ${someOf(tied.map(({ k, text }) => `${k + 1} (${text})`))}: the last training rows and the first test rows have the same ${column.name}, so which came first is not known; they stand as in the dataset.`];
   };
