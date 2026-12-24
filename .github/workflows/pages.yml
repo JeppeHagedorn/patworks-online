@@ -1,11 +1,11 @@
-# Builds the WebAssembly module from source, runs every check on that build,
-# in Chromium and then in WebKit, the engine Safari is built on (the jobs
-# `webkit` and `webkit-turns`), and only when all of them pass publishes web/
-# to GitHub Pages: what is served is what was tested. Pull requests, if there
-# are any, run the checks without deploying. The glucose study (handoff
-# Appendix A3) is checked on the same build in a separate job, with the data
-# from the public PATworks repository; it is the only one that does not hold
-# up a deploy.
+# Builds the WebAssembly module from source, runs every check on that build
+# (the page in Chromium), then five of the page checks in WebKit, the engine
+# Safari is built on (the jobs `webkit` and `webkit-turns`). Only when all of
+# these pass is web/ published to GitHub Pages: what is served is what was
+# tested. Pull requests, if there are any, run the checks without deploying.
+# The glucose study (handoff Appendix A3) is checked on the same build in a
+# separate job, with the data from the public PATworks repository; it is the
+# only job that does not hold up a deploy.
 # Pushes to main run this only when they touch the paths listed below.
 name: Test and deploy page
 
@@ -246,9 +246,9 @@ jobs:
   # iPad can show them. Its first run found nine layout faults (corrected
   # since, and looked for in Chromium too, see check_page_core). It and
   # `webkit-turns` passed in the four runs of main before this was written, so
-  # `deploy` waits for both: a page that fails here is not published. The next push of the same branch
-  # (`concurrency` above) waits for it too; hence a short limit for each check
-  # (in Chromium the two take about three minutes).
+  # `deploy` waits for both: a page that fails here is not published. The next
+  # push of the same branch (`concurrency` above) waits for them too; hence a
+  # short limit for each check (in Chromium the two take about three minutes).
   webkit:
     needs: test
     runs-on: ubuntu-latest
