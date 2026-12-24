@@ -58,7 +58,7 @@
 - Stage: compare
 - Purpose: Scores every combination of settings by cross-validation.
 - Use it when: Several settings depend on each other, such as the window of a derivative, its order and the number of components, and you can name a few values of each. Every combination is judged on the same folds, and the best is fitted on all samples. Begin with wide steps, then look closer around the best. If the best value stands at the end of its list, make the list longer. The page compares ten fixed recipes; your own values need a script.
-- Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit. There are more than 1000 combinations: it refuses; draw some with random search. The model is a classifier: take the search for PLS-DA.
+- Not when: You need the error of new samples: the lowest of many is too good, and the more combinations, the more so. Nested validation judges the search as a whole. Only the number of components varies: comparing over components does all of them in one fit. There are more than 1000 combinations: it refuses; draw random settings instead. The model is a classifier: take the search for PLS-DA.
 - Also called: optimise, optimize, tune, hyperparameter, settings, best window
 - Needs: response
 - On the page: check-grid
@@ -228,7 +228,7 @@ try {
 - Title: Random search
 - Stage: compare
 - Purpose: Tries a random part of the combinations of settings.
-- Use it when: There are more combinations than you can wait for, and you cannot tell which settings matter. Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases, however long the list is. Give it the list of all combinations; none is drawn twice. The same seed draws the same ones.
+- Use it when: There are more combinations than you can wait for, and you cannot tell which settings matter. Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases, however long the list is. Give it the list of all combinations; none is drawn twice. The list of settings stops at 1000: beyond that, draw random settings from ranges. The same seed draws the same ones.
 - Not when: All combinations can be tried: grid search. Its luck is not a finding: another seed gives another winner, and trying seeds until the error is low is one more search on the same samples. The lowest error is too good here as well; nested validation repeats the whole search in every fold. A list with only poor values stays poor: look at where the best ones lie, and list more values there.
 - Also called: optimise, optimize, tune, hyperparameter, random, settings
 - Needs: response

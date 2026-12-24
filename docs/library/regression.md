@@ -214,7 +214,7 @@ for (const [name, scale] of [["automatic width", "auto"], ["10 times as wide", 1
 <!-- expect: 1 nearest: RMSECV \d+\.\d{4}; predictions from -?\d+\.\d{2} to -?\d+\.\d{2} -->
 <!-- expect: references from -?\d+\.\d{2} to -?\d+\.\d{2} -->
 ```js
-// After SNV: the mean of the nearest samples, against PLS on the same folds. See how far the predictions reach.
+// After SNV: the mean of the nearest samples, against PLS on the same folds. All of these are tries, so the lowest error is a little too good. See how far the predictions reach.
 const spectra = pw.preprocess(cal, [pw.snv()]);
 const validated = (model) => pw.crossValidate(pw.pipeline(model), spectra, folds);
 const { foldIds } = await validated(pw.pls({ components: 1 }));
@@ -285,7 +285,7 @@ for (const localization of [3, 1, 0.3]) print(`localization ${localization}: RMS
 - Stage: model
 - Purpose: Kernel regression for curved relations.
 - Use it when: The relation is curved, the calibration has some tens to some thousands of samples, and cross-validation shows a clear gain over PLS. Two numbers must be tuned together: gamma, and the width of the kernel. It is the same as kernel ridge regression with a constant.
-- Not when: You take the defaults: gamma and width are only starting points, and scaling, which is on, can hurt spectra after SNV. Far outside the calibration the rbf kernel falls back to one constant. A wrong reference counts with its square. The model gives leave-one-out errors at no cost, but they leave out one scan, not a sample or batch, so repeats make them too good.
+- Not when: You take the defaults: gamma and width are only starting points, and scaling, which is on, can hurt spectra after SNV. Far outside the calibration the rbf kernel falls back to one constant. A wrong reference counts with its square. A good range and preprocessing matter more than the kernel. The model gives leave-one-out errors at no cost, but they leave out one scan, not a sample or batch, so repeats make them too good.
 - Also called: least squares support vector machine, nonlinear, rbf, kernel ridge, krr, svm
 - Needs: response
 - Compare with: KernelPLS, PLS, LocallyWeightedPLS
@@ -451,7 +451,7 @@ else await (whole ? weigh(true).catch(alone) : weigh(false));
 <!-- expect: SNV \d \+ derivative \d: RMSECV \d+\.\d{4} -->
 <!-- expect: predictions vary by \d+\.\d{4} \(SD\) through SNV and by \d+\.\d{4} through the derivative -->
 ```js
-// SNV and a first derivative: each alone, and one after the other with as many components in all.
+// SNV and a first derivative: each alone, and one after the other with as many components in all. All of these are tries, so the lowest error is a little too good.
 const slope = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 40)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
 const views = [[pw.snv()], [slope]];
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);

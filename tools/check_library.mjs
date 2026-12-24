@@ -1439,22 +1439,35 @@ const SAYS = {
       return JSON.stringify(await near("cosine")) === JSON.stringify(await near("euclidean"));
     },
   },
-  LSSVM: {
-    says: /they leave out one scan, not a sample or batch, so repeats make them too good/,
-    was: ["one scan, not a sample or batch, so repeats make them too good", "one sample at a time"],
-    shown: async () => {
-      // Every spectrum twice, with a little noise.
-      const { cal } = setting(pw, all["24x40 counts"]);
-      const rows = Array.from({ length: 2 * cal.rows }, (_, i) => i >> 1);
-      const scans = pw.preprocess(cal, [pw.snv()]).take(Array.from({ length: cal.rows }, (_, i) => i));
-      const wobble = noisyRows(rows.length, cal.cols, () => 0, 5).flat();
-      const twice = new pw.Dataset({ name: "twice", axis: scans.axis, axisUnit: scans.axisUnit, X: Float64Array.from(rows.flatMap((i) => Array.from(scans.X.subarray(i * cal.cols, (i + 1) * cal.cols))), (v, k) => v + 0.1 * wobble[k]), y: Float64Array.from(rows, (i) => scans.y[i]), ids: rows.map((i, k) => `${i}-${k}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, k) => k) });
-      const { details } = await pw.pipeline(pw.lssvm({ gamma: 100 })).fit(twice);
-      const loo = Math.sqrt(details.looResiduals.reduce((sum, v) => sum + v * v, 0) / twice.rows);
-      const { rmse } = await pw.crossValidate(pw.pipeline(pw.lssvm({ gamma: 100 })), twice, { foldIds: rows.map((i) => i % 5) });
-      return loo < 0.7 * rmse;
+  LSSVM: [
+    {
+      says: /they leave out one scan, not a sample or batch, so repeats make them too good/,
+      was: ["one scan, not a sample or batch, so repeats make them too good", "one sample at a time"],
+      shown: async () => {
+        // Every spectrum twice, with a little noise.
+        const { cal } = setting(pw, all["24x40 counts"]);
+        const rows = Array.from({ length: 2 * cal.rows }, (_, i) => i >> 1);
+        const scans = pw.preprocess(cal, [pw.snv()]).take(Array.from({ length: cal.rows }, (_, i) => i));
+        const wobble = noisyRows(rows.length, cal.cols, () => 0, 5).flat();
+        const twice = new pw.Dataset({ name: "twice", axis: scans.axis, axisUnit: scans.axisUnit, X: Float64Array.from(rows.flatMap((i) => Array.from(scans.X.subarray(i * cal.cols, (i + 1) * cal.cols))), (v, k) => v + 0.1 * wobble[k]), y: Float64Array.from(rows, (i) => scans.y[i]), ids: rows.map((i, k) => `${i}-${k}`), roles: rows.map(() => "calibration"), sourceRows: rows.map((_, k) => k) });
+        const { details } = await pw.pipeline(pw.lssvm({ gamma: 100 })).fit(twice);
+        const loo = Math.sqrt(details.looResiduals.reduce((sum, v) => sum + v * v, 0) / twice.rows);
+        const { rmse } = await pw.crossValidate(pw.pipeline(pw.lssvm({ gamma: 100 })), twice, { foldIds: rows.map((i) => i % 5) });
+        return loo < 0.7 * rmse;
+      },
     },
-  },
+    {
+      says: /A good range and preprocessing matter more than the kernel/,
+      was: ["matter more than the kernel", "matter less than the kernel"],
+      shown: async () => {
+        const cut = Math.min(...(await errorsOf(snvOf("beer 1100-1328 nm"), [pw.pls({ components: 6 })])));
+        const spectra = snvOf("beer");
+        const width = (await pw.pipeline(pw.lssvm({ kernel: "rbf", scale: false })).fit(spectra)).details.fittedKernelScale;
+        for (const kernelScale of [width, 3 * width, 10 * width]) for (const gamma of [1e2, 1e4, 1e6, 1e8]) if ((await pw.crossValidate(pw.pipeline(pw.lssvm({ kernel: "rbf", scale: false, gamma, kernelScale })), spectra, setting(pw, all.beer).folds)).rmse < cut) return false;
+        return true;
+      },
+    },
+  ],
   Leverage: {
     says: /The leverages of the calibration add up to the number of components plus one/,
     was: ["components plus one", "components"],
@@ -1787,22 +1800,33 @@ const SAYS = {
       return Math.abs(sum / 40 - 0.4) < 0.02;
     },
   },
-  randomSearch: {
-    says: /Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases/,
-    was: ["in about nine of ten cases", "in about one of ten cases"],
-    shown: async () => {
-      const { cal, folds } = setting(pw, all["beer 1100-1328 nm"]);
-      const settings = pw.parameterGrid({ window: [3, 7, 13, 25], derivative: [0, 1, 2], components: [1, 2, 3, 4, 5] });
-      const model = ({ window, derivative, components }) => pw.pipeline(pw.savgol({ window, polyOrder: 2, derivative }), pw.pls({ components }));
-      const { results } = await pw.gridSearch(model, settings, cal, { ...folds, refit: false });
-      let hits = 0;
-      for (let seed = 1; seed <= 100; seed++) {
-        const { bestOriginalIndex } = await pw.randomSearch(model, settings, cal, { ...folds, refit: false, numCandidates: 20, seed });
-        if (results[bestOriginalIndex].rank <= settings.length / 10) hits++;
-      }
-      return hits >= 85 && hits < 100;
+  randomSearch: [
+    {
+      says: /Of 20 drawn, one or more belong to the best tenth of the list in about nine of ten cases/,
+      was: ["in about nine of ten cases", "in about one of ten cases"],
+      shown: async () => {
+        const { cal, folds } = setting(pw, all["beer 1100-1328 nm"]);
+        const settings = pw.parameterGrid({ window: [3, 7, 13, 25], derivative: [0, 1, 2], components: [1, 2, 3, 4, 5] });
+        const model = ({ window, derivative, components }) => pw.pipeline(pw.savgol({ window, polyOrder: 2, derivative }), pw.pls({ components }));
+        const { results } = await pw.gridSearch(model, settings, cal, { ...folds, refit: false });
+        let hits = 0;
+        for (let seed = 1; seed <= 100; seed++) {
+          const { bestOriginalIndex } = await pw.randomSearch(model, settings, cal, { ...folds, refit: false, numCandidates: 20, seed });
+          if (results[bestOriginalIndex].rank <= settings.length / 10) hits++;
+        }
+        return hits >= 85 && hits < 100;
+      },
     },
-  },
+    {
+      says: /The list of settings stops at 1000: beyond that, draw random settings from ranges/,
+      was: ["stops at 1000: beyond that, draw random settings from ranges", "may be as long as you like"],
+      shown: async () => {
+        const { cal, folds } = setting(pw, all["beer 1100-1328 nm"]);
+        const values = Array.from({ length: 501 }, (_, k) => k);
+        return refused(() => pw.randomSearch(({ components }) => pw.pipeline(pw.pls({ components })), { components: [1, 2], values }, cal, { ...folds, numCandidates: 2 }));
+      },
+    },
+  ],
   sampleParameters: {
     says: /"loguniform" draws as many between 10 and 100 as between 10 000 and 100 000.*"uniform" from 1 to 1 000 000 draws nine of ten above 100 000/s,
     was: ["draws nine of ten above 100 000", "draws half of them above 100 000"],

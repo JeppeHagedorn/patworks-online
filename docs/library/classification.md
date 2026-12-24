@@ -96,7 +96,7 @@ for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training))))
 - Also called: pls-da, plsda, discriminant analysis, classes, classification, supervised
 - Needs: classes
 - On the page: model
-- Compare with: DiscriminantAnalysis, SIMCA, KNN classification, PLS
+- Compare with: DiscriminantAnalysis, SIMCA, KNN classification, PLS, plsdaPathSearch
 - Evidence: plsda_patworks.json#plsda.threeClasses; plsda_reference.json#models[beer SNV, centred, 5 LV]
 
 ## SIMCA

@@ -75,7 +75,7 @@ print(`all ${cal.cols}: PLS ${Math.min(...full.rmsecv).toFixed(4)} at best, with
 - Not when: You report the lowest number of the list as the error of the model: it is the best of many tries with the same samples. Use nestedValidate, or IntervalPLSSelector as a step. SNV within a narrow interval also removes height that belongs to the analyte, so an interval can look worse than it is.
 - Also called: ipls, windows, moving window
 - Needs: response
-- Compare with: intervalPLSSearch, RangeSelector, IntervalPLSSelector
+- Compare with: intervalPLSSearch, RangeSelector, IntervalPLSSelector, nestedValidate
 - Evidence: plsfam_patworks.json#windows[intervalSteps across two widths]; plsfam_reference.json#intervalSteps
 
 | Option | What it does | Unit | Default | Start with |
