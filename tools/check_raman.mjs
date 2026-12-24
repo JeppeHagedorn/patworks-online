@@ -452,6 +452,28 @@ for (const [what, powers, base, wave, offset, spike, fitted] of [
   check("the materials as groups of the repaired dataset: one fold each", cv.foldNames.length === 4 && [7, 8, 9, 10].every((g) => cv.foldNames.includes(String(g))), JSON.stringify(cv.foldNames));
 }
 
+console.log("\nA column of the dataset as groups\n");
+{
+  // Six rows of two materials, in a mixed order, as a table of repeat scans gives them.
+  const lines = [triple[0], spiky[0], triple[1], triple[2], spiky[1]];
+  const names = ["b", "a", "b", "b", "a"];
+  const text = [["SampleID", "Shift", ...lines[0].map((_, j) => j + 1)], ...lines.map((row, i) => [names[i], i < 3 ? "early" : "late", ...row])].map((row) => row.join(",")).join("\n");
+  const table = pw.datasets.fromTable(text, { repeatedIds: "number" });
+  const options = { gain: 1, readNoise: 5 };
+  const plain = ({ dataset, ...rest }) => JSON.stringify([rest, Array.from(dataset.X), dataset.ids], (key, value) => (ArrayBuffer.isView(value) ? Array.from(value) : value));
+  const byList = await pw.removeCosmicRays(table, { ...options, groups: names });
+  const byName = await pw.removeCosmicRays(table, { ...options, groups: "SampleID" });
+  check("groups: \"SampleID\" gives what the list of its entries gives, and something was repaired", plain(byName) === plain(byList) && byName.events.some((event) => event.action === "replaced") && table.ids.join() === "b#1,a#1,b#2,b#3,a#2", `${byName.events.length} events, ${table.ids}`);
+  check("... as groups: true after withGroups()", plain(await pw.removeCosmicRays(table.withGroups("SampleID"), { ...options, groups: true })) === JSON.stringify([...JSON.parse(plain(byList))]), "");
+  const mean = byName.dataset.average({ by: "SampleID" });
+  const p = table.cols;
+  const hand = [[0, 2, 3], [1, 4]].flatMap((rows) => Array.from({ length: p }, (_, j) => rows.reduce((sum, row) => sum + byName.dataset.X[row * p + j], 0) / rows.length));
+  check("... the repaired copy keeps the columns, and average() makes one spectrum per material", mean.ids.join() === "b,a" && mean.column("NumReplicates").values.join() === "3,2" && mean.X.every((v, k) => Math.abs(v - hand[k]) <= 1e-12 * Math.max(1, Math.abs(hand[k]))), mean.ids.join());
+  const level = pw.datasets.fromTable(text, { repeatedIds: "number" });
+  const [named, listed] = [await pw.estimateDetectorNoise(level, { method: "photonTransfer", groups: "SampleID" }), await pw.estimateDetectorNoise(level, { method: "photonTransfer", groups: names })];
+  check("estimateDetectorNoise() takes the name too", JSON.stringify(named) === JSON.stringify(listed), "");
+}
+
 console.log("\nRefusals\n");
 const pair = scans(spiky, { ids: ["a1", "a2"] });
 const six = scans([...triple, ...triple]);
@@ -470,6 +492,8 @@ for (const [what, run, code, id, words] of [
   ["groups of two kinds", cosmic(pair, { groups: ["1", 1] }), "SHAPE_MISMATCH", "CosmicRayGroups", "all of the same kind"],
   ["the groups of a dataset without any", cosmic(pair, { groups: true }), "SHAPE_MISMATCH", "CosmicRayGroups", "it has no groups"],
   ["groups under another name", cosmic(scans(spiky, { groups: ["a", "a"], groupName: "Batch" }), { groups: "Sample" }), "SHAPE_MISMATCH", "CosmicRayGroups", 'its groups are named "Batch"'],
+  ["a column that is not there", cosmic(pair.withSamples([{ name: "SampleID", values: ["a", "a"] }]), { groups: "Sample" }), "SHAPE_MISMATCH", "CosmicRayGroups", "it has no groups; its columns are SampleID."],
+  ["a column with a missing entry", cosmic(pair.withSamples([{ name: "SampleID", values: ["a", ""] }]), { groups: "SampleID" }), "MISSING_LABEL", null, "1 row has no SampleID (a2)"],
   ["gaps", cosmic(gapped, { groups: same(3) }), "NON_FINITE", "CosmicRayNonFinite", "Spectra a1, a2 have missing or infinite values. Cut those channels first; a filled value must not be compared with a measured one."],
   ["two channels", cosmic(scans([[1, 2], [1, 2]]), { groups: same(2) }), "INVALID_OPTION", "CosmicRayChannels", "At least 3 channels are needed; there are 2."],
   ["pair with three scans", cosmic(scans(triple), { groups: same(3), method: "pair" }), "INVALID_OPTION", "CosmicRayGroupSize", 'method "pair" needs groups of 2 scans; group a has 3. Use method: "auto".'],

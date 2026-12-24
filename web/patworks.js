@@ -5507,16 +5507,19 @@ function labelKind(list) {
 /** PATworks' order of distinct labels: numbers by value, text by code units ("10" before "9"). */
 const labelOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The groups [{ label, rows }] in the order of their labels, from a list with one label per row, or a dataset's own (true, or their name). */
+/** The groups [{ label, rows }] in the order of their labels, from a list with one label per row, a dataset's own (true), or its column of that name. */
 function scanGroups(groups, rows, dataset, id) {
   let list = groups;
   if (groups === true || typeof groups === "string") {
-    const own = dataset?.groups && (groups === true || groups === dataset.groupName);
-    if (!own) {
-      const has = dataset?.groups ? (dataset.groupName ? `its groups are named "${dataset.groupName}"` : "its groups have no name: use groups: true") : "it has no groups";
-      throw scanFail(id, dataset ? `groups: ${shown(groups)} does not fit this dataset; ${has}.` : "groups must be a list with one entry per spectrum; only a dataset has groups of its own.");
+    if (!dataset) throw scanFail(id, "groups must be a list with one entry per spectrum; only a dataset has groups of its own.");
+    try {
+      list = labelsOf(dataset, groups, "groups");
+    } catch (error) {
+      if (error.code === "MISSING_LABEL") throw error;
+      const has = dataset.groups ? (dataset.groupName ? `its groups are named "${dataset.groupName}"` : "its groups have no name: use groups: true") : "it has no groups";
+      const names = groups !== true && dataset.samples ? `; its columns are ${someOf(dataset.samples.names)}` : "";
+      throw scanFail(id, `groups: ${shown(groups)} does not fit this dataset; ${has}${names}.`);
     }
-    list = dataset.groups;
   }
   if (!(Array.isArray(list) || (ArrayBuffer.isView(list) && typeof list.length === "number"))) {
     throw scanFail(id, `groups must be a list with one text or number per spectrum; got ${shown(list)}.`);

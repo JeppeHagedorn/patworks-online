@@ -2084,6 +2084,43 @@ const seen = fix.inspect(1);
 table([199, 200, 201, 202].map((j) => ({ shift: axis[j], counts: Math.round(X[p + j]), limit: Math.round(seen.limit[j]), score: +seen.score[j].toFixed(1), flagged: seen.flagged[j] === 1, "after repair": Math.round(fix.dataset.X[p + j]) })));
 ```
 
+## Raman scans from one table: repair, then average
+
+The way from a file of repeat scans to one spectrum per sample. The table repeats each sample's id; `{ repeatedIds: "number" }` numbers the scans and keeps the id as the column `SampleID`, which `removeCosmicRays` takes as its `groups` and `average` as its `by`. The scans are made up, with one cosmic ray in each of two of them. The order matters: averaging first would spread the ray over the mean.
+
+<!-- expect: scans: A#1, A#2, A#3, B#1, B#2, B#3 -->
+<!-- expect: A#2: replaced at 700 -->
+<!-- expect: B#3: replaced at 1400 -->
+<!-- expect: averaged: A \(3 scans\), B \(3 scans\) -->
+<!-- expect: at 700 cm-1, over the ray-free mean: averaged without repair [0-9]{3,4} counts, after repair -?[0-9]{1,2} counts -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const axis = Array.from({ length: 300 }, (_, j) => 400 + 5 * j);
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const signal = (height) => axis.map((v) => 2000 + height * Math.exp(-(((v - 1000) / 12) ** 2)) + 3000 * Math.exp(-(((v - 1450) / 20) ** 2)));
+
+// 1. The file: two samples with three scans each, the id repeated
+const rows = [["A", 8000], ["B", 5000]].flatMap(([id, height], s) => [0, 1, 2].map((scan) =>
+  [id, ...signal(height).map((c, j) => Math.round(c + Math.sqrt(c + 25) * noise(j + 300 * (3 * s + scan))))]));
+const clean = rows[0][61] / 3 + rows[1][61] / 3 + rows[2][61] / 3; // sample A at 700, before the ray
+rows[1][61] += 2500; rows[5][201] += 1800;
+const text = [["SampleID", ...axis], ...rows].map((row) => row.join(",")).join("\n");
+const scans = pw.datasets.fromTable(text, { axisName: "Raman shift", axisUnit: "cm-1", repeatedIds: "number" });
+print(`scans: ${scans.ids.join(", ")}`);
+
+// 2. Repair each scan by the others of its sample
+const fix = await pw.removeCosmicRays(scans, { groups: "SampleID", gain: 1, readNoise: 5 });
+for (const e of fix.events) print(`${e.id}: ${e.action} at ${e.firstAxis}`);
+
+// 3. One spectrum per sample
+const mean = fix.dataset.average({ by: "SampleID" });
+print(`averaged: ${mean.ids.map((id, i) => `${id} (${mean.column("NumReplicates").text(i)} scans)`).join(", ")}`);
+const unrepaired = scans.average({ by: "SampleID" });
+print(`at 700 cm-1, over the ray-free mean: averaged without repair ${Math.round(unrepaired.X[60] - clean)} counts, after repair ${Math.round(mean.X[60] - clean)} counts`);
+```
+
 ## The noise of a Raman detector
 
 `pw.removeCosmicRays` needs the noise of the detector, and it can be measured. `pw.estimateDetectorNoise` takes dark scans for the read noise, and repeat scans at several laser powers for the gain. Its result is the `noiseModel` of `pw.removeCosmicRays`.

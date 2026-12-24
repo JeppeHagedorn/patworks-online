@@ -3455,7 +3455,7 @@ the other scans of its group. They take dark-corrected counts, not absorbance.
 
 ```js
 const fix = await pw.removeCosmicRays(dataset, {
-  groups,                  // required: one text or number per row; true or a name: the dataset's own groups
+  groups,                  // required: one text or number per row; the name of a column ("SampleID"); true: the dataset's own groups
   method: "auto",          // "pair" for two scans, "replicates" for more; "ubs" must be asked for
   threshold: 5,            // limit of the standardised excess of one scan over the others
   gain: 1, readNoise: 5,   // counts per electron; the read noise as an SD (or readVariance, or sigNu, a variance)
@@ -3472,6 +3472,9 @@ const fix = await pw.removeCosmicRays(dataset, {
 
 - `groups` is always asked for. A batch may hold different specimens, and
   comparing those would "repair" chemistry.
+- Repeat scans in one table: `fromTable(text, { repeatedIds: "number" })`, then
+  `groups: "SampleID"`, and after the repair
+  `fix.dataset.average({ by: "SampleID" })` for one spectrum per sample.
 - `fix.dataset`: the repaired copy, with the repair noted in
   `source.repairs`. When nothing is replaced its `X` is the same array, except
   with `onProgress` or before the extras module has loaded: the call then works

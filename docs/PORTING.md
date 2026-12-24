@@ -89,7 +89,7 @@ The 379 rows name 404 of the 409 public functions and classes; the other 5 are o
 | `PQN` | ported | medium | easy | pw.pqn; dilutionFactors and inverseTransform (factors) on `pw.fitSteps([step])`, also through normalizationReport |
 | `PSplineSmoother` | ported | low | easy | Lambda=0 on a singular system: dense LU fallback (arbitrary numbers, as MATLAB's `\`) |
 | `ReferenceBaseline` | ported | medium | easy | index End exclusive and 0-based; pw.referenceBaseline |
-| `removeCosmicRays` | ported | medium | moderate | `pw.removeCosmicRays()`: pair, replicates and ubs. Compares the repeat scans of one group, so it is a repair before modelling (in PATworks too), not a pipeline step. The ten full matrices are typed lists and `inspect(row)`; without `Aggregate` |
+| `removeCosmicRays` | ported | medium | moderate | `pw.removeCosmicRays()`: pair, replicates and ubs; `groups` is a list or the name of a column. Compares the repeat scans of one group, so it is a repair before modelling (in PATworks too), not a pipeline step. The ten full matrices are typed lists and `inspect(row)`; without `Aggregate` |
 | `SIMCADerivative` | ported | medium | easy |  |
 | `SNIPBaseline` | ported | medium | easy |  |
 | `SpectralBandFeatures` | partly ported | medium | easy | a pipeline step, and on its own with `pw.fitStep`; missing: no intensity units, so no FeatureUnits on a pipeline's output and no BandUnits check (mixed units in a band) |
