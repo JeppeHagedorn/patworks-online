@@ -54,6 +54,9 @@ mod plsfam;
 mod precision;
 #[cfg(feature = "extra")]
 mod prep;
+// Wave 11: cosmic rays from repeat scans, detector noise, Hampel points.
+#[cfg(feature = "extra")]
+mod raman;
 #[cfg(feature = "extra")]
 mod regressors;
 #[cfg(feature = "extra")]

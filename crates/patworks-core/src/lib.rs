@@ -90,6 +90,8 @@
 //! | [`kernel_two_sample`] | `monitoring.kernelTwoSampleTest`                  |
 //! | [`net_analyte`] | `detection.{fitNetAnalyteSignal,applyNetAnalyteSignal}`   |
 //! | [`reference_run`] | `monitoring.replayReferenceRun`, `monitoring.internal.referenceScores` |
+//! | [`cosmic_rays`] | `+preprocessing/removeCosmicRays.m`, one group of scans at a time |
+//! | [`detector_noise`] | `+preprocessing/estimateDetectorNoise.m`           |
 //! | [`compose`], [`layout`] | `+patworks/+compose/{ColumnTransformer,FeatureUnion}.m` as chain steps |
 //! | [`pca_step`] | `+patworks/+decomposition/PCA.m` as a chain step |
 //! | [`prep_completions`] | `inverseTransform` of the scalers; GroupCenter, FittedImputer, VIPSelector, SRSelector as chain steps |
@@ -110,12 +112,14 @@ pub mod compose;
 pub mod conformal;
 pub mod contributions;
 pub mod control_chart;
+pub mod cosmic_rays;
 pub mod covsel;
 pub mod cv;
 pub mod d_optimal;
 pub mod design;
 pub mod design_space;
 pub mod detection;
+pub mod detector_noise;
 pub mod discriminant;
 pub mod doe;
 pub mod em;

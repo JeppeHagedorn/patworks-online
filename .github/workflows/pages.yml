@@ -127,6 +127,8 @@ jobs:
       # ---- wave 11: experimental design
       - name: Experimental plans (design) and the Monte Carlo design space (designSpaceMC) against their references
         run: node tools/check_doe.mjs
+      - name: Repeat scans (cosmic rays, detector noise, Hampel details) against their references
+        run: node tools/check_raman.mjs
       # ---- end of wave 11
       # ---- wave 7: scalers, row normalisers, fixed baselines
       - name: Scalers, normalizationReport, GroupCenter and FittedImputer against their references

@@ -1951,3 +1951,60 @@ table(screen.models.filter((m) => m.rank !== null && m.rank <= 5).sort((a, b) =>
 const scored = await pw.evaluate(test, await screen.bestEstimator.predict(test));
 print(`Chosen: ${best.recipe}, ${best.numComponents} LV; cross-validated balanced error ${best.balancedErrorCV.toFixed(3)}, on the test beers ${(1 - scored.balancedAccuracy).toFixed(3)}`);
 ```
+
+## Repeat Raman scans: cosmic rays
+
+`pw.removeCosmicRays` compares repeat scans of the same material and repairs what only one of them shows, so a narrow band stays. It needs `groups` (which rows are scans of one material) and the noise of the detector in counts. The scans are made up, because beer has no repeats: three cosmic-ray channels are added to two of them. When you go on to a model, make the materials the groups of the repaired dataset and validate with `{ method: "groups" }`: repaired scans of one material share values and must not be in different folds.
+
+<!-- expect: a1: replaced at 700 \(1 channel\) -->
+<!-- expect: a2: replaced at 1400 \(2 channels\) -->
+<!-- expect: noise ratio 1\.016 .*top of the 1000 cm-1 band changed by 0 counts -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Two scans of one material. Three cosmic-ray channels are added; the narrow band must stay.
+const p = 300, axis = Float64Array.from({ length: p }, (_, j) => 400 + 5 * j);
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const X = new Float64Array(2 * p);
+[1, 0.95].forEach((power, i) => axis.forEach((v, j) => {
+  const counts = power * (2000 + 8000 * Math.exp(-(((v - 1000) / 12) ** 2)) + 3000 * Math.exp(-(((v - 1450) / 20) ** 2)));
+  X[i * p + j] = counts + Math.sqrt(counts + 25) * noise(j + i * p);
+}));
+X[60] += 2500; X[p + 200] += 1800; X[p + 201] += 900;
+const scans = new pw.Dataset({ name: "Raman pair", axis, axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", X, y: new Float64Array(2).fill(NaN), ids: ["a1", "a2"], roles: ["calibration", "calibration"], sourceRows: [0, 1], source: {} });
+const fix = await pw.removeCosmicRays(scans, { groups: ["a", "a"], gain: 1, readNoise: 5 });
+for (const e of fix.events) print(`${e.id}: ${e.action} at ${e.firstAxis} (${e.width} channel${e.width > 1 ? "s" : ""})`);
+const top = Math.max(...[120, p + 120].map((k) => Math.abs(fix.dataset.X[k] - X[k])));
+print(`noise ratio ${fix.scans[0].noiseRatio.toFixed(3)} (near 1 when gain and readNoise are right); top of the 1000 cm-1 band changed by ${top} counts`);
+
+// One scan over all channels: where its score is over the limit of 5.
+const seen = fix.inspect(1);
+table([199, 200, 201, 202].map((j) => ({ shift: axis[j], counts: Math.round(X[p + j]), limit: Math.round(seen.limit[j]), score: +seen.score[j].toFixed(1), flagged: seen.flagged[j] === 1, "after repair": Math.round(fix.dataset.X[p + j]) })));
+```
+
+## The noise of a Raman detector
+
+`pw.removeCosmicRays` needs the noise of the detector, and it can be measured. `pw.estimateDetectorNoise` takes dark scans for the read noise, and repeat scans at several laser powers for the gain. Its result is the `noiseModel` of `pw.removeCosmicRays`.
+
+<!-- expect: read variance 35\.02 \+- 1\.60 counts\^2 \(true 36\) -->
+<!-- expect: gain 1\.893 \+- 0\.062 counts per electron \(true 2\) -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Six dark scans give the read noise; repeats at three laser powers give the gain.
+const q = 200;
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const darks = { rows: 6, cols: q, X: Float64Array.from({ length: 6 * q }, (_, k) => 300 + 6 * noise(5000 + k)) };
+const levels = [500, 2000, 8000];
+const lit = { rows: 12, cols: q, X: Float64Array.from({ length: 12 * q }, (_, k) => {
+  const electrons = (levels[Math.floor(k / q / 4)] * (1 + 0.3 * Math.sin((k % q) / 20))) / 2;
+  return 300 + 2 * (electrons + Math.sqrt(electrons) * noise(20000 + k)) + 6 * noise(50000 + k);
+}) };
+const dark = await pw.estimateDetectorNoise(darks);
+const light = await pw.estimateDetectorNoise(lit, { method: "photonTransfer", groups: Array.from({ length: 12 }, (_, i) => `power ${1 + Math.floor(i / 4)}`), dark: dark.meanDark, readVariance: dark.readVariance });
+print(`read variance ${dark.readVariance.toFixed(2)} +- ${dark.readVarianceSE.toFixed(2)} counts^2 (true 36)`);
+print(`gain ${light.gain.toFixed(3)} +- ${light.gainSE.toFixed(3)} counts per electron (true 2); warnings: ${light.warnings.length}`);
+// Then: const fix = await pw.removeCosmicRays(scans, { groups, noiseModel: light });
+```
