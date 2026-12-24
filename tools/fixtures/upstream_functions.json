@@ -1,10 +1,10 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
  "note": "Public functions and classes of PATworks, written by tools/list_upstream_functions.py. Names are the MATLAB call without 'patworks.'; movedTo marks an old name kept for compatibility.",
  "counts": {
-  "files": 410,
-  "classes": 202,
+  "files": 411,
+  "classes": 203,
   "functions": 207,
   "oldNames": 5
  },
@@ -347,6 +347,7 @@
   {"name": "preprocessing.OPLSFilter", "kind": "class"},
   {"name": "preprocessing.OSC", "kind": "class"},
   {"name": "preprocessing.ParetoScaler", "kind": "class"},
+  {"name": "preprocessing.PCAImputer", "kind": "class"},
   {"name": "preprocessing.PeakNormalizer", "kind": "class"},
   {"name": "preprocessing.PoissonScaler", "kind": "class"},
   {"name": "preprocessing.PolynomialBaseline", "kind": "class"},

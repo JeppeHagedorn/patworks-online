@@ -108,6 +108,7 @@ pub mod bootstrap;
 pub mod challenge;
 pub mod class_metrics;
 pub mod classifier_comparison;
+pub(crate) mod columns;
 pub mod compose;
 pub mod conformal;
 pub mod contributions;

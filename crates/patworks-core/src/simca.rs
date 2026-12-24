@@ -17,9 +17,9 @@
 //! numerical rank, `n - 2` and `p - 1`.
 
 use crate::class_metrics::Labels;
+use crate::columns::{column_sd, exact_mean};
 use crate::discriminant::{check_finite, check_width, native_class_labels};
 use crate::error::{Error, Result};
-use crate::knn::column_sd;
 use crate::linear::spacing;
 use crate::matrix::{dot, Mat};
 use crate::specfun::{beta_inc_inv, erf_inv, gamma_inc_inv};
@@ -243,14 +243,11 @@ fn residual_limit(values: &[f64], confidence: f64, floor: f64) -> Result<(f64, &
 fn fit_class(x: &Mat, requested: usize, scale: bool, confidence: f64) -> Result<ClassModel> {
     let (n, p) = (x.rows, x.cols);
     let center = x.column_means();
-    let sd = if scale {
-        column_sd(x, &center)
-            .into_iter()
-            .map(|s| if s == 0.0 { 1.0 } else { s })
-            .collect()
-    } else {
-        vec![1.0; p]
-    };
+    let (sd, constant) = column_sd(x, &center);
+    // A constant channel is centred exactly, so that a class of identical
+    // rows has rank zero.
+    let center = exact_mean(x, center, &constant);
+    let sd = if scale { sd } else { vec![1.0; p] };
     let mut z = x.clone();
     for i in 0..n {
         for ((v, c), s) in z.row_mut(i).iter_mut().zip(&center).zip(&sd) {

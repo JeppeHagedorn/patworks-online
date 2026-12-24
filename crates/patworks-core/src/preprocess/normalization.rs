@@ -13,11 +13,12 @@
 //! non-finite or outside `limits` (on |divisor|), or whose output is not
 //! finite, gets a reason and is marked for review.
 
-use super::scalers::{centered_unit, pqn_factor, Fit, Scaler};
-use super::{near_zero, Fitted, State, Step};
+use super::scalers::{centered_unit, mean_and_sample_std, pqn_factor, Fit, Scaler};
+use super::{near_zero, vector_norm, Fitted, State, Step};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::pipeline::Preprocessing;
+use crate::snv::{is_flat, undefined_slope};
 
 /// The variables each scan's divisor was read from.
 #[derive(Clone, Debug, PartialEq)]
@@ -156,23 +157,24 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
             }
         }
     };
+    // A scan whose divisor is 0 because it is flat has no normalised form.
+    let undefined = |y: &mut Mat, divisor: &[f64], flat: bool| {
+        for i in (0..n).filter(|&i| flat && divisor[i] == 0.0) {
+            y.row_mut(i).fill(f64::NAN);
+        }
+    };
     let zeros = vec![0.0; n];
     let details = match (&fitted.step, &fitted.state) {
         (Step::VectorNormalizer { l_norm }, _) => {
             let norm: Vec<f64> = (0..n)
                 .map(|i| {
-                    let row = x.row(i);
-                    if *l_norm == 1 {
-                        row.iter().map(|v| v.abs()).sum::<f64>()
-                    } else {
-                        row.iter()
-                            .map(|v| v.abs().powi(*l_norm as i32))
-                            .sum::<f64>()
-                            .powf(1.0 / *l_norm as f64)
+                    let (peak, norm) = vector_norm(x.row(i), *l_norm);
+                    for (o, v) in y.row_mut(i).iter_mut().zip(x.row(i)) {
+                        *o = v / peak / norm;
                     }
+                    peak * norm
                 })
                 .collect();
-            divide(&mut y, &zeros, &norm);
             Details::new(norm.clone(), norm, Bands::Shared(all))
         }
         (Step::RangeNormalizer { use_min }, _) => {
@@ -183,13 +185,18 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
                     let max = row.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                     if *use_min {
                         offset[i] = row.iter().cloned().fold(f64::INFINITY, f64::min);
-                        max - offset[i]
+                        if is_flat(row) {
+                            0.0
+                        } else {
+                            max - offset[i]
+                        }
                     } else {
                         max
                     }
                 })
                 .collect();
             divide(&mut y, &offset, &factor);
+            undefined(&mut y, &factor, *use_min);
             Details::new(factor.clone(), factor, Bands::Shared(all))
         }
         (Step::Snv, _) => {
@@ -198,6 +205,9 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
                 .map(|i| {
                     let row = x.row(i);
                     mean[i] = row.iter().sum::<f64>() / p as f64;
+                    if is_flat(row) {
+                        return 0.0;
+                    }
                     (row.iter()
                         .map(|v| (v - mean[i]) * (v - mean[i]))
                         .sum::<f64>()
@@ -206,6 +216,7 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
                 })
                 .collect();
             divide(&mut y, &mean, &spread);
+            undefined(&mut y, &spread, true);
             Details::new(spread.clone(), spread, Bands::Shared(all))
         }
         (
@@ -262,16 +273,22 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
         }
         (Step::Msc { .. }, State::Msc { qr, weights, .. }) => {
             let mut offset = vec![0.0; n];
+            let operator = qr.min_norm_transposed(&[1.0, 0.0]);
             let slope: Vec<f64> = (0..n)
                 .map(|i| {
                     let weighted: Vec<f64> =
                         x.row(i).iter().zip(weights).map(|(v, w)| v * w).collect();
                     let c = qr.solve(&weighted);
                     offset[i] = c[1];
-                    c[0]
+                    if undefined_slope(x.row(i), weights, c[0], &operator) {
+                        0.0
+                    } else {
+                        c[0]
+                    }
                 })
                 .collect();
             divide(&mut y, &offset, &slope);
+            undefined(&mut y, &slope, true);
             let support: Vec<usize> = (0..p).filter(|&j| weights[j] != 0.0).collect();
             let mut d = Details::new(slope.clone(), slope, Bands::Shared(support));
             d.weights = Some(weights.clone());
@@ -280,14 +297,8 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
         (Step::Emsc { .. }, State::Emsc(model)) => {
             let slope: Vec<f64> = (0..n)
                 .map(|i| {
-                    let weighted: Vec<f64> = x
-                        .row(i)
-                        .iter()
-                        .zip(&model.weights)
-                        .map(|(v, w)| v * w)
-                        .collect();
                     model.correct(x.row(i), y.row_mut(i));
-                    crate::matrix::dot(model.operator.row(model.reference_term), &weighted)
+                    model.slope(x.row(i)).unwrap_or(0.0)
                 })
                 .collect();
             let support: Vec<usize> = (0..p).filter(|&j| model.weights[j] != 0.0).collect();
@@ -367,20 +378,9 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
             d
         }
         (Step::Scaler(Scaler::SubsetSnv { zero, .. }), State::Scaler(Fit::Indices(indices))) => {
-            let m = indices.len() as f64;
-            let mut location = vec![0.0; n];
-            let spread: Vec<f64> = (0..n)
-                .map(|i| {
-                    let row = x.row(i);
-                    location[i] = indices.iter().map(|&j| row[j]).sum::<f64>() / m;
-                    (indices
-                        .iter()
-                        .map(|&j| (row[j] - location[i]) * (row[j] - location[i]))
-                        .sum::<f64>()
-                        / (m - 1.0))
-                        .sqrt()
-                })
-                .collect();
+            let (location, spread): (Vec<f64>, Vec<f64>) = (0..n)
+                .map(|i| mean_and_sample_std(x.row(i), indices))
+                .unzip();
             let flat: Vec<bool> = spread.iter().map(|s| *s == 0.0).collect();
             let divisor: Vec<f64> = spread
                 .iter()

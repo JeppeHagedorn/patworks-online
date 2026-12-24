@@ -6,7 +6,7 @@
 //! approximated. That the whole then computes what the engine computes is
 //! tested on the calibration rows by [`crate::export_model::Program::check`].
 
-use super::{pad_row, savgol_rows, scalers, Fitted, Padding, State, Step};
+use super::{pad_row, savgol_rows, scalers, zeros_of, Fitted, Padding, State, Step};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 
@@ -30,6 +30,9 @@ pub enum Stage {
         kernel: Vec<f64>,
         edges: Vec<f64>,
     },
+    /// These columns (0-based) set to exactly 0: the ends of a derivative
+    /// that the [`Stage::Window`] before it leaves at rounding.
+    Zero(Vec<usize>),
     /// MSC: `weights`, and 4 p numbers: the two rows of the fitted
     /// least-squares operator (slope, offset), then the basis without the
     /// reference (zeros, ones).
@@ -62,6 +65,7 @@ impl Stage {
         let finite = |v: &[f64]| v.iter().all(|x| x.is_finite());
         let ok = match &self {
             Stage::Snv => true,
+            Stage::Zero(_) => true,
             Stage::Select(columns) => {
                 if columns.is_empty() {
                     return Err(invalid("A selector keeps no variable."));
@@ -103,6 +107,7 @@ impl Stage {
             } => (4.0, [whole(indices), kernel.clone(), edges.clone()]),
             Stage::Scatter { weights, basis } => (5.0, [weights.clone(), basis.clone(), vec![]]),
             Stage::Linear { bias, gain, coef } => (6.0, [vec![*bias, *gain], coef.clone(), vec![]]),
+            Stage::Zero(columns) => (7.0, [whole(columns), vec![], vec![]]),
         };
         out.push(kind);
         for part in parts {
@@ -163,6 +168,7 @@ pub fn decode(data: &[f64]) -> Result<Vec<Stage>> {
                 gain: a[1],
                 coef: b,
             },
+            7 => Stage::Zero(whole(a)),
             _ => return Err(bad()),
         });
     }
@@ -178,10 +184,12 @@ fn indices(p: usize, left: usize, right: usize, mode: Padding) -> Vec<usize> {
 }
 
 impl Fitted {
-    /// This step as a stage; `position` (1-based, in the whole pipeline)
-    /// names it in a refusal (`patworks:io:UnsupportedExport`).
-    pub fn portable_stage(&self, position: usize) -> Result<Stage> {
+    /// This step as a stage, and a second one for the channels a derivative
+    /// sets to exactly 0; `position` (1-based, in the whole pipeline) names
+    /// it in a refusal (`patworks:io:UnsupportedExport`).
+    pub fn portable_stages(&self, position: usize) -> Result<Vec<Stage>> {
         let p = self.columns;
+        let mut zeros = Vec::new();
         let stage = match (&self.step, &self.state) {
             (Step::Snv, _) => Stage::Snv,
             (_, State::Select(columns)) => Stage::Select(columns.clone()),
@@ -222,6 +230,7 @@ impl Fitted {
                         "SavGol across samples needs neighbouring rows.",
                     ));
                 }
+                zeros = zeros_of(h, *padding, p).0;
                 let w = *window;
                 let left = (w - 1) / 2;
                 let right = w - left - 1;
@@ -250,6 +259,7 @@ impl Fitted {
                 }
             }
             (Step::NorrisWilliams { padding, .. }, State::Kernel(kernel)) => {
+                zeros = zeros_of(kernel, *padding, p).0;
                 let left = (kernel.len() - 1) / 2;
                 Stage::Window {
                     indices: indices(p, left, kernel.len() - left - 1, *padding),
@@ -267,6 +277,10 @@ impl Fitted {
             }
             _ => return Err(unsupported(position, self.step.name(), "")),
         };
-        stage.checked()
+        let mut stages = vec![stage.checked()?];
+        if !zeros.is_empty() {
+            stages.push(Stage::Zero(zeros));
+        }
+        Ok(stages)
     }
 }

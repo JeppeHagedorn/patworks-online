@@ -6,7 +6,7 @@
 Writes crates/patworks-core/tests/fixtures/screen_plsda_reference.json, read
 by crates/patworks-core/tests/screen_plsda_reference.rs. Written from
 screenPLSDA.m, runScreen.m (finishClassification) and
-evaluateScreeningUnit.m (scoreLeafClassifiers) of PATworks commit 432f9a3,
+evaluateScreeningUnit.m (scoreLeafClassifiers) of PATworks commit b882c28,
 sharing no code with the port. (tests/ScreenPLSDATest.m stores no numbers.)
 
   classes   terciles of the extract content (three classes of 13 or 14)

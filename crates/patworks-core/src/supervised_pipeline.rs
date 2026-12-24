@@ -1410,13 +1410,19 @@ impl FittedChain {
         }
     }
 
-    /// Every item as a stage of an exported model (PATworks
+    /// Every item as stages of an exported model (PATworks
     /// `io.internal.exportPlan`); a step without one is refused by name.
     pub fn portable_stages(&self) -> Result<Vec<crate::preprocess::portable::Stage>> {
         use crate::preprocess::portable::{unsupported, Stage};
         let mut stages = Vec::new();
+        let mut next = 1;
         for item in &self.items {
-            let position = stages.len() + 1;
+            // The steps before this item, whatever stages they became.
+            let position = next;
+            next += match item {
+                FittedItem::Steps(f) => f.fitted.len(),
+                _ => 1,
+            };
             match item {
                 FittedItem::Steps(f) => stages.extend(f.portable_stages(position)?),
                 FittedItem::Mask(kept) => stages.push(Stage::Select(kept.clone()).checked()?),

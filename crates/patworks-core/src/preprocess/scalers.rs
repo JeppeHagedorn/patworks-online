@@ -26,9 +26,11 @@
 
 use super::{axis_interval, option_error, position_axis, Options, PositionUnits, State};
 use crate::bias_correction::median;
+use crate::columns::constant_columns;
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
+use crate::snv::is_flat_at;
 
 /// The step names of this module, in PATworks' spelling.
 pub const NAMES: &[&str] = &[
@@ -735,7 +737,8 @@ impl Scaler {
                     }
                 };
                 let mean = x.column_means();
-                let spread = sample_std(x, &mean);
+                let mut spread = sample_std(x, &mean);
+                zero_constant_columns(x, &mut spread);
                 let blocks = codes.iter().max().map_or(0, |m| m + 1);
                 let mut norms = vec![0.0; blocks];
                 for (j, s) in spread.iter().enumerate() {
@@ -1024,8 +1027,8 @@ impl Scaler {
             }
             (Scaler::SubsetSnv { zero, .. }, Fit::Indices(indices)) => {
                 for i in 0..n {
-                    let (location, spread) = mean_and_sample_std(x.row(i), indices);
                     let row = out.row_mut(i);
+                    let (location, spread) = mean_and_sample_std(row, indices);
                     if spread == 0.0 {
                         if !*zero {
                             return Err(flat_row(
@@ -1165,6 +1168,17 @@ fn sample_std(x: &Mat, mean: &[f64]) -> Vec<f64> {
     sum.iter().map(|s| (s / d).sqrt()).collect()
 }
 
+/// The spread of a column that repeats one value is 0, though computed as
+/// about eps (`scale(all(X == X(1, :), 1)) = 0`); every scaler divides by 1
+/// there.
+fn zero_constant_columns(x: &Mat, spread: &mut [f64]) {
+    for (s, constant) in spread.iter_mut().zip(constant_columns(x)) {
+        if constant {
+            *s = 0.0;
+        }
+    }
+}
+
 /// `ColumnAffine.setAffine`: refuse non-finite statistics, divide by 1
 /// where the scale is 0.
 fn column_affine(center: Vec<f64>, mut scale: Vec<f64>) -> Result<State> {
@@ -1210,7 +1224,7 @@ fn vast(x: &Mat, center: Location, scaling: Dispersion, decay: f64) -> Result<St
             .map(|c| c.iter().fold(0.0f64, |m, v| m.max(v.abs())))
             .collect()
     };
-    let scale: Vec<f64> = match scaling {
+    let mut scale: Vec<f64> = match scaling {
         Dispersion::None => vec![1.0; p],
         Dispersion::SampleStd => sample_std(x, &mean),
         Dispersion::Mad => {
@@ -1260,25 +1274,36 @@ fn vast(x: &Mat, center: Location, scaling: Dispersion, decay: f64) -> Result<St
             scale
         }
     };
+    if matches!(
+        scaling,
+        Dispersion::SampleStd | Dispersion::Iqr | Dispersion::Vast
+    ) {
+        zero_constant_columns(x, &mut scale);
+    }
     column_affine(location, scale)
 }
 
-/// Mean and sample standard deviation (N - 1) of `row` at `indices`.
-fn mean_and_sample_std(row: &[f64], indices: &[usize]) -> (f64, f64) {
+/// Mean and sample standard deviation (N - 1) of `row` at `indices`; the
+/// deviation is 0 where the row is flat there ([`is_flat_at`]).
+pub(super) fn mean_and_sample_std(row: &[f64], indices: &[usize]) -> (f64, f64) {
     let m = indices.len() as f64;
     let mean = indices.iter().map(|&j| row[j]).sum::<f64>() / m;
     let ss: f64 = indices
         .iter()
         .map(|&j| (row[j] - mean) * (row[j] - mean))
         .sum();
-    (mean, (ss / (m - 1.0)).sqrt())
+    let flat = is_flat_at(row, indices);
+    (mean, if flat { 0.0 } else { (ss / (m - 1.0)).sqrt() })
 }
 
 /// CenteredVectorNormalizer on one row, in place: centre on the mean at
 /// `indices`, divide by the largest |value| there, then by the length
-/// there. Returns `(amplitude, spread)`, or `None` (row untouched) when the
-/// amplitude is zero.
+/// there. Returns `(amplitude, spread)`, or `None` (row untouched) when it is
+/// flat there ([`is_flat_at`]).
 pub(super) fn centered_unit(row: &mut [f64], indices: &[usize]) -> Option<(f64, f64)> {
+    if is_flat_at(row, indices) {
+        return None;
+    }
     let mean = indices.iter().map(|&j| row[j]).sum::<f64>() / indices.len() as f64;
     let amplitude = indices
         .iter()
@@ -1367,7 +1392,22 @@ impl ModeLayout {
                 }
                 let mut squares = vec![0.0; self.levels];
                 each(&mut |l, v| squares[l] += (v - means[l]) * (v - means[l]));
-                squares.iter().map(|s| (s / (count - 1.0)).sqrt()).collect()
+                // A level that repeats one value has spread 0, computed as
+                // about eps.
+                let first = &x.row(0)[self.bases[0]..];
+                let mut varies = vec![false; self.levels];
+                each(&mut |l, v| varies[l] |= v != first[l * self.stride]);
+                squares
+                    .iter()
+                    .zip(&varies)
+                    .map(|(s, varies)| {
+                        if *varies {
+                            (s / (count - 1.0)).sqrt()
+                        } else {
+                            0.0
+                        }
+                    })
+                    .collect()
             }
             ModeScaling::Poisson => means.iter().map(|m| m.abs().sqrt()).collect(),
         };

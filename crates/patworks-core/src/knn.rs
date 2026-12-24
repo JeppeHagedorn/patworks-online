@@ -24,6 +24,7 @@
 //! the weighted mean response of the neighbours.
 
 use crate::class_metrics::Labels;
+use crate::columns::column_sd;
 use crate::discriminant::{
     check_finite, check_width, native_class_labels, right_divide_upper, shrink_covariance,
 };
@@ -146,23 +147,6 @@ pub struct NeighborSpace {
     pub cosine: bool,
 }
 
-/// Column standard deviations with the n - 1 divisor (0 for one row).
-pub(crate) fn column_sd(x: &Mat, mean: &[f64]) -> Vec<f64> {
-    let n = x.rows;
-    (0..x.cols)
-        .map(|j| {
-            if n < 2 {
-                return 0.0;
-            }
-            let ss = (0..n).fold(0.0, |s, i| {
-                let d = x.data[i * x.cols + j] - mean[j];
-                s + d * d
-            });
-            (ss / (n - 1) as f64).sqrt()
-        })
-        .collect()
-}
-
 impl NeighborSpace {
     /// Learn the space from the calibration rows `x`; returns it and the rows in it.
     pub fn fit(x: &Mat, scale: bool, distance: Distance, regularization: f64) -> (Self, Mat) {
@@ -180,10 +164,7 @@ impl NeighborSpace {
             cosine: distance == Distance::Cosine,
         };
         if scale {
-            space.scale = column_sd(x, &means)
-                .into_iter()
-                .map(|s| if s == 0.0 { 1.0 } else { s })
-                .collect();
+            space.scale = column_sd(x, &means).0;
         }
         let mut z = space.centre_scale(x);
         if distance == Distance::Mahalanobis {

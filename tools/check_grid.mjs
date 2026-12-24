@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // PATworks' grid of independent references (tests/fixtures/
-// independent_grid.json at 432f9a3), run against this port through the
+// independent_grid.json at b882c28), run against this port through the
 // public API on the built WebAssembly modules. The references are computed
 // from first principles with the Python standard library (none comes from
 // MATLAB or PATworks) on seeded data in six regimes: ordinary, nearly
 // collinear, wide, weighted metrics, 1e-9 and 1e9 scale. Fixture:
 // crates/patworks-core/tests/fixtures/grid_patworks.json
-// (tools/extract_grid_fixtures.py, pinned to PATworks 432f9a3).
+// (tools/extract_grid_fixtures.py, pinned to PATworks b882c28).
 //
 // - IndependentGridTest: 49 of its 51 checks per regime, at its tolerances,
 //   relative to the infinity norm of each reference (a zero reference

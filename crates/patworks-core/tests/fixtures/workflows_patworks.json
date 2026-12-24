@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
  "note": "Transcribed from the MATLAB tests named in each case's source; NaN is null; row positions 0-based.",
  "randomizationTest": [
   {
@@ -84,13 +84,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "tailsCountOneSideOnly",
     "lines": [
-     39,
-     40,
-     41,
-     43,
-     44,
-     45,
-     46
+     53,
+     54,
+     55,
+     57,
+     58,
+     59,
+     60
     ],
     "matlab": [
      "worse = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"right\");",
@@ -134,13 +134,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "tailsCountOneSideOnly",
     "lines": [
-     39,
-     40,
-     41,
-     43,
-     44,
-     45,
-     46
+     53,
+     54,
+     55,
+     57,
+     58,
+     59,
+     60
     ],
     "matlab": [
      "worse = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"right\");",
@@ -184,13 +184,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "tailsCountOneSideOnly",
     "lines": [
-     39,
-     40,
-     41,
-     43,
-     44,
-     45,
-     46
+     53,
+     54,
+     55,
+     57,
+     58,
+     59,
+     60
     ],
     "matlab": [
      "worse = patworks.metrics.randomizationTest(y, predictionA, predictionB, Tail=\"right\");",
@@ -235,10 +235,10 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "absoluteLossComparesMeanAbsoluteErrors",
     "lines": [
-     51,
-     53,
-     54,
-     55
+     65,
+     67,
+     68,
+     69
     ],
     "matlab": [
      "R = patworks.metrics.randomizationTest(y, zeros(4, 1), [1; -2; 3; -4], Loss=\"absolute\");",
@@ -281,14 +281,14 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "groupsFlipReplicatesTogether",
     "lines": [
-     64,
-     65,
-     69,
-     71,
-     72,
-     73,
-     74,
-     75
+     78,
+     79,
+     83,
+     85,
+     86,
+     87,
+     88,
+     89
     ],
     "matlab": [
      "predictionB = sqrt([1; 1; 2; 2; 3; 3]);",
@@ -337,14 +337,14 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "groupsFlipReplicatesTogether",
     "lines": [
-     64,
-     65,
-     69,
-     71,
-     72,
-     73,
-     74,
-     75
+     78,
+     79,
+     83,
+     85,
+     86,
+     87,
+     88,
+     89
     ],
     "matlab": [
      "predictionB = sqrt([1; 1; 2; 2; 3; 3]);",
@@ -404,14 +404,14 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "groupsFlipReplicatesTogether",
     "lines": [
-     64,
-     65,
-     69,
-     71,
-     72,
-     73,
-     74,
-     75
+     78,
+     79,
+     83,
+     85,
+     86,
+     87,
+     88,
+     89
     ],
     "matlab": [
      "predictionB = sqrt([1; 1; 2; 2; 3; 3]);",
@@ -469,10 +469,10 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "identicalPredictionsGiveNoEvidence",
     "lines": [
-     80,
-     81,
-     83,
-     84
+     94,
+     95,
+     97,
+     98
     ],
     "matlab": [
      "prediction = y + [0.1; -0.2; 0.3; 0; -0.1];",
@@ -517,10 +517,10 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "identicalPredictionsGiveNoEvidence",
     "lines": [
-     80,
-     81,
-     83,
-     84
+     94,
+     95,
+     97,
+     98
     ],
     "matlab": [
      "prediction = y + [0.1; -0.2; 0.3; 0; -0.1];",
@@ -565,10 +565,10 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "identicalPredictionsGiveNoEvidence",
     "lines": [
-     80,
-     81,
-     83,
-     84
+     94,
+     95,
+     97,
+     98
     ],
     "matlab": [
      "prediction = y + [0.1; -0.2; 0.3; 0; -0.1];",
@@ -613,12 +613,12 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "testsEachResponseColumn",
     "lines": [
-     91,
-     94,
-     96,
-     97,
-     98,
-     99
+     105,
+     108,
+     110,
+     111,
+     112,
+     113
     ],
     "matlab": [
      "predictionB = [sqrt([1; 2; 3; 4]), zeros(4, 1)];",
@@ -702,12 +702,12 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "testsEachResponseColumn",
     "lines": [
-     91,
-     94,
-     96,
-     97,
-     98,
-     99
+     105,
+     108,
+     110,
+     111,
+     112,
+     113
     ],
     "matlab": [
      "predictionB = [sqrt([1; 2; 3; 4]), zeros(4, 1)];",
@@ -755,16 +755,16 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "randomPatternsForManyUnits",
     "lines": [
-     108,
-     111,
-     114,
-     115,
-     116,
-     117,
-     118,
-     119,
      122,
-     123
+     125,
+     128,
+     129,
+     130,
+     131,
+     132,
+     133,
+     136,
+     137
     ],
     "matlab": [
      "R = patworks.metrics.randomizationTest(y, zeros(30, 1), ones(30, 1));",
@@ -902,16 +902,16 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "randomPatternsForManyUnits",
     "lines": [
-     108,
-     111,
-     114,
-     115,
-     116,
-     117,
-     118,
-     119,
      122,
-     123
+     125,
+     128,
+     129,
+     130,
+     131,
+     132,
+     133,
+     136,
+     137
     ],
     "matlab": [
      "R = patworks.metrics.randomizationTest(y, zeros(30, 1), ones(30, 1));",
@@ -1037,13 +1037,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "rejectsInconsistentInputs",
     "lines": [
-     128,
-     130,
-     134,
-     136,
-     129,
-     131,
-     137
+     142,
+     144,
+     148,
+     150,
+     143,
+     145,
+     151
     ],
     "matlab": [
      "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
@@ -1081,13 +1081,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "rejectsInconsistentInputs",
     "lines": [
-     128,
-     130,
-     134,
-     136,
-     129,
-     131,
-     137
+     142,
+     144,
+     148,
+     150,
+     143,
+     145,
+     151
     ],
     "matlab": [
      "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
@@ -1132,13 +1132,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "rejectsInconsistentInputs",
     "lines": [
-     128,
-     130,
-     134,
-     136,
-     129,
-     131,
-     137
+     142,
+     144,
+     148,
+     150,
+     143,
+     145,
+     151
     ],
     "matlab": [
      "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",
@@ -1184,13 +1184,13 @@
     "file": "tests/RandomizationTestTest.m",
     "test": "rejectsInconsistentInputs",
     "lines": [
-     128,
-     130,
-     134,
-     136,
-     129,
-     131,
-     137
+     142,
+     144,
+     148,
+     150,
+     143,
+     145,
+     151
     ],
     "matlab": [
      "testCase.verifyError(@() patworks.metrics.randomizationTest(y, zeros(4, 1), zeros(3, 1)), ...",

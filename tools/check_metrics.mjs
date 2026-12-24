@@ -205,7 +205,7 @@ section("scoring \"rpd\" and summarizeWorkflow (RPDTest, RPDStagesTest)");
   check("11 pooled pairs of repeated partial splits, their SD", b.numSamples === 11 && equal(b.referenceSD, sd(pooled), 0, 1e-12));
   check("RPDCV = the pooled score", equal(b.rpd, cv.pooledScore, 0, 1e-12) && equal(b.rpd, sd(pooled) / b.rmse, 0, 1e-12), `${b.rpd} vs ${cv.pooledScore}`);
   check("RPDC and RPDP use their own rows' SD", equal(a.rpd, sd(z) / a.rmse, 0, 1e-12) && equal(c.rpd, sd(Array.from(external.y)) / c.rmse, 0, 1e-12) && a.numSamples === 30 && c.numSamples === 5);
-  check("the summary names PATworks 432f9a3; its JSON has the same RPD", summary.toolbox.includes("432f9a3") && JSON.parse(json).performance.crossValidation.rpd === b.rpd);
+  check("the summary names PATworks b882c28; its JSON has the same RPD", summary.toolbox.includes("b882c28") && JSON.parse(json).performance.crossValidation.rpd === b.rpd);
   const bare = (await pw.summarizeWorkflow(fitted, all)).summary.performance;
   check("without cross-validation or test no ratio is invented", bare.calibration.rpdLabel === "RPDC" && !Object.keys(bare.crossValidation).length && !Object.keys(bare.externalTest).length);
   fitted.dispose();

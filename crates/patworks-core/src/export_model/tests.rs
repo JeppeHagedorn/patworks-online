@@ -38,7 +38,7 @@ fn program(chain: &FittedChain, model: Final) -> Program {
     Program::new(chain.columns_in, stages).unwrap()
 }
 
-const CHAINS: [&str; 17] = [
+const CHAINS: [&str; 19] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -53,6 +53,8 @@ const CHAINS: [&str; 17] = [
     r#"[{"step":"SavGol","window":5,"polyOrder":2,"derivative":0,"paddingMode":"wrap"}]"#,
     r#"[{"step":"NorrisWilliamsDerivative","window":5,"gapSize":5,"derivative":1}]"#,
     r#"[{"step":"NorrisWilliamsDerivative","window":3,"gapSize":5,"derivative":2,"paddingMode":"constant"}]"#,
+    r#"[{"step":"SavGol","window":9,"polyOrder":2,"derivative":1,"paddingMode":"mirror"},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"NorrisWilliamsDerivative","window":4,"gapSize":5,"derivative":1,"paddingMode":"reflect"},{"step":"SNV"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"MeanFilter","window":4,"paddingMode":"reflect"},{"step":"MSC"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
@@ -401,17 +403,21 @@ fn rounding_that_a_later_step_amplifies_is_refused() {
     };
     let mirror =
         r#"{"step":"SavGol","window":11,"polyOrder":2,"derivative":1,"paddingMode":"mirror"}"#;
-    // A mirrored first derivative is zero at the first and last variable.
-    let message = refusal(
-        &format!(r#"[{mirror},{{"step":"StandardScaler"}}]"#),
-        &x,
-        false,
-    )
-    .unwrap();
+    // Where every spectrum is flat, each at its own level, the derivative is
+    // zero up to rounding, and a scaler divides that rounding by its own size.
+    // The ends of a mirrored derivative are exactly zero: the program has a
+    // stage for them, which does not count as a step.
+    let scaled = format!(r#"[{mirror},{{"step":"StandardScaler"}}]"#);
+    let mut plateau = x.clone();
+    for i in 0..x.rows {
+        plateau.row_mut(i)[5..25].fill(1.1 + 0.137 * i as f64);
+    }
+    let message = refusal(&scaled, &plateau, false).unwrap();
     assert!(
         message.contains("step 2 (a scaler)") && message.contains("constant to rounding"),
         "{message}"
     );
+    assert_eq!(refusal(&scaled, &x, false), None);
     let interp = mirror.replace("mirror", "interp");
     assert_eq!(refusal(&format!("[{mirror}]"), &x, false), None);
     assert_eq!(

@@ -15,6 +15,13 @@
 // `requires` must be among them, blind and not blind: a new feature needs
 // its files.
 //
+// A correction of the engine can change a file's numbers on purpose. Such a
+// file is marked `changed` in index.json with the name of the correction, and
+// CHANGED below holds the numbers it must have afterwards. From the commit
+// that makes the correction on, the page must say that the file differs, keep
+// its settings, and give those numbers; until then the file matches like any
+// other.
+//
 //   NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs [--browser=webkit] [name ...]
 //
 // With names (parts of file names), only those are opened.
@@ -28,7 +35,12 @@ import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } 
 const dir = join(root, "tools/fixtures/saved");
 // The set as it stands. It only grows: change this only after adding files
 // (make_saved_analyses.mjs prints the new line), never to a smaller number.
-const SET = { files: 58, digest: "9c2365c515ffe66278c6c6e0363c33083dafbf6ebaff834bc8e3040048608df4" };
+const SET = { files: 60, digest: "36caf66717b5066c704efee1b33d1390f4125c88f469d86e03a04b683f18838e" };
+// The numbers that a correction changes on purpose, after it; `made`: this engine has the correction.
+const CHANGED = {
+  // The last point after a linear baseline is exactly 0, so Autoscale no longer makes its rounding noise a predictor (was 1.1113411103 and 1.2217677910).
+  "linear-autoscale": { made: true, rmsecv: 1.1051564120, rmsep: 1.2146127098 },
+};
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
 
@@ -53,6 +65,11 @@ check(
   kinds.flatMap(([kind, is]) => ["blind", "shown"].filter((testSet) => !index.files.some((f) => is(f) && f.testSet === testSet)).map((testSet) => `${kind}, ${testSet}`)),
   [],
 );
+check(
+  "each correction that changes numbers has a file, blind and not blind, and each file marked so has its numbers here",
+  [...Object.keys(CHANGED).flatMap((name) => ["blind", "shown"].filter((testSet) => !index.files.some((f) => f.changed === name && f.testSet === testSet)).map((testSet) => `${name}, ${testSet}`)), ...index.files.filter((f) => f.changed && !CHANGED[f.changed]).map((f) => f.file)],
+  [],
+);
 
 // ---------------------------------------------------------------- each one opened
 /** The paths of the values of `was` that `now` does not repeat (numbers within 1e-9, relative above 1); what `now` has besides is not looked at. */
@@ -73,9 +90,10 @@ const { origin, close } = await servePage();
 const browser = await launchBrowser();
 const errors = [];
 let opened = 0;
-for (const { file, study, testSet } of index.files) {
+for (const { file, study, testSet, changed } of index.files) {
   if (only.length && !only.some((name) => file.includes(name))) continue;
   opened++;
+  const corrected = CHANGED[changed]?.made ? CHANGED[changed] : null;
   const path = join(dir, file);
   const saved = JSON.parse(readFileSync(path, "utf8"));
   const page = await openPage(browser, origin, errors);
@@ -98,12 +116,16 @@ for (const { file, study, testSet } of index.files) {
       status = await open();
     }
     const [, predictions] = status.match(/: all (\d+) saved (?:class )?predictions match/) ?? [];
-    check(`${file}: opens, and the page finds every saved prediction again (${predictions ?? "none"})`, predictions ? [] : status, []);
+    if (corrected) check(`${file}: opens, and the page says that the predictions differ`, /: the predictions differ from the saved ones by up to \d/.test(status) ? [] : status, []);
+    else check(`${file}: opens, and the page finds every saved prediction again (${predictions ?? "none"})`, predictions ? [] : status, []);
     const again = JSON.parse(await saveAnalysis(page));
     // (When a split was applied is a fact about this browser, not about the split.)
     if (saved.split) again.split.appliedAt = saved.split.appliedAt;
-    const same = ["settings", "split", "batches", "results", "study"].flatMap((part) => (saved[part] === undefined ? [] : differences(saved[part], again[part], part)));
-    check(`${file}: saved again, it has the same settings and results (${count(saved.results)} numbers)`, same.slice(0, 5), []);
+    const parts = ["settings", "split", "batches", "results", "study"].filter((part) => !(corrected && part === "results"));
+    const same = parts.flatMap((part) => (saved[part] === undefined ? [] : differences(saved[part], again[part], part)));
+    check(`${file}: saved again, it has the same settings${corrected ? "" : ` and results (${count(saved.results)} numbers)`}`, same.slice(0, 5), []);
+    // (The names of its results too: a blind one gains no test result.)
+    if (corrected) check(`${file}: saved again, it has the corrected numbers`, [Object.keys(again.results).sort(), differences({ rmsecv: corrected.rmsecv, ...(testSet === "blind" ? {} : { rmsep: corrected.rmsep }) }, again.results)], [Object.keys(saved.results).sort(), []]);
     // A study with batches says how its design treats them. A file from before could not: it keeps its folds by row and every row equal, labelled.
     const older = Boolean(again.batches) && !saved.batches;
     if (older) check(`${file}: from before batches: its design by row, labelled where it splits batches`, [again.batches.whole, again.batches.unit, again.batches.reason, /batches split across folds/.test(await page.textContent("#tile-rmsecv-note"))], [false, "row", "opened from a file saved before the page checked batches", true]);
