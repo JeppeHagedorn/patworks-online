@@ -9,7 +9,8 @@
 //            for other rows, so that no row is given another row's entries
 //   type     "number" (missing: NaN), "text" (missing: null) or "time"
 //            (milliseconds, missing: NaN)
-//   text     of a time column: the entries as they were written
+//   text     of a time column: the entries as they were written; of a number
+//            column with decimals too, when its file says it ("1.10", not 1.1)
 //   zone     of a time column: "given", or "none" (a clock reading, stored
 //            as if UTC and never compared with a time that has a zone)
 // Everything in it is frozen, plain lists included: a function that reads it
@@ -38,6 +39,9 @@ export function entryText({ type, values, text }, i) {
   return type === "time" ? text[i] : String(value);
 }
 
+/** The same, and a number as its file has it: "1.10", not "1.1". */
+export const writtenText = (column, i) => (isMissing(column.values[i]) ? "" : (column.text?.[i] ?? entryText(column, i)));
+
 /**
  * The entry of a column at row `i` as a label. A moment has one text however
  * it was written: "2026-01-31", "2026-01-31 14:05", with a Z (UTC) when the
@@ -65,19 +69,24 @@ const sign = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * the language of the device). Without it numbers and times go by what they
  * are; groups and classes (`column.label`) that are numbers too, when every
  * two of them stand alike as labels and by value; anything else is
- * INVALID_ORDER. `ids` names the rows; `numbers`: the values of labels that
- * are known to be numbers.
+ * INVALID_ORDER. `ids` names the rows; `typed`: the number column that holds
+ * the values of these groups or classes; `comma`: numbers in text have a
+ * decimal comma, as in the file.
  */
-export function orderOf(column, as, ids, numbers) {
+export function orderOf(column, as, ids, { typed, comma } = {}) {
   const { name, type, label, values } = column;
   const texts = values.map((_, i) => entryText(column, i).trim());
   const refuse = (why) => new SampleError("INVALID_ORDER", `${name} ${why}`, { column: name });
   const by = (compare) => ({ rows: values.map((_, i) => i).sort((a, b) => compare(a, b) || a - b), equal: (a, b) => compare(a, b) === 0 });
   const natural = new Intl.Collator("en", { numeric: true }).compare;
-  const sizes = numbers ?? (type === "number" ? values : texts.map((text) => (NUMBER.test(text) ? Number(text) : NaN)));
+  const numberIn = (text) => (NUMBER.test(text) ? Number(text) : NaN);
+  const sizes = typed?.values ?? (type === "number" ? values : texts.map((text) => numberIn(comma ? text.replace(",", ".") : text)));
   const byValue = (list) => by((a, b) => sign(list[a], list[b]));
-  if (as === "label") {
-    const labels = values.map((_, i) => entryLabel(column, i));
+  if (as === "label" && type !== "time") {
+    // A number does not know how it was written (1.10 is 1.1), and neither do groups made of numbers: the text of the column does.
+    const numbers = type === "number" ? column : typed && texts.every((text, i) => text === String(sizes[i])) ? typed : null;
+    if (numbers && !numbers.text && !sizes.every(Number.isInteger)) throw refuse('holds numbers, and 1.10 as a number is 1.1, so they cannot be put in order as labels: give the column as text (in a workbook: cells formatted as text), or orderAs: "number".');
+    const labels = numbers?.text ?? texts;
     return by((a, b) => natural(labels[a], labels[b]));
   }
   if (as === "number" || (as === undefined && type === "number" && !label)) {
@@ -103,11 +112,11 @@ export function orderOf(column, as, ids, numbers) {
     if (k < 0) return order;
     throw refuse(`holds labels, and ${quoted(texts[order.rows[k - 1]])} and ${quoted(texts[order.rows[k]])} do not stand alike as labels and as numbers: give orderAs: "label" (1.9 before 1.10) or "number" (1.10 before 1.9).`);
   }
-  throw refuse(`is text, such as ${quoted(texts[0])}, which has no order of its own: give orderAs: "label" if these are names (S2 before S10); write times as 2026-01-31 14:05, and amounts as numbers in one unit.`);
+  throw refuse(`is text, such as ${quoted(texts[0])}, which has no order of its own. Days and times are written as 2026-01-31 14:05 (withSamples() can put such a column in its place), amounts as numbers in one unit; names go by orderAs: "label" (S2 before S10).`);
 }
 
 const frozenColumn = ({ name, type, unit, values, text, zone }) =>
-  Object.freeze({ name, type, unit, values: Object.freeze(values), ...(type === "time" ? { text: Object.freeze(text), zone } : {}) });
+  Object.freeze({ name, type, unit, values: Object.freeze(values), ...(text && type !== "text" ? { text: Object.freeze(text) } : {}), ...(type === "time" ? { zone } : {}) });
 
 export class SampleTable {
   /** ids: one per row; columns: as frozenColumn gives them (patworks.js makes tables with sampleTable()). */
@@ -170,14 +179,14 @@ function checkedColumn(given, rows, k) {
   }
   if (!TYPES.includes(type)) throw refuse(`type must be "number", "text" or "time".`);
   if (type === "number") {
-    return frozenColumn({
-      name, type, unit,
-      values: values.map((v, i) => {
-        if (isMissing(v)) return NaN;
-        if (typeof v !== "number" && typeof v !== "boolean") throw refuse(`${typeof v === "string" ? JSON.stringify(v) : `a ${typeof v}`} is not a number.`, i);
-        return Number(v);
-      }),
+    const numbers = values.map((v, i) => {
+      if (isMissing(v)) return NaN;
+      if (typeof v !== "number" && typeof v !== "boolean") throw refuse(`${typeof v === "string" ? JSON.stringify(v) : `a ${typeof v}`} is not a number.`, i);
+      return Number(v);
     });
+    // How they were written, unless a script has changed the numbers since.
+    const says = isList(given.text) && given.text.length === rows && numbers.every((v, i) => (Number.isNaN(v) ? given.text[i] === "" : given.text[i] !== "" && Number(given.text[i]) === v));
+    return frozenColumn({ name, type, unit, values: numbers, ...(says ? { text: Array.from(given.text) } : {}) });
   }
   if (type === "text") {
     return frozenColumn({
@@ -310,7 +319,11 @@ export function joined(given, key, own, ids, theirs = null) {
   for (let i = 0; i < rows; i++) {
     const value = entry(there, i);
     if (value === "") continue;
-    if (at.has(value)) refuse("DUPLICATE_KEY", `The table has "${written(there, i)}" twice in ${names[places[0]]}; each key may occur once.`, { column: names[places[0]], key: written(there, i), id: "patworks:data:DuplicateKey" });
+    if (at.has(value)) {
+      const [first, second] = [at.get(value), i].map((row) => quoted((there.cells?.[row] ?? writtenText(there, row)).trim()));
+      const where = `${names[places[0]]} (rows ${at.get(value) + 1} and ${i + 1}${cells ? " below the header" : ""})`;
+      refuse("DUPLICATE_KEY", `The table has ${first === second ? `${first} twice in ${where}` : `${first} and ${second}, which are one key, in ${where}`}; each key may occur once.`, { column: names[places[0]], key: written(there, i), id: "patworks:data:DuplicateKey" });
+    }
     at.set(value, i);
   }
   // The same text always matches, also of times that a script gave other words for.
@@ -345,12 +358,13 @@ export function stackTables(parts, ids) {
     const kinds = new Set(filled.map((column) => column.type + (column.zone ?? "")));
     const { type, zone } = kinds.size > 1 ? { type: "text" } : (filled[0] ?? present[0]);
     const values = [];
-    const text = [];
+    // (Numbers with decimals that do not say how they were written leave none for the others.)
+    const text = type === "time" || (type === "number" && present.some((column) => column.text) && present.every((column) => column.text || column.values.every((v) => isMissing(v) || Number.isInteger(v)))) ? [] : null;
     for (const { column, rows } of pieces) {
       for (let i = 0; i < rows; i++) {
         const missing = !column || isMissing(column.values[i]);
-        values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? entryText(column, i) : column.values[i]);
-        if (type === "time") text.push(missing ? "" : column.text[i]);
+        values.push(missing ? (type === "text" ? null : NaN) : type === "text" ? writtenText(column, i) : column.values[i]);
+        text?.push(missing ? "" : writtenText(column, i));
       }
     }
     return frozenColumn({ name, type, unit: units[0] ?? "", values, text, zone });

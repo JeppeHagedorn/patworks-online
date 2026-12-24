@@ -143,8 +143,9 @@ export function readTidyTable(text, options = {}) {
  * The same from rows already split: [{ cells, line }] (the header first),
  * every cell text. `mark` fixes the decimal mark (a workbook's cells,
  * readWorkbook: "."); otherwise it is decided as for a CSV file of `delimiter`.
+ * `booleans` and `decimals` are readWorkbook's.
  */
-export function tidyTable(rows, delimiter, options = {}, fixedMark = null, booleans = null) {
+export function tidyTable(rows, delimiter, options = {}, fixedMark = null, booleans = null, decimals = null) {
   if (rows.length < 2) fail("INVALID_CSV", "There must be a header row and at least one more row.");
   const header = rows[0].cells.map((h) => h.trim());
   const body = rows.slice(1);
@@ -318,7 +319,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
     return { file: options.name ?? null, index: i + 1, inFile: n, line, samples };
   });
   // The column read as the roles is not kept a second time when it is called "role".
-  const { samples, notes } = readSampleColumns(metadata.filter((name) => !(name === "role" && name === roleName)).map((name) => ({ name, grouped: name === groupName, cells: body.map(({ cells }) => cells[position.get(name)]) })), markSeen ? mark : null);
+  const { samples, notes } = readSampleColumns(metadata.filter((name) => !(name === "role" && name === roleName)).map((name) => ({ name, grouped: name === groupName, unwritten: decimals?.has(position.get(name)), cells: body.map(({ cells }) => cells[position.get(name)]) })), markSeen ? mark : null);
   if (written) samples.unshift({ name: "SampleID", type: "text", unit: "", values: written.map((id) => id.normalize("NFC")) });
   return {
     name: options.name ?? "imported",
@@ -798,6 +799,7 @@ const MAX_COLUMN = 16384;
 function worksheetCells(xml, strings, styles, date1904) {
   const rows = new Map();
   const booleans = new Map(); // column -> rows holding TRUE or FALSE
+  const decimals = new Set(); // columns with a number cell such as 1.1, which may have been typed as 1.10
   let first = Infinity;
   let last = 0;
   let ordered = true;
@@ -869,6 +871,7 @@ function worksheetCells(xml, strings, styles, date1904) {
         const value = cellText(cell, strings, styles, date1904);
         if (value !== "") {
           put(cell.row, cell.column, value);
+          if (cell.type === "n" && value.includes(".")) decimals.add(cell.column);
           if (cell.type === "b") {
             if (!booleans.has(cell.column)) booleans.set(cell.column, new Set());
             booleans.get(cell.column).add(cell.row);
@@ -881,7 +884,7 @@ function worksheetCells(xml, strings, styles, date1904) {
       if (field === "v" || (field === "is" && inText)) buffer.push(cdata ? raw : unescapeXml(raw));
     },
   });
-  return { rows, first, last, ordered, booleans };
+  return { rows, first, last, ordered, booleans, decimals };
 }
 
 /** The text of one cell as the table reads it (see the head of this file). */
@@ -918,9 +921,10 @@ function cellText(cell, strings, styles, date1904) {
 
 /**
  * The cells of one sheet of a workbook, as rows of text for tidyTable:
- * { rows: [{ cells, line }], sheet, sheets, firstColumn, date1904, booleans }
+ * { rows: [{ cells, line }], sheet, sheets, firstColumn, date1904, booleans, decimals }
  * (booleans: a Map of a column's position in the cells to the lines where
- * it holds TRUE or FALSE).
+ * it holds TRUE or FALSE; decimals: the Set of the positions with a number
+ * cell that has decimals).
  * `sheet` is a sheet's name (exact, else ignoring case) or its 1-based
  * position among the worksheets; by default the first worksheet.
  */
@@ -1008,7 +1012,8 @@ export async function readWorkbook(bytes, { sheet } = {}) {
   });
   sheetCells.rows.clear();
   const booleans = new Map([...sheetCells.booleans].filter(([, lines]) => lines.size).map(([c, lines]) => [c - first, lines]));
-  return { rows, sheet: chosen.name, sheets: names, firstColumn: width ? first : null, date1904, booleans };
+  const decimals = new Set([...sheetCells.decimals].map((c) => c - first));
+  return { rows, sheet: chosen.name, sheets: names, firstColumn: width ? first : null, date1904, booleans, decimals };
 }
 
 /** Does this look like a zip archive (an .xlsx workbook) rather than text? */

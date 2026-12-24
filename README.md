@@ -5140,8 +5140,9 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   every entry is a date or a date and time as `2026-01-31 14:05`, all with a
   time zone or all without; otherwise `text`, `31/01/2026` included. Empty,
   `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
-  text. A time is milliseconds, with the entry as written in `text`. One
-  without a zone is a clock reading, never converted; `source.notes` says so
+  text. A time is milliseconds. Times, and numbers with decimals, also keep the
+  entries as the file has them, in `text` (`1.10`, which as a number is 1.1).
+  A time without a zone is a clock reading, never converted; `source.notes` says so
   when a column mixes both and is therefore text, and when two entries of a
   number column (lots `1.1` and `1.10`) are one number.
 - **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`. It
@@ -5165,6 +5166,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
   per-batch scores read. The groups that were there stay as a column. Two
   entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
+  Groups made of a number column are its numbers (lot `1.10` is `1.1`): read
+  lots with `{ group: "Lot" }`, which keeps them as written.
   Groups are text, so `bootstrapPLS` and other methods that go through them in
   order take `"10"` before `"2"`; the name of a number column goes by value,
   and the same seed then draws other rows.
@@ -5191,15 +5194,27 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   | times (`2026-01-31 14:05`, as read) | by the moment |
   | numbers, not the groups or classes | by value |
   | groups and classes, times throughout | by the moment |
-  | groups and classes, numbers throughout | in order when every two stand alike as labels and by value (8, 9, 10); otherwise refused, naming two (1.9 and 1.10; 0.5 and 0.25) |
+  | groups and classes, numbers throughout (with the file's decimal mark) | in order when every two stand alike as labels and by value (8, 9, 10); otherwise refused, naming two (1.9 and 1.10; 0.5 and 0.25) |
   | text | refused |
 
   `orderAs: "label"` is the order of names: `S2` before `S10`, `1.9` before
-  `1.10`. `"number"` goes by value and `"time"` by the moment; an entry that is
-  none is refused, naming the row. Numbers have a decimal point, no unit and no
-  marks between thousands. Dates such as `31/01/2026`, `Jan 2026` or `Q4 2025`
-  have no order here: write `2026-01-31`. Days or months stored as numbers
-  (281125; 12.2025) go by value, which is not their order in time.
+  `1.10`; times go by the moment there too. A lot column without `{ group }` is
+  numbers, which go by value (`1.10` before `1.9`) unless you say `"label"`;
+  then they go as the file has them. Where that is not known, `"label"` is
+  refused: a script gave the numbers, or Excel holds them (it stores a typed
+  `1.10` as 1.1; format the cells as text). `"number"` goes by value and
+  `"time"` by the moment; an entry that is none is refused, naming the row.
+  Numbers have no unit and no marks between thousands, and a decimal point, or
+  a comma where the spectra of the file have one. Days or months stored as
+  numbers (281125; 12.2025) go by value, which is not their order in time.
+- **Dates such as `31/01/2026`**, `Jan 2026` or `Q4 2025` are text without an
+  order here, and as labels they would stand wrongly. Make times of them:
+
+  ```js
+  const iso = (text) => text?.replace(/^(\d+)\/(\d+)\/(\d+)$/, (_, d, m, y) => `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`);
+  const dated = data.withSamples([{ name: "Day", type: "time", values: data.column("Day").values.map(iso) }], { replace: true });
+  ```
+
 - **`data.join(table, { key: "id" })`** adds the columns of a table whose key
   column has this dataset's entries: another dataset (its `samples`, groups
   and classes), `{ columns }`, or the text of a CSV file. Times match by the
@@ -5209,7 +5224,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   to be told apart as `1.1` and `1.10` are read with `{ group: "Lot" }` in both
   files. `source.notes` says when they are text on one side and numbers on the
   other. Rows without a match get missing entries, and `source.notes` names
-  them. A key twice in the table is `DUPLICATE_KEY`.
+  them. A key twice in the table is `DUPLICATE_KEY`, naming the two rows and
+  how each is written.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
   of a list, or for which a function `(value, { id, position, text })` is true.
   No row is `EMPTY`: a dataset has at least one.
@@ -5231,7 +5247,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
   that would read as another column, with or without its unit, gets a new name
   (`Batch_1`), unless it
-  is the column the groups or classes came from, which is written once. Without
+  is the column the groups or classes came from, which is written once. Numbers
+  with decimals are written as the file had them (`1.10`). Without
   the option the file is as before.
 - The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
   leaves it out, so that no row gets another row's entries, and everything in

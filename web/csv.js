@@ -577,24 +577,26 @@ const isoTime = (text) => readTime(text)?.at ?? NaN;
 // per column, over the cells that are not missing (empty, NA, NaN, N/A):
 //   text    if a cell is a whole number with a leading zero or of more than
 //           15 digits: a code, which a number would change
-//   number  if every cell is a number with the file's decimal mark
+//   number  if every cell is a number with the file's decimal mark; one with
+//           decimals keeps how they were written ("1.10"), with a point
 //   time    if every cell is a date, or date and time, as readTime reads
 //           them, all with a zone or all without
 //   text    otherwise (31/01/2026 too: day and month cannot be told apart)
 // A column without any entry is a number column.
 const CODE = /^[+-]?(0\d+|\d{16,})$/;
 
-function sampleColumn(name, cells, mark) {
+function sampleColumn(name, cells, mark, unwritten) {
   const text = cells.map((cell) => cell.trim());
   const present = text.filter((cell) => !MISSING.test(cell));
   const column = { name, unit: nameAndUnit(name).unit };
   if (!present.some((cell) => CODE.test(cell))) {
     const values = text.map(numberParser(mark));
     if (!values.includes(undefined)) {
-      const written = new Map();
-      const twice = values.findIndex((v, i) => !Number.isNaN(v) && (written.get(v) ?? written.set(v, text[i]).get(v)) !== text[i]);
-      const note = twice < 0 ? undefined : `${name} is read as numbers, so "${written.get(values[twice])}" and "${text[twice]}" are one entry; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").`;
-      return { column: { ...column, type: "number", values }, note };
+      const first = new Map();
+      const twice = values.findIndex((v, i) => !Number.isNaN(v) && (first.get(v) ?? first.set(v, text[i]).get(v)) !== text[i]);
+      const note = twice < 0 ? undefined : `${name} is read as numbers, so "${first.get(values[twice])}" and "${text[twice]}" are one entry; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").`;
+      const written = unwritten || values.every((v) => Number.isNaN(v) || Number.isInteger(v)) ? {} : { text: text.map((cell) => (MISSING.test(cell) ? "" : cell.replace(",", "."))) };
+      return { column: { ...column, type: "number", values, ...written }, note };
     }
     const times = text.map((cell) => (MISSING.test(cell) ? null : readTime(cell)));
     if (times.filter(Boolean).length === present.length) {
@@ -616,9 +618,10 @@ export function freeName(name, taken) {
 }
 
 /**
- * Columns [{ name, cells, grouped }] as columns of a sample table, and notes
- * on what is not as it seems (`grouped`: the labels of this column are the
- * dataset's groups already, as they are written). `mark` is the file's decimal mark, null when its
+ * Columns [{ name, cells, grouped, unwritten }] as columns of a sample table,
+ * and notes on what is not as it seems (`grouped`: the labels of this column
+ * are the dataset's groups already, as they are written; `unwritten`: its
+ * numbers come from a workbook, which does not say how they were written). `mark` is the file's decimal mark, null when its
  * spectra and responses show none: these columns then decide it. A column
  * called id or role, which every row has of its own, gets another name.
  */
@@ -631,7 +634,7 @@ export function sampleColumns(columns, mark) {
   for (const { name } of columns) if (name !== "id" && name !== "role") taken.add(name.normalize("NFC"));
   const seen = new Set();
   const notes = [];
-  const samples = columns.map(({ name: header, cells, grouped }) => {
+  const samples = columns.map(({ name: header, cells, grouped, unwritten }) => {
     let name = header.normalize("NFC");
     if (name === "id" || name === "role" || seen.has(name)) {
       name = freeName(name, taken);
@@ -639,7 +642,7 @@ export function sampleColumns(columns, mark) {
       notes.push(`The column "${header}" is kept as "${name}".`);
     }
     seen.add(name);
-    const { column, note } = sampleColumn(name, cells, mark);
+    const { column, note } = sampleColumn(name, cells, mark, unwritten);
     if (note && !(grouped && column.type === "number")) notes.push(note);
     return column;
   });

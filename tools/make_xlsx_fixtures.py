@@ -591,6 +591,14 @@ rows_xml = ('<row><c t="inlineStr"><is><t>SampleID</t></is></c><c t="inlineStr">
 write_bytes("bare.xlsx", zip_bytes(package(sheet(rows_xml))))
 ok("no styles and no shared strings", "bare.xlsx", {}, reference("bare.xlsx"), {"axis": [7.5, 8.5], "X": [[1.0, 2.0]], "ids": ["q"]})
 
+# Lots typed as numbers (1.10 is then 1.1, as Excel stores it) and as text: check_samples.mjs puts them in order.
+lots = [("1.10", 1.1), ("1.8", 1.8), ("1.11", 1.11), ("1.9", 1.9)]
+text = lambda t: f'<c t="inlineStr"><is><t>{t}</t></is></c>'
+rows_xml = "<row>" + "".join(map(text, ("SampleID", "Lot", "Typed", "7.5", "8.5"))) + "</row>"
+rows_xml += "".join(f"<row>{text(f'lot {t}')}{text(t)}<c><v>{v}</v></c><c><v>{i}</v></c><c><v>2</v></c></row>" for i, (t, v) in enumerate(lots))
+write_bytes("lots.xlsx", zip_bytes(package(sheet(rows_xml))))
+ok("lots as text and as numbers", "lots.xlsx", {}, reference("lots.xlsx"), {"axis": [7.5, 8.5], "X": [[float(i), 2.0] for i in range(4)], "ids": [f"lot {t}" for t, _ in lots]})
+
 # ----------------------------------------------------- not workbooks
 
 good = (OUT / "bare.xlsx").read_bytes()

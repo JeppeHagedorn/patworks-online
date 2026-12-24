@@ -19,7 +19,7 @@
 | method | "joint" counts for several responses; the same as "marginal" for one | | "marginal" |
 | calibrationFraction | Share of the calibration samples set aside to set the width | | 0.25; more with few samples |
 | seed | Which samples are set aside | | 2300 |
-| groups | Keeps the scans of a batch together: true for the batches of the data, the name of another column of the samples, or a label for each sample | | true when samples were scanned more than once |
+| groups | Keeps the scans of a batch together: true for the batches of the data, or the name of another column of the samples | | true when samples were scanned more than once |
 
 <!-- expect: \d+ (samples|batches) set the width: every prediction \+- \d+\.\d{3} at \d+ % coverage -->
 ```js

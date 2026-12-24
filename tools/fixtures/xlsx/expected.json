@@ -1038,6 +1038,80 @@
    }
   },
   {
+   "name": "lots as text and as numbers",
+   "file": "lots.xlsx",
+   "options": {},
+   "expect": {
+    "ids": [
+     "lot 1.10",
+     "lot 1.8",
+     "lot 1.11",
+     "lot 1.9"
+    ],
+    "axis": [
+     7.5,
+     8.5
+    ],
+    "X": [
+     [
+      0.0,
+      2.0
+     ],
+     [
+      1.0,
+      2.0
+     ],
+     [
+      2.0,
+      2.0
+     ],
+     [
+      3.0,
+      2.0
+     ]
+    ],
+    "y": [
+     null,
+     null,
+     null,
+     null
+    ],
+    "samples": [
+     {
+      "Lot": 1.1,
+      "Typed": 1.1
+     },
+     {
+      "Lot": 1.8,
+      "Typed": 1.8
+     },
+     {
+      "Lot": 1.11,
+      "Typed": 1.11
+     },
+     {
+      "Lot": 1.9,
+      "Typed": 1.9
+     }
+    ],
+    "sheet": "Data",
+    "lines": [
+     2,
+     3,
+     4,
+     5
+    ],
+    "workbook": {
+     "sheet": "Data",
+     "sheets": [
+      "Data"
+     ],
+     "firstColumn": 1,
+     "date1904": false
+    }
+   }
+  },
+  {
    "name": "a part whose CRC-32 is wrong",
    "file": "bad_crc.xlsx",
    "options": {},

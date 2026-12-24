@@ -26,7 +26,7 @@
 
 import init, * as engine from "./pkg/patworks_wasm.js";
 import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
-import { ORDERS, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
+import { ORDERS, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns, writtenText } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -513,7 +513,8 @@ export class Dataset {
    * The rows in the order of the column `name`: numbers by value, times by
    * the moment, equal entries as they stand. Text and labels say what they
    * are: { orderAs: "number", "time" or "label" (S2 before S10) }, or they
-   * are INVALID_ORDER.
+   * are INVALID_ORDER. Lots 1.9 and 1.10 that were read as numbers need
+   * "label" too: as numbers, 1.10 comes first.
    */
   sortBy(name, options = {}) {
     onlyOptions("sortBy()", options, ["orderAs"]);
@@ -995,7 +996,7 @@ export const datasets = {
     const taken = new Set(["id", "role", ...fixed].flatMap((name) => [name.toLowerCase(), bare(name)]));
     // (The column the groups or the classes were read from is there already.)
     const labels = labelColumns(dataset);
-    const again = (column) => fixed.includes(column.name) && labels.some(({ name, values }) => name === column.name && values.every((label, i) => String(label) === entryText(column, i)));
+    const again = (column) => fixed.includes(column.name) && labels.some(({ name, values }) => name === column.name && values.every((label, i) => String(label) === writtenText(column, i)));
     const samples = options.samples && dataset.samples ? dataset.samples.columns.filter((column) => !again(column)) : [];
     const names = samples.map(({ name }) => name);
     const sampleHeader = names.map((name) => {
@@ -1012,7 +1013,7 @@ export const datasets = {
       const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
       const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
       const y = cell(dataset.y[i]);
-      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(entryText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(writtenText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
     }
     return lines.join("\n") + "\n";
   },
@@ -11351,10 +11352,11 @@ function rowOrder(dataset, name, orderAs) {
   if (orderAs !== undefined && !ORDERS.includes(orderAs)) throw new PatworksError("INVALID_OPTION", `orderAs must be "number", "time" or "label"; got ${shown(orderAs)}.`);
   const column = keyColumn(dataset, name);
   requireEntries(dataset, column);
-  // Labels of a file with decimal commas: its table holds their values.
-  const typed = column.label && tableColumn(dataset, name);
-  const numbers = typed?.type === "number" && column.values.every((value, i) => Number(String(value).replace(",", ".")) === typed.values[i]) ? typed.values : undefined;
-  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, numbers));
+  // Labels that are numbers: the table may hold their values, and the file says whether they have a decimal comma.
+  const there = column.label && tableColumn(dataset, name);
+  const typed = there?.type === "number" && column.values.every((value, i) => Number(String(value).replace(",", ".")) === there.values[i]) ? there : undefined;
+  const comma = [dataset.source, dataset.source?.references].some((source) => source?.decimalMark === ",");
+  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, { typed, comma }));
   const warnings = (splits) => {
     const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (equal(trainIndices.at(-1), testIndices[0]) ? [{ k, text: [...new Set([trainIndices.at(-1), testIndices[0]].map((row) => entryText(column, row)))].join(", ") }] : []));
     if (!tied.length) return [];
@@ -11446,7 +11448,8 @@ function splitDesign(design, n) {
  *                   dataset as given. Not in PATworks.
  *   orderAs         what the entries of that column are: "number", "time" or
  *                   "label" (names: run 2 before run 10). Text needs it, and
- *                   so do lots such as 1.9 and 1.10.
+ *                   so do lots such as 1.9 and 1.10, which otherwise go by
+ *                   value or are refused.
  * Returns { method, numFolds (the folds drawn per repeat; null for
  * "holdout"), seed, splits: [{ trainIndices, testIndices,
  * gapIndices? ("group-time"), repeat?, fold? (numRepeats > 1) }],
@@ -24600,8 +24603,8 @@ function workbookInput(method, input, options) {
 }
 
 /** A tidy table's Dataset from its rows (fromTable's, from a workbook's sheet or a text). */
-function tidyDataset(rows, delimiter, options, mark, extra, booleans = null) {
-  const fields = tidyTable(rows, delimiter, { ...options, group: options.group ?? null }, mark, booleans);
+function tidyDataset(rows, delimiter, options, mark, extra, { booleans, decimals } = {}) {
+  const fields = tidyTable(rows, delimiter, { ...options, group: options.group ?? null }, mark, booleans, decimals);
   checkTableAxis(fields);
   return new Dataset({ ...fields, source: { ...fields.source, ...extra } });
 }
@@ -24672,7 +24675,7 @@ Object.assign(datasets, {
       return tidyDataset(book.rows, null, { ...tableOptions, ...(name !== null ? { name } : {}) }, ".", {
         delimiter: null,
         workbook: { sheet: book.sheet, sheets: book.sheets, firstColumn: book.firstColumn, date1904: book.date1904 },
-      }, book.booleans);
+      }, book);
     } catch (error) {
       throw readerError(error, "fromXLSX");
     }
@@ -24763,11 +24766,10 @@ Object.assign(datasets, {
         let delimiter = null;
         let mark = null;
         let workbook = null;
-        let booleans = null;
+        let book;
         if (isZip(raw) || /\.xl(s[xm]?)$/i.test(name ?? "")) {
-          const book = await readWorkbook(raw, { sheet: options.sheet });
+          book = await readWorkbook(raw, { sheet: options.sheet });
           rows = book.rows;
-          booleans = book.booleans;
           mark = ".";
           workbook = { sheet: book.sheet, sheets: book.sheets, firstColumn: book.firstColumn, date1904: book.date1904 };
         } else {
@@ -24791,9 +24793,9 @@ Object.assign(datasets, {
           reader = numbers.some(Boolean) && !numbers.every(Boolean) ? "table" : "text";
         }
         if (reader === "table") {
-          dataset = tidyDataset(rows, delimiter, named, mark, { delimiter, ...(workbook ? { workbook } : {}) }, booleans);
+          dataset = tidyDataset(rows, delimiter, named, mark, { delimiter, ...(workbook ? { workbook } : {}) }, book);
         } else {
-          const matrix = plainTableMatrix(rows, delimiter, mark, booleans);
+          const matrix = plainTableMatrix(rows, delimiter, mark, book?.booleans);
           dataset = new Dataset({
             name: name ?? "imported",
             axis: Float64Array.from({ length: matrix.columns }, (_, k) => k + 1),

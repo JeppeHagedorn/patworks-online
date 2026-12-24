@@ -459,19 +459,63 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
     ["number", ["0.5", "0.25", ".125", "1e-3"], ["1e-3", ".125", "0.25", "0.5"]], ["number", ["1.9", "1.11", "1.10"], ["1.10", "1.11", "1.9"]], ["number", ["-5", "-10", "+3"], ["-10", "-5", "+3"]], ["number", ["2.0", "2", "1"], ["1", "2.0", "2"]],
     ["time", ["2026-01-31T15:00", "2026-01-31 14:00", "2026-01-31"], ["2026-01-31", "2026-01-31 14:00", "2026-01-31T15:00"]], ["time", ["2026-01-31T15:30+01:00", "2026-01-31T14:00Z"], ["2026-01-31T14:00Z", "2026-01-31T15:30+01:00"]], ["time", ["2026-01-31T14:05", "2026-01-31 14:05", "2026-01-30"], ["2026-01-30", "2026-01-31T14:05", "2026-01-31 14:05"]],
   ]) same(`{ orderAs: "${orderAs}" }: ${want.join(", ")}`, both(values, { orderAs }), [want, want]);
-  same("... of the types a column has", [five.sortBy("Run", { orderAs: "label" }).ids, made([[1, 2], [3, 4], [5, 6]], { samples: [{ name: "N", values: [1.9, 1.11, 1.2] }] }).sortBy("N", { orderAs: "label" }).ids], [["S1", "S2", "S3", "S4", "S5"], ["S3", "S1", "S2"]]);
+  same("... of the types a column has", [five.sortBy("Run", { orderAs: "label" }).ids, made([[1, 2], [3, 4], [5, 6]], { samples: [{ name: "N", values: [10, 9, -1] }] }).sortBy("N", { orderAs: "label" }).ids], [["S1", "S2", "S3", "S4", "S5"], ["S3", "S2", "S1"]]);
   for (const [orderAs, values, ...words] of [
     ["number", ["1", "2", "not noted"], '"not noted" (S3) is no number'], ["number", ["1", "2 h"], '"2 h" (S2)', "without a unit"], ["number", ["1,200", "900"], '"1,200" (S1)'], ["number", ["2026-01-31", "2026-02-01"], '"2026-01-31" (S1) is no number'], ["number", ["x", "1"], '"x" (S1)'],
     ["time", ["2026-01-31", "31/01/2026"], '"31/01/2026" (S2) is no time', "2026-01-31 14:05"], ["time", ["2026-01-31", "2026-02-30"], '"2026-02-30" (S2)'], ["time", ["2026-01-31T14:05Z", "2026-01-31 14:05"], '"2026-01-31T14:05Z" (S1)', '"2026-01-31 14:05" (S2)', "time zone"], ["time", ["20260131", "20260201"], '"20260131" (S1)'],
   ]) for (const d of [inColumn(values), asGroups(values)]) refused(`{ orderAs: "${orderAs}" } of ${values.join(", ")}${d.groups ? " as groups" : ""}: the row is named`, () => d.sortBy("When", { orderAs }), "INVALID_ORDER", ...words);
   refused("... a number column as times", () => five.withSamples([{ name: "Day", values: [20260131, 20260201, 1, 2, 3] }]).sortBy("Day", { orderAs: "time" }), "INVALID_ORDER", '"20260131" (S1) is no time');
   same("days stored as numbers go by value", [inColumn(["a", "b", "c"]).withSamples([{ name: "Day", values: [281125, 50126, 151225] }]).sortBy("Day").column("Day").values, shownIn(asGroups(["31012026", "15022026"]))], [[50126, 151225, 281125], ["15022026", "31012026"]]);
+  // Lots that were read as numbers: as labels they go as the file has them, 1.10 after 1.9.
+  const given = ["1.9", "1.10", "1.8", "1.11"], inOrder = ["1.8", "1.9", "1.10", "1.11"];
+  const lotsIn = (list, mark = ",", point = ".") => `SampleID,Lot,Op,1,2\n${list.map((lot, i) => `${lot},${lot},${"kl"[i % 2]},0.${i + 1},2`).join("\n")}\n`.replaceAll(",", mark).replaceAll(".", point);
+  const numbered = pw.datasets.fromTable(lotsIn(given));
+  const asLots = (d, name = "Lot") => d.sortBy(name, { orderAs: "label" }).ids.map((id) => id.replace(",", "."));
+  const lotCopies = {
+    "a column of numbers": numbered,
+    "withGroups()": numbered.withGroups("Lot"),
+    "read as the groups": pw.datasets.fromTable(lotsIn(given), { group: "Lot" }),
+    "a file with decimal commas": pw.datasets.fromTable(lotsIn(given, ";", ",")),
+    "... and withGroups()": pw.datasets.fromTable(lotsIn(given, ";", ",")).withGroups("Lot"),
+    "fromCSV({ samples: true })": pw.datasets.fromCSV(lotsIn(given).replace("SampleID,Lot", "id,Charge"), { response: "Charge" }).join(lotsIn(given).replace("SampleID", "id")),
+    "after take() and other groups": pw.datasets.fromTable(lotsIn(given)).take([3, 2, 1, 0]).withGroups("Op").withGroups("Lot"),
+    "a stack": pw.datasets.stack([numbered.take([0, 1]), numbered.take([2, 3])]),
+    "a stack with whole numbers": pw.datasets.stack([numbered, pw.datasets.fromTable("SampleID,Lot,1,2\n2,2,1,2\n10,10,1,2\n")]),
+    "a stack with text": pw.datasets.stack([numbered, pw.datasets.fromTable("SampleID,Lot,1,2\n1.12b,1.12b,1,2\n")]),
+    "their JSON": new pw.Dataset({ ...numbered, samples: JSON.parse(JSON.stringify(numbered.samples)) }),
+    "a CSV file of them": pw.datasets.fromTable(pw.datasets.toCSV(new pw.Dataset({ ...numbered, samples: numbered.samples }), { samples: true }), { sampleId: "id", metadata: ["Lot"] }),
+    "a CSV file of a file with commas": pw.datasets.fromTable(pw.datasets.toCSV(pw.datasets.fromTable(lotsIn(given, ";", ",")), { samples: true }), { sampleId: "id", metadata: ["Lot"] }),
+  };
+  for (const [what, d] of Object.entries(lotCopies)) same(`{ orderAs: "label" }: lots 1.9, 1.10, 1.8, 1.11, ${what}`, asLots(d).slice(0, 4), inOrder);
+  same("... and the numbers are what they were", [numbered.column("Lot").type, numbered.column("Lot").values, numbered.sortBy("Lot").ids, numbered.withGroups("Lot").groups], ["number", [1.9, 1.1, 1.8, 1.11], ["1.10", "1.11", "1.8", "1.9"], ["1.9", "1.1", "1.8", "1.11"]]);
+  // Where 1.1 may have been 1.10, labels have no order: numbers of a script, or changed by one, and numbers a workbook holds.
+  const typed = made(given.map((_, i) => [i, i]), { samples: [{ name: "Lot", values: given.map(Number) }] });
+  const changed = numbered.withSamples(numbered.samples.columns.map((column) => (column.name === "Lot" ? { ...column, values: column.values.map((v) => v + 1) } : column)), { replace: true });
+  const { fromXLSX, importSpectra } = pw.datasets;
+  const workbook = (name) => ({ name, bytes: new Uint8Array(readFileSync(`${root}tools/fixtures/xlsx/${name}`)) });
+  const [book, bookGroups, bookImport] = [await fromXLSX(workbook("lots.xlsx")), await fromXLSX(workbook("lots.xlsx"), { group: "Typed" }), await importSpectra(workbook("lots.xlsx"))];
+  for (const [what, d, name] of [["numbers of a script", typed, "Lot"], ["... as groups", typed.withGroups("Lot"), "Lot"], ["numbers a script has changed", changed, "Lot"], ["a stack where one part does not know", pw.datasets.stack([numbered, new pw.Dataset({ ...numbered.take([0]), ids: ["x"], samples: [{ name: "Lot", values: [1.7] }] })]), "Lot"], ["numbers of a workbook", book, "Typed"], ["... as groups", book.withGroups("Typed"), "Typed"], ["... read as groups", bookGroups, "Typed"], ["... by importSpectra", bookImport, "Typed"]])
+    refused(`{ orderAs: "label" } of ${what}`, () => d.sortBy(name, { orderAs: "label" }), "INVALID_ORDER", `${name} holds numbers`, "1.10 as a number is 1.1", "as text");
+  same("... lots that are text in the workbook are known", [asLots(book), asLots(book.withGroups("Lot")), asLots(bookImport)], Array(3).fill(inOrder.map((lot) => `lot ${lot}`)));
+  // The same groups by either reader of a file with decimal commas.
+  const commaFile = lotsIn(["1.9", "1.10", "1.11"], ";", ",");
+  const readers = [pw.datasets.fromTable(commaFile, { group: "Lot" }), pw.datasets.fromCSV(commaFile.replace("SampleID", "id"), { group: "Lot", samples: ["Op"] })];
+  same("groups with decimal commas: both readers give the same order", readers.map((d) => ["number", "label"].map((orderAs) => d.sortBy("Lot", { orderAs }).groups)), Array(2).fill([["1,10", "1,11", "1,9"], ["1,9", "1,10", "1,11"]]));
+  for (const d of readers) refused("... and refuse without { orderAs }, naming two", () => d.sortBy("Lot"), "INVALID_ORDER", "holds labels", '"1,9" and "1,10"');
+  // Times are times, whatever orderAs says: with a zone, 14:05Z comes before 14:05:30Z.
+  const zoned = ["2026-01-31T14:05:30Z", "2026-01-31T14:05Z", "2026-01-31T14:30+01:00"];
+  same("{ orderAs: \"label\" } of times with a zone goes by the moment", [asGroups(zoned), asGroups(zoned).withSamples([{ name: "At", type: "time", values: zoned }]).withGroups("At")].map((d) => [undefined, "time", "label"].map((orderAs) => d.sortBy(d.groupName, { orderAs }).ids)), Array(2).fill(Array(3).fill(["S3", "S2", "S1"])));
+  // The lines of README that make times of 31/01/2026.
+  const recipe = /  ```js\n(  const iso = [\s\S]*?)\n  ```/.exec(readFileSync(root + "README.md", "utf8"))?.[1] ?? "const dated = data;";
+  const dated = new Function("data", `${recipe}\nreturn dated;`)(made([[1, 2], [3, 4], [5, 6], [7, 8]]).withSamples([{ name: "Day", values: ["31/01/2026", "1/2/2026", "05/12/2025", null] }]));
+  same("README: days such as 31/01/2026 made into times", [dated.column("Day").type, dated.column("Day").values], ["time", [ms(2026, 0, 31), ms(2026, 1, 1), ms(2025, 11, 5), NaN]]);
+  same("... which then have an order", dated.take([0, 1, 2]).sortBy("Day").ids, ["S3", "S1", "S2"]);
   for (const wrong of ["names", true, null, "Label"]) refused(`orderAs: ${JSON.stringify(wrong)}`, () => five.sortBy("Run", { orderAs: wrong }), "INVALID_OPTION", '"number", "time" or "label"');
   refused("... a misspelled option", () => five.sortBy("Run", { as: "label" }), "INVALID_OPTION", "as");
   }
 
   const table = "Name;T (°C);Seen\nS5;1,5;2026-01-02\nS1;2,5;2026-01-01\nS1 ;;\n";
-  refused("join(): CSV text with a key twice", () => five.join(table), "DUPLICATE_KEY", '"S1" twice in Name');
+  refused("join(): CSV text with a key twice", () => five.join(table), "DUPLICATE_KEY", '"S1" twice in Name (rows 2 and 3 below the header)');
   const text = five.join(table.replace("S1 ;;\n", "\"S2\";;\n"));
   same("... CSV text: headed as ids are, its own decimal mark, times and units", [columnsOf(text).slice(3), text.column("T (°C)").unit], [[{ name: "T (°C)", type: "number", values: [2.5, NaN, NaN, NaN, 1.5] }, { name: "Seen", type: "time", values: [ms(2026, 0, 1), NaN, NaN, NaN, ms(2026, 0, 2)] }], "°C"]);
   same("... rows that are not in the table are said", text.source.notes, ["2 of 5 rows are not in the table joined by id (S3, S4)."]);
@@ -520,7 +564,8 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   }
   same("... words that a script gave for its times", made([[1, 2], [3, 4]]).withSamples([{ name: "Run", type: "time", values: [0, 1000], text: ["start", "later"], zone: "none" }]).join({ columns: [{ name: "Run", values: ["later", "1970-01-01"] }, { name: "B", values: ["x", "y"] }] }, { key: "Run" }).column("B").values, ["y", "x"]);
   same("... classes that are numbers are compared as they are written too", new pw.Dataset({ ...made([[1, 2], [3, 4]]), classes: [2, 3], className: "Run" }).join("Run,B\n2.0,x\n3,y\n", { key: "Run" }).column("B").values, [null, "y"]);
-  refused("... one moment written twice in the table", () => runsOf("2026-01-31T14:05").join({ columns: [{ name: "Run", values: ["2026-01-31 14:05", "2026-01-31T14:05"] }, { name: "B", values: [1, 2] }] }, { key: "Run" }), "DUPLICATE_KEY", '"2026-01-31T14:05" twice');
+  refused("... one moment written twice in the table", () => runsOf("2026-01-31T14:05").join({ columns: [{ name: "Run", values: ["2026-01-31 14:05", "2026-01-31T14:05"] }, { name: "B", values: [1, 2] }] }, { key: "Run" }), "DUPLICATE_KEY", '"2026-01-31 14:05" and "2026-01-31T14:05", which are one key, in Run (rows 1 and 2)');
+  refused("... one number written twice", () => made([[1, 2]], { samples: [{ name: "K", values: [1] }] }).join("K,B\n2,x\n1,y\n1.0,z\n", { key: "K" }), "DUPLICATE_KEY", '"1" and "1.0", which are one key, in K (rows 2 and 3 below the header)');
   same("... missing entries of a CSV text match nothing, but an id may be NA", [five.join("Code,B\nNA,1\nNA,2\n7,3\n", { key: "Code" }).column("B").values, made([[1, 2], [3, 4]], { ids: ["NA", "K"] }).join("id,B\nK,1\nNA,2\n").column("B").values], [[NaN, 3, NaN, NaN, 3], [2, 1]]);
   refused("... a dataset without information", () => five.join(made([[1, 2]])), "INVALID_OPTION", "no information per sample");
   refused("... other entries under the name of the groups", () => five.join({ columns: [{ name: "id", values: ["S1"] }, { name: "Run", values: ["z"] }] }), "COLUMN_EXISTS", "Run");
