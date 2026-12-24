@@ -3297,7 +3297,7 @@ const refusals = [
   ],
   ["too few calibration rows", [...jcampOnly, { name: "roles.csv", buffer: Buffer.from(["id,role,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i < 5 ? "calibration" : "test"},${i + 0.5}`)].join("\n")) }], /were not opened: there are 5 calibration rows; cross-validation needs at least 6\.$/],
   ["too few points", fixtures.shortSpectra, /^8 JCAMP-DX files and short\.csv were not opened: the spectra have 8 points; the page needs at least 10\.$/],
-  ["a missing reference value", [...jcampOnly, { name: "gap.csv", buffer: Buffer.from(["id,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i === 2 ? "NA" : i}`)].join("\n")) }], /were not opened: 1 row has missing or infinite values \(Sample 03\)\.$/],
+  ["a missing reference value", [...jcampOnly, { name: "gap.csv", buffer: Buffer.from(["id,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i === 2 ? "NA" : i}`)].join("\n")) }], /were not opened: 1 row has no reference value \(Sample 03\)\. The page cannot use it yet\.$/],
   ["a file over 32 MB, before it is read", [{ name: "big.spc", buffer: Buffer.alloc(33e6) }, fixtures.spc[2]], /^big\.spc and fat\.csv were not opened: big\.spc is 33\.0 MB; files may be up to 32 MB\.$/],
   ["two files of one name", [fixtures.jcamp[0], fixtures.jcamp[0], fixtures.jcamp[12]], /were not opened: two of the files are called s01\.jdx\.$/],
   ["only tables", [fixtures.jcamp[12], fixtures.spc[2]], /^fat\.csv and refs\.csv were not opened: open one CSV file of spectra at a time, or instrument files \(JCAMP-DX, SPC, OPUS or MRSpectra\) together with one reference table\.$/],
@@ -4729,7 +4729,7 @@ await broken.close();
   check("prep: an unknown model in a file is ignored as invalid and named", /Ignored as invalid: model/.test(badModel), true);
   // (Version 4 is the card's later steps, a split chosen in the page or PLS-DA; the first version this page does not read is 5.)
   const future = await openIn(reader, "version-5.json", { ...pcrFile, version: 5 });
-  check("prep: a file of a later version is refused", /not a saved analysis of a version this page reads/.test(future), true);
+  check("prep: a file of a later version is refused, and the page says how to open it", future, "version-5.json was saved by a newer version of this page (format 5). Open it with the page online, so that it updates; nothing changed.");
   await reader.context().close();
 
   // The address.
@@ -6073,7 +6073,7 @@ await broken.close();
   delete noClasses.settings.classes;
   // From version 4 on a model this page cannot fit refuses the file: PLS-DA without its classes is not opened.
   check("classes: a PLS-DA file without its classes is refused (nothing changes)", /was not opened: this page cannot read its classes/.test(await openFile(fresh, "no-classes.json", noClasses)), true);
-  check("classes: a file of version 5 is refused", /not a saved analysis of a version this page reads/.test(await openFile(fresh, "v5.json", { ...plsdaFile, version: 5 })), true);
+  check("classes: a file of version 5 is refused", /^v5\.json was saved by a newer version of this page \(format 5\)\. /.test(await openFile(fresh, "v5.json", { ...plsdaFile, version: 5 })), true);
   // PLS-DA or classes in a file of version 1 to 3 (no requires): not a file this page wrote, refused.
   const { requires: _plsdaRequires, ...asV3 } = { ...plsdaFile, version: 3 };
   check(

@@ -99,7 +99,7 @@ async function transfer(job) {
   const ofModel = (error) => {
     throw Object.assign(error, { ofModel: true });
   };
-  const model = await pw.pipeline(...job.steps).fit(cal).catch(ofModel);
+  const model = await pw.pipeline(...job.steps).fit(job.withGaps ? new pw.Dataset({ ...cal, X: job.withGaps }) : cal).catch(ofModel);
   try {
     const transformed = await fittedTransfer.transform(aligned);
     const untransferred = await model.predict(aligned).catch(ofModel);

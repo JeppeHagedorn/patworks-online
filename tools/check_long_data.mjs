@@ -122,7 +122,7 @@ const SHORT = {
     "choices.map(([value, text]) => new Option(text, value))": "the ways to give batches", "rules.map(([value, text]) => new Option(text, value))": "the rules for a number of components",
     "options.map(([value, text]) => new Option(text, value))": "the ways to give classes",
     "Array.from({ length: state.recipe?.model.components ?? MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1)))": "numbers of components",
-    'recipe.words.map((text) => line("li", { textContent: text }))': "the steps of a recipe", '(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : [])': "one line",
+    'recipe.words.map((text) => line("li", { textContent: text }))': "the steps of a recipe", '(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : [])': "one line", '(ofGaps ? [line("p", { className: "hint", textContent: ofGaps })] : [])': "one line",
     "withBatches(header, rows)": "a header and its rows: two lists", args: "the arguments a chart gives",
     '(marks.length ? [" ", short] : [])': "two parts", "(late || again ? [warning()] : [])": "one part",
     "engine.waiting.keys()": "the calls sent to the worker and not answered",

@@ -13,7 +13,7 @@
 // its origin with the workbench and its signed logs.
 
 import { Chart, padded } from "./plot.js";
-import { describePreprocess, isPreprocessToken, preprocessCalls, acceptMinusSign, fitNumberFields } from "./analysis.js";
+import { describePreprocess, isPreprocessToken, preprocessCalls, acceptMinusSign, fitNumberFields, undefinedLimits } from "./analysis.js";
 
 const $ = (id) => document.getElementById(id);
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -139,7 +139,11 @@ function blindStudies() {
       splits.add(base);
     }
   }
-  return { hidden: [...hidden], splits: [...splits], recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")) };
+  // The same file with other columns chosen is a study of its own there (`~read-…`), and here it is that file: hidden while any of
+  // them is. Only now, once the split in use for each is known: a later split of another one, not hidden, would else decide.
+  const withFile = (keys_) => [...new Set([...keys_].flatMap((key) => [key, key.replace(/~read-[0-9a-f]{16}$/, "")]))];
+  // (Not in `recorded`: a record made with other columns does not say that this study was locked here.)
+  return { hidden: withFile(hidden), splits: withFile(splits), recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")) };
 }
 
 // ------------------------------------------------------------------ workers
@@ -1084,7 +1088,7 @@ function calibrationParts(c) {
   const r = c.reproduction;
   if (r) {
     if (r.reproduces) parts.push(`Reproduces ${c.analysisName}: every saved cross-validated prediction agrees (largest difference ${r.maxDifference === 0 ? "0" : r.maxDifference.toExponential(1)}). `);
-    else if (r.comparable) parts.push(strong(`Differs from ${c.analysisName}`, "alarm"), `: the saved cross-validated predictions differ by up to ${sig(r.maxDifference)} (another build, or settings this view cannot represent). `);
+    else if (r.comparable) parts.push(strong(`Differs from ${c.analysisName}`, r.corrected ? "" : "alarm"), `: the saved cross-validated predictions differ by up to ${sig(r.maxDifference)}${r.reason ? `. ${r.reason} ` : " (another build, or settings this view cannot represent). "}`);
     else parts.push(strong(`Not compared with ${c.analysisName}`, "alarm"), `: ${r.why}. `);
   }
   if (c.noChart) parts.push(`${c.noChart} `);
@@ -1366,9 +1370,12 @@ function chartSummaryParts(r) {
     const cusum = firstIndex(c.cusumAlarm);
     parts.push("First EWMA alarm: ", strong(at(ewma), "alarm"), ` (${count(c.ewmaAlarm)} checks beyond the limits). First CUSUM alarm: `, strong(at(cusum), "alarm"), ` (${count(c.cusumAlarm)}). `);
   }
-  parts.push(`T² beyond its limit: ${count(t2)} (first ${at(firstIndex(t2))}); Q beyond its limit: ${count(q)} (first ${at(firstIndex(q))}). `);
+  const has = r.diagnostics.limits;
+  const beyond = [["T²", has.t2, t2], ["Q", has.q, q]].filter(([, limit]) => Number.isFinite(limit)).map(([name, , flags]) => `${name} beyond its limit: ${count(flags)} (first ${at(firstIndex(flags))})`);
+  if (beyond.length) parts.push(`${beyond.join("; ")}. `);
+  for (const why of undefinedLimits(has, { rows: r.calibration.rows, components: r.calibration.settings.lv })) parts.push(`${why} `);
   if (r.stream) parts.push(`The streaming chart, one check at a time, gives ${r.stream.same ? "the same" : "NOT the same"} values and alarms (largest difference ${r.stream.maxDifference === 0 ? "0" : sig(r.stream.maxDifference)}). `);
-  if (reproduces(r.calibration) === false) parts.push(strong(`The calibration does not reproduce ${r.calibration.analysisName}`, "alarm"), " (see above): these charts are of the refitted model.");
+  if (reproduces(r.calibration) === false) parts.push(strong(`The calibration does not reproduce ${r.calibration.analysisName}`, r.calibration.reproduction.corrected ? "" : "alarm"), " (see above): these charts are of the refitted model.");
   return parts;
 }
 
@@ -1399,11 +1406,11 @@ function showChart(r) {
     strong("T²"),
     `: Hotelling T² over the model's ${r.calibration.settings.lv} components; the F limit for a `,
     em("new"),
-    ` sample at ${conf}, A(N² − 1)/(N(N − A)) F⁻¹(c; A, N − A) with N = ${r.calibration.rows} calibration rows: ${sig(L.t2, 5)}.`,
+    ` sample at ${conf}, A(N² − 1)/(N(N − A)) F⁻¹(c; A, N − A) with N = ${r.calibration.rows} calibration rows: ${Number.isFinite(L.t2) ? sig(L.t2, 5) : "undefined for this model"}.`,
   ]);
   items.push([
     strong("Q"),
-    `: squared residual of the preprocessed spectrum off the model; limit at ${conf} by Jackson & Mudholkar from the calibration's own (in-sample) residuals: ${sig(L.q, 5)}${Number.isFinite(L.qChiSquare) ? ` (Box's χ² ${sig(L.qChiSquare, 5)}, calibration percentile ${sig(L.qPercentile, 5)}, not used for the flags)` : ""}. In-sample residuals are smaller than a new spectrum's, so expect more than ${100 - Math.round(r.diagnostics.confidence * 100)} % of an unchanged process beyond it.`,
+    `: squared residual of the preprocessed spectrum off the model; limit at ${conf} by Jackson & Mudholkar from the calibration's own (in-sample) residuals: ${Number.isFinite(L.q) ? sig(L.q, 5) : "undefined for this model"}${Number.isFinite(L.qChiSquare) ? ` (Box's χ² ${sig(L.qChiSquare, 5)}, calibration percentile ${sig(L.qPercentile, 5)}, not used for the flags)` : ""}. In-sample residuals are smaller than a new spectrum's, so expect more than ${100 - Math.round(r.diagnostics.confidence * 100)} % of an unchanged process beyond it.`,
   ]);
   sayList($("chart-limits"), items);
   $("chart-ref-key").hidden = !r.withReferences;

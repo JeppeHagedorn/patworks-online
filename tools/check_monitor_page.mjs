@@ -766,6 +766,8 @@ check("batch: the per-spectrum CSV has one row per spectrum with Q at full preci
     ],
     [true, true],
   );
+  check("analysis: one of a later format is refused, and the view says how to open it", await openRuled("ruled-v6", (f) => (f.version = 6)), "Not fitted: ruled-v6.json was saved by a newer version of this page (format 6). Open it with the page online, so that it updates; nothing changed.");
+  check("analysis: the refusal has words for columns chosen and gaps filled at opening", (await openRuled("ruled-columns", (f) => f.requires.push("column-choice", "filled-gaps"))).split(": it needs ")[1], "the columns chosen when the spectra were opened, its gaps filled.");
   check("analysis: the refusal says what the file needs", /version this view reads: it needs a calibration\/test split chosen in the workbench, PLS-DA, later\.$/.test(await openRuled("ruled-later", (f) => f.requires.push("split", "classes", "later"))), true);
   // The later preprocessing steps (version 4), as Compare's best candidates on beer use them.
   const later = await context.newPage();

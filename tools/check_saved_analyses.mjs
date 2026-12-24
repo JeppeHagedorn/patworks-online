@@ -18,9 +18,9 @@
 // A correction of the engine can change a file's numbers on purpose. Such a
 // file is marked `changed` in index.json with the name of the correction, and
 // CHANGED below holds the numbers it must have afterwards. From the commit
-// that makes the correction on, the page must say that the file differs, keep
-// its settings, and give those numbers; until then the file matches like any
-// other.
+// that makes the correction on, the page must say that the file differs
+// and why (`why`), keep its settings, and give those numbers; until then the
+// file matches like any other. No other file is told a reason.
 //
 //   NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs [--browser=webkit] [name ...]
 //
@@ -35,11 +35,11 @@ import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } 
 const dir = join(root, "tools/fixtures/saved");
 // The set as it stands. It only grows: change this only after adding files
 // (make_saved_analyses.mjs prints the new line), never to a smaller number.
-const SET = { files: 60, digest: "36caf66717b5066c704efee1b33d1390f4125c88f469d86e03a04b683f18838e" };
+const SET = { files: 62, digest: "afdb65c4313e5b1fa3c65fe9db6f80da3206c8fcc96736dde840783a93940d95" };
 // The numbers that a correction changes on purpose, after it; `made`: this engine has the correction.
 const CHANGED = {
   // The last point after a linear baseline is exactly 0, so Autoscale no longer makes its rounding noise a predictor (was 1.1113411103 and 1.2217677910).
-  "linear-autoscale": { made: true, rmsecv: 1.1051564120, rmsep: 1.2146127098 },
+  "linear-autoscale": { made: true, rmsecv: 1.1051564120, rmsep: 1.2146127098, why: "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0." },
 };
 const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
 const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
@@ -117,11 +117,13 @@ for (const { file, study, testSet, changed } of index.files) {
     }
     const [, predictions] = status.match(/: all (\d+) saved (?:class )?predictions match/) ?? [];
     if (corrected) check(`${file}: opens, and the page says that the predictions differ`, /: the predictions differ from the saved ones by up to \d/.test(status) ? [] : status, []);
-    else check(`${file}: opens, and the page finds every saved prediction again (${predictions ?? "none"})`, predictions ? [] : status, []);
+    if (corrected) check(`${file}: ... and why`, status.includes(` ${corrected.why} Saved with build ${saved.app.build}; `) ? [] : status, []);
+    else if (/Older versions|This version treats/.test(status)) check(`${file}: is told no reason for a difference`, status, "");
+    if (!corrected) check(`${file}: opens, and the page finds every saved prediction again (${predictions ?? "none"})`, predictions ? [] : status, []);
     const again = JSON.parse(await saveAnalysis(page));
     // (When a split was applied is a fact about this browser, not about the split.)
     if (saved.split) again.split.appliedAt = saved.split.appliedAt;
-    const parts = ["settings", "split", "batches", "results", "study"].filter((part) => !(corrected && part === "results"));
+    const parts = ["settings", "split", "batches", "gaps", "results", "study"].filter((part) => !(corrected && part === "results"));
     const same = parts.flatMap((part) => (saved[part] === undefined ? [] : differences(saved[part], again[part], part)));
     check(`${file}: saved again, it has the same settings${corrected ? "" : ` and results (${count(saved.results)} numbers)`}`, same.slice(0, 5), []);
     // (The names of its results too: a blind one gains no test result.)

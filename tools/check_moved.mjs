@@ -36,7 +36,6 @@ const PARTS = ["app.js", "page-state.js", "log-entries.js", "records.js", "locke
 const BY_HAND = {
   setBatches: [["({ study, dataset: studyDataset } = undo);", "putStudy(undo.study);\n    putStudyDataset(undo.dataset);"]],
   fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
-  openAnalysisNow: [["({ holding, openedKey, keptCount } = openedBefore);", "putHolding(openedBefore.holding);\n    putOpenedKey(openedBefore.openedKey);\n    putKeptCount(openedBefore.keptCount);"]],
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
   OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
 };
@@ -49,6 +48,62 @@ const SINCE = {
   retryHeldElsewhere: "resolves once it was tried",
   writeOthersAgain: "new: was a part of roomFreed",
   roomFreed: "calls writeOthersAgain for that part",
+  openAnalysisNow: "a file of format 5 or above gets a sentence of its own; the gaps filled here must be those of the file; says why corrected numbers differ",
+  // A file with other columns chosen (`~read-…`) is a study of its own; hidden with some, hidden with all:
+  HIDDEN_HOW: "new: what the log then says",
+  EXPOSURE_KINDS: "has HIDDEN_HOW",
+  seenExposures: "new: the entries that say that test results were seen",
+  testSeen: "asks seenExposures",
+  familySeen: "asks seenExposures",
+  summarised: "asks seenExposures, and keeps a log that says of nothing seen",
+  fileKeyOf: "new",
+  otherReadings: "new",
+  hiddenReadings: "new",
+  fileRecordHidden: "asks the file with other columns too",
+  switchStudy: "a file whose test set is hidden with other columns opens hidden",
+  start: "a script run is logged for the file with other columns too, while they are hidden",
+  // A number that a correction of the engine changed: why
+  update: "says which limit of T² and Q a model does not have; writes the line of the study again (showLede)",
+  openedText: "says so of a model that was locked before the correction",
+  // Spectra with gaps are filled along the spectrum at opening, after a question:
+  withoutGaps: "new: the question, and the filling",
+  gapsText: "new: what was filled, or left to the model, in words",
+  unfit: "tells infinite values, missing reference values and empty spectra apart; gaps are no reason",
+  openSpectra: "asks withoutGaps",
+  openSpectraSet: "asks withoutGaps",
+  ledeOwnGaps: "new",
+  showLede: "new: was a part of setStudyText, and says what was filled, or that the model on screen does it",
+  setStudyText: "calls showLede for that part",
+  // A recipe whose first step fills gaps gets them back, in every route that fits what is on screen:
+  fillsGaps: "new",
+  recipeFillsGaps: "new",
+  withTheirGaps: "new",
+  fitRows: "new",
+  cellsOf: "new",
+  filledCells: "new",
+  studyToFit: "new: was a part of studyMessage, with where the gaps were",
+  studyMessage: "sends studyToFit",
+  analyzeHere: "fits studyToFit",
+  checkedModel: "takes its rows from fitRows, and has the filled ones beside them",
+  transferModel: "takes its test rows from fitRows",
+  diagnosticsHost: "takes its rows from fitRows",
+  gapSource: "new: the filling, in the generated code",
+  OWN_GAPS: "new: what the code says of a recipe that fills them itself",
+  gapsBack: "new: the code that gives rows their gaps back",
+  dataCode: "fills the gaps, or gives them back",
+  recipeGapsText: "new",
+  stepsKey: "has recipeGapsText, which depends on the study",
+  showRecipeSteps: "says that the first step fills the gaps itself, or that a later one finds none",
+  withConfirmation: "the recipe says what was filled",
+  // ... a saved analysis needs them filled again:
+  KNOWN_FEATURES: "has filled-gaps",
+  savedGaps: "new",
+  gapsFileProblem: "new",
+  analysisFile: "has the gaps",
+  // ... and the raw view shows them:
+  gapsOfSpectrum: "new",
+  strokeSpectrum: "breaks the line at a gap",
+  hoverSpectra: "says that a value was filled",
 };
 
 let failures = 0;

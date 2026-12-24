@@ -62,6 +62,113 @@ export function studyFromDataset(dataset) {
   return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test"), groupName: dataset.groups ? (dataset.groupName ?? null) : null };
 }
 
+// ------------------------------------------------------------ spectra with gaps
+
+/**
+ * The gaps (NaN) in the spectra of a dataset, null without any:
+ *   ends      how many points at each end of the axis have no value in any
+ *             spectrum: they are left out, like a smaller window, and what
+ *             follows is of the points that stay
+ *   cells     the position of every gap in X, in order; `count` of them, in
+ *             `spectra` rows
+ *   longest   the longest run in one spectrum: { points, from, to }
+ *   nowhere   the runs of points inside without a value in any spectrum: [from, to]
+ * A spectrum without any value is the caller's to refuse.
+ */
+export function spectraGaps({ X, rows, cols, axis }) {
+  const missing = new Uint32Array(cols);
+  let any = false;
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (Number.isNaN(X[i * cols + j])) any = Boolean(++missing[j]);
+  if (!any) return null;
+  let first = 0;
+  let last = cols;
+  while (first < cols && missing[first] === rows) first++;
+  while (last > first && missing[last - 1] === rows) last--;
+  const width = last - first;
+  const cells = [];
+  let spectra = 0;
+  let longest = null;
+  for (let i = 0; i < rows; i++) {
+    const before = cells.length;
+    for (let j = first; j < last; j++) {
+      if (!Number.isNaN(X[i * cols + j])) continue;
+      const from = j;
+      for (; j < last && Number.isNaN(X[i * cols + j]); j++) cells.push(i * width + j - first);
+      if (j - from > (longest?.points ?? 0)) longest = { points: j - from, from: axis[from], to: axis[j - 1] };
+    }
+    if (cells.length > before) spectra++;
+  }
+  const nowhere = [];
+  for (let j = first; j < last; j++) if (missing[j] === rows) missing[j - 1] === rows && nowhere.length ? (nowhere.at(-1)[1] = axis[j]) : nowhere.push([axis[j], axis[j]]);
+  return { ends: [first, cols - last], cells: Uint32Array.from(cells), count: cells.length, spectra, longest, nowhere };
+}
+
+/**
+ * The runs of points that test spectra have and no calibration spectrum has,
+ * [from, to] each: a model learns there from filled values only. `cells`: the
+ * gaps, as positions in the X of a dataset with these roles, columns and axis.
+ */
+export function onlyInTest({ roles, cols, axis }, cells) {
+  const calibration = roles.map((role) => role === "calibration");
+  const learned = calibration.filter(Boolean).length;
+  const [missing, untested] = [new Uint32Array(cols), new Uint32Array(cols)];
+  for (const at of cells) (calibration[Math.floor(at / cols)] ? missing : untested)[at % cols]++;
+  const only = (j) => missing[j] === learned && untested[j] < roles.length - learned;
+  const runs = [];
+  for (let j = 0; j < cols; j++) if (only(j)) j > 0 && only(j - 1) ? (runs.at(-1)[1] = axis[j]) : runs.push([axis[j], axis[j]]);
+  return runs;
+}
+
+/** A straight line over more points than this may hide a peak. */
+const LONG_GAP = 10;
+/**
+ * What the page says of the gaps of `rows` spectra: `question` (after the
+ * file's name and "has"), `filled`, once they are, and `own`, for a model whose
+ * first step fills them itself. `unit`: of the axis; `untaught`: onlyInTest().
+ */
+export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [] }) {
+  const at = (from, to) => `${[...new Set([from, to])].map((v) => Number(v.toPrecision(8))).join(" to ")}${unit ? ` ${unit}` : ""}`;
+  const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
+  const sides = [ends[0] ? `the first ${ends[0] === 1 ? "point" : points(ends[0])}` : "", ends[1] ? `the last ${ends[1] === 1 ? "point" : points(ends[1])}` : ""].filter(Boolean).join(" and ");
+  const several = ends[0] + ends[1] > 1;
+  const without = (runs, any, where = "") => {
+    const none = runs.map(([from, to]) => at(from, to));
+    return !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; exclude ${none.length > 1 ? "those ranges" : "that range"} under Curation${where} if the model should not use ${none.length > 1 ? "them" : "it"}.`;
+  };
+  const named = (where) => `${without(nowhere, "spectrum", where)}${without(untaught, "calibration spectrum", where)}`;
+  const inside = named("");
+  const gone = sides ? `${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "";
+  const found = `${points(count)} without a value (${count === 1 ? "a gap" : "gaps"}) in ${spectra} ${spectra === 1 ? "spectrum" : "spectra"} ${count === 1 ? "is" : "are"}`;
+  return {
+    question: [
+      ...(count ? [
+        `${points(count)} without a value (${count === 1 ? "a gap" : "gaps"}) in ${spectra} of ${rows} spectra${longest.points > 1 ? `; the longest gap is ${points(longest.points)} (${at(longest.from, longest.to)})` : ""}. `,
+        `${count === 1 ? "It" : "They"} can be filled with a straight line between the neighbouring values of the same spectrum (at its ends: with the nearest value).`,
+        longest.points > LONG_GAP ? " A straight line may hide a peak there." : "",
+        inside,
+        gone && ` ${gone}`,
+      ] : [`no value at ${sides} of the axis in any spectrum. ${several ? "They" : "It"} can be left out, like a smaller window.`]),
+    ].join(""),
+    filled: [count ? `${found} filled with a straight line between the neighbouring values of the same spectrum.${inside}` : "", gone].filter(Boolean).join(" "),
+    own: [`${found} left as in the file: the first step of this model fills the gaps itself, in every fold.${named(" (with a model of the controls, not a recipe)")}`, gone].filter(Boolean).join(" "),
+  };
+}
+
+/** Spectra with their gaps back: a copy of `X` with NaN at the positions `cells`. */
+export function withGaps(X, cells) {
+  const out = Float64Array.from(X);
+  for (const at of cells) out[at] = NaN;
+  return out;
+}
+
+/** The positions `cells` in a dataset's X as those in the parts of its study (studyFromDataset): { cal, test }. */
+export function gapsOfParts({ roles, cols }, cells) {
+  const rows = { calibration: 0, test: 0 };
+  const row = roles.map((role) => rows[role]++);
+  const of = (role) => Uint32Array.from(cells.filter((at) => roles[Math.floor(at / cols)] === role), (at) => row[Math.floor(at / cols)] * cols + (at % cols));
+  return { cal: of("calibration"), test: of("test") };
+}
+
 /**
  * Text from a file (a name, a header, a unit, an id) made safe for a comment
  * in generated code: a line terminator there would end the comment and turn
@@ -1503,6 +1610,67 @@ export function analyze(wasm, study, settings, extra = null, made = null) {
 function noOutliers(n, others) {
   const none = (length) => ({ t2: new Float64Array(length).fill(NaN), q: new Float64Array(length).fill(NaN), dmodx: new Float64Array(length).fill(NaN) });
   return { limits: { t2: NaN, t2Calibration: NaN, q: NaN, qChiSquare: NaN, qPercentile: NaN, dmodx: NaN }, own: none(n), other: none(others) };
+}
+
+/** Why a saved analysis of a later format than 4, the last one that this version reads, does not open; "" for any other file. */
+export const newerFormat = (saved, name) =>
+  saved?.schema === "patworks.analysis" && Number.isSafeInteger(saved.version) && saved.version > 4
+    ? `${name} was saved by a newer version of this page (format ${saved.version}). Open it with the page online, so that it updates; nothing changed.`
+    : "";
+
+// Versions of this page before PATworks 1.2.0's rule for channels that repeat one value left rounding noise where a step gives exactly
+// 0, and a scaler made a predictor of it. When the correction was published, and the engines published last before it (their
+// buildId): an offline copy went on with those for a while.
+const CORRECTED_AT = Date.parse("2026-12-24T13:57:34Z");
+const BUILDS_BEFORE = ["41c1ac688f38", "cb7d3c99f29d"];
+/** Whether a log entry (its `at`), or a saved analysis (its savedAt and app.build), is from before that correction. False when it does not say. */
+export const beforeCorrection = (at, build = null) => Date.parse(at) < CORRECTED_AT || BUILDS_BEFORE.includes(build);
+export const NOISE_REMOVED = "Older versions left rounding noise at the last point after a linear baseline, and Autoscale made it a predictor. It is now exactly 0.";
+const CONSTANT_RULE = "This version treats constant channels in another way, as PATworks 1.2.0; that can be the reason.";
+const KEEP_ZERO = ["BandNormalizer", "PeakNormalizer", "VectorNormalizer", "RangeNormalizer", "RangeSelector", "IndexSelector"]; // (a zero stays 0)
+const SCALED = ["pcr", "knn", "knnRegression", "LSSVM", "KernelPLS", "LocallyWeightedPLS", "simca"];
+/**
+ * Why a model of before that correction gives other numbers now, or "": of the
+ * chain of the page's controls (a token), or of the steps of a recipe as they
+ * are saved, its model last. NOISE_REMOVED where the noise was always there: after
+ * a linear baseline, unless a scatter correction or a filter comes between it
+ * and the scaling. (A min-max normalisation keeps the 0 only of spectra that
+ * lie above their baseline; of others the numbers do not change, and then
+ * there is no difference to explain: ask only about numbers that differ.) For
+ * a recipe that scales in another way it depends on the spectra, so the
+ * sentence says "can be".
+ */
+export function changedNumbers(token, steps = null) {
+  if (!steps) {
+    const chain = parsePreprocess(token);
+    const kept = chain && (!chain.scatter || ["band", "peak", "vector", "range"].includes(chain.scatter.method));
+    return kept && chain.baseline?.method === "linear" && !chain.filter && chain.scaling?.method === "autoscale" ? NOISE_REMOVED : "";
+  }
+  let noise = false; // the last point is 0 but for rounding, since a linear baseline
+  let ends = false; // ... or other points are, or could be
+  for (const { op, ...o } of steps) {
+    const scales = (op === "StandardScaler" && o.WithStd !== false) || op === "ParetoScaler" || o.PooledScale === true || ["sample-std", "vast"].includes(o.Scaling);
+    if (noise && op === "StandardScaler" && scales) return NOISE_REMOVED;
+    if ((ends && (scales || o.scale === true)) || (SCALED.includes(op) && o.scale === true) || (scales && !["StandardScaler", "ParetoScaler"].includes(op))) return CONSTANT_RULE;
+    noise = op === "LinearBaseline" || (noise && KEEP_ZERO.includes(op));
+    ends ||= noise || op === "SplineBaseline" || op === "SNIPBaseline" || (["SavGol", "NorrisWilliamsDerivative"].includes(op) && o.Derivative % 2 === 1 && ["mirror", "reflect"].includes(o.PaddingMode));
+  }
+  return "";
+}
+
+/**
+ * A sentence for each 95 % limit of T² and Q that a model does not have: no
+ * line is drawn and nothing is flagged, which looks like "all is well".
+ * `limits` as core.outlierStatistics and diagnostics() give them. `own`: the
+ * calibration rows are judged too, by a limit of their own.
+ */
+export function undefinedLimits(limits, { rows, components, own = false }) {
+  const none = [limits.t2, ...(own ? [limits.t2Calibration] : [])].map((value) => !Number.isFinite(value));
+  const whose = own && !none[0] ? " for the calibration" : "";
+  return [
+    ...(none.includes(true) ? [`No T² limit${whose}: ${rows} calibration rows are too few for ${components} component${components === 1 ? "" : "s"}.`] : []),
+    ...(Number.isFinite(limits.q) ? [] : ["No Q limit: this model leaves no residual variation."]),
+  ];
 }
 
 /** A text as the start of a sentence (k-NN stays as it is). */

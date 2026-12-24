@@ -7,6 +7,9 @@
 import { isPreprocessToken, canonicalPreprocess } from "./analysis.js";
 import { info, state, study } from "./page-state.js";
 
+// The file with other columns chosen is another study (fileKeyOf). While one of them hides its test set, the others open hidden
+// (switchStudy), and their log says so with this: nothing was seen.
+export const HIDDEN_HOW = "opened with its test results hidden, as they are with other columns of the file";
 const EXPOSURE_KINDS = new Set([
   "locked",
   "seen after locking",
@@ -26,6 +29,7 @@ const EXPOSURE_KINDS = new Set([
   // A calibration/test split chosen (or left) in the page once test results
   // of the file had been seen; only in a split's own record (see the split section).
   "split changed after test results were seen",
+  HIDDEN_HOW,
 ]);
 export const SUMMARY_HOW = "earlier entries summarised (kept in full in a saved analysis)";
 export const SUMMARY_KINDS = new Set([SUMMARY_HOW, "earlier entries summarised (kept in full in a downloaded log file)"]);
@@ -433,6 +437,8 @@ export const cleanRanges = (list) => (Array.isArray(list) ? list.filter(isRange)
 
 /** This browser's own blind-mode entries (copied ones never count). */
 export const ownExposures = (log = state.exposures) => log.filter(isOwn);
+/** Those that say that test results were seen, or may have been. */
+export const seenExposures = (log = state.exposures) => ownExposures(log).filter((entry) => entry.how !== HIDDEN_HOW);
 
 // The entries that say that test results of their model were on screen. (A script run while blind may have read some; it showed none.)
 export const SHOWN_HOW = new Set(["locked", "seen after locking", "seen without locking", "blind mode switched off", "shown by opening a saved analysis"]);
@@ -506,6 +512,8 @@ export const splitDigest = (testIds) => hexOf(sha256Sync(new TextEncoder().encod
 export const splitKeyOf = (baseKey, testIds) => `${baseKey}~split-${splitDigest(testIds)}`;
 export const isSplitKey = (key) => /~split-[0-9a-f]{16}$/.test(key);
 export const baseKeyOf = (key) => key.replace(/~split-[0-9a-f]{16}$/, "");
+/** The key of the file itself: without the columns chosen for it (`~read-…`, a study of its own) and without a split. (monitor.js, blindStudies, has the same.) */
+export const fileKeyOf = (key) => baseKeyOf(key).replace(/~read-[0-9a-f]{16}$/, "");
 
 /**
  * A split as logged and saved, its fields in a fixed order (they are

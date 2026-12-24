@@ -500,10 +500,13 @@ export function attachTransferCard(host) {
       return refuse(`${error.code ? `${error.code}: ` : ""}${error.message}`);
     }
     const noReferences = (dataset) => ({ ...dataset, y: new Float64Array(dataset.rows).fill(NaN) });
-    const calibration = model.calibration;
+    const calibration = model.complete; // (the standards need every point)
+    const fitted = model.calibration;
     const test = model.hasTest ? model.test : null;
     const job = {
       primary: { ...calibration },
+      // A model that fills gaps itself is fitted on the spectra with their gaps.
+      ...(fitted === calibration ? {} : { withGaps: fitted.X }),
       primaryTest: test ? noReferences(test) : null,
       secondary: noReferences(secondary.dataset),
       align: s.align.mode === "window" ? { mode: "window", from: s.align.from, to: s.align.to, reverse: Boolean(s.align.reverse) } : { mode: "interpolate", method: s.align.method },
@@ -537,7 +540,7 @@ export function attachTransferCard(host) {
 
   /** What a result keeps of the model it was run on (no template). */
   function summary(model) {
-    const keep = ["studyKey", "modelKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "lv", "comp", "model", "templateCode", "prelude", "hasTest", "bundled", "signal", "response", "keptRanges"];
+    const keep = ["studyKey", "modelKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "lv", "comp", "model", "templateCode", "prelude", "completePrelude", "gapsBack", "hasTest", "bundled", "signal", "response", "keptRanges"];
     return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), calibrationIds: new Set(model.calibrationIds), modelIds: new Set(model.modelIds) };
   }
 
@@ -645,15 +648,16 @@ export function attachTransferCard(host) {
       oneLine(`// Calibration transfer: the model on screen (${m.text}), fitted on the primary's calibration rows,`),
       oneLine(`// applied to ${sec.name} through ${methodLabel(s.method, s.options)} learnt from ${plural(r.standards.length, "transfer standard")}.`),
       ...needs,
-      ...m.prelude,
-      ...(m.hasTest ? [`const test = data.role("test");`] : []),
+      ...(m.completePrelude ?? m.prelude),
+      ...(m.gapsBack ? [`// The first step of the model fills the gaps itself: it gets them back. The transfer standards need every point.`, `const withTheirGaps = (rows) => ${m.gapsBack("rows")};`] : []),
+      ...(m.hasTest ? [`const test = ${m.gapsBack ? `withTheirGaps(data.role("test"))` : `data.role("test")`};`] : []),
       ``,
       ...(sec.simulated ? SIMULATION_CODE : host.readCode(sec, sec.prefix)),
       ...align,
       ``,
       ...standards,
       `const transfer = await pw.${factory}(${optionsCode(s.options)}).fit({ primary: cal.select(ids), secondary: secondaryOnAxis.select(ids) });`,
-      `const model = await ${m.templateCode}.fit(cal);`,
+      `const model = await ${m.templateCode}.fit(${m.gapsBack ? "withTheirGaps(cal)" : "cal"});`,
       ``,
       ...(r.scored.length
         ? [

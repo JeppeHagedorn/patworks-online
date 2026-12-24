@@ -12,7 +12,7 @@
 
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, plainWords } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, NOISE_REMOVED, beforeCorrection, changedNumbers, newerFormat, plainWords } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
 import { declared } from "./contract.js";
@@ -654,6 +654,8 @@ function cvOf(method, folds, seed) {
 
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
+  const newer = newerFormat(saved, fileName);
+  if (newer) throw fail(newer);
   // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
   // chose), nor do the later preprocessing steps, or those of a recipe: the fit has them all, and they are checked below. Batches: the
   // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike.
@@ -661,7 +663,7 @@ function analysisSettings(saved, fileName) {
   const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
-    const words = { split: "a calibration/test split chosen in the workbench", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
+    const words = { split: "a calibration/test split chosen in the workbench", "column-choice": "the columns chosen when the spectra were opened", "filled-gaps": "its gaps filled", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
     const why = lacking.length ? `: it needs ${lacking.slice(0, 5).map((name) => (Object.hasOwn(words, name) ? words[name] : String(name).slice(0, 60))).join(", ")}` : "";
     throw fail(`${fileName} is not a saved analysis of a version this view reads${why}.`);
   }
@@ -806,6 +808,12 @@ function sharesRow(data, seq) {
   return false;
 }
 
+/** Why a saved analysis from before a correction of the engine gives other numbers: { reason, corrected: it is that for certain }, or {}. */
+function changeSince(saved, { preprocess, recipe = null }) {
+  const reason = beforeCorrection(saved.savedAt, saved.app?.build) ? changedNumbers(preprocess, recipe && [...recipe.steps, recipe.model]) : "";
+  return reason ? { reason, corrected: reason === NOISE_REMOVED } : {};
+}
+
 async function fitOrCached(spec) {
   const key = JSON.stringify({ ...spec, files: spec.files ? keyOf(spec.files) : null, analysis: spec.analysis ? keyOf([spec.analysis]) : null });
   if (calibrations.has(key)) return calibrations.get(key);
@@ -932,6 +940,7 @@ async function fitOrCached(spec) {
         rows: values.length,
         maxDifference: diff,
         reproduces: comparable && diff <= 1e-9,
+        ...(comparable && diff > 1e-9 ? changeSince(saved, settings) : {}),
         rmsecvSaved: saved.results?.rmsecv ?? null,
       };
     }

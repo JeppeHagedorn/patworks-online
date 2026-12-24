@@ -1,0 +1,140 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "filled-gaps"
+ ],
+ "savedAt": "2026-12-24T18:43:25.117Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "8d5a86fdf2c3"
+ },
+ "study": {
+  "name": "made-up-gaps.csv",
+  "sha256": "2b31da55644da2d37f268fc97655e4450c70b35b34cce8c87141bd426f81f49a"
+ },
+ "gaps": {
+  "filled": "interpolate",
+  "count": 18,
+  "spectra": 16,
+  "longest": 3,
+  "ends": [
+   0,
+   1
+  ]
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "pls",
+  "from": 1100,
+  "to": 1480,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 3,
+  "numComponents": 3,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1480, venetian blinds cross-validation.\n// Needs made-up-gaps.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst opened = pw.datasets.fromCSV(files[\"made-up-gaps.csv\"]).window(1100, 1480);\n// 18 points without a value (gaps) in 16 spectra are filled with a straight line between the neighbouring values of the same spectrum. The last point of the axis has no value in any spectrum and is left out.\nconst complete = await (await pw.fittedImputer({ strategy: \"interpolate\" }).fit(opened)).transform(opened);\nconst data = complete.window(1100, 1480);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 5 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 5, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": true,
+  "revealed": false,
+  "audit": true,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "rmsecv": 0.07849361607648801,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3
+  ],
+  "outOfFoldPredictions": [
+   6.603565997408419,
+   12.960214572133172,
+   5.55272112518812,
+   11.3823786200545,
+   7.63382856223871,
+   7.014669045463883,
+   8.52878127410544,
+   8.962705286424237,
+   10.970632031918012,
+   7.550196679391297,
+   14.023149868107879,
+   11.49045960880259,
+   10.698061012120123,
+   8.729783394556732,
+   12.295849850037458,
+   6.3170087374025,
+   7.461956689143781,
+   6.164029073306917,
+   11.233592214778238,
+   8.368091183150993,
+   7.992258750930356,
+   12.581840402833079,
+   9.659101645229464,
+   10.174830161799099
+  ],
+  "testPredictions": [
+   10.098583611320986,
+   9.621122781336044,
+   6.123826034023576,
+   9.140384267070637,
+   14.902820632525671,
+   5.756811875603604,
+   10.243486228260322,
+   12.03051393904533
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 24,
+    "rmse": 0.061320769985392154,
+    "bias": -9.251858538542972e-16,
+    "sep": 0.06263964710546414,
+    "r2": 0.9993227614397184,
+    "referenceSD": 2.4070131530260857,
+    "rpd": 39.252820106457975
+   },
+   "crossValidation": {
+    "n": 24,
+    "rmse": 0.07849361607648801,
+    "bias": 0.0037377411052081553,
+    "sep": 0.08009088569668968,
+    "r2": 0.998890326659566,
+    "referenceSD": 2.4070131530260857,
+    "rpd": 30.665081739648414
+   }
+  }
+ }
+}

@@ -14,8 +14,8 @@
 // each file's commit, SHA-256 and content; the checker holds the size and a
 // checksum of the whole set (SET), which this prints after adding to it.
 //
-// The data are the public beer study in the page, and made-up.csv and
-// made-up-batches.csv, which are made here by a fixed-seed generator: no
+// The data are the public beer study in the page, and made-up.csv,
+// made-up-batches.csv and made-up-gaps.csv, which are made here by a fixed-seed generator: no
 // measurement is in them.
 
 import { createHash } from "node:crypto";
@@ -43,6 +43,7 @@ const PAGES = {
   given: "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b", // batches given in the page, to a file without a column of them
   recipe: "3263d47a5f4346f5080037fd2586c576b6e0d6c7", // version 4 with `recipe`: steps the controls cannot show
   wave10: "fdab075fa23f3e4c66b29037165ac0a552cc0ebc", // the last one whose linear baseline leaves rounding noise at its last point
+  gaps: "35e98a6b55adc0021c7cd77ffd05edb4edd18f2f", // version 4 with `gaps`: spectra whose gaps were filled at opening
 };
 
 const exclude = (id, reason) => async (page) => {
@@ -150,6 +151,8 @@ add("recipe", "v4-steps-classes", { steps: [recipe([derivative, snv], { op: "pls
 // Numbers that a correction changes on purpose: `changed` names it, and check_saved_analyses.mjs holds the numbers of each side.
 // Autoscale made the noise a linear baseline left at the last point a predictor.
 add("wave10", "v4-linear", { query: `pre=${encodeURIComponent("linear>autoscale")}&lv=5`, changed: "linear-autoscale" });
+// Spectra with gaps, filled as the page asks; the last point is left out, since no spectrum has it.
+add("gaps", "v4-filled", { study: "made-up-gaps.csv", steps: [choose("lv", "3")] });
 
 /** The same kind of spectra in batches: 24 calibration rows in 5 batches of unequal size, 8 test rows in 2. */
 function madeUpBatches() {
@@ -158,6 +161,15 @@ function madeUpBatches() {
   const batches = [2, 3, 4, 6, 9, 3, 5].flatMap((size, b) => Array(size).fill(`B${b + 1}`));
   const lines = rows.map((row, i) => [`M${i + 1}`, i < 24 ? "calibration" : "test", batches[i], y[i], y[i] < 10 ? "low" : "high", ...row.map((v) => v.toFixed(5))].join(","));
   return `${["id", "role", "batch", "made-up content (%)", "class", ...axis].join(",")}\n${lines.join("\n")}\n`;
+}
+
+/** 32 made-up spectra of 40 points, 8 of them test rows, with gaps: single points, 3 in a row, one at the start, and the last point of all. */
+function madeUpGaps() {
+  const axis = Array.from({ length: 40 }, (_, k) => 1100 + 10 * k);
+  const { y, rows } = synthetic({ count: 32, axis, seed: 20261225 });
+  const gap = (i, k) => k === 39 || (i === 5 && k >= 17 && k <= 19) || (i === 8 && k === 0) || (7 * i + 11 * k) % 97 === 0;
+  const lines = rows.map((row, i) => [`M${i + 1}`, i % 4 === 3 ? "test" : "calibration", y[i], ...row.map((v, k) => (gap(i, k) ? "" : v.toFixed(5)))].join(","));
+  return `${["id", "role", "made-up content (%)", ...axis].join(",")}\n${lines.join("\n")}\n`;
 }
 
 /** 32 made-up spectra of 40 points with a response and a class, 8 of them test rows. */
@@ -198,7 +210,7 @@ async function write(browser, origin, file, errors) {
 }
 
 mkdirSync(dir, { recursive: true });
-const studies = { "made-up.csv": madeUp, "made-up-batches.csv": madeUpBatches };
+const studies = { "made-up.csv": madeUp, "made-up-batches.csv": madeUpBatches, "made-up-gaps.csv": madeUpGaps };
 for (const [name, make] of Object.entries(studies)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), make());
 const indexPath = join(dir, "index.json");
 const index = existsSync(indexPath)
