@@ -11,7 +11,7 @@ The two built files are committed. After any change here, and after any change o
 
 ## The files
 
-One file per family; the order of the entries is the order of the list. `options.md` holds the text of options that mean the same everywhere (`seed`, `onProgress`); an entry's own row wins. A method that is new in the engine brings its entry with it, written in full. `tools/fixtures/library_missing.json` names the entries whose advice is not written yet. It only shrinks: take the line out when the entry is written.
+One file per family; the order of the entries is the order of the list. `options.md` holds the text of options that mean the same everywhere (`seed`, `onProgress`); an entry's own row wins. The default an entry shows is the engine's own; the `Default` column of `options.md` counts only where the engine prints none. A method that is new in the engine brings its entry with it, written in full. `tools/fixtures/library_missing.json` names the entries whose advice is not written yet. It only shrinks: take the line out when the entry is written.
 
 ## An entry
 

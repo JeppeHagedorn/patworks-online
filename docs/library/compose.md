@@ -392,7 +392,6 @@ plot.line({ x: Array.from(cal.axis), ys: [Array.from(first.X), Array.from((await
 | --- | --- | --- | --- | --- |
 | branches | A list of [name, step or list of steps, columns]. "passthrough" as step changes nothing. Columns: { start, end } on the axis, numbers from 0, true and false for each, or "all" | | must be given | two branches |
 | remainder | The columns no branch names: "drop" leaves them out, "passthrough" puts them behind the others as they are | | "drop" | "drop" |
-| prefixFeatureNames | Puts the name of the branch before the name of each column | | true | true |
 
 <!-- expect: SNV everywhere: RMSECV \d+\.\d{4} with \d+ components? -->
 <!-- expect: SNV in one half, derivative in the other: RMSECV \d+\.\d{4} with \d+ components? -->
@@ -430,7 +429,6 @@ table([features[0], features.at(-1)].map(({ name, branch, axis }) => ({ name, br
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | branches | A list of [name, step or list of steps]. "passthrough" as step hands on the spectra as they are | | must be given | two branches |
-| prefixFeatureNames | Puts the name of the branch before the name of each column | | true | true |
 
 <!-- expect: spectrum alone: RMSECV \d+\.\d{4} with \d+ components? -->
 <!-- expect: derivative alone: RMSECV \d+\.\d{4} with \d+ components? -->

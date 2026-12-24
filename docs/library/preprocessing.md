@@ -453,7 +453,6 @@ print(`least alike: ${least.ids}, correlation ${least.correlation.toFixed(4)}`);
 | --- | --- | --- | --- |
 | start | One end of the flat region | axis units, or points from 0 | always give both ends; the default is the first two points only, which is noisy |
 | end | The other end, included | axis units, or points from 0 | wide enough to average the noise |
-| positionUnits | How start and end are read: axis units or points | | "auto": axis units when there is an axis |
 
 <!-- expect: lowest region: -?\d+(\.\d)? to -?\d+(\.\d)? \S+; between -?\d+\.\d{4} and -?\d+\.\d{4} was subtracted -->
 <!-- expect: spread between the spectra: \d+\.\d{4} before, \d+\.\d{4} after -->
@@ -666,7 +665,6 @@ for (const strategy of ["mean", "median", "interpolate"]) {
 | --- | --- | --- | --- |
 | sigma | Width of the window as a standard deviation; its width at half height is 2.35 times this. Much less than the distance between two points does nothing | axis units, or points | 1 or 2 points |
 | truncate | Where the window is cut off | sigmas | 4 |
-| positionUnits | How sigma is read: axis units or points | | "index" to think in points |
 
 <!-- expect: sigma 1: removed \d+\.\d{5}, neighbours -?\d\.\d\d -->
 <!-- expect: sigma 8: removed \d+\.\d{5}, neighbours -?\d\.\d\d -->
@@ -1157,7 +1155,6 @@ for (const lambda of [1, 1000, "gcv"]) {
 | scaleReference | Fits for each spectrum how much of the reference is in it | | true with a region of its own |
 | start | One end of the region where that amount is found | axis units, or points from 0 | always give both ends |
 | end | The other end: included on the axis, not included when points are counted | axis units, or points from 0 | around a band that only the background has |
-| positionUnits | How start and end are read: axis units or points | | "auto": axis units when there is an axis |
 
 <!-- expect: typical error before: \d+\.\d{4} -->
 <!-- expect: the same amount from all: \d+\.\d{4} -->
@@ -1355,7 +1352,6 @@ for (const [name, step] of [["SNV", pw.snv()], ["SNV without that band", pw.subs
 | --- | --- | --- | --- |
 | halfWidth | Half the length of the window | axis units, or points | a little more than half the width of your widest peak at its foot |
 | smoothBaseline | Smooths the background over the same window; it may then lie above the spectrum here and there | | true when steps in the background show |
-| positionUnits | How halfWidth is read: axis units or points | | "index" to think in points |
 
 <!-- expect: half-width \d+: \d+\.\d % of the peak is left, and \d+\.\d % of the spectrum itself -->
 ```js
