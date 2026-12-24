@@ -1,11 +1,11 @@
-//! Channels that repeat one value, in every scaled model, and channels that a
-//! derivative or a baseline makes exactly 0: PATworks' tests of 1.2.0
-//! (`constant_patworks.json`, tools/extract_constant_fixtures.py:
-//! ConstantChannelScalingTest, PLSModelTest, FiltersTest and
-//! RemainingBaselineTest) and NumPy numbers that never
-//! round a constant channel's mean (`constant_reference.json`,
-//! tools/make_constant_reference.py). The same cases run through the public
-//! API in tools/check_constant.mjs.
+//! Channels that repeat one value, in every scaled model, channels that a
+//! derivative or a baseline makes exactly 0, and spectra too flat for a
+//! scatter correction: PATworks' tests of 1.2.0 (`constant_patworks.json`,
+//! tools/extract_constant_fixtures.py: ConstantChannelScalingTest,
+//! PLSModelTest, FiltersTest, RemainingBaselineTest, ScatterTest and
+//! ScalingTest) and NumPy numbers that never round a constant channel's mean
+//! (`constant_reference.json`, tools/make_constant_reference.py). The same
+//! cases run through the public API in tools/check_constant.mjs.
 //!
 //! Tolerances: PATworks' own (AbsTol, in the fixture) for its cases; 1e-9
 //! against NumPy, which solves the same small, well-conditioned problems by
@@ -24,7 +24,7 @@ use patworks_core::pcr::Pcr;
 use patworks_core::pls::Pls;
 use patworks_core::pls2::{Algorithm, Pls2, Pls2Options};
 use patworks_core::pls_algorithms::{fit_pls, PlsAlgorithm};
-use patworks_core::preprocess::{scalers::Fit, Step};
+use patworks_core::preprocess::{normalization, scalers::Fit, Fitted, Step};
 use patworks_core::regressors::kernel_pls::{KernelPls, KernelPlsOptions};
 use patworks_core::regressors::lssvm::{Lssvm, LssvmOptions};
 use patworks_core::regressors::lw_pls::{DistanceSpace, LwPls, LwPlsOptions};
@@ -622,4 +622,177 @@ fn derivatives_and_baselines_against_numpy() {
             close(&at(case, "step").to_json(), z.row(i), expected.row(i), 1e-12);
         }
     }
+}
+
+fn from_rows(rows: &[Vec<f64>]) -> Mat {
+    Mat::new(rows.len(), rows[0].len(), rows.concat()).unwrap()
+}
+
+fn parsed(json: &str) -> Value {
+    Value::parse(json).unwrap()
+}
+
+/// One step fitted on `x`, outside a chain: no row is refused, as in PATworks.
+fn single_step(step: &Value, x: &Mat) -> Fitted {
+    Step::from_json(step).unwrap().fit(x, None).unwrap()
+}
+
+/// Fitting a chain of one step on `x`, or transforming `rows` with one fitted
+/// on `x`: the error's id, the row its message counts, and the message.
+fn refusal(step: &Value, x: &Mat, rows: Option<&Mat>) -> (String, Option<usize>, String) {
+    let chain = Chain::from_json(&Value::Array(vec![step.clone()])).unwrap();
+    let fit = chain.fit_transform(x, &vec![0.0; x.rows], None);
+    let error = match rows {
+        None => fit.map(|_| ()).unwrap_err(),
+        Some(rows) => fit.unwrap().0.transform(rows).map(|_| ()).unwrap_err(),
+    };
+    let row = error.message.split("row ").nth(1).and_then(|rest| {
+        let (row, _) = rest.split_once(" (0-based)")?;
+        row.parse().ok()
+    });
+    (error.id.to_string(), row, error.message.clone())
+}
+
+const FLAT: &str = "patworks:preprocessing:FlatSpectrum";
+const ZERO: &str = "patworks:preprocessing:ZeroNormalizationScale";
+
+#[test]
+fn constant_up_to_rounding_counts_as_flat() {
+    let f = load("constant_patworks.json");
+    let (noisy, shape) = (vector(&f, "flat.rounded.noisy"), vector(&f, "flat.rounded.shape"));
+    let both = from_rows(&[noisy.clone(), shape.clone()]);
+    let good = from_rows(&[shape.clone(), shape.iter().map(|v| 2.0 * v).collect()]);
+    let snv = parsed(r#"{"step":"SNV"}"#);
+    let z = single_step(&snv, &good).transform(&both).unwrap();
+    assert!(z.row(0).iter().all(|v| v.is_nan()));
+    close("SNV", z.row(1), &vector(&f, "flat.rounded.snv"), number(&f, "flat.rounded.absTol"));
+    let subset = parsed(&format!(
+        r#"{{"step":"SubsetSNV","Variables":{}}}"#,
+        at(&f, "flat.rounded.variables").to_json()
+    ));
+    let zeroed = r#"{"step":"CenteredVectorNormalizer","ZeroScale":"zero"}"#;
+    let z = apply(&parsed(zeroed), &both);
+    assert!(z.row(0).iter().all(|v| *v == 0.0) && z.row(1).iter().any(|v| *v != 0.0));
+    // Every step that divides by the spread refuses it, at fit and later.
+    for (step, id) in [
+        (snv, FLAT),
+        (parsed(r#"{"step":"MSC"}"#), FLAT),
+        (parsed(r#"{"step":"EMSC"}"#), FLAT),
+        (parsed(r#"{"step":"RangeNormalizer"}"#), FLAT),
+        (subset, ZERO),
+        (parsed(r#"{"step":"CenteredVectorNormalizer"}"#), ZERO),
+    ] {
+        let name = step.to_json();
+        for (x, rows) in [(&both, None), (&good, Some(&both))] {
+            let (own, row, message) = refusal(&step, x, rows);
+            assert_eq!((own.as_str(), row), (id, Some(0)), "{name}: {message}");
+        }
+        let report = normalization::report(&single_step(&step, &good), &both, [0.0, f64::INFINITY]);
+        let report = report.unwrap();
+        assert_eq!(report.needs_review(), [true, false], "{name}");
+        assert_eq!(report.raw_divisor[0], 0.0, "{name}");
+        if id == FLAT {
+            assert_eq!(report.divisor[0], 0.0, "{name}");
+        }
+        assert!(report.amplitude.is_none_or(|a| a[0] == 0.0));
+        assert!(report.y.row(0).iter().all(|v| v.is_nan()), "{name}");
+    }
+    // Division by the maximum needs no spread.
+    let maximum = apply(&parsed(r#"{"step":"RangeNormalizer","UseMin":false}"#), &both);
+    assert!(maximum.row(0).iter().all(|v| (v - 1.0).abs() < 1e-15));
+}
+
+#[test]
+fn scatter_correction_needs_contrast_where_it_is_weighted() {
+    let (f, reference) = (load("constant_patworks.json"), load("constant_reference.json"));
+    let x = matrix(&f, "flat.scatter.X");
+    let flat = matrix(&f, "flat.scatter.flat");
+    let mut all = x.data.clone();
+    all.extend(&flat.data);
+    let all = Mat::new(x.rows + flat.rows, x.cols, all).unwrap();
+    let mut first = x.row(0).to_vec();
+    first.extend(&flat.data);
+    let first = Mat::new(1 + flat.rows, x.cols, first).unwrap();
+    let cases = at(&reference, "flat.scatter").as_array().unwrap();
+    assert_eq!(cases.len(), 2);
+    for case in cases {
+        let step = at(case, "step");
+        let name = step.to_json();
+        let model = single_step(step, &x);
+        let (z, alone) = (model.transform(&all).unwrap(), model.transform(&x).unwrap());
+        assert_eq!(z.data[..x.data.len()], alone.data[..]);
+        assert!(z.data[x.data.len()..].iter().all(|v| v.is_nan()), "{name}");
+        // Values near 200, slopes near 1 and a 31 x 4 regression: 1e-12 of them.
+        close(&name, &alone.data, &matrix(case, "expected").data, 1e-9);
+        let report = normalization::report(&model, &first, [0.0, f64::INFINITY]).unwrap();
+        assert_eq!(report.needs_review(), [false, true, true, true, true]);
+        assert_eq!(report.divisor[1..], [0.0; 4]);
+        for k in 0..flat.rows {
+            let (id, row, message) = refusal(step, &x, Some(&flat.select_rows(&[k])));
+            assert_eq!((id.as_str(), row), (FLAT, Some(0)));
+            let words = if k < 3 { "a flat spectrum" } else { "flat on the channels it uses" };
+            assert!(message.contains(words), "{message}");
+        }
+        // At fit too, before the reference learns from it.
+        assert_eq!(refusal(step, &all, None).1, Some(6));
+    }
+}
+
+#[test]
+fn scatter_correction_needs_a_slope_against_the_reference() {
+    let r = load("constant_reference.json");
+    let of = |key: &str| matrix(&r, &format!("flat.described.{key}"));
+    let list = |key: &str| at(&r, &format!("flat.described.{key}")).to_json();
+    let emsc = parsed(&format!(r#"{{"step":"EMSC","Reference":{}}}"#, list("reference")));
+    let (described, almost) = (of("X"), of("almost"));
+    for i in 1..described.rows {
+        let row = described.select_rows(&[i]);
+        let (id, _, message) = refusal(&emsc, &row, None);
+        assert_eq!(id, FLAT, "row {i}: {message}");
+        assert!(message.contains("without a slope against the reference"), "{message}");
+        let report = normalization::report(&single_step(&emsc, &row), &row, [0.0, f64::INFINITY]);
+        let report = report.unwrap();
+        assert_eq!((report.divisor[0], report.needs_review()[0]), (0.0, true));
+    }
+    // A trace of the reference is a slope: the correction gives the reference.
+    let z = apply(&emsc, &almost);
+    let expected = vector(&r, "flat.described.reference");
+    for i in 0..z.rows {
+        // Rounding of values up to 500 over a slope of 1e-4.
+        close("a trace of the reference", z.row(i), &expected, 1e-7);
+    }
+    // MSC has a constant term only: it takes these rows, but not one that is
+    // uncorrelated with its reference.
+    let msc = parsed(&format!(r#"{{"step":"MSC","Reference":{}}}"#, list("even")));
+    apply(&msc, &described.select_rows(&[2, 3]));
+    let odd = from_rows(&[vector(&r, "flat.described.odd")]);
+    let (id, _, message) = refusal(&msc, &odd, None);
+    assert!(id == FLAT && message.contains("without a slope"), "{message}");
+}
+
+#[test]
+fn norms_whose_powers_leave_the_range_of_a_double() {
+    let (f, r) = (load("constant_patworks.json"), load("constant_reference.json"));
+    let step = at(&f, "flat.highNorm.step");
+    let z = apply(step, &matrix(&f, "flat.highNorm.X"));
+    for i in 0..z.rows {
+        let expected = vector(&f, "flat.highNorm.expected");
+        close("L100", z.row(i), &expected, number(&f, "flat.highNorm.absTol"));
+    }
+    for case in at(&r, "flat.norms").as_array().unwrap() {
+        let order = at(case, "lNorm").to_json();
+        let step = parsed(&format!(r#"{{"step":"VectorNormalizer","LNorm":{order}}}"#));
+        let x = matrix(case, "X");
+        close(&order, &apply(&step, &x).data, &matrix(case, "expected").data, 1e-15);
+        let report = normalization::report(&single_step(&step, &x), &x, [0.0, f64::INFINITY]).unwrap();
+        close(&order, &report.y.data, &matrix(case, "expected").data, 1e-15);
+        for (d, e) in report.divisor.iter().zip(at(case, "divisors").as_array().unwrap()) {
+            match e.as_f64() {
+                Some(e) if e.is_finite() => assert!((d - e).abs() <= 1e-15 * e, "{d} {e}"),
+                _ => assert_eq!(*d, f64::INFINITY),
+            }
+        }
+    }
+    let zero = Mat::new(1, 3, vec![0.0; 3]).unwrap();
+    assert_eq!(refusal(step, &zero, None).0, "patworks:preprocessing:NonFiniteOutput");
 }

@@ -2143,6 +2143,19 @@ function withRowId(message, dataset) {
 }
 
 /**
+ * Which spectra a step refuses and why, in one sentence. `why`: "channels"
+ * (flat where MSC or EMSC weights them), "slope" (nothing of the reference in
+ * them) or none for a flat spectrum. `of` is "query " for query spectra.
+ */
+function flatWords(step, ids, why, of = "") {
+  const many = ids?.length > 1;
+  const named = `${of}${many ? "spectra" : "spectrum"} ${ids?.join(", ")}: ${many ? "they" : "it"}`;
+  if (why === "channels") return `${step} is undefined for ${named} ${many ? "are" : "is"} flat on the channels it uses.`;
+  if (why === "slope") return `${step} is undefined for ${named} ${many ? "have" : "has"} no slope against the reference${/EMSC$/.test(step) ? ", as when the baseline terms describe a spectrum completely" : ""}.`;
+  return `${step} is undefined for flat ${of}spectra: ${ids?.join(", ")}.`;
+}
+
+/**
  * A preprocessing error from the engine, with the offending rows' ids. `failed`
  * is the code of a branch whose output is not finite: what the call was doing.
  */
@@ -2153,9 +2166,12 @@ function preprocessError(error, dataset, query, failed = "CV_FAILED") {
   const asked = query && /query row (\d+) \(counted from 0\)/.exec(message);
   const { text, ids } = asked ? { text: message.replace(asked[0], () => `query row ${query.ids[Number(asked[1])]}`), ids: [query.ids[Number(asked[1])]] } : withRowId(message, dataset);
   if (/patworks:preprocessing:FlatSpectrum/.test(message)) {
-    const [, branches, step] = /((?:Branch "\w+": )*)(\w+) is undefined for a flat/.exec(message) ?? [null, "", "SNV"];
-    return new PatworksError("FLAT_SPECTRUM", `${branches}${step} is undefined for flat ${asked ? "query " : ""}spectra: ${ids?.join(", ")}.`, { ids });
+    const [, step] = /((?:Branch "\w+": )*\w+) is undefined for a /.exec(message) ?? [null, "SNV"];
+    const why = /flat on the channels it uses/.test(message) ? "channels" : /without a slope against the reference/.test(message) ? "slope" : null;
+    return new PatworksError("FLAT_SPECTRUM", flatWords(step, ids, why, asked ? "query " : ""), { ids });
   }
+  const zeroScale = "patworks:preprocessing:ZeroNormalizationScale"; // SubsetSNV and CenteredVectorNormalizer
+  if (message.includes(zeroScale)) return new PatworksError("FLAT_SPECTRUM", text, { ids, id: zeroScale });
   if (/patworks:preprocessing:(NonFiniteOutput|NonPositivePathLength)/.test(message)) return new PatworksError("NON_FINITE_OUTPUT", text, { ids });
   const unseen = "patworks:preprocessing:UnseenGroup";
   if (message.includes(unseen)) {
@@ -2184,13 +2200,21 @@ function checkThreshold(threshold) {
 /**
  * SNV, MSC or EMSC first: list every flat spectrum at once (the engine stops
  * at the first; it also checks before an SNV, MSC or EMSC later in the chain).
+ * MSC and EMSC read only the channels whose weight is not 0.
  */
 function checkFlat(steps, dataset) {
   const first = steps[0]?.op;
   const name = first === "snv" || /^snv$/i.test(first ?? "") ? "SNV" : /^(msc|emsc)$/i.test(first ?? "") ? first.toUpperCase() : null;
   if (!name) return;
   const flat = Array.from(engine.flatRows(dataset.X, dataset.rows, dataset.cols), (i) => dataset.ids[i]);
-  if (flat.length) throw new PatworksError("FLAT_SPECTRUM", `${name} is undefined for flat spectra: ${flat.join(", ")}.`, { ids: flat });
+  if (flat.length) throw new PatworksError("FLAT_SPECTRUM", flatWords(name, flat), { ids: flat });
+  const weights = name === "SNV" ? null : Object.entries(steps[0]).find(([key]) => key.toLowerCase() === "weights")?.[1];
+  const used = weights?.length === dataset.cols ? Array.from(weights, (w, j) => (w === 0 ? -1 : j)).filter((j) => j >= 0) : [];
+  if (!used.length || used.length === dataset.cols) return;
+  const X = new Float64Array(dataset.rows * used.length);
+  for (let i = 0; i < dataset.rows; i++) used.forEach((j, k) => (X[i * used.length + k] = dataset.X[i * dataset.cols + j]));
+  const masked = Array.from(engine.flatRows(X, dataset.rows, used.length), (i) => dataset.ids[i]);
+  if (masked.length) throw new PatworksError("FLAT_SPECTRUM", flatWords(name, masked, "channels"), { ids: masked });
 }
 
 /**
@@ -10925,7 +10949,7 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
   const record = settings.errorAction !== "error";
   // As the engine's search records it: a flat spectrum by its PATworks id, which preprocessError leaves out.
   const failure = (error) => ({
-    errorId: error?.code === "FLAT_SPECTRUM" ? "patworks:preprocessing:FlatSpectrum" : error?.details?.id ?? (/\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
+    errorId: error?.details?.id ?? (error?.code === "FLAT_SPECTRUM" ? "patworks:preprocessing:FlatSpectrum" : /\((patworks:[\w:]+)\)$/.exec(error?.message ?? "")?.[1] ?? error?.code ?? "patworks:modelSelection:CandidateFailed"),
     errorMessage: error?.message ?? String(error),
   });
   const rows = [];

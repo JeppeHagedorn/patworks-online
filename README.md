@@ -945,10 +945,9 @@ Rows carry stable ids (`C1`–`C40`, `T1`–`T20`: role and one-based source
 row; the source file has no sample names). A fitted pipeline keeps the exact
 wavelength axis it was trained on and refuses any other (`AXIS_MISMATCH`,
 including a shifted axis with the same column count); missing or infinite
-values are refused (`NON_FINITE`), and so are flat spectra before SNV
-(`FLAT_SPECTRUM`, spread at most 1e-12 of the largest value, which also
-catches a constant row such as 0.1 that SNV would turn into ±1 rather than
-NaN); a disposed model refuses to predict (`STALE_HANDLE`). `resolveSplit`
+values are refused (`NON_FINITE`), and so are flat spectra before a step that
+divides by their contrast (`FLAT_SPECTRUM`, see *Flat spectra* below); a
+disposed model refuses to predict (`STALE_HANDLE`). `resolveSplit`
 fills every split default, and `crossValidate` and the recipe record the
 resolved values. `fitted.coef` and `fitted.intercept` apply to the
 preprocessed spectra.
@@ -2850,6 +2849,30 @@ PATworks too: a stretch where every spectrum is flat, each at a level of its
 own. Its derivative is about 10⁻¹⁶ and differs from row to row, so
 Autoscale gives it full weight.
 
+### Flat spectra
+
+SNV, MSC, EMSC, `rangeNormalize()` (minimum to maximum), `subsetSNV()` and
+`centeredVectorNormalize()` divide by the contrast of a spectrum. All six
+refuse one without contrast by the same rule, with `FLAT_SPECTRUM` and the
+sample's id: its standard deviation is at most 10⁻¹² of its largest value, or
+its range is at most p·2.2·10⁻¹⁶ of it (p channels; PATworks' rule). A
+constant 0.1 is caught too, whose computed mean is rounded. The last two look
+only at their `variables` and take `zeroScale: "zero"` to get zeros instead.
+PATworks warns and returns NaN; here the call stops, or with `onError: "row"`
+leaves that row out.
+
+MSC and EMSC with `weights` read only the channels whose weight is not 0, so
+a spectrum that is flat there is refused ("MSC is undefined for spectrum C3:
+it is flat on the channels it uses."). So is one with no slope against the
+reference beyond rounding, such as one that EMSC's polynomial describes
+completely. Both used to come out as values up to 10¹⁸.
+`normalizationReport` gives these spectra the divisor 0 and marks them for
+review.
+
+`vectorNormalize({ lNorm })` of a high order takes values whose powers leave
+the range of a double (5000¹⁰⁰, 0.0001¹⁰⁰): it divides by the largest value
+first.
+
 SIMPLS measures its deflation against the loading itself, no longer against
 1: predictors in units below about 10⁻¹⁶ gave the first component again and
 again.
@@ -3242,8 +3265,8 @@ identifiers:
   non-finite factor is an error (`InvalidDilution`). **SubsetSNV** is SNV
   with the mean and sample standard deviation (N − 1) of the selected
   `variables`; **CenteredVectorNormalizer** centres on their mean and divides
-  by their length; a flat spectrum is an error (`ZeroNormalizationScale`,
-  naming its row) unless `zeroScale: "zero"`.
+  by their length; a flat spectrum is an error (`FLAT_SPECTRUM`, PATworks'
+  id `ZeroNormalizationScale`, naming its row) unless `zeroScale: "zero"`.
 - **ConstantBaseline** subtracts each spectrum's mean over `start`..`end`
   (axis values, inclusive, either order; with `positionUnits: "index"`
   0-based inclusive indices; default the first two variables).
@@ -7390,7 +7413,9 @@ node tools/check_glucose.mjs
   (`constant_reference.json`), also in folds, a grid search and a bootstrap.
   It also looks for exact zeros where a derivative or a baseline is 0 by
   definition, compares these steps with SciPy, and runs 480 preprocessing
-  chains of the page on beer: none may leave a channel of rounding.
+  chains of the page on beer: none may leave a channel of rounding. Flat
+  spectra, on all channels or only on the weighted ones, must be refused by
+  name on every route, and weighted MSC and EMSC equal NumPy's.
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -7573,7 +7598,8 @@ identifiers. Indices and fold numbers are 0-based.
 - **`NJobs` is checked and ignored** (one thread). `MaxIterationsAfterWarmStart` is accepted and ignored, as in
   PATworks since 1.0. The baseline and Raman steps refuse NaN and infinite
   input (`MATLAB:validators:mustBeFinite`), as PATworks does; a pipeline
-  also refuses a flat spectrum before EMSC (`FlatSpectrum`), as before MSC.
+  also refuses a flat spectrum before EMSC (`FlatSpectrum`), as before MSC,
+  and one without a slope against the reference.
   Where PATworks warns (RNV's zero spread, a zero band or peak factor
   left unscaled, a singular system with `Solver="sparse"`) the port
   computes the same kind of numbers without a warning. Whether
@@ -7593,7 +7619,10 @@ identifiers. Indices and fold numbers are 0-based.
   case in their values.
 - **A pipeline refuses NaN and infinite output** of any step
   (`patworks:preprocessing:NonFiniteOutput`, naming the row), and a flat
-  spectrum before SNV (`FlatSpectrum`); PATworks warns and passes NaN on.
+  spectrum before SNV, MSC, EMSC or a min-max RangeNormalizer
+  (`FlatSpectrum`); PATworks warns and passes NaN on. A spectrum also counts
+  as flat with a standard deviation of at most 1e-12 of its largest value,
+  which PATworks' rule for the range lets through below about 9000 channels.
 - **JCAMP-DX and SPC readers** (`jcamp.js`, `spc.js`) follow `readJCAMP`
   and `readSPC`, with `patworks:io:JCAMPYCheck` as `JCAMP_YCHECK`,
   `TruncatedFile` as `TRUNCATED` and so on. They also refuse an axis that is
@@ -8263,9 +8292,7 @@ identifiers. Indices and fold numbers are 0-based.
 - **No MATLAB warnings.** Where PATworks warns, the Rust port exposes the
   fact as a value (`max_stable_components`; NaN rows from SNV). The JavaScript
   API is stricter: it refuses flat and non-finite spectra with an error, and a
-  fitted pipeline lists unstable components in `warnings`. PATworks' SNV tests
-  `std == 0` exactly, so it likely shares the Rust `snv`'s blind spot for
-  constants such as 0.1 (not checked in MATLAB).
+  fitted pipeline lists unstable components in `warnings`.
 - **bootstrapPLS and bootstrapPCA draw other resamples for the same seed.**
   PATworks draws replicate b from substream b of an `mrg32k3a` stream; this
   port has no MRG32k3a and draws every replicate in turn from one MATLAB
@@ -8661,9 +8688,9 @@ identifiers. Indices and fold numbers are 0-based.
   - No FeatureSchema step, so columns are always positional and `metadata`
     is refused (`patworks:io:NoExportSchema`). `manifest.json` has `Axis` and
     `AxisUnit` instead, and `Engine` where PATworks has `MATLABRelease`.
-  - The generated SNV and MSC refuse a spectrum that is flat to rounding by
-    the engine's rule (1e-12 relative); PATworks' source refuses only an
-    exactly constant one, so it would answer where this engine does not.
+  - The generated SNV and MSC refuse a spectrum that is flat by either of the
+    engine's rules (see *Flat spectra*); PATworks' source has the rule for the
+    range alone, so it can answer where this engine does not.
   - A probe within rounding (1e-9 relative) of a T², Q or leverage limit is
     refused; PATworks writes a flag that another machine may not reproduce.
     This includes the calibration rows as their own probes when
@@ -8933,11 +8960,12 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/check_missing.mjs`.
 - `crates/patworks-core/tests/fixtures/constant_patworks.json` is transcribed
   from PATworks b882c28 (ConstantChannelScalingTest, PLSModelTest, FiltersTest,
-  RemainingBaselineTest) by `tools/extract_constant_fixtures.py`, and
+  RemainingBaselineTest, ScatterTest, ScalingTest) by
+  `tools/extract_constant_fixtures.py`, and
   `constant_reference.json` beside it is written by
   `tools/make_constant_reference.py` (NumPy and SciPy, from the definitions,
   with exact zeros for the centred constant channels and where a derivative or
-  a baseline is 0). Both are read by the engine's tests and by
+  a baseline is 0; norms with decimal arithmetic). Both are read by the engine's tests and by
   `tools/check_constant.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from
   beer and from `made-up.csv` and `made-up-batches.csv`, spectra made by a

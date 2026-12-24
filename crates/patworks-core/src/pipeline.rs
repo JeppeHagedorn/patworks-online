@@ -14,6 +14,7 @@ use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
 use crate::preprocess::{Fitted, Step};
+use crate::snv::{is_flat, is_flat_where_weighted};
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Preprocessing {
@@ -33,30 +34,57 @@ pub struct FittedPreprocessing {
     pub axis: Option<Vec<f64>>,
 }
 
-/// SNV, MSC and EMSC of a flat spectrum are undefined; rounding can hide
-/// that (a constant row of 0.1 need not give NaN), so the input is checked
-/// first.
+/// A spectrum a scatter correction cannot take; `web/patworks.js`
+/// (`preprocessError`) reads these words.
+fn undefined(step: &Step, spectrum: &str, i: usize) -> Error {
+    Error::new(
+        "patworks:preprocessing:FlatSpectrum",
+        format!(
+            "{} is undefined for a {spectrum}: row {i} (0-based).",
+            step.name()
+        ),
+    )
+}
+
+/// SNV, MSC, EMSC and min-max range normalisation of a flat spectrum are
+/// undefined; rounding can hide that (a constant row of 0.1 need not give
+/// NaN), so the input is checked first, before a step learns from it. MSC and
+/// EMSC read only the channels whose weight is not 0.
 fn check_input(x: &Mat, step: &Step) -> Result<()> {
-    // MSC of a flat spectrum divides by a slope that rounding leaves at
-    // 1e-17 or so: NaN for some constants, a silent arbitrary number for
-    // others. Refused like SNV.
-    if matches!(step, Step::Snv | Step::Msc { .. } | Step::Emsc { .. }) {
-        if let Some(i) = crate::snv::flat_rows(x).first() {
-            return Err(Error::new(
-                "patworks:preprocessing:FlatSpectrum",
-                format!(
-                    "{} is undefined for a flat spectrum: row {i} (0-based).",
-                    step.name()
-                ),
+    let weights = match step {
+        Step::Snv | Step::RangeNormalizer { use_min: true } => None,
+        Step::Msc { weights, .. } | Step::Emsc { weights, .. } => {
+            weights.as_ref().filter(|w| w.len() == x.cols)
+        }
+        _ => return Ok(()),
+    };
+    for i in 0..x.rows {
+        if is_flat(x.row(i)) {
+            return Err(undefined(step, "flat spectrum", i));
+        }
+        if weights.is_some_and(|w| is_flat_where_weighted(x.row(i), w)) {
+            return Err(undefined(
+                step,
+                "spectrum that is flat on the channels it uses",
+                i,
             ));
         }
     }
     Ok(())
 }
 
-/// Error naming the first row with a NaN or infinite value after `step`.
-fn check_finite(x: &Mat, step: &Step) -> Result<()> {
+/// Error naming the first row with a NaN or infinite value in `x`, which
+/// `fitted` made of `input`.
+fn check_output(input: &Mat, x: &Mat, fitted: &Fitted) -> Result<()> {
+    let step = &fitted.step;
     if let Some(i) = (0..x.rows).find(|&i| x.row(i).iter().any(|v| !v.is_finite())) {
+        if fitted.slope_is_undefined(input.row(i)) {
+            return Err(undefined(
+                step,
+                "spectrum without a slope against the reference",
+                i,
+            ));
+        }
         return Err(Error::new(
             "patworks:preprocessing:NonFiniteOutput",
             format!(
@@ -133,7 +161,7 @@ impl Preprocessing {
                 _ => step.fit(input, current_axis.as_deref())?,
             };
             let output = f.transform(input)?;
-            check_finite(&output, step)?;
+            check_output(input, &output, &f)?;
             owned = Some(output);
             if let Some(columns) = f.kept_columns() {
                 kept = columns.iter().map(|c| kept[*c]).collect();
@@ -185,7 +213,7 @@ impl FittedPreprocessing {
             let input = owned.as_ref().unwrap_or(x);
             check_input(input, &f.step)?;
             let output = f.transform(input)?;
-            check_finite(&output, &f.step)?;
+            check_output(input, &output, f)?;
             owned = Some(output);
         }
         Ok(owned.unwrap_or_else(|| x.clone()))

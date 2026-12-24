@@ -450,6 +450,28 @@ console.log("Only what computes what the engine computes is exported");
     }
     check(`beer with a flat stretch, derivative + StandardScaler + PLS or PCR: all refused with the cause (${refusals} of 6)`, refusals === 6, other);
   }
+  // MSC reads only the channels whose weight is not 0, and refuses a spectrum
+  // that is flat there: the engine and the exported program alike. The rule
+  // for a flat spectrum has two halves; 20,000 values that alternate by 4e-12
+  // meet only PATworks' range, 926 by 1e-12 only the deviation.
+  {
+    const used = (j) => j >= 200 && j < 500;
+    const weights = Array.from({ length: cal.cols }, (_, j) => (used(j) ? 1 + (j % 3) : 0));
+    const fitted = await pw.pipeline(pw.msc({ weights }), pw.pls({ components: 4 })).fit(cal);
+    const { source } = await pw.exportModel(fitted);
+    const row = Array.from(beers.X.subarray(0, cal.cols));
+    const rows = [row, row.map((v, j) => (used(j) ? 0.7 : v)), row.map((v, j) => (used(j) ? v : 0.7))];
+    const engine = [];
+    for (const r of rows) engine.push(await fitted.predict(dataset([r], null, cal.axis, { axisName: cal.axisName, axisUnit: cal.axisUnit })).then((p) => p.values[0], (e) => `${e.code} ${/flat on the channels it uses/.test(e.message)}`));
+    const own = call(source, rows.map((r) => ["predict", list(r)])).map((o) => o.value?.[0] ?? `${o.error} ${/nonconstant/.test(o.message)}`);
+    check("MSC with weights: a spectrum flat on its channels is refused by the engine and by Python, one flat elsewhere is not", engine[1] === "FLAT_SPECTRUM true" && own[1] === "ValueError true" && worst([own[0], own[2]], [engine[0], engine[2]]) <= 1, JSON.stringify([engine, own]));
+    fitted.dispose();
+    const snv = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
+    const alternating = (n, by) => `[1.0 + ${by}*(j % 2) for j in range(${n})]`;
+    const [long, close926, contrast] = call((await pw.exportModel(snv)).source, [["_snv", alternating(20000, 4e-12)], ["_snv", alternating(cal.cols, 1e-12)], ["_snv", alternating(cal.cols, 3e-12)]]);
+    check("the exported _snv refuses by either rule, and no more", [long, close926].every((o) => /nonconstant/.test(o.message)) && contrast.value?.length === cal.cols, JSON.stringify([long, close926, contrast]).slice(0, 300));
+    snv.dispose();
+  }
   // A flat scan has no derivative, whatever its level: the engine and the
   // exported program refuse it before SNV or MSC. Padding with zeros puts a
   // step at both ends instead: there both give the same prediction.

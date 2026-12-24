@@ -401,7 +401,7 @@ fn largest(values: impl Iterator<Item = f64>) -> f64 {
 
 fn flat(row: &[f64], deviation: &[f64]) -> Option<f64> {
     let scale = deviation.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-    if scale == 0.0 || row.iter().all(|v| *v == row[0]) {
+    if scale == 0.0 || constant_to_rounding(row) {
         return None;
     }
     let sd = scale * (sum(deviation.iter().map(|v| (v / scale).powi(2))) / row.len() as f64).sqrt();
@@ -498,9 +498,11 @@ fn apply_one(stage: &Stage, x: &[f64], noise: &mut Option<Noise>) -> Option<Vec<
                 .collect()
         }
         Stage::Scatter { weights, basis } => {
-            let mean = sum(x.iter().map(|v| v / p as f64));
-            let deviation: Vec<f64> = x.iter().map(|v| v - mean).collect();
-            flat(x, &deviation)?;
+            let used = x.iter().zip(weights).filter(|(_, w)| **w != 0.0);
+            for values in [x, &used.map(|(v, _)| *v).collect::<Vec<f64>>()] {
+                let mean = sum(values.iter().map(|v| v / values.len() as f64));
+                flat(values, &values.iter().map(|v| v - mean).collect::<Vec<f64>>())?;
+            }
             let z: Vec<f64> = x.iter().zip(weights).map(|(v, w)| v * w).collect();
             let slope = total(z.iter().zip(&basis[..p]).map(|(a, b)| a * b), noise);
             let offset = total(z.iter().zip(&basis[p..2 * p]).map(|(a, b)| a * b), noise);
@@ -804,7 +806,7 @@ impl Program {
         let snv = has(|s| matches!(s, Stage::Snv));
         let scatter = has(|s| matches!(s, Stage::Scatter { .. }));
         let window = has(|s| matches!(s, Stage::Window { .. }));
-        if window {
+        if window || snv || scatter {
             out += python::CONSTANT;
         }
         if snv || scatter {

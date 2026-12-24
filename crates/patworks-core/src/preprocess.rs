@@ -37,6 +37,7 @@ use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::lstsq::Qr;
 use crate::matrix::Mat;
+use crate::snv::{is_flat, undefined_slope};
 
 // ---- wave 7: scalers, row normalisers, fixed baselines (scalers.rs)
 pub mod normalization;
@@ -2486,6 +2487,20 @@ impl Fitted {
         }
     }
 
+    /// Has this spectrum no slope against the reference of this MSC or EMSC
+    /// step ([`undefined_slope`])? Its output is then NaN.
+    pub(crate) fn slope_is_undefined(&self, row: &[f64]) -> bool {
+        match &self.state {
+            State::Msc { qr, weights, .. } => {
+                let weighted: Vec<f64> = row.iter().zip(weights).map(|(v, w)| v * w).collect();
+                let operator = qr.min_norm_transposed(&[1.0, 0.0]);
+                undefined_slope(row, weights, qr.solve(&weighted)[0], &operator)
+            }
+            State::Emsc(model) => model.slope(row).is_none(),
+            _ => false,
+        }
+    }
+
     // ---- wave 7 scalers
     /// What a step of [`scalers`] learned at fit.
     pub fn scaler_fit(&self) -> Option<&scalers::Fit> {
@@ -2747,10 +2762,15 @@ impl Fitted {
         match (&self.step, &self.state) {
             (Step::Snv, _) => out = crate::snv::snv(x)?,
             (Step::Msc { .. }, State::Msc { qr, weights, .. }) => {
+                let operator = qr.min_norm_transposed(&[1.0, 0.0]);
                 for i in 0..n {
                     let weighted: Vec<f64> =
                         x.row(i).iter().zip(weights).map(|(v, w)| v * w).collect();
                     let c = qr.solve(&weighted);
+                    if undefined_slope(x.row(i), weights, c[0], &operator) {
+                        out.row_mut(i).fill(f64::NAN);
+                        continue;
+                    }
                     out.row_mut(i)
                         .iter_mut()
                         .for_each(|v| *v = (*v - c[1]) / c[0]);
@@ -2843,20 +2863,17 @@ impl Fitted {
             (Step::VectorNormalizer { l_norm }, _) => {
                 for i in 0..n {
                     let row = out.row_mut(i);
-                    let norm = if *l_norm == 1 {
-                        row.iter().map(|v| v.abs()).sum::<f64>()
-                    } else {
-                        row.iter()
-                            .map(|v| v.abs().powi(*l_norm as i32))
-                            .sum::<f64>()
-                            .powf(1.0 / *l_norm as f64)
-                    };
-                    row.iter_mut().for_each(|v| *v /= norm);
+                    let (peak, norm) = vector_norm(row, *l_norm);
+                    row.iter_mut().for_each(|v| *v = *v / peak / norm);
                 }
             }
             (Step::RangeNormalizer { use_min }, _) => {
                 for i in 0..n {
                     let row = out.row_mut(i);
+                    if *use_min && is_flat(row) {
+                        row.fill(f64::NAN);
+                        continue;
+                    }
                     let max = row.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
                     let (offset, factor) = if *use_min {
                         let min = row.iter().cloned().fold(f64::INFINITY, f64::min);
@@ -3077,6 +3094,26 @@ fn band_indices(start: Option<f64>, end: Option<f64>, p: usize) -> Result<Vec<us
         )));
     }
     Ok((first as usize..stop as usize).collect())
+}
+
+/// VectorNormalizer's divisor of a row as two factors, `(peak, norm)`. The
+/// peak is 1 unless the sum of the powers overflows or vanishes, as for a high
+/// `l_norm` and ordinary values (5000^100, 1e-4^100): then it is the largest
+/// absolute value, and the norm is that of the row divided by it.
+fn vector_norm(row: &[f64], l_norm: u32) -> (f64, f64) {
+    let powers = |peak: f64| -> f64 {
+        row.iter()
+            .map(|v| (v / peak).abs().powi(l_norm as i32))
+            .sum()
+    };
+    let root = |sum: f64| if l_norm == 1 { sum } else { sum.powf(1.0 / l_norm as f64) };
+    let sum = powers(1.0);
+    if sum.is_finite() && sum >= f64::MIN_POSITIVE {
+        return (1.0, root(sum));
+    }
+    let peak = row.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    let peak = if peak == 0.0 { 1.0 } else { peak };
+    (peak, root(powers(peak)))
 }
 
 /// PATworks `nearZeroFactor`: a divisor at round-off level relative to its

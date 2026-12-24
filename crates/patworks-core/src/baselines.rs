@@ -8,6 +8,7 @@
 use crate::banded::{Method, Penalty, WhittakerFactor};
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
+use crate::snv::undefined_slope;
 use crate::svd::svd_econ;
 
 /// How a reweighted Whittaker baseline updates its weights.
@@ -508,8 +509,21 @@ impl EmscModel {
         }
     }
 
-    /// `EMSC.normalizeRows` for one spectrum.
+    /// The slope of one spectrum against the reference; `None` when it is
+    /// only rounding ([`undefined_slope`]).
+    pub fn slope(&self, row: &[f64]) -> Option<f64> {
+        let weighted: Vec<f64> = row.iter().zip(&self.weights).map(|(x, w)| x * w).collect();
+        let operator = self.operator.row(self.reference_term);
+        let slope = crate::matrix::dot(operator, &weighted);
+        (!undefined_slope(row, &self.weights, slope, operator)).then_some(slope)
+    }
+
+    /// `EMSC.normalizeRows` for one spectrum: NaN without a slope.
     pub fn correct(&self, row: &[f64], out: &mut [f64]) {
+        if self.slope(row).is_none() {
+            out.fill(f64::NAN);
+            return;
+        }
         let weighted: Vec<f64> = row.iter().zip(&self.weights).map(|(x, w)| x * w).collect();
         let mut coefficients: Vec<f64> = (0..self.operator.rows)
             .map(|t| crate::matrix::dot(self.operator.row(t), &weighted))

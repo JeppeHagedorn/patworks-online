@@ -29,7 +29,7 @@ def _finite(f):
 pub const IMPUTER_NOTE: &str = " NaN marks a missing channel; the fitted imputer fills it.";
 
 /// The engine's rule (snv.rs `constant_to_rounding`), PATworks' `_flat`: such
-/// a spectrum has a derivative of exactly 0.
+/// a spectrum has a derivative of exactly 0 and no scatter to correct.
 pub const CONSTANT: &str = r#"
 def _constant(values):
     # Constant up to the rounding of its own values.
@@ -37,12 +37,12 @@ def _constant(values):
     return hi - lo <= len(values)*2.220446049250313e-16*max(abs(lo), abs(hi))
 "#;
 
-/// The engine's rule (snv.rs `flat_rows`), used before SNV and MSC.
+/// The engine's rule (snv.rs `is_flat`), used before SNV and MSC.
 pub const FLAT: &str = r#"
 def _flat(row, dif):
-    # Spread at most 1e-12 of the largest value: no scatter to correct.
+    # Constant, or spread at most 1e-12 of the largest value: no scatter to correct.
     scale = max(map(abs, dif))
-    if scale == 0 or min(row) == max(row):
+    if scale == 0 or _constant(row):
         return True
     sd = scale * math.sqrt(math.fsum((x/scale)**2 for x in dif) / len(row))
     return sd <= 1e-12 * max(map(abs, row))
@@ -81,9 +81,10 @@ pub const SCATTER: &str = r#"
 def _scatter(x, weights, ref, basis):
     p = len(x)
     m = len(basis) // (2*p)
-    mu = math.fsum(v / p for v in x)
-    if _flat(x, [v - mu for v in x]):
-        raise ValueError('Scatter correction requires a nonconstant spectrum')
+    for row in (x, [v for v, w in zip(x, weights) if w != 0]):
+        mu = math.fsum(v / len(row) for v in row)
+        if _flat(row, [v - mu for v in row]):
+            raise ValueError('Scatter correction requires a nonconstant spectrum')
     z = _checked([a*b for a, b in zip(x, weights)])
     coeff = _checked([math.fsum(z[i]*basis[j*p+i] for i in range(p)) for j in range(m)])
     slope = coeff[ref]

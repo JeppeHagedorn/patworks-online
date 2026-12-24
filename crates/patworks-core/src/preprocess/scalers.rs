@@ -30,6 +30,7 @@ use crate::columns::constant_columns;
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::matrix::Mat;
+use crate::snv::is_flat_at;
 
 /// The step names of this module, in PATworks' spelling.
 pub const NAMES: &[&str] = &[
@@ -1026,8 +1027,8 @@ impl Scaler {
             }
             (Scaler::SubsetSnv { zero, .. }, Fit::Indices(indices)) => {
                 for i in 0..n {
-                    let (location, spread) = mean_and_sample_std(x.row(i), indices);
                     let row = out.row_mut(i);
+                    let (location, spread) = mean_and_sample_std(row, indices);
                     if spread == 0.0 {
                         if !*zero {
                             return Err(flat_row(
@@ -1282,22 +1283,27 @@ fn vast(x: &Mat, center: Location, scaling: Dispersion, decay: f64) -> Result<St
     column_affine(location, scale)
 }
 
-/// Mean and sample standard deviation (N - 1) of `row` at `indices`.
-fn mean_and_sample_std(row: &[f64], indices: &[usize]) -> (f64, f64) {
+/// Mean and sample standard deviation (N - 1) of `row` at `indices`; the
+/// deviation is 0 where the row is flat there ([`is_flat_at`]).
+pub(super) fn mean_and_sample_std(row: &[f64], indices: &[usize]) -> (f64, f64) {
     let m = indices.len() as f64;
     let mean = indices.iter().map(|&j| row[j]).sum::<f64>() / m;
     let ss: f64 = indices
         .iter()
         .map(|&j| (row[j] - mean) * (row[j] - mean))
         .sum();
-    (mean, (ss / (m - 1.0)).sqrt())
+    let flat = is_flat_at(row, indices);
+    (mean, if flat { 0.0 } else { (ss / (m - 1.0)).sqrt() })
 }
 
 /// CenteredVectorNormalizer on one row, in place: centre on the mean at
 /// `indices`, divide by the largest |value| there, then by the length
-/// there. Returns `(amplitude, spread)`, or `None` (row untouched) when the
-/// amplitude is zero.
+/// there. Returns `(amplitude, spread)`, or `None` (row untouched) when it is
+/// flat there ([`is_flat_at`]).
 pub(super) fn centered_unit(row: &mut [f64], indices: &[usize]) -> Option<(f64, f64)> {
+    if is_flat_at(row, indices) {
+        return None;
+    }
     let mean = indices.iter().map(|&j| row[j]).sum::<f64>() / indices.len() as f64;
     let amplitude = indices
         .iter()

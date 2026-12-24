@@ -2,7 +2,8 @@
 // Channels that repeat one value, through the public API (web/patworks.js) on
 // the built WebAssembly modules: they get scale 1 and change nothing. And
 // channels that a derivative or a baseline makes 0 by definition: they are
-// exactly 0, so no scaler makes a predictor of the rounding there.
+// exactly 0, so no scaler makes a predictor of the rounding there. And spectra
+// without contrast: the steps that divide by it refuse them by name.
 //
 // The mean of repeated decimals is off by rounding, so their computed standard
 // deviation is about 1e-14 or 1e-13 and not 0. Divided by it, a new row that
@@ -23,6 +24,10 @@
 //    beer errors of a linear baseline before autoscaling (NumPy), and every
 //    chain of the page's preprocessing on beer: none may leave a channel of
 //    rounding to an autoscaler.
+// 5. Flat spectra: PATworks' ScatterTest and ScalingTest, weighted MSC and
+//    EMSC against NumPy, spectra that the baseline terms describe completely,
+//    the words and codes of every refusal, normalizationReport, and norms
+//    whose powers leave the range of a double.
 //
 //   node tools/check_constant.mjs
 //
@@ -322,5 +327,77 @@ console.log("Zero by definition: derivatives and baselines");
   check(`beer: ${chains} chains leave no channel of rounding before Autoscale (${exact} have a constant one)`, chains === 480 && exact > 0 && noise.length === 0, noise.join(", "));
 }
 
-console.log(failures ? `\n${failures} of ${count} checks failed.` : `\nConstant channels and exact zeros: ${count} checks passed.`);
+// ------------------------------------------------------------------ 5: flat spectra
+console.log("Flat spectra: scatter corrections and row normalisers");
+{
+  const { rounded, scatter, highNorm } = patworks.flat;
+  const { described, norms } = numpy.flat;
+  const stepOf = ({ step, ...options }) => pw.step(step, options);
+  const nameOf = ({ step }) => step;
+  const run = async (step, fitOn, rows) => {
+    const { X, cols } = await (await pw.fitSteps([stepOf(step)], data(fitOn))).transform(data(rows));
+    return rows.map((_, i) => Array.from(X.subarray(i * cols, (i + 1) * cols)));
+  };
+  const refusal = async (call) => {
+    try {
+      await call();
+      return { message: "accepted" };
+    } catch (error) {
+      return error;
+    }
+  };
+  const says = (what, error, message, ids, id) =>
+    check(`${what}: ${message}`, error.code === "FLAT_SPECTRUM" && (message instanceof RegExp ? message.test(error.message) : error.message === message) && String(error.details?.ids) === String(ids) && error.details?.id === id, `${error.code} ${error.message} ${JSON.stringify(error.details)}`);
+  const { noisy, shape } = rounded;
+  const good = [shape, shape.map((v) => 2 * v), shape.map((v) => v * v)];
+  close("SNV beside a flat spectrum", (await run({ step: "SNV" }, good, [shape]))[0], rounded.snv, rounded.absTol);
+  const subset = { step: "SubsetSNV", variables: rounded.variables };
+  // At a fit, at a prediction, in the folds of a cross-validation: by name.
+  const chain = (step) => pw.pipeline(stepOf(step), pw.pls({ components: 1 }));
+  for (const step of [{ step: "SNV" }, { step: "MSC" }, { step: "EMSC", Order: 1 }, { step: "RangeNormalizer" }]) {
+    const name = nameOf(step);
+    says(`${name}, fit`, await refusal(() => chain(step).fit(data([...good, noisy], [1, 2, 3, 4]))), `${name} is undefined for flat spectra: s4.`, ["s4"]);
+    const fitted = await chain(step).fit(data(good, [1, 2, 3]));
+    says(`${name}, predict`, await refusal(() => fitted.predict(data([shape, noisy]))), `${name} is undefined for flat spectra: s2.`, ["s2"]);
+    const { values, failed } = await fitted.predict(data([shape, noisy]), { onError: "row" });
+    check(`${name}, predict with onError "row": only the flat one fails`, Number.isFinite(values[0]) && Number.isNaN(values[1]) && failed.length === 1);
+  }
+  const many = [...good, ...good.map((r) => r.map((v, j) => v + j)), noisy];
+  says("SNV, crossValidate", await refusal(() => pw.crossValidate(chain({ step: "SNV" }), data(many, [1, 2, 3, 4, 5, 6, 7]), { method: "venetian", folds: 3 })), "SNV is undefined for flat spectra: s7.", ["s7"]);
+  for (const step of [subset, { step: "CenteredVectorNormalizer" }]) {
+    const zero = "patworks:preprocessing:ZeroNormalizationScale";
+    says(nameOf(step), await refusal(() => run(step, good, [shape, noisy])), /^Selected spectral variables have zero .*row s2.*\(patworks:preprocessing:ZeroNormalizationScale\)$/, ["s2"], zero);
+    const Z = await run({ ...step, zeroScale: "zero" }, good, [shape, noisy]);
+    check(`${nameOf(step)}, zeroScale "zero": zeros for it`, Z[1].every((v) => v === 0) && Z[0].some((v) => v !== 0));
+  }
+  // Weighted: flat only where the weight is not 0.
+  for (const { step, expected } of numpy.flat.scatter) {
+    const name = nameOf(step);
+    const Z = await run(step, scatter.X, scatter.X);
+    close(`weighted ${name} against NumPy`, Z.flat(), expected.flat(), 1e-9);
+    const masked = scatter.flat[3];
+    says(`weighted ${name}, first step`, await refusal(() => chain(step).fit(data([...scatter.X, masked, scatter.X[1], masked], [1, 2, 3, 4, 5, 6, 7, 8, 9]))), `${name} is undefined for spectra s7, s9: they are flat on the channels it uses.`, ["s7", "s9"]);
+    // Constant on the first 14 channels, after the filter on the first 12.
+    const start = masked.map((v, j) => (j < 14 ? 3 : v + j));
+    const own = { ...step, Weights: step.Weights.map((_, j) => (j < 12 ? 1 : 0)) };
+    const later = pw.fitSteps([pw.savgol({ window: 5, polyOrder: 2 }), stepOf(own)], data(scatter.X));
+    says(`weighted ${name} after a filter`, await refusal(async () => (await later).transform(data([scatter.X[0], start]))), `${name} is undefined for spectrum s2: it is flat on the channels it uses.`, ["s2"]);
+    const report = await pw.normalizationReport([stepOf(step)], data([scatter.X[0], ...scatter.flat]), { fitOn: data(scatter.X) });
+    check(`normalizationReport of weighted ${name}: divisor 0, needs review`, String(report.scans.map((s) => s.needsReview)) === "false,true,true,true,true" && report.scans.slice(1).every((s) => s.divisor === 0));
+  }
+  // Nothing of the reference in the spectrum.
+  const emsc = { step: "EMSC", Reference: described.reference };
+  for (let i = 1; i < described.X.length; i++) {
+    says(`EMSC of a spectrum of baseline terms (${i})`, await refusal(() => run(emsc, [described.X[i]], [described.X[i]])), "EMSC is undefined for spectrum s1: it has no slope against the reference, as when the baseline terms describe a spectrum completely.", ["s1"]);
+  }
+  close("EMSC of the same with a trace of the reference: the reference", (await run(emsc, described.almost, described.almost)).flat(), described.almost.flatMap(() => described.reference), 1e-7);
+  says("MSC of a spectrum uncorrelated with the reference", await refusal(() => run({ step: "MSC", Reference: described.even }, [described.odd], [described.odd])), "MSC is undefined for spectrum s1: it has no slope against the reference.", ["s1"]);
+  const branches = [["a", stepOf(emsc)], ["b", pw.meanCenter()]];
+  says("EMSC in a branch", await refusal(() => pw.fitSteps([pw.featureUnion(branches)], data([described.almost[2], described.X[2]]))), 'Branch "a": EMSC is undefined for spectrum s2: it has no slope against the reference, as when the baseline terms describe a spectrum completely.', ["s2"]);
+  // Norms.
+  close("vectorNormalize, L100 (PATworks)", (await run(highNorm.step, highNorm.X, highNorm.X)).flat(), highNorm.X.flatMap(() => highNorm.expected), highNorm.absTol);
+  for (const { lNorm, X, expected } of norms) close(`vectorNormalize, L${lNorm} at the edge of a double`, (await run({ step: "VectorNormalizer", lNorm }, X, X)).flat(), expected.flat(), 1e-15);
+}
+
+console.log(failures ? `\n${failures} of ${count} checks failed.` : `\nConstant channels, exact zeros and flat spectra: ${count} checks passed.`);
 process.exit(failures ? 1 : 0);
