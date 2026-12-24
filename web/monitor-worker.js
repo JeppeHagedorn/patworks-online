@@ -12,9 +12,10 @@
 
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
+import { declared } from "./contract.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
 // __patworksTestOnlyMonitorWorker): a slow engine start, or one that fails.
@@ -654,28 +655,30 @@ function cvOf(method, folds, seed) {
 /** A saved analysis (the main page's Save analysis file), checked as the main page checks it. */
 function analysisSettings(saved, fileName) {
   // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
-  // chose), nor do the later preprocessing steps: the fit has them all, and the chain is checked below. Batches: the
+  // chose), nor do the later preprocessing steps, or those of a recipe: the fit has them all, and they are checked below. Batches: the
   // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike.
   const requires = saved?.version === 4 && Array.isArray(saved.requires) ? saved.requires : [];
-  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches"].includes(name));
+  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
-    const words = { split: "a calibration/test split chosen in the workbench", classes: "PLS-DA" };
+    const words = { split: "a calibration/test split chosen in the workbench", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
     const why = lacking.length ? `: it needs ${lacking.slice(0, 5).map((name) => (Object.hasOwn(words, name) ? words[name] : String(name).slice(0, 60))).join(", ")}` : "";
     throw fail(`${fileName} is not a saved analysis of a version this view reads${why}.`);
   }
   const s = saved.settings && typeof saved.settings === "object" ? saved.settings : {};
   if (requires.includes("later-preprocessing") && !Object.hasOwn(s, "preprocess")) throw fail(`${fileName} has settings this view cannot fit (no preprocess); open it in the main page to see why.`);
+  if (requires.includes("recipe") !== Object.hasOwn(s, "recipe")) throw fail(`${fileName} has settings this view cannot fit (the steps of its recipe); open it in the main page to see why.`);
+  const recipe = requires.includes("recipe") ? savedRecipe(s, fileName) : null;
   const whole = (low, high) => (v) => Number.isInteger(v) && v >= low && v <= high;
   const rules = {
-    preprocess: isPreprocessToken,
+    ...(recipe ? {} : { preprocess: isPreprocessToken }),
     model: isModelKind,
     from: Number.isFinite,
     to: Number.isFinite,
     cvMethod: (v) => v !== "none" && CV_METHODS.includes(v),
     folds: whole(2, 20),
     seed: whole(0, 4294967295),
-    numComponents: whole(1, 10),
+    numComponents: whole(1, recipe ? recipe.model.components : 10),
   };
   const bad = Object.entries(rules).filter(([key, ok]) => Object.hasOwn(s, key) && !ok(s[key])).map(([key]) => key);
   if (!Object.hasOwn(s, "numComponents") || bad.length) throw fail(`${fileName} has settings this view cannot fit (${bad.length ? bad.join(", ") : "no numComponents"}); open it in the main page to see why.`);
@@ -684,7 +687,7 @@ function analysisSettings(saved, fileName) {
   const own = (key, fallback) => (Object.hasOwn(s, key) ? s[key] : fallback);
   const batches = requires.includes("batches") ? savedBatches(saved, fileName) : null;
   return {
-    preprocess: canonicalPreprocess(own("preprocess", "snv")),
+    ...(recipe ? { preprocess: "recipe", recipe } : { preprocess: canonicalPreprocess(own("preprocess", "snv")) }),
     model: own("model", "pls"),
     from: own("from", 400),
     to: own("to", 2250),
@@ -696,6 +699,26 @@ function analysisSettings(saved, fileName) {
     excludedRanges,
     ...(batches ? { batches } : {}),
   };
+}
+
+/**
+ * The steps of a saved analysis of a recipe that the main page's controls
+ * cannot show (feature "recipe"), read as pw.openRecipe reads a recipe:
+ * { name, steps, model }, the model with the most components it allows.
+ */
+function savedRecipe(s, fileName) {
+  const { name, steps, model } = s.recipe ?? {};
+  let read;
+  try {
+    if (typeof name !== "string" || !Array.isArray(steps)) throw new Error("they cannot be read");
+    read = pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })).template.describe();
+  } catch (error) {
+    throw fail(`${fileName}: the steps of its recipe cannot be used here: ${String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "")}`);
+  }
+  const last = read.pop();
+  if (isRecipeModel(last.op) && last.op === s.model) throw fail(`${fileName}: its model is ${RECIPE_MODELS[last.op].name}. This view fits PLS and PCR models only; the main page can open the file.`);
+  if ({ pls1: "pls", pcr: "pcr" }[last.op] !== s.model) throw fail(`${fileName}: its model is not that of its recipe; open it in the main page to see why.`);
+  return { name: name.slice(0, 80), steps: read, model: last };
 }
 
 /**
@@ -835,15 +858,30 @@ async function fitOrCached(spec) {
   // Unknown ids among the excluded are ignored and named, as the workbench does.
   const ignoredExclusions = settings.excluded.filter((id) => !all.ids.includes(id));
   const out = new Set(settings.excluded.filter((id) => all.ids.includes(id)));
-  const cal = out.size ? all.select(all.ids.filter((id) => !out.has(id))) : all;
+  let cal = out.size ? all.select(all.ids.filter((id) => !out.has(id))) : all;
   if (!Array.from(cal.y).some(Number.isFinite)) throw fail("The calibration spectra have no reference values.");
   const ranges = keptRanges(Array.from(data.axis), settings.excludedRanges);
-  const calls = preprocessCalls(settings.preprocess, ranges);
-  const steps = () => calls.map(({ fn, options }) => (options ? pw[fn](structuredClone(options)) : pw[fn]()));
-  const modelStep = (lv) => (settings.model === "pcr" ? pw.pcr({ components: lv, scale: false, fitIntercept: true }) : pw.pls({ components: lv, scale: false }));
+  // The steps of a recipe have their own choice of variables, and none are left out beside them.
+  const { recipe = null } = settings;
+  if (recipe && ranges) throw fail(`${spec.analysis.name} leaves out variables beside the steps of its recipe; open it in the main page to see why.`);
+  const calls = recipe ? recipe.steps : preprocessCalls(settings.preprocess, ranges);
+  const steps = () => (recipe ? structuredClone(recipe.steps) : calls.map(({ fn, options }) => (options ? pw[fn](structuredClone(options)) : pw[fn]())));
+  const modelStep = (lv) => (recipe ? { ...recipe.model, components: lv } : settings.model === "pcr" ? pw.pcr({ components: lv, scale: false, fitIntercept: true }) : pw.pls({ components: lv, scale: false }));
   const batches = settings.batches;
   // The batches with rows on both sides of the folds `ids`, by the labels saved.
   const batchLabels = batches && cal.ids.map((id) => (Object.hasOwn(batches.labels, id) ? String(batches.labels[id]) : id));
+  // A step of a recipe that reads the batch of every row gets the saved ones, wherever they came from (a column of the file, or given in the main page).
+  const reader = recipe ? recipe.steps.findIndex((step) => declared(step).rows.length > 0) : -1;
+  const batchStep = reader < 0 ? null : `Step ${reader + 1} (${recipe.steps[reader].op}) of the recipe ${recipe.name}`;
+  let givenBatches = null; // the labels, when the file read here does not have them: the code writes them
+  if (batchStep) {
+    const without = batches ? cal.ids.filter((id) => typeof batches.labels[id] !== "string" || !Object.hasOwn(batches.labels, id)) : cal.ids;
+    if (without.length) throw fail(`${batchStep} needs the batch of every calibration sample, and ${spec.analysis.name} names none for ${without.slice(0, 5).join(", ")}${without.length > 5 ? ` and ${without.length - 5} more` : ""}.`);
+    if (JSON.stringify(cal.groups) !== JSON.stringify(batchLabels)) {
+      givenBatches = batchLabels;
+      cal = new pw.Dataset({ ...cal, groups: batchLabels, groupName: batches.name });
+    }
+  }
   const dividedBy = (ids) => (new Set(batchLabels).size > 1 ? leakedBatches(ids, batchLabels).length : 0);
   if (batches?.whole) {
     if (batches.foldIds.length !== cal.rows) throw fail(`${spec.analysis.name} holds the folds of ${batches.foldIds.length} calibration rows, and ${cal.rows} are in the model here.`);
@@ -920,6 +958,9 @@ async function fitOrCached(spec) {
       read,
       axis: [cal.axis[0], cal.axis[cal.cols - 1]],
       stepsCode: calls,
+      // (Some steps read batches only when they are fitted.)
+      batchStep: batchStep && declared(recipe.steps[reader]).rows.some(({ at }) => at !== "fit") ? batchStep : null,
+      givenBatches,
       analysisName: spec.analysis?.name ?? null,
       savedVersion: saved?.version ?? null,
       warnings: [...(cv?.warnings ?? []), ...(fitted.warnings ?? [])],
@@ -962,8 +1003,9 @@ function calibrationOut(c) {
     analysisName: c.analysisName,
     savedVersion: c.savedVersion,
     plan: c.read?.plan ?? null,
-    preprocessText: describePreprocess(c.settings.preprocess),
+    preprocessText: c.settings.recipe ? `the steps of the recipe ${c.settings.recipe.name} (${c.settings.recipe.steps.map(({ op }) => (op === "snv" ? "SNV" : op)).join(", ") || "none"})` : describePreprocess(c.settings.preprocess),
     stepsCode: c.stepsCode,
+    givenBatches: c.givenBatches,
     warnings: c.warnings,
   };
 }
@@ -1048,6 +1090,7 @@ async function controlChart(job) {
       "AXIS_MISMATCH",
     );
   }
+  if (c.batchStep && !seq.groups) throw fail(`${c.batchStep} needs the batch of every new spectrum too, and ${read.what} has none. Open them as a table with a column of batches.`);
   const units = [seq.axisUnit, c.cal.axisUnit].map((u) => (u ?? "").trim());
   if (units[0] && units[1] && units[0].toLowerCase() !== units[1].toLowerCase()) {
     throw fail(`The sequence's axis is in ${units[0]}; the calibration's in ${units[1]}.`, "AXIS_MISMATCH");

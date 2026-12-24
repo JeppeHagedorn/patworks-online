@@ -194,6 +194,7 @@ jobs:
           node tools/check_page_core.mjs --without-field-sizing
           node tools/check_page_turns.mjs
           node tools/check_page_reopen.mjs
+          node tools/check_recipe_page.mjs
           node tools/check_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         run: node tools/check_batches_page.mjs
@@ -299,6 +300,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: node tools/check_page_reopen.mjs --browser=webkit
+      # wave 10: recipes opened in the page
+      - name: Recipes opened with the page's controls
+        if: ${{ !cancelled() }}
+        run: node tools/check_recipe_page.mjs --browser=webkit
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

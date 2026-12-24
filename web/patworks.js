@@ -249,10 +249,13 @@ function stable(value, seen = new Map()) {
       copy = value;
     }
   } else if (value instanceof Pipeline || value instanceof ClassifierPipeline || value instanceof MixturePipeline || value instanceof NeighborRegressionPipeline || value instanceof RegressorPipeline) {
-    try {
-      copy = pipeline(...value.steps.map((step) => stable(step, seen)));
-    } catch {
-      copy = value;
+    // (One with a fit() of its own, as recipe-fit.js makes to see the predictions of every fold, is kept: a copy would lose it.)
+    if (!Object.hasOwn(value, "fit")) {
+      try {
+        copy = pipeline(...value.steps.map((step) => stable(step, seen)));
+      } catch {
+        copy = value;
+      }
     }
   } else if (
     Object.getPrototypeOf(value) === Object.prototype ||

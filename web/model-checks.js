@@ -21,6 +21,7 @@
 import * as core from "./fit-core.js";
 import { Chart, marker, padded } from "./plot.js";
 import { VAN_DER_VOET, leaderboard } from "./analysis.js";
+import { planOf } from "./contract.js";
 import { afterPress } from "./press.js";
 
 export const PERMUTATION_SEED = 2300; // patworks.js's default, shown on the page
@@ -53,7 +54,7 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
 
 /** What a result keeps of the model it was run on (no rows, no template). */
 function summary(model) {
-  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "model", "comp", "lv", "lvAuto", "lvRule", "lvKept", "maxComponents", "rmsecv", "rmsecvRow"];
+  const keep = ["studyKey", "key", "gridKey", "text", "noun", "nouns", "unit", "axisUnit", "axisLabel", "from", "to", "preprocess", "raw", "recipe", "algorithm", "model", "comp", "lv", "lvAuto", "lvRule", "lvKept", "lvRecipe", "maxComponents", "rmsecv", "rmsecvRow"];
   // With batches: the unit of the errors and whether the folds keep them whole.
   const batches = model.batches && { unit: model.batches.unit, unitText: model.batches.unitText, whole: model.batches.whole };
   return { ...Object.fromEntries(keep.map((name) => [name, model[name]])), batches, excludedRanges: Boolean(model.keptRanges) };
@@ -425,13 +426,35 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     );
   }
 
+  /** Why interval PLS does not take the steps of a recipe (contract.js says which), or null. */
+  function noIntervals(model) {
+    for (const [k, step] of model.pre.entries()) {
+      const { refusal } = planOf([step], "intervalPLSSearch");
+      // (A step that could leave variables out, and leaves out none, is taken.)
+      if (!refusal || (refusal.by === "engine" && !model.fewer)) continue;
+      if (refusal.reason === "features") return "interval PLS compares intervals of the spectra, and the steps of this recipe compute features from them.";
+      if (refusal.reason === "columns") return "interval PLS compares intervals of the whole window, and the steps of this recipe keep only some of its variables.";
+      return `interval PLS cannot take step ${k + 1} (${step.op}) of this recipe.`;
+    }
+    return null;
+  }
+
   function runIntervals() {
     const model = (shown = current());
     if (!model) return;
+    const why = model.recipe ? noIntervals(model) : null;
+    if (why) {
+      const { status } = blocks.intervals;
+      status.className = "code-status";
+      status.textContent = `Not for this model: ${why}`;
+      return;
+    }
     const count = Number($("ipls-count").value);
     const mode = $("ipls-mode").value;
     const width = Math.ceil(model.calibration.cols / count);
     const components = Array.from({ length: model.maxComponents }, (_, k) => k + 1);
+    // (Only the PLS of a recipe scales its variables; the page's own does not.)
+    const scale = model.modelStep.op === "pls1" && model.modelStep.scale === true;
     const excluded = model.excludedFeatures.length
       ? [
           `// The excluded variables of the window, left out of every interval (after the preprocessing, as in the model).`,
@@ -439,7 +462,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
           `const excludedFeatures = [...cal.axis.keys()].filter((j) => !kept.some(([lo, hi]) => cal.axis[j] >= lo && cal.axis[j] <= hi));`,
         ]
       : [];
-    const options = `width: ${width}, components: [${components.join(", ")}], steps: [${model.preCode.join(", ")}], ...${model.cvCode}${excluded.length ? ", excludedFeatures" : ""}, refit: false`;
+    const options = `width: ${width}, components: [${components.join(", ")}], steps: [${model.preCode.join(", ")}]${scale ? ", scale: true" : ""}, ...${model.cvCode}${excluded.length ? ", excludedFeatures" : ""}, refit: false`;
     const code = [
       `// Interval PLS on the calibration rows of the model on screen (no test row is read).${model.batches ? " Every row equal." : ""}`,
       ...opening(model, false),
@@ -458,7 +481,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     ].join("\n");
     start(
       "intervals",
-      { pre: model.pre, cv: model.cv, width, components, excludedFeatures: model.excludedFeatures, mode, maxIntervals: MAX_INTERVALS },
+      { pre: model.pre, ...(scale ? { scale } : {}), cv: model.cv, width, components, excludedFeatures: model.excludedFeatures, mode, maxIntervals: MAX_INTERVALS },
       model,
       code,
       { mode, count },
@@ -652,9 +675,9 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
         : `Forward combination chose intervals ${chosen.map((k) => k + 1).join(", ")} (${chosen.map((k) => axis(...windows[k].span)).join(", ")}): RMSECV ${fixed(score)}${unit} with ${lvs} LV`;
     $("ipls-text").textContent =
       `Calibration cross-validation only${m.batches ? ", every row equal (interval PLS has no other unit)" : ""}. ${what}; the whole window gives ${fixed(m.rmsecvRow)}${unit} with ${m.lv} ${m.comp} (dashed line)` +
-      (m.model === "pcr" ? `, with the page's PCR model: interval PLS is PLS by definition, so the bars are PLS models and the line a PCR model. ` : ". ") +
+      (m.model === "pcr" ? `, with the ${m.recipe ? "recipe" : "page"}'s PCR model: interval PLS is PLS by definition, so the bars are PLS models and the line a PCR model. ` : m.algorithm ? `, with the recipe's own kind of PLS (${m.algorithm}): the bars are plain PLS models. ` : ". ") +
       `Bars: the lowest RMSECV of each interval over 1–${components[components.length - 1]} LV (the count above each bar). ` +
-      `${windows.length} intervals of ${plural(r.data.width, "variable")} of ${axis(m.from, m.to)}, ${m.preprocess === "none" ? "no preprocessing" : "preprocessed over the whole window before each interval is cut"}; ` +
+      `${windows.length} intervals of ${plural(r.data.width, "variable")} of ${axis(m.from, m.to)}, ${m.raw ? "no preprocessing" : "preprocessed over the whole window before each interval is cut"}; ` +
       `the best of many intervals is optimistic. ${seconds(r.ms)} in a worker.`;
     $("ipls-text").textContent += r.data.warnings.length ? ` ${pageWarnings(r.data.warnings).join(" ")}` : "";
     // What the page's window (one range) can take.
@@ -991,7 +1014,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     describeCandidate(row ?? chosenRow());
   }
 
-  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : model.lvKept ? " (kept from the log)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
+  const describeInUse = (model) => `${model.lv} ${model.comp}${model.lvAuto ? " (lowest RMSECV)" : model.lvRule === "vandervoet" ? " (van der Voet rule)" : model.lvKept ? " (kept from the log)" : model.lvRecipe ? " (from the recipe)" : " (set by hand)"}, RMSECV ${fixed(model.rmsecv)}${model.unit ? ` ${model.unit}` : ""}${model.batches ? `, ${model.batches.unitText}` : ""}`;
 
   const RENDER = { permutation: renderPermutation, intervals: renderIntervals, grid: renderGrid };
 

@@ -41,6 +41,7 @@ const PAGES = {
   wave9: "3d2b8f1245d1edec95d2113f29488e17226e54c7", // writes every version and feature
   batches: "d5b57125d733d22ceb1ed0a36b8e032a1c3a3ead", // version 4 with `batches`
   given: "b14c9a0031804d06de5a0c04bae961bc8ac1fd2b", // batches given in the page, to a file without a column of them
+  recipe: "3263d47a5f4346f5080037fd2586c576b6e0d6c7", // version 4 with `recipe`: steps the controls cannot show
 };
 
 const exclude = (id, reason) => async (page) => {
@@ -76,6 +77,21 @@ const cutAt = (cuts) => async (page) => {
   await page.press("#class-cuts", "Enter");
   await idle(page);
   await choose("model", "plsda")(page);
+};
+/** Open a recipe of these steps and this model with Open recipe… (for beer). */
+const recipe = (steps, model) => async (page) => {
+  const classes = model.op === "plsda";
+  const file = {
+    schema: "patworks.recipe", version: 1, steps: [...steps, model],
+    input: { axisUnit: "nm", window: { from: 400, to: 2250 }, ...(classes ? { response: null, responseUnit: null, classes: { name: "original extract class", order: ["low", "high"] } } : { response: "original extract", responseUnit: "% Plato" }) },
+    validation: { rows: 40, method: "venetian", folds: 5, blockSize: 1, seed: 0 },
+    ...(classes ? { classDefinition: { token: "cut:11", from: "original extract", unit: "% Plato", cuts: [11] } } : {}),
+  };
+  await page.setInputFiles("#recipe-open", { name: "made-up steps.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+  await page.waitForFunction(() => /^Opened made-up steps\.json|was not opened/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
+  await idle(page);
+  const said = await page.textContent("#file-status");
+  if (!said.startsWith("Opened")) throw new Error(said);
 };
 const byRow = (reason) => async (page) => {
   await page.uncheck("#batch-whole");
@@ -124,6 +140,12 @@ add("batches", "v4-classes", { study: "made-up-batches.csv", steps: [choose("cla
 // Batches of 8 rows of the file (their test rows shared), and from a table of ids: 3 batches of 8 calibration rows.
 add("given", "v4-runs", { study: "made-up.csv", steps: [give("runs", "8"), choose("lv", "3")] });
 add("given", "v4-table", { study: "made-up.csv", steps: [give("table", `id,tank\n${Array.from({ length: 32 }, (_, i) => `M${i + 1},${i % 4 === 3 ? "T9" : `T${(i % 4) + 1}`}`).join("\n")}\n`), choose("lv", "3")] });
+// Steps the controls cannot show, from a recipe: a derivative before SNV, scores of a PCA, and PLS-DA.
+const derivative = { op: "SavGol", version: 1, Window: 15, PolyOrder: 2, Derivative: 1, PaddingMode: "nearest", Dimension: 2 };
+const snv = { op: "snv", version: 1, ddof: 0 };
+add("recipe", "v4-steps", { steps: [recipe([derivative, snv], { op: "pls1", version: 1, components: 6, center: true, scale: false }), choose("lv", "4")] });
+add("recipe", "v4-scores", { steps: [exclude("C7", "made up"), recipe([snv, { op: "PCA", version: 1, NumComponents: 5, Whiten: false, Solver: "full", StoreCovariance: false, MissingX: "error", MaxIterations: 500, Tolerance: 1e-8 }], { op: "pcr", version: 1, components: 3, fitIntercept: true, scale: false })] }, ["locked"]);
+add("recipe", "v4-steps-classes", { steps: [recipe([derivative, snv], { op: "plsda", version: 1, components: 4, scale: false, algorithm: 1 })] });
 
 /** The same kind of spectra in batches: 24 calibration rows in 5 batches of unequal size, 8 test rows in 2. */
 function madeUpBatches() {

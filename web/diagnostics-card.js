@@ -673,7 +673,7 @@ export function attachDiagnosticsCard(host) {
 
   function exportCsv(statusElement) {
     if (!host.result()) {
-      statusElement.textContent = "Still computing; try again in a moment.";
+      statusElement.textContent = host.none?.() ?? "Still computing; try again in a moment.";
       return;
     }
     if (!fresh()) {
@@ -709,8 +709,8 @@ export function attachDiagnosticsCard(host) {
 
   function statusText() {
     const result = host.result();
-    if (!result) return panel.open ? "Waiting for the model to be fitted." : "";
-    if (failure && failure.result === result && failure.hidden === host.hidden()) return `The sample diagnostics could not be computed for this model: ${failure.message}`;
+    if (!result) return panel.open ? (host.none?.() ?? "Waiting for the model to be fitted.") : "";
+    if (failure && failure.result === result && failure.hidden === host.hidden()) return `The sample diagnostics could not be computed for this model: ${failure.message}${shown ? " The numbers below, in grey, are of an earlier model." : ""}`;
     if (!fresh()) return `Computing the sample diagnostics of ${host.modelText()}…`;
     const l = shown.out.limits;
     const counts = { excluded: rows.filter((r) => r.role === "excluded").length, test: rows.filter((r) => r.role === "test").length };
@@ -757,9 +757,9 @@ export function attachDiagnosticsCard(host) {
     }
   });
 
-  /** Numbers of another study are dropped at once: their rows would name other samples. */
+  /** Numbers of another study are dropped at once: their rows would name other samples. So are those of the model before one that has none. */
   function forgetOtherStudy() {
-    if (shown && shown.dataset !== host.dataset()) {
+    if (shown && (shown.dataset !== host.dataset() || host.none?.())) {
       shown = null;
       rows = [];
       return true;
@@ -773,7 +773,7 @@ export function attachDiagnosticsCard(host) {
       const forgotten = forgetOtherStudy();
       if (!panel.open) return;
       want();
-      if (forgotten || host.result() || shown) draw();
+      if (forgotten || host.result() || shown || host.none?.()) draw();
     },
     /** The selected sample changed. */
     selectionChanged() {

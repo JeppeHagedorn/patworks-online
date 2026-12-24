@@ -503,7 +503,7 @@ function download(name, text) {
 
 const codeValue = (value) =>
   Array.isArray(value) ? `[${value.map(codeValue).join(", ")}]` : typeof value === "number" && value >= 1000 && Number.isInteger(Math.log10(value)) ? `1e${Math.log10(value)}` : JSON.stringify(value);
-const callCode = ({ fn, options }) => (options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`);
+const callCode = ({ fn, options, ...step }) => (!fn ? JSON.stringify(step) : options ? `pw.${fn}({ ${Object.entries(options).map(([key, value]) => `${key}: ${codeValue(value)}`).join(", ")} })` : `pw.${fn}()`);
 const stepsCode = (token) => `[${preprocessCalls(isPreprocessToken(token) ? token : "none", null).map(callCode).join(", ")}]`;
 // Text from files in generated code: inside code always as a string literal
 // (codeString, which also escapes U+2028 and U+2029), inside a comment on one
@@ -1887,7 +1887,7 @@ function chartCode() {
   const s = c?.settings ?? { preprocess: spec.preprocess, model: spec.model, from: spec.from, to: spec.to, lv: spec.lv, cvMethod: spec.cvMethod, folds: spec.folds, seed: 7201, excluded: [], excludedRanges: [] };
   const lv = s.lv === "auto" ? "/* the lowest RMSECV: fit the calibration to fix it */ 4" : s.lv;
   const calls = c?.stepsCode ?? preprocessCalls(isPreprocessToken(s.preprocess) ? s.preprocess : "none", null);
-  const model = s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
+  const model = s.recipe ? JSON.stringify({ ...s.recipe.model, components: lv }) : s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
   const cv = s.batches?.whole ? `{ foldIds }` : s.cvMethod === "loo" ? `{ method: "loo" }` : s.cvMethod === "kfold" ? `{ method: "kfold", folds: ${s.folds}, seed: ${s.seed} }` : `{ method: "${s.cvMethod}", folds: ${s.folds}, blockSize: 1 }`;
   const study = spec.source === "beer" || (spec.source === "analysis" && !c?.plan) ? { lines: [`const study = await pw.datasets.load("beer");`], needs: [] } : sourceCode(c?.plan, "study", "none");
   const seqSummary = chartState.seqSummary;
@@ -1898,6 +1898,8 @@ function chartCode() {
   const job = chartJob();
   const excluded = s.excluded ?? [];
   const chartOptions = `{ lambda: ${job.lambda}, limitMultiplier: ${job.limitMultiplier}, allowance: ${job.allowance}, decisionInterval: ${job.decisionInterval} }`;
+  // (The batches that a step of a recipe reads, where the file does not have them.)
+  const rows = c?.givenBatches ? "rows" : "cal";
   const lines = [
     `// Prediction control chart, as the Monitoring view computes it.`,
     ...needsLine([...study.needs, ...(seq?.needs ?? [])]),
@@ -1907,8 +1909,9 @@ function chartCode() {
     ...(study.lines ?? []),
     `const data = study.window(${s.from}, ${s.to});`,
     excluded.length
-      ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst cal = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
-      : `const cal = data.role("calibration");`,
+      ? `const excluded = [${excluded.map(codeString).join(", ")}];\nconst ${rows} = data.role("calibration").select(data.role("calibration").ids.filter((id) => !excluded.includes(id)));`
+      : `const ${rows} = data.role("calibration");`,
+    ...(c?.givenBatches ? [oneLine(`// The batches of the saved analysis, one per calibration row (${s.batches.name}): a step of the recipe reads them.`), `const cal = new pw.Dataset({ ...rows, groups: [${c.givenBatches.map(codeString).join(", ")}], groupName: ${codeString(s.batches.name)} });`] : []),
     `const template = pw.pipeline(${[...calls.map(callCode), model].join(", ")});`,
     ...(s.batches?.whole ? [oneLine(`// The folds of the saved analysis, one per calibration row: they keep whole batches (${s.batches.name}) together.`), `const foldIds = [${s.batches.foldIds.join(", ")}];`] : []),
     ...(crossValidated ? [`const cv = await pw.crossValidate(template, cal, ${cv});`] : []),
@@ -2238,7 +2241,7 @@ wireCopy("batch-copy", "batch-code");
 // ================================================================== offline
 
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this view. */
-const OFFLINE_PROTOCOL = 13;
+const OFFLINE_PROTOCOL = 14;
 
 async function registerOffline() {
   const status = $("offline-status");

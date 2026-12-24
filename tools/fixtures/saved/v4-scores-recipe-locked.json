@@ -1,0 +1,243 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "recipe"
+ ],
+ "savedAt": "2026-12-23T21:51:55.852Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "981c576abf02"
+ },
+ "study": {
+  "name": "beer",
+  "sha256": "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f"
+ },
+ "settings": {
+  "preprocess": "recipe",
+  "recipe": {
+   "name": "made-up steps.json",
+   "steps": [
+    {
+     "op": "snv",
+     "version": 1,
+     "ddof": 0
+    },
+    {
+     "op": "PCA",
+     "version": 1,
+     "NumComponents": 5,
+     "Whiten": false,
+     "Solver": "full",
+     "StoreCovariance": false,
+     "MissingX": "error",
+     "MaxIterations": 500,
+     "Tolerance": 1e-8
+    }
+   ],
+   "model": {
+    "op": "pcr",
+    "version": 1,
+    "components": 3,
+    "fitIntercept": true,
+    "scale": false
+   }
+  },
+  "model": "pcr",
+  "from": 400,
+  "to": 2250,
+  "cvMethod": "venetian",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 3,
+  "numComponents": 3,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [
+   {
+    "id": "C7",
+    "reason": "made up",
+    "at": "2026-12-23T21:51:55.018Z"
+   }
+  ],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 400–2250 nm, venetian blinds cross-validation.\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = (await pw.datasets.load(\"beer\")).window(400, 2250);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 7 latent variables: the lowest RMSECV of 1-10 on the calibration folds, now fixed.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 7, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"venetian\", folds: 5, blockSize: 1 });\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test));\nfitted.dispose();\n\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, evaluation });",
+ "blind": {
+  "blind": true,
+  "revealed": true,
+  "audit": true,
+  "exposures": [
+   {
+    "at": "2026-12-23T21:51:55.756Z",
+    "how": "locked",
+    "model": "recipe made-up steps.json (SNV + PCA), 400–2250 nm, PCR with 3 principal components, venetian blinds (5 folds), without C7",
+    "key": "recipe|400|2250|venetian|5||3|x1:89da311f|m:pcr|p:c2041ea8ac56d722",
+    "seq": 1798062715756,
+    "mac": "539e5b5f29a6e0eee0ad24b99879f0f1d94076864ab355e97b768ea3ce6ca203"
+   }
+  ]
+ },
+ "curation": {
+  "log": [
+   {
+    "at": "2026-12-23T21:51:55.018Z",
+    "action": "excluded",
+    "reason": "made up",
+    "testSeen": true,
+    "id": "C7",
+    "seq": 1798062715018,
+    "mac": "c255ccc8be4f10071e24531d8a2ed0302102a34abc15c2a7af214cd04e6ca5a5"
+   }
+  ]
+ },
+ "results": {
+  "rmsecv": 1.2186538067602364,
+  "foldIds": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3,
+   4,
+   0,
+   1,
+   2,
+   3
+  ],
+  "outOfFoldPredictions": [
+   6.819611389467106,
+   7.430755245339306,
+   7.835059496393644,
+   9.585831155710993,
+   9.64220604311441,
+   10.236733412161884,
+   10.028799556877496,
+   10.29100151783734,
+   10.718438216376374,
+   11.418312411859675,
+   10.567188729485443,
+   10.19023180533754,
+   11.087717028293703,
+   10.494296715369252,
+   10.727764257117823,
+   10.567749814363115,
+   10.578530232168537,
+   10.670921891243221,
+   11.102507694571162,
+   12.890384637499931,
+   11.096183954326689,
+   11.045325862702303,
+   10.567139085329986,
+   11.850715609575234,
+   11.404438146428282,
+   10.95392232036957,
+   10.99465924818795,
+   12.10382399163482,
+   11.8279551607462,
+   10.50798449170773,
+   7.161486780179877,
+   12.351836972927252,
+   11.980286943080172,
+   13.837019824245147,
+   12.768522548781748,
+   13.820989496947709,
+   13.926267994398895,
+   14.368281128792065,
+   17.231194710276615
+  ],
+  "excludedIds": [
+   "C7"
+  ],
+  "excludedPredictions": [
+   8.374137009610099
+  ],
+  "testPredictions": [
+   6.374360165251942,
+   9.136507364931706,
+   10.012059345819635,
+   10.427366773452508,
+   9.786271919070886,
+   9.574596439295194,
+   10.870543899833166,
+   10.320571630804524,
+   11.460866519334017,
+   10.818999009044592,
+   10.628571213038791,
+   10.985076557841985,
+   11.6391331957973,
+   11.037854765317645,
+   11.597474256473214,
+   11.219370135368175,
+   12.43311752234745,
+   12.844873882922453,
+   14.771386210123525,
+   15.249356575978766
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 39,
+    "rmse": 0.5682896978881976,
+    "bias": -2.049642507000289e-16,
+    "sep": 0.5757186366965181,
+    "r2": 0.9455332887273888,
+    "referenceSD": 2.4668611858104463,
+    "rpd": 4.340851497004903
+   },
+   "crossValidation": {
+    "n": 39,
+    "rmse": 1.2186538067602364,
+    "bias": -0.0499467584300975,
+    "sep": 1.233547243351979,
+    "r2": 0.749531978134601,
+    "referenceSD": 2.4668611858104463,
+    "rpd": 2.024250999033549
+   },
+   "test": {
+    "n": 20,
+    "rmse": 0.8213438978630705,
+    "bias": -0.012082115897626266,
+    "sep": 0.8425898802797417,
+    "r2": 0.886745036760758,
+    "referenceSD": 2.5040016490546626,
+    "rpd": 3.0486640925554362
+   }
+  },
+  "rmsep": 0.8213438978630705,
+  "biasTest": -0.012082115897626266,
+  "r2Test": 0.886745036760758
+ }
+}

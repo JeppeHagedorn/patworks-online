@@ -531,6 +531,30 @@ table.report tfoot td { white-space: normal; text-align: left; border-top: 1px s
 .split-card details.split-ids { padding: 0 10px; }
 .split-card details.split-ids > summary { line-height: 44px; min-height: 44px; }
 .split-card details.split-ids p { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+/* A recipe opened in the page (recipe-card.js): the card opens above the settings. */
+label.button[for="recipe-open"] { height: 44px; }
+.recipe-card h2 { outline: none; overflow-wrap: anywhere; }
+.recipe-card > p, .recipe-card li { font-size: 14px; max-width: 80ch; overflow-wrap: anywhere; }
+.recipe-card ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.recipe-card > .hint, .recipe-card .room { font-size: 13px; }
+.recipe-card button { min-height: 44px; }
+.recipe-card .row { gap: 8px; padding-bottom: 4px; }
+.recipe-card [hidden] { display: none !important; }
+/* The steps of a recipe that the preprocessing controls cannot show, in their place. */
+.prep-card.by-recipe .prep-slots, .prep-card.by-recipe .prep-summary { display: none; }
+.recipe-steps h3 { margin: 0 0 4px; font-size: 14px; overflow-wrap: anywhere; }
+.recipe-steps ol { margin: 6px 0; padding-left: 24px; font-size: 14px; }
+.recipe-steps li { margin: 2px 0; overflow-wrap: anywhere; max-width: 80ch; }
+.recipe-steps .hint { margin: 0 0 6px; max-width: 80ch; overflow-wrap: anywhere; }
+.recipe-steps button { min-height: 44px; }
+/* A card that the model on screen has nothing for (a recipe can bring a model that the controls do not have): its title and why. */
+.no-view canvas, .no-view .legend, .no-view > details { display: none !important; }
+.no-view:not(.wide) { align-self: start; }
+.no-view-why { display: flex; flex-direction: column; gap: 4px; }
+.checks-card > .no-view-why, .transfer-card > .no-view-why { padding: 12px 14px; }
+/* The Stop of a long fit with a recipe (recipe-views.js): over the page, so that it moves nothing. */
+.fit-bar { position: fixed; z-index: 9; left: 50%; transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom)); display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 16px; background: var(--surface); color: var(--ink); border: 1px solid var(--axis); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); font-size: 14px; white-space: nowrap; }
+.fit-bar button { min-height: 44px; min-width: 72px; }
 /* Calibration transfer (transfer-card.js): the Model checks card's layout; fields at least 44 px tall for touch. */
 .transfer-card .check-controls input[type="number"], .transfer-card .check-controls input[type="text"], .transfer-card .check-controls label.button { height: 44px; }
 .transfer-card .check-controls input[type="number"] { --digits: 4; }

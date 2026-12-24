@@ -56,3 +56,28 @@ export async function saveAnalysis(page) {
   const [download] = await Promise.all([page.waitForEvent("download"), page.click("#analysis-save")]);
   return readFile(await download.path(), "utf8");
 }
+
+/** The blind-mode log replaced by the summary the page makes of it (offered when storage is full, which it need not be here). */
+export const summarise = async (page) => {
+  await page.evaluate(() => {
+    // Fill the storage of the site, so that the warning offers it.
+    let chunk = "x".repeat(1 << 20);
+    for (let i = 0; chunk.length; i++) {
+      try {
+        localStorage.setItem(`filler${i}`, chunk);
+      } catch {
+        chunk = chunk.slice(0, chunk.length >> 1);
+      }
+    }
+  });
+  await page.evaluate(() => ((document.getElementById("exclude-id").value = "C40"), document.getElementById("exclude-id-button").click()));
+  const button = page.locator("#storage-warning button", { hasText: "Save analysis, then summarise" });
+  await button.waitFor();
+  const saved = page.waitForEvent("download");
+  await button.click();
+  await page.click("#ask-yes");
+  await saved;
+  await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("filler")).forEach((key) => localStorage.removeItem(key)));
+  await page.waitForFunction(() => /^summary/.test(globalThis.patworksPage.state().exposures[0].key));
+  await idle(page);
+};

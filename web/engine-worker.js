@@ -37,7 +37,9 @@ self.onmessage = async ({ data }) => {
     }
     if (data.type === "analyze") {
       if (!study) throw new Error("The study has not been sent to the worker.");
-      const result = analyze(wasm, study, data.settings, data.settings.model === "plsda" || data.settings.numComponents === "vandervoet" ? await loadExtra() : null);
+      // A recipe that the controls cannot show runs through the public API, loaded with the first one.
+      const of = study;
+      const result = data.settings.recipe ? await (await import("./recipe-fit.js")).analyzeRecipe(wasm, of, data.settings) : analyze(wasm, study, data.settings, data.settings.model === "plsda" || data.settings.numComponents === "vandervoet" ? await loadExtra() : null);
       result.where = "worker";
       self.postMessage({ type: "result", revision: data.revision, result });
     }

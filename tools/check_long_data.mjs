@@ -131,6 +131,11 @@ const SHORT = {
     "all.flatMap((row) => row.result.rmsecv)": "a value per candidate and number of components",
     "all.map((row) => row.choice.rmsecv)": "a value per candidate",
   },
+  "recipe-card.js": {
+    "design.notes": "sentences about a recipe", "design.unused": "sentences about a recipe",
+    "r.notes.filter((note) => !/^(It names no window|It records no folds|Its author had seen)/.test(note))": "sentences about a recipe",
+  },
+  "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
   "patworks.js": {
     'emStages(this, model).flatMap((stage) => stage.warning(""))': "a warning per step", "em.warnings": "a warning per step and fold",
     "em.warnings.map((text) => `Candidate ${k}: ${text}`)": "a warning per step and fold",
