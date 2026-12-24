@@ -43,6 +43,12 @@ const BY_HAND = {
 /** Changed since the move, on purpose, or new: by declaration, why. */
 const SINCE = {
   bindControls: "as the page is left, log entries are stored before a recipe that waits for room",
+  // Also when the page is drawn again:
+  keepAgain: "a recipe that waits for room is written after the log entries that do",
+  storeAgain: "new: what keepAgain has tried first",
+  retryHeldElsewhere: "resolves once it was tried",
+  writeOthersAgain: "new: was a part of roomFreed",
+  roomFreed: "calls writeOthersAgain for that part",
 };
 
 let failures = 0;

@@ -3,8 +3,8 @@
 
 import { isPressed, whenReleased } from "./press.js";
 import { curationRecords, info, outdated, result, state, study, studyRecords } from "./page-state.js";
-import { SUMMARY_HOW, baseKeyOf, copiedSize, fullKeyOf, isOwn, lockedHere, mergeLogs, nextSeq, orderOf, provenanceText, readRaw, replayCuration, sameModelKey, secret, shortTime, signEntry } from "./log-entries.js";
-import { ELSEWHERE, NO_LOCKS, combine, failedWrites, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, isElsewhere, owedBlind, owedHides, owedKept, putRefusedForSpace, putRoomWanted, readRecord, refusedForSpace, roomWanted, saveNow, settleBlind, storageSituation, unstored, updateOutdated, withBlindState, withStudyLock, writeMerged, writeRecord } from "./records.js";
+import { SUMMARY_HOW, baseKeyOf, copiedSize, fullKeyOf, isOwn, lockedHere, nextSeq, orderOf, provenanceText, readRaw, replayCuration, sameModelKey, secret, shortTime, signEntry } from "./log-entries.js";
+import { ELSEWHERE, NO_LOCKS, combine, failedWrites, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, isElsewhere, owedHides, owedKept, putRefusedForSpace, putRoomWanted, readRecord, refusedForSpace, roomWanted, saveNow, storageSituation, unstored, updateOutdated, withStudyLock, writeMerged, writeOthersAgain } from "./records.js";
 import { HELD_SHOWN, WHY_LONGEST, heldText, holding, keepWaiting, lockAmong, shownEntries, testHidden } from "./locked-model.js";
 import { curationKey, curationLogText, curationStatus, followLog, notStored, updateCuration } from "./curation.js";
 
@@ -131,21 +131,7 @@ function roomFreed(message) {
   putRefusedForSpace(false);
   putRoomWanted(null);
   saveNow();
-  // Writes of other studies that failed earlier (this page's memory of them): again, now.
-  for (const key of [...failedWrites.keys()]) {
-    const studyKey = /^patworks-online:(.+):logs:v4$/.exec(key)?.[1];
-    if (!studyKey || studyKey === info().key) continue;
-    const memory = studyRecords.get(studyKey);
-    const stored = readRecord(studyKey, { fresh: true });
-    if (!memory?.exposures?.length) {
-      failedWrites.delete(key);
-      continue;
-    }
-    // (Lock-free, as before; the blind state is decided as for every write.)
-    const base = { ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: memory.blind === true, revealed: memory.revealed === true, curation: [] }), exposures: mergeLogs(stored?.exposures, memory.exposures), version: (stored?.version ?? 0) + 1 };
-    const owed = owedBlind.get(studyKey)?.length ?? 0;
-    if (writeRecord(withBlindState(studyKey, stored, base), studyKey)) settleBlind(studyKey, owed);
-  }
+  writeOthersAgain();
   keepWaiting(); // (last: what the logs need of the room is theirs)
   showStorageWarning();
   updateBlind();

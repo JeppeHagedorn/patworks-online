@@ -259,7 +259,7 @@ export function holdRecord(record) {
 }
 
 /** Write a study's record (one setItem: other tabs see all of it or none); what is written is what this page then reads. */
-export function writeRecord(record, studyKey = info().key) {
+function writeRecord(record, studyKey = info().key) {
   // An outdated page still stores the own entries it already owes (results
   // shown, a decision under way), but never over a newer build's record:
   // beside it, in the list a newer build takes in (keepAside).
@@ -458,7 +458,7 @@ export function resolveBlind(studyKey, latest, fallback = null) {
  * blind-mode log runs from the first of these on (audit), also when the
  * change is all that a reload left of it (flushOwedBlind, roomFreed).
  */
-export function withBlindState(studyKey, stored, next) {
+function withBlindState(studyKey, stored, next) {
   const resolved = resolveBlind(studyKey, stored, next);
   const before = stored ? { blind: stored.blind === true, revealed: stored.revealed === true } : { blind: false, revealed: false };
   const gen = stored?.blindGen ?? 0;
@@ -470,7 +470,7 @@ export function withBlindState(studyKey, stored, next) {
   return { ...next, ...resolved, blindGen: decides ? gen + 1 : gen };
 }
 /** The first `count` owed changes of a study are decided (its record was written, or already held their outcome). */
-export function settleBlind(studyKey, count) {
+function settleBlind(studyKey, count) {
   const list = owedBlind.get(studyKey);
   if (!list || !count) return;
   list.splice(0, count);
@@ -617,9 +617,32 @@ function saveHeld(studyKey, { held, name }) {
 }
 /** Try again to store the records of studies left whose write failed (in each one's lock). */
 export function retryHeldElsewhere() {
-  for (const [studyKey, capture] of heldElsewhere) {
-    if (studyKey !== study?.info?.key) withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, heldElsewhere.get(studyKey) ?? capture)));
+  const left = [...heldElsewhere].filter(([studyKey]) => studyKey !== study?.info?.key);
+  return Promise.all(left.map(([studyKey, capture]) => withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, heldElsewhere.get(studyKey) ?? capture)))));
+}
+/** Writes of other studies that failed earlier (this page's memory of them): again, now. */
+export function writeOthersAgain() {
+  for (const key of [...failedWrites.keys()]) {
+    const studyKey = /^patworks-online:(.+):logs:v4$/.exec(key)?.[1];
+    if (!studyKey || studyKey === info().key) continue;
+    const memory = studyRecords.get(studyKey);
+    const stored = readRecord(studyKey, { fresh: true });
+    if (!memory?.exposures?.length) {
+      failedWrites.delete(key);
+      continue;
+    }
+    // (Lock-free, as before; the blind state is decided as for every write.)
+    const base = { ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: memory.blind === true, revealed: memory.revealed === true, curation: [] }), exposures: mergeLogs(stored?.exposures, memory.exposures), version: (stored?.version ?? 0) + 1 };
+    const owed = owedBlind.get(studyKey)?.length ?? 0;
+    if (writeRecord(withBlindState(studyKey, stored, base), studyKey)) settleBlind(studyKey, owed);
   }
+}
+/** Try again all that found no room, before anything but the logs takes it. Resolves once it was tried. */
+export async function storeAgain() {
+  await saveLogs();
+  await retryHeldElsewhere();
+  writeOthersAgain();
+  showStorageWarning();
 }
 
 export function saveNow() {

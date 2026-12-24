@@ -6,6 +6,7 @@ import { recipeCounts, nearestIndex, keptRanges } from "./analysis.js";
 import { BATCH_UNITS, batchDigest } from "./batches.js";
 import { beforeBatches, hasTest, info, outdated, putBeforeBatches, result, state, study } from "./page-state.js";
 import { SHOWN_HOW, SUMMARY_KINDS, cleanReason, cleanTime, lockedHere, ownExposures, readJson, readRaw, sameModelKey, shortTime } from "./log-entries.js";
+import { failedWrites, storeAgain } from "./records.js";
 
 /** What this module uses of the page; app.js hands it over before it starts. (Only what never changes: see page-state.js.) */
 let $, BATCH_DEFAULTS, MAX_FOLDS, MAX_LOO_BATCHES, RECIPE, UNIT_LABELS, batchSituation, designSignature, displayed, dividesOwnBatches, keptForGiven, keptRecipe, keyOf, modelKey, modelRow, sameSetting, settingsOfKey, settingsWords, splitBase, stepWithoutBatches, typedReason, unitOf;
@@ -240,8 +241,13 @@ export function keepAgain() {
   if (!recipe) return;
   const { kept, tried } = storedRecipes();
   if (tried === recipe || kept.some((other) => sameRecipe(other, recipe) && isWhole(other))) return;
-  const fits = keepRecipe();
-  storedRecipes().tried = fits ? null : recipe;
+  const keep = () => {
+    if (result?.request?.recipe === recipe) storedRecipes().tried = keepRecipe() ? null : recipe;
+  };
+  if (!failedWrites.size) return keep();
+  // Log entries that found no room come first (another tab may have made some since).
+  recipeWaits = recipe;
+  storeAgain().then(keep);
 }
 /**
  * The recipe of a logged model, by its key: the one in use, or one kept beside the log; null when this browser has it no more. It must

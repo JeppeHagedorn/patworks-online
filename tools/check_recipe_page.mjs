@@ -1374,7 +1374,7 @@ section("the recipes kept beside the log", async () => {
   check("... and the recipe once there is room for it too", await kept(page), [["waits.json", 3]]);
   await context.close();
 
-  // The same when another tab makes a little room: first a log entry that waits for it, then the recipe.
+  // The same when another tab makes a little room, or the browser does: first a log entry that waits for it, then the recipe.
   const room = (page, more) => page.evaluate((chars) => {
     const total = () => Object.entries(localStorage).reduce((sum, [key, value]) => sum + key.length + value.length, 0);
     globalThis.setItem ??= Storage.prototype.setItem;
@@ -1384,11 +1384,12 @@ section("the recipes kept beside the log", async () => {
       globalThis.setItem.call(this, key, value);
     };
   }, more);
+  const redraw = async (page) => choose(page, "pc-x", (await page.locator("#pc-x").inputValue()) === "3" ? "1" : "3"); // (it logs nothing)
   const leave = async (page) => {
     await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
     await idle(page);
   };
-  for (const [how, act] of [["left", leave]]) {
+  for (const [how, act] of [["drawn again", redraw], ["left", leave]]) {
     [page, locked, context] = await lock(waiting, "waits.json");
     await lose();
     await room(page, 0);
@@ -1403,6 +1404,26 @@ section("the recipes kept beside the log", async () => {
     check("... and the recipe once there is room for it too", [await stored(), await kept(page)], [2, [["waits.json", 3]]]);
     await context.close();
   }
+  // (An entry of another study, which this page has left.)
+  [page, locked, context] = await lock(waiting, "waits.json");
+  await openCsv(page, csv(), "other.csv");
+  await click(page, "blind");
+  await click(page, "reveal");
+  await room(page, 0);
+  await choose(page, "lv", "7");
+  await click(page, "study-beer");
+  await lose();
+  await room(page, 0);
+  await openRecipe(page, waiting, "waits.json");
+  const waits = [(await entries()).map((list) => list.length), await kept(page)];
+  await room(page, itsRoom + 100);
+  await redraw(page);
+  check("... also when the entry is of another study, and the page is drawn again", [waits, (await entries()).map((list) => list.length), await kept(page), await page.locator("#storage-warning").isVisible()], [[[1], []], [2], [], false]);
+  await room(page, 1e6);
+  await redraw(page);
+  check("... and the recipe after it", await kept(page), [["waits.json", 3]]);
+  await context.close();
+
   // Every logged model asks for its recipe at every redraw: a large one is read, and checked against its digest, once.
   context = await newContext();
   await context.addInitScript(() => {
