@@ -4718,13 +4718,45 @@ that way); the window presets are beer's, so only *Full* is offered. A file
 without a test set (no `role` column, or only calibration rows) is judged by
 cross-validation alone: the test tiles say so and the test-set parts step
 aside. The page refuses, with the reason, a file without a response, with
-missing values, with fewer than 6 calibration rows or with fewer than 10
-points per spectrum. The file stays on the device: it is attached to the
+infinite values, with a row without a reference value or a spectrum without
+any value, with fewer than 6 calibration rows or with fewer than 10 points
+per spectrum. Spectra with gaps (empty cells, or the missing values of an
+instrument file) are opened after one question: see *Spectra with gaps*
+below. The file stays on the device: it is attached to the
 script cell (so the generated code runs), not stored by the browser and not
 put in the offline copy; after a reload the page shows beer again. Blind
 mode and the script are kept per file (by its SHA-256), and a saved analysis
 names the file it was made from and is refused in another study. *Back to
 beer* returns to the bundled study.
+
+### Spectra with gaps
+
+A gap is a point of a spectrum without a value (an empty cell, `NaN`, the
+`?` of JCAMP-DX). *Open spectra…* counts them and asks once: *Fill and open*
+fills each with a straight line between the neighbouring values of the same
+spectrum, by the axis values (at its ends with the nearest value), over the
+whole spectrum before any window; that is `pw.fittedImputer({ strategy:
+"interpolate" })`, and it learns nothing from other spectra. *Cancel* opens
+nothing. The question names the longest gap (over 10 points, a straight line
+may hide a peak) and ranges without a value in any spectrum, which are filled
+too: exclude them under *Curation* if the model should not use them. Points at
+the ends of the axis that no spectrum has are left out, like a smaller window.
+The status line, the line of the study under the title and the generated code
+repeat what was filled; the raw view breaks the line at a gap (a value alone
+between two is a dot), and its tooltip says "gap (filled with 0.8571)".
+
+A recipe whose first step fills gaps (`fittedImputerStep()`) gets the spectra
+as they were in the file, and fills them by its own rule in every fold: in the
+fit, *Run it here*, the permutation test, *Sample diagnostics* and
+*Calibration transfer* (whose standards are taken from the filled spectra, as
+a transfer needs every point). Interval PLS takes complete spectra only, and
+says so for such a recipe. *Compare* fits its own candidates, which do
+not fill gaps, on the filled spectra. A split chosen in the page is chosen on
+the filled spectra whatever the model. Beer with 1,128 gaps, SNV and 4 LV:
+RMSECV 1.1780 and RMSEP 0.7556 filled; 1.6644 and 0.8075 with the mean of the
+training rows of each fold. A saved analysis says what was filled (`gaps`) and
+opens only where the same is filled again; the Monitoring view does not take
+it yet. A secondary instrument's file with gaps is still refused.
 
 ## Your own spectra (JCAMP-DX and SPC)
 
@@ -6879,10 +6911,11 @@ The file (`"schema": "patworks.analysis"`):
 
 | Field | |
 | --- | --- |
-| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`), or the steps are those of a recipe (`recipe`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. A file of a later format than 4 gets a sentence of its own ("was saved by a newer version of this page (format 5). Open it with the page online, so that it updates"), here and in the Monitoring view. |
-| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; `settings.model` is then `pls`, `pcr`, `plsda` or the step of the recipe's model, `simca` for one; a file with one and not the other is refused), `"classes"` PLS-DA or another classifier of a recipe, and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
+| `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`), or gaps were filled at opening (`gaps`), or the steps are those of a recipe (`recipe`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. A file of a later format than 4 gets a sentence of its own ("was saved by a newer version of this page (format 5). Open it with the page online, so that it updates"), here and in the Monitoring view. |
+| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"filled-gaps"` spectra whose gaps were filled at opening (`gaps`), `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; `settings.model` is then `pls`, `pcr`, `plsda` or the step of the recipe's model, `simca` for one; a file with one and not the other is refused), `"classes"` PLS-DA or another classifier of a recipe, and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
 | `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
+| `gaps` | From version 4, with `filled-gaps` in `requires`: `filled` (`interpolate`), `count` (points filled), `spectra` (how many had one), `longest` (points in a row) and `ends` (points left out at both ends of the axis, `[0, 2]`). The gaps are filled again when the spectra are opened; a file with another `count`, `spectra` or `ends` is refused, as is one without `gaps` for spectra that were filled. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `lvKept` (only as `true`: the number in `lv` came from the blind-mode log, not chosen by hand; older pages ignore it), `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind; `statistics` (n, RMSE, bias, SEP, R², reference SD and RPD of `calibration`, `crossValidation` and, unless blind, `test`; an infinite RPD, of a zero error, is null). PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
@@ -7512,8 +7545,11 @@ node tools/check_glucose.mjs
   only with a word about it: a saved analysis of a format later than 4, and a
   file whose test set is hidden with other columns chosen (the records of those
   are put in storage by the check); the reason for a number that a correction
-  changed, in the page, on opening a locked study and in the Monitoring view; and
-  the limits a model does not have.
+  changed, in the page, on opening a locked study and in the Monitoring view;
+  the limits a model does not have; and spectra with gaps: the question, the
+  words of each refusal, the plot, a split, batches, files of one spectrum, a
+  saved analysis, and that every route that fits the model on screen gives its
+  numbers, for gaps filled at opening and for a recipe that fills them itself.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
   `tools/fixtures/saved` (60 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds

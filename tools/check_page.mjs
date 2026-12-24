@@ -3297,7 +3297,7 @@ const refusals = [
   ],
   ["too few calibration rows", [...jcampOnly, { name: "roles.csv", buffer: Buffer.from(["id,role,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i < 5 ? "calibration" : "test"},${i + 0.5}`)].join("\n")) }], /were not opened: there are 5 calibration rows; cross-validation needs at least 6\.$/],
   ["too few points", fixtures.shortSpectra, /^8 JCAMP-DX files and short\.csv were not opened: the spectra have 8 points; the page needs at least 10\.$/],
-  ["a missing reference value", [...jcampOnly, { name: "gap.csv", buffer: Buffer.from(["id,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i === 2 ? "NA" : i}`)].join("\n")) }], /were not opened: 1 row has missing or infinite values \(Sample 03\)\.$/],
+  ["a missing reference value", [...jcampOnly, { name: "gap.csv", buffer: Buffer.from(["id,y", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i === 2 ? "NA" : i}`)].join("\n")) }], /were not opened: 1 row has no reference value \(Sample 03\)\. The page cannot use it yet\.$/],
   ["a file over 32 MB, before it is read", [{ name: "big.spc", buffer: Buffer.alloc(33e6) }, fixtures.spc[2]], /^big\.spc and fat\.csv were not opened: big\.spc is 33\.0 MB; files may be up to 32 MB\.$/],
   ["two files of one name", [fixtures.jcamp[0], fixtures.jcamp[0], fixtures.jcamp[12]], /were not opened: two of the files are called s01\.jdx\.$/],
   ["only tables", [fixtures.jcamp[12], fixtures.spc[2]], /^fat\.csv and refs\.csv were not opened: open one CSV file of spectra at a time, or instrument files \(JCAMP-DX, SPC, OPUS or MRSpectra\) together with one reference table\.$/],

@@ -183,7 +183,7 @@ export function recipeOf(r, name, here, host) {
   if (!kind) outside(`Its model is ${model.op}, which this page cannot fit.`);
   const { refusal } = contractOf(r.template, "crossValidate");
   if (refusal) outside(plainWords(refusal));
-  if (String(model.missingX ?? "error").toLowerCase() === "em") outside("Its model fills in missing values (missingX “em”), which the page does not fit yet.");
+  if (String(model.missingX ?? "error").toLowerCase() === "em") outside(`${nameOf(model.op)} with missing values (em) gives no curve over the number of components, which the page shows.`);
   for (const [k, step] of steps.entries()) {
     const does = declared(step);
     const named = `Step ${k + 1} (${step.op})`;

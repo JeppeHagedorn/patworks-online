@@ -13,7 +13,8 @@
 // No DOM: tools/check_recipe_page.mjs runs it under Node.
 
 import * as pw from "./patworks.js";
-import { analyze, calibrationClasses, classLabelsOf, isClassifier, isRecipeModel, NOT_ASSIGNED, parseClasses, plainWords, RECIPE_MODELS } from "./analysis.js";
+import { analyze, calibrationClasses, classLabelsOf, isClassifier, isRecipeModel, NOT_ASSIGNED, parseClasses, plainWords, RECIPE_MODELS, withGaps } from "./analysis.js";
+import { planOf } from "./contract.js";
 
 /** Rows of one part of the study (calibration or test) on the window [first, last), as a dataset of the API. */
 function datasetOf(study, part, role, rows, [first, last], classes) {
@@ -165,18 +166,26 @@ async function withoutCounts(wasm, study, settings, { model, cal, included, temp
  * analyze(). A recipe that these rows cannot fit is refused in the API's
  * words; its count of components is never lowered. A model without a count to
  * choose is withoutCounts().
+ *
+ * study.gaps, when there: where the gaps were that the page filled at opening
+ * (gapsOfParts). A recipe whose first step fills gaps gets them back, and
+ * fills them by its own rule in every fold.
  */
 export async function analyzeRecipe(wasm, study, settings) {
   await pw.load({ prefetch: false });
   const { steps, model } = settings.recipe;
   const window = [settings.first, settings.last];
+  const single = isRecipeModel(model.op);
+  const template = (components) => pw.pipeline(...steps, single ? model : { ...model, components });
+  if (study.gaps && planOf(template(settings.maxComponents), "fit").missing) {
+    const back = (part) => ({ ...study[part], X: { ...study[part].X, data: withGaps(study[part].X.data, study.gaps[part]) } });
+    study = { ...study, cal: back("cal"), test: back("test") };
+  }
   const out = new Set(settings.excluded ?? []);
   const included = Array.from({ length: study.cal.X.rows }, (_, i) => i).filter((i) => !out.has(i));
   const classifies = isClassifier(model.op);
-  const single = isRecipeModel(model.op);
   const cal = datasetOf(study, "cal", "calibration", included, window, classifies ? calibrationClasses(study, settings, included) : null);
   const count = settings.maxComponents;
-  const template = (components) => pw.pipeline(...steps, single ? model : { ...model, components });
   const held = [];
   try {
     const { foldIds: given, method, folds, blockSize, seed } = settings.cv;

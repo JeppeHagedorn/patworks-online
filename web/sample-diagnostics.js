@@ -23,12 +23,22 @@
  * of modelIds, excludedIds and testIds that could be scored, in that order.
  */
 export async function computeSampleDiagnostics(pw, dataset, request) {
-  const { from, to, steps, modelIds, excludedIds, testIds, blankIds = [], confidence = 0.95 } = request;
+  let { steps } = request;
+  const { from, to, modelIds, excludedIds, testIds, blankIds = [], confidence = 0.95 } = request;
   const windowed = dataset.window(from, to);
   // The references of withheld rows never reach the engine: NaN, as a
   // missing reference ("a missing reference gives NaN in their response columns").
   const blank = new Set(blankIds);
-  const data = blank.size ? new pw.Dataset({ ...windowed, y: windowed.y.map((v, i) => (blank.has(windowed.ids[i]) ? NaN : v)) }) : windowed;
+  let data = blank.size ? new pw.Dataset({ ...windowed, y: windowed.y.map((v, i) => (blank.has(windowed.ids[i]) ? NaN : v)) }) : windowed;
+  // Spectra with gaps, which the model's first step fills: fitted.sampleDiagnostics() takes complete spectra, so what that step
+  // learns from the calibration rows is done first, and the model is the same without it.
+  if (steps[0].op === "FittedImputer" && data.X.some(Number.isNaN)) {
+    const { Strategy: strategy, AllMissing: allMissing, FillValue: fillValue } = steps[0];
+    const imputer = await pw.fittedImputer({ strategy, allMissing, fillValue }).fit(data.select(modelIds));
+    data = await imputer.transform(data);
+    imputer.dispose();
+    steps = steps.slice(1);
+  }
   const calibration = data.select(modelIds);
   const fitted = await pw.pipeline(...steps).fit(calibration);
   try {

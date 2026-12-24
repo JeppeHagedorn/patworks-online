@@ -30,9 +30,11 @@ export async function openPage(browser, url, errors) {
   return page;
 }
 
-/** Open a CSV of spectra with Open spectra…. */
+/** Open a CSV of spectra with Open spectra… (its gaps, if it has any, filled as the page asks). */
 export async function openSpectra(page, path, name) {
   await page.setInputFiles("#spectra-open", path);
+  await page.waitForFunction((file) => document.querySelector("#ask[open]") || document.getElementById("file-status").textContent.includes(`Opened ${file}`), name.replace(/\.csv$/, ""), { timeout: 30000 });
+  if (await page.isVisible("#ask[open] #ask-yes")) await page.click("#ask-yes");
   await page.waitForFunction((file) => document.getElementById("file-status").textContent.includes(`Opened ${file}`), name.replace(/\.csv$/, ""), { timeout: 30000 });
   await idle(page);
 }

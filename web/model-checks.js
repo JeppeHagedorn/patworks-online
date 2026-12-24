@@ -259,7 +259,8 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
   function start(kind, job, model, code, extra = {}) {
     if (running) return;
     const id = ++jobs;
-    const data = { ...model.calibration };
+    // (The candidates of the comparison do not fill gaps: they get the spectra as the page filled them.)
+    const data = { ...(kind === "grid" ? model.complete : model.calibration) };
     lastSent = { kind, ids: [...data.ids], roles: [...data.roles] };
     running = { kind, id, started: performance.now(), model: summary(model), code, extra, timer: null, done: 0, total: 0 };
     const block = blocks[kind];
@@ -361,7 +362,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     })[model.batches?.unit] ?? [];
   const cvIn = (model) => (model.batches?.unit === "batch" ? `{ ...${model.cvCode}, weights }` : model.cvCode);
   /** What every check's code starts with: the data, the folds' design, the unit. */
-  const opening = (model, unit = true) => [...model.prelude, ...model.designCode, ...(unit ? unitLines(model) : [])];
+  const opening = (model, unit = true, prelude = model.prelude) => [...prelude, ...model.designCode, ...(unit ? unitLines(model) : [])];
 
   function runPermutation() {
     const model = (shown = current());
@@ -428,6 +429,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
 
   /** Why interval PLS does not take the steps of a recipe (contract.js says which), or null. */
   function noIntervals(model) {
+    if (model.gapsBack) return "interval PLS takes complete spectra, and the first step of this recipe fills the gaps itself.";
     for (const [k, step] of model.pre.entries()) {
       const { refusal } = planOf([step], "intervalPLSSearch");
       // (A step that could leave variables out, and leaves out none, is taken.)
@@ -535,7 +537,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     const list = kinds.flatMap((m, k) => chains.map((c, j) => ({ token: c.token, label: c.label, model: m.kind, name: m.name, comp: m.comp, job: { recipe: j, model: k } })));
     const code = [
       `// Preprocessing and models compared on the calibration rows of the model on screen (no test row is read).`,
-      ...opening(model),
+      ...opening(model, true, model.completePrelude ?? undefined),
       ``,
       `const recipes = [`,
       ...chains.map((c) => `  [${JSON.stringify(c.label)}, [${c.code.join(", ")}]],`),

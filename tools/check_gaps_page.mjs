@@ -9,14 +9,18 @@
 //   - numbers that a correction of the engine changed: the reason, in the page
 //     and in the Monitoring view (there without an alarm), for the chains and
 //     the files it is true of, and no others;
-//   - T² and Q limits that a model does not have: which, and why.
+//   - T² and Q limits that a model does not have: which, and why;
+//   - spectra with gaps: the question, what is filled, what is refused, and
+//     that every route that fits the model on screen gets the same spectra
+//     (complete, or with their gaps when its first step fills them itself).
 //
 //   NODE_PATH=$(npm root -g) node tools/check_gaps_page.mjs [--browser=webkit] [--only=<words of a section>]
 //
 // Exits non-zero on any failure.
 
 import { readFileSync } from "node:fs";
-import { beforeCorrection, changedNumbers, undefinedLimits } from "../web/analysis.js";
+import { beforeCorrection, changedNumbers, gapWords, gapsOfParts, spectraGaps, undefinedLimits } from "../web/analysis.js";
+import * as pw from "../web/patworks.js";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { synthetic } from "./page_fixtures.mjs";
 import { applySplitCard, idle } from "./saved_analyses.mjs";
@@ -400,6 +404,404 @@ section("limits that a model does not have", async () => {
     check(`${size}: ... and stays within the page`, await view.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
     await context.close();
   }
+});
+
+// ---------------------------------------------------------------- spectra with gaps
+/** Beer with gaps, as a CSV file: s = 48271 s mod 2147483647 from 7 over the values in order, a gap where s / 2147483647 < 0.02, and the first two. */
+const beer = pw.Dataset.fromStudy(JSON.parse(readFileSync(new URL("../web/data/beer.json", import.meta.url), "utf8")));
+const gapped = (() => {
+  const X = Float64Array.from(beer.X);
+  let s = 7;
+  for (let i = 0; i < X.length; i++) {
+    s = (s * 48271) % 2147483647;
+    if (i < 2 || s / 2147483647 < 0.02) X[i] = NaN;
+  }
+  return new pw.Dataset({ ...beer, X });
+})();
+const csvOf = ({ ids, roles, y, axis, X }, response) =>
+  `${["id", "role", response, ...axis].join(",")}\n${ids.map((id, i) => [id, roles[i], Number.isNaN(y[i]) ? "" : y[i], ...Array.from(X.subarray(i * axis.length, (i + 1) * axis.length), (v) => (Number.isNaN(v) ? "" : v))].join(",")).join("\n")}\n`;
+const beerGaps = csvOf(gapped, "original extract (% Plato)");
+await pw.load({ module: readFileSync(new URL("../web/pkg/patworks_wasm_bg.wasm", import.meta.url)) });
+/** What the page asked of a file, answered with `button`; then, when it is opened, at rest. */
+const asked = async (page, files, button = "ask-yes", input = "#spectra-open") => {
+  await page.setInputFiles(input, files);
+  await page.waitForSelector("#ask[open]", { timeout: 60000 });
+  const [question, yes] = await page.evaluate(() => [document.querySelector("#ask p").textContent, document.getElementById("ask-yes").textContent]);
+  await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  await page.click(`#${button}`);
+  await page.waitForFunction(() => document.getElementById("file-status").textContent && !document.body.dataset.busy, null, { timeout: 60000 });
+  await idle(page);
+  return { question, yes, status: await page.textContent("#file-status") };
+};
+const asFile = (content, name) => ({ name, mimeType: "text/csv", buffer: Buffer.from(content) });
+const choose = async (page, id, value) => {
+  await page.selectOption(`#${id}`, value);
+  await idle(page);
+};
+const numbers = (page) => page.evaluate(() => { const { rmsecv, rmsep } = globalThis.patworksPage.numbers(); return [rmsecv, rmsep]; });
+const near = (values, wanted, tolerance = 1e-9) => values.length === wanted.length && values.every((v, i) => Math.abs(v - wanted[i]) <= tolerance);
+const FILLED = [1.1780277741, 0.7556483495];
+const OWN = [1.6644251671, 0.8074628965];
+/** "Run it here": what the page says of it. */
+const ranCode = async (page) => {
+  await page.evaluate(() => { document.getElementById("code-status").textContent = ""; document.getElementById("code-run").click(); });
+  await page.waitForFunction(() => /results|could not|Stopped|error/i.test(document.getElementById("code-status").textContent), null, { timeout: 120000 });
+  return page.textContent("#code-status");
+};
+/** Code in the script cell: what its last line prints. */
+const inCell = async (page, code) => {
+  await page.evaluate((text) => { for (let e = document.getElementById("script"); e; e = e.parentElement) if (e.tagName === "DETAILS") e.open = true; const s = document.getElementById("script"); s.value = text; s.dispatchEvent(new Event("input", { bubbles: true })); document.getElementById("script-run").click(); }, code);
+  await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 120000 });
+  return page.locator("#script-output pre").last().textContent();
+};
+const openRecipe = async (page, recipe, name) => {
+  await page.setInputFiles("#recipe-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(recipe)) });
+  await page.waitForFunction((file) => document.getElementById("file-status").textContent.includes(file) && !document.body.dataset.busy, name, { timeout: 60000 });
+  await idle(page);
+  return page.textContent("#file-status");
+};
+/** A recipe whose first step fills the gaps with the mean of the calibration spectra, in every fold. */
+const meanRecipe = pw.recipe({
+  study: beer,
+  window: [400, 2250],
+  template: pw.pipeline(pw.fittedImputerStep({ strategy: "mean" }), pw.snv(), pw.pls({ components: 4, scale: false })),
+  validation: { method: "venetian", folds: 5, blockSize: 1 },
+});
+delete meanRecipe.study.sha256;
+const openAll = (page) => page.evaluate(() => { for (const d of document.querySelectorAll("details")) d.open = true; });
+const checked = async (page, button, kind) => {
+  await page.evaluate((id) => document.getElementById(id).click(), button);
+  await page.waitForFunction((k) => globalThis.patworksModelChecks.running() === null && globalThis.patworksModelChecks.results()[k], kind, { timeout: 120000 });
+  return page.evaluate((k) => globalThis.patworksModelChecks.results()[k].data, kind);
+};
+/** The comparison's RMSECV of SNV and PLS with 4 components, from its code run by hand. */
+const compared = async (page) => {
+  await checked(page, "grid-run", "grid");
+  return page.evaluate(() => {
+    const { data } = globalThis.patworksModelChecks.results().grid;
+    const found = [];
+    const walk = (value) => {
+      if (!value || typeof value !== "object") return;
+      if (value.curve || value.rmsecv) found.push(value);
+      Object.values(value).forEach(walk);
+    };
+    walk(data);
+    return found.map((v) => [v.token ?? v.label ?? v.name ?? v.id ?? null, v.model ?? null, Array.from(v.rmsecv ?? v.curve?.rmse ?? v.curve ?? []).slice(0, 5)]);
+  });
+};
+
+section("gaps, without a page", async () => {
+  const N = NaN;
+  const found = spectraGaps({ axis: [1, 2, 3, 4, 5, 6, 7], rows: 3, cols: 7, X: Float64Array.from([N, 1, N, N, 1, 1, N, N, N, 1, N, 1, 1, N, N, 1, 1, N, 1, 1, N]) });
+  check("the gaps of three spectra: ends without a value anywhere are left out, the rest has places", [found.ends, [...found.cells], found.count, found.spectra, found.longest, found.nowhere], [[1, 1], [1, 2, 5, 7, 12], 5, 3, { points: 2, from: 3, to: 4 }, [[4, 4]]]);
+  check("spectra without gaps have none", spectraGaps({ axis: [1, 2], rows: 1, cols: 2, X: Float64Array.of(1, 2) }), null);
+  const parts = gapsOfParts({ roles: ["calibration", "test", "calibration"], cols: 5 }, found.cells);
+  check("... and their places in the calibration and the test part", [[...parts.cal], [...parts.test]], [[1, 2, 7], [0, 2]]);
+  const of = (more) => ({ ends: [0, 0], count: 312, spectra: 14, longest: { points: 6, from: 1200, to: 1210 }, nowhere: [], ...more });
+  const LINE = "They can be filled with a straight line between the neighbouring values of the same spectrum (at its ends: with the nearest value).";
+  for (const [what, gaps, wanted] of [
+    ["several gaps", of({}), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE}`],
+    ["one", of({ count: 1, spectra: 1, longest: { points: 1, from: 5, to: 5 } }), `1 point without a value (a gap) in 1 of 60 spectra. ${LINE.replace("They", "It")}`],
+    ["10 points in a row", of({ longest: { points: 10, from: 1, to: 10 } }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 10 points (1 to 10 nm). ${LINE}`],
+    ["11 points in a row", of({ longest: { points: 11, from: 1, to: 11 } }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 11 points (1 to 11 nm). ${LINE} A straight line may hide a peak there.`],
+    ["a range missing everywhere", of({ nowhere: [[1200, 1258]] }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE} 1200 to 1258 nm has no value in any spectrum; exclude that range under Curation if the model should not use it.`],
+    ["ends", of({ ends: [1, 3] }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE} The first point and the last 3 points of the axis have no value in any spectrum and are left out.`],
+    ["ends only", of({ ends: [0, 2], count: 0, spectra: 0, longest: null }), "no value at the last 2 points of the axis in any spectrum. They can be left out, like a smaller window."],
+  ]) check(`the question: ${what}`, gapWords(gaps, { rows: 60, unit: "nm" }).question, wanted);
+});
+
+section("beer with gaps", async () => {
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
+    const size = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    const page = await go(context, "/?pre=snv&lv=4");
+    const before = await whole(page);
+    const file = asFile(beerGaps, "beer-gaps.csv");
+    const cancelled = await asked(page, file, "ask-no");
+    check(`${size}: the page asks once, and says what it would do`, [cancelled.question, cancelled.yes], [
+      "beer-gaps.csv has 1128 points without a value (gaps) in 60 of 60 spectra; the longest gap is 2 points (400 to 402). They can be filled with a straight line between the neighbouring values of the same spectrum (at its ends: with the nearest value).", "Fill and open",
+    ]);
+    check(`${size}: Cancel opens nothing`, [cancelled.status, (await whole(page)) === before, await page.evaluate(() => globalThis.patworksPage.split().key)], ["beer-gaps.csv was not opened: its gaps were not filled. Nothing changed.", true, "beer"]);
+    const { status } = await asked(page, file);
+    const FILL = "1128 points without a value (gaps) in 60 spectra are filled with a straight line between the neighbouring values of the same spectrum.";
+    check(`${size}: opened, the status line and the line of the study say what was filled`, [status.includes(FILL), (await page.textContent("#lede")).includes(FILL)], [true, true]);
+    await choose(page, "lv", "4");
+    check(`${size}: filled along each spectrum, SNV and 4 LV: ${FILLED.join(" and ")}`, near(await numbers(page), FILLED));
+    check(`${size}: ... and the page stays within its width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+    await context.close();
+  }
+});
+
+section("gaps in every route that fits the model", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=snv&lv=4");
+  await asked(page, asFile(beerGaps, "beer-gaps.csv"));
+  await choose(page, "lv", "4");
+  await openAll(page);
+  await page.waitForFunction(() => globalThis.patworksModelChecks && globalThis.patworksTransfer);
+  const second = csvOf({ ...beer, X: beer.X.map((v, i) => 1.03 * v + 0.01 + 0.002 * Math.sin((i % beer.cols) / 40)) }, "original extract (% Plato)");
+  await page.setInputFiles("#transfer-open", asFile(second, "second.csv"));
+  await page.waitForFunction(() => globalThis.patworksTransfer.secondary());
+  const standards = Array.from({ length: 10 }, (_, k) => `C${4 * k + 1}`);
+  await page.selectOption("#transfer-method", "DirectStandardization");
+  await page.selectOption("#transfer-std-mode", "list");
+  await page.fill("#transfer-std-ids", standards.join(", "));
+  const routes = {};
+  for (const [what, wanted] of [["filled", FILLED], ["own", OWN]]) {
+    const own = what === "own";
+    if (own) {
+      const status = await openRecipe(page, meanRecipe, "mean.json");
+      check("a recipe whose first step fills gaps is opened", /^Opened mean\.json/.test(status));
+      check("... and the card says that it gets the gaps", (await page.textContent("#recipe-steps")).includes("The first step fills the gaps of these spectra itself, in every fold: it gets them as they are in the file."));
+    }
+    const name = own ? "a recipe with its own mean" : "filled at opening";
+    check(`${name}: the fit gives ${wanted.join(" and ")}`, near(await numbers(page), wanted));
+    check(`${name}: Run it here gives the same`, /^Same results: .* 0\.0e\+0 /.test(await ranCode(page)));
+    const code = await page.textContent("#code");
+    check(`${name}: the code ${own ? "leaves the gaps to the first step, and says so" : "fills them"}`, [/strategy: "interpolate"/.test(code), /the first step of this model fills the gaps itself/.test(code)], [!own, own]);
+    await page.selectOption("#perm-count", "99");
+    const perm = await checked(page, "perm-run", "permutation");
+    check(`${name}: the permutation test starts from it`, near([perm.observedStatistic], [wanted[0]]));
+    if (own) {
+      await page.evaluate(() => document.getElementById("ipls-run").click());
+      check(`${name}: interval PLS says why it does not take it`, await page.textContent("#ipls-status"), "Not for this model: interval PLS takes complete spectra, and the first step of this recipe fills the gaps itself.");
+      await page.evaluate(() => { const box = document.getElementById("perm-rechoose"); box.checked = true; box.dispatchEvent(new Event("change", { bubbles: true })); });
+      const again = await checked(page, "perm-run", "permutation");
+      const cal = gapped.role("calibration");
+      const cv = await pw.crossValidate(pw.pipeline(pw.fittedImputerStep({ strategy: "mean" }), pw.snv(), pw.pls({ components: again.components ?? 10, scale: false })), cal, { method: "venetian", folds: 5, blockSize: 1 });
+      check(`${name}: ... and with the number of components chosen in every shuffle`, near([again.observedStatistic], [Math.min(...Array.from(cv.rmsecv ?? cv.curve.rmse))]) || [again.observedStatistic, Object.keys(again), Object.keys(cv)], true);
+      await page.evaluate(() => { const box = document.getElementById("perm-rechoose"); box.checked = false; box.dispatchEvent(new Event("change", { bubbles: true })); });
+    } else check(`${name}: interval PLS runs`, (await checked(page, "ipls-run", "intervals")).windows.length > 0);
+    const compare = await compared(page);
+    check(`${name}: the code of Compare fills the gaps`, /strategy: "interpolate"/.test(await page.textContent("#grid-code")));
+    routes[what] = compare;
+    // Sample diagnostics: the leverages of the same model, computed here.
+    const data = own ? gapped : await (await pw.fittedImputer({ strategy: "interpolate" }).fit(gapped)).transform(gapped);
+    const complete = own ? await (await pw.fittedImputer({ strategy: "mean" }).fit(data.role("calibration"))).transform(data) : data;
+    const direct = await (await pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false })).fit(complete.role("calibration"))).sampleDiagnostics(complete);
+    await page.waitForFunction(() => globalThis.patworksPage.diagnostics()?.fresh, null, { timeout: 60000 });
+    const card = await page.evaluate(() => globalThis.patworksPage.diagnostics().rows.map((row) => [row.id, row.leverage]));
+    const leverages = new Map(direct.rows.map((row) => [row.id, row.leverage]));
+    check(`${name}: Sample diagnostics has the leverages of that model`, card.length === 60 && card.every(([id, v]) => Math.abs(v - leverages.get(id)) < 1e-9));
+    // Calibration transfer: the primary's own RMSEP, and the card's code gives the card's numbers.
+    await page.evaluate(() => document.getElementById("transfer-run").click());
+    await page.waitForFunction(() => globalThis.patworksTransfer.running() === null && globalThis.patworksTransfer.result() && !globalThis.patworksTransfer.result().stale, null, { timeout: 120000 });
+    await page.evaluate(() => globalThis.patworksTransfer.scored());
+    await page.waitForFunction(() => globalThis.patworksTransfer.result().rmsep?.primary, null, { timeout: 60000 });
+    const moved = await page.evaluate(() => globalThis.patworksTransfer.result());
+    check(`${name}: Calibration transfer transfers that model`, near([moved.rmsep.primary.rmse], [wanted[1]]));
+    const printed = JSON.parse(await inCell(page, moved.code.replace(/\n\(\{ rmsep, transfer: transfer\.describe\(\) \}\);$/, "\nprint(JSON.stringify(rmsep));")));
+    check(`${name}: ... and its code gives the card's numbers`, near(Object.values(printed), [moved.rmsep.primary, moved.rmsep.untransferred, moved.rmsep.transferred].filter(Boolean).map((v) => v.rmse), 1e-10) || printed, true);
+    routes[`${what} transferred`] = moved.rmsep.transferred.rmse;
+  }
+  check("Compare fits its own candidates on the filled spectra in both cases", [routes.filled.length > 0, JSON.stringify(routes.filled) === JSON.stringify(routes.own), JSON.stringify(routes.filled).includes("1.17802777")], [true, true, true]);
+  await context.close();
+});
+
+section("gaps and a split, batches or classes", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=snv&lv=4");
+  // Beer again, but every spectrum a calibration row: the page chooses the test set, on the filled spectra.
+  await asked(page, asFile(csvOf({ ...gapped, roles: gapped.roles.map(() => "calibration") }, "original extract (% Plato)"), "undivided.csv"));
+  await click(page, "split-toggle");
+  await page.waitForFunction(() => globalThis.patworksPage.split().card);
+  await page.fill("#split-test", "20");
+  await page.click("#split-preview");
+  await applySplitCard(page, { blind: false });
+  await choose(page, "lv", "4");
+  const chosen = await page.evaluate(() => globalThis.patworksPage.split().split.testIds);
+  const SPLIT = /^Same results: the same split from selectSamples \(20 test\), 40 cross-validation and 20 test predictions, largest difference from the plots 0\.0e\+0 /;
+  check("a split chosen in the page: its test set", chosen.length, 20);
+  check("... and Run it here chooses it again", SPLIT.test(await ranCode(page)));
+  await openRecipe(page, meanRecipe, "mean.json");
+  const rows = new pw.Dataset({ ...gapped, roles: gapped.ids.map((id) => (chosen.includes(id) ? "test" : "calibration")) });
+  const template = pw.pipeline(pw.fittedImputerStep({ strategy: "mean" }), pw.snv(), pw.pls({ components: 4, scale: false }));
+  const direct = [(await pw.crossValidate(template, rows.role("calibration"), { method: "venetian", folds: 5, blockSize: 1 })).rmse];
+  direct.push((await pw.evaluate(rows.role("test"), await (await template.fit(rows.role("calibration"))).predict(rows.role("test")))).rmse);
+  await choose(page, "lv", "4");
+  check("a recipe that fills gaps itself gets them back in the split, too", near(await numbers(page), direct));
+  check("... and Run it here: the split on the filled spectra, the model on those with gaps", [SPLIT.test(await ranCode(page)), /const filled = /.test(await page.textContent("#code"))], [true, true]);
+  await context.close();
+
+  // Classes: made from the response at a cut point; and a file with a column of batches.
+  const classed = pw.recipe({
+    study: new pw.Dataset({ ...beer, classes: Array.from(beer.y, (y) => (y < 11 ? "< 11" : "≥ 11")), className: "original extract class" }),
+    window: [400, 2250],
+    template: pw.pipeline(pw.fittedImputerStep({ strategy: "mean" }), pw.snv(), pw.plsda({ components: 3 })),
+    validation: { method: "venetian", folds: 5, blockSize: 1 },
+  });
+  delete classed.study.sha256;
+  classed.classDefinition = { token: "cut:11", from: "original extract", unit: "% Plato", cuts: [11] };
+  const other = await go(await newContext(), "/?pre=snv&lv=4");
+  await asked(other, asFile(beerGaps, "beer-gaps.csv"));
+  await openRecipe(other, classed, "classes.json");
+  check("PLS-DA of a recipe that fills gaps itself: Run it here gives the same classes", /^Same results: .* 0 different; .* 0\.0e\+0;/.test(await ranCode(other)));
+  await asked(other, asFile(beerGaps.split("\n").map((line, i) => (line ? line.replace(/^([^,]*),/, i ? `$1,B${Math.ceil(i / 6)},` : "$1,batch,") : line)).join("\n"), "batches.csv"));
+  await choose(other, "lv", "4");
+  check("a file with batches and gaps: Run it here gives the same", /^Same results/.test(await ranCode(other)));
+  await other.context().close();
+});
+
+/** The made-up study with gaps of its own: M1 at three points in a row, M2 on both sides of a single value, M4 (test) at its first point. */
+const holed = (change = () => {}) => {
+  const lines = table.trim().split("\n").map((line) => line.split(","));
+  const at = (row, column) => 3 + column;
+  for (const [row, column] of [[1, 10], [1, 11], [1, 12], [2, 20], [2, 22], [4, 0]]) lines[row][at(row, column)] = "";
+  for (let c = 0; c < 40; c++) if (lines[1][3 + c] !== "") lines[1][3 + c] = String(Number(lines[1][3 + c]) + 2);
+  change(lines);
+  return `${lines.map((line) => line.join(",")).join("\n")}\n`;
+};
+
+section("gaps in the plot of the spectra", async () => {
+  for (const viewport of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
+    const size = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    // What is drawn: every path of every plot, as its moves (m), lines (l) and dots (a). (A plot is drawn on a canvas of its own first.)
+    await context.addInitScript(() => {
+      const drawn = (globalThis.drawnPaths = []);
+      const of = CanvasRenderingContext2D.prototype;
+      let path = "";
+      for (const [name, letter] of [["moveTo", "m"], ["lineTo", "l"], ["arc", "a"]]) {
+        const own = of[name];
+        of[name] = function (...args) { path += letter; return own.apply(this, args); };
+      }
+      const { beginPath, stroke } = of;
+      of.beginPath = function () { path = ""; return beginPath.call(this); };
+      of.stroke = function (...args) { drawn.push(path.replace(/l+/g, (run) => `l${run.length}`)); return stroke.apply(this, args); };
+    });
+    const page = await go(context, "/?pre=none&lv=2");
+    const { status } = await asked(page, asFile(holed(), "holed.csv"));
+    check(`${size}: opened`, /^Opened holed\.csv: .* 6 points without a value \(gaps\) in 3 spectra are filled /.test(status) || status);
+    const redraw = async () => {
+      await page.evaluate(() => { globalThis.drawnPaths.length = 0; document.getElementById("chart-spectra").scrollIntoView({ block: "center" }); });
+      await page.setViewportSize({ width: viewport.width - 4, height: viewport.height });
+      await page.waitForFunction(() => globalThis.drawnPaths.length >= 32);
+      await page.setViewportSize(viewport);
+      await idle(page);
+      return page.evaluate(() => globalThis.drawnPaths);
+    };
+    const raw = await redraw();
+    check(`${size}: the line breaks at three points, at two with a value alone between them (a dot), and at the first point`, [...["ml9ml26", "ml19maml16", "ml38"].map((path) => raw.includes(path)), raw.filter((path) => path === "ml39").length >= 29], [true, true, true, true]);
+    const tip = async (index, column) => {
+      const place = await page.evaluate(([i, c]) => { const { axis, cal } = globalThis.patworksPage.spectra(); return globalThis.patworksPage.at("spectra", axis[c]).x + "|" + cal[i * axis.length + c]; }, [index, column]);
+      const [x, value] = place.split("|").map(Number);
+      const box = await page.locator("#chart-spectra").boundingBox();
+      // Down the plot until this spectrum is the nearest.
+      for (let y = box.y + 15; y < box.y + box.height - 45; y += 4) {
+        await page.mouse.move(x, y);
+        const text = await page.evaluate(() => (document.getElementById("tooltip").hidden ? "" : document.getElementById("tooltip").textContent));
+        if (text.includes(index === 0 ? "M1" : "M2")) return [text, value];
+      }
+      return ["", value];
+    };
+    const [over, value] = await tip(0, 11);
+    check(`${size}: the tooltip over a gap says that it was filled, and with what`, over.includes(`gap (filled with ${value.toFixed(4)})`) || over);
+    const [beside] = await tip(0, 14);
+    check(`${size}: ... and beside it has the value`, [beside.includes("M1"), beside.includes("gap (")], [true, false]);
+    await openRecipe(page, { ...meanRecipe, input: { ...meanRecipe.input, window: { from: 1100, to: 1490 }, axisUnit: null }, study: { name: "x" } }, "mean.json");
+    await page.evaluate(() => { const raw = document.getElementById("view-raw"); if (!raw.checked) raw.click(); });
+    await idle(page);
+    const [itself] = await tip(0, 11);
+    check(`${size}: ... or that the model fills it itself`, itself.includes("gap (filled by the model's first step)") || itself);
+    await page.evaluate(() => document.getElementById("view-model").click());
+    await idle(page);
+    check(`${size}: the view of what the model gets has no breaks`, (await redraw()).filter((path) => /^(ml9ml26|ml19maml16|ml38)$/.test(path)), []);
+    check(`${size}: the page stays within its width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+    await context.close();
+  }
+});
+
+section("what is no gap, and gaps at the ends", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=none&lv=2");
+  const before = await whole(page);
+  const refused = async (change, name) => {
+    await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
+    await page.setInputFiles("#spectra-open", asFile(holed(change), name));
+    await page.waitForFunction((file) => document.getElementById("file-status").textContent.includes(file), name, { timeout: 60000 });
+    return page.textContent("#file-status");
+  };
+  check("infinite values, a missing reference and an empty spectrum are refused, each with its own words, and nothing is asked", [
+    await refused((lines) => { lines[3][5] = "Inf"; lines[8][9] = "-Inf"; }, "infinite.csv"),
+    await refused((lines) => { lines[3][2] = ""; }, "one.csv"),
+    await refused((lines) => { for (const k of [1, 2, 3, 5, 6, 7]) lines[k][2] = ""; }, "six.csv"),
+    await refused((lines) => { for (let c = 0; c < 40; c++) lines[7][3 + c] = ""; }, "empty.csv"),
+    await refused((lines) => { for (const line of lines.slice(1)) for (let c = 8; c < 40; c++) line[3 + c] = ""; }, "narrow.csv"),
+    await page.locator("#ask[open]").count(),
+  ], [
+    "infinite.csv was not opened: 2 rows have infinite values (M3, M8).",
+    "one.csv was not opened: 1 row has no reference value (M3). The page cannot use it yet.",
+    "six.csv was not opened: 6 rows have no reference value (M1, M2, M3, M5, M6, …). The page cannot use them yet.",
+    "empty.csv was not opened: M7 has no values in its spectrum.",
+    "narrow.csv was not opened: its spectra have 8 points with a value; the page needs at least 10.",
+    0,
+  ]);
+  check("... and nothing changed", (await whole(page)) === before);
+
+  // Ends without a value in any spectrum, and nothing else missing.
+  const ends = table.trim().split("\n").map((line, i) => { const cells = line.split(","); if (i) for (const c of [0, 38, 39]) cells[3 + c] = ""; return cells.join(","); }).join("\n");
+  const only = await asked(page, asFile(ends, "ends.csv"));
+  check("ends without a value in any spectrum: left out after a question", [only.question, only.yes, /32 spectra of 37 points/.test(only.status), only.status.includes("The first point and the last 2 points of the axis have no value in any spectrum and are left out.")], [
+    "ends.csv has no value at the first point and the last 2 points of the axis in any spectrum. They can be left out, like a smaller window.", "Leave out and open", true, true,
+  ]);
+  check("... as is the window", await page.evaluate(() => [document.getElementById("window-from").value, document.getElementById("window-to").value]), ["1110", "1470"]);
+  check("... and in the code, which fills nothing", [/^Same results/.test(await ranCode(page)), /interpolate/.test(await page.textContent("#code"))], [true, false]);
+
+  // A range in the middle without a value anywhere, long enough to hide a peak, with ends.
+  const hole = await asked(page, asFile(holed((lines) => { for (const line of lines.slice(1)) for (const c of [39, ...Array.from({ length: 11 }, (_, k) => 24 + k)]) line[3 + c] = ""; }), "hole.csv"));
+  check("a long range without a value anywhere is filled, and named", ["the longest gap is 11 points (1340 to 1440)", "A straight line may hide a peak there.", "1340 to 1440 has no value in any spectrum; exclude that range under Curation if the model should not use it.", "The last point of the axis has no value in any spectrum and is left out."].map((text) => hole.question.includes(text)), [true, true, true, true]);
+  check("... and Run it here fills it and leaves the end out", [/^Same results/.test(await ranCode(page)), /\.window\(1100, 1480\)/.test(await page.textContent("#code"))], [true, true]);
+
+  // JCAMP-DX files, where a missing value is a question mark, with a table of reference values.
+  const lines = table.trim().split("\n").map((line) => line.split(","));
+  const axis = lines[0].slice(3);
+  const files = lines.slice(1).map((line, i) => ({ name: `${line[0]}.jdx`, mimeType: "text/plain", buffer: Buffer.from([`##TITLE=${line[0]}`, "##JCAMP-DX=4.24", "##DATA TYPE=NEAR INFRARED SPECTRUM", "##XUNITS=NANOMETERS", "##YUNITS=ABSORBANCE", "##XFACTOR=1", "##YFACTOR=1", `##FIRSTX=${axis[0]}`, `##LASTX=${axis.at(-1)}`, `##NPOINTS=${axis.length}`, `##FIRSTY=${line[3]}`, "##XYDATA=(X++(Y..Y))", ...axis.map((x, j) => `${x} ${i === 4 && (j === 7 || j === 8) ? "?" : line[3 + j]}`), "##END="].join("\n")) }));
+  const refs = `file,role,made-up content (%)\n${lines.slice(1).map((line) => `${line[0]}.jdx,${line[1]},${line[2]}`).join("\n")}\n`;
+  const set = await asked(page, [...files, asFile(refs, "references.csv")]);
+  check("files of one spectrum each, with a table: the same question", [/ have 2 points without a value \(gaps\) in 1 of 32 spectra; the longest gap is 2 points \(1170 to 1180 nm\)\./.test(set.question) || set.question, /2 points without a value \(gaps\) in 1 spectrum are filled/.test(set.status) || set.status], [true, true]);
+  check("... and Run it here fills them", /^Same results/.test(await ranCode(page)));
+  await context.close();
+});
+
+section("saved analyses and the Monitoring view with gaps", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=snv&lv=4");
+  await asked(page, asFile(beerGaps, "beer-gaps.csv"));
+  await choose(page, "lv", "4");
+  const saved = await save(page);
+  const GAPS = { filled: "interpolate", count: 1128, spectra: 60, longest: 2, ends: [0, 0] };
+  check("a saved analysis says that gaps were filled, and which", [saved.version, saved.requires, saved.gaps], [4, ["filled-gaps"], GAPS]);
+  const recipeShown = () => page.evaluate(() => JSON.parse(document.getElementById("recipe").textContent));
+  check("... and the recipe too", (await recipeShown()).input.gaps ?? null, GAPS);
+  check("... opened again, its predictions match", / saved predictions match/.test(await openAnalysis(page, saved, "again.json")));
+  const at = await whole(page);
+  const change = (more) => ({ ...saved, gaps: { ...saved.gaps, ...more } });
+  for (const [what, file, wanted] of [
+    ["with another count", change({ count: 1127 }), "it was saved with 1127 points filled in 60 spectra, and the page has 1128 points filled in 60 spectra in beer-gaps.csv"],
+    ["with points left out at an end", change({ ends: [0, 2] }), "it was saved with 1128 points filled in 60 spectra and 2 points left out at the ends, and the page has 1128 points filled in 60 spectra in beer-gaps.csv"],
+    ["filled in another way", change({ filled: "spline" }), "its gaps were filled in a way this page does not have (spline)"],
+    ["in no form", change({ count: "many" }), "what it says of its filled gaps is not in a form this page reads"],
+    ["that requires them and has none", { ...saved, gaps: undefined }, "it requires filled gaps and does not say which"],
+    ["that has them and does not require them", { ...saved, requires: ["batches"] }, "it carries filled gaps but does not list them among what it requires"],
+  ]) check(`a file ${what} is refused`, await openAnalysis(page, file, "changed.json"), `changed.json was not opened: ${wanted}. Nothing changed.`);
+  check("... and nothing changed", (await whole(page)) === at);
+  await openRecipe(page, meanRecipe, "mean.json");
+  const own = await save(page);
+  const written = await recipeShown();
+  check("with a recipe that fills them itself: both are required, and the recipe says that it got them back", [own.requires, written.input.gaps ?? null], [["recipe", "filled-gaps"], { ...GAPS, givenBack: true }]);
+  check("... opened again, its predictions match", / saved predictions match/.test(await openAnalysis(page, own, "own.json")));
+  check("... with its numbers", near(await numbers(page), OWN));
+  check("the recipe it writes opens again", /^Opened recipe\.json/.test(await openRecipe(page, written, "recipe.json")));
+  check("... and gives the same", near(await numbers(page), OWN));
+  await openRecipe(page, { ...pw.recipe({ study: beer, window: [400, 2250], template: pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false, missingX: "em" })), validation: { method: "venetian", folds: 5, blockSize: 1 } }) }, "em.json").then((status) =>
+    check("a recipe whose PLS takes missing values is refused, with the reason", status.includes("PLS with missing values (em) gives no curve over the number of components, which the page shows. A script can still use it"), true));
+
+  const view = await watched(context);
+  await view.goto(`${origin}/monitor.html`);
+  await view.waitForFunction(() => globalThis.patworksMonitor);
+  const [text] = await calibrated(view, saved, "gaps.json", asFile(beerGaps, "beer-gaps.csv"));
+  check("the Monitoring view does not take a model of filled spectra yet, and says so", /gaps filled/.test(text) || text);
+  await context.close();
 });
 
 check("there is a section of that name", sections.some(([name]) => name.includes(only)));

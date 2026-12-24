@@ -62,6 +62,89 @@ export function studyFromDataset(dataset) {
   return { meta: null, axis: Float64Array.from(dataset.axis), cal: part("calibration"), test: part("test"), groupName: dataset.groups ? (dataset.groupName ?? null) : null };
 }
 
+// ------------------------------------------------------------ spectra with gaps
+
+/**
+ * The gaps (NaN) in the spectra of a dataset, null without any:
+ *   ends      how many points at each end of the axis have no value in any
+ *             spectrum: they are left out, like a smaller window, and what
+ *             follows is of the points that stay
+ *   cells     the position of every gap in X, in order; `count` of them, in
+ *             `spectra` rows
+ *   longest   the longest run in one spectrum: { points, from, to }
+ *   nowhere   the runs of points inside without a value in any spectrum: [from, to]
+ * A spectrum without any value is the caller's to refuse.
+ */
+export function spectraGaps({ X, rows, cols, axis }) {
+  const missing = new Uint32Array(cols);
+  let any = false;
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) if (Number.isNaN(X[i * cols + j])) any = Boolean(++missing[j]);
+  if (!any) return null;
+  let first = 0;
+  let last = cols;
+  while (first < cols && missing[first] === rows) first++;
+  while (last > first && missing[last - 1] === rows) last--;
+  const width = last - first;
+  const cells = [];
+  let spectra = 0;
+  let longest = null;
+  for (let i = 0; i < rows; i++) {
+    const before = cells.length;
+    for (let j = first; j < last; j++) {
+      if (!Number.isNaN(X[i * cols + j])) continue;
+      const from = j;
+      for (; j < last && Number.isNaN(X[i * cols + j]); j++) cells.push(i * width + j - first);
+      if (j - from > (longest?.points ?? 0)) longest = { points: j - from, from: axis[from], to: axis[j - 1] };
+    }
+    if (cells.length > before) spectra++;
+  }
+  const nowhere = [];
+  for (let j = first; j < last; j++) if (missing[j] === rows) missing[j - 1] === rows && nowhere.length ? (nowhere.at(-1)[1] = axis[j]) : nowhere.push([axis[j], axis[j]]);
+  return { ends: [first, cols - last], cells: Uint32Array.from(cells), count: cells.length, spectra, longest, nowhere };
+}
+
+/** A straight line over more points than this may hide a peak. */
+const LONG_GAP = 10;
+/** What the page says of the gaps of `rows` spectra: `question` (after the file's name and "has"), and `filled`, once they are. `unit`: of the axis. */
+export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "" }) {
+  const at = (from, to) => `${[...new Set([from, to])].map((v) => Number(v.toPrecision(8))).join(" to ")}${unit ? ` ${unit}` : ""}`;
+  const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
+  const sides = [ends[0] ? `the first ${ends[0] === 1 ? "point" : points(ends[0])}` : "", ends[1] ? `the last ${ends[1] === 1 ? "point" : points(ends[1])}` : ""].filter(Boolean).join(" and ");
+  const several = ends[0] + ends[1] > 1;
+  const none = nowhere.map(([from, to]) => at(from, to));
+  const inside = !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any spectrum; exclude ${none.length > 1 ? "those ranges" : "that range"} under Curation if the model should not use ${none.length > 1 ? "them" : "it"}.`;
+  return {
+    question: [
+      ...(count ? [
+        `${points(count)} without a value (${count === 1 ? "a gap" : "gaps"}) in ${spectra} of ${rows} spectra${longest.points > 1 ? `; the longest gap is ${points(longest.points)} (${at(longest.from, longest.to)})` : ""}. `,
+        `${count === 1 ? "It" : "They"} can be filled with a straight line between the neighbouring values of the same spectrum (at its ends: with the nearest value).`,
+        longest.points > LONG_GAP ? " A straight line may hide a peak there." : "",
+        inside,
+        sides ? ` ${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "",
+      ] : [`no value at ${sides} of the axis in any spectrum. ${several ? "They" : "It"} can be left out, like a smaller window.`]),
+    ].join(""),
+    filled: [
+      count ? `${points(count)} without a value (${count === 1 ? "a gap" : "gaps"}) in ${spectra} ${spectra === 1 ? "spectrum" : "spectra"} ${count === 1 ? "is" : "are"} filled with a straight line between the neighbouring values of the same spectrum.${inside}` : "",
+      sides ? `${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "",
+    ].filter(Boolean).join(" "),
+  };
+}
+
+/** Spectra with their gaps back: a copy of `X` with NaN at the positions `cells`. */
+export function withGaps(X, cells) {
+  const out = Float64Array.from(X);
+  for (const at of cells) out[at] = NaN;
+  return out;
+}
+
+/** The positions `cells` in a dataset's X as those in the parts of its study (studyFromDataset): { cal, test }. */
+export function gapsOfParts({ roles, cols }, cells) {
+  const rows = { calibration: 0, test: 0 };
+  const row = roles.map((role) => rows[role]++);
+  const of = (role) => Uint32Array.from(cells.filter((at) => roles[Math.floor(at / cols)] === role), (at) => row[Math.floor(at / cols)] * cols + (at % cols));
+  return { cal: of("calibration"), test: of("test") };
+}
+
 /**
  * Text from a file (a name, a header, a unit, an id) made safe for a comment
  * in generated code: a line terminator there would end the comment and turn
