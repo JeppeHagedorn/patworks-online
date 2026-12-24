@@ -18,6 +18,9 @@
 //    name and by `true`, the record in source.repairs, warnings, every
 //    refusal with its code and identifier, and a noise estimate used as
 //    noiseModel, also after JSON.
+// 4. Spectra with little structure, from 3,000 to 1,000,000 counts: no good
+//    channel replaced and every spike found. A noise that is set too low: a
+//    warning, and lists that stay short. README.md explains every reason.
 //
 //   node tools/check_raman.mjs
 //
@@ -267,14 +270,20 @@ const listed = (fix) => Array.from(fix.changes.row, (row, k) => [row, fix.change
   const pending = pw.removeCosmicRays(late, { groups: ["a", "a"] });
   late.X.fill(7);
   check("spectra changed right after the call do not reach the result", JSON.stringify(listed(await pending)) === JSON.stringify(listed(fix)));
-  data.X[119] += 1;
-  let stale;
-  try {
-    fix.inspect(1);
-  } catch (error) {
-    stale = error;
+  // A peak; a flagged channel beside a peak, which moves no summary; a channel no event is near; two signs.
+  const refused = [];
+  for (const [at, value] of [[[119], 1], [[341], 1], [[250], 1e-9], [[30, 31], null]]) {
+    const kept = at.map((k) => data.X[k]);
+    at.forEach((k) => (data.X[k] = value === null ? -data.X[k] : data.X[k] + value));
+    try {
+      fix.inspect(1);
+      refused.push(`${at} passed`);
+    } catch (error) {
+      refused.push(error.code);
+    }
+    at.forEach((k, i) => (data.X[k] = kept[i]));
   }
-  check("inspect(row) refuses spectra changed since", stale?.code === "STALE_HANDLE", String(stale));
+  check("inspect(row) refuses spectra with any value changed since, and takes them again as they were", refused.every((v) => v === "STALE_HANDLE") && fix.inspect(1).limit.every((v, j) => v === seen.limit[j]), refused.join(", "));
 }
 {
   // Two groups with their rows mixed, against each group alone.
@@ -363,6 +372,86 @@ const listed = (fix) => Array.from(fix.changes.row, (row, k) => [row, fix.change
   check("a dataset, a matrix and a list of rows give the same estimate", forms.every((r) => r.gain === lit.gain && r.readVariance === lit.readVariance));
 }
 
+console.log("\nLittle structure, and a noise set too low\n");
+let seed = 12345;
+const uniform = () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const normal = () => Math.sqrt(-2 * Math.log(1 - uniform())) * Math.cos(2 * Math.PI * uniform());
+/** One scan of `mean(j)` counts with shot noise and a read noise of 5, `extra` times as strong. */
+const scan = (p, mean, extra = 1) => Array.from({ length: p }, (_, j) => Math.round(mean(j) + extra * Math.sqrt(Math.max(mean(j), 0) + 25) * normal()));
+for (const [what, powers, base, wave, offset, spike, fitted] of [
+  ["100,000 counts, 1 % structure", [0.9, 1.1], 1e5, 0.005, 0, 9000, false],
+  ["30,000 counts, 1 % structure", [0.9, 1.1], 3e4, 0.005, 0, 5000, false],
+  ["3,000 counts, 1 % structure", [0.9, 1.1], 3e3, 0.005, 0, 1500, false],
+  ["100,000 counts, level", [0.9, 1.1], 1e5, 0, 0, 9000, false],
+  ["3,000 counts, level", [0.9, 1.1], 3e3, 0, 0, 1500, false],
+  ["100,000 counts, 10 % structure, an offset of 30 %", [0.9, 1.1], 1e5, 0.1, 3e4, 9000, true],
+  ["1,000,000 counts, 2 % structure, an offset of 30 %", [1.2, 0.5], 1e6, 0.01, 3e5, 30000, true],
+  ["three scans, 3,000 counts, level", [0.8, 1, 1.2], 3e3, 0, 0, 1500, false],
+  ["three scans, 100,000 counts, level", [0.8, 1, 1.2], 1e5, 0, 0, 9000, false],
+]) {
+  // 25 materials, each measured by powers.length scans; the first scan of each has the spike at channel 600.
+  const mean = (j) => base * (1 + wave * (Math.sin(j / (fitted ? 60 : 200)) + 2 * Math.exp(-(((j - 300) / 3) ** 2))));
+  const clean = Array.from({ length: 25 * powers.length }, (_, k) => scan(1000, (j) => powers[k % powers.length] * mean(j) + (k % powers.length ? 0 : offset)));
+  const hit = clean.map((row, k) => (k % powers.length ? row : row.map((v, j) => (j === 600 ? v + spike : v))));
+  const groups = clean.map((_, k) => Math.floor(k / powers.length));
+  const before = await pw.removeCosmicRays(scans(clean), { groups, readNoise: 5 });
+  const after = await pw.removeCosmicRays(scans(hit), { groups, readNoise: 5 });
+  // Three channels a spike; now and then a neighbour is high enough to come along.
+  const found = Array.from(after.changes.row).filter((row, k) => row % powers.length === 0 && after.changes.column[k] === 600).length;
+  const named = before.warnings.some((w) => w.includes("the line goes through zero"));
+  check(
+    `${what}: no channel of 25 clean groups replaced, 25 of 25 spikes repaired, ${fitted ? "with the offset" : "through zero with a warning"}`,
+    before.changes.row.length === 0 && found === 25 && after.changes.row.length <= 85 && named === !fitted,
+    `${before.changes.row.length} replaced in clean groups, ${found} spikes found, ${after.changes.row.length} channels replaced; ${before.warnings.join(" | ")}`,
+  );
+}
+{
+  const wide = (extra) => scans(Array.from({ length: 6 }, () => scan(2000, (j) => 2000 + 500 * Math.sin(j / 50), extra)));
+  const groups = [0, 0, 1, 1, 1, 2];
+  const low = await pw.removeCosmicRays(wide(8), { groups });
+  const right = await pw.removeCosmicRays(wide(1), { groups });
+  const t = gather("a noise 8 times the one given: nothing repaired, ten events a scan, one warning");
+  t.same("reasons", low.scans.map((v) => v.reason), [...new Array(5).fill("GlobalMismatch"), "IncompleteGroup"]);
+  t.same("events a scan", low.scans.map((v) => low.events.filter((e) => e.row === v.row).length), [10, 10, 10, 10, 10, 0]);
+  t.is("a change", low.changes.row.length === 0);
+  const warned = low.warnings.filter((w) => /noise ratio/.test(w));
+  t.is(`warnings ${low.warnings.join(" | ")}`, warned.length === 1 && /^5 of 6 scans differ from their group by more than the noise of gain 1 and read noise 0 \(noise ratio [78]\.\d+; the limit is 3\)/.test(warned[0]) && /the gain or the read noise is too low/.test(warned[0]));
+  t.is("a warning with the right noise", !right.warnings.length);
+  for (const row of [1, 3]) {
+    const full = low.inspect(row);
+    const mine = low.events.filter((e) => e.row === row);
+    t.is(`review of row ${row}`, low.scans[row].review === full.review.reduce((s, v) => s + v, 0) && low.scans[row].review > 3 * mine.reduce((s, e) => s + e.width, 0));
+    t.is(`the highest of row ${row}`, mine.every((e, k) => !k || e.first > mine[k - 1].last));
+    // Every channel over the threshold outside the listed events scores no higher than the lowest listed peak.
+    const lowest = Math.min(...mine.map((e) => e.peakScore));
+    t.is(`a higher event of row ${row} is left out`, full.score.every((v, j) => v <= lowest || mine.some((e) => j >= e.first && j <= e.last)));
+  }
+  t.done();
+}
+{
+  const readme = readFileSync(`${root}README.md`, "utf8");
+  const section = readme.slice(readme.indexOf("## Repeat scans:"), readme.indexOf("\n## ", readme.indexOf("## Repeat scans:") + 5));
+  const engine = readFileSync(`${root}crates/patworks-core/src/cosmic_rays.rs`, "utf8").split("#[cfg(test)]")[0];
+  const reasons = [...new Set([...engine.matchAll(/"([A-Z][a-z]+[A-Z]\w+)"/g)].map((m) => m[1])), "IncompleteGroup"];
+  const missing = reasons.filter((reason) => !section.includes(`| \`${reason}\` |`));
+  check(`README.md explains the ${reasons.length} reasons, and how to keep scans of one material in one fold`, reasons.length === 8 && !missing.length && section.includes('method: "groups"') && readFileSync(`${root}docs/SCRIPT_RECIPES.md`, "utf8").split("## Repeat Raman scans")[1].split("\n## ")[0].includes('method: "groups"'), missing.join(", "));
+}
+
+{
+  // README's way to keep the scans of one material in one fold.
+  const groups = [7, 7, 8, 8, 9, 9, 10, 10];
+  const data = scans(groups.map((g, k) => scan(60, (j) => (k % 2 ? 1 : 1.1) * (2000 + 300 * g * Math.exp(-(((j - 30) / 6) ** 2))))), { y: Float64Array.from(groups) });
+  const fix = await pw.removeCosmicRays(data, { groups, readNoise: 5 });
+  const repaired = new pw.Dataset({ ...fix.dataset, groups: groups.map(String), groupName: "material" });
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), repaired, { method: "groups" });
+  check("the materials as groups of the repaired dataset: one fold each", cv.foldNames.length === 4 && [7, 8, 9, 10].every((g) => cv.foldNames.includes(String(g))), JSON.stringify(cv.foldNames));
+}
+
 console.log("\nRefusals\n");
 const pair = scans(spiky, { ids: ["a1", "a2"] });
 const six = scans([...triple, ...triple]);
@@ -370,6 +459,8 @@ const gapped = scans([[1, NaN, 3, 4], [1, 2, Infinity, 4], [1, 2, 3, 4]], { ids:
 const same = (n) => new Array(n).fill("a");
 const cosmic = (data, options) => () => pw.removeCosmicRays(data, options);
 const estimate = (X, options) => () => pw.estimateDetectorNoise(X, options);
+// Repeats whose noise falls as the counts rise: a real estimate with a negative gain.
+const falls = await pw.estimateDetectorNoise([0, 1, 2, 3].map(() => scan(200, (j) => 3000 + 4000 * Math.exp(-(((j - 90) / 9) ** 2)), 0).map((v) => v + Math.sqrt(8000 - v) * normal())), { method: "photonTransfer" });
 const ramp = [0, 1].map((r) => Array.from({ length: 10 }, (_, k) => 10 * k + r * (1 + (k % 3))));
 for (const [what, run, code, id, words] of [
   ["no groups", cosmic(pair, {}), "INVALID_OPTION", null, "removeCosmicRays needs groups: one entry per spectrum that says which spectra are repeat scans of the same material."],
@@ -388,6 +479,7 @@ for (const [what, run, code, id, words] of [
   ["noiseModel and readNoise", cosmic(pair, { groups: same(2), noiseModel: darkModel, readNoise: 2 }), "INVALID_OPTION", "CosmicRayNoiseConflict", "noiseModel already sets readNoise"],
   ["a noiseModel of another kind", cosmic(pair, { groups: same(2), noiseModel: { gain: 2 } }), "INVALID_OPTION", "CosmicRayNoiseModel", "noiseModel must be the result of pw.estimateDetectorNoise."],
   ["a noiseModel with a negative read variance", cosmic(pair, { groups: same(2), noiseModel: { method: "photonTransfer", gain: 2, readVariance: -3 } }), "INVALID_OPTION", "CosmicRayNoiseModel", "take the read variance from dark scans"],
+  [`a noiseModel with the gain ${falls.gain.toPrecision(3)}`, cosmic(pair, { groups: same(2), noiseModel: falls }), "INVALID_OPTION", "CosmicRayNoiseModel", `The gain of noiseModel is not positive (${falls.gain.toPrecision(3)}): in those scans the noise does not grow with the counts.`],
   ["ubs on negative counts", cosmic(scans(spiky.map((row) => row.map((v) => v - 9000))), { groups: same(2), method: "ubs" }), "INVALID_OPTION", "CosmicRayNegativeVariance", 'Group a: Negative counts need a read variance: method "ubs" cannot set its limit.'],
   ["repeated scanIds", cosmic(pair, { groups: same(2), scanIds: ["3", "3"] }), "INVALID_OPTION", "CosmicRayScanIDs", 'scanIds must differ inside the dataset; "3" is given twice.'],
   ["too few scanIds", cosmic(pair, { groups: same(2), scanIds: [3] }), "INVALID_OPTION", "CosmicRayScanIDs", "one text or number per spectrum (2)"],

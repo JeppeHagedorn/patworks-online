@@ -4147,8 +4147,10 @@ export class CosmicRayGroup {
     }
     /**
      * `{ reason, scans: [{ scale, offset, offsetFitted, noiseRatio,
-     * mismatch }], events: [{ scan, first, last, peak, peakScore,
-     * repairFirst, repairLast, reason, donors }] }`, NaN as null.
+     * mismatch, review }], events: [{ scan, first, last, peak, peakScore,
+     * repairFirst, repairLast, reason, donors }] }`, NaN as null. `review`
+     * counts channels. Of a scan that does not follow its group only the
+     * highest events are listed, unless it is `detail`.
      * @returns {string}
      */
     get facts() {

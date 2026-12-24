@@ -5100,6 +5100,17 @@ function wholeScans(X, rows, cols, name, id) {
   }
 }
 
+/** 32 bits that stand for a list of numbers: to see that it was changed, not to protect it. */
+function fingerprint(values) {
+  const words = new Uint32Array(values.buffer, values.byteOffset, 2 * values.length);
+  let h = 0;
+  for (let k = 0; k < words.length; k++) {
+    h = Math.imul(h ^ words[k], 0x9e3779b1);
+    h ^= h >>> 15;
+  }
+  return h;
+}
+
 /** "number" or "string", the kind of every label of a list; else the position of the first that does not fit. */
 function labelKind(list) {
   const kind = typeof list[0];
@@ -5154,8 +5165,11 @@ function scanNoise(o) {
   const model = o.noiseModel;
   // A model of dark scans has no gain: NaN, or null once it was saved as JSON.
   const gain = model?.gain ?? NaN;
-  if (typeof gain !== "number" || typeof model?.readVariance !== "number" || !Number.isFinite(model.readVariance) || !(Number.isNaN(gain) || (Number.isFinite(gain) && gain > 0))) {
+  if (typeof gain !== "number" || typeof model?.readVariance !== "number" || !Number.isFinite(model.readVariance) || Math.abs(gain) === Infinity) {
     throw scanFail("CosmicRayNoiseModel", "noiseModel must be the result of pw.estimateDetectorNoise.");
+  }
+  if (gain <= 0) {
+    throw scanFail("CosmicRayNoiseModel", `The gain of noiseModel is not positive (${gain.toPrecision(3)}): in those scans the noise does not grow with the counts. Estimate it from raw counts at levels further apart.`);
   }
   if (model.readVariance < 0) {
     throw scanFail("CosmicRayNoiseModel", `The read variance of noiseModel is negative (${model.readVariance.toPrecision(3)}): take the read variance from dark scans.`);
@@ -5236,10 +5250,11 @@ function disposition(method, groupReason, mismatch, reasons, flagged, detectOnly
  *
  * Returns { dataset, scans, events, changes, thresholds, warnings,
  * inspect(row) }: a repaired copy (the same X when nothing was replaced), one
- * entry per row, one per run of channels, typed lists of the flagged
- * channels, and one scan's limit and score over all channels. Repaired scans
- * are no longer independent: take repeatability from the raw ones, and keep
- * repeat scans in one role and one fold.
+ * entry per row, one per run of channels (the ten highest of a scan that does
+ * not follow its group), typed lists of the flagged channels, and one scan's
+ * limit and score over all channels. Repaired scans are no longer
+ * independent: take repeatability from the raw ones, and keep repeat scans in
+ * one role and one fold.
  */
 export function removeCosmicRays(...args) {
   const watched = args[1] && typeof args[1] === "object" ? Object.keys(args[1]).find((key) => key.toLowerCase() === "onprogress" && args[1][key] !== undefined) : undefined;
@@ -5281,14 +5296,15 @@ function* repairScans(dataset, options = {}) {
   wholeScans(X, rows, cols, (i) => ids[i], "CosmicRayNonFinite");
   const engineOptions = (method) =>
     JSON.stringify({ method, threshold: o.threshold, gain: o.gain, readVariance: o.readVariance, width: o.width, maxEventWidth: o.maxEventWidth, maxNoiseRatio: o.maxNoiseRatio, maxFlagFraction: o.maxFlagFraction, offset: o.offset, saturationLevel: o.saturationLevel });
-  /** One group compared: { text, facts, changes, replacements, limit, score }. `detail` is the position of a scan in the group, or -1. */
+  /** One group compared: { print, facts, changes, replacements, limit, score }. `detail` is the position of a scan in the group, or -1. */
   const compare = (group, detail = -1) => {
     const m = group.rows.length;
     const scans = new Float64Array(m * cols);
     group.rows.forEach((row, k) => scans.set(X.subarray(row * cols, (row + 1) * cols), k * cols));
+    const print = fingerprint(scans);
+    if (detail >= 0 && print !== group.print) throw new PatworksError("STALE_HANDLE", "The spectra were changed after removeCosmicRays; run it again to inspect them.");
     const found = scanCall(() => xengine().CosmicRayGroup.repair(scans, m, cols, engineOptions(group.method), detail), `Group ${group.label}: `);
-    const text = found.facts;
-    const out = { text, facts: JSON.parse(text), changes: found.changes, replacements: found.replacements, limit: found.limit, score: found.score };
+    const out = { print, facts: JSON.parse(found.facts), changes: found.changes, replacements: found.replacements, limit: found.limit, score: found.score };
     found.free();
     return out;
   };
@@ -5297,19 +5313,16 @@ function* repairScans(dataset, options = {}) {
   const events = [];
   const perRow = new Array(rows); // the flagged channels of a row: { columns, values, donors, counts }
   const unfitted = [];
+  const noisy = []; // the noise ratio of every scan that differs from its group by more than the noise
   for (const [g, group] of groups.entries()) {
     const alone = group.method === "none";
-    const { text, facts, changes, replacements } = alone ? { facts: { reason: "", scans: [{}], events: [] }, changes: [], replacements: [] } : compare(group);
-    group.found = text;
+    const { print, facts, changes, replacements } = alone ? { facts: { reason: "", scans: [{}], events: [] }, changes: [], replacements: [] } : compare(group);
+    group.print = print;
     const count = replacements.length;
     const reasons = group.rows.map(() => new Set());
-    const review = group.rows.map(() => 0);
     for (const { scan, first, last, peak, peakScore, repairFirst, repairLast, reason, donors } of facts.events) {
       const row = group.rows[scan];
-      if (reason) {
-        reasons[scan].add(reason);
-        review[scan] += last - first + 1;
-      }
+      if (reason) reasons[scan].add(reason);
       events.push({
         row, id: ids[row], group: group.label, method: group.method, first, last, peak, firstAxis: axis[first], lastAxis: axis[last], peakAxis: axis[peak], width: last - first + 1,
         peakScore: peakScore ?? NaN, repairFirst, repairLast, action: reason ? "review" : o.detectOnly ? "flagged" : "replaced", reason, donors: donors.map((d) => ids[group.rows[d]]),
@@ -5326,8 +5339,9 @@ function* repairScans(dataset, options = {}) {
       const [state, reason] = disposition(group.method, facts.reason, fact.mismatch, reasons[scan], flagged, o.detectOnly);
       scans[row] = {
         row, id: ids[row], group: group.label, method: group.method, scale: fact.scale ?? NaN, offset: fact.offset ?? NaN, offsetFitted: fact.offsetFitted ?? false, noiseRatio: fact.noiseRatio ?? NaN,
-        flagged, replaced: o.detectOnly ? 0 : flagged, review: review[scan], disposition: state, reason,
+        flagged, replaced: o.detectOnly ? 0 : flagged, review: fact.review ?? 0, disposition: state, reason,
       };
+      if (fact.mismatch && fact.noiseRatio > o.maxNoiseRatio) noisy.push(fact.noiseRatio);
     });
     if (o.offset && !alone && group.method !== "ubs" && !facts.reason && facts.scans.some((scan) => !scan.offsetFitted)) unfitted.push(group.label);
     yield { stage: "groups", done: g + 1, total: groups.length };
@@ -5364,7 +5378,13 @@ function* repairScans(dataset, options = {}) {
     );
   }
   if (unfitted.length) {
-    warnings.push(`${unfitted.length === 1 ? "Group" : "Groups"} ${someOf(unfitted)}: the offset between the scans could not be told from their scale (a flat scan), so the line goes through zero.`);
+    warnings.push(`${unfitted.length === 1 ? "Group" : "Groups"} ${someOf(unfitted)}: the offset between the scans could not be told from their scale (too little structure above the noise), so the line goes through zero.`);
+  }
+  if (noisy.length) {
+    const middle = noisy.sort((a, b) => a - b)[noisy.length >> 1];
+    warnings.push(
+      `${noisy.length} of ${rows} scans differ from their group by more than the noise of gain ${shown(+o.gain.toPrecision(3))} and read noise ${shown(+Math.sqrt(o.readVariance).toPrecision(3))} (noise ratio ${middle.toPrecision(3)}; the limit is ${shown(o.maxNoiseRatio)}), so nothing in them was repaired. If most scans do, the gain or the read noise is too low for these data: measure them with estimateDetectorNoise, or raise them until noiseRatio is near 1.`,
+    );
   }
   const thresholds = {
     method: o.method, threshold: o.threshold, supportThreshold: o.threshold / 2, gain: o.gain, readVariance: o.readVariance, readNoise: Math.sqrt(o.readVariance), noiseSource: o.noiseSource,
@@ -5381,9 +5401,9 @@ function* repairScans(dataset, options = {}) {
     const group = groups.find((g) => g.rows.includes(row));
     const out = { row, id: ids[row], limit: new Float64Array(cols).fill(NaN), score: new Float64Array(cols).fill(NaN), flagged: new Uint8Array(cols), replaced: new Uint8Array(cols), review: new Uint8Array(cols), replacement: new Float64Array(cols).fill(NaN) };
     if (group.method === "none") return out;
-    const { text, limit, score } = compare(group, group.rows.indexOf(row));
-    // The spectra are read again, not kept: they must be the ones that were compared.
-    if (text !== group.found) throw new PatworksError("STALE_HANDLE", "The spectra were changed after removeCosmicRays; run it again to inspect them.");
+    // The spectra are read again, not kept: compare() refuses others than it saw first.
+    const scan = group.rows.indexOf(row);
+    const { facts, limit, score } = compare(group, scan);
     out.limit = limit;
     out.score = score;
     perRow[row]?.columns.forEach((column, k) => {
@@ -5391,7 +5411,7 @@ function* repairScans(dataset, options = {}) {
       out.replaced[column] = o.detectOnly ? 0 : 1;
       out.replacement[column] = perRow[row].values[k];
     });
-    for (const event of events) if (event.row === row && event.reason) out.review.fill(1, event.first, event.last + 1);
+    for (const event of facts.events) if (event.scan === scan && event.reason) out.review.fill(1, event.first, event.last + 1);
     return out;
   };
   const source = { ...dataset.source, repairs: [...(dataset.source?.repairs ?? []), note] };

@@ -70,7 +70,7 @@ fn options_of(json: &str) -> Result<Options, JsError> {
 
 /// One group of repeat scans compared.
 #[wasm_bindgen]
-pub struct CosmicRayGroup(GroupRepair);
+pub struct CosmicRayGroup(GroupRepair, Option<usize>);
 
 #[wasm_bindgen]
 impl CosmicRayGroup {
@@ -96,26 +96,29 @@ impl CosmicRayGroup {
             &options_of(options)?,
             detail,
         )
-        .map(Self)
+        .map(|repair| Self(repair, detail))
         .map_err(js_error)
     }
 
     /// `{ reason, scans: [{ scale, offset, offsetFitted, noiseRatio,
-    /// mismatch }], events: [{ scan, first, last, peak, peakScore,
-    /// repairFirst, repairLast, reason, donors }] }`, NaN as null.
+    /// mismatch, review }], events: [{ scan, first, last, peak, peakScore,
+    /// repairFirst, repairLast, reason, donors }] }`, NaN as null. `review`
+    /// counts channels. Of a scan that does not follow its group only the
+    /// highest events are listed, unless it is `detail`.
     #[wasm_bindgen(getter)]
     pub fn facts(&self) -> String {
         let member = |name: &str, value: Value| (name.to_string(), value);
-        let scans = self.0.scans.iter().map(|scan| {
+        let scans = self.0.scans.iter().enumerate().map(|(k, scan)| {
             Value::Object(vec![
                 member("scale", Value::Number(scan.scale)),
                 member("offset", Value::Number(scan.offset)),
                 member("offsetFitted", Value::Bool(scan.offset_fitted)),
                 member("noiseRatio", Value::Number(scan.noise_ratio)),
                 member("mismatch", Value::Bool(scan.mismatch)),
+                member("review", index(self.0.reviewed(k))),
             ])
         });
-        let events = self.0.events.iter().map(|event| {
+        let events = self.0.listed(self.1).into_iter().map(|event| {
             Value::Object(vec![
                 member("scan", index(event.scan)),
                 member("first", index(event.first)),

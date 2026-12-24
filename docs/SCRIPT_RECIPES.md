@@ -1954,7 +1954,7 @@ print(`Chosen: ${best.recipe}, ${best.numComponents} LV; cross-validated balance
 
 ## Repeat Raman scans: cosmic rays
 
-`pw.removeCosmicRays` compares repeat scans of the same material and repairs what only one of them shows, so a narrow band stays. It needs `groups` (which rows are scans of one material) and the noise of the detector in counts. The scans are made up, because beer has no repeats: three cosmic-ray channels are added to two of them.
+`pw.removeCosmicRays` compares repeat scans of the same material and repairs what only one of them shows, so a narrow band stays. It needs `groups` (which rows are scans of one material) and the noise of the detector in counts. The scans are made up, because beer has no repeats: three cosmic-ray channels are added to two of them. When you go on to a model, make the materials the groups of the repaired dataset and validate with `{ method: "groups" }`: repaired scans of one material share values and must not be in different folds.
 
 <!-- expect: a1: replaced at 700 \(1 channel\) -->
 <!-- expect: a2: replaced at 1400 \(2 channels\) -->

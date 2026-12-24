@@ -8,14 +8,16 @@
 //! - `ubs`: the upper-bound-spectrum rule of Zhang, Jallad and Ben-Amotz
 //!   (2001) as PATworks keeps it, its one scale found exactly.
 //!
-//! One deliberate difference from PATworks. Whether the offset of the line
-//! can be fitted is decided by the reciprocal condition number of the 2 x 2
-//! normal equations. PATworks takes it on the counts as they stand, so high
-//! counts alone make it drop the offset (from about a million); here x is
-//! divided by its largest value first. Where PATworks fits the offset, the
-//! numbers are the same. A scan that is flat against one that is not has a
-//! scale of 0 but for rounding, whose sign decides in PATworks; here it is
-//! always `ScaleNotPositive`.
+//! One deliberate difference from PATworks: when the line has an offset.
+//! PATworks drops it when the normal equations of the counts as they stand
+//! are badly conditioned, which depends on the unit: high counts alone lose
+//! an offset that is needed, and at low counts an offset is fitted to spectra
+//! without structure, where it cannot be told from the scale. Here the scans
+//! decide: an offset is fitted when they share at least half of their
+//! weighted variance (`SHARED`), else the line goes through zero. The joined
+//! line of a pair is also moved onto the centre of the scans where PATworks'
+//! formula misses it by more than a tenth of the noise (`OFF_CENTRE`).
+//! Elsewhere the numbers are PATworks'.
 //!
 //! Rows and channels are 0-based, and scans are numbered inside the group in
 //! the order the caller gives them (the first of a pair is A).
@@ -25,6 +27,18 @@ use crate::sort::{sort_by_f64_keys, sort_f64};
 
 /// 1 / Phi^-1(0.75): a median absolute deviation as a standard deviation.
 const MAD_TO_SD: f64 = 1.482602218505602;
+
+/// The squared weighted correlation of two scans from which an offset is
+/// fitted beside the scale. It is the product of the slopes of A on B and of
+/// B on A: 1 for a line, 0 for noise, whatever the unit of the counts.
+const SHARED: f64 = 0.5;
+
+/// How far, in standard deviations of the difference, the joined line of a
+/// pair may pass from the centre of the scans.
+const OFF_CENTRE: f64 = 0.1;
+
+/// The most events listed for a scan that does not follow its group.
+const LISTED: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -87,7 +101,7 @@ pub struct Scan {
     pub scale: f64,
     pub offset: f64,
     /// Whether the offset took part in the line (false when it was not asked
-    /// for, and when the other scan is too flat to tell it from the scale).
+    /// for, and when the scans share too little to tell it from the scale).
     pub offset_fitted: bool,
     pub noise_ratio: f64,
     /// The scan does not follow its group: nothing in it is repaired.
@@ -138,6 +152,43 @@ pub struct GroupRepair {
     /// By scan, then channel.
     pub changes: Vec<Change>,
     pub detail: Option<Detail>,
+}
+
+impl GroupRepair {
+    /// The events worth listing. With too low a noise every bump of a scan is
+    /// an event, thousands in a long spectrum, and none is repaired: of a scan
+    /// that does not follow its group the ten highest, in channel order. Of
+    /// the scan `all`, every event.
+    pub fn listed(&self, all: Option<usize>) -> Vec<&Event> {
+        let mut kept: Vec<&Event> = Vec::new();
+        let mut start = 0;
+        for event in &self.events {
+            if kept.last().is_some_and(|last| last.scan != event.scan) {
+                start = kept.len();
+            }
+            kept.push(event);
+            let cut = self.scans[event.scan].mismatch && all != Some(event.scan);
+            if cut && kept.len() - start > LISTED {
+                let mut lowest = start;
+                for k in start..kept.len() {
+                    if kept[k].peak_score <= kept[lowest].peak_score {
+                        lowest = k;
+                    }
+                }
+                kept.remove(lowest);
+            }
+        }
+        kept
+    }
+
+    /// The channels of one scan in events that are left for review.
+    pub fn reviewed(&self, scan: usize) -> usize {
+        self.events
+            .iter()
+            .filter(|e| e.scan == scan && !e.reason.is_empty())
+            .map(|e| e.last - e.first + 1)
+            .sum()
+    }
 }
 
 /// Compare the `m` scans of one group (`x` row-major, `m` x `p`) and propose
@@ -206,6 +257,8 @@ struct Line {
     scale: f64,
     offset: f64,
     offset_fitted: bool,
+    /// The weighted means of x and y.
+    centre: (f64, f64),
 }
 
 /// A run over half the threshold with a channel over the threshold.
@@ -316,9 +369,13 @@ impl Group<'_> {
         let (a, b) = (self.row(0), self.row(1));
         let of = |row: &[f64]| -> Vec<f64> { usable.iter().map(|&j| row[j]).collect() };
         let (ua, ub) = (of(a), of(b));
-        let (Some(forth), Some(back)) =
-            (robust_line(&ua, &ub, 1.0, o), robust_line(&ub, &ua, 1.0, o))
-        else {
+        // An offset in both directions or in neither.
+        let both = |offset| {
+            let forth = robust_line(&ua, &ub, 1.0, offset, o)?;
+            Some((forth, robust_line(&ub, &ua, 1.0, offset, o)?))
+        };
+        let with = if o.offset { both(true) } else { None };
+        let Some((forth, back)) = with.or_else(|| both(false)) else {
             return self.uncompared("ScaleNotPositive");
         };
         if !(forth.scale > 0.0 && back.scale > 0.0) {
@@ -326,11 +383,20 @@ impl Group<'_> {
         }
         // Both directions joined, so that A against B and B against A agree.
         let c = (forth.scale / back.scale).sqrt();
-        let d = if o.offset {
-            (forth.offset - c * back.offset) / 2.0
-        } else {
-            0.0
-        };
+        let offset_fitted = forth.offset_fitted;
+        let mut d = (forth.offset - c * back.offset) / 2.0;
+        if offset_fitted {
+            // Noise in both scans makes both slopes too small, and this line
+            // then misses the centre of the scans, the more the higher the
+            // offset. PATworks leaves it there.
+            let at_a = (forth.centre.1 + back.centre.0) / 2.0;
+            let at_b = (forth.centre.0 + back.centre.1) / 2.0;
+            let sd = (o.variance(at_a) + c * c * o.variance(at_b)).sqrt();
+            let through_centre = at_a - c * at_b;
+            if (through_centre - d).abs() > OFF_CENTRE * sd {
+                d = through_centre;
+            }
+        }
         let sd: Vec<f64> = a
             .iter()
             .zip(b)
@@ -394,7 +460,6 @@ impl Group<'_> {
                 });
             }
         }
-        let offset_fitted = forth.offset_fitted && back.offset_fitted;
         let scan = |scale, offset| Scan {
             scale,
             offset,
@@ -447,7 +512,9 @@ impl Group<'_> {
         let mut lines = Vec::with_capacity(m);
         for i in 0..m {
             let y: Vec<f64> = usable.iter().map(|&j| self.row(i)[j]).collect();
-            match robust_line(&y, &reference, median_variance(m), o) {
+            let fit = |offset| robust_line(&y, &reference, median_variance(m), offset, o);
+            let with = if o.offset { fit(true) } else { None };
+            match with.or_else(|| fit(false)) {
                 Some(line) if line.scale > 0.0 => lines.push(line),
                 _ => return self.uncompared("ScaleNotPositive"),
             }
@@ -658,11 +725,11 @@ fn runs_of(p: usize, mask: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
     runs
 }
 
-/// `y = scale x + offset` by reweighted least squares with Tukey's weights
-/// on residuals divided by the noise model; `x` carries `factor` times the
-/// noise of one scan. `None` when no weight is left or the line is not
-/// finite.
-fn robust_line(y: &[f64], x: &[f64], factor: f64, o: &Options) -> Option<Line> {
+/// `y = scale x`, with `offset` also `+ offset`, by reweighted least squares
+/// with Tukey's weights on residuals divided by the noise model; `x` carries
+/// `factor` times the noise of one scan. `None` when no weight is left, when
+/// the line is not finite, or when x and y share too little for an offset.
+fn robust_line(y: &[f64], x: &[f64], factor: f64, offset: bool, o: &Options) -> Option<Line> {
     let mut buffer: Vec<f64> = y
         .iter()
         .zip(x)
@@ -678,14 +745,13 @@ fn robust_line(y: &[f64], x: &[f64], factor: f64, o: &Options) -> Option<Line> {
         c = 1.0;
     }
     let mut d = 0.0;
-    if o.offset {
+    if offset {
         buffer.clear();
         buffer.extend(y.iter().zip(x).map(|(y, x)| y - c * x));
         d = median(&mut buffer);
     }
-    let largest = x.iter().fold(0.0f64, |top, v| top.max(v.abs()));
-    let largest = if largest > 0.0 { largest } else { 1.0 };
-    let mut fitted = false;
+    let mut shared = 0.0;
+    let mut centre = (0.0, 0.0);
     let mut q = vec![0.0; x.len()];
     let mut e = vec![0.0; x.len()];
     for _ in 0..100 {
@@ -710,34 +776,39 @@ fn robust_line(y: &[f64], x: &[f64], factor: f64, o: &Options) -> Option<Line> {
             };
             *q *= weight;
         }
-        let (mut total, mut sx, mut sy, mut sxx) = (0.0, 0.0, 0.0, 0.0);
+        let (mut total, mut sx, mut sy) = (0.0, 0.0, 0.0);
+        let (mut sxx, mut sxy, mut syy) = (0.0, 0.0, 0.0);
         for ((q, x), y) in q.iter().zip(x).zip(y) {
-            let x = x / largest;
             total += q;
             sx += q * x;
             sy += q * y;
             sxx += q * x * x;
+            sxy += q * x * y;
+            syy += q * y * y;
         }
         // Not `sxx <= 0`: a NaN must stop here too.
         if sxx.is_nan() || sxx <= 0.0 {
             return None;
         }
-        // About the weighted means: the same normal equations, better conditioned.
         let (mx, my) = (sx / total, sy / total);
-        let (mut vxx, mut vxy, mut sxy) = (0.0, 0.0, 0.0);
-        for ((q, x), y) in q.iter().zip(x).zip(y) {
-            let x = x / largest;
-            vxx += q * (x - mx) * (x - mx);
-            vxy += q * (x - mx) * (y - my);
-            sxy += q * x * y;
-        }
-        let norm = (sxx + sx.abs()).max(sx.abs() + total);
-        fitted = o.offset && vxx * total / (norm * norm) > 1e-12;
-        let (next_c, next_d) = if fitted {
+        centre = (mx, my);
+        let (next_c, next_d) = if offset {
+            // About the weighted means: the same normal equations, better conditioned.
+            let (mut vxx, mut vxy, mut vyy) = (0.0, 0.0, 0.0);
+            for ((q, x), y) in q.iter().zip(x).zip(y) {
+                vxx += q * (x - mx) * (x - mx);
+                vxy += q * (x - mx) * (y - my);
+                vyy += q * (y - my) * (y - my);
+            }
+            // A spread of 1e-12 of the height is rounding: a flat scan.
+            if vxx <= 1e-24 * sxx || vyy <= 1e-24 * syy {
+                return None;
+            }
+            shared = vxy * vxy / (vxx * vyy);
             let slope = vxy / vxx;
-            (slope / largest, my - slope * mx)
+            (slope, my - slope * mx)
         } else {
-            (sxy / sxx / largest, 0.0)
+            (sxy / sxx, 0.0)
         };
         let settled = (next_c - c).abs() <= 1e-12 * c.abs().max(1.0)
             && (next_d - d).abs() <= 1e-12 * d.abs().max(1.0);
@@ -747,15 +818,14 @@ fn robust_line(y: &[f64], x: &[f64], factor: f64, o: &Options) -> Option<Line> {
             break;
         }
     }
-    // A flat y has slope 0, of either sign by rounding: no scale.
-    let height = y.iter().fold(0.0f64, |top, v| top.max(v.abs()));
-    if c.abs() * largest <= 1e-12 * height {
-        c = 0.0;
+    if offset && shared < SHARED {
+        return None;
     }
     (c.is_finite() && d.is_finite()).then_some(Line {
         scale: c,
         offset: d,
-        offset_fitted: fitted,
+        offset_fitted: offset,
+        centre,
     })
 }
 
@@ -831,6 +901,40 @@ mod tests {
         assert_eq!(median(&mut [3.0, 1.0, 2.0]), 2.0);
         assert_eq!(median(&mut [4.0, 1.0, 3.0, 2.0]), 2.5);
         assert_eq!(median_variance(2), 0.5);
+    }
+
+    #[test]
+    fn a_mismatched_scan_lists_its_ten_highest_events() {
+        // Two scans that differ by far more than the noise, on every third
+        // channel, by a different amount each time.
+        let p = 300;
+        let level = |j: usize| 1000.0 + 500.0 * (j as f64 / 40.0).sin();
+        let lift = |j: usize| (800 + (j * 37) % 299) as f64;
+        let mut x: Vec<f64> = (0..p).chain(0..p).map(level).collect();
+        (0..p).step_by(3).for_each(|j| x[j] += lift(j));
+        let r = repair_group(&x, 2, p, &Options::new(Method::Pair), None).unwrap();
+        assert!(r.scans[0].mismatch && r.changes.is_empty());
+        let of_a: Vec<&Event> = r.events.iter().filter(|e| e.scan == 0).collect();
+        assert!(of_a.len() > 50, "{} events", of_a.len());
+        let listed = r.listed(None);
+        assert_eq!(listed.iter().filter(|e| e.scan == 0).count(), LISTED);
+        assert!(listed
+            .windows(2)
+            .all(|w| (w[0].scan, w[0].last) < (w[1].scan, w[1].first)));
+        let mut scores: Vec<f64> = of_a.iter().map(|e| e.peak_score).collect();
+        sort_f64(&mut scores);
+        let least = scores[scores.len() - LISTED];
+        assert!(listed
+            .iter()
+            .filter(|e| e.scan == 0)
+            .all(|e| e.peak_score >= least));
+        // Every event of the scan asked for, and the channels of all of them.
+        let all = r.listed(Some(0));
+        assert_eq!(all.iter().filter(|e| e.scan == 0).count(), of_a.len());
+        assert_eq!(
+            r.reviewed(0),
+            of_a.iter().map(|e| e.last - e.first + 1).sum::<usize>()
+        );
     }
 
     #[test]

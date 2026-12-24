@@ -15,9 +15,9 @@ from the Rust port, and by other numerical routes:
 - Cosmic rays: the weighted line by numpy lstsq on the square roots of the
   weights (the port: closed formulas); medians by numpy; the scale of the
   "ubs" rule by counting the residuals of every candidate (the port: sorted
-  break points). The condition number that decides on the offset is taken with
-  x divided by its largest value, which is the port's one deliberate
-  difference from PATworks.
+  break points). Whether a line has an offset is the port's one deliberate
+  difference from PATworks: here it is judged by the product of two separate
+  regressions, y on x and x on y (the port: a correlation from sums).
 - Detector noise: var() of numpy, chi-square quantiles and tails of
   scipy.stats, the gamma model by lstsq (the port: its own QR and incomplete
   gamma function).
@@ -64,34 +64,75 @@ def noise(level, o):
     return np.maximum(o["gain"] * np.maximum(level, 0) + o["variance"], o["gain"] ** 2)
 
 
-def line(y, x, factor, o):
-    """y = c x + d by Tukey's weights. Returns c, d, ok and whether d was fitted."""
+def tukey(y, x, factor, o, offset):
+    """y = c x + d by Tukey's weights; None without an answer. With an offset
+    also what the scans share, and where the weighted scans have their centre."""
     both = (x > 0) & (y > 0)
     c = float(np.median(y[both] / x[both])) if both.any() else 1.0
     c = c if np.isfinite(c) and c > 0 else 1.0
-    d = float(np.median(y - c * x)) if o["offset"] else 0.0
-    largest = np.abs(x).max() or 1.0
-    fitted = False
+    d = float(np.median(y - c * x)) if offset else 0.0
+    ones = np.ones(len(x))
+    share, centre = None, None
     for _ in range(100):
         v = noise(c * x + d, o) + c * c * factor * noise(x, o)
         e = (y - c * x - d) / np.sqrt(v)
         sigma = K * np.median(np.abs(e))
         w = np.where(np.abs(e) < 4.685 * sigma, (1 - (e / (4.685 * sigma)) ** 2) ** 2, 0) if sigma > 0 else (e == 0).astype(float)
         root = np.sqrt(w / v)
-        A = np.column_stack([x / largest, np.ones(len(x))]) * root[:, None]
-        if not (A[:, 0] @ A[:, 0]) > 0:
-            return c, d, False, False
-        normal = A.T @ A
-        fitted = bool(o["offset"] and np.linalg.matrix_rank(normal, 0) == 2 and 1 / np.linalg.cond(normal, 1) > 1e-12)
-        solution = np.linalg.lstsq(A if fitted else A[:, :1], y * root, rcond=None)[0]
-        new_c, new_d = solution[0] / largest, solution[1] if fitted else 0.0
+        if not (root * x).any():
+            return None
+        if offset:
+            used = w > 0
+            if any(np.ptp(t[used]) <= 1e-12 * np.abs(t[used]).max() for t in (x, y)):
+                return None  # a flat scan
+            high = np.abs(x).max()
+            new_c, new_d = np.linalg.lstsq(np.column_stack([x / high, ones]) * root[:, None], y * root, rcond=None)[0]
+            new_c /= high
+            top = np.abs(y).max()
+            back = np.linalg.lstsq(np.column_stack([y / top, ones]) * root[:, None], x * root, rcond=None)[0][0] / top
+            share = new_c * back
+            centre = np.average(x, weights=w / v), np.average(y, weights=w / v)
+        else:
+            new_c, new_d = np.linalg.lstsq((x * root)[:, None], y * root, rcond=None)[0][0], 0.0
         done = abs(new_c - c) <= 1e-12 * max(1, abs(c)) and abs(new_d - d) <= 1e-12 * max(1, abs(d))
         c, d = float(new_c), float(new_d)
         if done:
             break
-    # The slope of a flat y is rounding, of either sign: no scale (PATworks leaves it to the rounding).
-    c = 0.0 if abs(c) * largest <= 1e-12 * np.abs(y).max() else c
-    return c, d, bool(np.isfinite(c) and np.isfinite(d)), fitted
+    if not (np.isfinite(c) and np.isfinite(d)):
+        return None
+    return {"c": c, "d": d, "share": share, "centre": centre}
+
+
+SHARES = []  # what decided on each offset, to keep the cases away from the limit
+
+
+def lines_of(jobs, o):
+    """The lines of (y, x, factor) jobs that stand or fall together: with an
+    offset where every one shares half of its variance, else through zero.
+    None where one has no positive scale."""
+    found = [tukey(y, x, factor, o, True) for y, x, factor in jobs] if o["offset"] else [None]
+    SHARES.extend(f["share"] for f in found if f)
+    fitted = all(f and f["share"] >= 0.5 for f in found)
+    if not fitted:
+        found = [tukey(y, x, factor, o, False) for y, x, factor in jobs]
+    good = all(f and f["c"] > 0 for f in found)
+    return (found if good else None), fitted
+
+
+def pair_line(A, B, o):
+    """(c, d), fitted of A = c B + d, the regressions both ways joined; None without a scale."""
+    found, fitted = lines_of([(A, B, 1), (B, A, 1)], o)
+    if not found:
+        return None, False
+    ab, ba = found
+    c = np.sqrt(ab["c"] / ba["c"])
+    if not fitted:
+        return (c, 0.0), False
+    d = (ab["d"] - c * ba["d"]) / 2
+    # Onto the centre of the scans, where the joined line misses it by over a tenth of the noise.
+    b, a = np.mean([ab["centre"], ba["centre"][::-1]], 0)
+    miss = a - (c * b + d)
+    return (c, d + miss if abs(miss) > 0.1 * np.hypot(np.sqrt(noise(a, o)), c * np.sqrt(noise(b, o))) else d), True
 
 
 def runs(mask):
@@ -191,18 +232,17 @@ def cosmic(X, groups, options, order=None):
                 out["scanReason"][r] = "TooFewChannels"
         else:
             if method == "pair":
-                (c1, d1, ok1, f1), (c2, d2, ok2, f2) = line(G[0, usable], G[1, usable], 1, o), line(G[1, usable], G[0, usable], 1, o)
-                good = ok1 and ok2 and c1 > 0 and c2 > 0
+                first, joined = pair_line(G[0, usable], G[1, usable], o)
+                good = first is not None
                 if good:
-                    c = np.sqrt(c1 / c2)
-                    lines = [(c, (d1 - c * d2) / 2 if o["offset"] else 0.0)]
-                    lines.append((1 / c, -lines[0][1] / c))
-                    fitted = [f1 and f2] * 2
+                    lines = [first, (1 / first[0], -first[1] / first[0])]
+                    fitted = [joined] * 2
             else:
                 middle = np.median(G, 0)
-                all_lines = [line(G[i, usable], middle[usable], half_window_variance(m), o) for i in range(m)]
-                good = all(ok and c > 0 for c, _, ok, _ in all_lines)
-                lines, fitted = [(c, d) for c, d, _, _ in all_lines], [f for *_, f in all_lines]
+                each = [lines_of([(G[i, usable], middle[usable], half_window_variance(m))], o) for i in range(m)]
+                good = all(found for found, _ in each)
+                if good:
+                    lines, fitted = [(found[0]["c"], found[0]["d"]) for found, _ in each], [f for _, f in each]
             if not good:
                 for r in rows:
                     out["scanReason"][r] = "ScaleNotPositive"
@@ -350,7 +390,10 @@ def cosmic_reference():
     def add(name, X, groups, options=None, detail=(0,), order=None):
         X = np.asarray(X, dtype=float)
         options = options or {}
+        SHARES.clear()
         r = cosmic(X, groups, options, None if order is None else np.argsort(np.argsort(order)))
+        if any(abs(share - 0.5) < 0.02 for share in SHARES):
+            raise SystemExit(f"{name}: a pair shares {min(SHARES, key=lambda v: abs(v - 0.5)):.3f} of its variance, too near a half; use another seed")
         changes = [{"row": i, "column": j, "replacement": float(r["replacement"][i, j]), "donor": int(r["donor"][i, j]), "donorCount": int(r["count"][i, j])} for i, columns in enumerate(where(r["flagged"])) for j in columns]
         # Scores near a limit would make a case depend on the last digit.
         limit = settings(options)["threshold"]
@@ -404,6 +447,27 @@ def cosmic_reference():
     level[1, 12:14] += [800, 300]
     add("three_level_scans", level, [1, 1, 1], detail=(1,))
     add("not_positive", np.vstack([two[0, :40], -two[1, :40]]), [1, 1])
+    # Little structure: here the offset cannot be told from the scale. PATworks
+    # fits it at low counts and drops it at high ones.
+    x = np.arange(300)
+
+    def weak(base, wave, band, gains, offset=0.0):
+        mean = base * (1 + wave * np.sin(x / 20) + band * np.exp(-(((x - 90) / 3) ** 2)))
+        return np.array([np.round(g * mean + (offset if i == 0 else 0) + rng.normal(0, np.sqrt(g * mean + 25))) for i, g in enumerate(gains)])
+
+    level = weak(1e5, 0.0, 0.0, [0.9, 1.1])
+    level[0, 200] += 9000
+    add("pair_level_with_spike", level, [1, 1], {"readNoise": 5}, detail=(0,))
+    add("pair_weak_band", weak(1e5, 0.002, 0.012, [0.9, 1.1]), [1, 1], {"readNoise": 5}, detail=(0, 1))
+    add("pair_weak_low_counts", weak(3e3, 0.005, 0.03, [0.9, 1.1]), [1, 1], {"readNoise": 5})
+    level = weak(1e5, 0.0, 0.0, [0.8, 1.0, 1.2])
+    level[2, 200] += 9000
+    add("three_level_with_spike", level, [1, 1, 1], {"readNoise": 5}, detail=(2,))
+    # Enough structure for the offset, and one so high that PATworks' line
+    # would pass above the scans.
+    high = weak(1e6, 0.01, 0.005, [1.2, 0.5], offset=3e5)
+    high[1, 200] += 30000
+    add("pair_high_offset", high, [1, 1], {"readNoise": 5}, detail=(0, 1))
     add("too_few_channels", np.array([[5.0, 9, 9, 9], [6, 9, 4, 5]]), [1, 1], {"saturationLevel": 9})
     return cases
 
