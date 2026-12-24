@@ -1196,8 +1196,8 @@ says so. *Preview* shows the proposal on the page's PCA scores (calibration
 (Kennard-Stone's leftover rows are interior, so their test error is
 optimistic); nothing is fitted until *Apply this split*. While a split is in
 use a banner over the page says so ("This is your split of beer, chosen in
-this page, not the published split of Appendix A2: every number below is of
-this split"), with *Restore the file's roles…*.
+this page, not the published split of Appendix A2: every number on this page
+is of this split"), with *Restore the file's roles…*.
 
 Who can split: a file without a test set (a CSV without a role column, or
 instrument files whose table has none) directly. A file that assigns roles,
@@ -4546,7 +4546,7 @@ the page.
 
 The *Script* card runs JavaScript on the device, so an analysis can be changed
 from code on an iPad without a browser console. It starts with the script
-for the current settings (*Use the settings above* writes it again). A run
+for the current settings (*Use the page's settings* writes it again). A run
 happens in a fresh module Web Worker: the page stays usable, *Stop* ends any
 script, and nothing carries over between runs. Inside a script:
 
@@ -4944,7 +4944,7 @@ Every file is attached to the script cell as a script sees it (text, or
 bytes for SPC, OPUS and MRSpectra binaries), and the page builds its
 dataset from exactly those values with the calls its generated script makes
 (`fromJCAMP`, `fromSPC`, `fromOPUS`, `fromMRSpectra`, `stack` if more than
-one, `withReferences`), so *Use the settings above* followed by *Run*
+one, `withReferences`), so *Use the page's settings* followed by *Run*
 reproduces the page's numbers. JCAMP-DX files are therefore decoded as the
 script cell decodes text (UTF-8, else Windows-1252; bytes, and so the
 reader's ISO-8859-1 rule, only for a file that is not UTF-8 and holds a NUL

@@ -2026,7 +2026,7 @@ async function fitSettings() {
       setBusy(false);
       fitFailed(mine);
       fitError = error.message;
-      showError("The model could not be fitted.", ` ${error.message} Change the settings above and it will be fitted again.`);
+      showError("The model could not be fitted.", ` ${error.message} Change the settings and it will be fitted again.`);
       return false;
     }
     if (mine !== revision) return "superseded";
@@ -2126,7 +2126,7 @@ async function fitSettings() {
     fitError = error.message;
     // A batch that holds nearly every row leaves too few to train on.
     const few = batch?.limited && batch.limited.rows < 4 ? ` Without ${batch.limited.batches.length === 1 ? "batch" : "batches"} ${idList(batch.limited.batches, "batches")}, ${plural(batch.limited.rows, "row")} ${batch.limited.rows === 1 ? "is" : "are"} left to train on.` : "";
-    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings above, or use the controls instead (under Preprocessing).` : "Change the settings above and it will be fitted again."}`);
+    showError("The model could not be fitted.", ` ${error.message}${few} ${recipe ? `The recipe ${recipe.name} is in use: change the other settings, or use the controls instead (under Preprocessing).` : "Change the settings and it will be fitted again."}`);
     if (batch && !result) syncControls();
     else if (batch) syncBatchControls();
     return false;
@@ -3098,7 +3098,7 @@ async function openAnalysisNow(file) {
       `${file.name} (${megabytes(file.size)}) was not opened: its log entries would need ${megabytes(2 * addedChars)} more of this browser's storage for this site, ` +
       `which (about ${megabytes(2 * QUOTA_CHARS)}) already holds ${megabytes(2 * site.total)}${site.others ? `, ${megabytes(2 * site.others)} of it kept by other pages on this address` : ""}. ` +
       (reachable
-        ? "The storage panel under the tiles now offers what makes room (the buttons after \"To make room\"); then open the file again."
+        ? "The storage panel now offers what makes room (the buttons after \"To make room\"); then open the file again."
         : "Not enough could be freed in this browser; keep the file itself as the record.") +
       " Nothing changed.";
     if (reachable) {
@@ -3399,7 +3399,7 @@ async function openAnalysisNow(file) {
     putRefusedForSpace(true);
     showStorageWarning();
     await revert();
-    status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning above); nothing changed.`;
+    status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning); nothing changed.`;
     return;
   }
   // The exclusions now follow the log, the model too (refitted if another
@@ -3611,7 +3611,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
       putRefusedForSpace(true);
       showStorageWarning();
       await goBack();
-      return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning above)." };
+      return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning)." };
     }
   }
   const superseded = fitted === "superseded" ? "fitted" : changedSince(drawn) ? "logged" : null;
@@ -5888,8 +5888,8 @@ function setStudyText() {
   label("chart-scores", `PCA score plot, coloured by ${i.responseName}`);
   label("chart-coef", `PLS regression coefficients against ${i.axisName}`);
   $("code-hint").textContent = i.bundled
-    ? "The same analysis written against patworks.js, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here runs this code, as shown, in a worker and compares every prediction with the plots."
-    : `The same analysis written against patworks.js, with the settings above and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here runs this code, as shown, in a worker and compares every prediction with the plots.`;
+    ? "The same analysis written against patworks.js, the page's public module, with the page's settings and the number of components fixed. Paste it into the browser console on this page. (examples/beer_snv_pls4.mjs in the repository runs the default 4-LV calculation under Node.) Run it here runs this code, as shown, in a worker and compares every prediction with the plots."
+    : `The same analysis written against patworks.js, with the page's settings and the number of components fixed. It reads ${i.plan ? `the ${i.files.length} files` : i.fileName} from the script cell, where Open spectra… attached ${i.plan ? "them" : "it"}: paste it there. Run it here runs this code, as shown, in a worker and compares every prediction with the plots.`;
   $("window-legend").textContent = i.bundled ? "Wavelength window (nm)" : i.axisUnit ? `Window (${i.axisUnit})` : "Window";
   for (const item of document.querySelectorAll(".test-only")) item.hidden = !nTest;
   $("test-set-controls").hidden = !nTest;
@@ -6023,7 +6023,7 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
       ? storedScript
       : result
         ? analysisCode({ relative: true })
-        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see the message above); change the settings and"} press Use the settings above.\n`,
+        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see its message); change the settings and"} press Use the page's settings.\n`,
   );
   saveExposures();
   return fitted;
@@ -6878,8 +6878,8 @@ function splitShown() {
     banner.hidden = !info().split;
     if (info().split) {
       const text = info().bundled
-        ? "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number below is of this split."
-        : `This is a split of ${info().name} chosen in this page, not the file's roles: every number below is of this split.`;
+        ? "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number on this page is of this split."
+        : `This is a split of ${info().name} chosen in this page, not the file's roles: every number on this page is of this split.`;
       // Written only when it changes (the banner is a live region: a redraw must not announce it again).
       if ($("split-banner-text").textContent !== text) $("split-banner-text").textContent = text;
     }
@@ -7146,7 +7146,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     leaveOpenedText();
     const message = () =>
       `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
-      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning above)."}${openedText()}`;
+      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning)."}${openedText()}`;
     await switchStudy(next.study, next.dataset, next.info, { keep: true, onSwitched: () => said?.(message()) });
     return { ok: true, message: message() };
   } finally {
@@ -7219,7 +7219,7 @@ function splitFileProblem(saved, name) {
   offerFileSplit(fileSplit, name);
   return (
     `${name} was saved with a split chosen in the page (${splitWords(fileSplit)}), not ${here ? "the split in use" : "the file's roles"}. ` +
-    "Calibration and test (opened above the settings) now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed."
+    "Calibration and test (which is open) now offers that split, once selectSamples has given its test rows again here; apply it, then open the file again. Nothing changed."
   );
 }
 

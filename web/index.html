@@ -464,7 +464,7 @@
     <details id="checks-panel">
       <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing and models compared</span></summary>
       <div class="checks-body">
-        <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds above: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
+        <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds of the model on screen: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
         <p class="checks-model" id="checks-model" aria-live="polite"></p>
 
         <section class="mcheck" id="check-perm" aria-labelledby="perm-title">
@@ -520,7 +520,7 @@
 
         <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
           <h3 id="grid-title">Compare preprocessing and models</h3>
-          <p class="hint">Ten preprocessing chains (none, SNV, MSC, EMSC, Savitzky–Golay derivatives with window 15, scaling, Whittaker smoothing), each with PLS and PCR and every number of components, cross-validated on the same folds without the excluded variables. The rule chooses each candidate's count and can be switched afterwards. Nothing changes above until you select a candidate and use it.</p>
+          <p class="hint">Ten preprocessing chains (none, SNV, MSC, EMSC, Savitzky–Golay derivatives with window 15, scaling, Whittaker smoothing), each with PLS and PCR and every number of components, cross-validated on the same folds without the excluded variables. The rule chooses each candidate's count and can be switched afterwards. The model on screen stays as it is until you select a candidate and use it.</p>
           <div class="row check-controls">
             <label class="check check-option" for="grid-pls"><input type="checkbox" id="grid-pls" checked> PLS</label>
             <label class="check check-option" for="grid-pcr"><input type="checkbox" id="grid-pcr" checked> PCR</label>
@@ -646,7 +646,7 @@
       <div class="card-tools">
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
-        <button type="button" id="script-insert">Use the settings above</button>
+        <button type="button" id="script-insert">Use the page's settings</button>
         <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
         <label class="button" for="script-files-input">Attach files…</label>
         <button type="button" id="script-example">Example CSV</button>
@@ -688,7 +688,7 @@
     <details id="code-panel">
       <summary>Reproduce this analysis from code</summary>
       <div class="code-body">
-        <p class="hint" id="code-hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> runs this code, as shown, in a worker and compares every prediction with the plots.</p>
+        <p class="hint" id="code-hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the page's settings and the number of components fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> runs this code, as shown, in a worker and compares every prediction with the plots.</p>
         <div class="row">
           <button type="button" id="code-run">Run it here</button>
           <button type="button" id="code-copy">Copy code</button>

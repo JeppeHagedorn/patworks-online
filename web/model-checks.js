@@ -602,7 +602,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     if (stale(kind) && r.model.key === shown?.key && kind === "permutation")
       return `Stale: computed for ${r.model.text} with the count chosen ${ruleText(r.model)}; it is now chosen ${ruleText(shown)}, so the shuffles would differ. Run the check again.`;
     if (stale(kind)) return `Stale: computed for ${r.model.text}. The model on screen has changed since; run the check again.`;
-    if (r && shown?.pending) return "The settings above changed and the model is being refitted: applying waits for it.";
+    if (r && shown?.pending) return "The settings changed and the model is being refitted: applying waits for it.";
     return "";
   }
 
@@ -638,7 +638,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       `Calibration cross-validation only${m.batches ? `, ${m.batches.unitText}` : ""}. Real responses: ${fixed(observedStatistic)}${unit}; ` +
       `p = (1 + ${extremeCount}) / (1 + ${numPermutations}) = ${pValue.toPrecision(3)}` +
       `${extremeCount === 0 ? ` (the smallest possible, 1/${numPermutations + 1} = ${smallest.toPrecision(3)})` : ""}. ${reading} ` +
-      `Statistic: ${statistic}. ${plural(r.data.rows, `calibration ${m.noun}`, `calibration ${m.nouns}`)}, the folds above, seed ${seed}; ${shuffled}; ${seconds(r.ms)} in a worker.` +
+      `Statistic: ${statistic}. ${plural(r.data.rows, `calibration ${m.noun}`, `calibration ${m.nouns}`)}, the folds of the model, seed ${seed}; ${shuffled}; ${seconds(r.ms)} in a worker.` +
       (warnings.length ? ` ${pageWarnings(warnings).join(" ")}` : "");
     $("chart-perm").setAttribute(
       "aria-label",
@@ -700,7 +700,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
     if (contiguous) {
       const [from, to] = bounds(chosen);
       offer("Use this window", from, to, "ipls-use");
-      note.textContent = `Sets the window above, as typing it would (a window of fewer than 10 variables is widened about its centre, as there); the model is then refitted with the preprocessing on that window alone, so its RMSECV differs from the bar's.`;
+      note.textContent = `Sets the window of the page, as typing it would (a window of fewer than 10 variables is widened about its centre, as there); the model is then refitted with the preprocessing on that window alone, so its RMSECV differs from the bar's.`;
     } else {
       const [from, to] = bounds(chosen);
       const [bFrom, bTo] = windows[bestInterval].span;

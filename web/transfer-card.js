@@ -488,7 +488,7 @@ export function attachTransferCard(host) {
       status.textContent = why;
     };
     if (!model) return refuse("The model on screen is not ready yet.");
-    if (model.pending) return refuse("The settings above changed and the model is being refitted: run the transfer once it is drawn.");
+    if (model.pending) return refuse("The settings changed and the model is being refitted: run the transfer once it is drawn.");
     if (!secondary) return refuse("Open the secondary spectra first.");
     const s = settings();
     if (s.align.refused !== undefined) return refuse(s.align.refused || "Open the secondary spectra first.");

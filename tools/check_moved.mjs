@@ -40,6 +40,33 @@ const BY_HAND = {
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
   OFFLINE_PROTOCOL: [["= 14;", "= 15;"]], // (the offline copy has the new files)
 };
+/** Words changed since the move, so that they are true in the one-page view and in stages: by declaration, [as they were, as they are]. The rest is compared as before. */
+const WORDS = {
+  NOT_STORED: [["(see the warning above)", "(see the warning)"]],
+  fitSettings: [
+    ["${error.message} Change the settings above and", "${error.message} Change the settings and"],
+    ["change the other settings above, or", "change the other settings, or"],
+    [": \"Change the settings above and", ": \"Change the settings and"],
+  ],
+  openAnalysisNow: [
+    ["storage panel under the tiles now", "storage panel now"],
+    ["(see the warning above)", "(see the warning)"],
+  ],
+  changeTogether: [["(see the warning above)", "(see the warning)"]],
+  setStudyText: [
+    ["public module, with the settings above", "public module, with the page's settings"],
+    ["against patworks.js, with the settings above", "against patworks.js, with the page's settings"],
+  ],
+  switchStudy: [["(see the message above); change the settings and\"} press Use the settings above.", "(see its message); change the settings and\"} press Use the page's settings."]],
+  splitShown: [
+    ["of Appendix A2: every number below is", "of Appendix A2: every number on this page is"],
+    ["the file's roles: every number below is", "the file's roles: every number on this page is"],
+  ],
+  applySplit: [["(see the warning above)", "(see the warning)"]],
+  splitFileProblem: [["(opened above the settings)", "(which is open)"]],
+};
+/** Both together. */
+const byHandAndWords = () => Object.fromEntries([...new Set([...Object.keys(BY_HAND), ...Object.keys(WORDS)])].map((what) => [what, [...(BY_HAND[what] ?? []), ...(WORDS[what] ?? [])]]));
 /** Changed since the move, on purpose, or new: by declaration, why. */
 const SINCE = {
   bindControls: "as the page is left, log entries are stored before a recipe that waits for room",
@@ -205,7 +232,7 @@ function undone(text, was, names) {
 }
 
 /** What differs between the old app.js and the files it is in now: lists, by kind; `same` and `called`: how many are there letter for letter, and but for put…(). */
-function compared(old, files, { byHand = BY_HAND, since = SINCE } = {}) {
+function compared(old, files, { byHand = byHandAndWords(), since = SINCE } = {}) {
   const before = statementsOf(old, "the old app.js").filter((one) => one.kind !== "import");
   const now = [...files].flatMap(([file, source]) => statementsOf(source, file)).filter((one) => one.kind !== "import");
   const variables = new Set(before.filter((one) => one.kind === "let").flatMap((one) => one.names));
@@ -316,7 +343,7 @@ if (from) {
   check("... and the same, but for the put…() of another module's variables", wrong.other);
   check("there is nothing else but these put…() and what is handed over", wrong.added);
   check("the list of what was written by hand names nothing that is not so", wrong.unused);
-  console.log(`     ${counts.same} letter for letter, ${counts.called} but for put…(), ${Object.keys(BY_HAND).length} also by hand, ${Object.keys(SINCE).length} changed since; ${counts.moved} moved out of app.js`);
+  console.log(`     ${counts.same} letter for letter, ${counts.called} but for put…(), ${Object.keys(BY_HAND).length} also by hand, ${Object.keys(WORDS).length} with other words, ${Object.keys(SINCE).length} changed since; ${counts.moved} moved out of app.js`);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nMoved code: all checks passed.");

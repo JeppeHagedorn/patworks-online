@@ -174,7 +174,7 @@ function logCuration(entry, words, refusal) {
   });
 }
 
-export const NOT_STORED = "this browser's storage is full or unavailable, so the decision could not be recorded in its logs (see the warning above); nothing changed.";
+export const NOT_STORED = "this browser's storage is full or unavailable, so the decision could not be recorded in its logs (see the warning); nothing changed.";
 export const OUTDATED = "this page was updated in another tab — reload to continue. Nothing changed.";
 /** Why a decision was not stored. */
 export const notStored = () => (outdated ? OUTDATED : NOT_STORED);
