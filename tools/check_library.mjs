@@ -159,6 +159,7 @@ function changed(first, second, { option, from, to }) {
 function otherValues({ d, c, k }) {
   if (c) return c.filter((choice) => choice !== d);
   if (typeof d === "boolean" || k === "flag") return [!d];
+  if (typeof d === "string") return [`${d}2`];
   if (typeof d === "number") return Number.isInteger(d) ? [d + 1, 2 * d + 1, Math.max(1, Math.floor(d / 2))] : [d / 2, d < 1 ? (1 + d) / 2 : 2 * d];
   if (d && typeof d === "object" && !Array.isArray(d)) return Object.entries(d).filter(([, value]) => typeof value === "number").map(([key, value]) => ({ ...d, [key]: value - 1 }));
   return [];

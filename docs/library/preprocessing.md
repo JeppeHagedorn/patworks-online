@@ -323,6 +323,7 @@ print(`the first third holds ${await share(pw.meanCenter())} % of the variance b
 - Script name: centeredVectorNormalize
 - Compare with: SNV, VectorNormalizer, SubsetSNV, spectralDistance
 - Evidence: scalers_patworks.json#reports[report = transform: centered]; scalers_reference.json#steps[CenteredVectorNormalizer all]
+- Time: 5 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -965,7 +966,7 @@ const noisy = await pw.augmentation.addNoise({ distribution: "poisson", scale: 1
 const level = Array.from(cal.axis, (_, j) => cal.ids.reduce((sum, _, i) => sum + counts.X[i * cal.cols + j], 0));
 const order = level.map((_, j) => j).sort((a, b) => level[a] - level[b]);
 const tenth = Math.ceil(cal.cols / 10);
-const noise = (a, b, channels) => Math.hypot(...channels.flatMap((j) => cal.ids.map((_, i) => a.X[i * cal.cols + j] - b.X[i * cal.cols + j])));
+const noise = (a, b, channels) => Math.sqrt(channels.reduce((sum, j) => cal.ids.reduce((part, _, i) => part + (a.X[i * cal.cols + j] - b.X[i * cal.cols + j]) ** 2, sum), 0));
 const ratio = (a, b) => (noise(a, b, order.slice(-tenth)) / noise(a, b, order.slice(0, tenth))).toFixed(2);
 const scaled = async (offsetPercent) => {
   const fitted = await pw.fitSteps([pw.poissonScale({ offsetPercent })], noisy);

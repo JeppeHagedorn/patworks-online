@@ -36,6 +36,7 @@
 - Needs: classes
 - Compare with: PLSDA, DiscriminantAnalysis
 - Evidence: classifiers_patworks.json#simca; classifiers_reference.json#crossValidation[beer SNV SIMCA 2 PCs]
+- Time: 5 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |

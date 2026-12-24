@@ -73,18 +73,6 @@
    "WhittakerFilter"
   ],
   "compose": [
-   "Transformer",
-   "AddNoise",
-   "Augmenter",
-   "BaselineShift",
-   "FractionalShift",
-   "GaussianBroadening",
-   "IndexShift",
-   "ScatterShift",
-   "SpectrumScale",
-   "ColumnTransformer",
-   "FeatureUnion",
-   "fitSteps"
   ],
   "selection": [
    "IndexSelector",
