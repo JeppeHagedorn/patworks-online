@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // The page in stages (web/stages.css): one page or one stage of the work at a
-// time, of the same cards. No button leads to the stages yet; the view and the
-// stage are set by hand here.
+// time, of the same cards. No button leads to the stages yet: the address does
+// (#stage=model, or ?view=stages).
 //   - the wrappers and the names of the stages change nothing in one page:
 //     every element with an id stands where it stands without them;
 //   - every part of the page belongs to a stage, a new card too, and every
 //     stage shows something, for beer, PLS-DA and spectra of one's own with
 //     and without a test set;
+//   - the address decides what is on screen: links, Back, Forward, a reload;
+//     and a stage changes under no finger, nor loses a value typed in;
+//   - in every stage nothing scrolls sideways, and what a finger can press is
+//     44 px high; a plot drawn while hidden is as if it had been on screen;
 //   - no text names a place that only one of the two views has;
 //   - a page that another tab made out of date still reloads and saves;
 //   - in one page, no result moves a control, whatever the page shows: test
@@ -21,7 +25,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchBrowser, servePage, web } from "./page_browser.mjs";
 import { idle, openSpectra } from "./saved_analyses.mjs";
-import { movedByResults } from "./presses.mjs";
+import { CHANGES, movedByResults, pressWhile } from "./presses.mjs";
+import { STAGES as LISTED, emptyStages, stageOf } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7);
 let failures = 0;
@@ -48,6 +53,7 @@ async function opened(query = "/", { width = 1024, height = 768, html = null } =
   await idle(page);
   return page;
 }
+const loadedPage = (page) => page.waitForFunction(() => globalThis.patworksPage?.numbers() && !document.body.dataset.busy, null, { timeout: 60000 });
 const click = (page, id) => page.evaluate((name) => document.getElementById(name).click(), id);
 const openPanels = (page) => page.evaluate(() => ["curation-form-panel", "diagnostics-panel", "checks-panel", "transfer-panel"].forEach((id) => (document.getElementById(id).open = true)));
 const chosen = async (page, id, value) => {
@@ -70,12 +76,22 @@ const asClasses = async (page) => {
   await chosen(page, "model", "plsda");
 };
 
-const STAGES = ["data", "explore", "splits", "preprocess", "select", "model", "compare", "validate", "predict", "transfer", "code"];
+const STAGES = LISTED.map((stage) => stage.id);
+/** The page at a stage, with the list of the stages drawn; `size`: { width, height }. */
+const openedAt = async (stage, size = {}, query = "/?lv=4") => {
+  const page = await opened(`${query}#stage=${stage}`, size);
+  await page.locator("#stage-nav").waitFor({ timeout: 30000 });
+  return page;
+};
+/** What the page says of where it is: the view, the stage, the title, the link marked in the list, the address. */
+const where = (page) => page.evaluate(() => [document.documentElement.dataset.view ?? "page", document.documentElement.dataset.stage ?? null, document.getElementById("stage-title")?.checkVisibility() ? document.getElementById("stage-title").textContent : null, [...document.querySelectorAll('#stage-nav a[aria-current], #open-code[aria-current]')].map((link) => link.getAttribute("href")).join(), location.search + location.hash]);
+const at = (page, stage) => page.waitForFunction((id) => (document.documentElement.dataset.stage ?? null) === id, stage, { timeout: 10000 });
+const SIZES = [{ width: 1024, height: 768 }, { width: 768, height: 1024 }];
 
 section("one page is as without the wrappers", async () => {
-  /** index.html as it is without what the stages need. */
+  /** index.html as it is without what the stages need (what only they have is hidden by its attribute, not by stages.css). */
   const bare = (html) => {
-    return html.replace(/ data-stages="[^"]*"/g, "").replace('<link rel="stylesheet" href="stages.css">', "").replace('<div class="side">', "").replace(/<\/div>\s*<div class="cards">/, "").replace(/<\/div>\s*<\/main>/, "</main>");
+    return html.replace(/only-stages"/g, 'only-stages" hidden').replace(/ data-(stages|first)="[^"]*"/g, "").replace('<link rel="stylesheet" href="stages.css">', "").replace('<div class="side">', "").replace(/<\/div>\s*<div class="cards">/, "").replace(/<\/div>\s*<\/main>/, "</main>");
   };
   const places = async (html) => {
     const page = await opened("/?lv=4", { html });
@@ -109,7 +125,9 @@ section("every part is in a stage, and every stage shows something", async () =>
   /** What is on screen in one page and in no stage; the stages with nothing, and those with settings only. */
   const covered = (page) => page.evaluate((stages) => {
     const html = document.documentElement;
-    const parts = [...document.querySelectorAll("header [id], footer, main [id], main :is(button, select, input, textarea, canvas, table, summary, h2, h3, label)")].filter((element) => !element.closest('[data-stages="none"]'));
+    const parts = [...document.querySelectorAll("header [id], footer, main [id], main :is(button, select, input, textarea, canvas, table, summary, h2, h3, label)")].filter((element) => !element.closest('[data-stages="none"]'))
+      // stages.js, which is not running here, puts these lines at the end of Data ("the address decides" looks at that); and a stage has no second title over the panel it is for.
+      .filter((element) => !element.closest("#lede, #engine, #offline-status, .checks-card > details > summary"));
     const seen = (element) => element.checkVisibility() && element.getClientRects().length > 0;
     const inOnePage = parts.filter(seen);
     const found = new Set();
@@ -129,8 +147,8 @@ section("every part is in a stage, and every stage shows something", async () =>
     const name = (element) => element.id || `${element.localName} "${element.textContent.trim().slice(0, 30)}"`;
     return { missing: inOnePage.filter((element) => !found.has(element)).map(name), empty, settingsOnly };
   }, STAGES);
-  // The card of "predict" (it leads to the Monitoring page) comes with the list of the stages. Splits' own cards open when they are asked for.
-  const wanted = { missing: [], empty: ["predict"], settingsOnly: ["splits"] };
+  // (Splits' own cards open when it comes on screen.)
+  const wanted = { missing: [], empty: [], settingsOnly: ["splits"] };
 
   let page = await opened("/?lv=4");
   await openPanels(page);
@@ -144,7 +162,7 @@ section("every part is in a stage, and every stage shows something", async () =>
   check(
     "each card, group of settings and panel names its stages, by names that exist; only the messages name none",
     await page.evaluate((stages) => {
-      const all = [...document.querySelectorAll("#app > :not(.side, .cards, #split-banner), .side > :not(#controls, #batch-refusal, #outdated, #storage-warning), #controls > *, .cards > :not(.grid, .tables), .grid > *, .tables > *, #checks-card .mcheck, footer")];
+      const all = [...document.querySelectorAll("#app > :not(.side, .cards, #split-banner), .side > :not(#controls, #batch-refusal, #outdated, #storage-warning), #controls > *, .cards > :not(.grid, .tables), #stage-about, .grid > *, .tables > *, #checks-card .mcheck, footer")];
       const name = (element) => element.id || element.querySelector("[id]")?.id || element.localName;
       return [all.length > 35, all.filter((element) => !element.dataset.stages).map(name), [...document.querySelectorAll("[data-stages]")].filter((element) => !element.dataset.stages.split(" ").every((one) => stages.includes(one))).map(name)];
     }, [...STAGES, "none"]),
@@ -155,7 +173,7 @@ section("every part is in a stage, and every stage shows something", async () =>
   page = await opened("/?lv=4");
   await openPanels(page);
   await asClasses(page);
-  check("beer as three classes, PLS-DA: no transfer, and in Compare only the number of components", await covered(page), { missing: [], empty: ["predict", "transfer"], settingsOnly: ["splits", "compare"] });
+  check("beer as three classes, PLS-DA: no transfer, and in Compare only the number of components; so both leave the list", [await covered(page), emptyStages({ classes: true })], [{ missing: [], empty: ["transfer"], settingsOnly: ["splits", "compare"] }, ["compare", "transfer"]]);
   await page.context().close();
 
   page = await opened();
@@ -169,6 +187,191 @@ section("every part is in a stage, and every stage shows something", async () =>
   await open("without.csv", false);
   check("spectra of one's own, no test set", [await page.evaluate(() => globalThis.patworksPage.numbers().rmsep), await covered(page)], [null, wanted]);
   await page.context().close();
+});
+
+section("the address decides", async () => {
+  const boot = readFileSync(join(web, "boot.js"), "utf8").match(/var known = \/\^\(([a-z|]+)\)\$\//)[1].split("|");
+  const css = readFileSync(join(web, "stages.css"), "utf8");
+  check("boot.js and the rules of stages.css know the stages of stages.js", [boot, STAGES.filter((id) => !css.includes(`[data-stage="${id}"] [data-stages]:not([data-stages~="${id}"])`))], [STAGES, []]);
+  check("an address and its stage", ["#stage=model", "#stage=nonsense", "#stage=", "", "#data"].map(stageOf), ["model", "data", "data", null, null]);
+  const page = await opened("/?lv=4&view=stages");
+  await page.locator("#stage-nav").waitFor({ timeout: 30000 });
+  check("?view=stages opens Data, and the address says so", await where(page), ["stages", "data", "Data", "#stage=data", "?lv=4#stage=data"]);
+  const names = await page.evaluate(() => [document.getElementById("stage-nav").getAttribute("aria-label"), [...document.querySelectorAll("#stage-nav li a")].map((link) => link.textContent)]);
+  check("a list of links named Stages, numbered but for Transfer", names, ["Stages", ["1 Data", "2 Explore", "3 Splits", "4 Preprocess", "5 Select", "6 Model", "7 Compare", "8 Validate", "9 Predict & monitor", "Transfer"]]);
+  await page.evaluate(() => scrollTo(0, 60));
+  await page.waitForTimeout(100);
+  await page.tap('#stage-nav li a[href="#stage=model"]');
+  await at(page, "model");
+  check("a tap on 6 Model: its title has the keyboard, and it begins at the top", [await where(page), await page.evaluate(() => [document.activeElement.id, scrollY])], [["stages", "model", "Model", "#stage=model", "?lv=4#stage=model"], ["stage-title", 0]]);
+  await page.evaluate(() => scrollTo(0, 700));
+  await page.waitForTimeout(100);
+  await page.focus('#stage-nav li a[href="#stage=validate"]');
+  await page.keyboard.press("Enter");
+  await at(page, "validate");
+  await page.goBack();
+  await at(page, "model");
+  await page.waitForTimeout(100);
+  check("Enter on 8 Validate, then Back: Model, where it was scrolled to", [(await where(page))[1], await page.evaluate(() => scrollY)], ["model", 700]);
+  await page.goBack();
+  await at(page, "data");
+  await page.waitForTimeout(100);
+  check("Back again: Data, where it was scrolled to", [(await where(page))[1], await page.evaluate(() => scrollY)], ["data", 60]);
+  await page.goForward();
+  await at(page, "model");
+  const loaded = () => page.waitForFunction(() => globalThis.patworksPage?.numbers() && !document.body.dataset.busy && document.getElementById("stage-nav"), null, { timeout: 60000 });
+  await page.reload();
+  await loaded();
+  check("Forward, and a reload: Model", await where(page), ["stages", "model", "Model", "#stage=model", "?lv=4#stage=model"]);
+  await page.tap("#open-code");
+  await at(page, "code");
+  check("Code is a stage of its own, marked on its button", (await where(page)).slice(1, 4), ["code", "Code", "#stage=code"]);
+  await page.goto(`${origin}/?lv=4#stage=nonsense`);
+  await at(page, "data");
+  check("a name that is none shows Data", (await where(page)).slice(0, 4), ["stages", "data", "Data", "#stage=data"]);
+
+  const broken = [];
+  for (const stage of STAGES) {
+    await page.goto(`${origin}/?lv=${5 + STAGES.indexOf(stage)}#stage=${stage}`); // (another address each time: a new page)
+    await loaded();
+    await page.waitForTimeout(300);
+    const seen = await page.evaluate(() => [document.documentElement.dataset.stage, [...document.querySelectorAll(":is(.cards, #split-card) :is(button, canvas)")].filter((element) => element.checkVisibility() && element.offsetHeight > 20).length, document.getElementById("split-title").checkVisibility(), document.getElementById("error").hidden]);
+    if (JSON.stringify([seen[0], seen[1] > 0, seen[2], seen[3]]) !== JSON.stringify([stage, true, stage === "splits", true])) broken.push([stage, seen]);
+  }
+  check("each stage, opened by its address, has its cards", broken, []);
+
+  // The border between the two views: Back over it, and a reload on either side.
+  await page.goto(`${origin}/?lv=5`);
+  await page.reload(); // (from #stage=…)
+  await loadedPage(page);
+  const plain = await page.evaluate(() => ({ lines: [...document.querySelectorAll(".masthead p")].map((line) => line.id), panels: [...document.querySelectorAll("details[open]")].map((panel) => panel.id), split: document.getElementById("split-card").hidden, list: Boolean(document.getElementById("stage-nav")) }));
+  check("an address without a stage is the page as one, and the list is not even loaded", [await where(page), plain.list], [["page", null, null, "", "?lv=5"], false]);
+  await page.evaluate(() => scrollTo(0, 900));
+  await page.waitForTimeout(100);
+  for (const id of ["splits", "select", "transfer", "code"]) {
+    await page.evaluate((stage) => (location.hash = `stage=${stage}`), id);
+    await at(page, id);
+  }
+  const during = await page.evaluate(() => [["checks-panel", "transfer-panel", "code-panel"].map((id) => document.getElementById(id).open), document.getElementById("split-card").hidden, [...document.querySelectorAll("#stage-about > *")].map((line) => line.id)]);
+  check("from there to four stages: each opened what it is for, and the header's lines are at the end of Data", during, [[true, true, true], false, ["lede", "engine", "offline-status"]]);
+  await page.evaluate(() => history.go(-4));
+  await at(page, null);
+  await page.waitForTimeout(200);
+  const back = await page.evaluate(() => ({ lines: [...document.querySelectorAll(".masthead p")].map((line) => line.id), panels: [...document.querySelectorAll("details[open]")].map((panel) => panel.id), split: document.getElementById("split-card").hidden, scrolled: scrollY, stages: ["stage-nav", "stage-head", "stage-about"].map((id) => getComputedStyle(document.getElementById(id)).display).join() }));
+  check("Back over all of them: one page as it was, with the same panels open and as far down", back, { lines: plain.lines, panels: plain.panels, split: plain.split, scrolled: 900, stages: "none,none,none" });
+  await page.context().close();
+});
+
+section("a stage changes under no finger", async () => {
+  const page = await openedAt("select");
+  await page.evaluate(() => (location.hash = "stage=preprocess"));
+  await at(page, "preprocess");
+  let held = null;
+  const [still, , click] = await pressWhile(page, "#preset-full", async () => {
+    await page.evaluate(() => history.back());
+    await page.waitForTimeout(300);
+    held = await page.evaluate(() => [location.hash, document.documentElement.dataset.stage]);
+  }, { how: "touch" });
+  await at(page, "select");
+  check("Back while a button is pressed: the stage stays until the press has its click", [still, held, click !== null, (await where(page))[1]], [true, ["#stage=select", "preprocess"], true, "select"]);
+  // A value typed in counts, though its field is left by a tap on a stage.
+  await page.tap("#window-from");
+  await page.evaluate(() => document.getElementById("window-from").select());
+  await page.keyboard.type("1100");
+  await page.tap('#stage-nav li a[href="#stage=model"]');
+  await at(page, "model");
+  await idle(page);
+  check("a window typed in, then a tap on Model: the model has it", await page.evaluate(() => globalThis.patworksPage.state().from), 1100);
+  // Classes: Compare and Transfer have nothing to show, and leave the list.
+  await page.evaluate(() => (location.hash = "stage=compare"));
+  await at(page, "compare");
+  const listed = () => page.evaluate(() => [...document.querySelectorAll("#stage-nav li:not([hidden]) a")].map((link) => link.getAttribute("href").slice(7)));
+  const steps = await page.evaluate(() => history.length);
+  await asClasses(page);
+  await at(page, "model");
+  check("PLS-DA, chosen in Compare: that stage has nothing to show, so Model is on screen, without another step for Back", [await listed(), await page.evaluate(() => [location.hash, history.length])], [STAGES.filter((id) => !["compare", "transfer", "code"].includes(id)), ["#stage=model", steps]]);
+  await chosen(page, "model", "pls");
+  check("PLS again: all are listed", (await listed()).length, STAGES.length - 1);
+  await page.context().close();
+});
+
+section("a study of one's own, and stage 9", async () => {
+  const page = await openedAt("data");
+  const csv = [["id", "protein", ...Array.from({ length: 40 }, (_, j) => 1100 + 10 * j)], ...Array.from({ length: 16 }, (_, i) => [`S${i + 1}`, 5 + ((i * 7) % 11) / 2, ...Array.from({ length: 40 }, (_, j) => (0.3 + 0.01 * ((i * 7) % 11) * Math.exp(-(((j - 20) / 6) ** 2)) + 0.05 * ((i * 5) % 7) * Math.exp(-(((j - 32) / 5) ** 2)) + 0.001 * Math.sin(i * 13 + j * 3)).toFixed(5))])].map((row) => row.join(",")).join("\n");
+  await openSpectra(page, { name: "own.csv", mimeType: "text/csv", buffer: Buffer.from(csv) }, "own.csv");
+  await page.tap('#stage-nav li a[href="#stage=predict"]');
+  await at(page, "predict");
+  const card = await page.evaluate(() => [document.getElementById("predict-card").checkVisibility(), document.getElementById("predict-open").getAttribute("href")]);
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 10000 }), page.tap("#predict-save")]);
+  await page.goBack();
+  await at(page, "data");
+  check("9 leaves nothing: its card saves the analysis and has the link; Back is Data, with the study", [card, /own.*\.json$/.test(download.suggestedFilename()), await page.evaluate(() => globalThis.patworksPage.numbers().ids.length)], [[true, "monitor.html"], true, 16]);
+  await page.context().close();
+});
+
+section("in every stage: widths, heights, dialogs", async () => {
+  const page = await openedAt("data");
+  await page.evaluate(() => ((document.getElementById("exclude-id").value = "C7"), document.getElementById("exclude-id-button").click()));
+  await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 1 && !document.body.dataset.busy, null, { timeout: 30000 });
+  const wrong = [];
+  for (const width of [320, 375, 507, 768, 1024, 1194, 1366]) {
+    await page.setViewportSize({ width, height: width > 1000 ? 768 : 1024 });
+    for (const stage of STAGES) {
+      await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+      await at(page, stage);
+      await page.waitForTimeout(120);
+      const found = await page.evaluate(() => {
+        const out = [];
+        for (const box of [document.documentElement, document.querySelector(".side"), document.getElementById("stage-nav")]) if (box.scrollWidth > box.clientWidth) out.push(`${box.id || box.className || "the page"} is ${box.scrollWidth - box.clientWidth} px too wide`);
+        for (const details of document.querySelectorAll("main details")) if (details.checkVisibility()) details.open = true;
+        for (const element of document.querySelectorAll("body :is(button, select, label.button, label.check, a.button, summary, #stage-nav a, input:not([type=checkbox], [type=radio], [type=file]), .segmented)")) {
+          if (!element.checkVisibility() || !element.offsetHeight) continue;
+          if (element.offsetHeight < 44) out.push(`${element.id || `${element.closest("[id]")?.id} ${element.localName} ${element.textContent.trim().slice(0, 20)}`} is ${element.offsetHeight} px high`);
+        }
+        for (const name of document.querySelectorAll("#stage-nav b")) if (name.checkVisibility() && name.getBoundingClientRect().right + 1 < name.getBoundingClientRect().left + name.scrollWidth) out.push(`"${name.textContent}" is wider than its place`);
+        // What is fixed covers nothing of the column of the cards.
+        const main = document.querySelector("main").getBoundingClientRect();
+        const over = (box) => getComputedStyle(box).position === "fixed" && box.offsetWidth > 0 && box.getBoundingClientRect().right > main.left && box.getBoundingClientRect().left < main.right;
+        for (const box of [document.querySelector(".side"), document.getElementById("stage-nav")]) if (over(box)) out.push(`${box.id || box.className} covers the cards`);
+        return out;
+      });
+      wrong.push(...found.map((text) => `${stage}, ${width}: ${text}`));
+    }
+  }
+  check("7 widths, 11 stages: nothing scrolls sideways, all that can be pressed is 44 px high, the edges cover nothing", [wrong.length, wrong.slice(0, 12)], [0, []]);
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await page.evaluate(() => (location.hash = "stage=data"));
+    await at(page, "data");
+    const header = await page.evaluate(() => [document.querySelector(".masthead").offsetHeight, getComputedStyle(document.documentElement).getPropertyValue("--head")]);
+    const off = await page.evaluate(() => {
+      const dialog = document.getElementById("ask");
+      dialog.showModal();
+      const { left, right, top, bottom } = dialog.getBoundingClientRect();
+      dialog.close();
+      return [Math.round(left + right - document.documentElement.clientWidth), Math.round(top + bottom - innerHeight)];
+    });
+    check(`${size.width} x ${size.height}: the header of Data is one row, and a question stands in the middle`, [header, off], [[63, "63px"], [0, 0]]);
+  }
+  await page.context().close();
+});
+
+section("a plot in another stage", async () => {
+  /** The coefficients after a change of the preprocessing, made while they are on screen or in another stage. */
+  const drawn = async (stage) => {
+    const page = await openedAt("select");
+    await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+    await at(page, stage);
+    await chosen(page, "pre-filter", "sg1");
+    await page.evaluate(() => (location.hash = "stage=select"));
+    await at(page, "select");
+    await page.waitForTimeout(300);
+    const image = await page.evaluate(() => [document.getElementById("chart-coef").width, document.getElementById("chart-coef").toDataURL()]);
+    await page.context().close();
+    return image;
+  };
+  const [on, off] = [await drawn("select"), await drawn("preprocess")];
+  check("the coefficients of a model fitted in Preprocess are drawn when Select comes, as if they had been on screen", [on[0] > 300, off[0], off[1] === on[1]], [true, on[0], true]);
 });
 
 section("no text names a place that only one view has", () => {
@@ -218,15 +421,20 @@ section("no result moves a control", async () => {
       for (const id of ["perm", "ipls", "grid"]) await run(page, id);
     }, changes],
     ["classes (PLS-DA)", "/", asClasses, forClasses],
+    // Each stage, measured one after the other. The split card is left out: its own controls can still move when its picture is drawn again.
+    ["in stages, all of them", "/#stage=data", async () => {}, CHANGES, { stages: STAGES, leave: "#split-card", widths: [375, 768, 1024, 1194] }],
+    ["in stages, blind, with the results of two checks", "/?blind=1#stage=data", async (page) => {
+      for (const id of ["ipls", "grid"]) await run(page, id);
+    }, changes, { stages: ["model", "select", "compare", "validate"], leave: "#split-card" }],
   ];
-  for (const [name, query, prepare, list] of cases) {
+  for (const [name, query, prepare, list, how] of cases) {
     const page = await opened(query);
     await page.evaluate(() => ["curation-form-panel", "checks-panel", "transfer-panel"].forEach((id) => (document.getElementById(id).open = true)));
     await page.waitForFunction(() => /^Checks the model/.test(document.getElementById("checks-model").textContent) && /^Transfers the model/.test(document.getElementById("transfer-model").textContent), null, { timeout: 60000 });
     await prepare(page);
     await idle(page);
-    const moved = await movedByResults(page, { changes: list, widths: name.startsWith("classes") ? [375, 768, 1024] : [768, 1024], wide: [1024] }); // (the long text of the classes wraps where the page is narrow)
-    check(`${name}: ${list.length} changes, at 768 x 1024 and 1024 x 768, also with wider letters`, [moved.length, moved.slice(0, 5)], [0, []]);
+    const moved = await movedByResults(page, { changes: list, widths: name.startsWith("classes") ? [375, 768, 1024] : [768, 1024], wide: [1024], ...how }); // (the long text of the classes wraps where the page is narrow)
+    check(`${name}: ${list.length} changes, at ${how?.widths?.length ?? "768 x 1024 and 1024 x 768"}${how?.widths ? " widths" : ""}, also with wider letters`, [moved.length, moved.slice(0, 5)], [0, []]);
     await page.context().close();
   }
 });

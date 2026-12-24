@@ -94,6 +94,16 @@ const SINCE = {
   fitSettings: "writes the line under the preprocessing steps when a fit is asked for; room for the diagnostics' text",
   classHost: "hands over keepRoom",
   diagnosticsHost: "hands over keepRoom",
+  // The page in stages:
+  start: "begins with bindStages",
+  bindStages: "new: loads stages.js for an address that names a stage",
+  stagesHost: "new: what stages.js does through the page",
+  stages: "new",
+  stagesLoading: "new",
+  finishUpdate: "tells the stages",
+  refreshBusy: "tells the stages",
+  tellBusy: "new: whom refreshBusy tells",
+  onBusy: "new: sets tellBusy",
 };
 
 let failures = 0;

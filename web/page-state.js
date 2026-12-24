@@ -68,9 +68,12 @@ export let beforeBatches = null;
 // Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
 export let computing = false;
 export let operations = 0;
+let tellBusy = () => {}; // (this module imports nothing: who shows whether the page is busy says so here)
+export const onBusy = (tell) => (tellBusy = tell);
 export function refreshBusy() {
   if (computing || operations) document.body.dataset.busy = "1";
   else delete document.body.dataset.busy;
+  tellBusy();
 }
 
 // Each study's blind state and log, also in memory: a round trip through

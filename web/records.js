@@ -66,8 +66,8 @@ export function markOutdated() {
   // Every other action could need a log entry this page may not write: the
   // Reload bar (inside #app) stays, and Save analysis (it writes a file, not
   // storage, and keeps entries the page could not store).
-  // (The wrappers of the settings and of the cards hold it and the rest: what is in them is stopped, not they.)
-  for (const element of document.querySelectorAll("#app > :not(.side, .cards), .side > *, .cards > *, .file-actions > *")) if (element !== box && element.id !== "analysis-save") element.inert = true;
+  // (The wrappers of the settings and of the cards hold it and the rest: what is in them is stopped, not they; nor the way to another stage.)
+  for (const element of document.querySelectorAll("#app > :not(.side, .cards), .side > *, .cards > *, .file-actions > :not(a)")) if (element !== box && element.id !== "analysis-save") element.inert = true;
   if (result) update();
   // Entries already owed (results shown, a decision under way) are still stored.
   if (holdingUnstored()) saveLogs();

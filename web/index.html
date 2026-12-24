@@ -34,6 +34,7 @@
       <!-- A recipe is a method, also from other spectra (recipe-card.js, loaded with the first one). -->
       <label data-stages="data preprocess" class="button" for="recipe-open">Open recipe…</label>
       <input type="file" id="recipe-open" class="visually-hidden" accept=".json,application/json">
+      <a class="button only-stages" id="open-code" href="#stage=code">Code</a>
     </div>
     <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … or .opus) and MRSpectra (.mrspectra with its .json sidecar) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>
@@ -55,7 +56,7 @@
   <!-- The recipe opened last, what to know about it, and Undo (recipe-card.js). -->
   <section data-stages="preprocess" class="card wide recipe-card" id="recipe-card" aria-labelledby="recipe-title" hidden></section>
   <div class="side">
-  <form class="controls" id="controls" aria-label="Model settings">
+  <form data-stages="data splits preprocess select model compare validate" class="controls" id="controls" aria-label="Model settings">
     <fieldset data-stages="preprocess" class="prep-card" id="prep-card" aria-describedby="prep-summary">
       <legend>Preprocessing</legend>
       <div class="prep-slots">
@@ -307,7 +308,7 @@
 
   </div>
   <div class="cards">
-  <section data-stages="data explore preprocess select model" class="card wide">
+  <section data-first="data preprocess select" data-stages="data explore preprocess select model" class="card wide">
     <div class="card-head">
       <div>
         <h2>Spectra</h2>
@@ -337,7 +338,7 @@
   </section>
 
   <div class="grid">
-    <section data-stages="model" class="card" data-classes>
+    <section data-first="model" data-stages="model" class="card" data-classes>
       <div class="card-head">
         <div><div class="room title"><h2 id="class-cv-title">Choosing the latent variables</h2></div><div class="room hint"><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div></div>
         <div class="legend"><span><i class="key key-2 line"></i>Balanced accuracy</span><span><i class="key key-1 line"></i>Accuracy</span></div>
@@ -361,7 +362,7 @@
       <div class="table-scroll"><table class="report" id="class-report-cv"></table></div>
     </section>
 
-    <section data-stages="validate" class="card" data-classes aria-labelledby="class-test-matrix-title">
+    <section data-first="validate" data-stages="validate" class="card" data-classes aria-labelledby="class-test-matrix-title">
       <div class="card-head">
         <div><h2 id="class-test-matrix-title">Test set: confusion matrix</h2><div class="room hint"><p class="hint" id="class-test-matrix-hint"></p></div></div>
       </div>
@@ -369,7 +370,7 @@
       <div class="table-scroll"><table class="report" id="class-report-test"></table></div>
     </section>
 
-    <section data-stages="model" class="card" data-regression>
+    <section data-first="model" data-stages="model" class="card" data-regression>
       <div class="card-head">
         <div><div class="room title"><h2 id="rmse-title">Choosing the latent variables</h2></div><div class="room hint"><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div></div>
         <div class="legend"><span><i class="key key-1 line"></i>RMSEC</span><span><i class="key key-2 line"></i>RMSECV</span></div>
@@ -377,7 +378,7 @@
       <canvas id="chart-rmse" class="chart" role="img" aria-label="RMSEC and RMSECV against the number of latent variables"></canvas>
     </section>
 
-    <section data-stages="model validate" class="card" data-regression>
+    <section data-first="validate" data-stages="model validate" class="card" data-regression>
       <div class="card-head">
         <div><h2>Predicted against measured</h2><div class="room hint"><p class="hint" id="predicted-hint"></p></div></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
@@ -400,7 +401,7 @@
       <ol class="share-list" id="share-list" aria-label="Test beers ranked by their share of the squared test error"></ol>
     </section>
 
-    <section data-stages="explore" class="card">
+    <section data-first="explore" data-stages="explore" class="card">
       <div class="card-head">
         <div><h2>PCA scores</h2><div class="room hint"><p class="hint" id="pca-hint"></p></div></div>
         <div class="card-tools">
@@ -660,6 +661,13 @@
     <p class="code-status" id="script-files" aria-live="polite"></p>
     <p class="code-status" id="script-status" aria-live="polite"></p>
     <div class="script-output" id="script-output"></div>
+  </section>
+
+  <!-- In stages only. Predictions and monitoring are a page of their own (monitor.html). A link in the list of the stages would leave this page with one tap, and what is not saved with it. -->
+  <section data-stages="predict" class="card wide only-stages" id="predict-card" aria-labelledby="predict-title">
+    <h2 id="predict-title">Predictions and monitoring</h2>
+    <p>Predictions of new spectra, control charts and batch monitoring are on a page of their own, which works on a saved analysis. What you have not saved here can be lost when you leave.</p>
+    <p class="row"><button type="button" id="predict-save" class="primary">Save analysis</button><a class="button" href="monitor.html" id="predict-open">Open the Monitoring page</a></p>
   </section>
 
   <section class="tables">

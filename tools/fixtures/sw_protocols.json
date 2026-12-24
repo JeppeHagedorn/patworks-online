@@ -643,6 +643,7 @@
   "prep-card.js",
   "plot.js",
   "press.js",
+  "stages.js",
   "patworks.js",
   "contract.js",
   "csv.js",

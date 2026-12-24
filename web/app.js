@@ -23,7 +23,7 @@ import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
-import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
+import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 import { COPIED_BUDGET, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
 import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
 import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, testHidden } from "./locked-model.js";
@@ -4385,6 +4385,7 @@ function finishUpdate() {
   updateBatchCard();
   transferCard?.refresh();
   recipeCard?.refresh();
+  stages?.refresh();
   // Not while a saved analysis is being opened (its changes are not yet stored).
   if (!holdWrites && (invariantSeen[0] !== state.curationLog || invariantSeen[1] !== state.excluded || invariantSeen[2] !== state.excludedRanges || invariantSeen[3] !== result)) {
     invariantSeen = [state.curationLog, state.excluded, state.excludedRanges, result];
@@ -5749,6 +5750,7 @@ function bindControls() {
     });
   }
   $("analysis-save").addEventListener("click", saveAnalysis);
+  $("predict-save").addEventListener("click", saveAnalysis);
   $("spectra-open").addEventListener("change", (event) => {
     const list = [...(event.target.files ?? [])];
     event.target.value = "";
@@ -7581,6 +7583,53 @@ function attachDiagnostics() {
   );
 }
 
+// ---------------------------------------------------------------- stages (stages.js)
+
+let stages = null;
+let stagesLoading = null;
+/** The page in stages, for an address that names one: its part of the page is loaded with the first. */
+function bindStages() {
+  const view = document.documentElement.dataset;
+  const named = () => location.hash.startsWith("#stage=");
+  const load = () => {
+    if (stages || stagesLoading || !(named() || view.view === "stages")) return;
+    stagesLoading = import("./stages.js")
+      .then(({ attachStages }) => {
+        stages = attachStages(stagesHost());
+        onBusy(stages.refresh);
+      })
+      .catch((error) => {
+        // The page as one shows everything.
+        delete view.view;
+        delete view.stage;
+        $("file-status").textContent = `The page in stages could not load (${error?.message ?? error}). Reload the page while online.`;
+      })
+      .finally(() => (stagesLoading = null));
+  };
+  addEventListener("popstate", load);
+  addEventListener("hashchange", load);
+  load();
+}
+/** What stages.js reads from and does through the page. */
+function stagesHost() {
+  return {
+    classes: () => Boolean(result) && classMode(),
+    /** Open or close the Calibration and test card; whether it was not so already. */
+    showSplit: (open) => {
+      const changes = $("split-card").hidden === open;
+      if (open && !splitCard && !result) $("split-card").hidden = false; // (what it shows comes with the first model)
+      else if (changes || (open && !splitCard)) showSplitCard(open);
+      return changes;
+    },
+    /** A stage is on screen: what can only be drawn or scrolled there. */
+    entered: (stage) => {
+      if (stage === "splits") splitCard?.refresh(); // (its picture is as wide as the card)
+      const log = $("blind-log-list");
+      if (stage === "validate" && log) log.scrollTop = log.scrollHeight;
+    },
+  };
+}
+
 // What the modules use of this page: before anything runs that calls them.
 connectRecords({ $, showBlindState, snapshot, update });
 connectLockedModel({ $, BATCH_DEFAULTS, MAX_FOLDS, MAX_LOO_BATCHES, RECIPE, UNIT_LABELS, batchSituation, designSignature, displayed, dividesOwnBatches, keptForGiven, keptRecipe, keyOf, modelKey, modelRow, sameSetting, settingsOfKey, settingsWords, splitBase, stepWithoutBatches, typedReason, unitOf });
@@ -7590,6 +7639,7 @@ connectCuration({ $, MIN_WINDOW_COLUMNS, ROWS_CHANGING, axisRange, batchShortage
 // ---------------------------------------------------------------- start
 
 async function start(saved) {
+  bindStages();
   try {
     const [json] = await Promise.all([
       fetch("data/beer.json").then((response) => {
