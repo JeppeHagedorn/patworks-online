@@ -27,6 +27,7 @@ use crate::pcr::Pcr;
 use crate::pls::Pls;
 use crate::pls2::Pls2;
 use crate::specfun::{beta_inc_inv, chi2_quantile, f_quantile, norm_ppf};
+use crate::spectral_distance::{binary_exponent, ldexp};
 
 /// The latent model a detector reads.
 #[derive(Clone, Copy, Debug)]
@@ -225,14 +226,31 @@ pub fn linear_percentile(values: &[f64], probability: f64) -> f64 {
 /// eigenvalues (PATworks `jacksonMudholkar`, sign of h0 kept; Box's scaled
 /// chi-square outside the approximation's range).
 pub fn jackson_mudholkar(eigenvalues: &[f64], confidence: f64) -> f64 {
-    let theta = |k: i32| eigenvalues.iter().map(|l| l.powi(k)).sum::<f64>();
-    jackson_mudholkar_thetas([theta(1), theta(2), theta(3)], confidence)
+    let unit = spectrum_unit(eigenvalues.iter().copied().fold(0.0, f64::max));
+    let scaled = eigenvalues.iter().map(|l| ldexp(*l, -unit));
+    let theta = |k: i32| scaled.clone().map(|l| l.powi(k)).sum::<f64>();
+    let limit = jackson_mudholkar_thetas([theta(1), theta(2), theta(3)], confidence);
+    ldexp(limit, unit)
+}
+
+/// The power of two that residual eigenvalues are divided by when the
+/// `largest` is outside 2^-200 to 2^200, else 0 (PATworks
+/// `scaleResidualSpectrum`): the limits are proportional to the eigenvalues
+/// but use their fourth powers.
+fn spectrum_unit(largest: f64) -> i32 {
+    let exponent = binary_exponent(largest);
+    if exponent.abs() > 200 {
+        exponent - 1
+    } else {
+        0
+    }
 }
 
 /// theta_j = sum of the j-th powers of the covariance eigenvalues (N - 1
 /// divisor) of residual spectra above PATworks' cutoff, 1e-12 times the total
 /// variance of the model input `x` (PATworks `residualEigenvalues`), j = 1, 2,
-/// 3: all the parametric Q limits need. `None` when no eigenvalue passes (an
+/// 3: all the parametric Q limits need, and the power of two the eigenvalues
+/// were divided by ([`spectrum_unit`]). `None` when no eigenvalue passes (an
 /// exact fit), where PATworks' limits are NaN.
 ///
 /// The eigenvalues are those of the cross-product G of the centred residuals
@@ -241,7 +259,7 @@ pub fn jackson_mudholkar(eigenvalues: &[f64], confidence: f64) -> f64 {
 /// few eigenvalues at or below the cutoff (counted by Sturm sequence) are
 /// found by bisection and subtracted, so the cutoff applies eigenvalue by
 /// eigenvalue, exactly as in PATworks, without computing the others.
-fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
+fn residual_thetas(residual: &Mat, x: &Mat) -> Option<([f64; 3], i32)> {
     let (n, p) = (residual.rows, residual.cols);
     let mean = residual.column_means();
     let mut c = residual.clone();
@@ -269,8 +287,14 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
             }
         }
     }
-    // Only the lower triangle of g is filled: all the reduction reads.
+    // Only the lower triangle of g is filled: all the reduction reads. Its
+    // largest diagonal value stands for the largest eigenvalue, which is at
+    // most k times that.
     let scale = (n - 1) as f64;
+    let unit = spectrum_unit((0..k).fold(0.0, |m, i| g[i * k + i].max(m)) / scale);
+    if unit != 0 {
+        g.iter_mut().for_each(|v| *v = ldexp(*v, -unit));
+    }
     let x_mean = x.column_means();
     let total: f64 = (0..x.cols)
         .map(|j| {
@@ -281,16 +305,17 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<[f64; 3]> {
         })
         .sum();
     // PATworks keeps the eigenvalues above 1e-12 times the total variance.
-    let cutoff = 1e-12 * total;
+    let cutoff = ldexp(1e-12 * total, -unit);
     let (kept, sums) = crate::topsvd::eigenvalue_power_sums_above(g, k, cutoff * scale);
     if kept == 0 {
         return None;
     }
-    Some([
+    let thetas = [
         sums[0] / scale,
         sums[1] / (scale * scale),
         sums[2] / (scale * scale * scale),
-    ])
+    ];
+    Some((thetas, unit))
 }
 
 /// Jackson-Mudholkar limit from theta1..3 (see `jackson_mudholkar`).
@@ -354,9 +379,9 @@ impl QResiduals {
         let residual = model.residual(xcal)?;
         let percentile = linear_percentile(&row_sums_of_squares(&residual), confidence);
         Ok(match residual_thetas(&residual, xcal) {
-            Some(thetas) => [
-                jackson_mudholkar_thetas(thetas, confidence),
-                box_limit(thetas, confidence),
+            Some((thetas, unit)) => [
+                ldexp(jackson_mudholkar_thetas(thetas, confidence), unit),
+                ldexp(box_limit(thetas, confidence), unit),
                 percentile,
             ],
             None => [f64::NAN, f64::NAN, percentile],

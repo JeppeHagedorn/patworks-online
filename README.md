@@ -1344,6 +1344,14 @@ as a ratio to its limit; the limits are:
 - **DModX** (SIMCA) with its F limit, calibration rows with the workset
   correction √(N/(N − A − 1)).
 
+A limit can be undefined: too few calibration rows for the components, or none
+that vary around the model. No row is then `beyond` it, which does not mean
+that it is accepted, and the result's `warnings` say so for each of T², Q and
+DModX, with the reason ("The Q limit is undefined: 3 components leave no
+residual variation in the 12 calibration rows, so no sample is flagged by Q.
+(patworks:outliers:UndefinedDecision)"). The Q limits hold for spectra in any
+unit from 10⁻¹⁰⁰ to 10¹⁰⁰.
+
 For a `pcr()` pipeline the model space is the PCA of the preprocessed
 calibration spectra the regression uses (its scores, score variances
 s²/(N − 1), and residuals in the units of the spectra, scaled back when the
@@ -5465,8 +5473,8 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
   (replicates flip together), every sign pattern when there are few units
   (`exact`), otherwise `numPermutations` (1999) random patterns on MATLAB's
-  stream from `seed`. The Rust `permutation::randomization_test` takes
-  several responses.
+  stream from `seed`. The errors may be in any unit (1e-200 to 1e200). The
+  Rust `permutation::randomization_test` takes several responses.
 
 Long runs take `onProgress({ stage, done, total })`, called after each
 cross-validation, outer fold or shuffle (and awaited); in the page the API
@@ -6716,7 +6724,8 @@ metrics; `pw.knnRegression()` ends a regression pipeline.
   or 1/d² votes (a zero distance takes all the weight), neighbours at equal
   distance in calibration order and tied votes to the class of the nearest
   neighbour. `probabilities` are the vote shares; `fitted.neighbors(data)`
-  gives each row's nearest calibration ids and distances.
+  gives each row's nearest calibration ids and distances. Rows close together
+  beside a very distant one keep their order and distances.
   `pw.knnRegression(...)` (`regression.KNN`, same options) predicts the
   weighted mean response.
 - `pw.discriminantAnalysis({ type = "linear", pooling = 0, regularization
@@ -7582,8 +7591,11 @@ node tools/check_glucose.mjs
   name on every route, and weighted MSC and EMSC equal NumPy's.
 - `tools/check_ranks.mjs` runs PATworks' tests of exact ranks
   (`splitConformal`, `batchMonitor`), of PLS-DA classes close together and far
-  from the mean, and of `limitOfDetection` with error rates down to 1e-20
-  (`ranks_patworks.json`), and SciPy's multipliers (`ranks_reference.json`).
+  from the mean, of `limitOfDetection` with error rates down to 1e-20, of the
+  neighbours of stored rows and beside a very distant row, of
+  `randomizationTest` and the Q limits in extreme units, and of undefined
+  limits (`ranks_patworks.json`), and SciPy's multipliers
+  (`ranks_reference.json`).
 - `tools/check_grid.mjs` runs the port on PATworks' grid of independent
   references (`IndependentGridTest` and the IKPLS cases of
   `LatentGeometryTest`; computed from first principles with Python's
@@ -9170,7 +9182,9 @@ identifiers. Indices and fold numbers are 0-based.
   `tools/check_constant.mjs`.
 - `crates/patworks-core/tests/fixtures/ranks_patworks.json` is transcribed from
   PATworks b882c28 (ConformalExpansionTest, BatchMonitorTest, PLSModelTest,
-  CalibrationTransferDiagnosticsTest) by `tools/extract_ranks_fixtures.py`, and
+  CalibrationTransferDiagnosticsTest, KNNAndDiscriminantTest,
+  RandomizationTestTest, AuditNumericsFixesTest, OutliersTest) by
+  `tools/extract_ranks_fixtures.py`, and
   `ranks_reference.json` beside it is written by `tools/make_ranks_reference.py`
   (SciPy). Both are read by the engine's tests and by `tools/check_ranks.mjs`.
 - `tools/fixtures/saved` holds saved analyses written by earlier pages from

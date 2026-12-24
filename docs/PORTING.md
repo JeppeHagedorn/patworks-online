@@ -20,7 +20,6 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 **Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
-- Neighbours beside a very distant row; `randomizationTest` and the Q limits in extreme units; a warning where a limit is undefined.
 - `exportModel`, `exportBundle`: `LimitMethod`, with the limits of `HotellingT2` and `QResiduals` as the new default.
 - `datasets.load("glucose")` returns 728 different spectra of 37 batches; the glucose check still groups by the five sets of the file.
 - `PCAImputer`, a new step (wave 12).
@@ -260,7 +259,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `DModX` | ported | high | easy | PCA, PLS, PLS2, PCR (with intercept); workset factor; JS `fitted.diagnostics()` |
 | `HotellingT2` | ported | core | easy | prediction and calibration limits; PCA, PLS, PLS2, PCR (with intercept); JS `fitted.diagnostics()`; page outlier panel |
 | `Leverage` | ported | medium | easy | PCA, PLS, PLS2, PCR (with intercept); in JS a column of `fitted.regressionInfluence()` for MLR, PCR and PLS |
-| `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff; JS `fitted.diagnostics()`; page outlier panel |
+| `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff and scaling in extreme units; JS `fitted.diagnostics()`, whose `warnings` name an undefined limit (T² and DModX too); page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of any steps and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); steps that read the rows' groups get those of each split (PATworks passes the metadata of all rows, so such splits fail there); no NJobs, Metadata |
 | `OneClassSVM` | planned, wave 14 | low | hard | package A14. No random numbers, checked by its optimality conditions |

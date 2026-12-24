@@ -15,6 +15,7 @@
 use super::linalg::{cholesky_upper, column_means, column_scales, solve_rt, standardize, std_vec};
 use super::{check_features, check_two_rows, check_xy};
 use crate::error::{Error, Result};
+use crate::knn::euclidean;
 use crate::matrix::{dot, Mat};
 use crate::pls::Pls;
 
@@ -318,9 +319,8 @@ pub fn neighbor_search(q: &Mat, r: &Mat, k: usize) -> (Vec<Vec<usize>>, Vec<Vec<
         let sq = dot(qc.row(i), qc.row(i));
         let d: Vec<f64> = (0..rc.rows)
             .map(|j| {
-                (sq + squares_r[j] - 2.0 * dot(qc.row(i), rc.row(j)))
-                    .max(0.0)
-                    .sqrt()
+                let product = dot(qc.row(i), rc.row(j));
+                euclidean(sq + squares_r[j], product, q.row(i), r.row(j))
             })
             .collect();
         let order = crate::sort::order_by_f64_keys(&d);

@@ -32,6 +32,7 @@
 use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::mt19937::Mt19937;
+use crate::spectral_distance::{binary_exponent, ldexp};
 
 /// Largest number of null values a randomization test keeps (2^24, 128 MiB),
 /// as for the bootstrap of `regression_statistics`.
@@ -334,9 +335,23 @@ pub fn randomization_test(
         ));
     }
     let (n, q) = (y.rows, y.cols);
-    let loss = |p: f64, t: f64| match options.loss {
-        Loss::Squared => (p - t) * (p - t),
-        Loss::Absolute => (p - t).abs(),
+    // Losses in units of a power of two per response, so that the squares of
+    // very large or small errors do not leave the range of a double.
+    let units: Vec<i32> = (0..q)
+        .map(|c| {
+            let largest = (0..n).fold(0.0f64, |m, i| {
+                let error = |p: &Mat| (p.get(i, c) - y.get(i, c)).abs();
+                m.max(error(&a)).max(error(&b))
+            });
+            binary_exponent(largest) - 1
+        })
+        .collect();
+    let loss = |p: &Mat, i: usize, c: usize| {
+        let error = ldexp(p.get(i, c) - y.get(i, c), -units[c]);
+        match options.loss {
+            Loss::Squared => error * error,
+            Loss::Absolute => error.abs(),
+        }
     };
     let code: Vec<usize> = match &options.groups {
         None => (0..n).collect(),
@@ -363,10 +378,7 @@ pub fn randomization_test(
     let mut score_b = vec![0.0; q];
     for (i, unit) in code.iter().enumerate() {
         for c in 0..q {
-            let (la, lb) = (
-                loss(a.get(i, c), y.get(i, c)),
-                loss(b.get(i, c), y.get(i, c)),
-            );
+            let (la, lb) = (loss(&a, i, c), loss(&b, i, c));
             unit_sum.data[unit * q + c] += lb - la;
             score_a[c] += la;
             score_b[c] += lb;
@@ -451,16 +463,23 @@ pub fn randomization_test(
         });
     }
     let finish = |sums: Vec<f64>| -> Vec<f64> {
-        sums.into_iter()
-            .map(|s| match options.loss {
-                Loss::Squared => (s / nf).sqrt(),
-                Loss::Absolute => s / nf,
-            })
-            .collect()
+        let mean = |(s, unit): (f64, &i32)| match options.loss {
+            Loss::Squared => ldexp((s / nf).sqrt(), *unit),
+            Loss::Absolute => ldexp(s / nf, *unit),
+        };
+        sums.into_iter().zip(&units).map(mean).collect()
     };
+    // The losses back in the unit of the errors, squared or not.
+    let squared = i32::from(options.loss == Loss::Squared);
+    let in_units = |v: f64, c: usize| ldexp(ldexp(v, units[c]), squared * units[c]);
+    for (k, v) in null.data.iter_mut().enumerate() {
+        *v = in_units(*v, k % q);
+    }
+    let difference = statistic.iter().enumerate();
+    let difference = difference.map(|(c, v)| in_units(*v, c)).collect();
     Ok(Randomization {
         p_value,
-        difference: statistic,
+        difference,
         score_a: finish(score_a),
         score_b: finish(score_b),
         num_samples: n,

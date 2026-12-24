@@ -2644,6 +2644,9 @@ class FittedPipeline {
    * A new row with gaps (missingX as predict()) has `numMissing`, T² of its
    * estimated scores and Q over its observed variables (PATworks'
    * PLS.diagnostics), so its qRatio is on the low side; its dmodx is NaN.
+   *
+   * Without a limit (too few calibration rows, or none that vary around the
+   * model) no row is `beyond` it; `warnings` says so per measure and why.
    */
   async diagnostics(dataset, options = {}) {
     onlyOptions("diagnostics()", options, ["confidence", "cohort", "missingX"]);
@@ -2713,7 +2716,8 @@ class FittedPipeline {
       row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
       return row;
     });
-    return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(gapped?.warnings.length ? { warnings: gapped.warnings } : {}) };
+    const warnings = [...undefinedLimits(this, limits, own), ...(gapped?.warnings ?? [])];
+    return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(warnings.length ? { warnings } : {}) };
   }
 
   /**
@@ -20253,6 +20257,34 @@ function checkModelData(fitted, dataset, what, response = false) {
 }
 
 // ---------------------------------------------------------------- methods of fitted pls(), pcr(), mlr() pipelines
+
+/**
+ * A sentence for each of T², Q and DModX that has no limit in diagnostics()
+ * (PATworks warns patworks:outliers:UndefinedDecision when it labels rows):
+ * a comparison with NaN is false, so such a row looks accepted.
+ */
+function undefinedLimits(fitted, limits, own) {
+  const a = fitted.components;
+  const width = fitted.xMean.length;
+  const n = fitted.calibration.rows;
+  const [rows, many] = [`the ${n} calibration rows`, a > 1];
+  const said = (what, why, so) => `${what} is undefined: ${why}, so ${so}. (patworks:outliers:UndefinedDecision)`;
+  const out = [];
+  if (!Number.isFinite(own ? limits.t2Calibration : limits.t2)) {
+    const why = fitted.maxStableComponents === 0 ? "no component could be extracted" : `${rows} are too few for ${a} component${many ? "s" : ""}`;
+    out.push(said("The T² limit", why, "no sample is flagged by T²"));
+  }
+  const exact = Number.isNaN(limits.q);
+  const residue = `${a} component${many ? "s leave" : " leaves"} no residual variation in ${rows}`;
+  if (exact) out.push(said("The Q limit", residue, "no sample is flagged by Q"));
+  if (!Number.isFinite(limits.dmodx)) {
+    const why = a >= width ? `${a} component${many ? "s" : ""} describe${many ? "" : "s"} all ${width} variables` : `${rows} leave no degree of freedom beside ${a} component${many ? "s" : ""}`;
+    out.push(said("The DModX limit", why, "no sample is beyond it"));
+  } else if (exact) {
+    out.push(said("DModX", residue, "its values mean nothing"));
+  }
+  return out;
+}
 
 const METRIC_NAMES = ["rmse", "mae", "bias", "sep", "syx", "r2", "slope", "intercept", "referenceSD", "rpd", "numSamples"];
 

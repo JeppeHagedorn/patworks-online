@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Transcribe PATworks' tests of exact ranks, class distances and small error rates into one fixture.
+"""Transcribe PATworks' tests of exact ranks, distances and limits in extreme cases into one fixture.
 
     python3 -I tools/extract_ranks_fixtures.py /path/to/patworks
 
@@ -17,6 +17,11 @@ Sources in the PATworks repository (tests/):
                                        mean of the scores
   CalibrationTransferDiagnosticsTest.m limitOfDetection with error rates down
                                        to 1e-20
+  KNNAndDiscriminantTest.m             neighbours of stored rows and beside a
+                                       very distant row
+  RandomizationTestTest.m              p-values in units of 1e-200 to 1e200
+  AuditNumericsFixesTest.m             Q limits in units of 1e-100 to 1e100
+  OutliersTest.m                       limits that are undefined
 
 The jackknife+ ranks of NativeBootstrapTest are in uncertainty_patworks.json
 (tools/extract_uncertainty_fixtures.py). The data are the tests' own
@@ -34,6 +39,7 @@ import subprocess
 import sys
 
 import numpy as np
+from scipy.special import erfinv
 
 COMMIT = "b882c28"
 
@@ -72,6 +78,10 @@ def main():
     monitor = Source(root, "BatchMonitorTest.m")
     pls = Source(root, "PLSModelTest.m")
     transfer = Source(root, "CalibrationTransferDiagnosticsTest.m")
+    knn = Source(root, "KNNAndDiscriminantTest.m")
+    signs = Source(root, "RandomizationTestTest.m")
+    audit = Source(root, "AuditNumericsFixesTest.m")
+    outliers = Source(root, "OutliersTest.m")
 
     t = np.linspace(-1, 1, 20)
     coverage = {
@@ -112,9 +122,53 @@ def main():
         "X": x.tolist(), "y": (5 + x @ np.array([2, 0.5])).tolist(), "spectralVariance": 0.04, "responseVariance": 0.09,
         "tails": [0.05, 1e-12, 1e-20], "relTol": 1e-12,
     }
+    t = np.arange(1.0, 61)[:, None]
+    stored = np.sin(t * np.arange(1, 10) * 0.37) + np.cos(t * np.arange(1, 10) * 0.11)
+    neighbours = {
+        "source": knn.pin("identicalAndCloseRowsKeepTheirDistances", "X = sin(t*(1:9)*0.37) + cos(t*(1:9)*0.11);",
+                          "model = fit(patworks.regression.KNN(NumNeighbors=3, DistanceWeight=\"inverse\"), X, t);",
+                          "testCase.verifyEqual(index(:, 1), t);", "testCase.verifyEqual(distance(:, 1), zeros(60, 1));",
+                          "testCase.verifyEqual(model.predict(X), t);", "x = [0; 1; 2; 3; 4; 1e10];",
+                          "neighborSearch([3.8; 1.25], x, 2, \"euclidean\");", "testCase.verifyEqual(index, [5 4; 2 3]);",
+                          "testCase.verifyEqual(distance, [0.2 0.8; 0.25 0.75], AbsTol=1e-14);"),
+        "stored": stored.tolist(), "y": t[:, 0].tolist(), "k": 3,
+        "x": [[0], [1], [2], [3], [4], [1e10]], "query": [[3.8], [1.25]],
+        "index": [[5, 4], [2, 3]], "distance": [[0.2, 0.8], [0.25, 0.75]], "absTol": 1e-14,
+    }
+    randomization = {
+        "source": signs.pin("pValueDoesNotDependOnTheUnits", "units = [1 1e-200 1e154 1e200];",
+                            "R = patworks.metrics.randomizationTest(zero, zero, repmat(units, 6, 1));",
+                            "testCase.verifyEqual(R.PValue, repmat(2/64, size(units)));",
+                            "testCase.verifyEqual(R.ScoreB, units, RelTol=1e-14);",
+                            "testCase.verifyEqual(R.Difference(3), 1e308, RelTol=1e-14);"),
+        "units": [1, 1e-200, 1e154, 1e200], "rows": 6, "pValue": 2 / 64, "difference": [2, 1e308], "relTol": 1e-14,
+    }
+    z95 = 1.6448536269514722
+    q_limits = {
+        "source": audit.pin("qLimitsStayDefinedInExtremeUnits", "X = [3 0; -3 0; 0 1; 0 -1];",
+                            "box = (2/3)*2*erfinv(0.95)^2;", "z95 = 1.6448536269514722;",
+                            "jackson = (2/3)*(1 - 2/9 + z95*sqrt(2/9))^3;", "for scale = [1 1e-100 1e-50 1e50 1e100]",
+                            "testCase.verifyEqual(a.CriticalValue/scale^2, jackson, RelTol=1e-12);",
+                            "testCase.verifyEqual(b.CriticalValue/scale^2, box, RelTol=1e-12);",
+                            "testCase.verifyEqual(predict(a, scale*[0 1; 0 5]), [1; -1]);"),
+        "X": [[3, 0], [-3, 0], [0, 1], [0, -1]], "components": 1, "units": [1, 1e-100, 1e-50, 1e50, 1e100],
+        "box": 2 / 3 * 2 * float(erfinv(0.95)) ** 2, "jackson": 2 / 3 * (1 - 2 / 9 + z95 * math.sqrt(2 / 9)) ** 3,
+        "relTol": 1e-12, "rows": [[0, 1], [0, 5]], "beyond": [False, True],
+    }
+    undefined = {
+        "source": outliers.pin("undefinedLimitsWarnInsteadOfAcceptingSilently", "X = [-2 0; -1 0; 1 0; 2 0];",
+                               "testCase.verifyEqual(predictResiduals(q, [0 5]), 25, AbsTol=1e-12);",
+                               "testCase.verifyWarning(@() predict(q, [0 5]), 'patworks:outliers:UndefinedDecision');",
+                               "testCase.verifyWarning(@() predict(distance, [0 0]), 'patworks:outliers:UndefinedDecision');",
+                               "testCase.verifyWarningFree(@() predict(q, [0 5]));"),
+        "example": outliers.pin("pcaExample", "X = [-2 -1;-2 1;2 -1;2 1];"),
+        "line": [[-2, 0], [-1, 0], [1, 0], [2, 0]], "row": [[0, 5]], "q": 25, "absTol": 1e-12,
+        "defined": [[-2, -1], [-2, 1], [2, -1], [2, 1]], "id": "patworks:outliers:UndefinedDecision",
+    }
     out = {
         "_comment": f"Generated by tools/extract_ranks_fixtures.py from PATworks {COMMIT}; do not edit.",
         "coverage": coverage, "ownRows": own_rows, "classes": classes, "detection": detection,
+        "neighbours": neighbours, "randomization": randomization, "qLimits": q_limits, "undefined": undefined,
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/ranks_patworks.json"
     target.write_text(json.dumps(out, separators=(",", ":")) + "\n")
