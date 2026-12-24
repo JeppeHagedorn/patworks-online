@@ -599,7 +599,7 @@ const rowsAs = (rows) => new pw.Dataset({ ...synthetic(pw, { rows: rows.length, 
 /** What the example of an entry prints on beer; `change` is what is replaced in its code first. */
 const printed = async (name, study = "beer", ...change) => {
   const { code } = examples.find((entry) => entry.name === name);
-  if (change.some(([from]) => !code.includes(from))) throw new Error(`the example of ${name} has changed`);
+  if (change.some(([from]) => (from instanceof RegExp ? !from.test(code) : !code.includes(from)))) throw new Error(`the example of ${name} has changed`);
   const { text, error } = await run(pw, change.reduce((changed, [from, to]) => changed.replace(from, () => to), code), setting(pw, all[study]));
   if (error) throw error;
   return text;
@@ -609,7 +609,46 @@ const numberIn = (text, pattern) => Number(pattern.exec(text)[1]);
  * Sentences of the advice a run can show: what the entry must say, what it said
  * before and may not say again, and the run, which gives true when it is so.
  */
+/** Transfer on beer: how much of the Q residual of a new band is left in the spectra a method corrects (1: all of it). */
+const leftOfNewBand = async (method) => {
+  const { cal } = setting(pw, all.beer);
+  const changed = (rows, value) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => value(v, k % rows.cols)) });
+  const second = (rows) => changed(rows, (v, j) => 0.02 + (0.97 + (0.06 * j) / rows.cols) * v);
+  const [here, others] = [true, false].map((both) => cal.select(cal.ids.filter((_, i) => (i % 3 === 0) === both)));
+  const band = changed(others, (v, j) => v + 0.1 * Math.exp(-(((j - 300) / 4) ** 2)));
+  const model = await pw.pipeline(pw.pls({ components: 4 })).fit(cal);
+  const added = async (to) => {
+    const [plain, more] = await Promise.all([others, band].map(async (rows) => (await model.diagnostics(await to(rows))).rows.reduce((sum, { q }) => sum + q, 0)));
+    return more - plain;
+  };
+  const transfer = await method.fit({ primary: here, secondary: second(here) });
+  return (await added((rows) => transfer.transform(second(rows)))) / (await added((rows) => rows));
+};
 const SAYS = {
+  CanonicalCorrelationTransfer: {
+    says: /the rest is lost, the noise but also a new substance, and with it most of the Q residual that should warn of it/,
+    was: [/the rest is lost.*?warn of it\./, "the rest is noise."],
+    shown: async () => (await leftOfNewBand(pw.canonicalCorrelationTransfer({ numComponents: 5 }))) < 0.1,
+  },
+  DirectStandardization: {
+    says: /whatever they do not show is lost: noise, but also a new substance, and with it much of the Q residual that should warn of it/,
+    was: [/so whatever they do not show.*?warn of it\./, "so the noise is lost."],
+    shown: async () => (await leftOfNewBand(pw.directStandardization())) < 0.1,
+  },
+  SpectralSpaceTransform: {
+    says: /the rest stays as measured, so that Q can still warn of a new substance/,
+    was: [/the rest stays as measured.*?new substance\./, "the rest is lost."],
+    shown: async () => (await leftOfNewBand(pw.spectralSpaceTransform())) > 0.9,
+  },
+  DynamicOrthogonalProjection: {
+    says: /A lower error does not prove that the conditions changed: like OSC it also removes variation unrelated to the content/,
+    was: [/A lower error does not prove.*?to the content\./, "A lower error proves that the conditions changed."],
+    shown: async () => {
+      // The same example where nothing has changed.
+      const text = await printed("DynamicOrthogonalProjection", "beer", [/const second = \(rows\) => .*;/, "const second = (rows) => rows;"]);
+      return numberIn(text, /2 directions: error (\S+)/) < 0.8 * numberIn(text, /without DOP: error (\S+)/);
+    },
+  },
   GLSW: {
     says: /Between two instruments it is often the largest part.*so take false.*false for "paired", true for "grouped"/,
     was: [/ Between two instruments it is often.*?\| \|.*?\|/, " | | true |"],

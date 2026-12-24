@@ -89,9 +89,37 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 
 - Title: CCA transfer
 - Stage: studies
-- Purpose: Transfers spectra through directions that both instruments share.
-- Also called: calibration transfer canonical correlation instrument
+- Purpose: Rewrites the spectra of a second instrument with a few components of the first, from samples measured on both.
+- Use it when: You have few samples measured on both instruments, and a handful of components describes all your spectra. It makes the spectra of the second instrument fit the model you have; the model is not fitted again. It uses no reference values. With all canonical pairs it is a regression from the PCA scores of one instrument to those of the other, so compare it with SST, which is simpler.
+- Not when: The samples measured on both do not show all that varies later. Every corrected spectrum is their mean plus numComponents of their components; the rest is lost, the noise but also a new substance, and with it most of the Q residual that should warn of it. The example prints how much is lost even without a second instrument. Good agreement on the samples of the fit proves nothing: judge on others.
+- Also called: calibration transfer, canonical correlation, instrument, second instrument, standardization, master, slave, primary, secondary
 - Needs: second instrument
+- Compare with: SpectralSpaceTransform, PiecewiseDirectStandardization, DirectStandardization
+- Evidence: adaptation_patworks.json#transfer[ccaMapsAnAffineSharedLatentSignal]; adaptation_reference.json#transfer.cca
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components of each instrument; at most one less than the samples measured on both | components | as many as describe your calibration spectra |
+| numCanonical | Pairs that are kept, those that agree best first; none stands for all. Fewer lose more of the spectrum | pairs | leave out |
+
+<!-- expect: \d+ components?: error \d+\.\d{4}, of which \d+\.\d{4} is lost without a second instrument too -->
+```js
+// A second instrument made up from your own spectra: a gain that varies along the axis and an offset.
+// With real data, `there` holds the same samples in the same order, measured on the other instrument.
+const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.97 + (0.06 * (k % rows.cols)) / rows.cols) * v) });
+const unit = whole ? cal.groups : cal.ids; // every third sample, or batch where batches are kept whole, is measured on both
+const turn = [...new Set(unit)];
+const [here, others] = [true, false].map((both) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === both)));
+const there = second(here);
+const error = (rows) => Math.sqrt(others.X.reduce((sum, v, k) => sum + (v - rows.X[k]) ** 2, 0) / others.X.length).toFixed(4);
+print(`error of the other samples against the first instrument: ${error(second(others))} before; after CCA with`);
+for (const numComponents of new Set([1, 3, 6].map((count) => Math.min(count, here.rows - 1, cal.cols)))) {
+  const cca = pw.canonicalCorrelationTransfer({ numComponents });
+  const moved = await (await cca.fit({ primary: here, secondary: there })).transform(second(others));
+  const same = await (await cca.fit({ primary: here, secondary: here })).transform(others); // the first instrument as its own second
+  print(`${numComponents} component${numComponents > 1 ? "s" : ""}: error ${error(moved)}, of which ${error(same)} is lost without a second instrument too`);
+}
+```
 
 ## checkMetadataFunction
 
@@ -106,17 +134,55 @@ plot.line({ x: Array.from(cal.axis), ys: [0, 1].map((k) => Array.from(S.slice(k 
 - Title: DS: direct standardization
 - Stage: studies
 - Purpose: Maps full spectra of one instrument to another.
-- Also called: calibration transfer ds instrument spectrometer master slave primary secondary
+- Use it when: The instruments differ over the whole spectrum and not only near each wavelength, and many samples were measured on both: enough to show everything that varies in your samples. The model stays as it is; the spectra of the second instrument are made to fit it. It learns from the pairs of spectra only, not from reference values. Tick backgroundCorrection when an offset is part of the difference.
+- Not when: You have few samples on both instruments; use SST, or PDS with a narrow window. Every corrected spectrum is a combination of the spectra of those samples, so whatever they do not show is lost: noise, but also a new substance, and with it much of the Q residual that should warn of it. With fewer samples than wavelengths it reproduces them exactly, which proves nothing: judge on other samples.
+- Also called: calibration transfer, ds, instrument, second instrument, spectrometer, master, slave, primary, secondary, wang, kowalski
 - Needs: second instrument
 - On the page: transfer-card
+- Compare with: PiecewiseDirectStandardization, SpectralSpaceTransform, correctBias
+- Evidence: transfer_patworks.json#transfer[adaptation_DirectStandardization_default]; transfer_reference.json#transfer[synthetic_ds_background_True]
 
 ## DynamicOrthogonalProjection
 
 - Title: DOP
 - Stage: studies
-- Purpose: Removes drift found from a few new reference samples.
-- Also called: dynamic orthogonal projection drift process maintenance
-- Needs: response, new spectra
+- Purpose: Removes the directions in which new conditions differ, found from a few new samples with reference values.
+- Use it when: No sample was measured under both conditions, but a few new ones have reference values: another instrument, a new season, drift in a process. Each new spectrum is compared with the mean of the calibration spectra of nearly the same content. The model is fitted again on the corrected calibration spectra, and every new spectrum is corrected too.
+- Not when: The new samples have contents the calibration does not cover: the nearest ones then stand in, and the content itself is taken for the disturbance. It learns from the reference values of both sets, so judge it on samples of neither. A lower error does not prove that the conditions changed: like OSC it also removes variation unrelated to the content. The example compares 1 to 3 directions; one too few can do harm, as can one too many.
+- Also called: dynamic orthogonal projection, drift, process, maintenance, update, calibration transfer, zeaiter, roger
+- Needs: response, second instrument
+- Compare with: TransferOrthogonalProjection, correctBias, DomainInvariantPLS, EPO
+- Evidence: adaptation_reference.json#transfer.dop; adaptation_reference.json#transfer.dopSilverman
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Directions that are removed; at most one for each new sample | directions | 2, then compare |
+| kernelScale | How close in content a calibration sample must be to count, as an SD. Too wide, and the content itself is removed. Left out, 1.06 SD of the references / n^(1/5) | response | leave out, then half of it |
+
+<!-- expect: \d+ calibration samples, \d+ new ones with reference values, judged on \d+ others -->
+<!-- expect: without DOP: error \d+\.\d{4} -->
+<!-- expect: 1 direction: error \d+\.\d{4} -->
+```js
+// Every fourth sample is new and has a reference value, every fourth judges, the rest is the calibration.
+// The new conditions are made up from your own spectra: a gain that varies along the axis, an offset, and half a point of shift.
+const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * ((k + 1) % rows.cols ? (v + rows.X[k + 1]) / 2 : v)) });
+const unit = whole && new Set(cal.groups).size > 3 ? cal.groups : cal.ids;
+if (whole && unit === cal.ids) print("fewer than 4 batches: the samples are divided one by one, which makes every error look too good");
+const turn = [...new Set(unit)];
+const part = (...places) => cal.take(cal.ids.map((_, i) => i).filter((i) => places.includes(turn.indexOf(unit[i]) % 4)));
+const [calibration, few, judges] = [part(0, 1), second(part(2)), second(part(3))];
+print(`${calibration.rows} calibration samples, ${few.rows} new ones with reference values, judged on ${judges.rows} others`);
+const model = pw.pipeline(pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 2, calibration.rows - 2)) }));
+const error = async (filter) => {
+  const { values } = await (await model.fit(await filter.transform(calibration))).predict(await filter.transform(judges));
+  return Math.sqrt(values.reduce((sum, v, i) => sum + (v - judges.y[i]) ** 2, 0) / judges.rows).toFixed(4);
+};
+print(`without DOP: error ${await error({ transform: (rows) => rows })}`);
+for (let numComponents = 1; numComponents <= Math.min(3, few.rows, cal.cols - 2); numComponents++) {
+  const dop = await pw.dynamicOrthogonalProjection({ numComponents }).fit({ primary: calibration, secondary: few });
+  print(`${numComponents} direction${numComponents > 1 ? "s" : ""}: error ${await error(dop)}`);
+}
+```
 
 ## LoadingSpaceStandardization
 
@@ -191,18 +257,55 @@ print(`error against the first instrument: before ${error(second.select(others))
 
 - Title: SST: spectral space transformation
 - Stage: studies
-- Purpose: Transfers spectra through the components of both instruments.
-- Also called: calibration transfer sst instrument spectrometer
+- Purpose: Adds to each spectrum of a second instrument the difference that a few components of both instruments show.
+- Use it when: Few samples were measured on both instruments, and the difference is simple: a gain, an offset, a small shift. It changes a spectrum only by what those samples show; the rest stays as measured, so that Q can still warn of a new substance. The model stays as it is. It learns from the pairs of spectra only, not from reference values.
+- Not when: The samples measured on both are too much alike: the difference is then known at one composition only. Too few components leave a part of the difference, too many follow the noise of those samples: raise numComponents only while the error of other samples falls. There are at most as many as samples. The axis of both instruments must be the same; interpolate first.
+- Also called: calibration transfer, sst, instrument, second instrument, spectrometer, master, slave, primary, secondary
 - Needs: second instrument
 - On the page: transfer-card
+- Compare with: PiecewiseDirectStandardization, DirectStandardization, CanonicalCorrelationTransfer
+- Evidence: transfer_patworks.json#transfer[adaptation_SpectralSpaceTransform_default]; transfer_reference.json#transfer[synthetic_sst_2_True_False]
 
 ## TransferOrthogonalProjection
 
 - Title: TOP
 - Stage: studies
-- Purpose: Removes the directions in which instruments differ.
-- Also called: transfer orthogonal projection instruments robust
-- Needs: second instrument
+- Purpose: Removes from all spectra the directions in which two instruments differ.
+- Use it when: You want one model for both instruments, and a few samples were measured on both. The directions are removed from the calibration spectra, the model is fitted again on them, and every new spectrum of either instrument gets the same treatment. It uses no reference values.
+- Not when: The model must stay as it is; use PDS or SST. What the content does along those directions is lost too, so RMSECV must not rise much: compare as the example does. "differences" removes more than "means" and so risks more, above all with few samples. A filter fitted once, as here, has seen the spectra of the samples it is judged on; take samples that are not in the calibration if you can.
+- Also called: transfer orthogonal projection, calibration transfer, instruments, second instrument, robust, global model, andrew, fearn
+- Needs: response, second instrument
+- Compare with: EPO, GLSW, DynamicOrthogonalProjection, SpectralSpaceTransform
+- Evidence: adaptation_patworks.json#transfer[topDefaultRemovesTheMeanInstrumentDifference]; adaptation_reference.json#transfer.topMeans
+- Model: crossValidate
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| basis | "means": the one direction between the mean spectra of the instruments. "differences": the main directions of the differences, sample by sample, their mean included | | "means" |
+| numComponents | Directions that are removed. "means" has 1; "differences" takes 2 if you leave it out, at most one for each sample | directions | leave out; 2 or 3 for "differences" |
+
+<!-- expect: without TOP: the second instrument moves a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+<!-- expect: "means": the second instrument moves a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+<!-- expect: "differences": the second instrument moves a prediction by \d+\.\d{4}; RMSECV \d+\.\d{4} -->
+```js
+// A second instrument made up from your own spectra: a gain that varies along the axis and an offset.
+// With real data, `there` holds the same samples in the same order, measured on the other instrument.
+const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
+const unit = whole ? cal.groups : cal.ids; // every third sample, or batch where batches are kept whole, is measured on both
+const turn = [...new Set(unit)];
+const [here, others] = [true, false].map((both) => cal.take(cal.ids.map((_, i) => i).filter((i) => (turn.indexOf(unit[i]) % 3 === 0) === both)));
+const there = second(here);
+const none = { transform: (rows) => rows };
+for (const [name, top] of [["without TOP", null], ['"means"', { basis: "means" }], ['"differences"', { basis: "differences" }]]) {
+  const filter = top ? await pw.transferOrthogonalProjection(top).fit({ primary: here, secondary: there }) : none;
+  const rows = await filter.transform(cal); // the model is fitted again on these
+  const fitted = await template.fit(rows);
+  const [a, b] = [await fitted.predict(await filter.transform(others)), await fitted.predict(await filter.transform(second(others)))];
+  const shift = a.values.reduce((sum, v, i) => sum + Math.abs(b.values[i] - v), 0) / others.rows;
+  const { rmse } = await pw.crossValidate(template, rows, folds);
+  print(`${name}: the second instrument moves a prediction by ${shift.toFixed(4)}; RMSECV ${rmse.toFixed(4)}`);
+}
+```
 
 ## MultiwayPCA
 
