@@ -54,11 +54,33 @@ const lateHeader = () => {
     }
   };
 };
-/** A page with its first model on screen and its worker running, in a browser storage of its own; `html`: what index.html is changed to; `late`: see lateHeader. */
-async function opened(query = "/", { width = 1024, height = 768, html = null, late = false } = {}) {
+/** In the page: with holdChecks(true), what the workers of Model checks and Calibration transfer say waits until holdChecks(false). */
+const heldChecks = () => {
+  const Own = globalThis.Worker;
+  let holding = false;
+  const waiting = [];
+  globalThis.Worker = class extends Own {
+    constructor(url, options) {
+      super(url, options);
+      if (!/(model-checks|transfer)-worker\.js/.test(url)) return;
+      this.addEventListener("message", (event) => {
+        if (!holding) return;
+        event.stopImmediatePropagation();
+        waiting.push(() => this.dispatchEvent(new MessageEvent("message", { data: event.data })));
+      });
+    }
+  };
+  globalThis.holdChecks = (on) => {
+    holding = on;
+    if (!on) for (const say of waiting.splice(0)) say();
+  };
+};
+/** A page with its first model on screen and its worker running, in a browser storage of its own; `html`: what index.html is changed to; `late`: see lateHeader; `held`: see heldChecks. */
+async function opened(query = "/", { width = 1024, height = 768, html = null, late = false, held = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, acceptDownloads: true, serviceWorkers: "block" });
   const page = await context.newPage();
   if (late) await page.addInitScript(lateHeader);
+  if (held) await page.addInitScript(heldChecks);
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
   if (html) await page.route((url) => url.pathname === "/", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: html(readFileSync(join(web, "index.html"), "utf8")) }));
@@ -839,7 +861,8 @@ section("a plot in another stage", async () => {
   check("the coefficients of a model fitted in Preprocess are drawn when Select comes, as if they had been on screen", [on[0] > 300, off[0], off[1] === on[1]], [true, on[0], true]);
 
   // Checks that end while their stage is not on screen. These plots choose their range as they draw.
-  const page = await openedAt("transfer");
+  // (What the run says waits until the person is in the other stage, or a fast one would end before.)
+  const page = await openedAt("transfer", { held: true });
   const goTo = async (stage) => {
     await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
     await at(page, stage);
@@ -854,8 +877,11 @@ section("a plot in another stage", async () => {
     for (const [stage, id, plots] of runs) {
       if (again && id !== "ipls") continue;
       await goTo(stage);
+      await page.evaluate(() => globalThis.holdChecks(true));
       await click(page, `${id}-run`);
       await goTo("model");
+      check(`${id}: still running when its stage is left`, await page.evaluate((name) => document.getElementById(`${name}-stop`).disabled, id), false);
+      await page.evaluate(() => globalThis.holdChecks(false));
       await page.waitForFunction((name) => document.getElementById(`${name}-stop`).disabled && !document.getElementById(`${name}-result`).hidden, id, { timeout: 90000 });
       await goTo(stage);
       const images = () => page.evaluate((ids) => ids.map((name) => document.getElementById(name).toDataURL()), plots);
