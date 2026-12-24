@@ -26,7 +26,8 @@ const PREFIX = "patworks-online:copy:";
 // 16: information about the samples (sample-table.js, which patworks.js imports), and files loaded on first use: a plan of what to
 // leave out (curation-plan.js), the reader of Excel workbooks (workbook.js, out of table.js), and out of patworks.js the functions
 // for repeat scans (scans.js) and those that plan experiments (doe-design.js).
-const PROTOCOL = 16;
+// 17: more of patworks.js that loads on first use: challenges and spectral precision (validation-studies.js), runs of a process (process-runs.js).
+const PROTOCOL = 17;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -62,6 +63,8 @@ const ASSETS = [
   "workbook.js",
   "scans.js",
   "doe-design.js",
+  "validation-studies.js",
+  "process-runs.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",

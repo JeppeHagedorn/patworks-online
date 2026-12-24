@@ -30,6 +30,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -1033,6 +1034,23 @@ section("With the main line's selectors, filters, smoothers, regressors and clas
     const r = await outcome(() => pw.pairedClassifierComparison(x, y, { dataset: classed }));
     check(`pairedClassifierComparison of crossValidate results, ${what}`, Number.isFinite(r.value?.summary?.pValueExact), r.error?.message);
   }
+}
+
+section("The file of challenges and spectral precision");
+check("web/validation-studies.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("validation-studies.js"), [...atStart()].join(", "));
+{
+  const said = await without("validation-studies.js", async (away) => {
+    const rows = new away.Dataset({ ...test });
+    const model = await away.pipeline(away.pls({ components: 1 })).fit(rows);
+    return Promise.all([
+      saidBy(away.challengeModel(model, rows, "gain", [0.01], { limit: 1 })),
+      saidBy(away.compareChallenges({}, {})),
+      saidBy(away.assessSpectralPrecision(rows, rows.ids.map(() => ({ Material: "a" })))),
+      saidBy(away.propagateSpectralUncertainty(model, rows, { noiseSD: 0.01, numSimulations: 20 })),
+    ]);
+  });
+  check("where it does not load that is LOAD_FAILED", said.slice(0, 3).every((words) => words.startsWith("LOAD_FAILED: The functions that challenge a model and assess spectral precision did not load; is the device offline?")), said.join(" | "));
+  check("... and propagateSpectralUncertainty() does not need it", said[3] === "done", said[3]);
 }
 
 console.log(`\ntimings (ms): ${Object.entries(timings).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(", ")}`);
