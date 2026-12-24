@@ -512,6 +512,32 @@ console.log("\nedge cases: sizes, streams, disposal, tables");
   let error;
   await pw.batchMonitor({ numComponents: 1, preprocessing: [pw.meanCenter(), pw.snv()] }).fit(matrix(X)).catch((e) => (error = e));
   ok("a held-out fit that fails names the calibration row", /\brow 5 \(0-based\)/.test(error?.message), `${error?.code}: ${error?.message} ${JSON.stringify(error?.details)}`);
+  // A flat spectrum is refused by the sample's id wherever the monitor meets it.
+  const ids = X.map((_, i) => `S${i}`);
+  const named = (rows, names = ids) => ({ ...matrix(rows), ids: names });
+  const says = async (what, run, sample, words = `SNV is undefined for flat spectra: ${sample}.`) => {
+    let e = {};
+    await Promise.resolve().then(run).catch((x) => (e = x));
+    ok(`${what}: ${words}`, e.code === "FLAT_SPECTRUM" && e.message === words && String(e.details?.ids) === sample && e.details?.id === "patworks:preprocessing:FlatSpectrum", `${e.code}: ${e.message} ${JSON.stringify(e.details)}`);
+  };
+  await says("a flat spectrum in a held-out fit", () => pw.batchMonitor({ numComponents: 1, preprocessing: [pw.meanCenter(), pw.snv()] }).fit(named(X)), "S5");
+  const still = X[0].map(() => 1234.567);
+  const plain = pw.batchMonitor({ numComponents: 1, preprocessing: [pw.snv()] });
+  const extra = pw.batchMonitor({ numComponents: 1, preprocessing: [pw.step("SNIPBaseline", { maxHalfWidth: 1 }), pw.snv()] });
+  const waves = X.map((r) => r.map((v, j) => v + 2 * Math.sin(2 * j)));
+  await says("a flat calibration spectrum", () => plain.fit(named(waves.map((r, i) => (i === 3 ? still : r)))), "S3");
+  for (const [what, monitor] of [["plain steps", await plain.fit(named(waves))], ["steps of the extras module", await extra.fit(named(waves))]]) {
+    await says(`compare(), ${what}`, () => monitor.compare(named([waves[1], still], ["new 1", "new 2"])), "new 2");
+    const stream = monitor.stream();
+    await says(`push(), ${what}`, () => stream.push(still, "scan 7"), "scan 7");
+    let e = {};
+    try {
+      stream.push(still);
+    } catch (x) {
+      e = x;
+    }
+    ok(`push() without a name, ${what}: the engine's words`, e.code === "FLAT_SPECTRUM" && /^SNV is undefined for a flat spectrum: row 0 \(0-based\)\./.test(e.message), `${e.code}: ${e.message}`);
+  }
 }
 
 console.log("\nbatchMonitor after steps that are fitted in the extras module");

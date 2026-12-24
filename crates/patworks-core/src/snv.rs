@@ -30,12 +30,36 @@ pub fn snv(x: &Mat) -> Result<Mat> {
             continue;
         }
         let mean = row.iter().sum::<f64>() / p;
-        let spread = (row.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / p).sqrt();
+        let spread = deviation(row.iter().copied(), mean, p);
         for (o, v) in out.row_mut(i).iter_mut().zip(row) {
             *o = (v - mean) / spread;
         }
     }
     Ok(out)
+}
+
+/// `sqrt(sum((v - mean)^2) / divisor)`. Where the squares leave the range of
+/// a double, as for a spectrum in units below about 1e-140 or above 1e152, the
+/// deviations are divided by the largest of them first: their squares would
+/// vanish, and a spectrum with contrast would count as one without.
+pub(crate) fn deviation(
+    values: impl Iterator<Item = f64> + Clone,
+    mean: f64,
+    divisor: f64,
+) -> f64 {
+    let squares = |unit: f64| -> f64 {
+        let part = |v: f64| (v - mean) / unit;
+        values.clone().map(|v| part(v) * part(v)).sum()
+    };
+    let direct = squares(1.0);
+    if direct.is_nan() || (1e-280..f64::INFINITY).contains(&direct) {
+        return (direct / divisor).sqrt();
+    }
+    let peak = values.clone().fold(0.0f64, |m, v| m.max((v - mean).abs()));
+    if peak == 0.0 || !peak.is_finite() {
+        return peak;
+    }
+    peak * (squares(peak) / divisor).sqrt()
 }
 
 /// `flatRows` of PATworks: is the range of `values` at most `p * eps` times
@@ -73,7 +97,7 @@ pub(crate) fn is_flat(values: &[f64]) -> bool {
     }
     let p = values.len() as f64;
     let mean = values.iter().sum::<f64>() / p;
-    let spread = (values.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / p).sqrt();
+    let spread = deviation(values.iter().copied(), mean, p);
     let scale = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     spread <= 1e-12 * scale
 }
@@ -220,6 +244,18 @@ mod tests {
         assert!(constant_to_rounding(&long) && is_flat(&long));
         assert!(!is_flat(&alternating(20_000, 5e-12)) && !is_flat(&alternating(10, 3e-12)));
         assert!(!is_flat(&[f64::NAN, 1.0]) && !is_flat(&[f64::INFINITY; 2]));
+        // In any units: the squares of these deviations are no doubles.
+        for unit in [1e-300, 1e-170, 1e-150, 1e160, 1e300] {
+            let scaled = |row: &[f64]| row.iter().map(|v| v * unit).collect::<Vec<f64>>();
+            assert!(!is_flat(&scaled(&alternating(10, 3e-12))), "{unit:e}");
+            assert!(is_flat(&scaled(&near)) && is_flat(&[unit; 10]), "{unit:e}");
+            let shape = [1.0, 2.0, 4.0, 8.0, 3.0];
+            let plain = snv(&Mat::new(1, 5, shape.to_vec()).unwrap()).unwrap();
+            let z = snv(&Mat::new(1, 5, scaled(&shape)).unwrap()).unwrap();
+            for (a, b) in z.data.iter().zip(&plain.data) {
+                assert!((a - b).abs() <= 1e-14, "{unit:e}: {a} against {b}");
+            }
+        }
         // On the weighted channels alone.
         let row = [2.0, 2.0, 5.0, 2.0];
         assert!(is_flat_where_weighted(&row, &[1.0, 3.0, 0.0, 1.0]) && is_flat_at(&row, &[0, 1, 3]));

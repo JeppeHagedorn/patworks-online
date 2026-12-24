@@ -2870,7 +2870,12 @@ its range is at most p·2.2·10⁻¹⁶ of it (p channels; PATworks' rule). A
 constant 0.1 is caught too, whose computed mean is rounded. The last two look
 only at their `variables` and take `zeroScale: "zero"` to get zeros instead.
 PATworks warns and returns NaN; here the call stops, or with `onError: "row"`
-leaves that row out.
+leaves that row out. The rule does not depend on the unit of the spectra,
+from 10⁻³⁰⁰ up. (MSC and EMSC need spectra above about 10⁻¹⁴, as PATworks:
+below, MSC refuses its reference, and EMSC drops it and gives wrong values.)
+A scan without contrast is not always refused behind `detrend()`, and never
+behind an asymmetric least squares baseline (`asls()`, `arpls()`,
+`airpls()`): these leave rounding there, which SNV then takes for contrast.
 
 MSC and EMSC with `weights` read only the channels whose weight is not 0, so
 a spectrum that is flat there is refused ("MSC is undefined for spectrum C3:
@@ -3075,7 +3080,9 @@ options (camelCase), defaults, rules and error identifiers:
   branches too, on the subset's references and `dataset.groups`) on `numResamples` random subsets of `sampleFraction` of
   the rows or `groups`, records each left-out row's error, and flags rows
   above median + `thresholdZ` × 1.4826 MAD in mean absolute error
-  ("y-error-suspect"), error SD ("leverage-sensitive") or both.
+  ("y-error-suspect"), error SD ("leverage-sensitive") or both. When no split
+  can be fitted it fails with the first cause and the sample's id; PATworks
+  returns a map in which every sample is an inlier.
 
 Random numbers: PATworks draws the MCCV splits and the challenge noise from
 local `mrg32k3a` substreams with MATLAB's `randn`; neither is reproduced

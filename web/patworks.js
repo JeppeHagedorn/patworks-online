@@ -15392,6 +15392,15 @@ Object.assign(FittedPipeline.prototype, {
 
 const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joint-outlier"];
 
+/** An error of the splits, the steps' own with their code and the sample's id. When every split failed, its words stay before those of the first failure. */
+function mccvError(error, dataset) {
+  const message = error?.message ?? String(error);
+  const [none, cause] = /^(No split could be fitted.*? The first of \d+: )(.*)$/s.exec(message)?.slice(1) ?? ["", message];
+  const plain = new Error(cause);
+  const typed = STEP_ERROR.test(cause) ? preprocessError(plain, dataset, null, "MCCV_FAILED") : validationError(none ? plain : error, "MCCV_FAILED");
+  return none ? new PatworksError(typed.code, none + typed.message, typed.details) : typed;
+}
+
 /**
  * Find samples that predict badly whichever samples train the model
  * (patworks.outliers.mccvOutlierMap; Cao et al. 2010): `numResamples`
@@ -15407,7 +15416,8 @@ const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joi
  * ending with pls(), pcr() or mlr(); a plain PLS fits min(A, n_train - 1,
  * p) components per split, a pipeline refits every step on each training
  * subset (a step that reads the dataset's groups gets those of the subset);
- * a split that cannot be fitted is skipped (failedSplits).
+ * a split that cannot be fitted is skipped (failedSplits), and when none can,
+ * the error is that of the first.
  * `groups`: true (the dataset's groups) or one label per row (at least 4
  * groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
  * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
@@ -15462,8 +15472,14 @@ export function mccvOutlierMap(...args) {
       groups = labels.map((g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
     }
     const request = { numResamples, sampleFraction, groups, thresholdZ, seed };
+    let result;
+    try {
+      result = xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads);
+    } catch (error) {
+      throw mccvError(error, dataset);
+    }
     return unpack(
-      validationCall("MCCV_FAILED", () => xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads)),
+      result,
       (v, codes) => {
         const [n, B, meanCutoff, sdCutoff, pooledRMSE, failedSplits, numTrainUnits, numUnits] = v;
         let at = 8;
@@ -22744,14 +22760,23 @@ function monitoringError(error, fallback = "MONITORING_FAILED") {
 
 const failWith = (id, message) => monitoringError(new Error(`${message} (${id})`));
 
-/** `chainOf`: the spectra a chain of steps runs on, whose errors are typed as in a pipeline. */
-function monitoringCall(run, chainOf) {
+/**
+ * `data`: the spectra the steps run on, whose ids a flat spectrum's error
+ * names. `chained`: other errors of the steps are typed as in a pipeline too.
+ */
+function monitoringCall(run, data, chained = false) {
   requireEngine();
   try {
     return run();
   } catch (error) {
     const typed = monitoringError(error);
-    if (chainOf && /^patworks:(?!monitoring:|estimator:)/.test(typed.details?.id ?? "")) throw preprocessError(error, { ...chainOf, ids: chainOf.ids ?? [] }, null, "FIT_FAILED");
+    const id = typed.details?.id ?? "";
+    // Rows without ids keep the engine's words, "row 5 (0-based)".
+    const flat = id === "patworks:preprocessing:FlatSpectrum";
+    if (data && (flat ? data.ids : chained && /^patworks:(?!monitoring:|estimator:)/.test(id))) {
+      const own = preprocessError(error, { ...data, ids: data.ids ?? [] }, null, "FIT_FAILED");
+      throw new PatworksError(own.code, own.message, { id, ...own.details });
+    }
     throw typed;
   }
 }
@@ -22898,7 +22923,8 @@ export function batchMonitor(options = {}) {
         const { json, data: nuisance, shapes } = chainPayload(settings.preprocessing, { ...data, axis: data.axis ?? [] });
         const model = monitoringCall(
           () => xengine().BatchMonitorModel.fit(json, data.X, data.rows, data.cols, Float64Array.from(data.axis ?? []), settings.numComponents, settings.numBins, settings.confidence, settings.pseudoCount, settings.psiThreshold, settings.meanShiftThreshold, settings.limitMethod === "resubstitution", groupCodes(data), nuisance, shapes),
-          chained && data,
+          data,
+          chained,
         );
         return monitoringCall(() => new FittedBatchMonitor(model, settings, data, stepWarnings(settings.preprocessing, data)));
       };
@@ -22988,7 +23014,7 @@ class FittedBatchMonitor {
     const data = spectraInput(batch, "The new spectra");
     this.#check(data);
     monitorFiniteSpectra(data, "The new spectra");
-    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows, fittedGroupCodes(this.groupNames, data.groups)), this.#chained && data), data.ids);
+    return batchReport(monitoringCall(() => this.model.compare(data.X, data.rows, fittedGroupCodes(this.groupNames, data.groups)), data, this.#chained), data.ids);
   }
 
   /**
@@ -23015,7 +23041,7 @@ class FittedBatchMonitor {
         const m = monitorMatrixInput([spectrum], "The spectrum");
         const data = { X: Float64Array.from(m.data), rows: 1, cols: m.cols, ids: id === undefined ? null : [id] };
         monitorFiniteSpectra(data, "The new spectra");
-        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X, fittedGroupCodes(names, group === undefined ? null : [group])), chained && data);
+        const [index, q, t2, qExceeded, t2Exceeded] = monitoringCall(() => live.push(data.X, fittedGroupCodes(names, group === undefined ? null : [group])), data, chained);
         const out = { index, q, t2, qExceeded: Boolean(qExceeded), t2Exceeded: Boolean(t2Exceeded) };
         if (id !== undefined) out.id = id;
         return { ...out, alarm: out.qExceeded || out.t2Exceeded };

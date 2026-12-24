@@ -25,8 +25,10 @@
 //! fast path; a pipeline refits every step that learns from data on each
 //! training subset (row-wise steps are applied once, which is the same) and
 //! its model with the components it was given; a split it cannot fit is
-//! skipped, as PATworks skips a split whose fit fails. A step sees the
-//! responses of the training rows only. A step that reads the rows' groups
+//! skipped, as PATworks skips a split whose fit fails; when every split
+//! fails the first failure is the error ([`ALL_FAILED`]), where PATworks
+//! returns a map without errors or flags. A step sees the responses of the
+//! training rows only. A step that reads the rows' groups
 //! gets those of each subset; PATworks hands every split the metadata of all
 //! rows, which such a step refuses, so there every split of it is skipped.
 
@@ -119,12 +121,16 @@ fn mad_cutoff(values: &[f64], z: f64) -> f64 {
     center + z * spread.max(spacing(center.max(1.0)))
 }
 
+/// Before the number of splits and the first failure, when no split could be
+/// fitted: a caller that words the failure anew finds it behind this.
+pub const ALL_FAILED: &str = "No split could be fitted, so there is no map. The first of ";
+
 fn invalid(id: &'static str, message: impl Into<String>) -> Error {
     Error::new(id, message)
 }
 
-/// Errors of the held-out rows of one split, or None when the fit fails.
-/// `split`: the steps of a pipeline template.
+/// Errors of the held-out rows of one split, or why the fit failed. `split`:
+/// the steps of a pipeline template; an error of theirs names a row of `x`.
 fn split_errors(
     template: &MccvTemplate,
     split: Option<&SplitChain>,
@@ -133,18 +139,24 @@ fn split_errors(
     step_groups: Option<&[usize]>,
     train: &[usize],
     test: &[usize],
-) -> Option<Vec<f64>> {
+) -> Result<Vec<f64>> {
+    let too_many = |count: usize, most: usize| {
+        invalid(
+            "patworks:regression:TooManyComponents",
+            format!(
+                "{count} components are more than the {} training rows and the variables allow ({most}).",
+                train.len()
+            ),
+        )
+    };
     let yt: Vec<f64> = train.iter().map(|&i| y[i]).collect();
     let predictions = match (template, split) {
         (MccvTemplate::PlainPls { components, scale }, _) => {
             let k = (*components).min(train.len() - 1).min(x.cols);
             if k < 1 {
-                return None;
+                return Err(too_many(*components, k));
             }
-            Pls::fit(&x.select_rows(train), &yt, k, *scale)
-                .ok()?
-                .predict(&x.select_rows(test))
-                .ok()?
+            Pls::fit(&x.select_rows(train), &yt, k, *scale)?.predict(&x.select_rows(test))?
         }
         (
             MccvTemplate::Pipeline {
@@ -152,22 +164,29 @@ fn split_errors(
             },
             Some(split),
         ) => {
-            let (fitted, xt) = split.fit(Some(y), step_groups, train).ok()?;
-            let xs = split.apply(&fitted, step_groups, test).ok()?;
-            if !matches!(model, CvModel::Mlr(_)) && *components > train.len().min(xt.cols) {
-                return None;
+            let (fitted, xt) = split.fit(Some(y), step_groups, train)?;
+            let xs = split.apply(&fitted, step_groups, test)?;
+            let most = train.len().min(xt.cols);
+            if !matches!(model, CvModel::Mlr(_)) && *components > most {
+                return Err(too_many(*components, most));
             }
-            let all = model.fit_predict_all(&xt, &yt, *components, &xs).ok()?;
+            let all = model.fit_predict_all(&xt, &yt, *components, &xs)?;
             all.row(all.rows - 1).to_vec()
         }
-        _ => return None,
+        _ => unreachable!("a pipeline template has its split chain"),
     };
     let errors: Vec<f64> = predictions
         .iter()
         .zip(test)
         .map(|(p, &i)| p - y[i])
         .collect();
-    errors.iter().all(|e| e.is_finite()).then_some(errors)
+    if errors.iter().any(|e| !e.is_finite()) {
+        return Err(invalid(
+            "patworks:outliers:SplitFailed",
+            "A prediction is not finite.",
+        ));
+    }
+    Ok(errors)
 }
 
 /// mccvOutlierMap of `x` (n x p) and one response `y`. `axis` (one value
@@ -278,6 +297,7 @@ pub fn mccv_outlier_map(
     let mut errors = Mat::new(n, b_count, vec![f64::NAN; n * b_count])?;
     let mut stream = Mt19937::matlab(options.seed);
     let mut failed = 0;
+    let mut cause = None;
     for b in 0..b_count {
         let perm = randperm(&mut stream, units);
         let (train, test) = match &members {
@@ -301,13 +321,21 @@ pub fn mccv_outlier_map(
             }
         };
         match split_errors(template, split.as_ref(), x, y, step_groups, &train, &test) {
-            Some(e) => {
+            Ok(e) => {
                 for (k, &i) in test.iter().enumerate() {
                     errors.data[i * b_count + b] = e[k];
                 }
             }
-            None => failed += 1,
+            Err(error) => {
+                failed += 1;
+                cause.get_or_insert(error);
+            }
         }
+    }
+    // PATworks returns a map here in which every sample is an inlier.
+    if let Some(mut error) = cause.filter(|_| failed == b_count) {
+        error.message = format!("{ALL_FAILED}{b_count}: {}", error.message);
+        return Err(error);
     }
     let mut count = vec![0usize; n];
     let (mut mae, mut mse, mut sd, mut rmse) =
@@ -407,5 +435,27 @@ mod tests {
             let e = mccv_outlier_map(&template, &x, &y, None, None, &options).unwrap_err();
             assert_eq!(e.id, "patworks:outliers:TooFewSamples");
         }
+    }
+
+    #[test]
+    fn a_map_without_a_single_split_is_an_error_with_the_first_cause() {
+        use crate::json::Value;
+        // Row 5 is flat, so MSC fails with it among the training rows and among
+        // the held-out ones: in every split.
+        let x: Vec<f64> = (0..12)
+            .flat_map(|i| {
+                (0..6).map(move |j| if i == 5 { 2.0 } else { ((j * 5 + i * 3) as f64).sin() })
+            })
+            .collect();
+        let x = Mat::new(12, 6, x).unwrap();
+        let y: Vec<f64> = (0..12).map(|i| (i as f64).cos()).collect();
+        let steps = Value::parse(r#"[{"op":"msc"}]"#).unwrap();
+        let chain = Chain::from_json_with(&steps, &[]).unwrap();
+        let template = MccvTemplate::Pipeline { chain, model: CvModel::Pls { scale: false }, components: 2 };
+        let options = MccvOptions { num_resamples: 20, ..Default::default() };
+        let e = mccv_outlier_map(&template, &x, &y, None, None, &options).unwrap_err();
+        assert_eq!((e.id, e.row), ("patworks:preprocessing:FlatSpectrum", Some(5)));
+        let said = format!("{ALL_FAILED}20: MSC is undefined for a flat spectrum: row 5 (0-based).");
+        assert_eq!(e.message, said);
     }
 }
