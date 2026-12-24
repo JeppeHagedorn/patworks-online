@@ -1358,13 +1358,93 @@ for (const [name, step] of Object.entries(steps)) {
 - Title: Noise of the detector
 - Stage: preprocess
 - Purpose: Estimates the gain and the read noise of a detector from repeated dark scans or from scans at several light levels.
-- Also called: raman photon transfer ccd read noise gain electrons counts dark
+- Use it when: Before removeCosmicRays, which needs both numbers. First "darks": two or more scans without light, at the exposure time and temperature of the samples, for the read noise. Then "photonTransfer": repeat scans of a stable material at several light levels, a weak one among them, for the gain.
+- Not when: The spectra are absorbances, normalised, smoothed or averaged: only raw counts have this noise. Give the dark signal in "dark", so that it is subtracted first; left in, it counts as light and the gain comes out too low. A lamp or laser that flickers, or a sample that bleaches or moves between the scans, makes the gain too high. A number that is too low is the dangerous side: removeCosmicRays then refuses every scan, or replaces good channels.
+- Also called: raman, photon transfer, ccd, read noise, gain, electrons, counts, dark
 - Needs: repeats
+- Compare with: removeCosmicRays, PoissonScaler
+- Evidence: raman_patworks.json#detectorNoise.transfer; raman_reference.json#detectorNoise.darks
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| method | "darks" gives the read noise from scans without light; "photonTransfer" gives the gain from scans with light | | "darks" | "darks", then "photonTransfer" |
+| groups (only with method: "photonTransfer") | Which scans are repeats at one light level: a name for each scan | | none | a name for each level |
+| dark (only with method: "photonTransfer") | The dark signal, one value per channel; it is subtracted first | counts | none | meanDark of the "darks" result |
+| readVariance (only with method: "photonTransfer") | The read noise squared, if it is known. Without it both numbers are fitted | counts squared | none | readVariance of the "darks" result |
+| threshold | Leaves out channels that lie further than this from the others, such as a cosmic ray | robust SDs | 5 | 5 |
+| saturationLevel | Leaves out channels at or above this level; leave it out when no scan is near it | counts | none | the level at which your detector is full |
+
+<!-- expect: read noise 6\.\d\d counts \(made with 6\) -->
+<!-- expect: gain [12]\.\d\d \+- 0\.\d\d counts per electron \(made with 2\) -->
+<!-- expect: dark signal left in: gain 1\.\d\d -->
+```js
+// Made-up scans of a detector with 2 counts per electron, a read noise of 6 counts and a dark signal of 300.
+const channels = 200;
+const made = (rows, X, groups = null) => new pw.Dataset({ name: "made up", axis: Float64Array.from({ length: channels }, (_, j) => 400 + 5 * j), axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", X, y: new Float64Array(rows).fill(NaN), ids: Array.from({ length: rows }, (_, i) => `scan ${i + 1}`), roles: Array(rows).fill("calibration"), sourceRows: Array.from({ length: rows }, (_, i) => i), source: {}, ...(groups ? { groups, groupName: "level" } : {}) });
+const read = (X, seed) => pw.augmentation.addNoise({ scale: 6, seed }).fitTransform(made(X.length / channels, X));
+const levels = Array.from({ length: 12 }, (_, i) => `level ${1 + Math.floor(i / 4)}`);
+const electrons = Float64Array.from({ length: 12 * channels }, (_, k) => [100, 1000, 4000][Math.floor(k / channels / 4)] * (1 + 0.3 * Math.sin((k % channels) / 20)));
+const caught = await pw.augmentation.addNoise({ distribution: "poisson", scale: 1, seed: 1 }).fitTransform(made(12, electrons));
+const lit = made(12, (await read(caught.X.map((e) => 300 + 2 * e), 2)).X, levels);
+const dark = await pw.estimateDetectorNoise(await read(new Float64Array(6 * channels).fill(300), 3), { method: "darks", threshold: 5 });
+print(`read noise ${dark.readNoise.toFixed(2)} counts (made with 6)`);
+const light = await pw.estimateDetectorNoise(lit, { method: "photonTransfer", groups: levels, dark: dark.meanDark, readVariance: dark.readVariance });
+print(`gain ${light.gain.toFixed(2)} +- ${light.gainSE.toFixed(2)} counts per electron (made with 2)`);
+const without = await pw.estimateDetectorNoise(lit, { method: "photonTransfer", groups: levels, readVariance: dark.readVariance });
+print(`dark signal left in: gain ${without.gain.toFixed(2)}`);
+```
 
 ## removeCosmicRays
 
 - Title: Cosmic rays in repeat scans
 - Stage: preprocess
 - Purpose: Finds spikes that only one of several scans of the same sample has, and repairs them from the other scans.
-- Also called: raman spike cosmic ray replicate ccd despike
+- Use it when: You have two or more raw Raman scans of each sample. A narrow band is in every scan and stays; a cosmic ray is in one. Subtract the dark signal first, and measure gain and read noise with estimateDetectorNoise.
+- Not when: The scans are absorbances, normalised or averaged, or of different samples: chemistry would then be repaired away. A background that changes by about 20 % or more between the scans of a sample, such as fluorescence that bleaches, can make a real narrow band look like a cosmic ray, and it is then cut; for a very sharp band less is enough. Subtracting the dark signal does not help against that. A gain or read noise set far too low refuses all scans, and one set a little too low replaces good channels. One scan alone cannot be judged; a hit at the same place in both scans of a pair stays. Repaired scans share values, so keep all scans of a sample in one fold.
+- Also called: raman, spike, cosmic ray, replicate, ccd, despike
 - Needs: repeats
+- Compare with: estimateDetectorNoise, HampelFilter
+- Evidence: raman_patworks.json#cosmicRays.cases[pair_with_five_spikes]; raman_reference.json#cosmicRays[pair]
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| groups | Which scans are of one sample: a name for each scan, or true for the groups of the data | | must be given | the sample names |
+| method | "pair" for two scans, "replicates" for three or more; "auto" takes the one that fits. "ubs" is an older rule for two scans | | "auto" | "auto" |
+| threshold | How far one scan must be above the others to be a hit | noise SDs | 5 | 5 |
+| gain | Counts per electron | counts | 1 | from estimateDetectorNoise |
+| readNoise | Read noise of the detector. Give this, readVariance or sigNu, not two of them | counts | 0 | from estimateDetectorNoise |
+| readVariance | The read noise squared, in place of readNoise | counts squared | none | from estimateDetectorNoise |
+| sigNu | Another name for readVariance, as "ubs" writes it | counts squared | none | leave out |
+| noiseModel | The whole result of estimateDetectorNoise, in place of gain and readNoise | | none | the "photonTransfer" result |
+| width | Channels that are replaced on each side of a hit | channels | 1 | 1 |
+| maxEventWidth | A wider hit is left for you to judge, since it may be a band | channels | 5 | the width of your widest cosmic ray |
+| maxNoiseRatio | A scan is refused when it differs from its group by more than this many times the noise | | 3 | 3 |
+| maxFlagFraction | A scan is refused when more than this share of its channels are hits | | 0.05 | 0.05 |
+| offset | Lets the scans of a sample differ by an offset as well as in strength | | true | true |
+| saturationLevel | Channels at or above this level are not used for a repair; leave it out when no scan is near it | counts | none | the level at which your detector is full |
+| detectOnly | Lists the hits and changes nothing | | false | true the first time |
+| scanIds | The order of the scans within a sample; without it the order of the rows | | none | leave out |
+
+<!-- expect: as measured: 2 hits, at 700, 1400 cm-1; the band at 1000 cm-1 loses 0 counts -->
+<!-- expect: gain set 20 times too low: 0 channels replaced; refused: scan 1, scan 2 -->
+<!-- expect: background of scan 2 at 80 %: the band at 1000 cm-1 loses \d{3,} counts -->
+```js
+// Two made-up scans of one sample: a narrow band at 1000 cm-1 in both, and a cosmic ray in each.
+const channels = 150;
+const axis = Float64Array.from({ length: channels }, (_, j) => 400 + 10 * j);
+const scans = async (secondBackground) => {
+  const X = Float64Array.from({ length: 2 * channels }, (_, k) => (k < channels ? 2000 : secondBackground) + 8000 * Math.exp(-(((axis[k % channels] - 1000) / 10) ** 2)));
+  const made = new pw.Dataset({ name: "made up", axis, axisName: "Raman shift", axisUnit: "cm-1", responseName: "", responseUnit: "", X, y: new Float64Array(2).fill(NaN), ids: ["scan 1", "scan 2"], roles: ["calibration", "calibration"], sourceRows: [0, 1], source: {}, groups: ["sample a", "sample a"], groupName: "sample" });
+  const counted = await pw.augmentation.addNoise({ distribution: "poisson", scale: 1, seed: 1 }).fitTransform(made);
+  counted.X[30] += 2500; // the cosmic rays
+  counted.X[channels + 100] += 1800;
+  return counted;
+};
+const lost = (before, { dataset }) => Math.max(...before.X.map((v, k) => (Math.abs(axis[k % channels] - 1000) <= 20 ? v - dataset.X[k] : 0))).toFixed(0);
+const [level, changed] = [await scans(2000), await scans(1600)];
+const good = await pw.removeCosmicRays(level, { groups: true, gain: 1, readNoise: 0 });
+print(`as measured: ${good.events.length} hits, at ${good.events.map((event) => event.peakAxis).join(", ")} cm-1; the band at 1000 cm-1 loses ${lost(level, good)} counts`);
+const low = await pw.removeCosmicRays(level, { groups: true, gain: 0.05, readNoise: 0 });
+print(`gain set 20 times too low: ${low.scans.reduce((sum, scan) => sum + scan.replaced, 0)} channels replaced; refused: ${low.scans.filter((scan) => scan.reason === "GlobalMismatch").map((scan) => scan.id).join(", ")}`);
+print(`background of scan 2 at 80 %: the band at 1000 cm-1 loses ${lost(changed, await pw.removeCosmicRays(changed, { groups: true, gain: 1, readNoise: 0 }))} counts`);
+```

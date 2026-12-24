@@ -70,9 +70,7 @@
    "SNV",
    "StandardScaler",
    "VectorNormalizer",
-   "WhittakerFilter",
-   "estimateDetectorNoise",
-   "removeCosmicRays"
+   "WhittakerFilter"
   ],
   "compose": [
    "Transformer",

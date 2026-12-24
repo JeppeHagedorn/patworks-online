@@ -103,6 +103,8 @@ const DIFFERS = {
   "MCUVESelector.threshold": "filled in, which PATworks does later",
   "FoldPLSSelector.supportModel": "the model PATworks makes when none is given",
   "IntervalPLSSelector.modelOptions": "the one option that is taken, at its default",
+  "estimateDetectorNoise.saturationLevel": "none stands for no such level, as Inf there",
+  "removeCosmicRays.saturationLevel": "none stands for no such level, as Inf there",
 };
 /** Compare every known default with PATworks' source. Returns { same, faults }. */
 function sourceFaults(built, only = null) {
@@ -169,6 +171,8 @@ const NOT_SHOWN = {
 };
 /** What else an option needs before it can be shown, beside its "only with". */
 const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
+/** A script that shows a default where the example cannot: it calls the function twice, and the options of the second call are refused with the default. */
+const SHOWN_BY = { "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);" };
 /** The defaults a person wrote, by behaviour, and each "only with". Returns { shown, faults }. */
 async function behaviourFaults(entry, given) {
   const faults = [];
@@ -178,7 +182,7 @@ async function behaviourFaults(entry, given) {
     const name = `${entry.name}.${option.n}`;
     if (!(written.has(option.n) || option.only) || nothing(option.d) || name in NOT_SHOWN) continue;
     const partner = { ...(option.only && { [option.only[0]]: option.only[1] }), ...(option.only && SHOWN_WITH[name]) };
-    const result = async (options) => runWith(pw, entry.code, given, entry.js, { ...partner, ...options });
+    const result = async (options) => runWith(pw, SHOWN_BY[name] ?? entry.code, given, entry.js, { ...partner, ...options });
     // (the example itself may give the option: left out means given as undefined, which every function reads so)
     const without = await result({ [option.n]: undefined });
     if (without.error) {
