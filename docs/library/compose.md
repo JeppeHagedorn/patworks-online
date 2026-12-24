@@ -456,7 +456,7 @@ print(`${features.length} columns, from ${features[0].name} to ${features.at(-1)
 - Stage: preprocess
 - Purpose: Fits preprocessing on the calibration rows and applies it to others; also undoes some steps.
 - Use it when: You want to look at preprocessed spectra, plot or save them, or hand them to a method that takes no pipeline. What a step learns, such as the mean spectrum of MSC, comes from the calibration and is used unchanged for new spectra.
-- Not when: A model follows: put the steps in a pipeline, so that they are fitted again in every fold. Steps fitted on all samples before a cross-validation have seen the samples that are left out. Steps that learn from the reference values, such as OSC, are refused here. Only a scaling step that stands alone can be undone, not SNV or a derivative.
+- Not when: A model follows: put the steps in a pipeline, so that they are fitted again in every fold. Steps fitted on all samples before a cross-validation have seen the samples that are left out. Steps that learn from the reference values, such as OSC, are refused here. Only one scaling step fitted alone can be undone, such as VastScaler or MinMaxScaler; Autoscale, Pareto, SNV and derivatives cannot.
 - Also called: transform, preprocessed spectra, inverse, undo, apply
 - Needs: new spectra
 - Compare with: Pipeline, Transformer

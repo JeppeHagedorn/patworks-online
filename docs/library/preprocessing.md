@@ -71,8 +71,8 @@
 - Title: Hampel spike filter
 - Stage: preprocess
 - Purpose: Replaces single points that stand out from their neighbours by the local median.
-- Use it when: A few points stick out, such as a cosmic ray or a dead pixel; all other points stay as they are. It finds spikes narrower than half the window: up to 3 points with a window of 7. It comes first, because smoothing or a derivative spreads a spike.
-- Not when: Real bands are as narrow as the spikes: a band only 2 points wide at half height is cut. With repeat scans use removeCosmicRays, which can tell the two apart. In noisy regions it replaces a good point now and then, about 1 in 50 on beer from 1100 nm; raise k to 5 if that matters.
+- Use it when: A few points stick out, such as a cosmic ray or a dead pixel, and nearly all other points should stay as they are. It finds spikes narrower than half the window: up to 3 points with a window of 7. It comes first, because smoothing or a derivative spreads a spike.
+- Not when: Real bands are as narrow as the spikes: a band only 2 points wide at half height is cut. With repeat scans use removeCosmicRays: a band is in every scan, a spike in one. In noisy regions it replaces a good point now and then, about 1 in 50 on beer from 1100 nm; raise k to 5 if that matters.
 - Also called: spike, cosmic ray, despike, outlier, pixel, dead pixel
 - Needs: nothing
 - On the page: prep-card
@@ -117,7 +117,7 @@ print(`percent read as fractions: every absorbance is ${(cal.X[0] - wrong.X[0]).
 - Title: Straight-line baseline
 - Stage: preprocess
 - Purpose: Subtracts the line through the first and last point.
-- Use it when: A straight slope lies under the spectrum, and neither end of the window has a band. Set the window so that this is true.
+- Use it when: A straight slope lies under the spectrum, and neither end of the window has a band. Set the wavelength window so that this is true.
 - Not when: One of the ends absorbs, as often in NIR: the line then carries that band into the whole spectrum. Each end is one reading, so its noise goes into every channel; detrending with order 1 uses all points. A second derivative removes a straight line by itself.
 - Also called: two point, offset, slope, tilt
 - Needs: nothing
@@ -144,7 +144,7 @@ print(`percent read as fractions: every absorbance is ${(cal.X[0] - wrong.X[0]).
 - Stage: preprocess
 - Purpose: Smooths with a moving average.
 - Use it when: You want quick, simple smoothing and the bands are much wider than the window. Noise that differs from point to point falls with the square root of the window: 5 points leave 45 % of it.
-- Not when: The bands are narrow: a window as wide as the band at half height takes a fifth of its height, where Savitzky-Golay of order 2 takes 2 %. It spreads a spike over the window; remove spikes first. In front of a derivative use one Savitzky-Golay step that does both.
+- Not when: The bands are narrow: a window as wide as the band at half height takes a fifth of its height, where Savitzky-Golay of degree 2 takes 2 %. It spreads a spike over the window; remove spikes first. In front of a derivative use one Savitzky-Golay step that does both.
 - Also called: boxcar, smoothing, noise, average, rolling mean
 - Needs: nothing
 - On the page: prep-card
@@ -183,7 +183,7 @@ print(`percent read as fractions: every absorbance is ${(cal.X[0] - wrong.X[0]).
 - Stage: preprocess
 - Purpose: Sets negative values to zero, or takes their size.
 - Use it when: The next step cannot take negative values, such as MCR, and a baseline step left small negative ones where there is no signal.
-- Not when: A PLS or PCA model follows. It needs no positive values, and clipping turns noise around zero into a small positive signal. Never clip derivatives, SNV or mean-centred spectra: about half of their values are negative and belong there. Large negative values point to a wrong baseline or blank; correct that.
+- Not when: A PLS or PCA model follows. It takes negative values as they are, and clipping turns noise around zero into a small positive signal. Never clip derivatives, SNV or mean-centred spectra: about half of their values are negative and belong there. Large negative values point to a wrong baseline or blank; correct that.
 - Also called: negative, zero, absolute, nonnegative
 - Needs: nothing
 - Script name: nonNegative
@@ -309,7 +309,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Title: Savitzky-Golay
 - Stage: preprocess
 - Purpose: Smooths or differentiates by fitting a polynomial in a moving window.
-- Use it when: You smooth, or want a derivative of NIR spectra. The first derivative removes an offset, the second also a straight slope, and both separate overlapping bands better. Try windows up to the width of your narrowest band at half height; a derivative of order 2 has then lost about a quarter of its height. Order 3 is the same as order 2 for smoothing and for the second derivative.
+- Use it when: You smooth, or want a derivative of NIR spectra. The first derivative removes an offset, the second also a straight slope, and both separate overlapping bands better. Try windows up to the width of your narrowest band at half height; a derivative of degree 2 ("ord." on the page) has then lost about a quarter of its height. Degree 3 is the same as degree 2 for smoothing and for the second derivative.
 - Not when: The window is short: a derivative makes noise larger, the second much more than the first. On beer from 1100 to 1328 nm the second derivative gave RMSECV 0.44 with 5 points and 0.10 with 15. A derivative does not remove differences in size; keep SNV or MSC. Half a window at each end is distorted, because the end value is repeated there. The axis must have even steps.
 - Also called: sg, derivative, smoothing, first, second, noise, golay
 - Needs: nothing
@@ -323,7 +323,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Stage: preprocess
 - Purpose: Removes scatter by centring and scaling each spectrum on its own.
 - Use it when: Particle size, packing or path length changes from sample to sample, as with powders, tablets, grain and turbid liquids. It is the usual first choice in NIR. There is nothing to set and nothing is learned, so a new spectrum is treated exactly like the old ones.
-- Not when: The path length is fixed and the sample clear, so that the size of the spectrum carries content: compare with no correction. One strong band that changes moves all other wavelengths. Noisy or saturated ends count in the mean and the SD: cut them off with the window. It leaves a slope or a bend; detrend first or use EMSC. MSC does nearly the same: take one of them.
+- Not when: The path length is fixed and the sample clear, so that the size of the spectrum carries content: compare with no correction. One strong band that changes moves all other wavelengths. Noisy or saturated ends count in the mean and the SD: cut them off with the wavelength window. It leaves a slope or a bend; detrend first or use EMSC. MSC does nearly the same: take one of them.
 - Also called: standard normal variate, scatter, scattering, particle size, path length, normalization, barnes
 - Needs: nothing
 - On the page: prep-card
@@ -409,7 +409,7 @@ print(`the first third holds ${await share(pw.meanCenter())} % of the variance b
 - Stage: preprocess
 - Purpose: Centres each spectrum, then scales it to length one.
 - Use it when: You compare spectra with each other. After this step the product of two spectra, summed over the axis, is their correlation, and the distance between them follows from it.
-- Not when: You calibrate. It is SNV divided by the square root of the number of variables, so a PLS model predicts the same; take SNV, which everyone knows. Like SNV it removes the size of the spectrum, also when the size carries the content, and a change in one strong band moves all other points.
+- Not when: You calibrate. It is SNV divided by the square root of the number of variables, so a PLS model predicts the same; take SNV, which is better known. Like SNV it removes the size of the spectrum, also when the size carries the content, and a change in one strong band moves all other points.
 - Also called: snv, unit length, normalization, correlation, library search
 - Needs: nothing
 - Script name: centeredVectorNormalize
@@ -1181,7 +1181,7 @@ print(`scaled over the whole axis: ${await after({ scaleReference: true })}`);
 - Stage: preprocess
 - Purpose: First derivative from a parabola in a moving window, with the window and the ends as in that program.
 - Use it when: You must repeat a model that was made in SIMCA with this derivative.
-- Not when: You are free to choose. It is the Savitzky-Golay first derivative with degree 2, and Savitzky-Golay offers other degrees, the second derivative and the ends of the spectrum. A derivative makes noise larger: a short window can leave more noise than signal.
+- Not when: You are free to choose. It is the Savitzky-Golay first derivative with degree 2, and Savitzky-Golay offers other degrees and the second derivative, and keeps the ends, though less exactly. A derivative makes noise larger: a short window can leave more noise than signal.
 - Also called: umetrics, sartorius, derivative, savitzky, golay, first derivative
 - Needs: nothing
 - Compare with: SavGol, NorrisWilliamsDerivative
