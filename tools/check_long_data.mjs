@@ -11,7 +11,7 @@
 //    Math.max, replaceChildren, append, concat, splice, String.fromCharCode
 //    and any other), and f.apply(of, list), of anything not listed here as
 //    short. A new one fails until it is a loop (greatest() and least() of
-//    web/fit-core.js, setOptions() of web/app.js) or is listed with its bound.
+//    web/fit-core.js, setOptions() of web/curation.js) or is listed with its bound.
 //    What strings, templates, comments and regular expressions hold is not
 //    taken for code around it; the scripts that the page gives out, which are
 //    strings and templates, are read as code of their own.
@@ -119,8 +119,6 @@ const SHORT = {
   "analysis.js": { "asScored(t, labels)": "the true labels and the assigned ones: two lists", labels: "the same two lists" },
   "app.js": {
     "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
-    summary: "the parts of a sentence",
-    'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
     "choices.map(([value, text]) => new Option(text, value))": "the ways to give batches", "rules.map(([value, text]) => new Option(text, value))": "the rules for a number of components",
     "options.map(([value, text]) => new Option(text, value))": "the ways to give classes",
     "Array.from({ length: state.recipe?.model.components ?? MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1)))": "numbers of components",
@@ -137,6 +135,10 @@ const SHORT = {
   "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
+  "curation.js": {
+    summary: "the parts of a sentence",
+    'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
+  },
   "log-entries.js": { a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends" },
   "log-views.js": {
     parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence",

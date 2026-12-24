@@ -38,6 +38,7 @@ const ASSETS = [
   "records.js",
   "locked-model.js",
   "log-views.js",
+  "curation.js",
   "analysis.js",
   "fit-core.js",
   "batches.js",

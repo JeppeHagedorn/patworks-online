@@ -6,10 +6,11 @@ import { curationRecords, info, outdated, result, state, study, studyRecords } f
 import { SUMMARY_HOW, baseKeyOf, copiedSize, fullKeyOf, isOwn, lockedHere, mergeLogs, nextSeq, orderOf, provenanceText, readRaw, replayCuration, sameModelKey, secret, shortTime, signEntry } from "./log-entries.js";
 import { ELSEWHERE, NO_LOCKS, combine, failedWrites, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, isElsewhere, owedBlind, owedHides, owedKept, putRefusedForSpace, putRoomWanted, readRecord, refusedForSpace, roomWanted, saveNow, settleBlind, storageSituation, unstored, updateOutdated, withBlindState, withStudyLock, writeMerged, writeRecord } from "./records.js";
 import { HELD_SHOWN, WHY_LONGEST, heldText, holding, keepWaiting, lockAmong, shownEntries, testHidden } from "./locked-model.js";
+import { curationKey, curationLogText, curationStatus, followLog, notStored, updateCuration } from "./curation.js";
 
 /** What this module uses of the page; app.js hands it over before it starts. (Only what never changes: see page-state.js.) */
-let $, capital, compute, csvCell, curationKey, curationLogText, curationStatus, download, familySeen, followLog, notStored, readNotes, saveAnalysis, slug, splitSubject, updateCuration;
-export const connectLogViews = (page) => ({ $, capital, compute, csvCell, curationKey, curationLogText, curationStatus, download, familySeen, followLog, notStored, readNotes, saveAnalysis, slug, splitSubject, updateCuration } = page);
+let $, capital, compute, csvCell, download, familySeen, readNotes, saveAnalysis, slug, splitSubject;
+export const connectLogViews = (page) => ({ $, capital, compute, csvCell, download, familySeen, readNotes, saveAnalysis, slug, splitSubject } = page);
 
 export const kB = (characters) => `${Math.max(1, Math.round((2 * characters) / 1000))} kB`;
 const studyName = (studyKey, name = null) => (studyKey === info().key ? info().name : name ?? (studyKey === "beer" ? "beer" : `another study (${studyKey})`));
