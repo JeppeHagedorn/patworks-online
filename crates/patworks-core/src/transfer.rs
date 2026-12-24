@@ -26,6 +26,7 @@
 //! its `Storage` option, which changes nothing but the memory used (and the
 //! summation order: rounding only).
 
+use crate::columns::constant_columns;
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
 use crate::pls::Pls;
@@ -400,6 +401,14 @@ impl Transfer {
         let (target_std, source_std) = if with_std {
             let mut ts = population_std(secondary);
             let mut ss = population_std(primary);
+            // The computed deviation of repeated decimals is about eps, not 0.
+            for (sd, block) in [(&mut ts, secondary), (&mut ss, primary)] {
+                for (s, constant) in sd.iter_mut().zip(constant_columns(block)) {
+                    if constant {
+                        *s = 0.0;
+                    }
+                }
+            }
             if ts.contains(&0.0) {
                 warnings.push(
                     "Constant target-variable standard deviations are set to one. (patworks:adaptation:ConstantTarget)"

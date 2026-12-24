@@ -10378,15 +10378,18 @@ export class PcrModel {
     }
     /**
      * Give `program` the limits of the calibration rows `x` and
-     * the verification columns of `probes` (both model input).
+     * the verification columns of `probes` (both model input); T2
+     * and Q as `percentile` of those rows, or else the limits of a
+     * new sample.
      * @param {ExportProgram} program
      * @param {Float64Array} x
      * @param {number} rows
      * @param {number} confidence
+     * @param {boolean} percentile
      * @param {Float64Array} probes
      * @param {number} probe_rows
      */
-    exportDomain(program, x, rows, confidence, probes, probe_rows) {
+    exportDomain(program, x, rows, confidence, percentile, probes, probe_rows) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             _assertClass(program, ExportProgram);
@@ -10394,7 +10397,7 @@ export class PcrModel {
             const len0 = WASM_VECTOR_LEN;
             const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_0);
             const len1 = WASM_VECTOR_LEN;
-            wasm.pcrmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, ptr1, len1, probe_rows);
+            wasm.pcrmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, percentile, ptr1, len1, probe_rows);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             if (r1) {
@@ -11691,15 +11694,18 @@ export class PlsModel {
     }
     /**
      * Give `program` the limits of the calibration rows `x` and
-     * the verification columns of `probes` (both model input).
+     * the verification columns of `probes` (both model input); T2
+     * and Q as `percentile` of those rows, or else the limits of a
+     * new sample.
      * @param {ExportProgram} program
      * @param {Float64Array} x
      * @param {number} rows
      * @param {number} confidence
+     * @param {boolean} percentile
      * @param {Float64Array} probes
      * @param {number} probe_rows
      */
-    exportDomain(program, x, rows, confidence, probes, probe_rows) {
+    exportDomain(program, x, rows, confidence, percentile, probes, probe_rows) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             _assertClass(program, ExportProgram);
@@ -11707,7 +11713,7 @@ export class PlsModel {
             const len0 = WASM_VECTOR_LEN;
             const ptr1 = passArrayF64ToWasm0(probes, wasm.__wbindgen_export_0);
             const len1 = WASM_VECTOR_LEN;
-            wasm.plsmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, ptr1, len1, probe_rows);
+            wasm.plsmodel_exportDomain(retptr, this.__wbg_ptr, program.__wbg_ptr, ptr0, len0, rows, confidence, percentile, ptr1, len1, probe_rows);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             if (r1) {

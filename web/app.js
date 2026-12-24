@@ -1,7 +1,10 @@
 // PATworks Online: page logic. Numerical work happens in analysis.js, which
 // calls the WebAssembly module; this file owns the controls, the linked
 // charts, the selected beer, the tables and the code panel. patworks.js is
-// the public API the code panel writes against.
+// the public API the code panel writes against. What the parts of the page
+// share is in page-state.js; the logs are in log-entries.js (their entries) and
+// records.js (their storage), and what is drawn of them in log-views.js; the
+// models shown or locked in locked-model.js, exclusions in curation.js.
 
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
@@ -20,6 +23,12 @@ import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
+import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
+import { COPIED_BUDGET, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
+import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
+import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, testHidden } from "./locked-model.js";
+import { ask, blindLogText, connectLogViews, kB, logCsv, removeCopiedEntries, showStorageWarning, sizeOf, summaryGain, updateBlind } from "./log-views.js";
+import { NOT_STORED, OUTDATED, checkInvariant, checkShownModel, cleanExcluded, connectCuration, curationEntries, curationKey, curationLogText, curationStatus, decidedHere, decisionModel, excludeRange, excludeSample, excludedIdsOf, exclusionOf, focusLater, followLog, followStorage, invariantChecks, loadCuration, modelFollowsLog, notStored, putRefusedInSplit, putRequestedCuration, putStorageChangedWhileOpening, quoted, refusedInSplit, requestedCuration, restoreSample, setOptions, storageChangedWhileOpening, testSeen, updateCuration } from "./curation.js";
 
 const MAX_COMPONENTS = 10;
 const PCA_COMPONENTS = 6;
@@ -28,53 +37,11 @@ const CV_LABELS = { venetian: "venetian blinds", contiguous: "contiguous blocks"
 
 const $ = (id) => document.getElementById(id);
 
-const state = {
-  preprocess: "snv",
-  recipe: null, // steps that the controls cannot show, in the place of the preprocessing (which then keeps what the hidden controls have) and of the model's options: see chainOf
-  model: "pls", // the model: "pls" or "pcr" (regression), "plsda" (classification; analysis.js MODELS)
-  classes: null, // PLS-DA's class definition: null, "column" or "cut:a,b,..." (analysis.js parseClasses)
-  from: 400,
-  to: 2250,
-  cvMethod: "venetian",
-  folds: 5,
-  seed: 7201,
-  lv: "auto",
-  pcX: 1,
-  pcY: 2,
-  view: "raw",
-  showTest: true,
-  selected: null, // { set: "cal" | "test", index }: follows one beer through every plot
-  // Blind mode: test outcomes stay hidden until the model is locked. Every
-  // model whose test results were then seen is logged in `exposures`, which
-  // survives "Blind again", reloads and further edits.
-  blind: false,
-  revealed: false,
-  exposures: [], // { at, how: "locked" | "seen after locking" | "blind mode switched off", model, key }
-  audit: false, // true from the first time blind mode is switched on: from then on every exposure is logged
-  script: "", // the script cell's text
-  // Curation, kept per study: calibration samples left out of the model
-  // (predicted as new samples) and variable ranges left out after the
-  // preprocessing, with a log of every decision that only grows.
-  excluded: [], // { id, reason, at }
-  excludedRanges: [], // [low, high] in axis units, inclusive
-  curationLog: [], // { at, action, id | range, reason, testSeen }
-  dragMode: "window", // what a drag across the spectra does: "window" | "exclude"
-  // A study with batches (see the batches section); unused by any other.
-  batchSource: "column", // the batches in use: "column" (the study's: its file's column, or those given in their place), or "none" (set aside: designs and scores by row)
-  batchWhole: true, // keep batches whole in the cross-validation
-  batchUnit: "batch", // the error's unit: "batch", "row" or "mean" (batches.js BATCH_UNITS)
-  batchReason: null, // { text, for }: why a design may split batches, and the design it was typed for
-  batchUnitOf: null, // the older design by row (designSignature) that brought "row" as its unit; null: the unit is the default, or a person's choice
-};
-
-let study = null;
-let result = null;
 let hover = null; // { set: "cal" | "test", index, column? }
 let hoverLv = null;
 let hoverCoef = null;
 let extractRange = [0, 1];
 let buildId = "";
-let studyDataset = null; // the same study as a patworks.js Dataset, for the recipe
 const charts = {};
 let diagnosticsCard = null; // the Sample diagnostics card (diagnostics-card.js)
 
@@ -90,15 +57,12 @@ const setName = (set) => (set === "cal" ? "Calibration" : "Test");
 // Stable ids: role letter and one-based source row (the source has no names).
 const idOf = (set, index) => study[set].ids[index];
 const beerName = (set, index) => `${setName(set)} ${study.info.noun} ${idOf(set, index)}`;
-// The study on screen: the bundled beer, or spectra opened from a file.
-const info = () => study.info;
 const U = () => study.info.unit;
 const withUnit = (value) => (U() ? `${value} ${U()}` : String(value));
 const inUnit = (label) => (U() ? `${label} (${U()})` : label);
 const axisValue = (value) => (study.info.axisUnit ? `${value} ${study.info.axisUnit}` : String(value));
 const axisRange = (from, to) => `${from}–${to}${study.info.axisUnit ? ` ${study.info.axisUnit}` : ""}`;
 const capital = capitalised;
-const hasTest = () => study.test.y.length > 0;
 /** The intensity plotted in the model view for a preprocessing token: what the last step of the chain gives. */
 function processedSignal(token) {
   const parsed = parsePreprocess(token);
@@ -268,20 +232,6 @@ const csvCell = (value) => {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 const sameBeer = (a, b) => Boolean(a && b && a.set === b.set && a.index === b.index);
-// A locked study can open with a model whose test results were not seen here (openShownModel). From then until a lock,
-// a model shows its test results only if this browser's log says that they were seen. The record knows nothing of it.
-let holding = false;
-/** While that lasts: are the test results of the model with this key held back? (Also of one no longer on screen, that a card still shows a result of.) */
-const isHeldBack = (key) => holding && state.blind && !shownModel(key);
-let heldFor = []; // [result, log, answer]
-function heldBack() {
-  if (!holding || !state.blind) return false;
-  if (!result) return true;
-  if (heldFor[0] !== result || heldFor[1] !== state.exposures) heldFor = [result, state.exposures, isHeldBack(modelKey())];
-  return heldFor[2];
-}
-// An outdated page (a newer build runs in another tab) shows no test results: it could not log them.
-const testHidden = () => outdated || (state.blind && !state.revealed) || heldBack();
 /** Session snapshot (hot reload): the state, and which study it belongs to. (Of a file, the settings that its batches or its locked model replaced, not theirs: the page starts with beer.) */
 const snapshot = () => window.claude?.hot?.snapshot?.(() => ({ ...state, ...(info().bundled && !info().batches ? {} : settingsBefore()), keptCount, studyKey: study?.info?.key ?? "beer" }));
 /**
@@ -469,579 +419,6 @@ function outcomeRange() {
   return extent(testHidden() ? [study.cal.y] : [study.cal.y, study.test.y]);
 }
 
-const EXPOSURE_KINDS = new Set([
-  "locked",
-  "seen after locking",
-  "seen without locking",
-  "blind mode switched off",
-  "script run while blind (a script can read test results)",
-  "shown by opening a saved analysis",
-  // Curation decided once test results had been seen (shown now, or earlier).
-  "sample excluded after test results were seen",
-  "sample restored after test results were seen",
-  "variables excluded after test results were seen",
-  "variables restored after test results were seen",
-  // A summary of earlier entries, which are kept in full in a saved analysis
-  // (this study, Save analysis) or a downloaded log file (another study).
-  "earlier entries summarised (kept in full in a saved analysis)",
-  "earlier entries summarised (kept in full in a downloaded log file)",
-  // A calibration/test split chosen (or left) in the page once test results
-  // of the file had been seen; only in a split's own record (see the split section).
-  "split changed after test results were seen",
-]);
-const SUMMARY_HOW = "earlier entries summarised (kept in full in a saved analysis)";
-const SUMMARY_KINDS = new Set([SUMMARY_HOW, "earlier entries summarised (kept in full in a downloaded log file)"]);
-/** Did this browser lock (an own "locked" entry, or a summary that says so)? */
-const lockedHere = (log = state.exposures) => log.some((e) => isOwn(e) && (e.how === "locked" || (SUMMARY_KINDS.has(e.how) && e.key.startsWith("summary|locked|"))));
-// A file's entries dated more than this ahead of this device's clock are
-// marked so (a colleague's clock may run fast); they are taken all the same.
-const FUTURE_SLACK_MS = 24 * 3600 * 1000;
-// Ids up to this length are logged (and so can be excluded).
-const MAX_ID = 300;
-// Copied entries (from saved analyses) this browser keeps per study, in
-// characters of storage; a file that would go beyond is refused. Its own
-// entries have no limit.
-const COPIED_BUDGET = 500000;
-
-// ------------------------------------------------------------ entry integrity
-//
-// Every entry this browser records is signed: HMAC-SHA256 under a secret of
-// 32 random bytes kept in this browser's storage and never written into any
-// file. An entry that a file brings back counts as this browser's own only
-// if its signature verifies; any edit, or an entry made elsewhere, is a
-// copied entry, and copied entries never decide what is excluded, the order
-// of entries, whether test results were seen, or what this browser logs.
-let secretBytes = null;
-/**
- * This browser's secret, or null. With `create`, one is made and stored if
- * there is none; if it cannot be stored, none is used (an entry signed with
- * a key no later page has would never verify again).
- */
-function secret({ create = false } = {}) {
-  if (secretBytes) return secretBytes;
-  const stored = readRaw("patworks-online:secret");
-  if (/^[0-9a-f]{64}$/.test(stored ?? "")) {
-    secretBytes = Uint8Array.from(stored.match(/../g), (h) => parseInt(h, 16));
-    return secretBytes;
-  }
-  if (!create) return null;
-  const fresh = hexOf(crypto.getRandomValues(new Uint8Array(32)));
-  try {
-    localStorage.setItem("patworks-online:secret", fresh);
-  } catch {
-    return null;
-  }
-  secretBytes = Uint8Array.from(fresh.match(/../g), (h) => parseInt(h, 16));
-  return secretBytes;
-}
-
-/** HMAC-SHA256 (RFC 2104) of a text under a key, in hex. */
-function hmacHex(text, keyBytes) {
-  const key = new Uint8Array(64);
-  key.set(keyBytes);
-  const message = new TextEncoder().encode(text);
-  const inner = new Uint8Array(64 + message.length);
-  for (let i = 0; i < 64; i++) inner[i] = key[i] ^ 0x36;
-  inner.set(message, 64);
-  const outer = new Uint8Array(96);
-  for (let i = 0; i < 64; i++) outer[i] = key[i] ^ 0x5c;
-  outer.set(sha256Sync(inner), 64);
-  return hexOf(sha256Sync(outer));
-}
-
-/** What a signature covers: the study and every field that means something, in a fixed order. */
-const canonical = (entry, studyKey) =>
-  JSON.stringify(
-    entry.how !== undefined
-      ? ["exposure", studyKey, entry.at, entry.seq ?? null, entry.how, entry.model, entry.key]
-      : entry.split !== undefined
-        ? // A split chosen in the page (its own tag: no other entry has these fields; see the split section).
-          ["split", studyKey, entry.at, entry.seq ?? null, entry.action, entry.reason, entry.testSeen, entry.file ?? null, entry.split, entry.to ?? null, entry.previewed ?? null, entry.chosenAgain ?? null]
-        : [
-          "curation", studyKey, entry.at, entry.seq ?? null, entry.action, entry.id ?? null, entry.range ?? null, entry.reason, entry.testSeen, entry.file ?? null,
-          entry.excluded ?? null, entry.ranges ?? null, entry.covers ?? null,
-        ],
-  );
-/**
- * A new entry of this browser, cleaned as it will be stored and then
- * signed (so it verifies again whenever it comes back); unsigned when no
- * secret can be stored. Null when it is malformed.
- */
-function signEntry(entry, { studyKey = info().key } = {}) {
-  const clean = entry.how !== undefined ? cleanEntry(entry) : cleanCurationEntry(entry);
-  if (!clean) return null;
-  const key = secret({ create: true });
-  if (!key) return clean;
-  const out = { ...clean, mac: hmacHex(canonical(clean, studyKey), key) };
-  cleaned.add(out);
-  return out;
-}
-/** Does an entry carry this browser's signature, for this study? */
-function verifies(entry, studyKey = info().key) {
-  const key = secret();
-  return Boolean(key) && typeof entry.mac === "string" && entry.mac === hmacHex(canonical(entry, studyKey), key);
-}
-
-const cleanTime = (at) => (typeof at === "string" && Number.isFinite(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : null);
-
-/**
- * Where a log entry came from, kept with it: `imported` names the saved
- * analysis it was copied from (absent: recorded in this browser), `conflict`
- * marks a copied entry whose time and subject match an entry this browser
- * holds but whose content differs, `ahead` one dated more than a day ahead
- * of this device's clock; `mac` is the signature of the browser that made it.
- */
-function withProvenance(clean, entry) {
-  // Any string marks a copied entry, even an empty one (a file without a name).
-  if (typeof entry.imported === "string" || entry.imported === true) clean.imported = (typeof entry.imported === "string" && cleanReason(entry.imported)) || "a file without a name";
-  if (clean.imported && entry.conflict === true) clean.conflict = true;
-  if (clean.imported && entry.ahead === true) clean.ahead = true;
-  if (Number.isSafeInteger(entry.seq) && entry.seq > 0) clean.seq = entry.seq;
-  if (typeof entry.mac === "string" && /^[0-9a-f]{64}$/.test(entry.mac)) clean.mac = entry.mac;
-  return clean;
-}
-
-/** Where an entry sorts: an own entry by its sequence number, a copied one (and an old own one) by its time. */
-const orderOf = (entry) => (entry.imported ? Date.parse(entry.at) : (entry.seq ?? Date.parse(entry.at)));
-const byOrder = (a, b) => orderOf(a) - orderOf(b) || a.at.localeCompare(b.at);
-const isOwn = (entry) => !entry.imported;
-
-/**
- * A sequence number for a new entry of this browser: after every own entry
- * it holds, even if the clock has gone back, so the exclusions replay in the
- * order the decisions were made. Copied entries never count.
- */
-function nextSeq(...logs) {
-  let held = 0;
-  for (const log of logs) for (const entry of log ?? []) if (isOwn(entry) && Number.isSafeInteger(orderOf(entry))) held = Math.max(held, orderOf(entry));
-  const next = Math.max(Date.now(), held + 1);
-  return Number.isSafeInteger(next) ? next : Date.now();
-}
-
-const dateFormat = new Intl.DateTimeFormat([], { dateStyle: "short", timeStyle: "short" });
-const shortTime = (iso) => (iso ? dateFormat.format(new Date(iso)) : "");
-
-const provenanceText = (entry) =>
-  entry.imported
-    ? ` (from ${entry.imported}` +
-      `${entry.mac ? "; recorded by another browser, or by this one before its storage was cleared, or changed since" : ""}` +
-      `${entry.ahead ? "; dated ahead of this device's clock" : ""}` +
-      `${entry.conflict ? "; differs from this browser's entry of the same time, which is kept" : ""})`
-    : "";
-
-/** A log entry as stored, or null when it is malformed. */
-function cleanEntry(entry) {
-  if (!entry || typeof entry !== "object") return null;
-  const at = cleanTime(entry.at);
-  const how = typeof entry.how === "string" && EXPOSURE_KINDS.has(entry.how) ? entry.how : null;
-  const model = typeof entry.model === "string" && entry.model.length <= 300 ? entry.model : null;
-  const key = typeof entry.key === "string" && entry.key.length <= 300 ? entry.key : "";
-  return at && how && model ? withProvenance({ at, how, model, key }, entry) : null;
-}
-
-/** Entries without where they came from: two copies of one record compare equal. */
-const contentKeys = new WeakMap();
-const contentOf = (entry) => {
-  let key = contentKeys.get(entry);
-  if (key === undefined) {
-    const { imported, conflict, ahead, ...rest } = entry;
-    key = JSON.stringify(rest);
-    contentKeys.set(entry, key);
-  }
-  return key;
-};
-const fullKeys = new WeakMap();
-const fullKeyOf = (entry) => {
-  let key = fullKeys.get(entry);
-  if (key === undefined) {
-    key = JSON.stringify(entry);
-    fullKeys.set(entry, key);
-  }
-  return key;
-};
-
-/**
- * Logs held in this browser (storage, other tabs, memory) merged: every
- * entry once, oldest first. Nothing is dropped. Entries already cleaned
- * (from this page) are not cleaned again.
- */
-const cleaned = new WeakSet();
-function mergeHeld(logs, clean) {
-  const byContent = new Map();
-  for (const log of logs) {
-    for (const raw of Array.isArray(log) ? log : []) {
-      let entry = raw;
-      if (!cleaned.has(raw)) {
-        entry = clean(raw);
-        if (!entry) continue;
-        cleaned.add(entry);
-      }
-      const key = fullKeyOf(entry);
-      if (!byContent.has(key)) byContent.set(key, entry);
-    }
-  }
-  return [...byContent.values()].sort(byOrder);
-}
-
-/** The union of exposure logs held in this browser, oldest first. */
-const mergeLogs = (...logs) => mergeHeld(logs, cleanEntry);
-
-/**
- * The signatures among a file's entries that verify as this browser's own
- * for the study on screen, found without blocking the page: entries whose
- * content is already held need no check, the rest are checked with
- * WebCrypto's HMAC (native, asynchronous), or in chunks that yield when it
- * is missing.
- */
-async function ownSignatures(incoming, clean, held) {
-  const key = secret();
-  const out = new Set();
-  if (!key || !Array.isArray(incoming)) return out;
-  const contents = new Set(held.map(contentOf));
-  const candidates = [];
-  for (const raw of incoming) {
-    if (!raw || typeof raw !== "object" || typeof raw.mac !== "string") continue;
-    const entry = clean({ ...raw, imported: undefined, conflict: undefined, ahead: undefined });
-    if (entry?.mac && !contents.has(contentOf(entry))) candidates.push(entry);
-  }
-  const studyKey = info().key;
-  let cryptoKey = null;
-  try {
-    cryptoKey = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  } catch {
-    cryptoKey = null;
-  }
-  const encoder = new TextEncoder();
-  for (let start = 0; start < candidates.length; start += 2000) {
-    const chunk = candidates.slice(start, start + 2000);
-    if (cryptoKey) {
-      const macs = await Promise.all(chunk.map((entry) => crypto.subtle.sign("HMAC", cryptoKey, encoder.encode(canonical(entry, studyKey)))));
-      chunk.forEach((entry, i) => hexOf(new Uint8Array(macs[i])) === entry.mac && out.add(entry.mac));
-    } else {
-      chunk.forEach((entry) => verifies(entry, studyKey) && out.add(entry.mac));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-  }
-  return out;
-}
-
-/**
- * Add a saved analysis's log to the log this browser holds. Held entries
- * never change. A file entry whose signature verifies under this browser's
- * secret is its own again (restored as it was recorded). Every other entry
- * is a copied entry, named after the file: added beside a held entry with
- * the same time and subject but other content (marked as a conflict),
- * marked when dated more than a day ahead of this device's clock. A log with
- * an entry this page cannot read is refused (`problem`).
- */
-function importLog(held, incoming, { clean, identity, from, what, ownMacs = null }) {
-  const out = held.slice();
-  const contents = new Set(held.map(contentOf));
-  const identities = new Set(held.filter(isOwn).map(identity));
-  const now = Date.now();
-  const added = [];
-  const covered = coveredUpTo(held);
-  if (incoming !== undefined && incoming !== null && !Array.isArray(incoming)) return { problem: `its ${what} is not a list` };
-  for (const raw of incoming ?? []) {
-    const entry = raw && typeof raw === "object" ? clean({ ...raw, imported: undefined, conflict: undefined, ahead: undefined }) : null;
-    if (!entry) return { problem: `its ${what} holds an entry this page cannot read` };
-    const content = contentOf(entry);
-    if (contents.has(content)) continue;
-    contents.add(content);
-    let kept;
-    if (ownMacs ? ownMacs.has(entry.mac) : verifies(entry)) {
-      // This browser's own; already summarised (not after its latest summary): kept in the file only.
-      if (orderOf(entry) <= covered) continue;
-      kept = entry;
-    } else {
-      const conflict = identities.has(identity(entry));
-      kept = { ...entry, imported: from, ...(conflict ? { conflict: true } : {}), ...(Date.parse(entry.at) > now + FUTURE_SLACK_MS ? { ahead: true } : {}) };
-    }
-    out.push(kept);
-    added.push(kept);
-  }
-  out.sort(byOrder);
-  return { log: out, added };
-}
-const exposureIdentity = (entry) => `${entry.at}|${entry.key}|${entry.how}`;
-const curationIdentity = (entry) => `${entry.at}|${entry.action}|${entry.id ?? entry.range?.join("-") ?? entry.covers?.seq ?? (entry.split ? splitDigest(entry.split.testIds) : undefined)}`;
-
-/** The sequence number up to which this browser's own entries of a log are summarised (0: none). */
-function coveredUpTo(log) {
-  let upTo = 0;
-  for (const entry of log) {
-    if (!isOwn(entry)) continue;
-    if (entry.action === "summary") upTo = Math.max(upTo, entry.covers.seq);
-    else if (SUMMARY_KINDS.has(entry.how)) upTo = Math.max(upTo, Number(/^summary\|\w+\|(\d+)\|/.exec(entry.key)?.[1] ?? 0));
-  }
-  return upTo;
-}
-
-/** Characters of storage the copied entries of these logs take. */
-const copiedSize = (...logs) => logs.reduce((total, log) => total + log.reduce((t, e) => t + (e.imported ? fullKeyOf(e).length + 1 : 0), 0), 0);
-
-// ------------------------------------------------------------ storage
-//
-// One stored record per study holds the blind state and both logs
-// (`…:logs:v3`), so that a decision, its curation entry and its blind-mode
-// entry, is one write: other tabs see all of it or none of it. Writes are
-// unions of what is stored and what the page holds. `generation` counts
-// deliberate removals (copied entries, or the whole record after saving):
-// a record of a newer generation replaces what a page holds instead of
-// being merged with it. Earlier builds' keys (`…:exposures`, the live
-// page's, and `…:exposures:v2`, `…:curation:v2`, `…:curation`) are read to
-// move their logs over; a tab of an earlier version left open writes
-// `…:exposures`, and entries it adds there are taken as this browser's own,
-// once each by time, model and kind.
-const recordKey = (studyKey) => `patworks-online:${studyKey}:logs:v4`;
-// The record format this page understands. A record (or another tab's
-// message) with a newer one means this page is an earlier build left open:
-// it stops writing and asks to be reloaded. Earlier builds of the record
-// (…:logs:v3, which an open tab of such a build may still write) are read,
-// never written: entries they add are taken, once each.
-// 5: records carry blindGen (see resolveBlind); a tab of an earlier build,
-// which would drop it and write its own stale blind state, takes itself as
-// outdated on reading one and stops writing. Records of schema 4 are read
-// as before (their blindGen counts as 0).
-const RECORD_SCHEMA = 5;
-// How far above RECORD_SCHEMA another tab's "build" message may be and still be taken as a newer build on its word (see the BroadcastChannel).
-const NEWER_SCHEMA_STEP = 3;
-// A split chosen in the page keeps its logs in a record one schema above the
-// files' (6; 5 before blindGen): entries a page of an earlier build cannot
-// read (it would drop them when it rewrote the record), so such a page,
-// finding one, takes itself as outdated and never writes over it (see the
-// split section).
-const schemaFor = (studyKey) => (isSplitKey(studyKey) ? 6 : RECORD_SCHEMA);
-// A summary in the previous build's record (…:logs:v3) is never taken as
-// this browser's own: its own entries replay from this build's summaries
-// only, so one written by a test build of other rules cannot set the
-// exclusions. It is kept as a copied entry (shown, never replayed).
-const PREVIOUS_BUILD = "an earlier test build of this page";
-function fromPreviousBuild(record) {
-  if (!record || typeof record !== "object") return null;
-  const mark = (entry, summary) => (entry && typeof entry === "object" && summary && entry.imported === undefined ? { ...entry, imported: PREVIOUS_BUILD } : entry);
-  return {
-    ...record,
-    exposures: Array.isArray(record.exposures) ? record.exposures.map((e) => mark(e, SUMMARY_KINDS.has(e?.how))) : record.exposures,
-    curation: Array.isArray(record.curation) ? record.curation.map((e) => mark(e, e?.action === "summary")) : record.curation,
-  };
-}
-let outdated = false;
-function markOutdated() {
-  if (outdated) return;
-  outdated = true;
-  const box = $("outdated");
-  if (box) box.hidden = false;
-  // Every other action could need a log entry this page may not write: the
-  // Reload bar (inside #app) stays, and Save analysis (it writes a file, not
-  // storage, and keeps entries the page could not store).
-  for (const element of document.querySelectorAll("#app > *, .file-actions > *")) if (element !== box && element.id !== "analysis-save") element.inert = true;
-  if (result) update();
-  // Entries already owed (results shown, a decision under way) are still stored.
-  if (holdingUnstored()) saveLogs();
-  updateOutdated();
-}
-/** Does this page hold own entries that are not stored? */
-const holdingUnstored = () => Boolean(study?.info) && (unstored || heldElsewhere.size > 0 || unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0);
-/** The outdated bar: Reload, and Save analysis first while entries of models shown here are only on this page. */
-function updateOutdated() {
-  if (!outdated || !study?.info) return;
-  $("outdated-save").hidden = !holdingUnstored();
-}
-const legacyKey = (studyKey, kind) => `patworks-online:${studyKey}:${kind}`;
-const generations = new Map(); // study key -> generation this page holds
-function readJson(key) {
-  try {
-    const value = JSON.parse(localStorage.getItem(key) ?? "null");
-    return value && typeof value === "object" ? value : null;
-  } catch {
-    return null;
-  }
-}
-const readRaw = (key) => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-
-const REVEALS = new Set(["locked", "blind mode switched off"]); // what a person does to see the test results
-const recordCache = new Map(); // study key -> { raw, legacy, record }
-/** The stored record of a study (this one by default): { generation, resetAt, audit, blind, revealed, exposures, curation }, or null. */
-function readRecord(studyKey = info().key, { fresh = false } = {}) {
-  // What this page last read or wrote stays valid until another tab writes
-  // (a storage event clears it): no re-reading of a large record per question.
-  const cached = recordCache.get(studyKey);
-  if (cached?.trusted && !fresh) return cached.record;
-  const raw = readRaw(recordKey(studyKey));
-  const legacyRaw = readRaw(legacyKey(studyKey, "exposures"));
-  const v3Raw = readRaw(legacyKey(studyKey, "logs:v3"));
-  const asideRaw = readRaw(asideKey(studyKey));
-  if (cached && cached.raw === raw && cached.legacy === legacyRaw && cached.v3 === v3Raw && cached.aside === asideRaw) {
-    cached.trusted = true;
-    return cached.record;
-  }
-  let parsed = null;
-  try {
-    parsed = JSON.parse(raw ?? "null");
-  } catch {
-    parsed = null;
-  }
-  const legacy = (() => {
-    try {
-      return JSON.parse(legacyRaw ?? "null");
-    } catch {
-      return null;
-    }
-  })();
-  let v3 = null;
-  try {
-    v3 = fromPreviousBuild(JSON.parse(v3Raw ?? "null"));
-  } catch {
-    v3 = null;
-  }
-  if (parsed && typeof parsed === "object" && Number.isSafeInteger(parsed.schema) && parsed.schema > schemaFor(studyKey)) markOutdated();
-  // Moved over from the record of the previous build when there is no current one.
-  const migrating = !(parsed && typeof parsed === "object");
-  if (migrating && v3 && typeof v3 === "object") parsed = v3;
-  let record = null;
-  if (parsed && typeof parsed === "object") {
-    record = {
-      name: typeof parsed.name === "string" ? parsed.name.slice(0, 200) : null,
-      generation: Number.isSafeInteger(parsed.generation) ? parsed.generation : 0,
-      version: Number.isSafeInteger(parsed.version) ? parsed.version : 0,
-      resetAt: cleanTime(parsed.resetAt),
-      // (The log runs once blind mode was on: a record that says blind without audit, as an earlier build could write, is read so.)
-      audit: parsed.audit === true || parsed.blind === true,
-      blind: parsed.blind === true,
-      revealed: parsed.revealed === true,
-      // Bumped by every write that changes blind or revealed (none before this build: 0).
-      blindGen: Number.isSafeInteger(parsed.blindGen) && parsed.blindGen >= 0 ? parsed.blindGen : 0,
-      // A record written by an earlier build has no blindGen (see resolveBlind).
-      hasBlindGen: Number.isSafeInteger(parsed.blindGen) && parsed.blindGen >= 0,
-      exposures: mergeLogs(parsed.exposures),
-      curation: mergeCurationLogs(parsed.curation),
-    };
-  } else {
-    const v2 = readJson(legacyKey(studyKey, "exposures:v2"));
-    const curations = [readJson(legacyKey(studyKey, "curation:v2"))?.log, readJson(legacyKey(studyKey, "curation"))?.log];
-    const base = v2 ?? legacy;
-    if (base || curations.some(Array.isArray)) {
-      record = { generation: 0, resetAt: null, audit: base?.audit === true || base?.blind === true, blind: base?.blind === true, revealed: base?.revealed === true, exposures: mergeLogs(v2?.exposures), curation: mergeCurationLogs(...curations) };
-    }
-  }
-  if (legacy && Array.isArray(legacy.exposures)) {
-    record ??= { generation: 0, resetAt: null, audit: legacy.audit === true || legacy.blind === true, blind: legacy.blind === true, revealed: legacy.revealed === true, exposures: [], curation: [] };
-    const known = new Set(record.exposures.map(exposureIdentity));
-    const resetAt = record.resetAt ?? "";
-    const fromLegacy = mergeLogs(legacy.exposures.map((e) => ({ at: e?.at, how: e?.how, model: e?.model, key: e?.key }))).filter((e) => !known.has(exposureIdentity(e)) && e.at > resetAt);
-    if (fromLegacy.length) record = { ...record, merged: true, exposures: mergeLogs(record.exposures, fromLegacy) };
-  }
-  // Entries a tab of the previous build adds to its record, and those an
-  // outdated tab of this build kept aside: taken once each, except own
-  // entries a summary already covers.
-  const extra = (log, clean, identity, held) => {
-    const known = new Set(held.map(identity));
-    const covered = coveredUpTo(held);
-    return (Array.isArray(log) ? log : []).map(clean).filter((e) => e && !known.has(identity(e)) && !(isOwn(e) && orderOf(e) <= covered) && e.at > (record.resetAt ?? ""));
-  };
-  let aside = null;
-  try {
-    aside = JSON.parse(asideRaw ?? "null");
-  } catch {
-    aside = null;
-  }
-  // (Kept aside before there was any record: a first Lock, say, whose write never got its lock. See keepUnstored.)
-  if (!record && [aside?.exposures, aside?.curation].some((log) => Array.isArray(log) && log.length)) {
-    record = { generation: 0, version: 0, resetAt: null, audit: true, blind: false, revealed: false, blindGen: 0, hasBlindGen: true, exposures: [], curation: [] };
-  }
-  for (const more of [v3 !== parsed ? v3 : null, aside]) {
-    if (!record || !more || typeof more !== "object") continue;
-    const moreExposures = extra(more.exposures, cleanEntry, exposureIdentity, record.exposures);
-    const moreCuration = extra(more.curation, cleanCurationEntry, curationIdentity, record.curation);
-    // Of a Lock, or blind mode off, only the entry was kept, not that blind mode was on before it: the study is hidden, as it
-    // is when the record says so itself, until Lock is pressed again. (A tab that still owes the change has it: resolveBlind.)
-    if (more === aside && !record.blind && moreExposures.some((e) => isOwn(e) && REVEALS.has(e.how))) record = { ...record, audit: true, blind: true, revealed: false };
-    if (moreExposures.length || moreCuration.length) record = { ...record, merged: true, exposures: mergeLogs(record.exposures, moreExposures), curation: mergeCurationLogs(record.curation, moreCuration) };
-  }
-  // Taken from an earlier build's keys: not yet in this build's record.
-  if (record && migrating) record = { ...record, merged: true };
-  recordCache.set(studyKey, { raw, legacy: legacyRaw, v3: v3Raw, aside: asideRaw, record, trusted: true });
-  rememberStored(studyKey, record);
-  return record;
-}
-// Entries this page has seen in storage, per study: an own entry not among
-// them has never been stored (storage was full), and survives a removal made
-// in another tab.
-const storedKeys = new Map();
-function rememberStored(studyKey, record) {
-  let set = storedKeys.get(studyKey);
-  if (!set) storedKeys.set(studyKey, (set = new Set()));
-  for (const entry of record?.exposures ?? []) set.add(fullKeyOf(entry));
-  for (const entry of record?.curation ?? []) set.add(fullKeyOf(entry));
-}
-const unstoredOwn = (log, studyKey = info().key) => log.filter((entry) => isOwn(entry) && !storedKeys.get(studyKey)?.has(fullKeyOf(entry)));
-
-const readStore = (studyKey) => readRecord(studyKey);
-
-/** What this page holds for the study on screen, as a record. */
-const heldRecord = () => ({
-  generation: generations.get(info().key) ?? 0,
-  resetAt: null,
-  audit: state.audit,
-  blind: state.blind,
-  revealed: state.revealed,
-  exposures: state.exposures,
-  curation: state.curationLog,
-});
-
-/**
- * The stored record and the page's combined: a union, with the page's
- * blind state (or the stored one, `storedBlind`). A stored record of a newer
- * generation (a removal or summary made in another tab) replaces the page's,
- * except the page's own entries that were never stored, which it adds.
- */
-function combine(stored, held, { storedBlind = false, studyKey = info().key } = {}) {
-  if (!stored) return held;
-  if (stored.generation > held.generation) {
-    return { ...stored, exposures: mergeLogs(stored.exposures, unstoredOwn(held.exposures, studyKey)), curation: mergeCurationLogs(stored.curation, unstoredOwn(held.curation, studyKey)) };
-  }
-  if (stored.generation < held.generation) return { ...held, version: stored.version, blindGen: stored.blindGen ?? 0, ...(storedBlind ? { blind: stored.blind, revealed: stored.revealed } : {}) };
-  const blind = storedBlind ? stored : held;
-  return {
-    generation: held.generation,
-    version: stored.version,
-    blindGen: stored.blindGen ?? 0,
-    resetAt: stored.resetAt,
-    audit: held.audit || stored.audit,
-    blind: blind.blind,
-    revealed: blind.revealed,
-    exposures: mergeLogs(stored.exposures, held.exposures),
-    curation: mergeCurationLogs(stored.curation, held.curation),
-  };
-}
-
-/** Make a stored record what this page holds. */
-function holdRecord(record) {
-  // The page shows the record's blind state with this page's owed changes (resolveBlind): another tab's Lock or Blind again is taken on.
-  showBlindState(resolveBlind(info().key, record));
-  generations.set(info().key, record.generation);
-  state.exposures = record.exposures;
-  const changed = state.curationLog !== record.curation;
-  state.curationLog = record.curation;
-  state.audit = state.audit || record.audit;
-  curationRecords.set(info().key, { log: record.curation.slice(), generation: record.generation });
-  rememberStored(info().key, record);
-  // The exclusions, and the model, follow the log at once (while a file is
-  // opened, it does so itself once its changes are stored).
-  // (With no model on screen too: the first one drawn is then fitted with them, see compute.)
-  if (changed && !holdWrites) {
-    followLog("taking the stored log");
-    modelFollowsLog();
-  }
-}
-
 /** Make the page's blind state `next` (from storage, with this page's owed changes); hiding clears what showed test outcomes. */
 function showBlindState(next) {
   const blind = hasTest() && next.blind;
@@ -1058,816 +435,6 @@ function showBlindState(next) {
   if (result && !holdWrites) queueMicrotask(() => whenReleased(() => result && update()));
 }
 
-/** The exclusions of the last fit asked for, to know whether the model on screen (or coming) follows the log. */
-let requestedCuration = null;
-const curationKey = (excluded, ranges) => JSON.stringify([excludedIdsOf(excluded ?? []), (ranges ?? []).map((r) => r.join("-")).sort()]);
-/** Refit when the exclusions in use differ from those of the model on screen (or the fit under way). */
-function modelFollowsLog() {
-  if (!result || holdWrites) return;
-  if (curationKey(state.excluded, state.excludedRanges) !== requestedCuration) compute();
-}
-
-/** Write a study's record (one setItem: other tabs see all of it or none); what is written is what this page then reads. */
-function writeRecord(record, studyKey = info().key) {
-  // An outdated page still stores the own entries it already owes (results
-  // shown, a decision under way), but never over a newer build's record:
-  // beside it, in the list a newer build takes in (keepAside).
-  if (outdated && newerRecordStored(studyKey)) {
-    const ok = keepAside(record, studyKey);
-    if (ok) rememberStored(studyKey, record);
-    return ok;
-  }
-  // (A split's record is named as such, so storage warnings tell it from its file's.)
-  const name = studyKey === info().key ? (info().recordName ?? info().name) : record.name ?? null;
-  const { hasBlindGen: _derived, ...plain } = record; // (derived on reading, never stored)
-  const raw = JSON.stringify({ v: 4, schema: schemaFor(studyKey), name, ...plain, ...(name ? { name } : {}) });
-  const ok = writeStore(recordKey(studyKey), raw, studyKey === info().key ? "logs" : `logs of ${studyKey}`, { raw: true });
-  if (ok) {
-    // (As readRecord would give it back: with hasBlindGen.)
-    const cached = { ...record, hasBlindGen: Number.isSafeInteger(record.blindGen) && record.blindGen >= 0 };
-    recordCache.set(studyKey, { raw, legacy: readRaw(legacyKey(studyKey, "exposures")), v3: readRaw(legacyKey(studyKey, "logs:v3")), aside: readRaw(asideKey(studyKey)), record: cached, trusted: true });
-    rememberStored(studyKey, record);
-  }
-  return ok;
-}
-
-// Own entries an outdated page could not write into a newer build's record:
-// kept beside it, under this build's format, for a newer build (and this
-// one) to take in as own, once each, like the entries of …:logs:v3.
-const asideKey = (studyKey) => `patworks-online:${studyKey}:held:v4`;
-function newerRecordStored(studyKey) {
-  try {
-    const schema = JSON.parse(readRaw(recordKey(studyKey)) ?? "null")?.schema;
-    return Number.isSafeInteger(schema) && schema > schemaFor(studyKey);
-  } catch {
-    return false;
-  }
-}
-function keepAside(record, studyKey) {
-  const aside = readJson(asideKey(studyKey)) ?? {};
-  const exposures = mergeLogs(aside.exposures, record.exposures.filter(isOwn));
-  const curation = mergeCurationLogs(aside.curation, record.curation.filter(isOwn));
-  return writeStore(asideKey(studyKey), JSON.stringify({ v: 4, schema: schemaFor(studyKey), exposures, curation }), "logs", { raw: true });
-}
-
-/**
- * Build a record from the stored one and write it, re-reading just before
- * the write: if another tab wrote meanwhile, build again from what it
- * wrote (a page never writes over a record it has not read). Returns the
- * record written, or null when it could not be stored.
- */
-function writeMerged(build, studyKey = info().key) {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const before = readRaw(recordKey(studyKey));
-    const stored = readRecord(studyKey, { fresh: true });
-    const owed = owedBlind.get(studyKey)?.length ?? 0;
-    const built = build(stored);
-    if (!built) return null;
-    // The blind state is decided here, for every write: the stored one with this page's owed changes (resolveBlind).
-    const next = withBlindState(studyKey, stored, built);
-    next.version = (stored?.version ?? 0) + 1;
-    if (readRaw(recordKey(studyKey)) !== before) continue;
-    if (!writeRecord(next, studyKey)) return null;
-    // (An outdated page beside a newer build's record stores only its entries, aside: its blind changes stay owed, and the page as it shows them.)
-    if (!(outdated && newerRecordStored(studyKey))) {
-      settleBlind(studyKey, owed);
-      forgetHiddenOnOpening(studyKey); // (the record says it itself now)
-    }
-    return next;
-  }
-  return null;
-}
-
-// Writes wait while a saved analysis is being opened: what it changes is
-// stored together, or not at all (openAnalysis).
-let holdWrites = false;
-// Entries this page holds that could not be stored (shown in the warning).
-let unstored = false;
-// A decision or file refused for want of storage (the warning stays until a write succeeds).
-let refusedForSpace = false;
-
-/** Is `next` what is stored already (same generation, entries and blind state)? */
-const sameAsStored = (stored, next) =>
-  Boolean(stored) &&
-  !stored.merged &&
-  stored.generation === next.generation &&
-  stored.exposures.length === next.exposures.length &&
-  stored.curation.length === next.curation.length &&
-  stored.blind === next.blind &&
-  stored.revealed === next.revealed &&
-  (stored.blindGen ?? 0) === (next.blindGen ?? 0) &&
-  stored.audit === next.audit;
-
-/**
- * Store the blind state and both logs: the stored record merged with what
- * the page holds, so another tab can add to them but never shorten them.
- * Nothing is written when storage holds it all already.
- */
-/**
- * Run `fn` (which reads, merges and writes a study's record) holding that
- * study's Web Lock, so no other tab of this browser reads or writes the
- * record meanwhile. Where Web Locks are missing the write still re-reads
- * the record just before writing (writeMerged).
- */
-async function withStudyLock(studyKey, fn) {
-  operations++;
-  refreshBusy();
-  try {
-    if (navigator.locks?.request) return await navigator.locks.request(`patworks-online:${studyKey}`, async () => fn());
-    return await fn();
-  } finally {
-    operations--;
-    refreshBusy();
-  }
-}
-
-/**
- * What a lock is waited for is decided for the study on screen before the
- * wait. If another one is on screen once the lock is held, nothing of it is
- * stored: every log is its own study's, and what the page holds is by then
- * the other study's. (A result shown or a Lock is stored all the same, from
- * what saveLogs took with it.)
- */
-const isElsewhere = (studyKey) => study?.info?.key !== studyKey;
-const ELSEWHERE = "another study was opened before it could be stored. Nothing changed.";
-
-/**
- * Without Web Locks a write can still race another tab's; a union of
- * entries survives that (the next write of either tab puts back what the
- * other lacks), a new generation (summary, removal of copied entries) does
- * not, so those are not offered then.
- */
-const hasLocks = () => Boolean(navigator.locks?.request);
-const NO_LOCKS = "This browser lacks Web Locks; summarising and removing copied entries are unavailable here (without them another tab's entries could be lost).";
-
-// ---- The blind state of a record, decided the same way everywhere.
-//
-// A blind change made in this page (Lock, blind mode on or off, Blind
-// again, ?blind=1) is owed to its study's record until a write of that
-// record has decided it (owedBlind, in the order made). Every write takes
-// the stored blind state and applies the owed changes in order:
-//   1. a change that hides (the target state is blind and not revealed)
-//      always applies, whatever was written since;
-//   2. a change that reveals (Lock, blind off) applies only if no other page
-//      changed the stored blind state since the change was made: the record's
-//      blindGen, bumped only by writes that change blind or revealed (never by
-//      log entries), is still the one the page knew then (a missing record or
-//      field counts as 0). This page's own earlier changes of the queue are
-//      applied in the same write, so they never cancel its later ones.
-// What the page shows follows the same rule (holdRecord, switchStudy,
-// recordHidden): remembered state never reveals what the store hides.
-// So in doubt the stored state is the more cautious one: a hide is never
-// lost (also one whose write failed: it stays owed), a reveal only when it
-// is the latest change of the blind state.
-const owedBlind = new Map(); // study key -> [{ target: { blind, revealed }, baseGen, baseVersion }]
-const isHiddenState = (s) => Boolean(s?.blind && !s?.revealed);
-/**
- * May an owed reveal still apply over `latest`? Only if no other page made a
- * blind change since it was made: blindGen is still its base. A record
- * without blindGen was written by an earlier build, which neither keeps nor
- * bumps it; then only if nobody wrote the record at all since (same version).
- */
-function revealStands(change, latest) {
-  if (!latest) return change.baseGen === 0;
-  if (!latest.hasBlindGen) return change.baseGen === 0 && latest.version === change.baseVersion;
-  return change.baseGen === latest.blindGen;
-}
-// The version of the page before this one stored a locked study that opened with another model as hidden, as Blind again
-// does, and beside it the newest own entry of that moment. The study counts as locked still, unless an entry since
-// then shows test results: then the person has hidden them afterwards. The key goes with the next write, or Blind again.
-const hiddenOnOpeningKey = (studyKey) => `patworks-online:${studyKey}:hidden-on-opening:v1`;
-function hiddenOnOpening(studyKey, record) {
-  const mark = readJson(hiddenOnOpeningKey(studyKey));
-  if (!mark || !(mark.seq === null || Number.isSafeInteger(mark.seq))) return false;
-  const seq = mark.seq ?? 0;
-  // (A summary may cover a later entry than that one: then no one can tell.)
-  return !record.exposures.some((e) => isOwn(e) && (SHOWN_HOW.has(e.how) ? (e.seq ?? 0) > seq : SUMMARY_KINDS.has(e.how) && !(Number(e.key.split("|")[2]) <= seq)));
-}
-function forgetHiddenOnOpening(studyKey) {
-  try {
-    localStorage.removeItem(hiddenOnOpeningKey(studyKey));
-  } catch {
-    // (no storage: nothing is kept there)
-  }
-}
-/** The blind state a record of `studyKey` holds: `latest` (stored; null: none, then `fallback`, the page's own) with the owed changes applied. */
-function resolveBlind(studyKey, latest, fallback = null) {
-  let state_ = latest ? { blind: latest.blind === true, revealed: latest.revealed === true } : { blind: fallback?.blind === true, revealed: fallback?.revealed === true };
-  if (isHiddenState(latest) && hiddenOnOpening(studyKey, latest)) state_.revealed = true;
-  for (const change of owedBlind.get(studyKey) ?? []) {
-    if (isHiddenState(change.target) || revealStands(change, latest)) state_ = { ...change.target };
-  }
-  return state_;
-}
-/**
- * `next` with the blind state resolveBlind gives, and blindGen bumped when
- * this write decides owed blind changes (even when the net state is the
- * stored one: a hide over a hidden record, an off and on that cancel) or
- * changes the stored state; a write of log entries alone keeps it. The
- * blind-mode log runs from the first of these on (audit), also when the
- * change is all that a reload left of it (flushOwedBlind, roomFreed).
- */
-function withBlindState(studyKey, stored, next) {
-  const resolved = resolveBlind(studyKey, stored, next);
-  const before = stored ? { blind: stored.blind === true, revealed: stored.revealed === true } : { blind: false, revealed: false };
-  const gen = stored?.blindGen ?? 0;
-  const decides = (owedBlind.get(studyKey)?.length ?? 0) > 0 || resolved.blind !== before.blind || resolved.revealed !== before.revealed;
-  if (decides || resolved.blind) next = { ...next, audit: true };
-  // A record without blindGen (an earlier build's) keeps it absent until this build writes a blind decision,
-  // so that the version rule of revealStands still applies to it after a write of log entries alone.
-  if (stored && !stored.hasBlindGen && !decides) return { ...next, ...resolved, blindGen: undefined };
-  return { ...next, ...resolved, blindGen: decides ? gen + 1 : gen };
-}
-/** The first `count` owed changes of a study are decided (its record was written, or already held their outcome). */
-function settleBlind(studyKey, count) {
-  const list = owedBlind.get(studyKey);
-  if (!list || !count) return;
-  list.splice(0, count);
-  if (!list.length) owedBlind.delete(studyKey);
-  keepOwedBlind();
-}
-/** Owe a study's record a blind change just made here: its target is the page's state now. Returns the entry. */
-function oweBlind(studyKey) {
-  const list = owedBlind.get(studyKey) ?? [];
-  const known = readRecord(studyKey, { fresh: true });
-  const entry = { target: { blind: state.blind, revealed: state.revealed }, baseGen: known?.blindGen ?? 0, baseVersion: known?.version ?? 0 };
-  if (isHiddenState(entry.target)) forgetHiddenOnOpening(studyKey);
-  list.push(entry);
-  owedBlind.set(studyKey, list);
-  keepOwedBlind();
-  return entry;
-}
-/** Forget an owed change that did not happen after all (a file whose opening was refused). */
-function dropOwedBlind(studyKey, entry) {
-  const list = owedBlind.get(studyKey);
-  const at = list?.indexOf(entry) ?? -1;
-  if (at < 0) return;
-  list.splice(at, 1);
-  if (!list.length) owedBlind.delete(studyKey);
-  keepOwedBlind();
-}
-// The owed changes are kept in this tab's sessionStorage too (a quota of its
-// own), so a hide whose write failed survives a reload of the tab; closing
-// the tab forgets them. When even that write fails, the page keeps them in
-// memory and the storage warning says that closing or reloading forgets them.
-const OWED_KEY = "patworks-online:owed-blind:v1";
-let owedKept = true;
-function keepOwedBlind() {
-  // Hides only: a reveal (Lock, blind off) lost on a reload is pressed again, safely; restored, it would come back
-  // without its log entry. A duplicated tab, which copies sessionStorage, can so only hide again.
-  const hides = [...owedBlind].map(([key, list]) => [key, list.filter((c) => isHiddenState(c.target))]).filter(([, list]) => list.length);
-  try {
-    if (hides.length) sessionStorage.setItem(OWED_KEY, JSON.stringify(Object.fromEntries(hides)));
-    else sessionStorage.removeItem(OWED_KEY);
-    owedKept = true;
-  } catch {
-    owedKept = false;
-  }
-}
-/** The owed changes a reload of this tab left in its sessionStorage (well-formed entries only). */
-function restoreOwedBlind() {
-  let raw = null;
-  try {
-    raw = JSON.parse(sessionStorage.getItem(OWED_KEY) ?? "null");
-  } catch {
-    raw = null;
-  }
-  if (!raw || typeof raw !== "object") return;
-  const int = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
-  for (const [key, list] of Object.entries(raw)) {
-    if (typeof key !== "string" || !Array.isArray(list)) continue;
-    const entries = list
-      .filter((e) => e && typeof e === "object" && e.target && typeof e.target === "object" && isHiddenState(e.target))
-      .map((e) => ({ target: { blind: e.target.blind === true, revealed: e.target.revealed === true }, baseGen: int(e.baseGen), baseVersion: int(e.baseVersion) }));
-    if (entries.length) owedBlind.set(key, entries);
-  }
-}
-/** Write the records this tab owes blind changes (after a reload): the one on screen as always, the others from what is stored. */
-function flushOwedBlind() {
-  for (const studyKey of [...owedBlind.keys()]) {
-    if (studyKey === study?.info?.key) saveLogs();
-    else {
-      withStudyLock(studyKey, () =>
-        writeMerged((latest) => latest ?? { generation: 0, resetAt: null, audit: true, blind: false, revealed: false, exposures: [], curation: [] }, studyKey),
-      );
-    }
-  }
-}
-/** Hides owed to records (their write failed so far), for the storage warning. */
-const owedHides = () =>
-  [...owedBlind.keys()].filter((key) => {
-    const stored = readRecord(key);
-    return isHiddenState(resolveBlind(key, stored, studyRecords.get(key))) && !isHiddenState(stored);
-  });
-restoreOwedBlind();
-/**
- * As the page is hidden or closed: own blind-mode entries whose write still
- * waits for a lock (another tab holds it) are kept beside their study's record,
- * which needs no lock: every tab, and the next start, take them in from there,
- * once each. The blind change itself is not kept: a Lock lost so is pressed again.
- */
-function keepUnstored() {
-  const logs = new Map([...studyRecords].map(([key, record]) => [key, record.exposures ?? []]));
-  if (study?.info) logs.set(info().key, state.exposures);
-  for (const [key, log] of logs) {
-    const own = unstoredOwn(log, key);
-    if (!own.length) continue;
-    const said = failedWrites.has(asideKey(key));
-    // (No room for them either: the storage warning is about the record, which is tried again.)
-    if (!keepAside({ exposures: own, curation: [] }, key) && !said) failedWrites.delete(asideKey(key));
-  }
-}
-
-/**
- * saveNow, in its turn. What is to be stored is taken when this is called:
- * if another study is on screen by the time the study's lock is held (a
- * switch right after a Lock, an exclusion or a result shown), that record
- * is still stored, under its own key (saveHeld), never dropped.
- * `blindChanged`: a change of the blind state was just made here; it is
- * owed to the record (oweBlind) until a write decides it.
- */
-function saveLogs({ blindChanged = false } = {}) {
-  if (blindChanged && study?.info) oweBlind(info().key);
-  if (holdWrites || !study?.info) return Promise.resolve(false);
-  const studyKey = info().key;
-  const capture = {
-    held: { ...heldRecord(), exposures: state.exposures.slice(), curation: state.curationLog.slice() },
-    name: info().recordName ?? info().name ?? null,
-  };
-  return withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, capture)));
-}
-
-// Records of studies no longer on screen that could not be stored (storage
-// full): study key -> the latest capture. Said in the storage warning (their
-// entries are only on this page), tried again before the page is hidden, and
-// forgotten once that study's record is stored. (Their blind changes stay
-// owed in owedBlind.)
-const heldElsewhere = new Map();
-
-/**
- * Store a study's record as this page held it when its write was asked for,
- * once another study is on screen: merged with what is stored (a union of
- * entries, as saveNow), under that study's key, with the blind state
- * resolveBlind decides (writeMerged). (Opening a saved analysis holds the
- * writes of the study it opens, not of one left before.) Call with that
- * study's lock held.
- */
-function saveHeld(studyKey, { held, name }) {
-  const build = (latest) => ({ ...combine(latest, held, { studyKey, storedBlind: true }), ...(name ? { name } : {}) });
-  const stored = readRecord(studyKey, { fresh: true });
-  const owed = owedBlind.get(studyKey)?.length ?? 0;
-  let done = !outdated && sameAsStored(stored, withBlindState(studyKey, stored, build(stored)));
-  if (done) settleBlind(studyKey, owed);
-  else done = Boolean(writeMerged(build, studyKey));
-  if (done) heldElsewhere.delete(studyKey);
-  else heldElsewhere.set(studyKey, { held, name });
-  showStorageWarning();
-  return done;
-}
-/** Try again to store the records of studies left whose write failed (in each one's lock). */
-function retryHeldElsewhere() {
-  for (const [studyKey, capture] of heldElsewhere) {
-    if (studyKey !== study?.info?.key) withStudyLock(studyKey, () => (study?.info?.key === studyKey ? saveNow() : saveHeld(studyKey, heldElsewhere.get(studyKey) ?? capture)));
-  }
-}
-
-function saveNow() {
-  if (holdWrites || !study?.info) return false;
-  // (Read afresh: the blind state is decided against what is stored now, not a cache a storage event has not yet cleared.)
-  const stored = readRecord(info().key, { fresh: true });
-  const owed = owedBlind.get(info().key)?.length ?? 0;
-  const candidate = withBlindState(info().key, stored, combine(stored, heldRecord(), { storedBlind: true }));
-  // (An outdated page always writes: what is stored may be a newer build's record.)
-  if (!outdated && sameAsStored(stored, candidate)) {
-    settleBlind(info().key, owed);
-    holdRecord(candidate);
-    unstored = false;
-    // All this page holds is stored: an earlier failed write of it no longer matters.
-    failedWrites.delete(recordKey(info().key));
-    heldElsewhere.delete(info().key);
-    showStorageWarning();
-    return true;
-  }
-  const next = writeMerged((latest) => combine(latest, heldRecord(), { storedBlind: true }));
-  if (next) {
-    holdRecord(next);
-    unstored = false;
-    heldElsewhere.delete(info().key);
-  } else unstored = unstoredOwn(state.exposures).length > 0 || unstoredOwn(state.curationLog).length > 0;
-  showStorageWarning();
-  snapshot();
-  return Boolean(next);
-}
-const saveExposures = saveLogs;
-
-/** commitNow, in its turn (a promise of true or false). */
-function commitLogs(entries) {
-  const studyKey = info().key;
-  // Started before the page turned outdated, it is completed: its entries are owed.
-  return withStudyLock(studyKey, () => {
-    if (isElsewhere(studyKey)) return false;
-    const resolved = typeof entries === "function" ? entries() : entries;
-    return resolved ? commitNow(resolved) : false;
-  });
-}
-
-/**
- * Store new entries together with what is held, in one write; only once
- * stored do they enter the page's logs. False: not stored (the warning says
- * why), and nothing changed. Call with the study's lock held.
- */
-function commitNow({ curation = [], exposures = [], audit = state.audit, blind = null }) {
-  const next = writeMerged((stored) => {
-    const base = combine(stored, heldRecord());
-    return {
-      ...base,
-      audit: audit || base.audit,
-      ...(blind ?? {}),
-      exposures: exposures.length ? mergeLogs(base.exposures, exposures) : base.exposures,
-      curation: curation.length ? mergeCurationLogs(base.curation, curation) : base.curation,
-    };
-  });
-  if (!next) {
-    refusedForSpace = true;
-    showStorageWarning();
-    return false;
-  }
-  holdRecord(next);
-  refusedForSpace = false;
-  unstored = false;
-  showStorageWarning();
-  snapshot();
-  return true;
-}
-
-/**
- * Write one stored record. A write that fails (storage full, or none in
- * this browsing mode) is said plainly and stays said until a later write of
- * that record succeeds.
- */
-const failedWrites = new Map(); // storage key -> what it holds
-function writeStore(key, value, what, { raw = false } = {}) {
-  try {
-    localStorage.setItem(key, raw ? value : JSON.stringify(value));
-    failedWrites.delete(key);
-    return true;
-  } catch {
-    failedWrites.set(key, what);
-    return false;
-  }
-}
-
-/** Bytes in words: "7.9 MB", "640 kB". */
-const megabytes = (bytes) => (bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`);
-// A file refused for want of room (its name): the warning then offers what makes room.
-let roomWanted = null;
-
-// This site's storage: the page's own records and everything else on the
-// same address (other project pages of one github.io account share it).
-const QUOTA_CHARS = 5242880; // what Chromium and Safari give an origin's localStorage
-function storageSituation() {
-  let total = 0;
-  let ours = 0;
-  const studies = [];
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i) ?? "";
-      const value = localStorage.getItem(key) ?? "";
-      const size = key.length + value.length;
-      total += size;
-      if (key.startsWith("patworks-online:")) ours += size;
-      const match = /^patworks-online:(.+):logs:v4$/.exec(key);
-      if (match) studies.push({ study: match[1], key, size, name: /"name":"((?:[^"\\]|\\.){1,200})"/.exec(value.slice(0, 600))?.[1] ?? null });
-    }
-  } catch {
-    // no storage
-  }
-  return { total, ours, others: total - ours, studies: studies.sort((a, b) => b.size - a.size) };
-}
-const kB = (characters) => `${Math.max(1, Math.round((2 * characters) / 1000))} kB`;
-const studyName = (studyKey, name = null) => (studyKey === info().key ? info().name : name ?? (studyKey === "beer" ? "beer" : `another study (${studyKey})`));
-const sizeOf = (log) => log.reduce((t, e) => t + fullKeyOf(e).length + 1, 0);
-// What a summary of a record frees: its own entries less the summaries that
-// replace them (about 260 and 340 characters, and the exclusions kept).
-const summaryGain = (record) => {
-  const ownCuration = (record?.curation ?? []).filter(isOwn);
-  const kept = JSON.stringify(replayCuration(ownCuration, null)).length;
-  const ownBlind = (record?.exposures ?? []).filter(isOwn);
-  return sizeOf(ownBlind) + sizeOf(ownCuration) - (260 + kept) - (ownBlind.length ? 340 : 0);
-};
-
-let warningWaits = false;
-function showStorageWarning() {
-  if (isPressed()) {
-    if (!warningWaits) whenReleased(() => ((warningWaits = false), showStorageWarning()));
-    warningWaits = true;
-    return;
-  }
-  updateOutdated();
-  const box = $("storage-warning");
-  if (!box) return;
-  const full = failedWrites.size > 0 || refusedForSpace || unstored || heldElsewhere.size > 0;
-  const show = full || roomWanted !== null;
-  box.hidden = !show;
-  if (!show) return;
-  const strong = document.createElement("strong");
-  strong.textContent = full
-    ? "This browser's storage for this site is full (or unavailable), so this page's blind-mode and curation logs could not be stored."
-    : `There is not room in this browser's storage for this site to open ${roomWanted}.`;
-  const site = storageSituation();
-  const own = site.studies.find((u) => u.study === info().key);
-  const others = site.studies.filter((u) => u.study !== info().key);
-  const copied = copiedSize(state.exposures, state.curationLog);
-  const held = { exposures: state.exposures, curation: state.curationLog };
-  const parts = [
-    strong,
-    !full
-      ? " Nothing was changed."
-      : unstored
-        ? " Entries of models shown since are only on this page, and a reload would lose them; Save analysis keeps them (the file holds both logs and the exclusions)."
-        : heldElsewhere.size
-          ? ""
-          : " Nothing was lost: what could not be stored was refused.",
-    // A hide that could not be stored yet: this tab keeps it (sessionStorage, across a reload), until a write stores it.
-    full && owedHides().length
-      ? ` ${owedHides().map((key) => capital(studyName(key, studyRecords.get(key)?.name ?? null))).join(", ")}: the test set is kept hidden in this tab, but that is not stored yet${owedKept ? "; a reload keeps it, closing the tab forgets it" : ", and closing or reloading the tab forgets it"}.`
-      : "",
-    // Entries of a study left (a Lock, then another file at once) that could not be stored.
-    full && heldElsewhere.size
-      ? ` Entries of ${[...heldElsewhere].map(([key, c]) => studyName(key, c.name)).join(", ")}, which this page left, are only on this page, and closing or reloading it would lose them: go back to ${heldElsewhere.size > 1 ? "each" : "it"} (stored then, once there is room) and Save analysis there.`
-      : "",
-    full ? " Until there is room, exclusions and restores, and opening a saved analysis that would change the curation or add to the logs, are refused." : "",
-    ` This site's storage holds ${kB(site.total)}: this study's logs ${own ? kB(own.size) : "nothing yet"}${copied ? ` (${kB(copied)} of them copied from saved analyses)` : ""}` +
-      `${others.length ? `, other studies' logs ${others.slice(0, 4).map((u) => `${studyName(u.study, u.name)} ${kB(u.size)}`).join(", ")}` : ""}` +
-      `, and ${kB(site.others)} that other pages on the same address keep.`,
-  ];
-  const actions = document.createElement("span");
-  actions.className = "storage-actions";
-  const button = (label, action) => {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.textContent = label;
-    element.addEventListener("click", action);
-    actions.append(element);
-  };
-  // Only what frees this site's storage, and only with Web Locks (see hasLocks).
-  if (hasLocks()) {
-    if (summaryGain(held) > 500) button(`Save analysis, then summarise this study's logs (frees about ${kB(summaryGain(held))})`, compactLogs);
-    if (copied) button(`Remove copied entries (${kB(copied)})`, removeCopiedEntries);
-    for (const other of others.slice(0, 4)) {
-      const record = readRecord(other.study);
-      if (summaryGain(record) > 500) button(`Save the history of ${studyName(other.study, other.name)}, then summarise its logs (frees about ${kB(summaryGain(record))})`, () => summariseOtherStudy(other));
-    }
-  }
-  if (!hasLocks()) {
-    parts.push(` ${NO_LOCKS} Save analysis keeps the record; clearing this site's data in the browser's settings (after saving) frees room.`);
-  } else if (site.others > site.ours) {
-    parts.push(
-      ` Most of it is kept by other pages on this address (such as other project pages on the same github.io account), which this page cannot free: after Save analysis, clear this site's data in the browser's settings, or use this page from another address.`,
-    );
-  } else if (!actions.children.length) {
-    parts.push(" Nothing this page keeps can be made smaller: Save analysis keeps the record; clearing this site's data in the browser's settings (after saving) frees it all.");
-  }
-  if (actions.children.length) parts.push(" To make room:");
-  box.replaceChildren(...parts, actions);
-}
-
-/** An in-page question (no blocking dialog: other tabs' writes keep arriving meanwhile). Resolves true or false. */
-function ask(text, yes = "Yes", no = "Cancel") {
-  const dialog = $("ask");
-  $("ask-text").textContent = text;
-  $("ask-yes").textContent = yes;
-  $("ask-no").textContent = no;
-  return new Promise((resolve) => {
-    const done = (answer) => {
-      $("ask-yes").onclick = null;
-      $("ask-no").onclick = null;
-      dialog.oncancel = null;
-      if (dialog.open) dialog.close();
-      resolve(answer);
-    };
-    $("ask-yes").onclick = () => done(true);
-    $("ask-no").onclick = () => done(false);
-    dialog.oncancel = (event) => {
-      event.preventDefault();
-      done(false);
-    };
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    $("ask-no").focus();
-  });
-}
-
-/** After a remedy freed room: store what the page held only in memory, and say so truthfully. */
-function roomFreed(message) {
-  refusedForSpace = false;
-  roomWanted = null;
-  saveNow();
-  // Writes of other studies that failed earlier (this page's memory of them): again, now.
-  for (const key of [...failedWrites.keys()]) {
-    const studyKey = /^patworks-online:(.+):logs:v4$/.exec(key)?.[1];
-    if (!studyKey || studyKey === info().key) continue;
-    const memory = studyRecords.get(studyKey);
-    const stored = readRecord(studyKey, { fresh: true });
-    if (!memory?.exposures?.length) {
-      failedWrites.delete(key);
-      continue;
-    }
-    // (Lock-free, as before; the blind state is decided as for every write.)
-    const base = { ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: memory.blind === true, revealed: memory.revealed === true, curation: [] }), exposures: mergeLogs(stored?.exposures, memory.exposures), version: (stored?.version ?? 0) + 1 };
-    const owed = owedBlind.get(studyKey)?.length ?? 0;
-    if (writeRecord(withBlindState(studyKey, stored, base), studyKey)) settleBlind(studyKey, owed);
-  }
-  keepWaiting(); // (last: what the logs need of the room is theirs)
-  showStorageWarning();
-  updateBlind();
-  curationStatus(message);
-}
-
-/** Remove the copied entries of this study from storage (they stay in their files): a new generation. */
-async function removeCopiedEntries() {
-  const copied = copiedSize(state.exposures, state.curationLog);
-  if (!copied || !hasLocks() || outdated) return;
-  const studyKey = info().key; // (the one the question names)
-  if (!(await ask(`Remove the ${kB(copied)} of entries copied from saved analyses from this browser's logs for ${info().name}? They stay in the files they came from; this browser's own entries are kept.`, "Remove copied entries"))) return;
-  const done = await withStudyLock(studyKey, () => {
-    if (isElsewhere(studyKey) || outdated) return false;
-    // Read inside the lock: nothing written by another tab meanwhile is lost.
-    const next = writeMerged((stored) => {
-      const held = combine(stored, heldRecord());
-      return { ...held, generation: held.generation + 1, resetAt: new Date().toISOString(), exposures: held.exposures.filter(isOwn), curation: held.curation.filter(isOwn) };
-    });
-    if (!next) return false;
-    holdRecord(next);
-    followLog("removing copied entries");
-    roomFreed("Copied entries removed from this browser's logs; they remain in the files they came from.");
-    return true;
-  });
-  if (done) return; // (it was, whatever is on screen by now)
-  if (isElsewhere(studyKey)) curationStatus(`No copied entries were removed: ${ELSEWHERE}`);
-  else {
-    refusedForSpace = true;
-    showStorageWarning();
-  }
-}
-
-/** Had test results of a study not on screen been seen, by its curation entries (marked when each was made) or by the file's notes of what was shown? */
-const seenBefore = (studyKey, ownCuration) => ownCuration.some((entry) => entry.testSeen) || readNotes(baseKeyOf(studyKey)).shown.length > 0;
-
-/**
- * A summary's key with the models of `log` that say what the study opens with (modelToOpen): the one locked last and the last
- * one shown, each if the key stays short enough to be kept (cleanEntry). In the key, as the entries themselves would be
- * dropped when logs are next merged, by an older page too: a summary covers them. Older pages read only its beginning.
- */
-function withModels(key, log) {
-  const shown = shownEntries(log); // (of any study: this is not always the one on screen)
-  const lock = lockAmong(log, shown);
-  const last = shown.at(-1);
-  for (const [name, entry] of [["lock", lock], ["seen", last && !(lock && sameModelKey(last.key, lock.key)) ? last : null]]) {
-    if (entry && key.length + name.length + entry.key.length + 2 <= 300) key += `|${name}=${entry.key}`;
-  }
-  return key;
-}
-
-/**
- * A record with its own entries replaced by two signed summaries (what is
- * excluded, with reasons; whether this browser had locked and seen test
- * results), copied entries kept or not: a new generation.
- */
-function summarised(held, studyKey, fileName, keepCopied, at, { downloaded = false } = {}) {
-  const ownCuration = held.curation.filter(isOwn);
-  const ownBlind = held.exposures.filter(isOwn);
-  const now = replayCuration(held.curation, studyKey === info().key ? study.cal.ids : null);
-  const top = (log) => log.reduce((m, e) => Math.max(m, orderOf(e) || 0), 0);
-  const curationSummary = signEntry(
-    {
-      at, seq: nextSeq(held.curation), action: "summary", excluded: now.excluded, ranges: now.excludedRanges,
-      covers: { seq: top(ownCuration), count: ownCuration.length }, reason: "",
-      testSeen: ownBlind.length > 0 || held.revealed === true || seenBefore(studyKey, ownCuration) || (studyKey === info().key && familySeen()), file: fileName,
-    },
-    { studyKey },
-  );
-  const blindSummary = ownBlind.length
-    ? signEntry(
-        {
-          at, seq: nextSeq(held.exposures), how: downloaded ? "earlier entries summarised (kept in full in a downloaded log file)" : SUMMARY_HOW,
-          model: `${ownBlind.length} entries, ${shortTime(ownBlind[0].at)} to ${shortTime(ownBlind[ownBlind.length - 1].at)}, kept in full in ${fileName}`.slice(0, 300),
-          key: withModels(`summary|${lockedHere(held.exposures) ? "locked" : "unlocked"}|${top(ownBlind)}|${ownBlind.length}`, ownBlind),
-        },
-        { studyKey },
-      )
-    : null;
-  if (!curationSummary?.mac || (blindSummary && !blindSummary.mac)) return null;
-  return {
-    ...held, generation: held.generation + 1, resetAt: at,
-    exposures: [...(keepCopied ? held.exposures.filter((e) => !isOwn(e)) : []), ...(blindSummary ? [blindSummary] : [])],
-    // This browser's split entries stay as they are: they say which split is in use (see the split section).
-    curation: [...(keepCopied ? held.curation.filter((e) => !isOwn(e)) : []), ...ownCuration.filter((e) => e.split), curationSummary],
-  };
-}
-
-/**
- * Save the analysis, then replace this study's own entries by a summary.
- * The full history stays in the saved file; nothing in effect changes. The
- * record is read after the answer, inside the study's lock.
- */
-async function compactLogs() {
-  if (!result || !hasLocks() || outdated) return;
-  const studyKey = info().key; // (the one the question names)
-  if (!(await ask(`Save the analysis, with both logs in full, and then replace this browser's own log entries for ${info().name} by a summary? What is excluded, the lock and the blind state stay as they are; the full history is in the saved file (keep it).`, "Save and summarise"))) return;
-  let fileName = null;
-  const done = await withStudyLock(studyKey, async () => {
-    if (isElsewhere(studyKey) || outdated || !secret({ create: true })) return false;
-    // Saved now, in the lock, from the latest log: everything the summary covers is in the file.
-    const fresh = readRecord(studyKey, { fresh: true });
-    if (fresh) holdRecord(combine(fresh, heldRecord()));
-    // The file's model is the one its log replays to (refitted first if another tab changed it).
-    for (let tries = 0; tries < 3 && result && curationKey(result.request?.excluded, result.request?.excludedRanges) !== curationKey(state.excluded, state.excludedRanges); tries++) await compute();
-    if (isElsewhere(studyKey) || outdated || !result) return false;
-    fileName = saveAnalysis();
-    const at = new Date().toISOString();
-    // Copied entries are kept if there is room for them.
-    const next =
-      writeMerged((stored) => summarised(combine(stored, heldRecord()), studyKey, fileName, true, at)) ??
-      writeMerged((stored) => summarised(combine(stored, heldRecord()), studyKey, fileName, false, at));
-    if (!next) return false;
-    holdRecord(next);
-    followLog("summarising the logs");
-    roomFreed(`This study's own log entries are summarised; the full history is in ${fileName}. What is excluded did not change.`);
-    return true;
-  });
-  if (done) return;
-  if (isElsewhere(studyKey)) curationStatus(`Nothing was summarised: ${ELSEWHERE}`);
-  else {
-    refusedForSpace = true;
-    showStorageWarning();
-    curationStatus(`Nothing was summarised: ${notStored()}`);
-  }
-}
-
-/** Download another study's full logs, then (once confirmed) summarise them there: its exclusions and blind state are kept. */
-async function summariseOtherStudy(other) {
-  if (!hasLocks() || outdated) return;
-  const name = studyName(other.study, other.name);
-  const fileName = `patworks-${slug(other.name ?? other.study)}-logs.json`;
-  if (!(await ask(`Download the full logs of ${name} as ${fileName} (a record to keep; the page does not open it), and then replace that study's own log entries in this browser by a summary? Its exclusions, lock and blind state stay as they are.`, "Download and summarise"))) return;
-  const done = await withStudyLock(other.study, () => {
-    // Downloaded now, in the lock: everything the summary covers is in the file.
-    const raw = readRaw(other.key);
-    // (On screen by now, the page itself holds its entries: then compactLogs is the way.)
-    if (raw === null || outdated || !isElsewhere(other.study)) return false;
-    download(fileName, raw + "\n", "application/json");
-    const next = writeMerged((stored) => (stored ? summarised(stored, other.study, fileName, true, new Date().toISOString(), { downloaded: true }) : null), other.study);
-    if (!next) return false;
-    // This page's memory of that study is replaced by the record.
-    studyRecords.delete(other.study);
-    curationRecords.delete(other.study);
-    generations.set(other.study, next.generation);
-    roomFreed(`The logs of ${name} are summarised; their full history is in ${fileName}.`);
-    return true;
-  });
-  if (done) return;
-  if (!isElsewhere(other.study)) curationStatus(`The logs of ${name} were not summarised: it was opened before it could be stored. Nothing changed.`);
-  else {
-    refusedForSpace = true;
-    showStorageWarning();
-  }
-}
-
-/** The page's exclusions become the replay of the log (the only way they change). */
-function followLog(where) {
-  Object.assign(state, replayCuration(state.curationLog));
-  checkInvariant(where);
-}
-
-/**
- * The invariant of curation: what the page uses (the exclusions in its
- * settings) is the replay of this study's own entries. Checked after every
- * operation that can change either; a break is reported as an error.
- */
-function checkInvariant(where) {
-  if (!study?.info) return true;
-  const replay = replayCuration(state.curationLog);
-  const key = (excluded, ranges) => JSON.stringify([excludedIdsOf(excluded), ranges.map((r) => r.join("-")).sort()]);
-  const ok = key(replay.excluded, replay.excludedRanges) === key(state.excluded, state.excludedRanges);
-  if (!ok) console.error(`PATworks curation invariant broken after ${where}: the page uses ${key(state.excluded, state.excludedRanges)}, the log replays to ${key(replay.excluded, replay.excludedRanges)}.`);
-  invariantChecks++;
-  return ok;
-}
-let invariantChecks = 0;
-
-/** The model on screen, once it is the latest fit, was fitted with the exclusions the log replays to. */
-function checkShownModel(where) {
-  const replay = replayCuration(state.curationLog);
-  const shown = result?.request;
-  if (!shown) return true;
-  const ok = curationKey(shown.excluded, shown.excludedRanges) === curationKey(replay.excluded, replay.excludedRanges);
-  if (!ok) {
-    console.error(`PATworks curation invariant broken after ${where}: the model on screen was fitted with ${curationKey(shown.excluded, shown.excludedRanges)}, the log replays to ${curationKey(replay.excluded, replay.excludedRanges)}.`);
-  }
-  return ok;
-}
-
 function logExposure(how, { blindChanged = false } = {}) {
   if (outdated) return Promise.resolve(false); // this page may not log
   const model = decisionModel();
@@ -1876,29 +443,15 @@ function logExposure(how, { blindChanged = false } = {}) {
   return saveExposures({ blindChanged });
 }
 
-/**
- * Whether two blind-mode keys name the same model: equal once their
- * preprocessing token (the first field) is spelt canonically. An entry an
- * earlier page logged for a link such as ?pre=sg(015,2,1) matches the same
- * model now keyed "sg(15,2,1)|…".
- */
-function sameModelKey(a, b) {
-  const canonical = (key) => {
-    const [token, ...rest] = String(key ?? "").split("|");
-    return [canonicalPreprocess(token) ?? token, ...rest].join("|");
-  };
-  return a === b || canonical(a) === canonical(b);
-}
-
 /** Once a blind session has begun, log every model whose test results are shown. */
 const exposureReasons = new Map(); // revision -> why its result was shown
 
 function recordExposure() {
   // The model the study opened with, seen here before: nothing new is shown, until it is hidden again.
-  if (testHidden()) openedKey = null;
+  if (testHidden()) putOpenedKey(null);
   if (!state.audit || testHidden() || !hasTest()) return;
   if (openedKey !== null && sameModelKey(openedKey, modelKey())) return keepAgain();
-  openedKey = null;
+  putOpenedKey(null);
   // Only this browser's own newest entry counts: one copied from a file
   // (even for the same model) is not a record of what was shown here.
   // (Entries of the Calibration transfer card, keyed "…|transfer:…", are not the model's own.)
@@ -1929,8 +482,8 @@ function lockAndReveal() {
   }
   const wasHidden = testHidden();
   state.revealed = true;
-  holding = false;
-  openedKey = null;
+  putHolding(false);
+  putOpenedKey(null);
   const { key, bundled } = info();
   const logged = logExposure("locked", { blindChanged: true });
   keepHow();
@@ -1970,7 +523,7 @@ function setBlind(on) {
     state.blind = true;
     state.audit = true;
     state.revealed = false;
-    holding = false;
+    putHolding(false);
     if (state.selected?.set === "test") state.selected = null;
     saveExposures({ blindChanged: true });
     concealOutputs();
@@ -1979,705 +532,21 @@ function setBlind(on) {
     wasHidden = testHidden();
     if (wasHidden) logExposure("blind mode switched off");
     state.blind = false;
-    holding = false;
+    putHolding(false);
     saveExposures({ blindChanged: true });
   }
   update();
   if (wasHidden) resumeSplitLater(); // split section
 }
 
-function updateBlind() {
-  const hidden = testHidden();
-  $("blind").checked = state.blind;
-  // Outdated: no Lock (it would need a log entry), only Reload.
-  // (While test results are held back it keeps its place: the next result must not bring or take it, nor move what is below.)
-  const holds = holding && state.blind && state.revealed && !outdated;
-  $("reveal").hidden = !(hidden || holds) || outdated;
-  $("reveal").style.visibility = hidden ? "" : "hidden";
-  $("reblind").hidden = !(state.blind && state.revealed) || outdated;
-  const status = $("blind-status");
-  status.hidden = !state.audit;
-  if (!state.audit) return;
-  status.classList.toggle("active", hidden);
-  const lead = document.createElement("strong");
-  lead.textContent = hidden
-    ? "Blind: test outcomes are hidden."
-    : state.blind
-      ? "Unblinded."
-      : "Blind mode is off.";
-  const parts = [lead];
-  const words = !hidden ? (holds ? HELD_SHOWN : "") : holds ? ` ${heldText()}` : " Choose the model on the calibration data, then Lock and show test results.";
-  if (words) parts.push(words);
-  // For the same reason the box has the room of the longest sentence it can say.
-  if (holds) {
-    const said = document.createElement("span");
-    said.append(...parts.splice(0));
-    const room = document.createElement("i");
-    room.dataset.lead = "Blind: test outcomes are hidden.";
-    room.dataset.room = ` ${heldText(WHY_LONGEST)}`;
-    const both = document.createElement("span");
-    both.className = "room";
-    both.append(said, room);
-    parts.push(both);
-  }
-  // Rebuilt only when something it shows changed; long logs show their latest entries.
-  const signature = [hidden, words, holds, state.blind, state.revealed, state.exposures, logPage.blind];
-  if (blindDrawn && blindDrawn.every((value, i) => value === signature[i])) return;
-  blindDrawn = signature;
-  if (state.exposures.length) {
-    parts.push(` Exposure log, ${state.exposures.length} entr${state.exposures.length > 1 ? "ies" : "y"}:`);
-    parts.push(...logList(state.exposures, blindLogText, "blind"));
-  } else {
-    parts.push(familySeen() ? " Test results of this study were on screen in this browser before; what is excluded or restored now is logged as decided after seeing them." : " No test results seen yet.");
-  }
-  status.replaceChildren(...parts);
-  // The list keeps its height (style.css), so an entry added by a result moves nothing: its latest entries are in view.
-  const list = $("blind-log-list");
-  if (list && logPage.blind === null) list.scrollTop = list.scrollHeight;
-}
+// ---------------------------------------------------------------- the rows in the model, and the selection (curation.js has the decisions)
 
-const blindLogText = (entry) => `${entry.model}: ${entry.how}, ${shortTime(entry.at)}${provenanceText(entry)}`;
-
-// Long logs are shown a page of LOG_SHOWN entries at a time (the latest
-// first), each entry in full; every entry is reachable with Earlier and
-// Later, and the whole log downloads as a CSV file. The page never draws
-// more than one page, so it does not slow down with the log.
-const LOG_SHOWN = 200;
-const logPage = { blind: null, curation: null }; // index of the first entry shown; null: the latest page
-let blindDrawn = null;
-let curationDrawn = null;
-function logList(log, text, which) {
-  const total = log.length;
-  const latest = Math.max(0, total - LOG_SHOWN);
-  const from = logPage[which] === null ? latest : Math.max(0, Math.min(logPage[which], latest));
-  const to = Math.min(total, from + LOG_SHOWN);
-  const list = document.createElement("ol");
-  list.start = from + 1;
-  list.id = `${which}-log-list`;
-  list.tabIndex = -1;
-  for (let i = from; i < to; i++) {
-    const item = document.createElement("li");
-    item.setAttribute("aria-setsize", String(total));
-    item.setAttribute("aria-posinset", String(i + 1));
-    item.textContent = text(log[i]);
-    list.append(item);
-  }
-  if (total <= LOG_SHOWN) return [list];
-  const pages = document.createElement("div");
-  pages.className = "log-pages";
-  const button = (label, id, target, disabled) => {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.id = id;
-    element.textContent = label;
-    element.disabled = disabled;
-    element.addEventListener("click", () => {
-      logPage[which] = target;
-      if (which === "blind") {
-        blindDrawn = null;
-        updateBlind();
-      } else {
-        curationDrawn = null;
-        updateCuration();
-      }
-      // Keep the focus on the pager: on this button, or (when it is now
-      // disabled) on the nearest enabled one, or on the list itself.
-      const order = [id, ...[`${which}-later`, `${which}-earlier`, `${which}-latest`].filter((other) => other !== id)];
-      const next = order.map((other) => $(other)).find((element) => element && !element.disabled);
-      (next ?? $(`${which}-log-list`))?.focus();
-    });
-    return element;
-  };
-  const where = document.createElement("span");
-  where.className = "hint";
-  where.textContent = `Entries ${from + 1}–${to} of ${total}.`;
-  const download = document.createElement("button");
-  download.type = "button";
-  download.textContent = "Download the log (CSV)";
-  download.addEventListener("click", () => downloadLog(which));
-  pages.append(
-    where,
-    button("Earlier entries", `${which}-earlier`, Math.max(0, from - LOG_SHOWN), from === 0),
-    button("Later entries", `${which}-later`, to >= total ? null : to, to >= total),
-    button("Latest", `${which}-latest`, null, from === latest),
-    download,
-  );
-  return [pages, list];
-}
-
-/** A log as CSV: one row per entry, the columns as the README lists them. */
-function logCsv(which) {
-  const header = ["n", "time", "kind", "subject", "reason", "test_seen", "by_opening", "saved_in", "recorded", "from_file", "notes"];
-  const rows =
-    which === "blind"
-      ? state.exposures.map((e, i) => [
-          i + 1, e.at, csvCell(e.how), csvCell(e.model), "", "", "", "", e.imported ? "copied" : "own", csvCell(e.imported ?? ""), csvCell(provenanceText(e).replace(/^ \(|\)$/g, "")),
-        ])
-      : state.curationLog.map((e, i) => {
-          const summary = e.action === "summary";
-          return [
-            i + 1, e.at, e.action,
-            csvCell(summary ? curationLogText(e, shortTime) : e.split ? splitSubject(e) : e.id ?? `${e.range[0]}-${e.range[1]}`),
-            csvCell(e.reason), e.testSeen ? "1" : "0",
-            // A summary's file is where the entries it covers are kept; another entry's, the file whose opening made the change.
-            summary ? "" : csvCell(e.file ?? ""), summary ? csvCell(e.file ?? "") : "",
-            e.imported ? "copied" : "own", csvCell(e.imported ?? ""), csvCell(provenanceText(e).replace(/^ \(|\)$/g, "")),
-          ];
-        });
-  return [header.join(","), ...rows.map((r) => r.join(","))].join("\n") + "\n";
-}
-function downloadLog(which) {
-  download(`patworks-${slug(info().name)}-${which === "blind" ? "blind-mode" : "curation"}-log.csv`, logCsv(which), "text/csv");
-}
-
-// ---------------------------------------------------------------- curation
-
-// "split applied" and "split left" are kept only in the record of a split chosen in the page (see the split section).
-const CURATION_ACTIONS = new Set(["excluded", "restored", "variables excluded", "variables restored", "summary", "split applied", "split left"]);
-const MAX_REASON = 200;
-/** Free text from a person or a file: one line, no control characters, at most 200 characters. */
-const cleanReason = (text) =>
-  typeof text === "string" ? text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, MAX_REASON) : "";
-const isRange = (r) => Array.isArray(r) && r.length === 2 && r.every(Number.isFinite);
-const sameRange = (a, b) => Math.min(...a) === Math.min(...b) && Math.max(...a) === Math.max(...b);
-
-/** A curation log entry as stored, or null when it is malformed. */
-function cleanCurationEntry(entry) {
-  if (!entry || typeof entry !== "object") return null;
-  const at = cleanTime(entry.at);
-  const action = typeof entry.action === "string" && CURATION_ACTIONS.has(entry.action) ? entry.action : null;
-  if (!at || !action) return null;
-  const clean = { at, action, reason: cleanReason(entry.reason), testSeen: entry.testSeen === true };
-  if (action === "summary") {
-    // What was excluded when earlier entries (those it covers: own entries up
-    // to `covers.seq`) were summarised; they are kept in full in a saved file.
-    const excluded = Array.isArray(entry.excluded) ? entry.excluded : null;
-    const covers = entry.covers;
-    if (!excluded || !Number.isSafeInteger(covers?.seq) || !Number.isSafeInteger(covers?.count) || covers.count < 0) return null;
-    clean.excluded = [];
-    for (const e of excluded) {
-      if (typeof e?.id !== "string" || !e.id || e.id.length > MAX_ID || clean.excluded.some((x) => x.id === e.id)) return null;
-      clean.excluded.push({ id: e.id, reason: cleanReason(e.reason), at: cleanTime(e.at) });
-    }
-    clean.ranges = cleanRanges(entry.ranges);
-    clean.covers = { seq: covers.seq, count: covers.count };
-  } else if (action.startsWith("split")) {
-    // The split itself (method, options, test ids), and for "split left" what replaced it.
-    const split = cleanSplit(entry.split);
-    if (!split) return null;
-    clean.split = split;
-    if (typeof entry.to === "string" && entry.to) clean.to = cleanReason(entry.to);
-    // How many distinct splits of the file this browser had previewed when it applied this one.
-    if (Number.isSafeInteger(entry.previewed) && entry.previewed >= 0) clean.previewed = entry.previewed;
-    // Chosen (or left) after an earlier split of the file, without test results seen: their results may have been seen.
-    if (entry.chosenAgain === true) clean.chosenAgain = true;
-  } else if (action.startsWith("variables")) {
-    if (!isRange(entry.range)) return null;
-    clean.range = [Math.min(...entry.range), Math.max(...entry.range)];
-  } else {
-    if (typeof entry.id !== "string" || !entry.id || entry.id.length > MAX_ID) return null;
-    clean.id = entry.id;
-  }
-  // `file`: this browser made the change by opening that saved analysis.
-  if (typeof entry.file === "string" && entry.file) clean.file = cleanReason(entry.file);
-  return withProvenance(clean, entry);
-}
-
-/** This browser's curation logs (storage, other tabs, memory) merged; duplicates once, oldest first. */
-const mergeCurationLogs = (...logs) => mergeHeld(logs, cleanCurationEntry);
-
-/**
- * The calibration ids and variable ranges excluded now: a replay of this
- * browser's own decisions in the log, in time order. Entries copied from a
- * saved analysis's log are history from elsewhere and change nothing; the
- * changes that opening a file made here are logged as this browser's own.
- */
-function replayCuration(log, ids = study.cal.ids) {
-  const samples = new Map();
-  let ranges = [];
-  const own = log.filter(isOwn);
-  // From the latest summary of this browser's own entries, if there is one.
-  const summary = own.findLastIndex((entry) => entry.action === "summary");
-  if (summary >= 0) {
-    for (const e of own[summary].excluded) samples.set(e.id, { ...e });
-    ranges = own[summary].ranges.map((r) => r.slice());
-  }
-  for (const entry of own.slice(summary + 1)) {
-    if (entry.action === "excluded") samples.set(entry.id, { id: entry.id, reason: entry.reason, at: entry.at });
-    else if (entry.action === "restored") samples.delete(entry.id);
-    else if (entry.action === "variables excluded" && !ranges.some((r) => sameRange(r, entry.range))) ranges.push(entry.range.slice());
-    else if (entry.action === "variables restored") ranges = ranges.filter((r) => !sameRange(r, entry.range));
-  }
-  // In calibration order for the study on screen; as decided for another one.
-  if (!ids) return { excluded: [...samples.values()], excludedRanges: ranges };
-  return { excluded: ids.filter((id) => samples.has(id)).map((id) => samples.get(id)), excludedRanges: ranges };
-}
-
-/** Current exclusions from a file: known calibration ids, once each. */
-function cleanExcluded(list, ignored = []) {
-  const out = [];
-  for (const entry of Array.isArray(list) ? list : []) {
-    const id = typeof entry?.id === "string" ? entry.id : null;
-    if (id === null || id.length > MAX_ID || !study.cal.ids.includes(id) || out.some((e) => e.id === id)) {
-      ignored.push(id ?? "?");
-      continue;
-    }
-    out.push({ id, reason: cleanReason(entry.reason), at: cleanTime(entry.at) });
-  }
-  return out;
-}
-const cleanRanges = (list) => (Array.isArray(list) ? list.filter(isRange).map((r) => [Math.min(...r), Math.max(...r)]).slice(0, 100) : []);
-
-/** Excluded ids in study (calibration) order. */
-function excludedIdsOf(list) {
-  const set = new Set(list.map((entry) => entry.id));
-  return study.cal.ids.filter((id) => set.has(id));
-}
 /** The values of the calibration rows in (or left out of) the model `of` (a result): arrays over every calibration row. */
 const includedValues = (values, of = result) => Array.from(values).filter((_, i) => !of.excluded[i]);
 const excludedValues = (values, of = result) => Array.from(values).filter((_, i) => of.excluded[i]);
-const exclusionOf = (id, list = state.excluded) => list.find((entry) => entry.id === id) ?? null;
 /** Is this calibration row excluded in the model on screen? */
 const isExcluded = (set, index) => set === "cal" && Boolean(result?.excluded?.[index]);
 const anyExcluded = () => Boolean(result?.excluded?.some((v) => v));
-
-/** The stored curation log of a study. */
-const readCuration = (studyKey = study.info.key) => {
-  const record = readRecord(studyKey);
-  return record ? { log: record.curation } : null;
-};
-const saveCuration = saveLogs;
-
-/** Restore the curation of the study on screen (on start, when switching studies, and when another tab changes it). */
-function loadCuration() {
-  const stored = readRecord();
-  const memory = curationRecords.get(info().key);
-  const held = { ...heldRecord(), generation: memory?.generation ?? generations.get(info().key) ?? 0, curation: mergeCurationLogs(memory?.log) };
-  const record = combine(stored, held);
-  generations.set(info().key, record.generation);
-  state.curationLog = record.curation;
-  followLog("loading the curation");
-}
-
-/** This browser's own blind-mode entries (copied ones never count). */
-const ownExposures = (log = state.exposures) => log.filter(isOwn);
-
-/**
- * Have test results of this study, with the roles it has now, been shown: on
- * screen now, or this browser's own blind-mode log (this tab's, or the one
- * another tab stored) has an entry? Copied entries never count. (What a
- * decision asks is familySeen: also before, and with other roles.)
- */
-const testSeen = () => hasTest() && (!testHidden() || ownExposures().length > 0 || ownExposures(readRecord()?.exposures ?? []).length > 0 || readRecord()?.revealed === true);
-
-const CURATION_HOW = { excluded: "sample excluded", restored: "sample restored", "variables excluded": "variables excluded", "variables restored": "variables restored" };
-
-/** The model a decision is made with, for the blind-mode log. A decision can be made while none is on screen (a study being opened, or one that cannot be fitted yet): then the settings are named, under a key that is no model's. */
-const decisionModel = () =>
-  result
-    ? { text: modelText(), key: modelKey() }
-    : { text: `no model on screen (${chainOf(state).text}, ${axisRange(state.from, state.to)})`, key: "no-model" };
-
-/** The signed entries of a curation decision: its curation entry, and its blind-mode entry when test results (of these roles of the file, or others: a split chosen and left) have been seen while the log runs, for the file or a split of it. */
-function curationEntries(entry, words, { seen = familySeen(), audit = familyAudit(), seqs = {} } = {}) {
-  const at = new Date().toISOString();
-  const stored = readRecord();
-  const stamped = signEntry({ ...entry, at, seq: seqs.curation ?? nextSeq(state.curationLog, stored?.curation), testSeen: seen });
-  if (!stamped?.mac) return { curation: null, exposure: null };
-  const model = decisionModel();
-  const blind =
-    seen && audit
-      ? signEntry({ at, seq: seqs.exposures ?? nextSeq(state.exposures, stored?.exposures), how: `${CURATION_HOW[entry.action]} after test results were seen`, model: `${model.text}; ${words}`.slice(0, 300), key: `${model.key}|${entry.action}:${entry.id ?? entry.range.join("-")}`.slice(0, 300) })
-      : null;
-  return { curation: stamped, exposure: blind };
-}
-
-let decidedHere = 0; // curation decisions recorded by this page itself
-/**
- * Record a curation decision: its curation entry and, once test results
- * have been seen while the blind-mode log runs (here or in another tab), its
- * blind-mode entry, so a calibration changed after looking at the test set
- * is on record. Both go in one write (commitLogs). `refusal`: why the
- * decision cannot be made with given exclusions, or "": asked again once the
- * lock is held, as another tab may have made the same decision (or one that
- * leaves too little for this one) while this one waited. Resolves true, or
- * that refusal, or false (not stored): then the decision is not to be made.
- */
-function logCuration(entry, words, refusal) {
-  const studyKey = info().key;
-  // A new decision is refused once the page is outdated; one already under
-  // way when it turned outdated is completed (stored, see writeRecord).
-  if (outdated) return Promise.resolve(false);
-  const logged = withStudyLock(studyKey, () => {
-    if (isElsewhere(studyKey)) return `Not recorded (${words}): ${ELSEWHERE}`;
-    // Without a stored secret nothing can be signed: the decision is refused.
-    if (!secret({ create: true })) {
-      refusedForSpace = true;
-      showStorageWarning();
-      return false;
-    }
-    // The latest stored log first (another tab may have decided meanwhile).
-    const stored = readRecord(studyKey, { fresh: true });
-    if (stored) holdRecord(combine(stored, heldRecord()));
-    const refused = refusal(replayCuration(state.curationLog));
-    if (refused) return refused;
-    const { curation, exposure } = curationEntries(entry, words);
-    if (!curation) return false;
-    const ok = commitNow({ curation: [curation], exposures: exposure ? [exposure] : [], audit: state.audit || Boolean(exposure) });
-    if (ok) decidedHere++;
-    if (ok && exposure) whenReleased(updateBlind);
-    return ok;
-  });
-  // What the page then says and fits waits for the end of a press (with the lock given back).
-  return logged.then(async (outcome) => {
-    if (!isPressed()) return outcome;
-    operations++;
-    refreshBusy();
-    await released();
-    operations--;
-    refreshBusy();
-    return outcome;
-  });
-}
-
-const NOT_STORED = "this browser's storage is full or unavailable, so the decision could not be recorded in its logs (see the warning above); nothing changed.";
-const OUTDATED = "this page was updated in another tab — reload to continue. Nothing changed.";
-/** Why a decision was not stored. */
-const notStored = () => (outdated ? OUTDATED : NOT_STORED);
-
-const quoted = (reason) => (reason ? ` (“${reason.length > 60 ? `${reason.slice(0, 59)}…` : reason}”)` : "");
-
-/** Calibration rows left for the model if `ids` were excluded, and the least the design needs; `batches`: why the batches left are too few, or "". */
-function remainingRows(ids) {
-  const remaining = study.cal.ids.length - new Set(ids).size;
-  const needed = Math.max(6, state.cvMethod === "loo" ? 0 : state.folds);
-  const left = new Set(ids);
-  return { remaining, needed, batches: info().batches ? batchShortage(study.cal.groups.filter((_, i) => !left.has(study.cal.ids[i]))) : "" };
-}
-
-function curationStatus(text) {
-  $("curation-status").textContent = text;
-  updateCuration();
-}
-
-/** Keep the keyboard where the person is: `target` (an element or id) once the panel is drawn. */
-function focusLater(target) {
-  const element = typeof target === "string" ? $(target) : target;
-  if (element && !element.hidden) element.focus({ preventScroll: false });
-}
-
-// Samples (study key and id) and ranges whose exclusion or restore is being
-// recorded, with which: a second request for the same one meanwhile (a double tap,
-// or two buttons) is refused with a word, so that one decision gives one log
-// entry.
-const curationPending = new Map();
-// A decision refused while a split was being applied or left: said again once the other roles are on screen (switchStudy empties the line).
-let refusedInSplit = "";
-async function once(id, what, decide) {
-  // A split takes the exclusions it was asked for with it: a decision made meanwhile would stay with the roles being left.
-  if (splitBusy) {
-    refusedInSplit = `Not recorded (${what} of ${id}): ${ROWS_CHANGING}; try again in a moment. Nothing changed.`;
-    curationStatus(refusedInSplit);
-    return false;
-  }
-  const key = `${info().key}\n${id}`;
-  if (curationPending.has(key)) {
-    curationStatus(`Still recording ${id}'s ${curationPending.get(key)}…`);
-    return false;
-  }
-  curationPending.set(key, what);
-  try {
-    return await decide();
-  } finally {
-    curationPending.delete(key);
-  }
-}
-
-function excludeSample(index, reasonText, options) {
-  const id = study.cal.ids[index];
-  return id === undefined ? Promise.resolve(false) : once(id, "exclusion", () => excludeSampleNow(index, reasonText, options));
-}
-
-function restoreSample(id, options) {
-  return once(id, "restore", () => restoreSampleNow(id, options));
-}
-
-async function excludeSampleNow(index, reasonText, { focus = "restore-sample" } = {}) {
-  const id = study.cal.ids[index];
-  if (id.length > MAX_ID) {
-    curationStatus(`${id.slice(0, 40)}… was not excluded: its id has ${id.length} characters, and the curation log records ids of at most ${MAX_ID}. Give it a shorter id in the file.`);
-    return false;
-  }
-  const refusal = ({ excluded }) => {
-    if (exclusionOf(id, excluded)) return `${id} is already excluded.`;
-    const { remaining, needed, batches } = remainingRows([...excluded.map((e) => e.id), id]);
-    if (remaining < needed) return `${id} was not excluded: ${remaining} calibration ${remaining === 1 ? info().noun : info().nouns} would be left, and this cross-validation needs at least ${needed}.`;
-    return batches ? `${id} was not excluded: ${batches}.` : "";
-  };
-  const reason = cleanReason(reasonText);
-  const logged = refusal(state) || (await logCuration({ action: "excluded", id, reason }, `excluded ${id}${quoted(reason)}`, refusal));
-  if (logged !== true) {
-    curationStatus(logged || `${id} was not excluded: ${notStored()}`);
-    return false;
-  }
-  followLog("an exclusion");
-  curationStatus(`${id} excluded from calibration; it is now predicted as a new sample.`);
-  curationWaits();
-  updateSelection();
-  if (focus) focusLater(focus);
-  modelFollowsLog();
-  return true;
-}
-
-async function restoreSampleNow(id, { focus = null } = {}) {
-  if (!exclusionOf(id)) return false;
-  const logged = await logCuration({ action: "restored", id, reason: "" }, `restored ${id}`, ({ excluded }) => (exclusionOf(id, excluded) ? "" : `${id} is already back in the calibration.`));
-  if (logged !== true) {
-    curationStatus(logged || `${id} was not restored: ${notStored()}`);
-    return false;
-  }
-  followLog("a restore");
-  curationStatus(`${id} is back in the calibration.`);
-  curationWaits();
-  updateSelection();
-  if (focus) focusLater(focus);
-  modelFollowsLog();
-  return true;
-}
-
-/** Exclude the variables from `a` to `b` (axis units, snapped to the axis) inside the window. */
-async function excludeRange(a, b) {
-  if (state.recipe) {
-    curationStatus("Not excluded: the recipe in use has its own choice of variables. Narrow the window, or use the controls instead (under Preprocessing).");
-    return false;
-  }
-  if (!Number.isFinite(a) || !Number.isFinite(b)) {
-    curationStatus("Give both ends of the range to exclude.");
-    return false;
-  }
-  const i = nearestIndex(study.axis, a);
-  const j = nearestIndex(study.axis, b);
-  const range = [Math.min(study.axis[i], study.axis[j]), Math.max(study.axis[i], study.axis[j])];
-  const text = axisRange(range[0], range[1]);
-  return once(text, "exclusion", () => excludeRangeNow(range, text));
-}
-
-async function excludeRangeNow(range, text) {
-  const refusal = ({ excludedRanges }) => {
-    const windowAxis = study.axis.slice(nearestIndex(study.axis, state.from), nearestIndex(study.axis, state.to) + 1);
-    const kept = keptRanges(windowAxis, [...excludedRanges, range]);
-    const keptCount = kept ? windowAxis.filter((v) => kept.some(([lo, hi]) => v >= lo && v <= hi)).length : windowAxis.length;
-    // Only a range that takes variables out of the model is a decision.
-    if (JSON.stringify(keptRanges(windowAxis, excludedRanges)) === JSON.stringify(kept)) {
-      const [lo, hi] = extent([windowAxis]);
-      return range[1] < lo || range[0] > hi ? `${text} lies outside the window; nothing was excluded.` : `${text} is already excluded; nothing changed.`;
-    }
-    return keptCount < MIN_WINDOW_COLUMNS ? `${text} was not excluded: ${keptCount} variable${keptCount === 1 ? "" : "s"} of the window would be left, and the model needs at least ${MIN_WINDOW_COLUMNS}.` : "";
-  };
-  const logged = refusal(state) || (await logCuration({ action: "variables excluded", range, reason: "" }, `excluded ${text}`, refusal));
-  if (logged !== true) {
-    curationStatus(logged || `${text} was not excluded: ${notStored()}`);
-    return false;
-  }
-  followLog("an excluded range");
-  curationStatus(`${text} excluded from the model (after the preprocessing).`);
-  curationWaits();
-  modelFollowsLog();
-  return true;
-}
-
-function restoreRange(range) {
-  const text = axisRange(range[0], range[1]);
-  return once(text, "restore", () => restoreRangeNow(range, text));
-}
-
-async function restoreRangeNow(range, text) {
-  const held = ({ excludedRanges }) => excludedRanges.some((r) => sameRange(r, range));
-  if (!held(state)) return;
-  const logged = await logCuration({ action: "variables restored", range, reason: "" }, `restored ${text}`, (now) => (held(now) ? "" : `${text} is already back in the model.`));
-  if (logged !== true) {
-    curationStatus(logged || `${text} was not restored: ${notStored()}`);
-    return;
-  }
-  followLog("a restored range");
-  curationStatus(`${text} is back in the model.`);
-  curationWaits();
-  modelFollowsLog();
-}
-
-let storageChangedWhileOpening = false;
-/**
- * Another tab wrote this study's record (or a tab of an earlier build its
- * own keys): take its entries; write back, in this study's lock, any this
- * page holds that the stored record lacks (keeping the stored blind state),
- * so no entry is lost while any tab has it; a newer generation (a removal
- * or summary) replaces what this page holds. Then follow the log.
- */
-function followStorage() {
-  const studyKey = info().key;
-  const stored = readRecord(studyKey);
-  if (!stored) return;
-  const before = curationKey(state.excluded, state.excludedRanges);
-  const wasHeld = heldBack();
-  holdRecord(combine(stored, heldRecord(), { storedBlind: true }));
-  // Another tab showed the model whose test results are held back here: so does this one.
-  if (result && wasHeld !== heldBack()) {
-    if (!wasHeld) hideOutcomes();
-    queueMicrotask(() => result && update());
-  }
-  const there = new Set([...stored.exposures, ...stored.curation].map(fullKeyOf));
-  const lacking = stored.merged || [...state.exposures, ...state.curationLog].some((entry) => !there.has(fullKeyOf(entry)));
-  if (lacking) {
-    withStudyLock(studyKey, () => {
-      if (isElsewhere(studyKey)) return;
-      const written = writeMerged((latest) => combine(latest, heldRecord(), { storedBlind: true }));
-      if (written) holdRecord(written);
-      else unstored = unstoredOwn(state.exposures).length > 0;
-      showStorageWarning();
-    });
-  }
-  showStorageWarning();
-  curationFromStorage(before);
-  updateBlind();
-}
-
-/**
- * Another tab changed the stored curation (or blind-mode log): take its
- * decisions, and refit if the exclusions changed.
- */
-function curationFromStorage(before = curationKey(state.excluded, state.excludedRanges)) {
-  if (!study?.info) return;
-  loadCuration();
-  const after = curationKey(state.excluded, state.excludedRanges);
-  if (before !== after) $("curation-status").textContent = "The exclusions were changed in another tab of this browser; this page follows them.";
-  modelFollowsLog();
-  updateCuration();
-}
-
-/** "C12 excluded (“drift”), 12/17/26, 11:26; test results had been seen", with where it came from. */
-function curationLogText(entry, time) {
-  if (entry.split) return splitLogText(entry, time);
-  if (entry.action === "summary") {
-    const ids = entry.excluded.map((e) => e.id);
-    const now = [...(ids.length ? [`${idList(ids)} excluded`] : []), ...entry.ranges.map(([a, b]) => `${axisRange(a, b)} excluded`)];
-    return (
-      `Summary of ${entry.covers.count} earlier entr${entry.covers.count === 1 ? "y" : "ies"}${entry.file ? `, kept in full in ${entry.file}` : ""}: ${now.length ? now.join("; ") : "nothing excluded"}, ${time(entry.at)}` +
-      `${entry.testSeen ? "; test results had been seen" : ""}${provenanceText(entry)}`
-    );
-  }
-  const what = entry.id ?? axisRange(entry.range[0], entry.range[1]);
-  const action = entry.action.startsWith("variables") ? entry.action.replace("variables ", "") : entry.action;
-  return (
-    `${what} ${action}${quoted(entry.reason)}${entry.file ? ` by opening ${entry.file}` : ""}, ${time(entry.at)}` +
-    `${entry.testSeen ? "; test results had been seen" : ""}${provenanceText(entry)}`
-  );
-}
-
-/** Give a select these options: one after the other, as a list as long as the data must not be the arguments of a call (tools/check_long_data.mjs). */
-function setOptions(select, options) {
-  const all = document.createDocumentFragment();
-  for (const option of options) all.append(option);
-  select.replaceChildren(all);
-}
-
-/** The curation panel: what is excluded now, with Restore, and the log. */
-function updateCuration() {
-  const list = $("curation-list");
-  const shown = displayed();
-  // Shown once there is something to show, so an uncurated page keeps its layout.
-  $("curation").hidden = !state.excluded.length && !state.excludedRanges.length && !state.curationLog.length && !$("curation-status").textContent && !copiedSize(state.exposures, state.curationLog);
-  // Keep the keyboard on the control it was on, across the rebuild.
-  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
-  const focusedIndex = focused ? [...list.querySelectorAll("button[data-key]")].findIndex((b) => b.dataset.key === focused) : -1;
-  list.replaceChildren();
-  const time = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "");
-  const n = state.excluded.length;
-  const lead = document.createElement("strong");
-  lead.textContent = n
-    ? `${n} calibration ${n > 1 ? info().nouns : info().noun} excluded${state.excludedRanges.length ? `, and ${state.excludedRanges.length} variable range${state.excludedRanges.length > 1 ? "s" : ""}` : ""}.`
-    : state.excludedRanges.length
-      ? `${state.excludedRanges.length} variable range${state.excludedRanges.length > 1 ? "s" : ""} excluded.`
-      : "Nothing excluded.";
-  const summary = [lead];
-  if (n) summary.push(` Left out of the fit and the cross-validation, predicted as new samples by the model of the others, drawn hollow and grey.`);
-  if (state.excludedRanges.length) summary.push(` Excluded variables are taken out after the preprocessing (the hatched bands in Spectra).`);
-  if (!n && !state.excludedRanges.length) summary.push(` Select a calibration ${info().noun} to exclude it, choose Drag: Exclude in Spectra to exclude variables, or use Exclude by id or range (beside the selection).`);
-  $("curation-summary").replaceChildren(...summary);
-  const ordered = [...state.excluded].sort((a, b) => study.cal.ids.indexOf(a.id) - study.cal.ids.indexOf(b.id));
-  const button = (label, aria, key, action, className = "") => {
-    const element = document.createElement("button");
-    element.type = "button";
-    element.textContent = label;
-    element.className = className;
-    element.dataset.key = key;
-    element.setAttribute("aria-label", aria);
-    element.addEventListener("click", action);
-    return element;
-  };
-  const restoreFromList = (key, action) => () => {
-    const index = [...list.querySelectorAll("button.restore")].findIndex((b) => b.dataset.key === key);
-    action();
-    // Focus the next entry's Restore, or the panel's heading.
-    const buttons = [...list.querySelectorAll("button.restore")];
-    focusLater(buttons[Math.min(index, buttons.length - 1)] ?? $("curation-title"));
-  };
-  for (const entry of ordered) {
-    const item = document.createElement("li");
-    const text = document.createElement("span");
-    text.className = "curation-reason";
-    text.textContent = `${entry.reason ? `“${entry.reason}”` : "no reason given"}${entry.at ? `, ${time(entry.at)}` : ""}`;
-    item.append(
-      button(entry.id, `Select ${entry.id}`, `select:${entry.id}`, () => selectById(entry.id), "row-id"),
-      text,
-      button("Restore", `Restore ${entry.id} to the calibration`, `restore:${entry.id}`, restoreFromList(`restore:${entry.id}`, () => restoreSample(entry.id)), "restore"),
-    );
-    list.append(item);
-  }
-  const lo = Math.min(shown.from, shown.to);
-  const hi = Math.max(shown.from, shown.to);
-  for (const range of state.excludedRanges) {
-    const item = document.createElement("li");
-    const name = document.createElement("span");
-    name.className = "range-name";
-    name.textContent = axisRange(range[0], range[1]);
-    const text = document.createElement("span");
-    text.className = "curation-reason";
-    text.textContent = range[1] < lo || range[0] > hi ? "variables, outside the window (no effect now)" : "variables";
-    const key = `range:${range.join("-")}`;
-    item.append(name, text, button("Restore", `Restore ${axisRange(range[0], range[1])} to the model`, key, restoreFromList(key, () => restoreRange(range)), "restore"));
-    list.append(item);
-  }
-  list.hidden = !list.children.length;
-  // Long lists scroll inside the panel, so the plots stay where they are.
-  list.classList.toggle("long", list.children.length > 3);
-  if (focused) {
-    const again = [...list.querySelectorAll("button[data-key]")].find((b) => b.dataset.key === focused);
-    if (again) again.focus();
-    else if (focusedIndex >= 0) focusLater([...list.querySelectorAll("button.restore")][0] ?? $("curation-title"));
-  }
-  if (curationDrawn?.[0] !== state.curationLog || curationDrawn?.[1] !== logPage.curation) {
-    curationDrawn = [state.curationLog, logPage.curation];
-    $("curation-log").replaceChildren(...logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation"));
-  }
-  const count = state.curationLog.length;
-  const copied = copiedSize(state.exposures, state.curationLog);
-  $("remove-copied").hidden = !copied || !hasLocks();
-  $("remove-copied").textContent = `Remove copied entries (${kB(copied)})`;
-  $("curation-log-title").textContent = `Curation log, ${count} entr${count === 1 ? "y" : "ies"}`;
-  $("curation-log-panel").hidden = !count;
-  // Keyboard route: the calibration ids not yet excluded.
-  const select = $("exclude-id");
-  const ids = study.cal.ids.filter((id) => !exclusionOf(id));
-  const current = select.value;
-  if (select.options.length !== ids.length + 1 || [...select.options].slice(1).some((o, k) => o.value !== ids[k])) {
-    setOptions(select, [new Option(`Calibration ${info().noun}…`, ""), ...ids.map((id) => new Option(id, id))]);
-    select.value = ids.includes(current) ? current : "";
-  }
-  $("curation-form-axis").textContent = info().axisUnit ? `(${info().axisUnit})` : "";
-  const unit = info().axisUnit ? ` (${info().axisUnit})` : "";
-  $("range-from").setAttribute("aria-label", `Exclude variables from${unit}`);
-  $("range-to").setAttribute("aria-label", `Exclude variables to${unit}`);
-}
 
 function testShares() {
   const lv = result.pls.numComponents;
@@ -2962,11 +831,6 @@ const BATCH_SETTINGS = ["batchSource", "batchWhole", "batchUnit", "batchReason",
 const BATCH_DEFAULTS = Object.freeze({ batchSource: "column", batchWhole: true, batchUnit: "batch", batchReason: null, batchUnitOf: null });
 const batchSettingsOf = (from = state) => Object.fromEntries(BATCH_SETTINGS.map((key) => [key, from[key]]));
 
-// What opening a study with batches, or one locked here, replaced, for the next study: the design in use before (`design`), and
-// the preprocessing, model and choice of components that the model it opened with brought with it
-// (`replaced`: [setting, before, brought]). Batches given to such a study replace its design again, until they are taken away:
-// then `outer` is what the study itself had replaced.
-let beforeBatches = null;
 const copyOfBefore = (before = beforeBatches) => before && { ...before, replaced: before.replaced.slice(), ...(before.outer ? { outer: copyOfBefore(before.outer) } : {}) };
 // Why the last fit was refused for a batch on both sides ({ leaked, of, text }), or null.
 let batchRefusal = null;
@@ -3004,11 +868,12 @@ function setBatches(next) {
   };
   const split = info().split;
   const shown = relabel({ dataset: studyDataset, info: info() }, split ? { ...split, base: relabel(split.base) } : null);
-  study = shown.study;
-  studyDataset = shown.dataset;
+  putStudy(shown.study);
+  putStudyDataset(shown.dataset);
   sendStudy();
   return () => {
-    ({ study, dataset: studyDataset } = undo);
+    putStudy(undo.study);
+    putStudyDataset(undo.dataset);
     sendStudy();
   };
 }
@@ -3427,28 +1292,6 @@ function settingsOfKey(key) {
   };
 }
 
-// How this browser has cross-validated a file with batches, beside its logs: `since`, when a page that
-// checks batches first fitted it (what its logs hold from before then has the row-wise design of that
-// time); `whole`, whether its batches were ever kept whole; and `rows`, the designs by row it was fitted
-// with (the latest last), which a model's key does not tell apart: { for: designSignature(), source, unit,
-// reason, and unitOlder: its unit came with an older design, no one chose it }. Every split of the file is in the same list (a signature names its study).
-const designsKey = (baseKey) => `patworks-online:${baseKey}:batch-designs:v1`;
-const MAX_KEPT_DESIGNS = 50;
-const heldDesigns = new Map(); // base study key -> what could not be stored (storage full or missing)
-function readDesigns() {
-  const baseKey = splitBase().info.key;
-  const raw = heldDesigns.get(baseKey) ?? readJson(designsKey(baseKey));
-  const rows = (Array.isArray(raw?.rows) ? raw.rows : [])
-    .filter((d) => d && typeof d.for === "string" && d.for.length <= 1000 && ["column", "none"].includes(d.source) && BATCH_UNITS.includes(d.unit))
-    .map((d) => ({ for: d.for, source: d.source, unit: d.unit, reason: cleanReason(d.reason) || null, ...(d.unitOlder === true ? { unitOlder: true } : {}) }));
-  return { since: cleanTime(raw?.since), whole: raw?.whole === true, rows };
-}
-/** The design by row last fitted here for one of these signatures, or null. */
-const keptDesign = (...signatures) => {
-  const rows = readDesigns().rows.filter((d) => signatures.includes(d.for));
-  // (An old file opened since does not outrank a design that has its own reason.)
-  return rows.findLast((d) => !d.reason || typedReason(d.reason)) ?? rows.at(-1) ?? null;
-};
 /** Whether the design by row asked for was fitted here with other batches than the file's own column (given in the page: the file opens without them). */
 const keptForGiven = () => {
   const mine = JSON.parse(designSignature({ source: "column" }));
@@ -3467,47 +1310,7 @@ function dividesOwnBatches() {
     return false; // folds that cannot be made: the fit says why
   }
 }
-/** Keep the design just fitted (before its test results are shown and logged). An old file with the same design does not replace a typed reason, nor the unit chosen with it. */
-function keepDesign({ kind, whole, reason, settings }) {
-  const baseKey = splitBase().info.key;
-  const held = readDesigns();
-  if (reason && !typedReason(reason) && held.rows.some((d) => d.for === designSignature() && typedReason(d.reason))) return;
-  // Batches of one row each are the designs by row themselves: only `since` is kept (a file that was given them
-  // opens without them: openShownModel), unless there is a reason: for a design that divides the file's own column.
-  const plain = kind === "single" && !reason;
-  const mine = { for: designSignature(), source: settings.batchSource, unit: settings.batchUnit, reason, ...(settings.batchUnitOf === designSignature() ? { unitOlder: true } : {}) };
-  const next = { since: held.since ?? new Date().toISOString(), whole: held.whole || whole, rows: whole || plain ? held.rows : [...held.rows.filter((d) => d.for !== mine.for), mine].slice(-MAX_KEPT_DESIGNS) };
-  if (JSON.stringify(next) === JSON.stringify(held)) return;
-  try {
-    localStorage.setItem(designsKey(baseKey), JSON.stringify(next));
-    heldDesigns.delete(baseKey);
-  } catch {
-    heldDesigns.set(baseKey, next); // kept as long as this page
-  }
-}
 
-/** The whole-batch design of a study that has none yet: one batch at a time up to 20 batches, else every k-th. */
-const firstDesign = (count) => ({ cvMethod: count <= MAX_LOO_BATCHES ? "loo" : "venetian", folds: Math.max(2, Math.min(state.folds, MAX_FOLDS)) });
-
-// The entries that say that test results of their model were on screen. (A script run while blind may have read some; it showed none.)
-const SHOWN_HOW = new Set(["locked", "seen after locking", "seen without locking", "blind mode switched off", "shown by opening a saved analysis"]);
-/** Those entries, each with the key of a model; also one for each model that a summary names, with `before` (only the time of the summary is known). */
-const shownEntries = (log) =>
-  ownExposures(log).flatMap((entry) => {
-    const named = SUMMARY_KINDS.has(entry.how)
-      ? [...entry.key.matchAll(/\|(lock|seen)=(.*?)(?=\|seen=|$)/g)].map(([, name, key]) => ({ ...entry, key, how: name === "lock" ? "locked" : "seen after locking", before: true }))
-      : SHOWN_HOW.has(entry.how) ? [entry] : [];
-    // (The key of a decision or of a transfer made with a model is not the model's; one that was too long to be kept is empty.)
-    return named.filter(({ key }) => key.split("|").length > 6 && key.split("|").slice(7).every((part) => /^(x\d+|r|m|c|s|b|p):/.test(part)));
-  });
-/** The models of the study on screen whose test results this browser showed, by its log: { entry, settings }, oldest first. */
-const shownModels = (log = state.exposures) =>
-  shownEntries(log).flatMap((entry) => {
-    const settings = settingsOfKey(entry.key);
-    return settings ? [{ entry: entry.before ? { ...entry, model: settingsWords(settings, entry.key) } : entry, settings }] : [];
-  });
-/** The latest of them with this key, or null. */
-const shownModel = (key, shown = shownModels()) => shown.findLast(({ entry }) => sameModelKey(entry.key, key)) ?? null;
 /** The settings of a key in words, for a model whose own entry is gone. */
 function settingsWords(settings, key) {
   const { lv, model, cvMethod, whole } = settings;
@@ -3520,311 +1323,6 @@ function settingsWords(settings, key) {
     cvMethod === "loo" && !whole ? "leave-one-out" : `${(whole ? BATCH_CV_LABELS : CV_LABELS)[cvMethod]} (${folds} folds)`,
     ...(out ? [`without ${out} calibration ${out === "1" ? info().noun : info().nouns}`] : []),
   ].join(", ");
-}
-/** The entry of the last lock here, which can be a summary; and the same of `shown`, the entries that name a model. */
-const lockEntry = (log) => ownExposures(log).findLast((e) => e.how === "locked" || (SUMMARY_KINDS.has(e.how) && e.key.startsWith("summary|locked|"))) ?? null;
-const lockAmong = (log, shown) => ((last) => (last && shown.findLast((e) => e.how === "locked" && e.at === last.at && e.seq === last.seq)) ?? null)(lockEntry(log));
-/** The model locked last here, or null: never locked, or the log no longer says which (lockUnread). */
-function lastLock(shown = shownModels()) {
-  const entry = lockAmong(state.exposures, shown.map((model) => model.entry));
-  return shown.find((model) => model.entry === entry) ?? null;
-}
-/** Why the log does not say which model was locked last here, or "". */
-function lockUnread() {
-  const last = lockEntry(state.exposures);
-  if (!last || lastLock()) return "";
-  const named = lockAmong(state.exposures, shownEntries(state.exposures)); // (a summary names the key of its lock)
-  if (named?.key.startsWith(`${RECIPE}|`) && !recipeOfKey(named.key)) return `it was made with a ${/^recipe .*?\)(?=, )/.exec(named.model)?.[0] ?? "recipe"}, which this browser no longer has: open the recipe file again to get it back`;
-  return last.how === "locked" ? "that entry cannot be read" : "its entries were summarised";
-}
-
-/** The key a logged model's settings give now: with the exclusions, the split and the batches the study has. */
-function keyNow({ entry, settings }) {
-  const [a, b] = [settings.from, settings.to].map((value) => nearestIndex(study.axis, value));
-  const whole = settings.whole && Boolean(study.cal.groups);
-  const kept = study.cal.ids.filter(modelRow());
-  const labels = whole ? new Set(study.cal.groups.filter(modelRow())).size : 0;
-  const folds = settings.cvMethod === "loo" ? (whole ? labels : kept.length) : Number(entry.key.split("|")[4]);
-  return keyOf(
-    {
-      ...settings, from: study.axis[a], to: study.axis[b], excluded: state.excluded, ranges: keptRanges(study.axis.slice(a, b + 1), state.excludedRanges),
-      batch: whole ? { whole, digest: batchDigest(study.cal.groups) } : null,
-    },
-    whole && settings.cvMethod !== "loo" ? Math.min(folds, labels) : folds,
-    settings.lv,
-  );
-}
-/**
- * Is this the design by row of a model that had batches given in the page, in a study whose own batches it divides? (A key does not
- * name the batches of a model by row.) No reason was given for that, so it cannot come back.
- */
-function hadGivenBatches({ settings }) {
-  if (settings.whole) return false;
-  const was = { ...state };
-  const { cvMethod, folds = state.folds, seed = state.seed } = settings;
-  Object.assign(state, BATCH_DEFAULTS, { cvMethod, folds, seed, batchWhole: false });
-  const answer = batchSituation()?.kind === "batches" && !keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" })) && keptForGiven() && dividesOwnBatches();
-  Object.assign(state, was);
-  return answer;
-}
-/** Do its settings still give the very same model? */
-const isStill = (model) => sameModelKey(model.entry.key, keyNow(model)) && !stepWithoutBatches(model.settings.recipe) && !hadGivenBatches(model);
-/**
- * The model a locked study opens with: the one locked last, if it can still be built. Else, as the exclusions or the batches
- * are others now, those settings without what is excluded now, if that model was seen here too (with the same count, or
- * with the one it was seen with); else the last one seen that can be built; else the settings that were locked, whose test
- * results are then held back (checkOpening). Not simply the last one seen: earlier versions of this page showed, and logged, their
- * default at every reload of a locked study. Null: the log names none.
- */
-function modelToOpen() {
-  const shown = shownModels();
-  const lock = lastLock(shown);
-  if (!lock) return shown.findLast(isStill) ?? shown.findLast(canFit) ?? null;
-  if (isStill(lock)) return lock;
-  if (!hadGivenBatches(lock)) {
-    const now = keyNow(lock);
-    const same = shownModel(now, shown) ?? shown.findLast(({ entry }) => sameModelKey(withoutCount(entry.key), withoutCount(now)));
-    if (same) return same;
-  }
-  return shown.findLast(isStill) ?? (canFit(lock) ? lock : null);
-}
-/** Whether the settings of a logged model can be fitted at all: a recipe takes no excluded variables, and its steps may need batches. */
-const canFit = ({ settings }) => {
-  if (!settings.recipe) return true;
-  if (stepWithoutBatches(settings.recipe)) return false;
-  const [a, b] = [settings.from, settings.to].map((value) => nearestIndex(study.axis, value));
-  return keptRanges(study.axis.slice(Math.min(a, b), Math.max(a, b) + 1), state.excludedRanges) === null;
-};
-const withoutCount = (key) => key.split("|").filter((_, i) => i !== 6).join("|");
-
-// What the key of the model locked last does not say, beside the log (an entry with more fields would be another entry to older pages, which
-// would then hold it twice): how its number of components was chosen, the unit in which the errors of its batches were given, and how many
-// components its recipe goes up to. Used only for that very key.
-const lockedHowKey = () => `patworks-online:${info().key}:locked-how:v1`;
-function keepHow() {
-  const { lv, kept, batch, recipe } = displayed();
-  try {
-    localStorage.setItem(lockedHowKey(), JSON.stringify({ key: modelKey(), ...(kept ? {} : { lv }), ...(batch?.kind === "batches" ? { unit: batch.unit } : {}), ...(recipe ? { upTo: recipeCounts(recipe) } : {}) }));
-  } catch {
-    // (No room: the study opens with the count itself, and says the unit.)
-  }
-}
-/** { rule: "auto" or "vandervoet", or `byHand`; unit }: what is known of a logged model. */
-function howOf({ entry }) {
-  const kept = readJson(lockedHowKey());
-  if (!kept || kept.key !== entry.key) return {};
-  return { ...(["auto", "vandervoet"].includes(kept.lv) ? { rule: kept.lv } : {}), byHand: Number.isInteger(kept.lv), ...(BATCH_UNITS.includes(kept.unit) ? { unit: kept.unit } : {}) };
-}
-
-// The recipes of the models in this study's log, beside it: a key has only the digest of the steps, and a locked study must open
-// with the model that was locked. The latest last. The digest leaves out the number of components a recipe goes up to, so the same
-// steps with another number are kept beside it. When they take too much room, that of the last lock stays, then the latest ones that
-// fit (of a locked one that does not fit, the page says that the recipe has to be opened again).
-const recipesKey = () => `patworks-online:${info().key}:recipes:v1`;
-const RECIPES_ROOM = { count: 20, characters: 500000 };
-// Read, and each checked against its digest, once per stored text: every logged model asks for its recipe at every redraw.
-// `whole`: recipe -> whether it is what it says; `tried`: the recipe that was found to be too large (keepAgain).
-let recipesRead = { text: null, kept: [], whole: new Map(), tried: null };
-function storedRecipes() {
-  const text = readRaw(recipesKey());
-  if (text !== recipesRead.text) {
-    const kept = readJson(recipesKey());
-    recipesRead = { text, kept: Array.isArray(kept) ? kept.filter((recipe) => recipe?.model) : [], whole: new Map(), tried: null };
-  }
-  return recipesRead;
-}
-/** Are the steps of a stored recipe those of its digest? */
-function isWhole(recipe) {
-  const { whole } = recipesRead;
-  if (!whole.has(recipe)) whole.set(recipe, keptRecipe(recipe) !== null);
-  return whole.get(recipe);
-}
-const sameRecipe = (a, b) => a.digest === b.digest && recipeCounts(a) === recipeCounts(b);
-let recipeWaits = null; // a recipe that would be kept if this browser's storage had room: tried again at every redraw, and by keepWaiting()
-/** Keep the recipe of the model on screen, which is about to be logged (`how`), or is in the log already. False: it is too large to be kept, beside the locked one. */
-function keepRecipe(how = null) {
-  const recipe = result?.request?.recipe;
-  if (!recipe) return true;
-  const all = [...storedRecipes().kept.filter((other) => !sameRecipe(other, recipe)), recipe];
-  const lock = how === "locked" ? recipe : recipeOfKey(lockAmong(state.exposures, shownEntries(state.exposures))?.key);
-  const isLock = (one) => lock !== null && sameRecipe(one, lock);
-  const texts = new Map();
-  let room = RECIPES_ROOM.characters - 1; // (the brackets, less the comma the last one does not have)
-  for (const one of [...all.filter(isLock), ...all.filter((other) => !isLock(other)).reverse()]) {
-    const text = JSON.stringify(one);
-    if (texts.size === RECIPES_ROOM.count || text.length + 1 > room) continue;
-    texts.set(one, text);
-    room -= text.length + 1;
-  }
-  try {
-    localStorage.setItem(recipesKey(), `[${all.filter((one) => texts.has(one)).map((one) => texts.get(one)).join(",")}]`);
-    recipeWaits = null;
-  } catch {
-    recipeWaits = texts.has(recipe) ? recipe : null;
-  }
-  return texts.has(recipe);
-}
-/** Try again to keep the recipe on screen that the storage had no room for. */
-function keepWaiting() {
-  if (recipeWaits && recipeWaits === result?.request?.recipe) keepRecipe();
-}
-/** A model that is in the log already logs nothing new: its recipe is kept again here if this browser had lost it (its file was opened again). */
-function keepAgain() {
-  const recipe = result?.request?.recipe;
-  if (!recipe) return;
-  const { kept, tried } = storedRecipes();
-  if (tried === recipe || kept.some((other) => sameRecipe(other, recipe) && isWhole(other))) return;
-  const fits = keepRecipe();
-  storedRecipes().tried = fits ? null : recipe;
-}
-/**
- * The recipe of a logged model, by its key: the one in use, or one kept beside the log; null when this browser has it no more. It must
- * go up to the number of components in the key; for the model locked last, the one that was locked comes before others with its steps.
- */
-function recipeOfKey(key) {
-  const [preprocess, , , , , , lv, ...rest] = String(key ?? "").split("|");
-  const digest = rest.find((part) => part.startsWith("p:"))?.slice(2);
-  if (preprocess !== RECIPE || !digest) return null;
-  const how = readJson(lockedHowKey());
-  const upTo = how?.key === key && Number.isInteger(how.upTo) ? how.upTo : null;
-  const fits = (recipe) => recipe?.digest === digest && recipeCounts(recipe) >= Number(lv || 1);
-  const asLocked = (recipe) => upTo === null || recipeCounts(recipe) === upTo;
-  const own = [result?.request?.recipe, state.recipe].filter(fits);
-  if (own.some(asLocked)) return own.find(asLocked);
-  const kept = storedRecipes().kept.filter(fits).reverse();
-  return kept.find((recipe) => asLocked(recipe) && isWhole(recipe)) ?? own[0] ?? kept.find(isWhole) ?? null;
-}
-
-// How the locked study on screen opened: { pick: modelToOpen(), rule, unit, linked: the address names a model, own: a reload that
-// brings its own settings, failed: its first fit did, key: of its first model, seen: the logged model that was }; null for a study never locked here.
-let opened = null;
-let opening = false; // until the first result of a study whose test results may have to be held back (checkOpening)
-let openedKey = null; // the model it opened with, while that is on screen, if it was seen here before
-let keptCount = null; // the number of components that came from the log without its rule: neither chosen by a rule nor by the person
-/** The number of components (or its rule) of a logged model, for this study only. */
-function bringCount(lv, kept) {
-  beforeBatches ??= { design: {}, replaced: [] };
-  const brought = beforeBatches.replaced.find(([key]) => key === "lv");
-  const was = brought && brought[2] === state.lv ? brought[1] : state.lv;
-  state.lv = lv;
-  keptCount = kept ? lv : null;
-  beforeBatches.replaced = [...beforeBatches.replaced.filter(([key]) => key !== "lv"), ...(was === lv ? [] : [["lv", was, lv]])];
-}
-/** Before the first fit of a study: if a model was locked here and test results are shown, the settings of modelToOpen(). A study never locked here starts with those it has; `kept`: its number of components came from the log already. */
-function openShownModel({ linked = false, own = false, kept = false } = {}) {
-  opened = null;
-  openedKey = null;
-  keptCount = kept ? state.lv : null;
-  holding = false;
-  opening = false;
-  if (!hasTest() || testHidden()) return;
-  if (!lockedHere()) {
-    // (Its test results were shown by a saved analysis, say. With batches it can open with another model than those seen.)
-    opening = state.blind && Boolean(info().batches || readDesigns().since);
-    return;
-  }
-  opening = true;
-  const pick = modelToOpen();
-  opened = { pick, linked, own, key: null, seen: null, ...(pick ? howOf(pick) : {}) };
-  if (linked || own || !pick) return;
-  if (info().batches) {
-    // (openBatchDesign has set the model.)
-    if (opened.unit && opened.unit !== state.batchUnit) Object.assign(state, { batchUnit: opened.unit, batchUnitOf: null });
-  } else {
-    const { whole: _whole, ...settings } = pick.settings;
-    const was = Object.fromEntries(Object.keys(settings).filter((key) => key !== "from" && key !== "to").map((key) => [key, state[key]]));
-    Object.assign(state, settings);
-    beforeBatches = { design: {}, replaced: Object.keys(was).filter((key) => !sameSetting(state[key], was[key])).map((key) => [key, was[key], state[key]]) };
-  }
-  bringCount(opened.rule ?? pick.settings.lv, !opened.rule && !opened.byHand);
-}
-/**
- * The first result of a study that opens, before anything of it is drawn: seen here before (then nothing is logged), or its test results are
- * held back. False: the locked count is to be fitted, as its rule gives another one here than it did then.
- */
-function checkOpening() {
-  if (!opening) return true;
-  const key = modelKey();
-  const seen = shownModel(key);
-  const { pick, rule, linked, own } = opened ?? {};
-  if (!seen && rule && !linked && !own && state.lv === rule && sameModelKey(withoutCount(key), withoutCount(pick.entry.key)) && result.pls.numComponents !== pick.settings.lv) {
-    bringCount(pick.settings.lv, true);
-    return false;
-  }
-  opening = false;
-  if (opened) Object.assign(opened, { key, seen });
-  if (seen) openedKey = opened && key;
-  else if (state.blind) {
-    holding = true;
-    if (state.selected?.set === "test") state.selected = null;
-  }
-  return true;
-}
-
-const HELD_SHOWN = " Models whose test results were not seen here stay hidden until you lock one.";
-const WHY = {
-  address: "the address of the page names this one",
-  given: "that one had batches that were given in the page",
-  batches: "that one had other batches",
-  exclusions: "the exclusions were changed since",
-  unfitted: "that one could not be fitted when it was opened",
-  unbuilt: "that one cannot be built here any more",
-  chosen: "another one was chosen",
-};
-const WHY_LONGEST = Object.values(WHY).reduce((a, b) => (b.length > a.length ? b : a));
-/** Why the model on screen is not the one locked last (`lock`). */
-function whyNotLocked(lock) {
-  const first = opened?.key != null && sameModelKey(opened.key, modelKey());
-  if (first && opened.linked) return WHY.address;
-  if (isStill(lock)) return first && opened.failed ? WHY.unfitted : WHY.chosen;
-  if ((lock.settings.whole && !info().batches) || stepWithoutBatches(lock.settings.recipe) || hadGivenBatches(lock)) return WHY.given;
-  const curation = (key) => key.split("|").filter((part) => /^(x\d+|r):/.test(part)).join("|");
-  if (curation(lock.entry.key) !== curation(keyNow(lock))) return WHY.exclusions;
-  return lock.settings.whole ? WHY.batches : WHY.unbuilt;
-}
-/** "on 23 Dec, 14:36", or "before …" when a summary names it. */
-const whenLogged = ({ entry }) => `${entry.before ? "before" : "on"} ${shortTime(entry.at)}`;
-/** Why test results are held back, in the blind mode box. */
-function heldText(why = null) {
-  const lock = lastLock();
-  if (lock) return `This is not the model locked here ${whenLogged(lock)} (${lock.entry.model}): ${why ?? whyNotLocked(lock)}. Its test results were not seen here; lock it to see them.`;
-  const unread = lockUnread();
-  const said = unread.startsWith("it was made with") ? `The model locked here cannot be built again: ${unread}. ` : `The log no longer says which model was locked here (${unread}). `;
-  return `${unread ? said : ""}Test results of the model on screen were not seen here; lock it to see them.`;
-}
-let openedSaid = ""; // what openedText said last, for a change of the calibration and test rows, which takes it away
-/** What opening a study says of the model it opened with. In the past tense: it stays when another model is chosen. "" for one never locked here. */
-function openedText(study_ = "It") {
-  openedSaid = "";
-  if (!result || !(opened || holding)) return "";
-  const said = [];
-  if (heldBack()) said.push("It opened with a model whose test results were not seen here, so they were hidden: the blind mode box says why.");
-  else if (opened?.seen) {
-    const { seen } = opened;
-    const lock = lastLock();
-    const unread = lockUnread();
-    if (lock && sameModelKey(lock.entry.key, seen.entry.key)) {
-      said.push(`It opened with the model locked here ${whenLogged(lock)}: ${lock.entry.model}. Its test results were seen then; opening it showed nothing new.`);
-    } else {
-      if (unread) said.push(unread.startsWith("it was made with") ? `The model locked here cannot be built again: ${unread}.` : `The log no longer says which model was locked here (${unread}).`);
-      else if (lock) said.push(`It did not open with the model locked here ${whenLogged(lock)} (${lock.entry.model}): ${whyNotLocked(lock)}.`);
-      said.push(`It opened with a model whose test results were seen here ${whenLogged(seen)}: ${seen.entry.model}. Opening it showed nothing new.`);
-    }
-    if (result.request.batch?.whole && result.units && !howOf(seen).unit) said.push(`Its errors are given with ${UNIT_LABELS[unitOf()]}; the log's own words say how they were given then.`);
-  } else if (opened) {
-    // (With blind mode off nothing is held back: another model is on screen, with its test results.)
-    const unread = lockUnread();
-    if (unread.startsWith("it was made with")) said.push(`The model locked here cannot be built again: ${unread}.`);
-  }
-  if (!said.length) return "";
-  openedSaid = ` ${said.join(" ").replace(/\bIt (opened|did not open)/, `${study_} $1`)}`;
-  return openedSaid;
-}
-
-/** The status line of the file no longer says how the roles just left had opened. */
-function leaveOpenedText() {
-  const status = $("file-status");
-  if (openedSaid && status.textContent.includes(openedSaid.trim())) status.textContent = status.textContent.replace(openedSaid.trim(), "").trim();
 }
 
 let givenDesignLeft = false; // the study opened with another design than its last model's, which was by row with batches given in the page
@@ -3865,7 +1363,7 @@ function openBatchDesign() {
     Object.assign(state, settings, { batchWhole: whole, batchUnit: whole ? "batch" : "row" });
   } else if (older) Object.assign(state, { cvMethod: "venetian", folds: 5, batchWhole: false, batchUnit: "row" });
   else Object.assign(state, firstDesign(situation.count));
-  beforeBatches = { design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => !sameSetting(state[key], others[key])).map((key) => [key, others[key], state[key]]) };
+  putBeforeBatches({ design: { cvMethod, folds, seed }, replaced: Object.keys(others).filter((key) => !sameSetting(state[key], others[key])).map((key) => [key, others[key], state[key]]) });
   if (state.batchWhole) return;
   const kept = keptDesign(designSignature({ source: "column" }), designSignature({ source: "none" }));
   if (kept) {
@@ -3907,7 +1405,7 @@ function settingsBefore(before = beforeBatches, now = state) {
 /** Leaving such a study: the settings it replaced come back. */
 function leaveBatchDesign() {
   Object.assign(state, settingsBefore());
-  beforeBatches = null;
+  putBeforeBatches(null);
 }
 
 // ------------------------------------------------------------ the controls
@@ -4202,7 +1700,7 @@ async function useBatches(next) {
   setBatches(next);
   if (next) {
     if (first) {
-      beforeBatches = { design: { cvMethod, folds, seed }, replaced: [], outer: beforeBatches };
+      putBeforeBatches({ design: { cvMethod, folds, seed }, replaced: [], outer: beforeBatches });
       state.batchUnit = "batch";
     }
     Object.assign(state, { batchSource: "column", batchWhole: true });
@@ -4213,7 +1711,7 @@ async function useBatches(next) {
     // (The study stays: what it had replaced itself comes back when it is left.)
     const outer = beforeBatches?.outer ?? null;
     if (beforeBatches) Object.assign(state, settingsBefore({ ...beforeBatches, outer: null }));
-    beforeBatches = outer;
+    putBeforeBatches(outer);
     Object.assign(state, BATCH_DEFAULTS);
   }
   return compute();
@@ -4374,7 +1872,7 @@ const batchLikeResponse = (dataset) =>
 /** Busy: flagged at once (for automated checks), shown as stale after 150 ms. */
 function setBusy(on) {
   clearTimeout(staleTimer);
-  computing = on;
+  putComputing(on);
   clearTimeout(stopTimer);
   if (!on) recipeViews?.endStop();
   if (on) staleTimer = setTimeout(() => $("app").classList.add("stale"), 150);
@@ -4383,13 +1881,6 @@ function setBusy(on) {
 }
 // Why the latest fit failed, if it did (start() says it when it leaves a setting out).
 let fitError = "";
-// Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
-let computing = false;
-let operations = 0;
-function refreshBusy() {
-  if (computing || operations) document.body.dataset.busy = "1";
-  else delete document.body.dataset.busy;
-}
 
 /**
  * Fit the model for the current settings. Resolves true when its result is on
@@ -4422,7 +1913,7 @@ async function fitSettings() {
   // Curation: excluded calibration rows, and the variables kept inside the window.
   const excludedIds = excludedIdsOf(state.excluded);
   const ranges = keptRanges(study.axis.slice(first, last), state.excludedRanges);
-  requestedCuration = curationKey(state.excluded, state.excludedRanges);
+  putRequestedCuration(curationKey(state.excluded, state.excludedRanges));
   // A recipe that the controls cannot show brings its own model and a number of components, which no rule chooses.
   const { recipe } = state;
   if (recipe) {
@@ -4584,13 +2075,14 @@ async function fitSettings() {
         state.preprocess = result.request.recipe ? result.request.controls : result.request.preprocess;
         // The classes go back with the model: none for a regression model.
         state.classes = result.request.classes ?? null;
-        keptCount = result.request.kept ? result.request.lv : null;
+        putKeptCount(result.request.kept ? result.request.lv : null);
         Object.assign(state, result.request.batch?.settings ?? BATCH_DEFAULTS);
         // So do the batches it was fitted with, when others were asked for (given in the page, Keep batches whole, a
         // saved analysis), and what they had replaced. (The worker was stopped; the one that is starting gets this
         // study when it is ready. A split waiting for its lock is then refused: see inSplitTurn.)
-        ({ study, dataset: studyDataset } = result.fittedOn);
-        beforeBatches = copyOfBefore(result.fittedOn.beforeBatches);
+        putStudy(result.fittedOn.study);
+        putStudyDataset(result.fittedOn.dataset);
+        putBeforeBatches(copyOfBefore(result.fittedOn.beforeBatches));
         reserveRoom(result.request.batch);
         syncControls();
         // fitFailed() refreshed the Model checks card with the timed-out
@@ -4604,7 +2096,7 @@ async function fitSettings() {
       // screen may no longer be the one the log describes: the page says so,
       // offers to fit it again, and the next fit of any change includes it.
       const fittedCuration = result?.request ? curationKey(result.request.excluded, result.request.excludedRanges) : null;
-      requestedCuration = fittedCuration;
+      putRequestedCuration(fittedCuration);
       const behind = fittedCuration !== null && fittedCuration !== curationKey(state.excluded, state.excludedRanges);
       if (!result && recipe) {
         // (No result to go back to: the recipe stays in use, and its steps are on screen.)
@@ -4645,11 +2137,11 @@ async function fitSettings() {
   // An exclusion or restore decided, here or in another tab, while no model was on screen: fitted with it before anything is drawn (modelFollowsLog did not).
   if (!result && !holdWrites && requestedCuration !== curationKey(state.excluded, state.excludedRanges)) return compute();
   const wasShown = Boolean(result) && !testHidden();
-  result = next;
+  putResult(next);
   result.request = request;
   result.fittedOn = fittedOn;
   if (!checkOpening()) {
-    result = null; // (nothing of it was drawn)
+    putResult(null); // (nothing of it was drawn)
     return compute();
   }
   if (wasShown && testHidden()) hideOutcomes(); // back to a model whose test results are held back
@@ -5108,7 +2600,6 @@ function updateCode() {
 
 // ---------------------------------------------------------------- script cell
 
-
 let scriptCell = null;
 // Files attached to the script cell: name -> text, or bytes (Uint8Array) for
 // SPC, OPUS, MRSpectra and other binary files. Kept in memory only (not in the browser's
@@ -5486,7 +2977,7 @@ const openings = new Set();
 async function openAnalysisNow(file) {
   const status = $("file-status");
   if (roomWanted !== null) {
-    roomWanted = null;
+    putRoomWanted(null);
     showStorageWarning();
   }
   if (outdated) {
@@ -5556,7 +3047,7 @@ async function openAnalysisNow(file) {
       `(the browser stores two bytes per character), more than the ${megabytes(2 * QUOTA_CHARS)} it keeps for a site, so they could never be stored here. Keep the file itself as the record. Nothing changed.`;
     return;
   }
-  operations++;
+  putOperations(operations + 1);
   refreshBusy();
   let curationMacs;
   let exposureMacs;
@@ -5577,7 +3068,7 @@ async function openAnalysisNow(file) {
     // comes in between, so its logs are held against the entries as they are after the wait. (The study and its split stay: see openings.)
     await released();
   } finally {
-    operations--;
+    putOperations(operations - 1);
     refreshBusy();
   }
   if (outdated) {
@@ -5612,7 +3103,7 @@ async function openAnalysisNow(file) {
       " Nothing changed.";
     if (reachable) {
       // Show the remedies.
-      roomWanted = file.name;
+      putRoomWanted(file.name);
       showStorageWarning();
     }
     return;
@@ -5729,7 +3220,7 @@ async function openAnalysisNow(file) {
     Object.assign(state, BATCH_DEFAULTS, { batchWhole: false, batchUnit: "row" });
   }
   // A file without batches of its own gets them, or loses them, with this analysis: the design by row that comes back later.
-  if (hadBatches !== Boolean(info().batches)) beforeBatches = hadBatches ? (beforeBatches?.outer ?? null) : { design: { cvMethod: previous.cvMethod, folds: previous.folds, seed: previous.seed }, replaced: [], outer: beforeBatches };
+  if (hadBatches !== Boolean(info().batches)) putBeforeBatches(hadBatches ? (beforeBatches?.outer ?? null) : { design: { cvMethod: previous.cvMethod, folds: previous.folds, seed: previous.seed }, replaced: [], outer: beforeBatches });
   // Curation: the file's exclusions become those on screen (a file without
   // any, such as one of version 1, had none). The starting point is the
   // replay of this browser's own entries together with the file's entries
@@ -5772,7 +3263,7 @@ async function openAnalysisNow(file) {
   let fileBlind = null;
   const openedBefore = { holding, openedKey, keptCount };
   const owedBefore = owedBlind.get(info().key)?.at(-1);
-  keptCount = s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null;
+  putKeptCount(s.lvKept === true && Number.isInteger(s.lv) && s.lv === state.lv ? s.lv : null);
   if (!wasHidden && b.blind === true) {
     const shows = b.revealed === true;
     // A lock made here is taken back only by hand: the test results of the file's model are held back, unless they were seen here.
@@ -5783,7 +3274,7 @@ async function openAnalysisNow(file) {
       fileBlind = oweBlind(info().key);
     }
     state.audit = true;
-    if (holds) holding = true;
+    if (holds) putHolding(true);
   }
   if (state.blind) state.audit = true;
   state.audit = state.audit || Boolean(b.audit) || ownExposures().length > 0;
@@ -5799,7 +3290,7 @@ async function openAnalysisNow(file) {
   // Nothing is stored until the file is fitted and its changes are stored
   // together (commitLogs): a file refused on the way changes nothing in storage.
   if (testHidden()) concealOutputs();
-  holdWrites = true;
+  putHoldWrites(true);
   updateBlind();
   const showsTest = state.showTest;
   const fitting = setWindow(state.from, state.to);
@@ -5810,14 +3301,16 @@ async function openAnalysisNow(file) {
     // (A recipe has a Stop: it also ends the fit of settings changed meanwhile, and then all of the file goes back.)
     fitted = await (recipe ? outcomeOf(fitting) : fitting);
   } catch (error) {
-    holdWrites = false;
+    putHoldWrites(false);
     throw error;
   }
   /** Back to what was on screen; the blind-mode entries of what was shown meanwhile stay. */
   const revert = async () => {
-    holdWrites = false;
+    putHoldWrites(false);
     if (fileBlind) dropOwedBlind(info().key, fileBlind);
-    ({ holding, openedKey, keptCount } = openedBefore);
+    putHolding(openedBefore.holding);
+    putOpenedKey(openedBefore.openedKey);
+    putKeptCount(openedBefore.keptCount);
     const shown = state.exposures.filter((entry) => isOwn(entry));
     const log = state.curationLog;
     // What the person chose meanwhile (the press that this file waited for, for one) stands: test results they hid stay hidden.
@@ -5829,7 +3322,7 @@ async function openAnalysisNow(file) {
     if (state.showTest !== showsTest) previous.showTest = state.showTest;
     // The batches as they were, in the study, the split in use and the worker.
     undoBatches?.();
-    beforeBatches = beforeOpening;
+    putBeforeBatches(beforeOpening);
     showBatchRefusal(null);
     Object.assign(state, previous);
     // What was shown meanwhile is a true record of this browser: kept, and stored if it can be.
@@ -5839,7 +3332,7 @@ async function openAnalysisNow(file) {
     followLog("going back after a refused file");
     saveLogs();
     if (storageChangedWhileOpening) {
-      storageChangedWhileOpening = false;
+      putStorageChangedWhileOpening(false);
       followStorage();
     }
     await setWindow(state.from, state.to);
@@ -5899,11 +3392,11 @@ async function openAnalysisNow(file) {
     committed = await commitLogs(build);
     await released(); // (with the lock given back)
   } catch (error) {
-    holdWrites = false;
+    putHoldWrites(false);
     throw error;
   }
   if (!committed) {
-    refusedForSpace = true;
+    putRefusedForSpace(true);
     showStorageWarning();
     await revert();
     status.textContent = `${file.name} was not opened: this browser's storage is full or unavailable, so the changes it makes to the curation and its log entries could not be stored (see the warning above); nothing changed.`;
@@ -5912,13 +3405,13 @@ async function openAnalysisNow(file) {
   // The exclusions now follow the log, the model too (refitted if another
   // tab's change made the log differ from what was fitted), and a change
   // another tab stored meanwhile is followed.
-  holdWrites = false;
+  putHoldWrites(false);
   const superseded = fitted === "superseded" ? "it was fitted" : changedSince(drawn) ? "its changes were stored" : null;
   followLog("opening a saved analysis");
   if (changes.length) $("curation-status").textContent = ""; // (what it said of a decision from before can be undone now)
   modelFollowsLog();
   if (storageChangedWhileOpening) {
-    storageChangedWhileOpening = false;
+    putStorageChangedWhileOpening(false);
     followStorage();
   }
   updateBlind();
@@ -6047,12 +3540,12 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
     if (state.batchUnit === "row" && !typedReason(reason)) useOlderUnit();
     useReason(reason);
   }
-  keptCount = kept;
-  openedKey = shown;
+  putKeptCount(kept);
+  putOpenedKey(shown);
   // A model that no one asked to see: hidden after a lock too, unless its test results were seen here.
-  holding = holds && state.blind && state.revealed;
+  putHolding(holds && state.blind && state.revealed);
   // Other tabs' changes wait until this one is stored, or taken back.
-  holdWrites = true;
+  putHoldWrites(true);
   let fitted = false;
   try {
     const fitting = setWindow(state.from, state.to);
@@ -6068,9 +3561,9 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
   }
   expected = null;
   const done = () => {
-    holdWrites = false;
+    putHoldWrites(false);
     if (storageChangedWhileOpening) {
-      storageChangedWhileOpening = false;
+      putStorageChangedWhileOpening(false);
       followStorage();
     }
   };
@@ -6078,7 +3571,9 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
   const goBack = async () => {
     const { settings: was, selected, pcX, pcY } = before;
     Object.assign(state, was, { pcX, pcY, selected: selected?.set === "test" && state.blind && !state.revealed ? null : selected });
-    ({ holding, openedKey, keptCount } = before);
+    putHolding(before.holding);
+    putOpenedKey(before.openedKey);
+    putKeptCount(before.keptCount);
     showBatchRefusal(null);
     followLog("going back after a refused recipe");
     done();
@@ -6113,7 +3608,7 @@ async function changeTogether({ settings, reason = null, kept = null, excluded =
     }
     await released();
     if (!committed) {
-      refusedForSpace = true;
+      putRefusedForSpace(true);
       showStorageWarning();
       await goBack();
       return { ok: false, why: "this browser's storage is full or unavailable, so the exclusions it changes could not be logged (see the warning above)." };
@@ -6201,7 +3696,7 @@ function useControls(seen) {
   if (Number.isInteger(state.lv)) state.lv = Math.min(state.lv, MAX_COMPONENTS);
   // (The controls do not have the other models of recipes: PLS or PLS-DA, with the number of components of its own rule.)
   if (isRecipeModel(kind)) Object.assign(state, { model: isClassifier(kind) ? "plsda" : "pls", lv: "auto" });
-  keptCount = null;
+  putKeptCount(null);
   $("file-status").textContent = `The recipe ${name} is no longer in use: the preprocessing is the one of the controls, ${chainOf(state).text}, with ${isRecipeModel(kind) ? `${MODEL_NAMES[state.model]}, which chooses its number of latent variables` : components(state.lv, state.model)}.`;
   return compute().then(() => focusLater($("pre-spikes")));
 }
@@ -7081,7 +4576,7 @@ function classHost() {
     exclusionOf: (id) => exclusionOf(id, displayed().excluded ?? []),
     select,
     setLv: (lv) => {
-      keptCount = null;
+      putKeptCount(null);
       state.lv = lv;
       compute();
     },
@@ -7950,7 +5445,7 @@ function createCharts() {
     onMove: (position) => hoverRmse(position, charts.rmse),
     onLeave: clearHover,
     onClick: (position) => {
-      keptCount = null;
+      putKeptCount(null);
       state.lv = Math.max(1, Math.min(result.pls.maxComponents, Math.round(position.x)));
       compute();
     },
@@ -8056,7 +5551,7 @@ function bindControls() {
     compute();
   });
   $("lv").addEventListener("change", (event) => {
-    keptCount = null;
+    putKeptCount(null);
     state.lv = ["auto", "vandervoet"].includes(event.target.value) ? event.target.value : Number(event.target.value);
     compute();
   });
@@ -8149,7 +5644,7 @@ function bindControls() {
     whenReleased(() => {
       storageWaits = false;
       // While a saved analysis is being opened, another tab's change waits; it is followed once the file is stored.
-      if (holdWrites) storageChangedWhileOpening = true;
+      if (holdWrites) putStorageChangedWhileOpening(true);
       else followStorage();
     });
   });
@@ -8175,9 +5670,9 @@ function bindControls() {
   const retry = () => {
     if (failedWrites.size && study?.info) saveLogs();
     retryHeldElsewhere();
-    keepWaiting();
     if (owedBlind.size) flushOwedBlind();
     keepUnstored();
+    keepWaiting(); // (last: what the logs need of the room is theirs, and keepUnstored waits for no lock)
   };
   document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && retry());
   window.addEventListener("pagehide", retry);
@@ -8196,7 +5691,7 @@ function bindControls() {
   $("reveal").addEventListener("click", lockAndReveal);
   $("reblind").addEventListener("click", () => {
     state.revealed = false;
-    holding = false;
+    putHolding(false);
     if (state.selected?.set === "test") state.selected = null;
     saveExposures({ blindChanged: true });
     concealOutputs();
@@ -8262,72 +5757,7 @@ function bindControls() {
 
 // ---------------------------------------------------------------- studies
 
-/** SHA-256 in hex: the browser's, or this small one where it is missing (plain http). */
-async function sha256Hex(bytes) {
-  try {
-    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-    return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
-  } catch {
-    return hexOf(sha256Sync(bytes));
-  }
-}
-
-const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-
-/** SHA-256 of bytes, synchronously (where WebCrypto is missing, and for the log MACs, which must be synchronous). */
-function sha256Sync(bytes) {
-  const K = Uint32Array.from([
-    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-    0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-    0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-    0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-  ]);
-  const h = Uint32Array.from([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
-  const length = bytes.length;
-  const padded = new Uint8Array(Math.ceil((length + 9) / 64) * 64);
-  padded.set(bytes);
-  padded[length] = 0x80;
-  const view = new DataView(padded.buffer);
-  view.setUint32(padded.length - 8, Math.floor(length / 0x20000000));
-  view.setUint32(padded.length - 4, (length * 8) >>> 0);
-  const w = new Uint32Array(64);
-  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-  for (let offset = 0; offset < padded.length; offset += 64) {
-    for (let t = 0; t < 16; t++) w[t] = view.getUint32(offset + t * 4);
-    for (let t = 16; t < 64; t++) {
-      const s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
-      const s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
-      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
-    }
-    let [a, b, c, d, e, f, g, k] = h;
-    for (let t = 0; t < 64; t++) {
-      const t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t]) >>> 0;
-      const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
-      k = g;
-      g = f;
-      f = e;
-      e = (d + t1) >>> 0;
-      d = c;
-      c = b;
-      b = a;
-      a = (t1 + t2) >>> 0;
-    }
-    [a, b, c, d, e, f, g, k].forEach((value, i) => (h[i] = (h[i] + value) >>> 0));
-  }
-  const out = new Uint8Array(32);
-  const outView = new DataView(out.buffer);
-  h.forEach((x, i) => outView.setUint32(i * 4, x));
-  return out;
-}
-
 let beer = null; // the bundled study, to go back to: { study, dataset }
-// Each study's blind state and log, also in memory: a round trip through
-// another file must not lose it where storage is missing or not yet written.
-const studyRecords = new Map();
-// Each study's curation, also in memory, for the same reason.
-const curationRecords = new Map();
 
 const readStoreFor = (key) => readStore(key);
 
@@ -8504,11 +5934,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   const sameDesign = keep && !resumed && !locked;
   if (!sameDesign) leaveBatchDesign();
   const reason = sameDesign && study.info.batches ? typedReason(reasonInForce()) : null;
-  study = next;
+  putStudy(next);
   study.info = nextInfo;
-  studyDataset = dataset;
-  result = null;
-  holding = false; // (openShownModel decides for this one)
+  putStudyDataset(dataset);
+  putResult(null);
+  putHolding(false); // (openShownModel decides for this one)
   hover = null;
   // `keep`: the same file with other roles (a split chosen or left in the page) keeps the model's settings, unless it was locked with these roles.
   Object.assign(
@@ -9091,7 +6521,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 15;
+const OFFLINE_PROTOCOL = 16;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -9161,47 +6591,8 @@ async function registerOffline() {
 // changed after test results were seen" in the blind-mode log of the split
 // chosen (and of the split left).
 
-const SPLIT_NAMES = { "kennard-stone": "Kennard–Stone", duplex: "DUPLEX" };
-const SPLIT_SPACES = ["file", "model", "scores"];
-const SPLIT_SEEN = "split changed after test results were seen";
 // A change of split after an earlier split of the file, with no test results seen: said so, never as seen.
 const SPLIT_AGAIN = "split chosen again after an earlier split: results may have been seen";
-const SPLIT_MAX_IDS = 100000;
-/** The first 16 hex digits of the SHA-256 of the test ids (in the file's order). */
-const splitDigest = (testIds) => hexOf(sha256Sync(new TextEncoder().encode(JSON.stringify(testIds)))).slice(0, 16);
-const splitKeyOf = (baseKey, testIds) => `${baseKey}~split-${splitDigest(testIds)}`;
-const isSplitKey = (key) => /~split-[0-9a-f]{16}$/.test(key);
-const baseKeyOf = (key) => key.replace(/~split-[0-9a-f]{16}$/, "");
-
-/**
- * A split as logged and saved, its fields in a fixed order (they are
- * signed), or null when malformed: method, space ("file": the spectra as in
- * the file; "model": as the model saw them, window and preprocessing;
- * "scores": their PCA scores), count (rows selected for calibration), the
- * test ids (in the file's order), the rows that were not candidates (the
- * excluded ones), scale, and for "model" and "scores" the preprocessing,
- * window and kept variable ranges; for "scores" components and solver.
- */
-function cleanSplit(split) {
-  if (!split || typeof split !== "object") return null;
-  const ids = (list) =>
-    Array.isArray(list) && list.length <= SPLIT_MAX_IDS && list.every((id) => typeof id === "string" && id && id.length <= MAX_ID) && new Set(list).size === list.length ? list.slice() : null;
-  const testIds = ids(split.testIds);
-  const notCandidates = ids(split.notCandidates ?? []);
-  if (!testIds?.length || !notCandidates || !Object.hasOwn(SPLIT_NAMES, split.method) || !SPLIT_SPACES.includes(split.space)) return null;
-  if (!Number.isSafeInteger(split.count) || split.count < 1 || notCandidates.some((id) => testIds.includes(id))) return null;
-  const out = { method: split.method, space: split.space, count: split.count, testIds, notCandidates, scale: split.scale === true };
-  if (split.space !== "file") {
-    if (!isPreprocessToken(split.preprocess) || !Number.isFinite(split.from) || !Number.isFinite(split.to)) return null;
-    if (split.ranges !== null && split.ranges !== undefined && !(Array.isArray(split.ranges) && split.ranges.every(isRange))) return null;
-    Object.assign(out, { preprocess: canonicalPreprocess(split.preprocess), from: split.from, to: split.to, ranges: split.ranges ? cleanRanges(split.ranges) : null });
-  }
-  if (split.space === "scores") {
-    if (!Number.isInteger(split.components) || split.components < 1 || split.components > 50 || !["auto", "full"].includes(split.solver)) return null;
-    Object.assign(out, { components: split.components, solver: split.solver });
-  }
-  return out;
-}
 
 /** "DUPLEX on the spectra as the model saw them (SNV, 400–2250 nm), 15 test of 60 candidates". */
 function splitWords(split) {
@@ -9558,7 +6949,6 @@ function updateSplitLine() {
 
 // Splits that saved files opened here were made with (by their test ids): what they do to the batches is labelled, not asked about again.
 const offeredSplits = new Set();
-let splitBusy = false;
 const ROWS_CHANGING = "the calibration and test rows are being changed";
 /** Why the calibration and test rows cannot be changed at this moment, or "". (Without a model on screen a split can be left, not applied.) */
 const splitWaits = (noModel) =>
@@ -9566,10 +6956,10 @@ const splitWaits = (noModel) =>
 const splitRefusal = (message) => ({ ok: false, message });
 /** Mark the calibration and test rows as being changed (exclusions, restores and files are refused meanwhile), or as changed. */
 function setSplitBusy(on) {
-  splitBusy = on;
-  operations += on ? 1 : -1;
+  putSplitBusy(on);
+  putOperations(operations + (on ? 1 : -1));
   refreshBusy();
-  if (on) refusedInSplit = "";
+  if (on) putRefusedInSplit("");
   else if (refusedInSplit && !$("curation-status").textContent) curationStatus(refusedInSplit);
 }
 /**
@@ -9684,7 +7074,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   const again = !seen && splitBefore(base.info.key);
   if ((seen || again) && !confirmSeen) return splitRefusal(`Not applied: ${lateWhy(seen)}`);
   if (!secret({ create: true })) {
-    refusedForSpace = true;
+    putRefusedForSpace(true);
     showStorageWarning();
     return splitRefusal(`Not applied: ${NOT_STORED}`);
   }
@@ -9732,7 +7122,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
         };
       }, key);
       if (!written) {
-        refusedForSpace = true;
+        putRefusedForSpace(true);
         showStorageWarning();
         return NOT_STORED;
       }
@@ -9930,11 +7320,6 @@ function splitHost() {
 
 let transferCard = null;
 let transferLoading = null;
-
-/** A blind-mode key of the Calibration transfer card: the model's key, then "|transfer:" and a digest of the transfer. */
-function isTransferKey(key) {
-  return typeof key === "string" && key.includes("|transfer:");
-}
 
 /**
  * Log that the Calibration transfer card showed results that use test
@@ -10150,6 +7535,12 @@ function attachDiagnostics() {
   );
 }
 
+// What the modules use of this page: before anything runs that calls them.
+connectRecords({ $, showBlindState, snapshot, update });
+connectLockedModel({ $, BATCH_DEFAULTS, MAX_FOLDS, MAX_LOO_BATCHES, RECIPE, UNIT_LABELS, batchSituation, designSignature, displayed, dividesOwnBatches, keptForGiven, keptRecipe, keyOf, modelKey, modelRow, sameSetting, settingsOfKey, settingsWords, splitBase, stepWithoutBatches, typedReason, unitOf });
+connectLogViews({ $, capital, compute, csvCell, download, familySeen, readNotes, saveAnalysis, slug, splitSubject });
+connectCuration({ $, MIN_WINDOW_COLUMNS, ROWS_CHANGING, axisRange, batchShortage, chainOf, compute, curationWaits, displayed, extent, familyAudit, familySeen, hideOutcomes, idList, modelKey, modelText, selectById, splitLogText, update, updateSelection });
+
 // ---------------------------------------------------------------- start
 
 async function start(saved) {
@@ -10163,8 +7554,8 @@ async function start(saved) {
       // when a script first needs it (and the offline copy has it already).
       pw.load({ prefetch: false }),
     ]);
-    study = prepareStudy(json);
-    studyDataset = pw.datasets.fromJSON(json);
+    putStudy(prepareStudy(json));
+    putStudyDataset(pw.datasets.fromJSON(json));
     study.cal.ids = Array.from(study.cal.y, (_, i) => `C${i + 1}`);
     study.test.ids = Array.from(study.test.y, (_, i) => `T${i + 1}`);
     study.info = beerInfo(studyDataset);
@@ -10173,9 +7564,9 @@ async function start(saved) {
     // Beer with a split chosen in this page starts with that split (see the split section).
     const resumed = activeSplitStudy({ study, dataset: studyDataset, info: study.info });
     if (resumed) {
-      study = resumed.study;
+      putStudy(resumed.study);
       study.info = resumed.info;
-      studyDataset = resumed.dataset;
+      putStudyDataset(resumed.dataset);
     }
   } catch (error) {
     $("engine").textContent = "Not running";

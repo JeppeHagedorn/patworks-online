@@ -71,7 +71,7 @@ function fillTable(table, headers, rows, selected = () => false) {
 // ------------------------------------------------------------------ blind mode
 
 /**
- * The workbench's blind states, from its records in this browser (app.js,
+ * The workbench's blind states, from its records in this browser (records.js,
  * "storage"; read only): `hidden` holds the studies whose test references are
  * hidden now (their own test set, or that of the split in use for them),
  * `splits` those of them whose split in use is the hidden one, `recorded`
@@ -2245,7 +2245,7 @@ wireCopy("batch-copy", "batch-code");
 // ================================================================== offline
 
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this view. */
-const OFFLINE_PROTOCOL = 15;
+const OFFLINE_PROTOCOL = 16;
 
 async function registerOffline() {
   const status = $("offline-status");

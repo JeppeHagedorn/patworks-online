@@ -3,7 +3,7 @@
 
     python3 -I tools/extract_xlsx_patworks_fixtures.py /path/to/patworks
 
-PATworks (commit 432f9a3) tests these in:
+PATworks (commit b882c28) tests these in:
   tests/ReadTableTest.m                 readTable of a CSV and of an .xlsx
                                         file written by writetable, and
                                         importSpectra of a tidy table
@@ -41,7 +41,7 @@ import pathlib
 import subprocess
 import sys
 
-PINNED = "432f9a34e5542141e5700be57288e5a4f66b765f"
+PINNED = "b882c28c4bdbc2720f884bc47a6e920eae158eff"
 OUT = pathlib.Path(__file__).resolve().parent / "fixtures" / "xlsx" / "patworks.json"
 
 CODES = {

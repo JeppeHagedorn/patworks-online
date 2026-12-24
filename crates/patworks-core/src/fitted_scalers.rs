@@ -260,6 +260,29 @@ impl GroupCenter {
                 .iter_mut()
                 .for_each(|m| *m /= *count as f64);
         }
+        // A channel that repeats one value within a group has that mean there:
+        // the rounded one would give it a pooled deviation of about eps.
+        let mut first = vec![n; groups];
+        let mut varies = vec![false; groups * p];
+        for (i, &g) in codes.iter().enumerate() {
+            first[g] = first[g].min(i);
+            let of_group = &mut varies[g * p..][..p];
+            for ((c, v), f) in of_group.iter_mut().zip(x.row(i)).zip(x.row(first[g])) {
+                *c |= v != f;
+            }
+        }
+        for (g, &i) in first.iter().enumerate() {
+            for ((m, v), varies) in means
+                .row_mut(g)
+                .iter_mut()
+                .zip(x.row(i))
+                .zip(&varies[g * p..])
+            {
+                if !varies {
+                    *m = *v;
+                }
+            }
+        }
         let centroid = means.column_means();
         let scale = if self.pooled_scale {
             if n <= groups {

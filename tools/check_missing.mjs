@@ -7,7 +7,7 @@
 //    tools/make_missing_reference.py: NIPALS with deflation and the normal
 //    equations of TSR, no route shared with the engine): iterations, imputed
 //    values, coefficients, predictions and scores, to the tolerance it records.
-// 2. PATworks 432f9a3 (missing_patworks.json, tools/extract_missing_fixtures.py):
+// 2. PATworks b882c28 (missing_patworks.json, tools/extract_missing_fixtures.py):
 //    the printed results of the two missing-data lessons and the assertions of
 //    MissingDataTest, MissingDataFitTest and MissingDataExpansionTest that need
 //    no random numbers of MATLAB.

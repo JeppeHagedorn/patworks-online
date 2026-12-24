@@ -259,7 +259,7 @@ impl Calibration {
                 "Coverage must lie between 0 and 1 (exclusive).",
             ));
         }
-        let rank = ((self.count + 1) as f64 * coverage).ceil() as usize;
+        let rank = crate::columns::coverage_rank(self.count, coverage);
         let width = self.scores.cols;
         let quantiles: Vec<f64> = if rank > self.count {
             vec![f64::INFINITY; width]

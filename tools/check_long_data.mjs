@@ -11,7 +11,7 @@
 //    Math.max, replaceChildren, append, concat, splice, String.fromCharCode
 //    and any other), and f.apply(of, list), of anything not listed here as
 //    short. A new one fails until it is a loop (greatest() and least() of
-//    web/fit-core.js, setOptions() of web/app.js) or is listed with its bound.
+//    web/fit-core.js, setOptions() of web/curation.js) or is listed with its bound.
 //    What strings, templates, comments and regular expressions hold is not
 //    taken for code around it; the scripts that the page gives out, which are
 //    strings and templates, are read as code of their own.
@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { componentLimit } from "../web/analysis.js";
 import { mapLayout } from "../web/batch-card.js";
+import { codeOf } from "./js_source.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
@@ -117,17 +118,13 @@ console.log("\nThe source of web/");
 const SHORT = {
   "analysis.js": { "asScored(t, labels)": "the true labels and the assigned ones: two lists", labels: "the same two lists" },
   "app.js": {
-    curations: "the stored logs of a study", "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
-    parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence", summary: "the parts of a sentence",
-    'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
+    "keys.flatMap((key) => [readRecord(key)?.curation, key === info().key ? state.curationLog : curationRecords.get(key)?.log])": "two logs per split of a file",
     "choices.map(([value, text]) => new Option(text, value))": "the ways to give batches", "rules.map(([value, text]) => new Option(text, value))": "the rules for a number of components",
     "options.map(([value, text]) => new Option(text, value))": "the ways to give classes",
     "Array.from({ length: state.recipe?.model.components ?? MAX_COMPONENTS }, (_, k) => new Option(String(k + 1), String(k + 1)))": "numbers of components",
     'recipe.words.map((text) => line("li", { textContent: text }))': "the steps of a recipe", '(recipe.stored ? [line("p", { className: "hint", textContent: recipe.stored })] : [])': "one line",
     "withBatches(header, rows)": "a header and its rows: two lists", args: "the arguments a chart gives",
     '(marks.length ? [" ", short] : [])': "two parts", "(late || again ? [warning()] : [])": "one part",
-    'logList(state.exposures, blindLogText, "blind")': "the lines of one page of a log",
-    a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends",
     "engine.waiting.keys()": "the calls sent to the worker and not answered",
     "(given?.spelling ?? [])": "warnings about names",
     "pw.groupSpellingWarnings({ groupName: name }, all.sizes.map(([label]) => label))": "warnings about names",
@@ -138,6 +135,15 @@ const SHORT = {
   "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
+  "curation.js": {
+    summary: "the parts of a sentence",
+    'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
+  },
+  "log-entries.js": { a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends" },
+  "log-views.js": {
+    parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence",
+    'logList(state.exposures, blindLogText, "blind")': "the lines of one page of a log",
+  },
   "model-checks-worker.js": { counts: "numbers of components", "job.components": "numbers of components" },
   "model-checks.js": {
     counts: "the bars of a histogram, at most 40",
@@ -169,6 +175,7 @@ const SHORT = {
   },
   "recipe-fit.js": { "p.classes.map((_, j) => (j === k ? -Infinity : at(p.probabilities, j)))": "a value per class" },
   "recipe-views.js": { nodes: "what a line held, as written in the page" },
+  "records.js": { curations: "the stored logs of a study" },
   "script-worker.js": { "NAMES.map((name) => cell[name])": "the names a script can use" },
   "split-card.js": { children: "the parts of the card, as written there", "apply: { blind, reason, confirmSeen, file, said }": "a method of the page, not Function.apply" },
   "patworks.js": {
@@ -190,100 +197,6 @@ const SHORT = {
 };
 /** Functions whose arguments are few whatever the data: what they take. */
 const FEW = { pipeline: "the steps of a pipeline", padded: "a range: two ends", axisRange: "a range: two ends", axis: "a range: two ends", spacing: "a range: two ends", range: "a range: two ends", AsyncFunction: "the names a script can use" };
-/** Words after which a slash begins a regular expression, and those whose brackets are followed by a statement. */
-const BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "instanceof", "new", "throw", "do", "else", "await", "yield"]);
-const HEADS = new Set(["if", "while", "for", "with"]);
-const NAME = /^[\w$#\\\u0080-\uffff]/;
-/**
- * JavaScript with what is not code as spaces of the same length: { code: without comments and what strings, templates
- * and regular expressions hold (what a template computes is code), text: without comments only, held: where the strings
- * and templates are ([from, to]), problem: why it could not be read, or "" }. A bracket counted in the wrong place would
- * hide a spread: what does not add up is a problem.
- */
-function codeOf(source) {
-  const [code, text] = [source.split(""), source.split("")];
-  const blank = (list, from, to) => {
-    for (let k = from; k < to; k++) if (list[k] !== "\n") list[k] = " ";
-  };
-  const held = [];
-  const open = []; // the brackets open here: { is, head: of an if, value: what it closes is a value, from: of the template }
-  let last = ""; // the token before: a word, a sign, or "value" (a string, a template, a regular expression, what brackets closed)
-  let word = ""; // the word before that, or "."
-  let at = 0;
-  const problem = (why, where = at) => ({ code: code.join(""), text: text.join(""), held, problem: `line ${source.slice(0, where).split("\n").length}: ${why}` });
-  /** Is what comes now a value of its own (so that a slash begins a regular expression, and a brace an object)? */
-  const begins = () => !NAME.test(last) || (BEFORE_REGEX.has(last) && word !== ".");
-  const token = (is) => ([word, last] = [last, is]);
-  /** The rest from `from` of the template that began at `began`: to its end, or to what it computes next. */
-  const template = (from, began = from) => {
-    let to = from;
-    while (to < source.length && source[to] !== "`" && !source.startsWith("${", to)) to += source[to] === "\\" ? 2 : 1;
-    blank(code, from, Math.min(to, source.length));
-    if (source[to] === "`") {
-      held.push([began, to]);
-      token("value");
-    } else {
-      open.push({ is: "${", from: began });
-      token("(");
-      to++;
-    }
-    at = to + 1;
-    return to < source.length;
-  };
-  while (at < source.length) {
-    const c = source[at];
-    const from = at;
-    if (/\s/.test(c)) at++;
-    else if (source.startsWith("//", at) || source.startsWith("/*", at)) {
-      const end = source[at + 1] === "/" ? source.indexOf("\n", at) : source.indexOf("*/", at + 2) + 2;
-      if (end === 1) return problem("a comment that does not end");
-      at = end < 0 ? source.length : end;
-      for (const list of [code, text]) blank(list, from, at);
-    } else if (c === '"' || c === "'") {
-      for (at++; at < source.length && source[at] !== c && source[at] !== "\n"; at++) if (source[at] === "\\") at++;
-      if (source[at] !== c) return problem("a string that does not end", from);
-      held.push([from + 1, at]);
-      blank(code, from + 1, at++);
-      token("value");
-    } else if (c === "`") {
-      if (!template(at + 1)) return problem("a template that does not end", from);
-    } else if (c === "/" && begins()) {
-      let set = false; // (a slash in square brackets does not end it)
-      for (at++; at < source.length && source[at] !== "\n" && (set || source[at] !== "/"); at++) {
-        if (source[at] === "\\") at++;
-        else if (source[at] === "[") set = true;
-        else if (source[at] === "]") set = false;
-      }
-      if (source[at] !== "/") return problem("a regular expression that does not end", from);
-      blank(code, from + 1, at++);
-      while (/[a-z]/.test(source[at] ?? "")) blank(code, at, ++at);
-      token("value");
-    } else if (NAME.test(c)) {
-      while (at < source.length && (NAME.test(source[at]) || (/\d/.test(c) && source[at] === "." && source[at + 1] !== "."))) at++;
-      token(source.slice(from, at));
-    } else if ("([{".includes(c)) {
-      open.push({ is: c, head: c === "(" && HEADS.has(last) && word !== ".", value: c !== "{" || (begins() && !["", ";", "{", "=>", "do", "else"].includes(last)) });
-      token(c);
-      at++;
-    } else if (")]}".includes(c)) {
-      const was = open.pop();
-      if (was?.is === "${" && c === "}") {
-        if (!template(at + 1, was.from)) return problem("a template that does not end", was.from);
-      } else {
-        if (was?.is !== { ")": "(", "]": "[", "}": "{" }[c]) return problem(`a ${c} that closes nothing`);
-        // (After the brackets of an if, and after a block, a statement begins.)
-        token(was.head || !was.value ? ";" : "value");
-        at++;
-      }
-    } else {
-      const sign = /^(?:\+\+|--|=>|\.\.\.|\?\.(?!\d))/.exec(source.slice(at, at + 4))?.[0] ?? c;
-      at += sign.length;
-      if (sign === "?.") token(".");
-      else if (!((sign === "++" || sign === "--") && !begins())) token(sign); // (i++ is a value as i is)
-    }
-  }
-  return { ...problem(""), problem: open.length ? `${open.length} brackets that are not closed` : "" };
-}
 /** The lists among the arguments of the calls in `source`: { found: [{ line, of }], problem }. */
 function spreadsIn(source) {
   const { code: whole, text: said, held, problem } = codeOf(source);

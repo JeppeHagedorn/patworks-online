@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
  "note": "Transcribed from the MATLAB tests named in each case's source; data drawn with randn there are redrawn with NumPy's RandomState.",
  "design": {
   "fullFactorialContainsEveryKnownCorner": {

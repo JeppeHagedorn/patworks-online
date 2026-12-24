@@ -22,8 +22,9 @@ const PREFIX = "patworks-online:copy:";
 // 11: the Batches card (batch-card.js). 12: the rule for presses (press.js).
 // 13: the fit shared by the page and patworks.js (fit-core.js).
 // 14: the recipe card (recipe-card.js), the fit of a recipe (recipe-fit.js) and what is shown of its model (recipe-views.js).
-// 15: information about the samples (sample-table.js, which patworks.js imports) and a plan of what to leave out (curation-plan.js, loaded on first use).
-const PROTOCOL = 15;
+// 15: the code of the logs, records, locks and curation, taken out of app.js (page-state.js and the files after it in the list).
+// 16: information about the samples (sample-table.js, which patworks.js imports) and a plan of what to leave out (curation-plan.js, loaded on first use).
+const PROTOCOL = 16;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -33,6 +34,12 @@ const ASSETS = [
   "style.css",
   "boot.js",
   "app.js",
+  "page-state.js",
+  "log-entries.js",
+  "records.js",
+  "locked-model.js",
+  "log-views.js",
+  "curation.js",
   "analysis.js",
   "fit-core.js",
   "batches.js",

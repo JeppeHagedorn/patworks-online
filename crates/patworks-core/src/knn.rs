@@ -24,11 +24,13 @@
 //! the weighted mean response of the neighbours.
 
 use crate::class_metrics::Labels;
+use crate::columns::column_sd;
 use crate::discriminant::{
     check_finite, check_width, native_class_labels, right_divide_upper, shrink_covariance,
 };
 use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
+use crate::spectral_distance::{row_norm, spacing};
 
 /// The neighbour distance (`Distance` option).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,23 +148,6 @@ pub struct NeighborSpace {
     pub cosine: bool,
 }
 
-/// Column standard deviations with the n - 1 divisor (0 for one row).
-pub(crate) fn column_sd(x: &Mat, mean: &[f64]) -> Vec<f64> {
-    let n = x.rows;
-    (0..x.cols)
-        .map(|j| {
-            if n < 2 {
-                return 0.0;
-            }
-            let ss = (0..n).fold(0.0, |s, i| {
-                let d = x.data[i * x.cols + j] - mean[j];
-                s + d * d
-            });
-            (ss / (n - 1) as f64).sqrt()
-        })
-        .collect()
-}
-
 impl NeighborSpace {
     /// Learn the space from the calibration rows `x`; returns it and the rows in it.
     pub fn fit(x: &Mat, scale: bool, distance: Distance, regularization: f64) -> (Self, Mat) {
@@ -180,10 +165,7 @@ impl NeighborSpace {
             cosine: distance == Distance::Cosine,
         };
         if scale {
-            space.scale = column_sd(x, &means)
-                .into_iter()
-                .map(|s| if s == 0.0 { 1.0 } else { s })
-                .collect();
+            space.scale = column_sd(x, &means).0;
         }
         let mut z = space.centre_scale(x);
         if distance == Distance::Mahalanobis {
@@ -243,9 +225,25 @@ pub struct Neighbors {
     pub distance: Vec<f64>,
 }
 
+/// The distance of rows `q` and `r` from the sum of their squares and their
+/// product, both about a common centre. Where rounding has eaten the
+/// difference (equal rows, or two rows close together and far from the
+/// centre) it is taken from the rows themselves, given without the centring.
+pub(crate) fn euclidean(squares: f64, product: f64, q: &[f64], r: &[f64]) -> f64 {
+    let square = squares - 2.0 * product;
+    let slack = 16.0 * q.len() as f64;
+    // spacing(squares) <= eps * squares: the cheap test spares most pairs the exact one.
+    if square <= slack * f64::EPSILON * squares && square <= slack * spacing(squares) {
+        let delta: Vec<f64> = q.iter().zip(r).map(|(a, b)| a - b).collect();
+        return row_norm(&delta);
+    }
+    square.max(0.0).sqrt()
+}
+
 /// `neighborSearch(Q, R, k, metric)`: exact k nearest rows of `r` for every
 /// row of `q`, Euclidean (expanded square after subtracting the mean of
-/// `r`) or cosine; a stable sort keeps the lower row first on ties.
+/// `r`, see [`euclidean`]) or cosine; a stable sort keeps the lower row first
+/// on ties.
 pub fn neighbor_search(q: &Mat, r: &Mat, k: usize, cosine: bool) -> Neighbors {
     let n = r.rows;
     let m = q.rows;
@@ -316,8 +314,8 @@ pub fn neighbor_search(q: &Mat, r: &Mat, k: usize, cosine: bool) -> Neighbors {
                 }
             } else {
                 let own = qq.row(first + b).iter().fold(0.0, |t, v| t + v * v);
-                for ((dj, c), s) in d.iter_mut().zip(products).zip(&squares) {
-                    *dj = (own + s - 2.0 * c).max(0.0).sqrt();
+                for (j, dj) in d.iter_mut().enumerate() {
+                    *dj = euclidean(own + squares[j], products[j], q.row(first + b), r.row(j));
                 }
             }
             let order = crate::sort::order_by_f64_keys(&d);

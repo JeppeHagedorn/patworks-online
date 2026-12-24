@@ -1,6 +1,6 @@
 {
  "source": "https://github.com/JeppeHagedorn/patworks",
- "patworksCommit": "432f9a34e5542141e5700be57288e5a4f66b765f",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
  "note": "Transcribed from the MATLAB tests named in each case's source; indices 0-based.",
  "huberPls": [
   {
@@ -2241,9 +2241,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -2824,9 +2824,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -3407,9 +3407,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -3990,9 +3990,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -4573,9 +4573,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -5144,10 +5144,10 @@
     "file": "tests/LocalKernelModelsTest.m",
     "test": "kernelPLSScoresAreOrthonormalAndTransformMatches",
     "lines": [
-     70,
-     72,
-     73,
-     74
+     92,
+     94,
+     95,
+     96
     ],
     "matlab": [
      "model = fit(patworks.regression.KernelPLS(NumComponents=3, Kernel=\"rbf\"), X, y);",
@@ -5159,9 +5159,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -5726,13 +5726,13 @@
     "file": "tests/LocalKernelModelsTest.m",
     "test": "kernelPLSFitsNonlinearResponse",
     "lines": [
-     78,
-     79,
-     80,
-     82,
-     83,
-     84,
-     85
+     100,
+     101,
+     102,
+     104,
+     105,
+     106,
+     107
     ],
     "matlab": [
      "stream = RandStream(\"mt19937ar\", \"Seed\", 3);",
@@ -6135,8 +6135,8 @@
     "file": "tests/LocalKernelModelsTest.m",
     "test": "valueSemanticsAndErrors",
     "lines": [
-     117,
-     118
+     139,
+     140
     ],
     "matlab": [
      "testCase.verifyError(@() patworks.regression.KernelPLS(KernelScale=-1), ...",
@@ -6146,9 +6146,9 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156,
-      157,
-      159
+      178,
+      179,
+      181
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;",
@@ -6726,7 +6726,7 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156
+      178
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;"
@@ -7308,7 +7308,7 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156
+      178
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;"
@@ -7889,7 +7889,7 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156
+      178
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;"
@@ -8474,7 +8474,7 @@
      "file": "tests/LocalKernelModelsTest.m",
      "test": "function [X, y, Xnew] = linearData",
      "lines": [
-      156
+      178
      ],
      "matlab": [
       "X = sin(0.37 * t * v / p + 0.2 * v) + 0.3 * cos(0.9 * t + 0.5 * v) + 0.05 * t / n;"
@@ -9434,7 +9434,7 @@
     "file": "tests/LocalKernelModelsTest.m",
     "test": "valueSemanticsAndErrors",
     "lines": [
-     120
+     142
     ],
     "matlab": [
      "NumComponents=50), X, y), 'patworks:regression:TooManyComponents');"
@@ -9992,8 +9992,8 @@
     "file": "tests/LocalKernelModelsTest.m",
     "test": "valueSemanticsAndErrors",
     "lines": [
-     121,
-     122
+     143,
+     144
     ],
     "matlab": [
      "testCase.verifyError(@() patworks.regression.LocallyWeightedPLS(NumNeighbors=2.5), ...",

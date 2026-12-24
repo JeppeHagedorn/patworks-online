@@ -612,6 +612,30 @@
     "recipe"
    ],
    "testSet": "blind"
+  },
+  {
+   "file": "v4-linear-wave10.json",
+   "writtenBy": "fdab075fa23f3e4c66b29037165ac0a552cc0ebc",
+   "sha256": "357a189ba1b1e1c2f06b4df6216915c4fb6f971bb6d017aa92c7fa9bfcf1180b",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "later-preprocessing"
+   ],
+   "testSet": "shown",
+   "changed": "linear-autoscale"
+  },
+  {
+   "file": "v4-linear-wave10-blind.json",
+   "writtenBy": "fdab075fa23f3e4c66b29037165ac0a552cc0ebc",
+   "sha256": "c30b4028ad94dc9566ca60ca45c595a62698c1bf8c338340d660d55d1c412b50",
+   "study": "beer",
+   "version": 4,
+   "requires": [
+    "later-preprocessing"
+   ],
+   "testSet": "blind",
+   "changed": "linear-autoscale"
   }
  ],
  "studies": {

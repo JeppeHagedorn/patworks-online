@@ -10,7 +10,7 @@ the test (pinned as in tools/extract_uncertainty_fixtures.py), so an
 upstream change stops the script instead of leaving a stale fixture. Rows
 are 0-based in the fixture.
 
-Sources (tests/ of PATworks, commit 432f9a3):
+Sources (tests/ of PATworks, commit b882c28):
   PairedWorkflowReportTest.m  writePairedModelReport: the escaped title and
                               response name, the interval text, the
                               summary.csv DeltaRMSE, the per-batch

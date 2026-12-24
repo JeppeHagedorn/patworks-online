@@ -22,6 +22,7 @@
 //! Where PATworks warns (`patworks:monitoring:LimitFallback`), the fitted
 //! monitor lists the message in `warnings`.
 
+use crate::columns::{column_sd, coverage_rank};
 use crate::error::{Error, Result};
 use crate::layout::State;
 use crate::matrix::{dot, Mat};
@@ -231,7 +232,7 @@ fn complete_basis(components: &mut Mat) {
     }
 }
 
-/// Column means and sample SDs (divisor n - 1), an SD of zero replaced by 1.
+/// Column means and sample SDs (divisor n - 1), 1 for a constant channel.
 fn standardisation(x: &Mat) -> (Vec<f64>, Vec<f64>) {
     let (n, p) = (x.rows, x.cols);
     let mut mean = vec![0.0; p];
@@ -243,18 +244,7 @@ fn standardisation(x: &Mat) -> (Vec<f64>, Vec<f64>) {
     for m in mean.iter_mut() {
         *m /= n as f64;
     }
-    let mut scale = vec![0.0; p];
-    for i in 0..n {
-        for ((s, v), m) in scale.iter_mut().zip(x.row(i)).zip(&mean) {
-            *s += (v - m) * (v - m);
-        }
-    }
-    for s in scale.iter_mut() {
-        *s = (*s / (n as f64 - 1.0)).sqrt();
-        if *s == 0.0 {
-            *s = 1.0;
-        }
-    }
+    let scale = column_sd(x, &mean).0;
     (mean, scale)
 }
 
@@ -531,11 +521,11 @@ impl BatchMonitor {
         let (limit_q, limit_t2, position, mut threshold_method) = match method {
             LimitMethod::CrossValidated => {
                 let (q, t) = held_out_distances(x, axis, chain, groups, count, defined_t2)?;
-                let position = n.min((c * (n as f64 + 1.0)).ceil() as usize);
+                let position = n.min(coverage_rank(n, c));
                 (q, t, position, "empirical-crossvalidated".to_string())
             }
             LimitMethod::Resubstitution => {
-                let position = ((c * n as f64).ceil() as usize).max(1);
+                let position = coverage_rank(n - 1, c);
                 let label = if options.limit_method == LimitMethod::CrossValidated {
                     "empirical-calibration (cross-validation fallback)"
                 } else {
@@ -558,13 +548,13 @@ impl BatchMonitor {
             let valid: Vec<f64> = limit_t2.iter().cloned().filter(|v| v.is_finite()).collect();
             let m = valid.len();
             let (limit, note) = if m > 0 {
-                let position = m.min((c * (m as f64 + 1.0)).ceil() as usize);
+                let position = m.min(coverage_rank(m, c));
                 (
                     order_statistic(&valid, position),
                     format!("T2 limit from {m} of {n} held-out rows"),
                 )
             } else {
-                let position = ((c * n as f64).ceil() as usize).max(1);
+                let position = coverage_rank(n - 1, c);
                 (
                     order_statistic(&calibration_t2, position),
                     "T2 limit from in-sample distances".to_string(),

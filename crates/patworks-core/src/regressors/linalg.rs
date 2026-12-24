@@ -69,30 +69,10 @@ pub(crate) fn column_means(x: &Mat) -> Vec<f64> {
     x.column_means()
 }
 
-/// Column standard deviations with n - 1 (`std(X, 0, 1)`), zeros replaced
-/// by one, as the regressors' `Scale` options do.
+/// Column standard deviations with n - 1, 1 for constant columns
+/// (`patworks.internal.columnSD`), as the regressors' `Scale` options do.
 pub(crate) fn column_scales(x: &Mat, means: &[f64]) -> Vec<f64> {
-    let n = x.rows;
-    let mut ss = vec![0.0; x.cols];
-    for i in 0..n {
-        for ((s, &v), &m) in ss.iter_mut().zip(x.row(i)).zip(means) {
-            *s += (v - m) * (v - m);
-        }
-    }
-    ss.iter()
-        .map(|&s| {
-            let sd = if n > 1 {
-                (s / (n - 1) as f64).sqrt()
-            } else {
-                0.0
-            };
-            if sd == 0.0 {
-                1.0
-            } else {
-                sd
-            }
-        })
-        .collect()
+    crate::columns::column_sd(x, means).0
 }
 
 /// `(X - mean) ./ scale`.

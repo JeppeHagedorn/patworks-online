@@ -275,9 +275,11 @@ for (const [step, { held, late }] of Object.entries(reference.monitor)) {
   monitor.dispose();
 }
 {
-  // Whole groups held out: a group centred by its own calibration mean is unseen, so every such split is skipped; by the centroid none is.
+  // Whole groups held out: a group centred by its own calibration mean is unseen, so every such split fails and there is no map; by the centroid none does.
   const run = (mode) => pw.mccvOutlierMap(pw.pipeline(pw.groupCenterStep({ mode }), pw.pls({ components: 2 })), full, { numResamples: 20, groups: true });
-  check("groupCenterStep() with whole groups left out: every split is skipped within groups, none about the centroid", (await run("within")).failedSplits === 20 && (await run("centroid")).failedSplits === 0);
+  const unseen = await run("within").then(() => null, (e) => e);
+  check("groupCenterStep() with whole groups left out: no split can be fitted within groups, and the error says why", unseen?.details?.id === "patworks:preprocessing:UnseenGroup" && unseen.message.startsWith("No split could be fitted, so there is no map. The first of 20: A sample belongs to a group absent from calibration: row "), unseen?.message);
+  check("groupCenterStep() with whole groups left out: every split is fitted about the centroid", (await run("centroid")).failedSplits === 0);
   const bare = new pw.Dataset({ ...full, groups: undefined });
   for (const [what, step, code, id] of [["groupCenterStep()", pw.groupCenterStep(), "INVALID_STEP", undefined], ["grouped GLSW", FILTERS["GLSW(grouped)"](), "INVALID_OPTION", "patworks:preprocessing:GroupIDsRequired"]]) {
     const refused = (run) => run().then(() => null, (e) => e);

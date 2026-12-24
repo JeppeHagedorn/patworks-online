@@ -3,7 +3,7 @@
 
     python3 -I tools/extract_grid_fixtures.py /path/to/patworks
 
-Pinned to PATworks commit 432f9a3: the script stops when the checkout is at
+Pinned to PATworks commit b882c28: the script stops when the checkout is at
 another commit, and the MATLAB lines that define each comparison must occur
 verbatim, so an upstream change stops it instead of leaving a stale fixture.
 
@@ -35,7 +35,7 @@ import sys
 
 import numpy as np
 
-COMMIT = "432f9a3"
+COMMIT = "b882c28"
 
 GRID_LINES = [
     'filter = patworks.preprocessing.SavGol(Window=7,PolyOrder=3, ...',

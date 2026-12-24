@@ -38,7 +38,9 @@ fn program(chain: &FittedChain, model: Final) -> Program {
     Program::new(chain.columns_in, stages).unwrap()
 }
 
-const CHAINS: [&str; 17] = [
+const PARAMETRIC: LimitMethod = LimitMethod::Parametric;
+
+const CHAINS: [&str; 19] = [
     "[]",
     r#"[{"step":"SNV"}]"#,
     r#"[{"step":"MSC"}]"#,
@@ -53,6 +55,8 @@ const CHAINS: [&str; 17] = [
     r#"[{"step":"SavGol","window":5,"polyOrder":2,"derivative":0,"paddingMode":"wrap"}]"#,
     r#"[{"step":"NorrisWilliamsDerivative","window":5,"gapSize":5,"derivative":1}]"#,
     r#"[{"step":"NorrisWilliamsDerivative","window":3,"gapSize":5,"derivative":2,"paddingMode":"constant"}]"#,
+    r#"[{"step":"SavGol","window":9,"polyOrder":2,"derivative":1,"paddingMode":"mirror"},{"step":"StandardScaler"}]"#,
+    r#"[{"step":"NorrisWilliamsDerivative","window":4,"gapSize":5,"derivative":1,"paddingMode":"reflect"},{"step":"SNV"},{"step":"StandardScaler"}]"#,
     r#"[{"step":"MeanFilter","window":4,"paddingMode":"reflect"},{"step":"MSC"}]"#,
     r#"[{"step":"IndexSelector","features":[3,4,5,6,20,21,-1]},{"step":"SNV"}]"#,
     r#"[{"step":"FittedImputer","Strategy":"median"},{"step":"RangeSelector","start":920,"end":1050},{"step":"SNV"}]"#,
@@ -176,7 +180,7 @@ fn the_domain_keeps_limits_only_and_checks_its_rows() {
     let (chain, z) = fit(r#"[{"step":"SNV"}]"#, &x, &y, &groups);
     let pls = Pls::fit(&z, &y, 3, false).unwrap();
     let none = Mat::zeros(0, z.cols);
-    let (d, reference) = Domain::new(Latent::Pls(&pls), &z, 0.95, &none).unwrap();
+    let (d, reference) = Domain::new(Latent::Pls(&pls), &z, 0.95, PARAMETRIC, &none).unwrap();
     assert!(reference.is_empty());
     // The hat matrix of the centred scores plus the mean: its trace is A + 1.
     let mut trace = 0.0;
@@ -195,7 +199,7 @@ fn the_domain_keeps_limits_only_and_checks_its_rows() {
     assert!((trace - 4.0).abs() < 1e-12, "{trace}");
     // A probe far outside is flagged and changes no limit.
     let far = Mat::new(1, z.cols, z.row(0).iter().map(|v| 3.0 * v).collect()).unwrap();
-    let (e, reference) = Domain::new(Latent::Pls(&pls), &z, 0.95, &far).unwrap();
+    let (e, reference) = Domain::new(Latent::Pls(&pls), &z, 0.95, PARAMETRIC, &far).unwrap();
     assert_eq!(d.limits, e.limits);
     assert_eq!(reference[0][9], 1.0);
     let id = |r: Result<(Domain, Vec<[f64; 10]>)>| r.unwrap_err().id;
@@ -203,12 +207,24 @@ fn the_domain_keeps_limits_only_and_checks_its_rows() {
     swapped.row_mut(0).copy_from_slice(z.row(1));
     swapped.row_mut(1).copy_from_slice(z.row(0));
     assert_eq!(
-        id(Domain::new(Latent::Pls(&pls), &swapped, 0.95, &none)),
+        id(Domain::new(
+            Latent::Pls(&pls),
+            &swapped,
+            0.95,
+            PARAMETRIC,
+            &none
+        )),
         "patworks:diagnostics:InfluenceCalibrationOnly"
     );
     let short = Mat::new(23, z.cols, z.data[..23 * z.cols].to_vec()).unwrap();
     assert_eq!(
-        id(Domain::new(Latent::Pls(&pls), &short, 0.95, &none)),
+        id(Domain::new(
+            Latent::Pls(&pls),
+            &short,
+            0.95,
+            PARAMETRIC,
+            &none
+        )),
         "patworks:io:ExportCalibration"
     );
     // The confidence at an order statistic: that row lies on the limit.
@@ -221,7 +237,13 @@ fn the_domain_keeps_limits_only_and_checks_its_rows() {
     };
     let top = Mat::new(1, z.cols, z.row(t2_row).to_vec()).unwrap();
     assert_eq!(
-        id(Domain::new(Latent::Pls(&pls), &z, 1.0 - 1e-15, &top)),
+        id(Domain::new(
+            Latent::Pls(&pls),
+            &z,
+            1.0 - 1e-15,
+            LimitMethod::Percentile,
+            &top
+        )),
         "patworks:io:ExportProbes"
     );
     // The program and its text.
@@ -239,21 +261,108 @@ fn the_domain_keeps_limits_only_and_checks_its_rows() {
     assert!(!source.contains(&raw));
 }
 
+/// PATworks' closed form (ExportLimitTest): eight points on the axes, two
+/// components, one residual eigenvalue L = 0.125/7. Jackson-Mudholkar gives
+/// L (1 + z sqrt(2)/3 - 2/9)^3, and F(0.95; 2, 6) = 3 (0.05^(-1/3) - 1).
+#[test]
+fn the_parametric_limits_have_their_closed_form() {
+    let points = [
+        [3.0, 0.0, 0.0],
+        [-3.0, 0.0, 0.0],
+        [0.0, 2.0, 0.0],
+        [0.0, -2.0, 0.0],
+        [0.0, 0.0, 0.25],
+        [0.0, 0.0, -0.25],
+        [1.0, 0.0, 0.0],
+        [-1.0, 0.0, 0.0],
+    ];
+    let x = Mat::new(8, 3, points.concat()).unwrap();
+    let y: Vec<f64> = points.iter().map(|p| p[0]).collect();
+    let pcr = Pcr::fit(&x, &y, 2, RegressionOptions::default()).unwrap();
+    let none = Mat::zeros(0, 3);
+    let domain = |method| {
+        Domain::new(Latent::Pcr(&pcr), &x, 0.95, method, &none)
+            .unwrap()
+            .0
+    };
+    let d = domain(PARAMETRIC);
+    let t2 = 2.0 * 63.0 / 48.0 * 3.0 * (0.05f64.powf(-1.0 / 3.0) - 1.0);
+    let z = 1.644_853_626_951_472_2_f64;
+    let q = 0.125 / 7.0 * (1.0 + z * 2f64.sqrt() / 3.0 - 2.0 / 9.0).powi(3);
+    assert!((d.limits[0] / t2 - 1.0).abs() < 1e-13, "{}", d.limits[0]);
+    assert!((d.limits[1] / q - 1.0).abs() < 1e-13, "{}", d.limits[1]);
+    // The percentiles are others, and the leverage limit is the same.
+    let p = domain(LimitMethod::Percentile);
+    assert!(p.limits[0] < d.limits[0] && p.limits[1] != d.limits[1]);
+    assert_eq!(p.limits[2], d.limits[2]);
+    for (d, method, rule) in [
+        (&d, "parametric", "F-prediction"),
+        (&p, "percentile", "calibration-percentile"),
+    ] {
+        let summary = d.summary().to_json();
+        for part in [method, rule] {
+            assert!(summary.contains(&format!("\"{part}\"")), "{summary}");
+        }
+        let stages = model_stages(Final::Pcr(&pcr)).unwrap().to_vec();
+        let source = Program::new(3, stages).unwrap().python(Some(d));
+        assert!(source.contains(&format!("LIMIT_METHOD = '{method}'\nCONFIDENCE = 0.95\n")));
+        assert!(source.contains(&format!(
+            "T2 {:?} ({rule}), Q {:?} (",
+            d.limits[0], d.limits[1]
+        )));
+    }
+}
+
+#[test]
+fn an_undefined_parametric_limit_is_refused() {
+    // Three components describe three channels exactly: Q is zero.
+    let row = |i: usize| {
+        let t = i as f64 + 1.0;
+        [t.sin(), (2.0 * t).cos(), (3.0 * t + 1.0).sin()]
+    };
+    let x = Mat::new(12, 3, (0..12).flat_map(row).collect()).unwrap();
+    let y: Vec<f64> = (0..12).map(|i| (i as f64 / 2.0).sin()).collect();
+    let none = Mat::zeros(0, 3);
+    let pls = Pls::fit(&x, &y, 3, false).unwrap();
+    let pcr = Pcr::fit(&x, &y, 3, RegressionOptions::default()).unwrap();
+    let origin = RegressionOptions {
+        fit_intercept: false,
+        scale: false,
+    };
+    let origin = Pcr::fit(&x, &y, 2, origin).unwrap();
+    for (model, words) in [
+        (Latent::Pls(&pls), "the 3 components leave no residual"),
+        (Latent::Pcr(&pcr), "the 3 components leave no residual"),
+        (Latent::Pcr(&origin), "limitMethod: \"percentile\""),
+    ] {
+        let new = |method| Domain::new(model, &x, 0.95, method, &none);
+        let e = new(PARAMETRIC).unwrap_err();
+        assert_eq!(e.id, "patworks:io:ExportLimit");
+        assert!(e.message.contains(words), "{}", e.message);
+        new(LimitMethod::Percentile).unwrap();
+    }
+}
+
 #[test]
 fn numbers_are_python_floats_and_the_verifier_is_filled_in() {
     assert_eq!(
         list(&[1.0, -0.0, 1e-7, 1e22, 0.1]),
         "[1.0, -0.0, 1e-7, 1e22, 0.1]"
     );
-    let text = verifier(4, true, true, 2, 1e-10, 0.0).unwrap();
+    let (x, y, groups) = data();
+    let (_, z) = fit("[]", &x, &y, &groups);
+    let pls = Pls::fit(&z, &y, 2, false).unwrap();
+    let none = Mat::zeros(0, z.cols);
+    let (d, _) = Domain::new(Latent::Pls(&pls), &z, 0.9, PARAMETRIC, &none).unwrap();
+    let text = verifier(4, Some(&d), true, 2, 1e-10, 0.0).unwrap();
+    assert!(text.contains("if model.LIMIT_METHOD != 'parametric' or model.CONFIDENCE != 0.9:"));
     assert!(text.contains("P, Q = 4, 11") && text.contains("ABS, REL = 1e-10, 0.0"));
     assert!(
         text.contains("nonfinite.tsv") && text.contains("model.assess(row)") && !text.contains('@')
     );
-    assert!(verifier(4, false, false, 2, -1.0, 0.0).is_err());
-    assert!(!verifier(4, false, false, 2, 0.0, 0.0)
-        .unwrap()
-        .contains("nonfinite.tsv"));
+    assert!(verifier(4, None, false, 2, -1.0, 0.0).is_err());
+    let bare = verifier(4, None, false, 2, 0.0, 0.0).unwrap();
+    assert!(!bare.contains("nonfinite.tsv") && !bare.contains("LIMIT_METHOD"));
 }
 
 /// The exact sum by integers: every value is a multiple of 2^-60 below 2^60.
@@ -309,7 +418,7 @@ fn a_model_whose_rounding_decides_the_prediction_is_refused() {
     let pls = Pls::fit(&z, &y, 3, true).unwrap();
     let engine = pls.predict(&z).unwrap();
     let exported = program(&chain, Final::Pls(&pls));
-    let (domain, _) = Domain::new(Latent::Pls(&pls), &z, 0.95, &none(&z)).unwrap();
+    let (domain, _) = Domain::new(Latent::Pls(&pls), &z, 0.95, PARAMETRIC, &none(&z)).unwrap();
     let check = |engine: &[f64], domain| exported.check(&x, &z, engine, domain, 1e-10, 1e-10);
     check(&engine, None).unwrap();
     check(&engine, Some(&domain)).unwrap();
@@ -354,7 +463,7 @@ fn the_exported_assess_gives_the_reference_metrics() {
         ] {
             let mut probes = z.clone();
             probes.data.iter_mut().for_each(|v| *v *= 1.5);
-            let (d, reference) = Domain::new(latent, &z, 0.93, &probes).unwrap();
+            let (d, reference) = Domain::new(latent, &z, 0.93, PARAMETRIC, &probes).unwrap();
             let whole = program(&chain, model);
             let bare = Program {
                 width: z.cols,
@@ -401,17 +510,21 @@ fn rounding_that_a_later_step_amplifies_is_refused() {
     };
     let mirror =
         r#"{"step":"SavGol","window":11,"polyOrder":2,"derivative":1,"paddingMode":"mirror"}"#;
-    // A mirrored first derivative is zero at the first and last variable.
-    let message = refusal(
-        &format!(r#"[{mirror},{{"step":"StandardScaler"}}]"#),
-        &x,
-        false,
-    )
-    .unwrap();
+    // Where every spectrum is flat, each at its own level, the derivative is
+    // zero up to rounding, and a scaler divides that rounding by its own size.
+    // The ends of a mirrored derivative are exactly zero: the program has a
+    // stage for them, which does not count as a step.
+    let scaled = format!(r#"[{mirror},{{"step":"StandardScaler"}}]"#);
+    let mut plateau = x.clone();
+    for i in 0..x.rows {
+        plateau.row_mut(i)[5..25].fill(1.1 + 0.137 * i as f64);
+    }
+    let message = refusal(&scaled, &plateau, false).unwrap();
     assert!(
         message.contains("step 2 (a scaler)") && message.contains("constant to rounding"),
         "{message}"
     );
+    assert_eq!(refusal(&scaled, &x, false), None);
     let interp = mirror.replace("mirror", "interp");
     assert_eq!(refusal(&format!("[{mirror}]"), &x, false), None);
     assert_eq!(

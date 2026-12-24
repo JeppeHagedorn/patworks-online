@@ -43,23 +43,17 @@
 //! scores, weights and loadings are zero and later coefficients repeat the
 //! last stable fit.
 //!
-//! Known PATworks behaviour, kept for parity: with `scale = true` a column
-//! counts as constant (and keeps a standard deviation of one) only when its
-//! computed standard deviation is at most eps, an absolute test
-//! (`preparePLSBlocks.m`). A constant column whose mean does not round
-//! exactly, e.g. 1000.1 in 15 rows (the mean computes as
-//! 1000.1000000000003), has a computed std of about 1e-13 and is divided by
-//! it. A constant response then makes `mean(Y)./YStd` about 4e15, which
-//! raises S0 so that no component is extracted for any response; a constant
-//! predictor gets a spurious coefficient. Constants that round exactly
-//! (3.0, 1.5) are unaffected. ikpls, whose stopping test differs, keeps its
-//! components on such data. The unit test
-//! `known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale`
-//! pins this, so that a change is a deliberate departure.
+//! With `scale = true` a column that repeats one value, and one whose
+//! standard deviation is at most eps, keeps a scale of one
+//! ([`crate::columns`]). The mean of repeated decimals is rounded (15 times
+//! 1000.1 gives 1000.1000000000003), so their computed deviation is about
+//! 1e-13; divided by it, a constant response would raise S0 so far that no
+//! component is extracted for any response, as PATworks did up to 1.1.
 //!
 //! Not ported: SIMPLS and DSPLS, single precision, `MissingY`. `MissingX` and
 //! `StoreCovariance` are in [`crate::pls_missing`], PLS-DA in [`crate::plsda`].
 
+use crate::columns::pls_scale;
 use crate::error::{Error, Result};
 use crate::matrix::{dot, norm, Mat};
 use crate::svd::svd_econ;
@@ -712,25 +706,16 @@ impl Pls2 {
     }
 }
 
-/// Centre (and with `scale` autoscale, std with n - 1, deviations at or
-/// below eps replaced by one) as `preparePLSBlocks`.
+/// Centre (and with `scale` autoscale, std with n - 1; one for constant
+/// columns and deviations at or below eps) as `preparePLSBlocks`.
 fn prepare_block(block: &Mat, scale: bool) -> (Mat, Vec<f64>, Vec<f64>) {
     let (n, width) = (block.rows, block.cols);
     let mean = block.column_means();
-    let mut std = vec![1.0; width];
-    if scale {
-        let denom = (n - 1) as f64;
-        let mut ss = vec![0.0; width];
-        for i in 0..n {
-            for ((s, v), m) in ss.iter_mut().zip(block.row(i)).zip(&mean) {
-                *s += (v - m) * (v - m);
-            }
-        }
-        for (sd, s) in std.iter_mut().zip(&ss) {
-            let value = (s / denom).sqrt();
-            *sd = if value <= f64::EPSILON { 1.0 } else { value };
-        }
-    }
+    let std = if scale {
+        pls_scale(block, &mean)
+    } else {
+        vec![1.0; width]
+    };
     let mut centred = Mat::zeros(n, width);
     for i in 0..n {
         let source = block.row(i);
@@ -1256,25 +1241,31 @@ mod tests {
     }
 
     #[test]
-    fn known_patworks_behaviour_constant_column_with_unrounded_mean_under_scale() {
-        // Pins behaviour inherited from PATworks' preparePLSBlocks (absolute
-        // `std <= eps` test, kept for parity): a constant column whose mean
-        // does not round exactly (fifteen 1000.1 sum to 1000.1000000000003
-        // x 15) has a computed std of ~1e-13 > eps, so with Scale=true it is
-        // divided by it instead of being left unscaled. A constant response
-        // then puts mean(Y)./YStd near 4e15, the stopping reference S0 with
-        // it, and no component is extracted for ANY response; a constant
-        // predictor gets a spurious coefficient. A change here must be a
-        // deliberate departure from PATworks (README, "Differences").
+    fn constant_columns_with_a_rounded_mean_keep_scale_one() {
+        // PATworks since 1.2.0 (columnSD in preparePLSBlocks): fifteen 1000.1
+        // have the mean 1000.1000000000003 and a computed std of ~1e-13, more
+        // than eps. Divided by it, a constant response stopped the fit before
+        // the first component of EVERY response, and a constant predictor got
+        // a coefficient of its own.
         let x = uniform(15, 5, 21);
         let mut y = uniform(15, 3, 22);
         for i in 0..15 {
             y.data[i * 3 + 1] = 1000.1;
         }
-        let model = Pls2::fit(&x, &y, &options(3, true, Algorithm::Ikpls1)).unwrap();
-        assert!(model.y_std[1] > f64::EPSILON && model.y_std[1] < 1e-10);
-        assert_eq!(model.max_stable_components, 0);
-        assert_eq!(model.score(&x, &y, None).unwrap(), 0.0);
+        let spread = column_std(&y, 1);
+        assert!(
+            spread > f64::EPSILON && spread < 1e-10,
+            "precondition: {spread:e}"
+        );
+        for algorithm in [Algorithm::Ikpls1, Algorithm::Ikpls2] {
+            let model = Pls2::fit(&x, &y, &options(3, true, algorithm)).unwrap();
+            assert_eq!(model.y_std[1], 1.0);
+            assert_eq!(model.max_stable_components, 3);
+            let predicted = model.predict(&x).unwrap();
+            for i in 0..15 {
+                assert!((predicted.get(i, 1) - 1000.1).abs() < 1e-9);
+            }
+        }
         let centred_only = Pls2::fit(&x, &y, &options(3, false, Algorithm::Ikpls1)).unwrap();
         assert_eq!(centred_only.max_stable_components, 3);
 
@@ -1284,12 +1275,11 @@ mod tests {
         }
         let y = uniform(15, 3, 24);
         let model = Pls2::fit(&x, &y, &options(3, true, Algorithm::Ikpls1)).unwrap();
-        assert!(model.x_std[2] > f64::EPSILON && model.x_std[2] < 1e-10);
-        let spurious = (0..3).fold(0.0f64, |m, k| m.max(model.coef.get(k, 2).abs()));
-        assert!(
-            spurious > 1e-6,
-            "constant predictor coefficient {spurious:e}"
-        );
+        assert_eq!(model.x_std[2], 1.0);
+        for k in 0..3 {
+            let own = model.coef.get(k, 2).abs();
+            assert!(own < 1e-12, "constant predictor coefficient {own:e}");
+        }
     }
 
     #[test]
