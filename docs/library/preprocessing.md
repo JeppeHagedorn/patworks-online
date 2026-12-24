@@ -5,56 +5,80 @@
 - Title: airPLS baseline
 - Stage: preprocess
 - Purpose: Removes a smooth background; points above the baseline lose all weight.
-- Also called: background fluorescence drift adaptive reweighted asymmetric raman
+- Use it when: Peaks stand on a curved background, such as fluorescence, and you want one number to set. Raise λ until the baseline no longer rises into the bands.
+- Not when: The bands are as broad as the background, as in most NIR spectra: the baseline follows them and takes signal away. A background that is highest in the middle can stay when λ is large, because points above the baseline count for nothing; try arPLS. The baseline runs along the lower edge of the noise. λ counts points: with twice as many points over the same range it must be 16 times as large.
+- Also called: background, fluorescence, drift, adaptive, reweighted, asymmetric, raman, zhang
 - Needs: nothing
 - On the page: prep-card
+- Compare with: ArPLS, AsLS, SNIPBaseline, fitSteps
+- Evidence: upstream_preprocessing.json#cases[airpls_default]; baseline_reference.json#cases[airpls_raman_l100000]
 
 ## ArPLS
 
 - Title: arPLS baseline
 - Stage: preprocess
-- Purpose: Removes a smooth background with weights from the noise below the baseline.
-- Also called: background fluorescence drift asymmetric reweighted raman
+- Purpose: Removes a smooth background, with weights taken from the noise below the baseline.
+- Use it when: Noisy spectra have peaks on a curved background, as in Raman with fluorescence. The baseline runs through the middle of the noise, so regions without a band end near zero.
+- Not when: The bands are as broad as the background, as in most NIR spectra: signal goes with it. On very smooth spectra, or with λ too large for the bend of the background, the baseline can end far below the spectrum and leave most of it there: lower λ, or try airPLS. λ counts points: with twice as many points over the same range it must be 16 times as large.
+- Also called: background, fluorescence, drift, asymmetric, reweighted, raman, baek
 - Needs: nothing
 - On the page: prep-card
+- Compare with: AirPLS, AsLS, SNIPBaseline, IModPolyBaseline, fitSteps
+- Evidence: upstream_preprocessing.json#cases[arpls_default]; baseline_reference.json#cases[arpls_raman_l100000_r0.01]
 
 ## AsLS
 
 - Title: AsLS baseline
 - Stage: preprocess
 - Purpose: Removes a smooth background by asymmetric least squares.
-- Also called: als background fluorescence drift eilers asymmetric raman
+- Use it when: Peaks stand on a curved background and you want a simple rule that is easy to describe: p is the weight of a point above the baseline, 1 - p of one below it. Start with p = 0.01 and λ = 10⁵, then change λ.
+- Not when: The bands are as broad as the background, as in most NIR spectra: signal goes with it. With λ too small the baseline rises into the bands: 1000 takes a fifth of the height of a band that is 20 points wide at half height. With λ too large it leaves a part of the background. λ counts points: with twice as many points over the same range it must be 16 times as large.
+- Also called: als, background, fluorescence, drift, eilers, boelens, asymmetric, raman
 - Needs: nothing
 - On the page: prep-card
+- Compare with: ArPLS, AirPLS, SNIPBaseline, PolynomialBaseline, fitSteps
+- Evidence: upstream_preprocessing.json#cases[asls_default]; baseline_reference.json#cases[asls_raman_l100000_p0.01]
 
 ## BandNormalizer
 
 - Title: Normalise to a band
 - Stage: preprocess
 - Purpose: Divides each spectrum by the mean or area of a reference band.
-- Also called: internal standard reference band area ratio normalization
+- Use it when: One band must be equally strong in every sample, such as an internal standard, the solvent or the polymer itself. Dividing by it takes away path length, amount of sample and power of the source.
+- Not when: The band changes with the content, or lies under another band that does: its changes then spread over the whole spectrum. An offset or a background under the band counts as signal, so remove it first; in a script, baselineCorrection subtracts a line under the band. A band whose mean is near zero, as after SNV or in a derivative, cannot be divided by.
+- Also called: internal standard, reference band, area, ratio, normalization
 - Needs: nothing
 - On the page: prep-card
 - Script name: bandNormalize
+- Compare with: PeakNormalizer, VectorNormalizer, PQN, normalizationReport
+- Evidence: upstream_preprocessing.json#cases[band_mean_with_baseline]; baseline_reference.json#cases[band_raman_area_baseline]
 
 ## EMSC
 
 - Title: EMSC
 - Stage: preprocess
 - Purpose: Corrects scatter, baseline and known interferents in one least-squares fit.
-- Also called: extended multiplicative scatter correction interferent path length martens
+- Use it when: Scatter adds a slope or a bend along the axis as well as an offset and another size, and SNV or MSC leaves it. Order 0 is MSC; order 1 or 2 is usual. In a script, interferences takes the spectra of disturbing substances, such as water, and removes them too.
+- Not when: You want a high order: the polynomial then follows broad bands. Order 5, possible in a script, almost doubled the error on beer from 1100 to 1328 nm. An interferent that looks like the analyte takes signal with it. Where the composition varies much, the fit to the mean spectrum takes chemistry for scatter. That mean comes from the calibration spectra, not from the reference values; a pipeline takes it anew in every fold.
+- Also called: extended multiplicative scatter correction, interferent, path length, martens, stark
 - Needs: nothing
 - On the page: prep-card
+- Compare with: MSC, SNV, EISC, PolynomialBaseline
+- Evidence: upstream_preprocessing.json#cases[emsc_mean]; baseline_reference.json#cases[emsc_raman_default]
 
 ## HampelFilter
 
 - Title: Hampel spike filter
 - Stage: preprocess
 - Purpose: Replaces single points that stand out from their neighbours by the local median.
-- Also called: spike cosmic ray despike outlier pixel dead pixel
+- Use it when: A few points stick out, such as a cosmic ray or a dead pixel; all other points stay as they are. It finds spikes narrower than half the window: up to 3 points with a window of 7. It comes first, because smoothing or a derivative spreads a spike.
+- Not when: Real bands are as narrow as the spikes: a band only 2 points wide at half height is cut. With repeat scans use removeCosmicRays, which can tell the two apart. In noisy regions it replaces a good point now and then, about 1 in 50 on beer from 1100 nm; raise k to 5 if that matters.
+- Also called: spike, cosmic ray, despike, outlier, pixel, dead pixel
 - Needs: nothing
 - On the page: prep-card
 - Script name: hampel
+- Compare with: MedianFilter, removeCosmicRays
+- Evidence: raman_patworks.json#hampel; baseline_reference.json#cases[hampel_raman_w7_t3_m0]
 
 ## IntensityConverter
 
@@ -93,45 +117,65 @@ print(`percent read as fractions: every absorbance is ${(cal.X[0] - wrong.X[0]).
 - Title: Straight-line baseline
 - Stage: preprocess
 - Purpose: Subtracts the line through the first and last point.
-- Also called: two point offset slope tilt
+- Use it when: A straight slope lies under the spectrum, and neither end of the window has a band. Set the window so that this is true.
+- Not when: One of the ends absorbs, as often in NIR: the line then carries that band into the whole spectrum. Each end is one reading, so its noise goes into every channel; detrending with order 1 uses all points. A second derivative removes a straight line by itself.
+- Also called: two point, offset, slope, tilt
 - Needs: nothing
 - On the page: prep-card
+- Compare with: PolynomialBaseline, ConstantBaseline, SplineBaseline
+- Evidence: upstream_preprocessing.json#cases[linear]; preprocessing_reference.json#cases[linear_baseline]
 
 ## MeanCenter
 
 - Title: Mean-centre
 - Stage: preprocess
 - Purpose: Subtracts the mean calibration spectrum.
-- Also called: centering centring centre average
+- Use it when: You want to see how spectra differ from the average, or, in a script, a method follows that does not centre by itself.
+- Not when: PLS, PCR or PCA follows: they centre by themselves and stay exactly the same. That is why "Mean-centre" on the page means no scaling step. Do not put it in front of SNV, a normalisation or MCR: they need the spectra themselves, not differences from a mean.
+- Also called: centering, centring, centre, average
 - Needs: nothing
 - On the page: prep-card
+- Compare with: StandardScaler, GroupCenter, fitSteps
+- Evidence: preprocessing_reference.json#cases[mean_center]
 
 ## MeanFilter
 
 - Title: Moving mean
 - Stage: preprocess
 - Purpose: Smooths with a moving average.
-- Also called: boxcar smoothing noise average
+- Use it when: You want quick, simple smoothing and the bands are much wider than the window. Noise that differs from point to point falls with the square root of the window: 5 points leave 45 % of it.
+- Not when: The bands are narrow: a window as wide as the band at half height takes a fifth of its height, where Savitzky-Golay of order 2 takes 2 %. It spreads a spike over the window; remove spikes first. In front of a derivative use one Savitzky-Golay step that does both.
+- Also called: boxcar, smoothing, noise, average, rolling mean
 - Needs: nothing
 - On the page: prep-card
+- Compare with: SavGol, GaussianSmoother, MedianFilter, WhittakerFilter
+- Evidence: upstream_preprocessing.json#cases[mean_nearest_width3]; preprocessing_reference.json#cases[mean_w5_nearest]
 
 ## MedianFilter
 
 - Title: Moving median
 - Stage: preprocess
 - Purpose: Smooths with a moving median; removes narrow spikes.
-- Also called: spike cosmic ray smoothing noise despike
+- Use it when: There are many spikes, and some smoothing is welcome. It removes spikes narrower than half the window: up to 2 points with a window of 5.
+- Not when: There are few spikes: it changes every point, where the Hampel filter changes only the spikes. It cuts the tops of narrow bands: with a window of 5, a tenth of a band 5 points wide. It leaves small steps, which a derivative brings out. Against plain noise a moving mean does more.
+- Also called: spike, cosmic ray, smoothing, noise, despike
 - Needs: nothing
 - On the page: prep-card
+- Compare with: HampelFilter, SavGol, MeanFilter
+- Evidence: upstream_preprocessing.json#cases[median_nearest]; preprocessing_reference.json#cases[median_w5_nearest]
 
 ## MSC
 
 - Title: MSC
 - Stage: preprocess
 - Purpose: Removes offset and scale of each spectrum against a reference spectrum.
-- Also called: multiplicative scatter correction scattering particle size path length geladi
+- Use it when: Particle size, packing or path length changes from sample to sample, as with powders, tablets and grain, and the corrected spectra should still look like the measured ones. The reference is the mean of the calibration. SNV usually gives almost the same model.
+- Not when: The composition varies much, or new samples are of another kind than the calibration: the fit to the mean spectrum then takes chemistry for scatter. It leaves a slope or a bend; use EMSC. In a script, weights of 0 keep the band of the analyte out of the fit. The mean comes from the calibration spectra, not from the reference values; a pipeline takes it anew in every fold.
+- Also called: multiplicative scatter correction, scattering, particle size, path length, geladi
 - Needs: nothing
 - On the page: prep-card
+- Compare with: SNV, EMSC, EISC, normalizationReport
+- Evidence: upstream_preprocessing.json#cases[msc_mean]; preprocessing_reference.json#cases[msc_mean]
 
 ## NonNegativeClip
 
@@ -167,118 +211,166 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 
 - Title: Norris-Williams derivative
 - Stage: preprocess
-- Purpose: Gap derivative with segment averaging.
-- Also called: gap segment first second derivative nw
+- Purpose: Averages over a segment, then takes the first or second difference across a gap.
+- Use it when: You repeat a calibration that was made with a gap-segment derivative, or your laboratory is used to it.
+- Not when: You are free to choose: a Savitzky-Golay derivative of about the same width gives nearly the same curve and is easier to describe. A short segment with a short gap makes noise larger than the signal. Programs count the gap and scale the result differently: here a gap of 5 compares points that are 4 apart and divides by 5, so coefficients from another program may not fit.
+- Also called: gap segment, first, second, derivative, nw, norris gap
 - Needs: nothing
 - On the page: prep-card
 - Script name: norrisWilliams
+- Compare with: SavGol, SIMCADerivative
+- Evidence: upstream_preprocessing.json#cases[norris_first_nearest]; preprocessing_reference.json#cases[norris_w5_g5_d1_nearest]
 
 ## ParetoScaler
 
 - Title: Pareto scaling
 - Stage: preprocess
 - Purpose: Divides each variable by the square root of its standard deviation.
-- Also called: scaling umetrics simca
+- Use it when: The variables are peaks of very different size, as in mass spectra, NMR or chromatograms, and small ones should count for more, but noise not for as much as after autoscaling.
+- Not when: The variables have different units; autoscale them. For spectra, plain mean-centring is often enough: channels that hold only noise gain weight here too, so let the cross-validation decide. Loadings and coefficients are then in scaled units and no longer look like spectra.
+- Also called: scaling, umetrics, simca, metabolomics, square root
 - Needs: nothing
 - On the page: prep-card
 - Script name: paretoScale
+- Compare with: StandardScaler, VastScaler, PoissonScaler, MeanCenter
+- Evidence: upstream_preprocessing.json#cases[pareto_default]; preprocessing_reference.json#cases[pareto_0.5]
 
 ## PeakNormalizer
 
 - Title: Normalise to a peak
 - Stage: preprocess
 - Purpose: Divides each spectrum by its value at one position.
-- Also called: internal standard ratio normalization height
+- Use it when: An internal standard or another constant band has a clear top that stays in its place.
+- Not when: That one reading is noisy: its noise goes into the size of the whole spectrum. A band takes the mean of many points; 21 of them cut this error to about a fifth. If the peak moves, you divide by its flank. An offset or a background under it counts as signal, so remove it first. The peak must not change with the content.
+- Also called: internal standard, ratio, normalization, height
 - Needs: nothing
 - On the page: prep-card
 - Script name: peakNormalize
+- Compare with: BandNormalizer, VectorNormalizer, normalizationReport
+- Evidence: scalers_patworks.json#reports[PeakNormalizer: small, zero and malformed scans]; baseline_reference.json#cases[peak_raman_axis]
 
 ## PolynomialBaseline
 
 - Title: Detrend (polynomial baseline)
 - Stage: preprocess
 - Purpose: Subtracts a low-order polynomial from each spectrum.
-- Also called: baseline background slope curvature barnes offset
+- Use it when: The whole spectrum slopes (order 1) or bends gently (order 2), as NIR spectra of powders and grain do. It is the usual partner of SNV; on the page it comes before SNV, so that the slope does not enter the size SNV divides by.
+- Not when: Peaks stand on a curved background: the polynomial is fitted through all points, so strong peaks pull it up, lose height and get a dip beside them. Use arPLS or airPLS there. Broad bands lose the part that looks like the polynomial, more with a higher order. In a script, indices limits the fit to points without bands. In front of EMSC of the same order it adds nothing.
+- Also called: detrending, baseline, background, slope, curvature, barnes, offset
 - Needs: nothing
 - On the page: prep-card
 - Script name: detrend
+- Compare with: LinearBaseline, EMSC, ArPLS, SplineBaseline
+- Evidence: upstream_preprocessing.json#cases[polynomial_quadratic]; preprocessing_reference.json#cases[polynomial_order2]
 
 ## RangeNormalizer
 
 - Title: Scale to 0-1
 - Stage: preprocess
 - Purpose: Scales each spectrum to its own minimum and maximum.
-- Also called: min max normalization
+- Use it when: You want to compare the shapes of spectra of very different strength, above all in a plot.
+- Not when: You calibrate: only two readings, the lowest and the highest, set the scale, so noise, one spike or a saturated band changes the whole spectrum. SNV and vector normalisation use all points. "max 1" divides by the highest reading only, and is for spectra whose zero is a true zero.
+- Also called: min max, normalization, 0-1, maximum
 - Needs: nothing
 - On the page: prep-card
 - Script name: rangeNormalize
+- Compare with: VectorNormalizer, SNV, MinMaxScaler
+- Evidence: scalers_patworks.json#reports[report = transform: range]; preprocessing_reference.json#cases[range_minmax]
 
 ## RNV
 
 - Title: RNV
 - Stage: preprocess
-- Purpose: Robust version of SNV, from percentiles.
-- Also called: robust normal variate scatter
+- Purpose: Like SNV, but takes the centre and the size from the lowest readings of each spectrum.
+- Use it when: A few strong bands differ so much between samples that they decide the mean and SD of SNV, while the low part of the spectrum changes with scatter only. The percentile is the share of the readings that is used.
+- Not when: The lowest readings are an empty, flat baseline, as in many IR and Raman spectra: their spread is only noise, and dividing by it gives each spectrum a random size. In a made-up test, copies of one spectrum then differed by 16 %, against 0.2 % after SNV. Otherwise use a higher percentile, or name the region yourself with SNV from part of the spectrum.
+- Also called: robust normal variate, scatter, percentile, guo
 - Needs: nothing
 - On the page: prep-card
+- Compare with: SNV, SubsetSNV, MSC
+- Evidence: upstream_preprocessing.json#cases[rnv_default]; baseline_reference.json#cases[rnv_raman_p25_e1e-10]
 
 ## RubberbandBaseline
 
 - Title: Rubber-band baseline
 - Stage: preprocess
 - Purpose: Subtracts the lower convex hull of each spectrum.
-- Also called: convex hull background raman ir
+- Use it when: The background sags in the middle or runs straight, as in many IR and Raman spectra, there are points without signal between the bands, and you want no number to set.
+- Not when: The background is highest in the middle: the band is stretched straight below it, and the background stays; use arPLS. It touches the lowest readings: noise leaves a small positive rest, and one reading that is far too low pulls it down over a wide stretch. Where no point is free of signal, the hull rests on signal and takes it away.
+- Also called: convex hull, background, raman, ir
 - Needs: nothing
 - On the page: prep-card
 - Script name: rubberband
+- Compare with: ArPLS, SplineBaseline, TopHatBaseline, fitSteps
+- Evidence: upstream_preprocessing.json#cases[rubberband_default]; baseline_reference.json#cases[rubberband_raman]
 
 ## SavGol
 
 - Title: Savitzky-Golay
 - Stage: preprocess
 - Purpose: Smooths or differentiates by fitting a polynomial in a moving window.
-- Also called: sg derivative smoothing first second noise golay
+- Use it when: You smooth, or want a derivative of NIR spectra. The first derivative removes an offset, the second also a straight slope, and both separate overlapping bands better. Try windows up to the width of your narrowest band at half height; a derivative of order 2 has then lost about a quarter of its height. Order 3 is the same as order 2 for smoothing and for the second derivative.
+- Not when: The window is short: a derivative makes noise larger, the second much more than the first. On beer from 1100 to 1328 nm the second derivative gave RMSECV 0.44 with 5 points and 0.10 with 15. A derivative does not remove differences in size; keep SNV or MSC. Half a window at each end is distorted, because the end value is repeated there. The axis must have even steps.
+- Also called: sg, derivative, smoothing, first, second, noise, golay
 - Needs: nothing
 - On the page: prep-card
+- Compare with: NorrisWilliamsDerivative, WhittakerFilter, ModifiedSincFilter, SIMCADerivative
+- Evidence: upstream_preprocessing.json#cases[sg_derivative_odd_nearest]; preprocessing_reference.json#cases[savgol_w15_p2_d0_nearest]
 
 ## SNV
 
 - Title: SNV
 - Stage: preprocess
 - Purpose: Removes scatter by centring and scaling each spectrum on its own.
-- Also called: standard normal variate scatter scattering particle size path length normalization barnes
+- Use it when: Particle size, packing or path length changes from sample to sample, as with powders, tablets, grain and turbid liquids. It is the usual first choice in NIR. There is nothing to set and nothing is learned, so a new spectrum is treated exactly like the old ones.
+- Not when: The path length is fixed and the sample clear, so that the size of the spectrum carries content: compare with no correction. One strong band that changes moves all other wavelengths. Noisy or saturated ends count in the mean and the SD: cut them off with the window. It leaves a slope or a bend; detrend first or use EMSC. MSC does nearly the same: take one of them.
+- Also called: standard normal variate, scatter, scattering, particle size, path length, normalization, barnes
 - Needs: nothing
 - On the page: prep-card
+- Compare with: MSC, EMSC, SubsetSNV, RNV, normalizationReport
+- Evidence: upstream_preprocessing.json#cases[snv]; preprocessing_reference.json#cases[snv]
 
 ## StandardScaler
 
 - Title: Autoscale
 - Stage: preprocess
 - Purpose: Centres each variable and divides it by its standard deviation.
-- Also called: standardize unit variance uv scaling
+- Use it when: The variables have different units or sizes, such as process values, a table of peaks, or the outputs of several branches.
+- Not when: The variables are the wavelengths of a spectrum, unless the cross-validation says it helps: a channel that holds only noise then counts as much as one with a band. Loadings and coefficients are in scaled units and no longer look like spectra. One extreme calibration sample makes the SD too large; see VastScaler. A variable that is constant in the calibration is only centred.
+- Also called: standardize, unit variance, uv, scaling, z-score
 - Needs: nothing
 - On the page: prep-card
 - Script name: standardScale
+- Compare with: ParetoScaler, VastScaler, BlockScaler, MeanCenter
+- Evidence: upstream_preprocessing.json#cases[standard_default]; preprocessing_reference.json#cases[standard_true_true]
 
 ## VectorNormalizer
 
 - Title: Vector normalisation
 - Stage: preprocess
 - Purpose: Divides each spectrum by its length.
-- Also called: unit length l2 area norm normalization
+- Use it when: Spectra differ in amount of sample or path length but have no offset, and you compare or classify them. Norm 2 is the length of the spectrum, in which strong bands weigh more; norm 1 is the sum of the readings without their sign, the area.
+- Not when: The spectra have an offset or a background: it counts in the length and stays. Remove it first or use SNV. The size of the spectrum carries the content: it is divided away. A few strong bands that change much move all other points; use PQN.
+- Also called: unit length, l1, l2, area, norm, normalization
 - Needs: nothing
 - On the page: prep-card
 - Script name: vectorNormalize
+- Compare with: SNV, CenteredVectorNormalizer, PQN, BandNormalizer
+- Evidence: upstream_preprocessing.json#cases[norm_l2]; preprocessing_reference.json#cases[vector_l2]
 
 ## WhittakerFilter
 
 - Title: Whittaker smoother
 - Stage: preprocess
 - Purpose: Smooths by penalised least squares; can choose its own strength.
-- Also called: penalized smoothing noise eilers gcv
+- Use it when: You want to smooth with one number, up to the ends of the spectrum. λ halves waves of a certain length and takes more of shorter ones: 20 points for λ = 100, 35 for 1000, 112 for 10⁵. For twice the length, λ must be 16 times as large.
+- Not when: Your bands are as narrow as those waves: a band 20 points wide at half height loses 4 % of its height with λ = 100 and 17 % with 1000. "GCV" and "CV" choose λ from the noise and take it as independent from point to point; an instrument that smooths its spectra breaks that, and they smooth too little. In front of a model choose one λ for the calibration set, or noisy spectra are smoothed more than others.
+- Also called: penalized, smoothing, noise, eilers, gcv
 - Needs: nothing
 - On the page: prep-card
 - Script name: whittaker
+- Compare with: SavGol, PSplineSmoother, GaussianSmoother, MeanFilter
+- Evidence: upstream_preprocessing.json#cases[whittaker_default]; baseline_reference.json#cases[whittaker_raman_l10000]
 
 ## BlockScaler
 
