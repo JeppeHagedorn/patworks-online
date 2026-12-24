@@ -25,6 +25,7 @@
 //   register(chart)       adds the chart to the page's linked charts
 // }
 
+import { plainWords } from "./analysis.js";
 import { greatest } from "./fit-core.js";
 import { Chart, marker, padded } from "./plot.js";
 import { computeSampleDiagnostics } from "./sample-diagnostics.js";
@@ -233,7 +234,7 @@ export function attachDiagnosticsCard(host) {
         index();
         draw();
       } else {
-        failure = { result: wanted.result, hidden: wanted.hidden, message: data.message };
+        failure = { result: wanted.result, hidden: wanted.hidden, message: plainWords(data.message) };
         wanted = null;
         draw();
       }
@@ -563,7 +564,7 @@ export function attachDiagnosticsCard(host) {
       const cell = tr.insertCell();
       cell.colSpan = COLUMNS.length;
       cell.className = "note";
-      cell.textContent = `Not scored: ${missing.map((note) => `${note.id} (${note.message})`).join("; ")}`;
+      cell.textContent = `Not scored: ${missing.map((note) => `${note.id} (${plainWords(note.message)})`).join("; ")}`;
     }
   }
 

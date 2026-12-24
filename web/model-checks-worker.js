@@ -10,7 +10,7 @@
 // Each job checks that again before it runs.
 
 import * as pw from "./patworks.js";
-import { candidateCurve, compareCandidate, crossValidatedUnits, curveVanDerVoet } from "./analysis.js";
+import { candidateCurve, compareCandidate, crossValidatedUnits, curveVanDerVoet, plainWords } from "./analysis.js";
 import { bestByUnit, equalBatchScales } from "./batches.js";
 
 const ready = pw.load();
@@ -80,11 +80,16 @@ async function permutation(job, progress) {
   const seen = {};
   const options = { numPermutations: job.numPermutations, seed: job.seed, onProgress: progress, ...(job.groups ? { groups: true } : {}) };
   const fixedCount = job.steps[job.steps.length - 1].components;
-  const out = job.batches?.unit === "mean"
-    ? await pw.permutationTest(meanOfBatches(job, seen, job.rechoose ? job.components : [fixedCount]), data, options)
+  const test = job.batches?.unit === "mean"
+    ? pw.permutationTest(meanOfBatches(job, seen, job.rechoose ? job.components : [fixedCount]), data, options)
     : job.rechoose
-      ? await pw.permutationTest((job.rule === "vandervoet" ? vanDerVoetRmsecv : lowestRmsecv)(job, seen), data, options)
-      : await pw.permutationTest(pipelineOf(job.steps), data, { ...options, cv: scoredCv(job) });
+      ? pw.permutationTest((job.rule === "vandervoet" ? vanDerVoetRmsecv : lowestRmsecv)(job, seen), data, options)
+      : pw.permutationTest(pipelineOf(job.steps), data, { ...options, cv: scoredCv(job) });
+  // The model itself was cross-validated by the page (or just now: seen.first), so a fold that cannot be fitted is one of a shuffle.
+  const out = await test.catch((error) => {
+    if (/\bfold \d+ of \d+/.test(error?.message ?? "") && (seen.first || !job.rechoose)) error.message = `with shuffled reference values: ${error.message}`;
+    throw error;
+  });
   return {
     pValue: out.pValue,
     observedStatistic: out.observedStatistic,
@@ -167,7 +172,7 @@ async function grid(job, progress, part) {
     try {
       row = await compareCandidate(pw, data, job.recipes[recipe], job.models[model], job.cv, job.batches);
     } catch (error) {
-      row = { status: "failed", message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) };
+      row = { status: "failed", message: plainWords(error) };
     }
     candidates.push(row);
     part({ index, row });
@@ -195,6 +200,6 @@ self.onmessage = async ({ data: job }) => {
     const result = await JOBS[job.kind](job, progress, (data) => self.postMessage({ type: "part", id: job.id, ...data }));
     self.postMessage({ type: "done", id: job.id, result, ms: performance.now() - started });
   } catch (error) {
-    self.postMessage({ type: "failed", id: job.id, message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) });
+    self.postMessage({ type: "failed", id: job.id, message: plainWords(error) });
   }
 };

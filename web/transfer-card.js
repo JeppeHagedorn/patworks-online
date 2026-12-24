@@ -33,7 +33,7 @@
 
 import * as pw from "./patworks.js";
 import { Chart, padded } from "./plot.js";
-import { oneLine } from "./analysis.js";
+import { oneLine, plainWords } from "./analysis.js";
 import { afterPress } from "./press.js";
 
 const $ = (id) => document.getElementById(id);
@@ -265,7 +265,7 @@ export function attachTransferCard(host) {
         : `Stopped after ${seconds(ms)}${message?.reason ? ` (${message.reason})` : ""}; ${result ? "the result below is from an earlier run." : "no result."}`;
     } else {
       status.className = "code-status fail";
-      status.textContent = `The transfer could not be run: ${message.message}`;
+      status.textContent = `The transfer could not be run: ${message.ofModel ? plainWords(message.message) : message.message}`;
     }
     busy(false);
     render();

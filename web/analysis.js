@@ -902,6 +902,40 @@ const rankIn = (error) => {
   return m ? Number(m[1]) : null;
 };
 
+// ------------------------------------------------------------ the words of an API error on a card
+//
+// The messages of the API are for scripts too: they name its options, its
+// functions and PATworks' ids. A recipe can bring any of them onto a card.
+
+const MODEL_WORDS = { pls: "PLS", pcr: "PCR", mlr: "MLR", cls: "CLS", pacls: "PACLS", plsda: "PLS-DA", simca: "SIMCA", knn: "k-NN", pca: "PCA" };
+const API_WORDS = [
+  [/ ?\(patworks:[\w:]+\)/g, ""],
+  // Advice on options and on functions to use instead.
+  [/ ?Positions are axis values here; pass PositionUnits="index" to give variable indices\.?/, ""],
+  [/ groupCenterStep\(.*$/s, ""],
+  [/(counts as wrong\.) predictionRule: .*$/s, "$1"],
+  [/; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with .*$/s, "."],
+  [/ Use spaSelector \(it learns no response\), or select the variables first .*$/s, ""],
+  [/ Set ZeroScale to "zero" to return zeros for such spectra\./, ""],
+  [/ Use \{ method: "groups" \} to hold out whole groups\./, ""],
+  [/ Inspect with extract\./, ""],
+  [/ Leave pureSpectra out \(the library is then learned from the references\), or the step\./, ""],
+  [/\bwith pureSpectra\b/g, "with stored pure spectra"],
+  // Numbers of components, and the names of batches.
+  [/\bNumComponents (?:\(\d+\) exceeds|must be between 1 and|cannot exceed) min\(samples, features\) = (\d+)\./, "a model can have no more components than there are rows, or variables that the steps keep: here at most $1."],
+  [/\bNumComponents \((\d+)\) exceeds\b/, "the number of components ($1) exceeds"],
+  [/\bNumComponents\b/g, "the number of components"],
+  [/\bProvide one known group ID per row \(groups\)\./, "a step needs the batch of every sample, and these have no batches."],
+  [/\bgroupField "(.*?)" is not this dataset's groups \(they are called "(.*?)"\)/, "a step draws the samples by the batches “$1”, and those here are called “$2”"],
+  [/\b([a-z]\w*)\(\)/g, (_, name) => MODEL_WORDS[name] ?? capitalised(name)],
+];
+/** What an API error, or a warning, says to somebody who uses the page. */
+export function plainWords(error) {
+  const said = String(error?.message ?? error);
+  const text = API_WORDS.reduce((words, [what, instead]) => words.replace(what, instead), said);
+  return /^[A-Z]/.test(said) ? capitalised(text) : text;
+}
+
 // ------------------------------------------------------------ classes
 //
 // PLS-DA needs a class per row. The page's class definition is one token,
@@ -1162,7 +1196,7 @@ export function analyze(wasm, study, settings, extra = null, made = null) {
   const stepsJson = JSON.stringify(steps);
   // Engine errors name a row of the block they came from; name the sample.
   const named = (block, ids, prefix) => (error) => {
-    const message = String(error?.message ?? error).replace(/row (\d+) \(0-based\)/, (_, k) => `${block} sample ${ids?.[Number(k)] ?? `${prefix}${Number(k) + 1}`}`);
+    const message = String(error?.message ?? error).replace(/(r|R)ow (\d+) \(0-based\)/, (_, first, k) => `${first === "R" ? capitalised(block) : block} sample ${ids?.[Number(k)] ?? `${prefix}${Number(k) + 1}`}`);
     return new Error(message);
   };
   let p = width;

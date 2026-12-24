@@ -18,7 +18,7 @@
 // under Node.
 
 import { declared, planOf as contractOf } from "./contract.js";
-import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, preprocessAxisProblem, preprocessToken } from "./analysis.js";
+import { RECIPE_MODELS, capitalised as capital, canonicalClasses, isClassifier, isPreprocessToken, isRecipeModel, recipeCounts, recipeModelWords, keptRanges, nearestIndex, parseClasses, plainWords, preprocessAxisProblem, preprocessToken } from "./analysis.js";
 
 /** Why the page does not open a recipe that pw.openRecipe reads. `code`: RECIPE_CONTROLS, RECIPE_FIT, RECIPE_AXIS, RECIPE_CLASSES or RECIPE_ROWS. */
 export class RecipeRefusal extends Error {
@@ -430,10 +430,6 @@ export function planOf(r, here, host, name = "a recipe") {
     settings: { ...(recipe ? {} : { preprocess: controls.token }), recipe, model: controls.model, ...classes, from: variables.from, to: variables.to, lv: controls.components, ...design.settings },
   };
 }
-
-/** The words of an error of pw.openRecipe without what is for scripts: PATworks' id, and the functions to use instead of a step that a classifier cannot follow (contract.js). */
-export const plainWords = (error) =>
-  String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "").replace(/; OSC, OPLSFilter and DirectOrthogonalization work in pipelines ending with .*$/s, ".").replace(/ Use spaSelector \(it learns no response\), or select the variables first .*$/s, "");
 
 // ------------------------------------------------------------ the card
 

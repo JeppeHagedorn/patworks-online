@@ -20,7 +20,7 @@
 
 import * as core from "./fit-core.js";
 import { Chart, marker, padded } from "./plot.js";
-import { VAN_DER_VOET, leaderboard } from "./analysis.js";
+import { VAN_DER_VOET, leaderboard, plainWords } from "./analysis.js";
 import { planOf } from "./contract.js";
 import { afterPress } from "./press.js";
 
@@ -1093,7 +1093,7 @@ export function attachModelChecks({ current, setWindow, useCandidate, candidates
       run();
     } catch (error) {
       blocks[kind].status.className = "code-status fail";
-      blocks[kind].status.textContent = `The check could not start: ${error.code ? `${error.code}: ` : ""}${error.message}`;
+      blocks[kind].status.textContent = `The check could not start: ${plainWords(error)}`;
     }
   };
   blocks.permutation.run.addEventListener("click", guarded("permutation", runPermutation));

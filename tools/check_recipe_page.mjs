@@ -382,8 +382,8 @@ section("refused", async () => {
   await beside("too few samples left", change((r) => (r.selection.excluded = Array.from({ length: 36 }, (_, i) => ({ id: `C${i + 1}`, reason: "" })))), /it leaves out 36 calibration samples, and 4 would remain; a model here needs at least 6\./);
   // (Written by hand: pw.recipe() makes no such recipe. The page leaves out the functions a script would use instead.)
   const beforeClasses = (step) => change((r) => { r.steps = [plain(pw.pipeline(step, modelOf.pls(3)).describe())[0], plain(pw.pipeline(modelOf.plsda(3)).describe())[0]]; });
-  await beside("a filter that learns from numbers, before a classifier", beforeClasses(pw.osc()), /^x\.json was not opened: these steps cannot be one pipeline: OSC is not available in plsda\(\): it learns its directions from a numeric response, and a plsda\(\) pipeline is fitted on class labels\. EPO and GLSW \(which learn no response\) may stay\. Nothing changed\.$/);
-  await beside("a selector that learns from numbers, before a classifier", beforeClasses(pw.carsSelector()), /^x\.json was not opened: these steps cannot be one pipeline: CARSSelector is not available in plsda\(\): (?!.*Use spaSelector).*which the classifier never sees\. Nothing changed\.$/);
+  await beside("a filter that learns from numbers, before a classifier", beforeClasses(pw.osc()), /^x\.json was not opened: these steps cannot be one pipeline: OSC is not available in PLS-DA: it learns its directions from a numeric response, and a PLS-DA pipeline is fitted on class labels\. EPO and GLSW \(which learn no response\) may stay\. Nothing changed\.$/);
+  await beside("a selector that learns from numbers, before a classifier", beforeClasses(pw.carsSelector()), /^x\.json was not opened: these steps cannot be one pipeline: CARSSelector is not available in PLS-DA: (?!.*Use spaSelector).*which the classifier never sees\. Nothing changed\.$/);
   await beside("no JSON", "not a recipe", /^x\.json was not opened: (?!.*patworks:).*Nothing changed\.$/s);
   await beside("another kind of file", { schema: "patworks.analysis", version: 4 }, /^x\.json was not opened: .*Nothing changed\.$/s);
   await beside("a newer version", change((r) => (r.version = 99)), /^x\.json was not opened: .*Nothing changed\.$/s);
@@ -937,6 +937,12 @@ section("the other cards", async () => {
   await choose(page, "lv", "3");
   await run("grid");
   check("... another one was set by hand", says(await text(page, "grid-text"), /^The model on screen: 3 LV \(set by hand\), /));
+  // What the API says of a recipe's steps, on a card: in words of the page, without its code, PATworks' id, or the names of its options.
+  await openRecipe(page, scripted([pw.snv(), pw.carsSelector({ numIterations: 100, numComponents: 3, numFolds: 3, seed: 2 }), pw.pls({ components: 3 })], { excluded: ["C5"] }), "few.json");
+  check("a selector that keeps fewer variables than components in one fold of a shuffle: the permutation test says so in words of the page", await run("perm"), "The check failed: with shuffled reference values: Training rows of fold 2 of 5 (without C2, C8, C13, … 8 rows): a model can have no more components than there are rows, or variables that the steps keep: here at most 2.");
+  await openRecipe(page, scripted([pw.selectRange({ ranges: [[1100, 1102]] }), pw.snv(), pw.pls({ components: 1 })]), "two.json");
+  await page.waitForFunction(() => /could not be computed/.test(document.getElementById("diagnostics-status").textContent), null, { timeout: 15000 }).catch(() => {});
+  check("... and so do the sample diagnostics", says(await text(page, "diagnostics-status"), /^The sample diagnostics could not be computed for this model: Supplied responses\/design are inconsistent with the fitted least-squares projection\. (?!.*patworks:)/s));
   await openRecipe(page, scripted([pw.snv(), pw.pcr({ components: 4, fitIntercept: false })]), "no-intercept.json");
   const none = "Not made: these diagnostics need a PCR with an intercept, and the model of this recipe has none.";
   await page.waitForFunction((words) => document.getElementById("diagnostics-status").textContent === words, none, { timeout: 15000 }).catch(() => {});
@@ -1031,8 +1037,16 @@ section("batches in the steps", async () => {
   await page.evaluate(() => ["diagnostics-panel", "checks-panel"].forEach((id) => (document.getElementById(id).open = true)));
   await page.waitForFunction(() => globalThis.patworksPage.diagnostics()?.rows?.length === 60, null, { timeout: 15000 }).catch(() => {});
   check("... Run it here, Sample diagnostics and the permutation test work with it", [says(await ran(page), /^Same results/), (await page.evaluate(() => globalThis.patworksPage.diagnostics()?.rows?.length)) ?? (await text(page, "diagnostics-status")), says(await runCheck(page, "perm"), /^Done/)], [true, 60, true]);
+  // A second instrument's file without batches: the model of a recipe that centres by batch cannot predict its spectra.
+  await openRecipe(page, foreign(scripted([centre(), pw.pls({ components: 3 })])), "centred.json");
+  await page.evaluate(() => (document.getElementById("transfer-panel").open = true));
+  await page.setInputFiles("#transfer-open", { name: "second.csv", mimeType: "text/csv", buffer: Buffer.from(csv()) });
+  await page.waitForFunction(() => !document.getElementById("transfer-run").disabled, null, { timeout: 30000 });
+  await page.evaluate(() => ((document.getElementById("transfer-status").textContent = "(asked)"), document.getElementById("transfer-run").click()));
+  await page.waitForFunction(() => /^(Done|The transfer)/.test(document.getElementById("transfer-status").textContent), null, { timeout: 60000 });
+  check("Calibration transfer, to spectra without the batches its steps need: said in words of the page", await text(page, "transfer-status"), "The transfer could not be run: A step needs the batch of every sample, and these have no batches.");
   const there = await everything(page);
-  check("... one that names batches the study does not have is refused, and nothing changed", [says(await openRecipe(page, foreign(scripted(cars("batch"))), "other.json"), /^other\.json was not opened: .*“?"?lot/), alike(await everything(page), there)], [true, true]);
+  check("... one that names batches the study does not have is refused, and nothing changed", [says(await openRecipe(page, foreign(scripted(cars("batch"))), "other.json"), /^other\.json was not opened: a step draws the samples by the batches “batch”, and those here are called “lot”\. Nothing changed\.$/), alike(await everything(page), there)], [true, true]);
   await context.close();
 
   // Batches given in the page, not in the file.

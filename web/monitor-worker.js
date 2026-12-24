@@ -12,7 +12,7 @@
 
 import * as pw from "./patworks.js";
 import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind } from "./analysis.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, plainWords } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
 import { declared } from "./contract.js";
@@ -714,7 +714,7 @@ function savedRecipe(s, fileName) {
     // (As JSON: the spectra that a filter holds are lost to structuredClone and postMessage, which copy only the shape around them.)
     read = JSON.parse(JSON.stringify(pw.openRecipe(JSON.stringify({ schema: "patworks.recipe", version: 1, steps: [...steps, model] })).template.describe()));
   } catch (error) {
-    throw fail(`${fileName}: the steps of its recipe cannot be used here: ${String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "")}`);
+    throw fail(`${fileName}: the steps of its recipe cannot be used here: ${plainWords(error)}`);
   }
   const last = read.pop();
   if (isRecipeModel(last.op) && last.op === s.model) throw fail(`${fileName}: its model is ${RECIPE_MODELS[last.op].name}. This view fits PLS and PCR models only; the main page can open the file.`);
@@ -909,11 +909,15 @@ async function fitOrCached(spec) {
     lv = curve.bestComponents;
   }
   const template = pw.pipeline(...steps(), modelStep(lv));
-  const cv = crossValidated ? await pw.crossValidate(template, cal, cvOptions) : null;
+  // (What the API says of the steps of a recipe is said in words of the page.)
+  const said = (error) => {
+    throw recipe ? fail(plainWords(error)) : error;
+  };
+  const cv = crossValidated ? await pw.crossValidate(template, cal, cvOptions).catch(said) : null;
   // A design that divides batches needs the reason the main page asked for.
   const divided = batches && !batches.whole ? dividedBy(Array.from(cv.foldIds)) : 0;
   if (divided && !batches.reason) throw fail(`${spec.analysis.name} splits batches across folds and gives no reason; open it in the main page to see why.`);
-  const fitted = await template.fit(cal);
+  const fitted = await template.fit(cal).catch(said);
   try {
     // The charts' reference: the cross-validated residuals, or without them the fit's (narrower: the charts alarm sooner).
     const residuals = Array.from((cv ? cv.predictions : await fitted.predict(cal)).values, (p, i) => p - cal.y[i]);
@@ -964,7 +968,7 @@ async function fitOrCached(spec) {
       givenBatches,
       analysisName: spec.analysis?.name ?? null,
       savedVersion: saved?.version ?? null,
-      warnings: [...(cv?.warnings ?? []), ...(fitted.warnings ?? [])],
+      warnings: [...(cv?.warnings ?? []), ...(fitted.warnings ?? [])].map(recipe ? plainWords : String),
     };
     calibrations.set(key, calibration);
     return calibration;

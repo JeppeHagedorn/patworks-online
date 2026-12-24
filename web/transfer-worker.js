@@ -95,12 +95,16 @@ async function transfer(job) {
   }
   const template = TEMPLATES[job.method](job.options);
   const fittedTransfer = await template.fit({ primary: cal.select(ids), secondary: aligned.select(ids) });
-  const model = await pw.pipeline(...job.steps).fit(cal);
+  // (An error of the model is about its steps, which can be a recipe's: the card says it in its own words.)
+  const ofModel = (error) => {
+    throw Object.assign(error, { ofModel: true });
+  };
+  const model = await pw.pipeline(...job.steps).fit(cal).catch(ofModel);
   try {
     const transformed = await fittedTransfer.transform(aligned);
-    const untransferred = await model.predict(aligned);
-    const transferred = await fittedTransfer.withModel(model).predict(aligned);
-    const primaryTest = test ? await model.predict(test) : null;
+    const untransferred = await model.predict(aligned).catch(ofModel);
+    const transferred = await fittedTransfer.withModel(model).predict(aligned).catch(ofModel);
+    const primaryTest = test ? await model.predict(test).catch(ofModel) : null;
     const position = new Map(aligned.ids.map((id, i) => [id, i]));
     const p = aligned.cols;
     const rowsOf = (X, which) => which.map((id) => list(X.subarray(position.get(id) * p, (position.get(id) + 1) * p)));
@@ -138,6 +142,6 @@ self.onmessage = async ({ data: job }) => {
     const result = await JOBS[job.kind](job);
     self.postMessage({ type: "done", id: job.id, result, ms: performance.now() - started });
   } catch (error) {
-    self.postMessage({ type: "failed", id: job.id, code: error?.code ?? null, message: error?.code ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) });
+    self.postMessage({ type: "failed", id: job.id, code: error?.code ?? null, ofModel: Boolean(error?.ofModel), message: error?.code && !error.ofModel ? `${error.code}: ${error.message}` : (error?.message ?? String(error)) });
   }
 };

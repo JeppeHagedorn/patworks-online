@@ -13,10 +13,7 @@
 // No DOM: tools/check_recipe_page.mjs runs it under Node.
 
 import * as pw from "./patworks.js";
-import { analyze, calibrationClasses, classLabelsOf, isClassifier, isRecipeModel, NOT_ASSIGNED, parseClasses, RECIPE_MODELS } from "./analysis.js";
-
-/** The words of an API error without PATworks' id and without the advice on options, which are for scripts. */
-const plainWords = (error) => String(error?.message ?? error).replace(/ ?\(patworks:[\w:]+\)\.?$/, "").replace(/ ?Positions are axis values here; pass PositionUnits="index" to give variable indices\.?/, "").replace(/ groupCenterStep\(.*$/s, "").replace(/(counts as wrong\.) predictionRule: .*$/s, "$1");
+import { analyze, calibrationClasses, classLabelsOf, isClassifier, isRecipeModel, NOT_ASSIGNED, parseClasses, plainWords, RECIPE_MODELS } from "./analysis.js";
 
 /** Rows of one part of the study (calibration or test) on the window [first, last), as a dataset of the API. */
 function datasetOf(study, part, role, rows, [first, last], classes) {
