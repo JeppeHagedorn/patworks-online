@@ -625,14 +625,22 @@ export function writeOthersAgain() {
   for (const key of [...failedWrites.keys()]) {
     const studyKey = /^patworks-online:(.+):logs:v4$/.exec(key)?.[1];
     if (!studyKey || studyKey === info().key) continue;
+    // (What was held as the study was left, or logged beside it: with its curation, and never what another tab has removed.)
+    if (heldElsewhere.has(studyKey)) {
+      saveHeld(studyKey, heldElsewhere.get(studyKey));
+      continue;
+    }
     const memory = studyRecords.get(studyKey);
     const stored = readRecord(studyKey, { fresh: true });
     if (!memory?.exposures?.length) {
       failedWrites.delete(key);
       continue;
     }
+    // A removal or summary made in another tab stands, as in combine(): then only this page's own entries that were never stored are added.
+    const removed = (stored?.generation ?? 0) > (generations.get(studyKey) ?? 0);
+    const mine = removed ? unstoredOwn(memory.exposures, studyKey) : memory.exposures;
     // (Lock-free, as before; the blind state is decided as for every write.)
-    const base = { ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: memory.blind === true, revealed: memory.revealed === true, curation: [] }), exposures: mergeLogs(stored?.exposures, memory.exposures), version: (stored?.version ?? 0) + 1 };
+    const base = { ...(stored ?? { generation: 0, resetAt: null, audit: true, blind: memory.blind === true, revealed: memory.revealed === true, curation: [] }), exposures: mergeLogs(stored?.exposures, mine), version: (stored?.version ?? 0) + 1 };
     const owed = owedBlind.get(studyKey)?.length ?? 0;
     if (writeRecord(withBlindState(studyKey, stored, base), studyKey)) settleBlind(studyKey, owed);
   }

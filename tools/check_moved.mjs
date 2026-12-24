@@ -47,7 +47,8 @@ const SINCE = {
   keepAgain: "a recipe that waits for room is written after the log entries that do",
   storeAgain: "new: what keepAgain has tried first",
   retryHeldElsewhere: "resolves once it was tried",
-  writeOthersAgain: "new: was a part of roomFreed",
+  writeOthersAgain: "new: was a part of roomFreed; what another tab removed stays removed",
+  logToBeer: "an entry that finds no room is said at once, and kept as those of a study left are",
   roomFreed: "calls writeOthersAgain for that part",
 };
 

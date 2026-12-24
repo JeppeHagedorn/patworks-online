@@ -25,7 +25,7 @@ import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
 import { beforeBatches, computing, curationRecords, hasTest, info, operations, outdated, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 import { COPIED_BUDGET, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
-import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
+import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
 import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, testHidden } from "./locked-model.js";
 import { ask, blindLogText, connectLogViews, kB, logCsv, removeCopiedEntries, showStorageWarning, sizeOf, summaryGain, updateBlind } from "./log-views.js";
 import { NOT_STORED, OUTDATED, checkInvariant, checkShownModel, cleanExcluded, connectCuration, curationEntries, curationKey, curationLogText, curationStatus, decidedHere, decisionModel, excludeRange, excludeSample, excludedIdsOf, exclusionOf, focusLater, followLog, followStorage, invariantChecks, loadCuration, modelFollowsLog, notStored, putRefusedInSplit, putRequestedCuration, putStorageChangedWhileOpening, quoted, refusedInSplit, requestedCuration, restoreSample, setOptions, storageChangedWhileOpening, testSeen, updateCuration } from "./curation.js";
@@ -5789,8 +5789,7 @@ function logToBeer(how, key = "beer") {
   // Stored at once, before the script runs (not behind another tab's lock), from the record read afresh
   // just before the write (writeMerged), with only this entry added: a summary or removal made elsewhere
   // stays, and the blind state is decided as for every write (a stored hide stays, blindGen never goes back).
-  // Storage full: the entry is in failedWrites, and roomFreed writes it once there is room.
-  writeMerged(
+  const written = writeMerged(
     (latest) => ({
       ...(latest ?? { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [], exposures: [] }),
       audit: true,
@@ -5798,6 +5797,12 @@ function logToBeer(how, key = "beer") {
     }),
     key,
   );
+  if (written) return;
+  // Storage full: the warning says so at once, and the entry is stored once there is room, as those of a study left are (heldElsewhere).
+  // (Of generation 0: beside a record, only this entry is this page's to add.)
+  const waiting = heldElsewhere.get(key) ?? { held: { generation: 0, resetAt: null, blind: memory?.blind === true, revealed: memory?.revealed === true, curation: [], exposures: [] }, name: stored?.name ?? null };
+  heldElsewhere.set(key, { ...waiting, held: { ...waiting.held, audit: true, exposures: mergeLogs(waiting.held.exposures, [entry]) } });
+  showStorageWarning();
 }
 
 /** Placeholders while a new study is fitted: nothing of the previous one stays. */
