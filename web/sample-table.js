@@ -51,21 +51,70 @@ export function entryLabel(column, i) {
   return zone === "given" ? `${day} ${short}Z` : short === "00:00" ? day : `${day} ${short}`;
 }
 
+// Text that says a time in a way natural order gets wrong. One such entry is
+// enough: the others would be put around it. (No lookbehind: older Safari.)
+// 05/03/2026 anywhere in an entry, 5/3/26 anywhere, 5.3.26 or 5-3-26 at its start
+const DAY_OR_MONTH = /(^|\D)\d{1,2}[./-]\d{1,2}[./-]\d{4}(\D|$)|(^|\D)\d{1,2}\/\d{1,2}\/\d{2}(\D|$)|^\d{1,2}[./-]\d{1,2}[./-]\d{2}(\D|$)/;
+// 31-Jan-2026, 31Jan26, Jan 2026: a month's name beside a number; 31. januar 2026: in other languages only in a date with its year
+const MONTH = "(jan(uary?)?|feb(ruary?)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|o[ck]t(ober)?|nov(ember)?|de[cz](ember)?)";
+const ANY_MONTH = "(jan|feb|f[eé]v|m[aä]r|mrt|apr|avr|abr|ma[iyjg]|jui?n|jui?l|giu|lug|aug|ago|ao[uû]|sep|set|o[ckt]t|out|nov|de[czs]|di[cz]|ene|gen)\\p{L}*";
+const GAP = "[-./, ]*";
+const YEAR = "(19|20)\\d\\d";
+const NAMED_MONTH = new RegExp(`\\d${GAP}${MONTH}(\\P{L}|$)|(^|\\P{L})${MONTH}${GAP}(\\d{1,2}|${YEAR})(\\D|$)|\\d${GAP}${ANY_MONTH}${GAP}${YEAR}(\\D|$)|(^|\\P{L})${ANY_MONTH}${GAP}\\d{1,2}[-./, ]+${YEAR}(\\D|$)`, "iu");
+const ONLY_NAME = new RegExp(`^(${MONTH}|(mon|tues?|wed(nes)?|thu(rs)?|fri|sat(ur)?|sun)(day)?)\\.?$`, "i");
+const HALF_DAY = /\d\s*[ap]\.?m\.?(\P{L}|$)/iu;
+// Dates that natural order gets right (2026-01-31, 2026-1-5, 20260131) and hours, when every entry begins with one
+const YEAR_FIRST = /^(\d{4}([-./])\d{1,2}\2\d{1,2}|(19|20)\d\d(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01]))(\D|$)/;
+const HOUR = /^\d{1,2}:\d\d(\D|$)/;
+const NUMBER = /^[+-]?\d+([.,]\d+)?$/;
+
+/** Why text cannot be put in order, or null; `natural` compares two entries. */
+function noOrder(values, natural) {
+  const quoted = (value) => `"${value}"`;
+  const such = (pattern) => values.find((value) => pattern.test(value));
+  const date = such(DAY_OR_MONTH);
+  if (date !== undefined) return `entries such as ${quoted(date)} do not say which number is the day (write 2026-01-31)`;
+  const month = such(NAMED_MONTH);
+  if (month !== undefined) return `entries such as ${quoted(month)} hold the name of a month (write 2026-01-31)`;
+  if (values.every((value) => ONLY_NAME.test(value))) return `the entries are names of months or days, such as ${quoted(values[0])} (write 2026-01-31)`;
+  const half = such(HALF_DAY);
+  if (half !== undefined) return `entries such as ${quoted(half)} are hours with AM or PM (write 14:05, or 2026-01-31 14:05)`;
+  for (const [what, pattern, alike] of [["dates", YEAR_FIRST, YEAR_FIRST], ["hours", HOUR, /^\d+:\d/]]) {
+    const one = such(pattern);
+    const other = values.find((value) => !alike.test(value));
+    if (one !== undefined && other !== undefined) return `some entries are ${what} (${quoted(one)}) and some are not (${quoted(other)})`;
+  }
+  const marks = new Map(values.map((value) => [YEAR_FIRST.exec(value)?.[2] ?? "", value]));
+  if (marks.size > 1) return `the dates are written in several ways (${[...marks.values()].slice(0, 2).map(quoted).join(", ")})`;
+  const zoned = values.find((value) => readTime(value)?.zone === "given");
+  const plain = values.find((value) => readTime(value)?.zone !== "given");
+  if (zoned !== undefined && plain !== undefined) return "some entries have a time zone and some have none";
+  // A number column with one entry that is none: "0.25" would come after "0.5".
+  const numbers = values.filter((value) => NUMBER.test(value));
+  if (numbers.length < values.length) {
+    const size = (value) => Number(value.replace(",", "."));
+    numbers.sort(natural);
+    const wrong = numbers.findIndex((value, k) => k > 0 && size(numbers[k - 1]) > size(value));
+    if (wrong > 0) return `some entries are numbers (${quoted(numbers[wrong])}) and some are not (${quoted(values.find((value) => !NUMBER.test(value)))})`;
+  }
+  return null;
+}
+
 /**
  * The positions of the rows in the order of a column without missing entries:
  * numbers and times by value, text in natural order ("R2" before "R10",
  * whatever the language of the device). Equal entries keep their order.
- * INVALID_ORDER for text that is dates or times nobody can put in order.
+ * INVALID_ORDER for text with dates or times that this order gets wrong.
  */
 export function orderOf({ name, type, values }) {
   const rows = values.map((_, i) => i);
   if (type !== "text") return rows.sort((a, b) => values[a] - values[b] || a - b);
-  const fail = (why) => {
-    throw new SampleError("INVALID_ORDER", `${name} is text: ${why}, so they cannot be put in order.`, { column: name });
-  };
-  if (values.every((value) => readTime(value))) fail("some entries have a time zone and some have none");
-  if (values.every((value) => /^\d{1,2}[./-]\d{1,2}[./-](\d{4}|\d{2})(\D|$)/.test(value))) fail(`entries such as "${values[0]}" do not say which number is the day (write 2026-01-31)`);
+  // Text of a script that is dates and times throughout goes by the moment.
+  const times = values.map(readTime);
+  if (times.every(Boolean) && new Set(times.map(({ zone }) => zone)).size === 1) return rows.sort((a, b) => times[a].at - times[b].at || a - b);
   const natural = new Intl.Collator("en", { numeric: true }).compare;
+  const why = noOrder(values, natural);
+  if (why) throw new SampleError("INVALID_ORDER", `${name} is text: ${why}, so they cannot be put in order.`, { column: name });
   return rows.sort((a, b) => natural(values[a], values[b]) || (values[a] < values[b] ? -1 : values[a] > values[b] ? 1 : a - b));
 }
 

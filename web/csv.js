@@ -590,7 +590,12 @@ function sampleColumn(name, cells, mark) {
   const column = { name, unit: nameAndUnit(name).unit };
   if (!present.some((cell) => CODE.test(cell))) {
     const values = text.map(numberParser(mark));
-    if (!values.includes(undefined)) return { column: { ...column, type: "number", values } };
+    if (!values.includes(undefined)) {
+      const written = new Map();
+      const twice = values.findIndex((v, i) => !Number.isNaN(v) && (written.get(v) ?? written.set(v, text[i]).get(v)) !== text[i]);
+      const note = twice < 0 ? undefined : `${name} is read as numbers, so "${written.get(values[twice])}" and "${text[twice]}" are one entry; if they are labels, read the column with { group }, or write them as text ("L${text[twice]}").`;
+      return { column: { ...column, type: "number", values }, note };
+    }
     const times = text.map((cell) => (MISSING.test(cell) ? null : readTime(cell)));
     if (times.filter(Boolean).length === present.length) {
       const zones = new Set(times.filter(Boolean).map((time) => time.zone));
@@ -611,8 +616,9 @@ export function freeName(name, taken) {
 }
 
 /**
- * Columns [{ name, cells }] as columns of a sample table, and notes on what
- * is not as it seems. `mark` is the file's decimal mark, null when its
+ * Columns [{ name, cells, grouped }] as columns of a sample table, and notes
+ * on what is not as it seems (`grouped`: the labels of this column are the
+ * dataset's groups already, as they are written). `mark` is the file's decimal mark, null when its
  * spectra and responses show none: these columns then decide it. A column
  * called id or role, which every row has of its own, gets another name.
  */
@@ -625,7 +631,7 @@ export function sampleColumns(columns, mark) {
   for (const { name } of columns) if (name !== "id" && name !== "role") taken.add(name.normalize("NFC"));
   const seen = new Set();
   const notes = [];
-  const samples = columns.map(({ name: header, cells }) => {
+  const samples = columns.map(({ name: header, cells, grouped }) => {
     let name = header.normalize("NFC");
     if (name === "id" || name === "role" || seen.has(name)) {
       name = freeName(name, taken);
@@ -634,7 +640,7 @@ export function sampleColumns(columns, mark) {
     }
     seen.add(name);
     const { column, note } = sampleColumn(name, cells, mark);
-    if (note) notes.push(note);
+    if (note && !(grouped && column.type === "number")) notes.push(note);
     return column;
   });
   return { samples, notes };

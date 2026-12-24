@@ -131,6 +131,9 @@ for (const [what, cells, type, values, more] of [
   same("1,234 beside 0.1 is not a number", [semicolon(["0.1", "0.2"], ["1,234", "2,345"]).type], ["text"]);
   same("whole numbers as spectra: the column decides its own mark", [semicolon(["1", "2"], ["1,5", "2,5"]).values, semicolon(["1", "2"], ["1.5", "2.5"]).values, semicolon(["1", "2"], ["1,5", "2.5"]).type], [[1.5, 2.5], [1.5, 2.5], "text"]);
   const mixed = pw.datasets.fromCSV(table("y,When", "1,2026-01-31T14:05Z", "2,2026-01-31 14:05"), { response: "y", samples: true });
+  const lots = (more, cells = "1.1,1.10,1.2") => pw.datasets.fromTable(`SampleID,Lot,1,2\n${cells.split(",").map((cell, i) => `r${i},${cell},1,2`).join("\n")}\n`, more);
+  check("two entries that are one number are said, for they may be lots", lots().source.notes?.length === 1 && /Lot is read as numbers, so "1\.1" and "1\.10" are one entry/.test(lots().source.notes[0]), said(lots().source.notes));
+  same("... not where nothing is lost: equal entries, or the labels kept as the groups", [lots({}, "1.1,1.1,1.2").source.notes, lots({ group: "Lot" }).source.notes, lots({ group: "Lot" }).average({ by: "Lot" }).ids], [undefined, undefined, ["1.1", "1.10", "1.2"]]);
   check("a mixture of zones is said in source.notes", mixed.source.notes?.length === 1 && /When is text: some entries have a time zone/.test(mixed.source.notes[0]), said(mixed.source.notes));
 }
 
@@ -409,6 +412,23 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   refused("sortBy(): a row without an entry", () => five.sortBy("T"), "MISSING_LABEL", "1 row has no T (S3)");
   refused("... days nobody can put in order", () => five.withSamples([{ name: "Day", values: ["31/01/2026", "01/02/2026", "02/02/2026", "03/02/2026", "04/02/2026"] }]).sortBy("Day"), "INVALID_ORDER", "31/01/2026");
 
+  // One entry is enough: the reader leaves such a column as text, and natural order would put the others around it.
+  const ordered = (...values) => made(values.map((_, i) => [i, i])).withSamples([{ name: "When", type: "text", values }]).sortBy("When").column("When").values;
+  for (const [what, values, ...words] of [
+    ["the name of a month (31-Jan-2026)", ["05-Jan-2026", "02-Feb-2026", "15-Jan-2026"], '"05-Jan-2026"', "name of a month"],
+    ["", ["31-Jan-26"], "month"], ["", ["31Jan2026"], "month"], ["", ["January 31, 2026"], "month"], ["", ["Jan 2026"], "month"], ["", ["2026-Jan-31"], "month"], ["", ["31. januar 2026"], "month"], ["", ["12-okt-2026"], "month"], ["", ["Jan", "Feb", "Mar"], "months or days"],
+    ["one such date among names", ["R1", "R2", "R3 of 5 Mar"], "R3 of 5 Mar"],
+    ["hours with AM and PM", ["9:05 AM", "1:00 PM", "8:00 AM"], '"9:05 AM"', "14:05"], ["", ["9 a.m.", "x"], "AM or PM"],
+    ["days of which one is written in another way", ["15/01/2026", "02/02/2026", "ca. 05/03/2026"], '"15/01/2026"', "which number is the day"], ["", ["ca. 05/03/2026", "2026-01-31"], "ca. 05/03/2026"], ["", ["15.1.26", "not noted"], "15.1.26"],
+    ["dates of which one is not noted", ["2026-01-31", "2026-02-01", "not noted"], "some entries are dates", '"not noted"'], ["", ["20260131", "n.n."], "20260131"],
+    ["dates written in two ways", ["2026-01-31", "2026/01/05"], "several ways"],
+    ["hours of which one is not noted", ["9:05", "13:00", "not noted"], "hours", '"not noted"'],
+    ["numbers of which one is not noted", ["0.5", "0.25", "not noted"], "some entries are numbers", '"not noted"'],
+    ["a time zone in some of them", ["2026-01-31T14:05Z", "2026-01-31 14:05 late"], "time zone"],
+  ]) refused(`${what || "..."}${what ? "" : ` ${values.join(", ")}`} cannot be ordered`, () => ordered(...values), "INVALID_ORDER", "When is text", ...words);
+  same("... names, codes, hours of the day and dates with more behind them can", [ordered("R10", "R2", "Mar", "May"), ordered("1.10", "1.2b", "1.1"), ordered("13:00", "9:05"), ordered("2026-01-31 run 10", "2026-01-31 run 2", "2026-01-05"), ordered("Set 10", "Set 2", "Decanter 3"), ordered("5 ampoules", "10 ampoules")], [["Mar", "May", "R2", "R10"], ["1.1", "1.2b", "1.10"], ["9:05", "13:00"], ["2026-01-05", "2026-01-31 run 2", "2026-01-31 run 10"], ["Decanter 3", "Set 2", "Set 10"], ["5 ampoules", "10 ampoules"]]);
+  same("... text that is moments throughout goes by the moment", [ordered("2026-01-31T15:00", "2026-01-31 16:00", "2026-01-31"), ordered("2026-01-31T15:30+01:00", "2026-01-31T15:00Z")], [["2026-01-31", "2026-01-31T15:00", "2026-01-31 16:00"], ["2026-01-31T15:30+01:00", "2026-01-31T15:00Z"]]);
+
   const table = "Name;T (°C);Seen\nS5;1,5;2026-01-02\nS1;2,5;2026-01-01\nS1 ;;\n";
   refused("join(): CSV text with a key twice", () => five.join(table), "DUPLICATE_KEY", '"S1" twice in Name');
   const text = five.join(table.replace("S1 ;;\n", "\"S2\";;\n"));
@@ -419,6 +439,11 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   same("... numbers as numbers", five.join("T,B\n2.0,two\n1.50,half", { key: "T" }).column("B").values, [null, "two", null, "two", "half"]);
   same("... moments, whatever the zone they are written in", five.join({ columns: [{ name: "When", type: "time", values: ["2026-01-31T16:05+02:00"] }, { name: "Shift", values: ["late"] }] }, { key: "When" }).column("Shift").values, ["late", "late", null, null, null]);
   same("... another dataset, by its ids or a column", [five.join(made([[1, 2], [3, 4]], { ids: ["S4", "S9"], samples: [{ name: "B", values: [1, 2] }] })).column("B").values, five.join(made([[1, 2], [3, 4]], { groups: ["b", "a"], groupName: "Run", samples: [{ name: "B", values: [1, 2] }] }), { key: "Run" }).column("B").values], [[NaN, NaN, NaN, 1, NaN], [2, 2, 1, 1, 1]]);
+  // fromCSV reads a column headed Batch as the groups: the same file as text would bring it.
+  const file = "id,Batch,Class,Op,y,1100,1101\nS1,b1,x,k,1,1,2\nS4,b2,y,l,2,2,3\n";
+  const asDataset = pw.datasets.fromCSV(file, { response: "y", samples: true });
+  same("... its groups and classes too", [five.join(asDataset)].map((d) => [d.groupName, ...["Batch", "Class", "Op"].map((name) => d.column(name).values)]), [["Run", ["b1", null, null, "b2", null], ["x", null, null, "y", null], ["k", null, null, "l", null]]]);
+  same("... which give way to a column that is there, and that is said", [made([[1, 2], [3, 4]], { groups: ["p", "q"], groupName: "Batch" }).join(asDataset)].map((d) => [d.column("Batch").values, d.column("Class").values, d.source.notes]), [[["p", "q"], ["x", null], ["The Batch of the joined dataset is left out: this dataset has a column of that name.", "1 of 2 rows are not in the table joined by id (S2)."]]]);
   refused("... a dataset without information", () => five.join(made([[1, 2]])), "INVALID_OPTION", "no information per sample");
   refused("... other entries under the name of the groups", () => five.join({ columns: [{ name: "id", values: ["S1"] }, { name: "Run", values: ["z"] }] }), "COLUMN_EXISTS", "Run");
   refused("... no such column in the table", () => five.join({ columns: [{ name: "B", values: [1] }] }, { key: "T" }), "NO_COLUMN", 'The table has no column "T"');
@@ -441,7 +466,7 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   same("... written and read back", [pw.datasets.fromCSV(pw.datasets.toCSV(numbered, { samples: true }), { samples: ["SampleID", "Site"] })].map((d) => [d.ids, columnsOf(d)]), [[numbered.ids, columnsOf(numbered)]]);
   refused("... without the option an id twice is refused, as before", () => pw.datasets.fromTable(scans, { response: "y" }), "DUPLICATE_ID", "line 2 and line 4", "repeatedIds");
   same("... which \"error\" says too", caught(() => pw.datasets.fromTable(scans, { response: "y", repeatedIds: "error" })).code, "DUPLICATE_ID");
-  refused("... an id that is there already", () => pw.datasets.fromTable(scans.replace("S2,b", "S1#1,b"), { repeatedIds: "number" }), "DUPLICATE_ID", "S1#1");
+  refused("... an id that is there already", () => pw.datasets.fromTable(scans.replace("S2,b", "S1#1,b"), { repeatedIds: "number" }), "DUPLICATE_ID", '"S1#1" is then the id of line 2 and of line 3', "rename that one");
   refused("... no column of ids", () => pw.datasets.fromTable("Site,1000,1010\na,1,2\n", { repeatedIds: "number" }), "INVALID_OPTION", "sampleId");
   refused("... another word", () => pw.datasets.fromTable(scans, { repeatedIds: true }), "INVALID_OPTION", '"number"');
 }
@@ -567,6 +592,10 @@ console.log("\nThe name of a column where labels are taken\n");
     "bootstrapPLS()": [(d, groups) => pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2 })), d, { groups, resample: "groups", numBootstraps: 50 }), "NO_GROUPS"],
     "bootstrapPCA()": [(d, groups) => pw.bootstrapPCA({ components: 2 }, d, { groups, resample: "groups", numBootstraps: 50 }), "NO_GROUPS"],
     "mccvOutlierMap()": [(d, groups) => pw.mccvOutlierMap(2, d, { groups, numResamples: 20 }), "NO_GROUPS"],
+    "nextReferenceSample()": [(d, groups) => { const [a, b] = [0, 1].map((side) => cal.ids.flatMap((_, i) => (lab[i] < 4 === (side === 0) ? [i] : []))); const of = (rows) => (typeof groups === "string" ? groups : rows.map((i) => list(d, groups)[i])); return pw.nextReferenceSample(d.take(a), agree(d).take(a), d.take(b), agree(d).take(b), { calibrationGroups: of(a), poolGroups: of(b) }); }, null],
+    "selectAssayBatch()": [(d, groups) => pw.selectAssayBatch(d, d, list(d, groups), { batchSize: 3 }), null],
+    "loadingSpaceStandardization()": [async (d, groups) => { const f = await pw.loadingSpaceStandardization({ numComponents: 1, polynomialOrder: 1 }).fit(d, { sampleIds: list(d, groups), temperature: foldIds.map((_, i) => 20 + 10 * batch.slice(0, i).filter((b) => b === batch[i]).length) }); return [f.design, f.loadingsAt(25)]; }, null],
+    "screenPLSDA()": [(d, groups) => pw.screenPLSDA({ prep: [null] }, [1, 2], withClasses(d, batch.map((b) => (b < "b5" ? "low" : "high"))), { groups, method: "stratified" }), "INVALID_OPTION"],
     "selectionStability()": [(d, groups) => pw.selectionStability((train) => [0, 1 + (Math.round(train.y[0]) % 5)], d, { numResamples: 6, groups }), "INVALID_OPTION"],
   };
   for (const [name, [run, code]] of Object.entries(takers)) {
@@ -588,6 +617,14 @@ console.log("\nThe name of a column where labels are taken\n");
   await failing("seven missing entries: five rows are named", () => pw.makeSplits(none, { method: "group", numFolds: 3, groups: "Seven" }), "MISSING_LABEL", "7 rows have no Seven (", "and 2 more)");
   await failing("a name without a dataset", () => pw.makeSplits(40, { method: "group", groups: "Batch" }), "INVALID_OPTION", "name of a column", "Batch");
   same("numbers and times of a column: the splits of the list", await pw.makeSplits(none, { method: "group", numFolds: 5, groups: "Lab" }), await pw.makeSplits(none, { method: "group", numFolds: 5, groups: lab }));
+  {
+    // Groups are text ("10" before "2"), a number column goes by value, as lists of either always did.
+    const eleven = cal.ids.map((_, i) => 1 + (i % 11));
+    const num = cal.withSamples([{ name: "Num", values: eleven }]);
+    const draws = async (d, groups) => (await pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2 })), d, { groups, resample: "groups", numBootstraps: 50 })).resampleIndices;
+    const [byValue, byText] = [await draws(num, eleven), await draws(num, eleven.map(String))];
+    same("a number column goes by value, the groups made of it as text", [said(await draws(num, "Num")) === said(byValue), said(await draws(num.withGroups("Num"), true)) === said(byText), said(byValue) === said(byText)], [true, true, false]);
+  }
   const moments = pw.datasets.withClasses(none, batch).withSamples([{ name: "Seen", type: "time", values: cal.ids.map((_, i) => (i % 2 ? "2026-01-31T14:05Z" : "2026-01-31 15:05+01:00")) }]);
   same("one moment written in two ways is one group", [new Set(moments.withGroups("Seen").groups)].map((set) => [...set]), [["2026-01-31 14:05Z"]]);
 
@@ -631,6 +668,53 @@ console.log("\nThe name of a column where labels are taken\n");
   await failing("... with no groups either", () => chain(cars("Lot")).fit(none), "NO_GROUPS", "Supply row-aligned training group labels (Lot): this dataset has no groups.", "Its columns are");
   await failing("... two columns in one pipeline", () => chain(uve("Lab"), cars("Batch")).fit(none), "INVALID_OPTION", '"Lab"', '"Batch"', "withGroups()");
   await failing("... a column beside a step that reads the groups", () => chain(pw.groupCenterStep(), uve("Lab")).fit(own), "INVALID_OPTION", "GroupCenter", '"Lab"', "withGroups()");
+
+  console.log("\nRows that belong together, on both sides of a split\n");
+  {
+    // Three scans of each of 14 samples, numbered by the reader; the same with the samples as the groups.
+    const scans = [0, 1, 2].flatMap((scan) => cal.ids.slice(0, 14).map((id, i) => [id, cal.y[i], ...cal.X.slice(i * cal.cols, (i + 1) * cal.cols).map((v, j) => v + 1e-4 * Math.sin(7 * scan + 3 * i + j))].join(",")));
+    const numbered = pw.datasets.fromTable([["SampleID", "y", ...cal.axis].join(","), ...scans].join("\n"), { response: "y", repeatedIds: "number" });
+    const samples = numbered.withGroups("SampleID");
+    const pairs = numbered.withoutSamples("SampleID").withSamples([{ name: "S", values: numbered.ids.map((id) => id.split("#")[0]) }]);
+    const folds = { method: "kfold", folds: 5 };
+    const told = async (run) => { try { return (await run()).warnings; } catch (error) { return `${error.code}: ${error.message}`; } };
+    /** The warning of split groups, but for how to mend it. */
+    const cut = (warnings) => Array.isArray(warnings) && warnings.map((text) => text.replace(/ Use .*$/, ""));
+    const by = (field) => pw.pipeline(cars(field), pw.pls({ components: 2 }));
+    const classes = (d) => withClasses(d, (row) => (row.reference > 12 ? "high" : "low"));
+    const routes = {
+      "crossValidate()": (d, field) => pw.crossValidate(field ? by(field) : line, d, folds),
+      "crossValidate({ splits })": async (d, field) => pw.crossValidate(field ? by(field) : line, d, { splits: await pw.makeSplits(d, { method: "holdout", numRepeats: 2 }) }),
+      "gridSearch()": (d, field) => pw.gridSearch(({ k }) => pw.pipeline(field ? cars(field) : pw.snv(), pw.pls({ components: k })), { k: [1, 2] }, d, folds),
+      "permutationTest()": (d, field) => pw.permutationTest(field ? by(field) : line, d, { numPermutations: 2, cv: folds }),
+      "screenPLS()": (d, field) => pw.screenPLS({ s: [field ? cars(field) : pw.snv()] }, [1, 2], d, folds),
+      "predictionEnsemble()": (d, field) => pw.crossValidate(pw.predictionEnsemble([pw.pls({ components: 1 }), pw.pls({ components: 2 })], { cvWeighting: true, ...(field ? { groups: field } : {}) }), d, folds),
+      "splitConformal()": (d, field) => pw.splitConformal(field ? by(field) : line, { coverage: 0.8 }).fit(d),
+    };
+    const plain = {
+      "intervalPLSSearch()": (d) => pw.intervalPLSSearch(d, { width: 10, step: 10, components: [1, 2], ...folds }),
+      "plsda()": (d) => pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), classes(d), folds),
+      "knn()": (d) => pw.crossValidate(pw.pipeline(pw.knn({ neighbors: 3 })), classes(d), folds),
+      "bootstrapPLS()": (d) => pw.bootstrapPLS(pw.pipeline(pw.pls({ components: 2 })), d, { numBootstraps: 50 }),
+    };
+    for (const [name, run] of Object.entries({ ...routes, ...plain })) {
+      const want = cut(await told(() => run(samples)));
+      const got = await told(() => run(numbered));
+      check(`${name}: scans numbered by the reader are warned of as groups are`, want.length === 1 && want[0].includes("SampleID") && said(cut(got)) === said(want) && !got.some((text) => text.includes("groups: true")), said([got, want]));
+      if (!routes[name]) continue;
+      const named = await told(() => run(pairs, "S"));
+      check("... and rows of a column that the pipeline draws by", said(cut(named)) === said(want.map((text) => text.replaceAll("SampleID", "S"))), said([named, want]));
+      same("... which only it says", await told(() => run(pairs)), []);
+    }
+    same("nothing is said when whole samples are held out", [await told(() => pw.crossValidate(line, samples, { method: "groups" })), await told(() => pw.crossValidate(by("S"), pairs.withGroups("S"), { method: "groups" })), await told(() => pw.splitConformal(line, { coverage: 0.8, groups: "SampleID" }).fit(numbered)), await told(() => pw.crossValidate(line, numbered.where("id", (id) => !/#[23]$/.test(id)), folds))], [[], [], [], []]);
+    same("... and once where the groups say the same as SampleID", (await told(() => pw.crossValidate(line, new pw.Dataset({ ...numbered, groups: numbered.column("SampleID").values.map((id) => `x${id}`), groupName: "Vial" }), folds))).length, 1);
+    const nested = (d, field, more = folds) => pw.nestedValidate((train, inner) => pw.gridSearch(({ k }) => pw.pipeline(cars(field), pw.pls({ components: k })), { k: [1, 2] }, train, inner), d, more);
+    const whole = { foldIds: pairs.column("S").values.map((id) => Number(id.slice(1)) % 3) };
+    for (const [what, more] of [["the outer folds", folds], ["the inner folds", whole]]) check(`nestedValidate(): ${what} split a column that the model draws by`, /^NESTED_GROUP_LEAKAGE: .*"S".*withGroups\("S"\)/.test(await told(() => nested(pairs, "S", more))), said(await told(() => nested(pairs, "S", more))));
+    same("... and with whole groups it is as with the dataset's", await told(() => nested(pairs.withGroups("S"), "S", { method: "groups" })), []);
+    const rows = await told(() => nested(numbered, "", folds));
+    check("... scans split by both are warned of", rows.length === 2 && rows[0].includes("(SampleID)") && rows[1].startsWith("Inner folds: "), said(rows));
+  }
 
   console.log("\nwithGroups() and withClasses() by name\n");
   const at = (d) => ({ groups: d.groups?.slice(0, 3) ?? null, name: d.groupName, columns: d.samples?.names ?? null });
@@ -692,10 +776,22 @@ console.log("\nCSV files, and datasets without a table\n");
   same("written and read back", [back.ids, columnsOf(back), back.column("Row").unit === "" && back.column("At").zone, back.responseName], [data.ids, columnsOf(data), "given", data.responseName]);
   const awkward = new pw.Dataset({ ...beer.take([0, 1]), groups: ["b1", "b2"], groupName: "Batch" }).withSamples([{ name: "Role", values: ["x", "y"] }, { name: "Batch", values: ["b1", "b2"] }, { name: "1200", values: [1, 2] }, { name: beer.responseName, values: [3, 4] }, { name: 'a "quoted", name', values: ["one, two", "line\nbreak"] }]);
   const header = toCSV(awkward.window(1100, 1102), { samples: true }).split("\n")[0];
-  check("names that would read as another column get a new one; the groups are not written twice", header.startsWith('id,role,Role_1,1200_1,Original extract,"a ""quoted"", name",Batch,Original extract (% Plato),1100'), header);
+  check("names that would read as another column get a new one; the groups are not written twice", header.startsWith('id,role,Role_1,1200_1,Original extract_1,"a ""quoted"", name",Batch,Original extract (% Plato),1100'), header);
   same("... and read back", [fromCSV(toCSV(awkward, { samples: true }), { response: "Original extract (% Plato)", samples: true })].map((d) => [d.groupName, d.groups, columnsOf(d)]), [["Batch", ["b1", "b2"], [
-    { name: "Role_1", type: "text", values: ["x", "y"] }, { name: "1200_1", type: "number", values: [1, 2] }, { name: "Original extract", type: "number", values: [3, 4] }, { name: 'a "quoted", name', type: "text", values: ["one, two", "line\nbreak"] },
+    { name: "Role_1", type: "text", values: ["x", "y"] }, { name: "1200_1", type: "number", values: [1, 2] }, { name: "Original extract_1", type: "number", values: [3, 4] }, { name: 'a "quoted", name', type: "text", values: ["one, two", "line\nbreak"] },
   ]]]);
+}
+
+{
+  // Found with or without its unit, in both directions: { response: "Moist" } must read the reference values.
+  const { toCSV, fromCSV } = pw.datasets;
+  const three = [{ name: "Moist", values: [70, 80, 90] }, { name: "Moist (mg)", values: [7, 8, 9] }, { name: "Moist_1", values: [4, 5, 6] }];
+  for (const [responseUnit, header] of [["%", "Moist_2,Moist_1 (mg),Moist_1,Moist (%)"], ["", "Moist_2,Moist_1 (mg),Moist_1,Moist"]]) {
+    const d = made([[1, 2], [3, 4], [5, 6]], { responseName: "Moist", responseUnit, y: Float64Array.of(1, 2, 3) }).withSamples(three);
+    const text = toCSV(d, { samples: true });
+    const back = fromCSV(text, { response: d.responseName, samples: true });
+    same(`a column called like the response, whose unit is "${responseUnit}"`, [text.split("\n")[0], Array.from(back.y), back.responseUnit, back.samples.columns.map(({ values }) => values)], [`id,role,${header},1000,1010`, [1, 2, 3], responseUnit, three.map(({ values }) => values)]);
+  }
 }
 
 console.log(failures ? `\n${failures} of ${checks} checks FAILED.` : `\nAll ${checks} checks of the samples passed.`);

@@ -289,6 +289,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
   }
   const seen = new Map();
   ids.forEach((id, i) => {
+    if (seen.has(id) && written) fail("DUPLICATE_ID", `Repeat scans are numbered, and "${id}" is then the id of line ${seen.get(id)} and of line ${lines[i]}, because the table has a ${idName} "${id}" of its own; rename that one in the file.`, { id });
     if (seen.has(id)) fail("DUPLICATE_ID", `The ${idName || "id"} "${id}" appears on line ${seen.get(id)} and line ${lines[i]}; every row needs its own id (for repeat scans of a sample read the table with { repeatedIds: "number" }, or give them their own ids).`, { id });
     seen.set(id, lines[i]);
   });
@@ -317,7 +318,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
     return { file: options.name ?? null, index: i + 1, inFile: n, line, samples };
   });
   // The column read as the roles is not kept a second time when it is called "role".
-  const { samples, notes } = readSampleColumns(metadata.filter((name) => !(name === "role" && name === roleName)).map((name) => ({ name, cells: body.map(({ cells }) => cells[position.get(name)]) })), markSeen ? mark : null);
+  const { samples, notes } = readSampleColumns(metadata.filter((name) => !(name === "role" && name === roleName)).map((name) => ({ name, grouped: name === groupName, cells: body.map(({ cells }) => cells[position.get(name)]) })), markSeen ? mark : null);
   if (written) samples.unshift({ name: "SampleID", type: "text", unit: "", values: written.map((id) => id.normalize("NFC")) });
   return {
     name: options.name ?? "imported",

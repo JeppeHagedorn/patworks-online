@@ -25,7 +25,7 @@
 // the calling thread. Errors are PatworksError with a stable `code`.
 
 import init, * as engine from "./pkg/patworks_wasm.js";
-import { freeName, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
+import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } from "./csv.js";
 import { entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
@@ -470,7 +470,8 @@ export class Dataset {
    * A copy whose groups are the column called `name`, which is what { method:
    * "groups" }, groupCenterStep() and per-batch scores read. Groups that were
    * there stay as a column of `samples`. Every row needs an entry
-   * (MISSING_LABEL).
+   * (MISSING_LABEL). Groups are text: numbers become "2" and "10", and what
+   * goes through the groups in order (a bootstrap) has "10" first.
    */
   withGroups(name) {
     const column = findColumn(this, name);
@@ -573,8 +574,8 @@ export class Dataset {
   /**
    * More columns about the rows, from a table whose column `key` ("id" by
    * default) has the entries of this dataset's column of that name: another
-   * dataset with samples, { columns: [{ name, values }, ...] }, or the text of
-   * a CSV file. A row without a match has missing entries (source.notes
+   * dataset (its samples, groups and classes), { columns: [{ name, values },
+   * ...] }, or the text of a CSV file. A row without a match has missing entries (source.notes
    * names them); a key twice in the table is DUPLICATE_KEY, a column that is
    * there already COLUMN_EXISTS.
    */
@@ -583,15 +584,20 @@ export class Dataset {
     const { key = "id" } = options;
     const own = findColumn(this, key);
     let given = table;
+    let left = [];
     if (table instanceof Dataset) {
-      if (!table.samples) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
-      const labels = labelColumns(table).filter((column) => column.name.normalize("NFC") === key.normalize("NFC") && !tableColumn(table, key));
-      given = { ids: table.ids, columns: [...labels, ...table.samples.columns] };
+      // Its groups and classes too: fromCSV reads a column headed Batch as the groups. Here they give way to a column of that name.
+      const mine = [...labelColumns(this).map((column) => column.name.normalize("NFC")), ...(this.samples?.names ?? [])];
+      const labels = labelColumns(table).map((column) => ({ ...column, name: column.name.normalize("NFC") })).filter(({ name }) => !["id", "role"].includes(name) && !tableColumn(table, name));
+      const taken = labels.filter(({ name }) => name !== key.normalize("NFC") && mine.includes(name));
+      if (!table.samples && !labels.some(({ name }) => name !== key.normalize("NFC") && !mine.includes(name))) throw new PatworksError("INVALID_OPTION", "The dataset given to join() has no information per sample (samples), so there is nothing to add.");
+      given = { ids: table.ids, columns: [...labels.filter((column) => !taken.includes(column)), ...(table.samples?.columns ?? [])] };
+      left = taken.map(({ name }) => `The ${name} of the joined dataset is left out: this dataset has a column of that name.`);
     }
     const { table: added, lost, notes } = samplesCall(() => joined(given, key, own, this.ids));
     if (!added) return this;
     const out = addSamples(this, added, false, `rename it in one of the two, or leave it out here with withoutSamples()`);
-    const all = [...notes, ...(lost.length ? [`${lost.length} of ${this.rows} rows are not in the table joined by ${own.name} (${someOf(lost)}).`] : [])];
+    const all = [...notes, ...left, ...(lost.length ? [`${lost.length} of ${this.rows} rows are not in the table joined by ${own.name} (${someOf(lost)}).`] : [])];
     return all.length ? new Dataset({ ...out, source: withNotes(this, all) }) : out;
   }
 
@@ -930,8 +936,8 @@ export const datasets = {
   /**
    * CSV text of a dataset in the layout fromCSV reads (numbers at full
    * precision). { samples: true } writes the columns of dataset.samples
-   * after the role; one that would read as another column gets a new name
-   * ("Batch_1"). Read them back with fromCSV(text, { samples: [names] }).
+   * after the role; one that would read as another column, with or without
+   * its unit, gets a new name ("Batch_1", "Moist_1 (mg)"). Read them back with fromCSV(text, { samples: [names] }).
    */
   toCSV(dataset, options = {}) {
     if (typeof options === "number") options = {}; // list.map(pw.datasets.toCSV): the position in the list
@@ -951,7 +957,9 @@ export const datasets = {
     // Class labels go in a column fromCSV reads as such (its name if it is one of class, classe, category, label).
     const classHeader = dataset.classes ? [dataset.className && /^(class|classe|category|label)$/i.test(dataset.className.trim()) ? dataset.className.trim() : "class"] : [];
     const fixed = [...groupHeader, ...classHeader, ...(response ? [response] : [])];
-    const taken = new Set(["id", "role", ...fixed].map((name) => name.toLowerCase()));
+    // A header is found with and without its unit: "Moist" is "Moist (%)" too.
+    const bare = (name) => nameAndUnit(name).name.toLowerCase();
+    const taken = new Set(["id", "role", ...fixed].flatMap((name) => [name.toLowerCase(), bare(name)]));
     // (The column the groups or the classes were read from is there already.)
     const labels = labelColumns(dataset);
     const again = (column) => fixed.includes(column.name) && labels.some(({ name, values }) => name === column.name && values.every((label, i) => String(label) === entryText(column, i)));
@@ -959,8 +967,11 @@ export const datasets = {
     const names = samples.map(({ name }) => name);
     const sampleHeader = names.map((name) => {
       // (A number as the header would be read as part of the spectrum.)
-      const clash = taken.has(name.toLowerCase()) || /^[+-]?[\d.,]+(e[+-]?\d+)?$/i.test(name);
-      return clash ? freeName(name, { has: (other) => taken.has(other.toLowerCase()) || names.includes(other) }) : name;
+      const clash = taken.has(name.toLowerCase()) || taken.has(bare(name)) || /^[+-]?[\d.,]+(e[+-]?\d+)?$/i.test(name);
+      if (!clash) return name;
+      const { name: plain, unit } = nameAndUnit(name);
+      const whole = (other) => (unit ? name.replace(plain, () => other) : other);
+      return whole(freeName(unit ? plain : name, { has: (other) => taken.has(other.toLowerCase()) || names.includes(whole(other)) }));
     });
     const header = ["id", "role", ...sampleHeader, ...fixed, ...Array.from(dataset.axis, String)].map(quote).join(",");
     const lines = [header];
@@ -3381,25 +3392,58 @@ function groupsAcrossFolds(groups, foldIds) {
   return [...foldsOf.values()].filter((folds) => folds.size > 1).length;
 }
 
+/** The names of columns that a template, or a list of templates or steps, draws whole groups by: groupField of the selectors, groups of an ensemble. */
+function columnsDrawnBy(template) {
+  if (!template) return [];
+  if (Array.isArray(template)) return template.flatMap(columnsDrawnBy);
+  if (template.members) return [...(typeof template.options?.groups === "string" ? [template.options.groups] : []), ...columnsDrawnBy(template.members)];
+  if (template.steps) return columnsDrawnBy(template.steps);
+  const names = [];
+  walkSteps([template], (step) => {
+    const { groupField } = canonicalStep(step);
+    if (groupField) names.push(groupField);
+  });
+  return names;
+}
+
 /**
- * The warning that rows of one group are in training and test, or none: for
- * the folds of a cross-validation ({ split, foldIds, names }; whole groups
- * held out never do), or for { splits } that are no partition. `what` is
- * optimistic then.
+ * The columns beside the dataset's groups that say which rows belong
+ * together: [{ name, labels, drawn }], those `template` draws by (drawn) and
+ * SampleID, which the scans of one sample share. A row without an entry
+ * stands alone; a column that says what the groups say is left out.
  */
-function leakWarnings(dataset, { split, foldIds, names, splits }, what = "this estimate") {
-  const group = dataset.groupName ?? "group";
-  if (splits) {
-    if (!dataset.groups) return [];
-    const leaks = splits.filter(({ trainIndices, testIndices }) => {
-      const test = new Set(testIndices.map((i) => dataset.groups[i]));
-      return trainIndices.some((i) => test.has(dataset.groups[i]));
-    }).length;
-    return leaks ? [`${leaks} of ${splits.length} splits put rows of one ${group} in training and test, so ${what} is optimistic for new groups.`] : [];
-  }
-  if (!names.length || split.method === "groups") return [];
-  const spread = groupsAcrossFolds(dataset.groups, foldIds);
-  return spread ? [`${spread} of ${names.length} groups (${group}) have rows in more than one fold, so ${what} is optimistic for new groups. Use { method: "groups" } to hold out whole groups.`] : [];
+function rowsTogether(dataset, template) {
+  const { groups, samples } = dataset;
+  if (!samples) return [];
+  const own = groups && (dataset.groupName ?? "group").normalize("NFC");
+  const drawn = columnsDrawnBy(template).map((name) => samples.column(name)).filter((column) => column && column.name !== own);
+  const columns = [...new Set([...drawn, tableColumn(dataset, "SampleID")])].filter((column) => column && column.name !== own);
+  const codes = groups && stableCodes(groups).join();
+  return columns
+    .map((column) => ({ name: column.name, labels: column.values.map((_, i) => entryLabel(column, i) || `\0${i}`), drawn: drawn.includes(column) }))
+    .filter(({ labels }) => !codes || stableCodes(labels).join() !== codes);
+}
+
+/**
+ * The warnings that rows of one group are in training and test: for the
+ * folds of a cross-validation ({ split, foldIds, names }; whole groups held
+ * out never do), or for { splits } that are no partition. `what` is
+ * optimistic then. Groups are the dataset's and those of rowsTogether.
+ */
+function leakWarnings(dataset, { split, foldIds, names, splits }, template = null, what = "this estimate") {
+  const own = dataset.groups && split?.method !== "groups" ? [{ name: dataset.groupName ?? "group", labels: dataset.groups }] : [];
+  return [...own, ...rowsTogether(dataset, template)].flatMap(({ name, labels, drawn }) => {
+    const whole = `Use ${drawn === undefined ? "" : `withGroups("${name}") and `}{ method: "groups" } to hold out whole groups.`;
+    if (splits) {
+      const leaks = splits.filter(({ trainIndices, testIndices }) => {
+        const test = new Set(testIndices.map((i) => labels[i]));
+        return trainIndices.some((i) => test.has(labels[i]));
+      }).length;
+      return leaks ? [`${leaks} of ${splits.length} splits put rows of one ${name} in training and test, so ${what} is optimistic for new groups.`] : [];
+    }
+    const spread = groupsAcrossFolds(labels, foldIds);
+    return spread ? [`${spread} of ${new Set(labels).size} groups (${name}) have rows in more than one fold, so ${what} is optimistic for new groups. ${whole}`] : [];
+  });
 }
 
 /** The folds of fold ids as { trainIndices, testIndices }, one at a time (leave-one-out of many rows would fill the memory). */
@@ -3674,7 +3718,7 @@ export function crossValidate(...args) {
     // Warnings: a row-wise split of grouped data puts rows of one group in
     // several folds (optimistic for new groups); groups whose names differ
     // only in case or leading zeros may be one batch written two ways.
-    const warnings = leakWarnings(dataset, { split, foldIds, names });
+    const warnings = leakWarnings(dataset, { split, foldIds, names }, template);
     // MLR with as many variables as rows interpolates: RMSEC is zero.
     if (last.op === "mlr") {
       const mean = dataset.y.reduce((t, v) => t + v, 0) / dataset.rows;
@@ -6751,7 +6795,7 @@ class LssTemplate {
   /**
    * Fit on a designed set: `design` (a dataset: the same samples measured at
    * several temperatures), `sampleIds` (one label per row, strings or
-   * numbers; default design.groups) and `temperature` (one per row). Every
+   * numbers, or the name of a column; default design.groups) and `temperature` (one per row). Every
    * sample must be measured at every level; replicates are averaged.
    */
   fit(...args) {
@@ -6760,7 +6804,7 @@ class LssTemplate {
       requireFiniteSpectra(design, "designed spectra");
       const t = temperatureList(temperature, "fit()");
       if (t.length !== design.rows) throw adaptationFail("patworks:adaptation:TemperatureSize", `The temperature must hold one value per designed spectrum (${design.rows}), not ${t.length}.`);
-      const labels = sampleIds ?? design.groups;
+      const labels = namedLabels(design, sampleIds, "sampleIds") ?? design.groups;
       if (labels === undefined || labels === null || (Array.isArray(labels) && labels.length === 0)) {
         throw adaptationFail("patworks:adaptation:MissingSampleIDs", "fit() needs sampleIds (or design.groups): rows with the same label are one sample at several temperatures.");
       }
@@ -9944,16 +9988,17 @@ const report = async (onProgress, event) => {
 
 /**
  * The folds of a cross-validation of `dataset` (as crossValidate makes them,
- * with its warning for grouped data split row-wise).
+ * with its warnings for grouped data split row-wise; `template`: what is
+ * cross-validated, when it is known).
  */
-function workflowFolds(dataset, options) {
+function workflowFolds(dataset, options, template) {
   requireEngine();
   const names = dataset.groupNames();
   const { method, folds, blockSize, seed, foldIds: given } = options;
   const split = resolveSplit(dataset.rows, { method, folds, blockSize, seed, foldIds: given }, names.length);
   const foldIds = splitFoldIds(dataset, split, names);
   const numFolds = core.greatest(foldIds) + 1;
-  return { split, foldIds, names, warnings: leakWarnings(dataset, { split, foldIds, names }), numFolds };
+  return { split, foldIds, names, warnings: leakWarnings(dataset, { split, foldIds, names }, template), numFolds };
 }
 
 /** The split record of a result: resolved options, fold ids, group names. */
@@ -10395,7 +10440,6 @@ function searchGrid(route, args) {
     const chained = [];
     // Wave-7 regressors and ensembles: cross-validated by refitting every fold (their section).
     const refitted = [];
-    const warnings = plan.warnings.slice();
     for (let k = 0; k < total; k++) {
       try {
         const template = await factory(plainCopy(grid[k]));
@@ -10415,6 +10459,7 @@ function searchGrid(route, args) {
         outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
       }
     }
+    const warnings = leakWarnings(dataset, plan, templates);
     let numCrossValidations = 0;
     if (built.length) {
       let run;
@@ -10600,6 +10645,11 @@ export async function nestedValidate(search, dataset, options = {}) {
   const plan = workflowFolds(dataset, o);
   const leak = () => workflowError("patworks:modelSelection:NestedGroupLeakage", 'Training and validation rows must not share a group at either level. Hold out whole groups with { method: "groups" }.');
   if (dataset.groups && groupsAcrossFolds(dataset.groups, plan.foldIds)) throw leak();
+  // A column that the chosen model draws whole groups by is known once a search is done.
+  const checkDrawn = (rows, estimator, foldIds) => {
+    const cut = rowsTogether(rows, estimator.template ?? estimator).find(({ drawn, labels }) => drawn && groupsAcrossFolds(labels, foldIds));
+    if (cut) throw workflowError("patworks:modelSelection:NestedGroupLeakage", `Training and validation rows must not share a group at either level, and the model draws whole groups by "${cut.name}". Make it the groups of the dataset with withGroups("${cut.name}"), and hold out whole groups with { method: "groups" }.`);
+  };
 
   // A metric's value for one set of rows (allowNaN: an undefined fold
   // score is accepted when pooled, as PATworks' scoreOuter does).
@@ -10639,6 +10689,9 @@ export async function nestedValidate(search, dataset, options = {}) {
     if (!result || typeof result !== "object" || !(result.bestEstimator instanceof FittedPipeline || isRefitFitted(result.bestEstimator))) {
       throw workflowError("patworks:modelSelection:NestedSearchResult", "The search must return an object whose bestEstimator is a fitted pipeline (gridSearch with refit: true).");
     }
+    checkDrawn(dataset, result.bestEstimator, plan.foldIds);
+    checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
+    if (k === 0) warnings.push(...innerPlan.warnings.map((text) => `Inner folds: ${text}`));
     const predicted = (await result.bestEstimator.predict(test)).values;
     warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
     // "auto": the metric the search optimised, when it names one.
@@ -10807,7 +10860,7 @@ export function permutationTest(...args) {
         const custom = typeof cv.scoring === "function";
         const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
         checkInput(how, dataset);
-        const plan = workflowFolds(dataset, cv);
+        const plan = workflowFolds(dataset, cv, workflow);
         warnings = plan.warnings;
         const weights = rowWeights(cv.weights, n);
         const last = workflow.steps[workflow.steps.length - 1];
@@ -11747,7 +11800,7 @@ async function crossValidateSplits(template, dataset, o, runPartition) {
     pooledPredictions: new Predictions(pooledRows.map((i) => dataset.ids[i]), Float64Array.from(pooledValues), dataset.responseName, dataset.responseUnit),
     pooledSampleIndices: pooledRows,
     ...em.fields(),
-    warnings: [...leakWarnings(dataset, design), ...em.warnings],
+    warnings: [...leakWarnings(dataset, design, template), ...em.warnings],
   };
 }
 
@@ -12562,13 +12615,21 @@ class FittedConformal {
     // optimistic for new groups, as row-wise folds make crossValidate's
     // estimate optimistic: say so.
     this.warnings = [];
-    if (!template.options.groups && training.groups && calibration.groups) {
-      const calibrated = new Set(calibration.groups);
-      const shared = [...new Set(training.groups)].filter((g) => calibrated.has(g)).length;
+    const { groups } = template.options;
+    const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
+    // (SampleID, and what the pipeline draws by: rowsTogether.)
+    const others = rowsTogether(calibration, template.template);
+    for (const { name, labels } of rowsTogether(training, template.template)) {
+      const other = others.find((column) => column.name === name);
+      if (other && name !== groups) sides.push({ name, parts: [labels.filter((label) => label[0] !== "\0"), other.labels], ask: `"${name}"` });
+    }
+    for (const { name, parts: [trained, calibrated], ask } of sides) {
+      const there = new Set(calibrated);
+      const shared = [...new Set(trained)].filter((g) => there.has(g)).length;
       if (shared) {
-        const total = new Set([...training.groups, ...calibration.groups]).size;
+        const total = new Set([...trained, ...calibrated]).size;
         this.warnings.push(
-          `${shared} of ${total} groups (${training.groupName ?? calibration.groupName ?? "group"}) have rows in both the proper-training and the calibration part, so these intervals are optimistic for new groups (rows of one group are not exchangeable with new samples). Use { groups: true } to keep whole groups on one side (PATworks' GroupField).`,
+          `${shared} of ${total} groups (${name}) have rows in both the proper-training and the calibration part, so these intervals are optimistic for new groups (rows of one group are not exchangeable with new samples). Use { groups: ${ask} } to keep whole groups on one side (PATworks' GroupField).`,
         );
       }
     }
@@ -13195,14 +13256,15 @@ function runLatentBootstrap(kind, loop, steps, components, scale, dataset, setti
   // PATworks resamples rows unless told the unit (Resample="groups", or
   // Groups with a wild bootstrap); replicates of one group drawn row by row
   // make the intervals too narrow for new groups: say so.
-  if (dataset.groups && settings.groups === undefined) {
+  const told = dataset.groups ? { name: dataset.groupName ?? "group", labels: dataset.groups, ask: "true" } : rowsTogether(dataset, steps).map((column) => ({ ...column, ask: `"${column.name}"` }))[0];
+  if (told && settings.groups === undefined) {
     const sizes = new Map();
-    for (const g of dataset.groups) sizes.set(g, (sizes.get(g) ?? 0) + 1);
+    for (const g of told.labels) sizes.set(g, (sizes.get(g) ?? 0) + 1);
     const largest = core.greatest(sizes.values());
     if (largest > 1) {
       result.warnings = [
         ...result.warnings,
-        `The dataset has ${sizes.size} groups (${dataset.groupName ?? "group"}) of up to ${largest} rows, but resample "${settings.resample}" ${settings.resample.startsWith("wild") ? "draws one multiplier per row" : "draws rows, not groups"}: rows of one group stay correlated, so these intervals are too narrow for new groups. Use { ${settings.resample.startsWith("wild") ? "" : 'resample: "groups", '}groups: true } to resample whole groups.`,
+        `The dataset has ${sizes.size} groups (${told.name}) of up to ${largest} rows, but resample "${settings.resample}" ${settings.resample.startsWith("wild") ? "draws one multiplier per row" : "draws rows, not groups"}: rows of one group stay correlated, so these intervals are too narrow for new groups. Use { ${settings.resample.startsWith("wild") ? "" : 'resample: "groups", '}groups: ${told.ask} } to resample whole groups.`,
       ];
     }
   }
@@ -14695,7 +14757,7 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...groupSpellingWarnings(dataset, names)],
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...groupSpellingWarnings(dataset, names)],
     numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
@@ -17338,7 +17400,7 @@ async function runIntervalSearch(kind, dataset, options, allowed, extra) {
     ...split,
     foldIds: Array.from(foldIds),
     numFolds: new Set(foldIds).size,
-    warnings: leakWarnings(dataset, { split, foldIds, names }, "the search"),
+    warnings: leakWarnings(dataset, { split, foldIds, names }, recipes, "the search"),
     width: out.width,
     step: out.step,
     physicalIntervals: options.physicalIntervals?.map((r) => Array.from(r)) ?? null,
@@ -18735,7 +18797,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: leakWarnings(dataset, { split, foldIds, names }),
+    warnings: leakWarnings(dataset, { split, foldIds, names }, template),
     numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
@@ -19706,7 +19768,7 @@ const refitFailure = (dataset, folds) => (error, stage, k) => {
  */
 async function refitCrossValidate(template, dataset, options, how) {
   checkDataset(dataset, "crossValidate()");
-  const plan = workflowFolds(dataset, options);
+  const plan = workflowFolds(dataset, options, template);
   checkInput(how, dataset);
   const em = emLog(plan.numFolds);
   const values = await outOfFold(template, dataset, plan.foldIds, refitFailure(dataset, plan), em);
@@ -19740,7 +19802,7 @@ function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   const custom = typeof cv.scoring === "function";
   const scoring = searchScoring("permutationTest", { ...cv, direction: custom ? requested : "auto", scoring: cv.scoring ?? "auto" });
   checkInput(how, dataset, { response: true });
-  const plan = workflowFolds(dataset, cv);
+  const plan = workflowFolds(dataset, cv, workflow);
   const weights = rowWeights(cv.weights, dataset.rows);
   const evaluate = async (y) => {
     const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan));
@@ -21918,8 +21980,8 @@ export function randomSearch(...args) {
  * example); responses: numbers, a dataset (its y) or predictions. options:
  * method ("igs", default: product of the X and response distances to the
  * same calibration sample; "gsx"; "gsy"), calibrationGroups and poolGroups
- * (a specimen ID per row: replicate scans are averaged, the chosen
- * specimen's rows all returned). Returns rows (0-based pool rows), ranking
+ * (a specimen ID per row, or the name of a column of xCal and of xPool:
+ * replicate scans are averaged, the chosen specimen's rows all returned). Returns rows (0-based pool rows), ranking
  * (every specimen, best first: poolUnit, specimenId, scanCount, predicted,
  * score, limitingCalibrationId, predictorDistance, responseDistance),
  * selectedId, topTieCount, method, grouped. Without groups the specimen ids
@@ -21934,7 +21996,9 @@ export function nextReferenceSample(...args) {
     if (cal.cols !== pool.cols) throw selectionError("patworks:modelSelection:ReferenceWidth", "Calibration and pool predictors must have the same width.");
     const y = numericVector(yCal, "yCal");
     const predicted = numericVector(predictedPool, "predictedPool");
-    const groupsGiven = [options.calibrationGroups, options.poolGroups].map((g) => g !== undefined && g !== null && Array.from(g).length > 0);
+    const calibrationGroups = namedLabels(xCal, options.calibrationGroups, "calibrationGroups");
+    const poolGroups = namedLabels(xPool, options.poolGroups, "poolGroups");
+    const groupsGiven = [calibrationGroups, poolGroups].map((g) => g !== undefined && g !== null && Array.from(g).length > 0);
     if (groupsGiven[0] !== groupsGiven[1]) throw selectionError("patworks:modelSelection:ReferenceGroups", "Supply specimen IDs for both the calibration and candidate rows.");
     const grouped = groupsGiven[0];
     let calIds = Array.from({ length: cal.rows }, (_, i) => i);
@@ -21942,8 +22006,8 @@ export function nextReferenceSample(...args) {
     let calCodes = new Uint32Array(0);
     let poolCodes = new Uint32Array(0);
     if (grouped) {
-      const c = selectionLabelCodes(options.calibrationGroups, cal.rows, "Specimen IDs", "patworks:modelSelection:ReferenceGroups");
-      const q = selectionLabelCodes(options.poolGroups, pool.rows, "Specimen IDs", "patworks:modelSelection:ReferenceGroups");
+      const c = selectionLabelCodes(calibrationGroups, cal.rows, "Specimen IDs", "patworks:modelSelection:ReferenceGroups");
+      const q = selectionLabelCodes(poolGroups, pool.rows, "Specimen IDs", "patworks:modelSelection:ReferenceGroups");
       const textual = (kind) => kind === "string";
       if (textual(c.kind) !== textual(q.kind)) throw selectionError("patworks:modelSelection:ReferenceGroups", "Use numeric IDs or text IDs for both populations.");
       if (q.labels.some((id) => c.labels.includes(id))) throw selectionError("patworks:modelSelection:ReferenceOverlap", "A specimen cannot appear in both calibration and candidate pools.");
@@ -21976,8 +22040,8 @@ export function nextReferenceSample(...args) {
 /**
  * Port of patworks.modelSelection.selectAssayBatch: chooses `batchSize`
  * (4) distinct specimens of the candidate scans `pool` (a dataset, rows of
- * numbers or { values, rows, cols }; `poolIds` one specimen ID per scan,
- * default the pool dataset's groups, else its ids) that are uncertain for
+ * numbers or { values, rows, cols }; `poolIds` one specimen ID per scan, or
+ * the name of a column of the pool, default the pool dataset's groups, else its ids) that are uncertain for
  * the calibration (`calibration`, a dataset with its references) and
  * unlike each other: scans of a specimen are averaged, a Gaussian-process
  * predictive variance (kernel on the spectra centred on the calibration,
@@ -22001,7 +22065,7 @@ export function selectAssayBatch(...args) {
     const noise = options.noise ?? 0.01;
     if (typeof noise !== "number" || !Number.isFinite(noise) || !(noise > 0)) throw new PatworksError("INVALID_OPTION", `noise must be a positive finite number; got ${shown(noise)}.`);
     const P = numericMatrix(pool, "pool");
-    const ids = poolIds ?? (pool instanceof Dataset ? (pool.groups ?? pool.ids) : undefined);
+    const ids = namedLabels(pool, poolIds, "poolIds") ?? (pool instanceof Dataset ? (pool.groups ?? pool.ids) : undefined);
     const list = ids === undefined ? [] : Array.from(ids, (v) => (v === null || v === undefined ? "" : String(v)));
     if (P.cols !== calibration.cols || list.length !== P.rows || list.some((v) => !v)) {
       throw selectionError("patworks:modelSelection:Pool", "Provide compatible spectral widths and a specimen ID for every candidate.");
@@ -22634,7 +22698,7 @@ async function runScreen(task, stages, components, dataset, options = {}) {
     summary,
     ...split,
     splitSeed,
-    warnings: folds.warnings,
+    warnings: leakWarnings(dataset, folds, [...checked]),
     ...task.more?.(classes),
   };
 }
@@ -22731,7 +22795,7 @@ const CLASS_SCREEN = {
     const stratified = method === "stratified" ? foldIds === undefined : !grouped && [method, blockSize, foldIds].every((v) => v === undefined);
     if (!stratified) return screenFolds(dataset, options, groups);
     // What a fold holds out whole: a group, else a row.
-    const units = grouped ? splitCodes(groups === true ? dataset.groups : groups, dataset.rows, "Groups") : null;
+    const units = grouped ? splitCodes(labelsOf(dataset, groups, "groups", "INVALID_OPTION"), dataset.rows, "Groups") : null;
     const members = new Map();
     dataset.classes.forEach((label, i) => members.set(label, (members.get(label) ?? new Set()).add(units ? units[i] : i)));
     const smallest = core.least(Array.from(members.values(), (rows) => rows.size));

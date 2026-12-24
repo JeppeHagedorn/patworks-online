@@ -5051,7 +5051,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
   text. A time is milliseconds, with the entry as written in `text`. One
   without a zone is a clock reading, never converted; `source.notes` says so
-  when a column mixes both and is therefore text.
+  when a column mixes both and is therefore text, and when two entries of a
+  number column (lots `1.1` and `1.10`) are one number.
 - **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`. It
   looks at the groups (by `groupName`), the classes, `samples`, then `id` and
   `role`. The unit may be left out when only one column has the name.
@@ -5066,23 +5067,36 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   gives what the list of its entries gives; `groups: true` still means the
   dataset's groups. A row without an entry is `MISSING_LABEL`, naming up to
   five rows. Text is always a name: `groupCenter`, `bootstrapPLS`,
-  `bootstrapPCA`, `mccvOutlierMap`, `selectionStability`, `summarizeWorkflow`
-  and `pairedClassifierComparison` used to read text of as many letters as rows
-  as one label per letter.
+  `bootstrapPCA`, `mccvOutlierMap`, `selectionStability`, `summarizeWorkflow`,
+  `pairedClassifierComparison`, `nextReferenceSample` and `selectAssayBatch`
+  used to read text of as many letters as rows as one label per letter.
 - **`data.withGroups("Batch")`** makes a column the dataset's groups, which is
   what `crossValidate(…, { method: "groups" })`, `groupCenterStep()` and
   per-batch scores read. The groups that were there stay as a column. Two
   entries that name one moment (`14:05Z`, `15:05+01:00`) are one group.
+  Groups are text, so `bootstrapPLS` and other methods that go through them in
+  order take `"10"` before `"2"`; the name of a number column goes by value,
+  and the same seed then draws other rows.
+- **Rows that belong together** and lie on both sides of a split are said in
+  `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
+  entry of a column that the pipeline itself names (`groupField` of the
+  selectors, `groups` of `predictionEnsemble`). `crossValidate`, the searches,
+  `splitConformal` and `bootstrapPLS` say so; `nestedValidate` refuses a
+  column that the chosen model names (`NESTED_GROUP_LEAKAGE`), as it refuses
+  split groups.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
   too) puts the rows in the order of a column first; without it they count as
   they stand in the file. The splits are still positions in `data`. Numbers
   and times go by value, text in natural order (`R2` before `R10`), equal
   entries as they stand; `warnings` says when equal entries lie on both sides
-  of a cut. Text that nobody can put in order (`01/02/2026`, or times with and
-  without a zone) is `INVALID_ORDER`. Not in PATworks.
+  of a cut. Text with dates or times that this order gets wrong is
+  `INVALID_ORDER`, and one such entry is enough: `01/02/2026`, the name of a
+  month (`31-Jan-2026`), AM and PM, dates or numbers beside an entry that is
+  none (`not noted`), times with and without a zone. Write dates as
+  `2026-01-31 14:05`. Not in PATworks.
 - **`data.join(table, { key: "id" })`** adds the columns of a table whose key
-  column has this dataset's entries: another dataset with `samples`,
-  `{ columns }`, or the text of a CSV file. Numbers match by value, times as
+  column has this dataset's entries: another dataset (its `samples`, groups
+  and classes), `{ columns }`, or the text of a CSV file. Numbers match by value, times as
   moments, all else as written (`"1.10"` is not `"1.1"`). Rows without a match
   get missing entries, and `source.notes` names them. A key twice in the
   table is `DUPLICATE_KEY`.
@@ -5101,11 +5115,13 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   `S1#1` and `S1#2`, and the column `SampleID` has `S1` for both. Without it
   such a table is `DUPLICATE_ID`, as before. `average` is for the end of the
   repairs; before it, validate with `withGroups("SampleID")`, so that the scans
-  of a sample stay on one side of a split.
+  of a sample stay on one side of a split. Without it the result carries a
+  warning.
 - **`stack`** matches columns by name; what a dataset lacks is missing. A
   column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
 - **`toCSV(data, { samples: true })`** writes the columns after `role`. One
-  that would read as another column gets a new name (`Batch_1`), unless it
+  that would read as another column, with or without its unit, gets a new name
+  (`Batch_1`), unless it
   is the column the groups or classes came from, which is written once. Without
   the option the file is as before.
 - The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
@@ -6470,7 +6486,7 @@ Rows, variables, pipelines, models and clusters are 0-based; ranks are
 - **nextReferenceSample** ranks pool rows by the minimum over calibration
   specimens of the X distance times the predicted-response distance ("igs";
   "gsx", "gsy"), replicate scans averaged per `calibrationGroups` and
-  `poolGroups`; ties go to the first pool row. **selectAssayBatch** averages
+  `poolGroups` (lists, or names of columns); ties go to the first pool row. **selectAssayBatch** averages
   the scans of each specimen, takes a Gaussian-process predictive variance
   (kernel on spectra centred on the calibration, the median squared
   distance as length scale, `noise` 0.01) times var(y), seeds `batchSize`
