@@ -5209,7 +5209,8 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   with `{ group }` have no column of numbers beside them, so there `10.0` and
   `10` are a warning too. That is for two datasets: within one, which
   `splitConformal(…).fit(data)` splits, `10.0` and `10` are two groups, as in a
-  cross-validation.
+  cross-validation. Where such a whole number, asked for as groups, lies on
+  both sides of that split, `warnings` of the model names it.
 - **Order of the groups.** Groups are text, so `bootstrapPLS` and other methods
   that go through them in order take `"10"` before `"2"`. The name of a column
   of plain whole numbers (`2`, `10`) goes by value, so that the same seed draws

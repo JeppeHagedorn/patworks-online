@@ -899,6 +899,17 @@ function labelsTogether(sides, refuse) {
   if (sides.every(([dataset, name], k) => !columns[k] || (named[k] && labelsNamed(dataset, name)))) return { labels, warnings: [`${one}, and count as two labels; if they are one, write them alike in the files.`] };
   throw refuse(`${one}: write them alike in the files, or, if they are two (as lots 1.1 and 1.10), make the column the groups of each dataset first, with withGroups().`);
 }
+/**
+ * The same for two parts of one dataset, which tells its labels apart by their
+ * names: nothing is refused. A whole number that is written in two ways, one
+ * in each part, is never two lots, and is a warning; 1.1 and 1.10 may be two.
+ */
+function labelsApart(sides) {
+  const labels = sides.map(([dataset, asked, what]) => namedLabels(dataset, asked, what));
+  const whole = writtenApart(labels, sides.map(([dataset, name]) => numbersOf(dataset, name)?.values)).find(({ number }) => Number.isInteger(number));
+  const one = whole && oneNumber(whole, sides.map(([, , , side]) => side));
+  return { labels, warnings: one ? [`${one}, and count as two groups within one dataset; if they are one, these intervals are optimistic for new groups: write them alike in the file.`] : [] };
+}
 /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
 const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -11631,7 +11642,7 @@ class ConformalTemplate {
       if (groups === true && (!training.groups || !calibration.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs training and calibration datasets with groups.");
       if (o.calibrationGroups !== undefined) throw uncertaintyError("patworks:regression:WorkflowGroups", "Supply calibration groups directly or through the template's groups option, not both.");
       const sides = [[training, "training"], [calibration, "calibration"]].map(([d, side]) => [d, groups === true ? (d.groupName ?? "group") : groups, "groups", side]);
-      const { labels, warnings } = oneDataset ? { labels: sides.map(([d, asked, what]) => namedLabels(d, asked, what)), warnings: [] } : labelsTogether(sides, (why) => uncertaintyError("patworks:regression:ConformalGroupLeakage", `Proper training and calibration groups must be disjoint: ${why}`));
+      const { labels, warnings } = oneDataset ? labelsApart(sides) : labelsTogether(sides, (why) => uncertaintyError("patworks:regression:ConformalGroupLeakage", `Proper training and calibration groups must be disjoint: ${why}`));
       twoWays = warnings;
       const [trainGroups, ownGroups] = labels.map((list) => Array.from(list, String));
       const trainSet = new Set(trainGroups);

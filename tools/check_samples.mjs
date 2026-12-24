@@ -580,9 +580,12 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   same("... of a SampleID that is a number, the other file with decimals or without", [await unasked(byScans("a", ["1.0", "2.0", "3.5"]), byScans("b", ["1", "2", "7.5"])), await unasked(byScans("a", ["1.0", "2.0", "3.0"]), byScans("b", ["1", "2", "7"]))], Array(2).fill(shared("2 of 4", "SampleID", "1.0", "1")));
   same("... of a column that the pipeline draws by", await unasked(first, decimals, pw.pipeline(pw.carsSelector({ numIterations: 3, numComponents: 1, numFolds: 2, groupField: "Dose" }), pw.pls({ components: 1 }))), shared("2 of 4", "Dose", "10.0", "10"));
   same("... beside a group with one name in both, and one that a side writes in two ways", await unasked(doses("a", ["1.1", "1.10", "2.5", "3"]).withGroups("Dose"), doses("b", ["1.100", "2.5", "7"]).withGroups("Dose")), shared("2 of 4", "Dose", "1.1", "1.100", "true"));
+  same("... a number of which the sides share one name counts once, also where one side has another name for it", [await unasked(doses("a", ["1.1", "1.10", "2.5"]).withGroups("Dose"), doses("b", ["1.10", "7"]).withGroups("Dose")), await unasked(doses("a", ["1.10", "2.5"]).withGroups("Dose"), doses("b", ["1.1", "1.10", "7"]).withGroups("Dose"))], Array(2).fill(shared("1 of 4", "Dose", undefined, undefined, "true")));
   same("... in the old words where the names agree, and not at all where the numbers differ", [await unasked(first.withGroups("Dose"), second.withGroups("Dose")), await unasked(first.withGroups("Dose"), other.withGroups("Dose"))], [shared("2 of 4", "Dose", undefined, undefined, "true"), []]);
   // One dataset tells 10.0 from 10 and 1.1 from 1.10 by their names, wherever the split puts them.
   const oneFile = doses("o", ["1.1", "1.10", "10.0", "10", "2.5", "3.5"]);
+  // (Of 10.0 and 10, asked for as groups, on two sides the model warns: a whole number is never two lots.)
+  const inOne = (a, b) => `"${a}" (training) and "${b}" (calibration) are one number, written in two ways, and count as two groups within one dataset; if they are one, these intervals are optimistic for new groups: write them alike in the file.`;
   const splitsOf = async (d, groups) => {
     const found = new Set();
     for (let split = 1; split <= 12; split++) {
@@ -590,12 +593,13 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
       const sides = [model.trainingIndices, model.calibrationIndices].map((rows) => new Set(rows.map((row) => d.withGroups("Dose").groups[row])));
       if ([...sides[0]].some((name) => sides[1].has(name))) found.add("a group on both sides");
       if (sides[0].has("1.1") !== sides[0].has("1.10") && sides[0].has("10.0") !== sides[0].has("10")) found.add("apart");
-      for (const text of model.warnings) found.add(text);
+      const expected = !groups || sides[0].has("10.0") === sides[0].has("10") ? [] : [inOne(...(sides[0].has("10") ? ["10", "10.0"] : ["10.0", "10"]))];
+      if (said(model.warnings) !== said(expected)) found.add(said(model.warnings));
       model.dispose();
     }
     return [...found];
   };
-  same("splitConformal().fit() of one file: its groups 1.1 and 1.10, 10.0 and 10 may lie on two sides, by name and as the groups", [await splitsOf(oneFile, "Dose"), await splitsOf(oneFile.withGroups("Dose"), true)], [["apart"], ["apart"]]);
+  same("splitConformal().fit() of one file: its groups 1.1 and 1.10, 10.0 and 10 may lie on two sides, by name and as the groups, and of 10.0 and 10 (only) it warns then", [await splitsOf(oneFile, "Dose"), await splitsOf(oneFile.withGroups("Dose"), true), await splitsOf(new pw.Dataset({ ...oneFile.withGroups("Dose"), samples: null }), true)], [["apart"], ["apart"], ["apart"]]);
   const oneEach = oneFile.take([0, 3, 6, 9, 12, 15]);
   same("... also without { groups }, one row of each", await splitsOf(oneEach.withGroups("Dose"), false), ["apart"]);
   // 1.1 and 1.10 are one number too, until both sides say that they are labels.
