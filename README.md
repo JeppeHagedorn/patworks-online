@@ -905,7 +905,8 @@ those it takes: `snv` (which takes none), `datasets.fromCSV`, `datasets.load`,
 `movingBlockStream`, and the classification metrics. Before wave 11 they
 ignored it, so `diagnostics(data, { confidense: 0.99 })` gave the 95 % limits;
 a script that relied on that now stops with `INVALID_OPTION`. `pw.evaluate`
-still ignores other keys, as it takes the `evaluation` of a recipe.
+does the same, and takes `metrics` and `weighting` without using them, so that
+it can be given the `evaluation` of a recipe.
 
 PLS with several responses (`patworks_core::Pls2`, IKPLS algorithms 1 and 2)
 is a raw binding only, `Pls2Model` in `web/pkg/patworks_extra.js`: `fit(X, Y,

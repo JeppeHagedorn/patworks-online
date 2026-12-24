@@ -1228,12 +1228,19 @@ console.log("\npatworks.js API, regression metrics and regressionStatistics");
     const bigScored = await ms(() => pw.evaluate(big, { ids: big.ids, values: Float64Array.from(big.y, (v, i) => v + Math.sin(i)) }, { by: "group" }));
     check(`evaluate by group, ${bigN} rows in one group, under 2 s (${bigScored.ms.toFixed(0)} ms)`, bigScored.ms < 2000 && bigScored.value.byGroup[0].n === bigN ? 0 : 1, 0);
   });
-  // (4) Unknown option keys are ignored, as before; sampleWeights is PATworks' name for weights.
+  // (4) The evaluation of a recipe is taken and changes nothing; sampleWeights is PATworks' name for weights; a misspelt name is refused.
   await guard("review check 4", async () => {
     const lenient = await pw.evaluate(test20, predicted20, { by: undefined, metrics: ["rmse"] });
     const alias = await pw.evaluate(test20, predicted20, { sampleWeights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
     const named = await pw.evaluate(test20, predicted20, { weights: predicted20.ids.map((_, i) => 1 + (i % 3)) });
-    check("evaluate ignores unknown option keys (a recipe's evaluation object); sampleWeights = weights", lenient.rmse === plain.rmse && alias.sep === named.sep && alias.totalWeight === 39 && named.totalWeight === 39 ? 0 : 1, 0);
+    check("evaluate takes a recipe's evaluation object and scores as without it; sampleWeights = weights", lenient.rmse === plain.rmse && alias.sep === named.sep && alias.totalWeight === 39 && named.totalWeight === 39 ? 0 : 1, 0);
+    const recorded = await pw.evaluate(test20, predicted20, { metrics: ["rmse", "bias", "r2"], weighting: "equal-row" });
+    check("... with every field of it", JSON.stringify(recorded) === JSON.stringify(plain) ? 0 : 1, 0);
+    const refusal = async (predictions, options) => pw.evaluate(test20, predictions, options).then(() => "no error", (error) => `${error.code}: ${error.message}`);
+    const weigths = predicted20.ids.map(() => 1);
+    typed('evaluate: "weigths" is refused, naming what it takes', (await refusal(predicted20, { weigths })) === 'INVALID_OPTION: "weigths" is not an option of evaluate() (by, weights, metrics, weighting).' ? 0 : await refusal(predicted20, { weigths }));
+    const labelled = { ids: predicted20.ids, labels: predicted20.ids.map(() => "a") };
+    typed("... and of class predictions", (await refusal(labelled, { weigths })) === 'INVALID_OPTION: "weigths" is not an option of evaluate() (weights, classOrder, metrics, weighting).' ? 0 : await refusal(labelled, { weigths }));
   });
   // (5) Numeric labels as MATLAB's string() writes them, and its distinguishable-labels error.
   await guard("review check 5", async () => {

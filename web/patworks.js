@@ -3471,6 +3471,17 @@ export function metricDefinition(name) {
 }
 
 /**
+ * Refuse what evaluate() does not take: a misspelt `weights` would score
+ * without them. It is given the evaluation of a recipe as well, whose two
+ * fields it takes and does not use; a name without a value is passed over,
+ * and the weights keep PATworks' other name for them, in any case.
+ */
+function scoringOptions(options, allowed) {
+  const given = Object.entries(options).filter(([key, value]) => value !== undefined && !["weights", "sampleweights"].includes(key.toLowerCase()));
+  onlyOptions("evaluate()", Object.fromEntries(given), [...allowed, "metrics", "weighting"]);
+}
+
+/**
  * Score predictions against the reference values of `dataset`, matched by
  * row id, with every regression metric of patworks.metrics.evaluate:
  *
@@ -3495,7 +3506,8 @@ export function metricDefinition(name) {
  * out NaN (or infinite) and every row is still listed, as before these
  * metrics were added; a group without such values keeps finite metrics.
  * (PATworks' evaluate refuses them; regressionStatistics skips them.)
- * options (other keys are ignored):
+ * options (any other name is refused; metrics and weighting, of a recipe's
+ * evaluation, are taken and change nothing):
  *   by       "group": also score each group of the dataset (byGroup) and
  *            summarise them (rmseByGroup)
  *   weights  one nonnegative weight per prediction, in predictions.ids
@@ -3520,6 +3532,7 @@ export async function evaluate(dataset, predictions, options = {}) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new PatworksError("INVALID_OPTION", 'evaluate options must be an object, e.g. { by: "group" }.');
   }
+  scoringOptions(options, ["by", "weights"]);
   const weightKeys = Object.keys(options).filter((key) => ["weights", "sampleweights"].includes(key.toLowerCase()) && options[key] !== undefined);
   if (weightKeys.length > 1) throw new PatworksError("INVALID_OPTION", `Give the weights once, not as ${weightKeys.join(" and ")}.`);
   const { by } = options;
@@ -13103,6 +13116,7 @@ export function classificationReport(truth, predicted, options = {}) {
 async function evaluateClasses(dataset, predictions, options) {
   if (options === null || typeof options !== "object" || Array.isArray(options)) throw new PatworksError("INVALID_OPTION", "evaluate options must be an object.");
   if (options.by !== undefined) throw new PatworksError("INVALID_OPTION", "Scoring by group is for numeric predictions; class predictions are scored as a whole.");
+  scoringOptions(options, ["weights", "classOrder"]);
   if (!Array.isArray(predictions.ids) || !predictions.labels || typeof predictions.labels.length !== "number" || predictions.labels.length !== predictions.ids.length) {
     throw new PatworksError("INVALID_OPTION", "Class predictions need ids and one label per id ({ ids, labels }, as predict() returns them).");
   }
