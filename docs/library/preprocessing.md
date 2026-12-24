@@ -1492,8 +1492,8 @@ print(`dark signal left in: gain ${without.gain.toFixed(2)}`);
 - Title: Cosmic rays in repeat scans
 - Stage: preprocess
 - Purpose: Finds spikes that only one of several scans of the same sample has, and repairs them from the other scans.
-- Use it when: You have two or more raw Raman scans of each sample. A narrow band is in every scan and stays; a cosmic ray is in one. Subtract the dark signal first, and measure gain and read noise with estimateDetectorNoise.
-- Not when: The scans are absorbances, normalised or averaged, or of different samples: chemistry would then be repaired away. A background that changes by about 20 % or more between the scans of a sample, such as fluorescence that bleaches, can make a real narrow band look like a cosmic ray, and it is then cut; for a very sharp band less is enough. Subtracting the dark signal does not help against that. A gain or read noise set far too low refuses all scans, and one set a little too low replaces good channels. One scan alone cannot be judged; a hit at the same place in both scans of a pair stays. Repaired scans share values, so keep all scans of a sample in one fold.
+- Use it when: You have two or more raw Raman scans of each sample. A narrow band is in every scan and stays; a cosmic ray is in one. Subtract the dark signal first, and take gain and read noise from estimateDetectorNoise. They fit your scans when noiseRatio, given for each scan, is near 1. Look at the hits with detectOnly before you change anything.
+- Not when: The scans are absorbances, normalised or averaged, or of different samples: chemistry would then be repaired away. The background differs by about 20 % or more between the scans of a sample, as when fluorescence bleaches: a real narrow band can then look like a cosmic ray and is cut, a very sharp one even below 20 %. Subtracting the dark signal does not help against that, and noiseRatio does not show it. A gain or read noise set far too low refuses all scans; set a little too low, it replaces good channels. One scan alone cannot be judged, and a hit at the same place in both scans of a pair stays. Repaired scans share values, so keep all scans of a sample in one fold.
 - Also called: raman, spike, cosmic ray, replicate, ccd, despike
 - Needs: repeats
 - Compare with: estimateDetectorNoise, HampelFilter
@@ -1518,9 +1518,9 @@ print(`dark signal left in: gain ${without.gain.toFixed(2)}`);
 | detectOnly | Lists the hits and changes nothing | | false | true the first time |
 | scanIds | The order of the scans within a sample; without it the order of the rows | | none | leave out |
 
-<!-- expect: as measured: 2 hits, at 700, 1400 cm-1; the band at 1000 cm-1 loses 0 counts -->
-<!-- expect: gain set 20 times too low: 0 channels replaced; refused: scan 1, scan 2 -->
-<!-- expect: background of scan 2 at 80 %: the band at 1000 cm-1 loses \d{3,} counts -->
+<!-- expect: as measured: noise ratio (0\.9|1\.0)\d; 2 hits, at 700, 1400 cm-1; the band at 1000 cm-1 loses 0 counts -->
+<!-- expect: gain set 20 times too low: noise ratio 4\.\d\d; 0 channels replaced; refused: scan 1, scan 2 -->
+<!-- expect: background of scan 2 at 80 %: noise ratio (0\.9|1\.0)\d; the band at 1000 cm-1 loses \d{3,} counts -->
 ```js
 // Two made-up scans of one sample: a narrow band at 1000 cm-1 in both, and a cosmic ray in each.
 const channels = 150;
@@ -1534,10 +1534,12 @@ const scans = async (secondBackground) => {
   return counted;
 };
 const lost = (before, { dataset }) => Math.max(...before.X.map((v, k) => (Math.abs(axis[k % channels] - 1000) <= 20 ? v - dataset.X[k] : 0))).toFixed(0);
+const ratio = ({ scans }) => scans[0].noiseRatio.toFixed(2);
 const [level, changed] = [await scans(2000), await scans(1600)];
 const good = await pw.removeCosmicRays(level, { groups: true, gain: 1, readNoise: 0 });
-print(`as measured: ${good.events.length} hits, at ${good.events.map((event) => event.peakAxis).join(", ")} cm-1; the band at 1000 cm-1 loses ${lost(level, good)} counts`);
+print(`as measured: noise ratio ${ratio(good)}; ${good.events.length} hits, at ${good.events.map((event) => event.peakAxis).join(", ")} cm-1; the band at 1000 cm-1 loses ${lost(level, good)} counts`);
 const low = await pw.removeCosmicRays(level, { groups: true, gain: 0.05, readNoise: 0 });
-print(`gain set 20 times too low: ${low.scans.reduce((sum, scan) => sum + scan.replaced, 0)} channels replaced; refused: ${low.scans.filter((scan) => scan.reason === "GlobalMismatch").map((scan) => scan.id).join(", ")}`);
-print(`background of scan 2 at 80 %: the band at 1000 cm-1 loses ${lost(changed, await pw.removeCosmicRays(changed, { groups: true, gain: 1, readNoise: 0 }))} counts`);
+print(`gain set 20 times too low: noise ratio ${ratio(low)}; ${low.scans.reduce((sum, scan) => sum + scan.replaced, 0)} channels replaced; refused: ${low.scans.filter((scan) => scan.reason === "GlobalMismatch").map((scan) => scan.id).join(", ")}`);
+const cut = await pw.removeCosmicRays(changed, { groups: true, gain: 1, readNoise: 0 });
+print(`background of scan 2 at 80 %: noise ratio ${ratio(cut)}; the band at 1000 cm-1 loses ${lost(changed, cut)} counts`);
 ```
