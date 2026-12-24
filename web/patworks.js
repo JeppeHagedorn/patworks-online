@@ -619,15 +619,16 @@ export class Dataset {
    * dataset (its samples, groups and classes), { columns: [{ name, values },
    * ...] }, or the text of a CSV file. Two columns of numbers match by value,
    * times by the moment, all else (groups and classes always) as it is
-   * written. A row without a match has missing entries (source.notes names
-   * them); a key twice in the table is DUPLICATE_KEY, a column that is there
-   * already COLUMN_EXISTS.
+   * written, but labels made of a column of numbers also match a whole number
+   * by value ("10.0" and 10). A row without a match has missing entries
+   * (source.notes names them); a key twice in the table is DUPLICATE_KEY, a
+   * column that is there already COLUMN_EXISTS.
    */
   join(table, options = {}) {
     onlyOptions("join()", options, ["key"]);
     const { key = "id" } = options;
-    const own = keyColumn(this, key);
-    const theirs = table instanceof Dataset && key !== "id" && labelsNamed(table, key) ? keyColumn(table, key) : null;
+    const own = joinKey(this, key);
+    const theirs = table instanceof Dataset && (key === "id") !== Boolean(labelsNamed(table, key)) ? joinKey(table, key) : null;
     let given = table;
     const left = [];
     if (table instanceof Dataset) {
@@ -813,6 +814,13 @@ function keyColumn(dataset, name) {
   return { ...column, label: true, ...(timed ? { type: "time", values: times.map(({ at }) => at), text, zone: times[0].zone } : {}) };
 }
 
+/** keyColumn for join(): labels, and ids that average() made, say which column of numbers they were made of (`numbers`). */
+function joinKey(dataset, name) {
+  const column = keyColumn(dataset, name);
+  const numbers = column.label ? numbersOf(dataset, name) : column.name === "id" ? dataset.samples?.columns.find((other) => other.type === "number" && sameLabels(column.values, other)) : null;
+  return numbers ? { ...column, numbers } : column;
+}
+
 /** Refuse a column with a missing entry, naming the rows. */
 function requireEntries(dataset, column) {
   const missing = dataset.ids.filter((_, i) => entryText(column, i) === "");
@@ -846,17 +854,46 @@ function labelsOf(dataset, given, what, code = "NO_GROUPS") {
   return dataset.groups;
 }
 
+/** The number that a label is, with a decimal point or comma; NaN when it is none, or has more digits than a number tells apart. */
+const amountOf = (label) => (/^\s*[+-]?(\d+[.,]?\d*|[.,]\d+)(e[+-]?\d+)?\s*$/i.test(label) && label.replace(/\D/g, "").length <= 15 ? Number(label.replace(",", ".")) : NaN);
+
 /**
- * namedLabels for two datasets whose labels are compared: [dataset, given,
- * what] of each. Where both are numbers and only one side knows how they were
- * written, the other's take its words, so that 10 is the entry "10.0".
+ * namedLabels for two datasets that may not share a label: [dataset, given,
+ * what, side] of each, as { labels, warnings }. Where both are numbers and
+ * only one side knows how they were written (a list of numbers never does),
+ * the other's take its words, so that 10 is the entry "10.0". A number that
+ * both have, but never under one name ("10.0" and "10"), is given to `refuse`
+ * as a sentence that names both. Where both sides are labels already, 1.1 and
+ * 1.10 are taken at their word, as lots, and it is a warning; 10.0 and 10 of
+ * two columns of numbers never are.
  */
-function labelsTogether(sides) {
-  const labels = sides.map(([dataset, given, what]) => namedLabels(dataset, given, what));
-  if (!sides.every(([, given]) => typeof given === "string")) return labels;
-  const columns = sides.map(([dataset, given]) => numbersOf(dataset, given));
-  return columns.every(Boolean) && !columns[0].text !== !columns[1].text ? entriesTogether(columns) : labels;
+function labelsTogether(sides, refuse) {
+  const given = sides.map(([dataset, labels, what]) => namedLabels(dataset, labels, what));
+  const named = sides.map(([, labels]) => typeof labels === "string");
+  if (!named.some(Boolean) || !given.every((labels) => Array.isArray(labels) || ArrayBuffer.isView(labels))) return { labels: given, warnings: [] };
+  const lists = given.map((labels) => Array.from(labels));
+  const columns = sides.map(([dataset, name], k) => (named[k] ? numbersOf(dataset, name) : lists[k].every((v) => typeof v === "number") ? { values: lists[k] } : null));
+  const labels = columns.every(Boolean) && !columns[0].text !== !columns[1].text ? entriesTogether(columns) : given;
+  const [first, second] = labels.map((list, k) => {
+    const names = new Map(); // of each number
+    Array.from(list, String).forEach((label, i) => {
+      const number = columns[k] ? columns[k].values[i] : amountOf(label);
+      if (!Number.isNaN(number)) names.set(number, (names.get(number) ?? new Set()).add(label));
+    });
+    return names;
+  });
+  const twice = [...first.keys()].filter((number) => second.has(number) && ![...first.get(number)].some((name) => second.get(number).has(name)));
+  if (!twice.length) return { labels, warnings: [] };
+  const whole = columns.every(Boolean) ? twice.find(Number.isInteger) : undefined;
+  const number = whole ?? twice[0];
+  const [a, b] = [first, second].map((names, k) => `"${[...names.get(number)][0]}" (${sides[k][3]})`);
+  const one = `${a} and ${b} are one number, written in two ways`;
+  if (whole !== undefined) throw refuse(`${one}: write them alike in the files.`);
+  if (sides.every(([dataset, name], k) => !columns[k] || (named[k] && labelsNamed(dataset, name)))) return { labels, warnings: [`${one}, and count as two labels; if they are one, write them alike in the files.`] };
+  throw refuse(`${one}: write them alike in the files, or, if they are two (as lots 1.1 and 1.10), make the column the groups of each dataset first, with withGroups().`);
 }
+/** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
+const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
 /** The samples of `dataset` with `labels` (its groups or classes, as labelColumns gives them) among them, for when the column `next` takes their place. */
 function samplesWithLabels(dataset, labels, next) {
@@ -1315,7 +1352,7 @@ function groupsTwice(list, name) {
   const parts = list.map((d) => new Set(d.groups));
   const first = new Map();
   for (const label of new Set(parts.flatMap((part) => [...part]))) {
-    const number = label.trim() === "" ? NaN : Number(label.replace(",", "."));
+    const number = amountOf(label);
     const before = first.get(number);
     if (Number.isNaN(number) || before === undefined) first.set(number, label);
     else if (!parts.some((part) => part.has(before) && part.has(label))) return `The groups (${name}) "${before}" and "${label}" are one number, written in two ways, and stay two groups; if they are one, write them alike in the files.`;
@@ -7051,6 +7088,8 @@ const KERNEL_TEST_DEFAULTS = { referenceSpecimenIds: null, newSpecimenIds: null,
  * the permutations are drawn from MATLAB's mt19937ar stream, but not by
  * MATLAB's randperm: p-values match PATworks' in distribution, not draw for
  * draw.
+ * warnings: there when a specimen of each side is one number, written in two
+ * ways, and both sides are labels.
  */
 export function kernelTwoSampleTest(...args) {
   const run = async (reference, incoming, options = {}) => {
@@ -7073,12 +7112,15 @@ export function kernelTwoSampleTest(...args) {
     let groups = [new Uint32Array(0), new Uint32Array(0)];
     let ids = [[], []];
     let counts = [Array(a.rows).fill(1), Array(b.rows).fill(1)];
+    let warnings = [];
     if (useIds) {
       const sides = [
-        [reference, o.referenceSpecimenIds, "referenceSpecimenIds"],
-        [incoming, o.newSpecimenIds, "newSpecimenIds"],
+        [reference, o.referenceSpecimenIds, "referenceSpecimenIds", "reference"],
+        [incoming, o.newSpecimenIds, "newSpecimenIds", "new"],
       ];
-      const coded = labelsTogether(sides).map((labels, k) => {
+      const together = labelsTogether(sides, (why) => adaptationFail("patworks:monitoring:KernelSpecimens", `A specimen occurs in both populations: ${why}`));
+      warnings = together.warnings;
+      const coded = together.labels.map((labels, k) => {
         const { rows } = [a, b][k];
         const c = adaptationLabelCodes(labels, rows, "specimen IDs", "patworks:monitoring:KernelSpecimens");
         if (!c.codes) throw adaptationFail("patworks:monitoring:KernelSpecimens", `Supply one specimen ID per row (${rows} rows, ${c.size} IDs).`);
@@ -7087,7 +7129,7 @@ export function kernelTwoSampleTest(...args) {
       const shared = coded[0].distinct.map(String).filter((id) => coded[1].distinct.map(String).includes(id));
       if (shared.length) throw adaptationFail("patworks:monitoring:KernelSpecimens", `A specimen occurs in both populations (${shared.slice(0, 5).join(", ")}).`);
       groups = coded.map((c) => c.codes);
-      ids = coded.map((c) => c.distinct.map(String));
+      ids = coded.map((c, k) => idsGiven(sides[k][1], c.distinct).map(String));
       counts = coded.map((c) => c.counts);
     }
     if (!a.X.every(Number.isFinite) || !b.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "The spectra must be finite.");
@@ -7119,6 +7161,7 @@ export function kernelTwoSampleTest(...args) {
       numPermutations: o.numPermutations,
       seed: o.seed,
       estimatedPairwiseBytes: r.estimatedPairwiseBytes,
+      ...(warnings.length ? { warnings } : {}),
     };
   };
   return viaExtras(run, this, args);
@@ -11813,7 +11856,7 @@ class ConformalTemplate {
    * point model never sees). calibrationGroups: labels per calibration row
    * (true for its groups, or the name of a column) to score whole groups;
    * with groups set in the template, those of both datasets are used and must
-   * not overlap.
+   * not overlap (10.0 and 10 are one; of lots 1.1 and 1.10 it warns).
    */
   fitCalibration(...args) {
     return viaCopies(this.#fitCalibration, this, args);
@@ -11827,11 +11870,15 @@ class ConformalTemplate {
     }
     if (!sameAxis(training.axis, calibration.axis)) throw uncertaintyError("patworks:estimator:FeatureMismatch", "Proper training and calibration widths must agree.");
     let calGroups = null;
+    let twoWays = [];
     if (this.options.groups) {
       const { groups } = this.options;
       if (groups === true && (!training.groups || !calibration.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs training and calibration datasets with groups.");
       if (o.calibrationGroups !== undefined) throw uncertaintyError("patworks:regression:WorkflowGroups", "Supply calibration groups directly or through the template's groups option, not both.");
-      const [trainGroups, ownGroups] = labelsTogether([training, calibration].map((d) => [d, groups === true ? (d.groupName ?? "group") : groups, "groups"])).map((labels) => Array.from(labels, String));
+      const sides = [[training, "training"], [calibration, "calibration"]].map(([d, side]) => [d, groups === true ? (d.groupName ?? "group") : groups, "groups", side]);
+      const { labels, warnings } = labelsTogether(sides, (why) => uncertaintyError("patworks:regression:ConformalGroupLeakage", `Proper training and calibration groups must be disjoint: ${why}`));
+      twoWays = warnings;
+      const [trainGroups, ownGroups] = labels.map((list) => Array.from(list, String));
       const trainSet = new Set(trainGroups);
       calGroups = ownGroups;
       if (calGroups.some((g) => trainSet.has(g))) throw uncertaintyError("patworks:regression:ConformalGroupLeakage", "Proper training and calibration groups must be disjoint.");
@@ -11848,7 +11895,7 @@ class ConformalTemplate {
       model.dispose();
       throw uncertaintyFailure(error, "FIT_FAILED");
     }
-    return new FittedConformal(this, model, handle, training, calibration);
+    return new FittedConformal(this, model, handle, training, calibration, twoWays);
   }
 
   /** The template and every option resolved, for a recipe. */
@@ -11858,7 +11905,7 @@ class ConformalTemplate {
 }
 
 class FittedConformal {
-  constructor(template, model, handle, training, calibration) {
+  constructor(template, model, handle, training, calibration, warnings = []) {
     this.template = template;
     this.options = template.options;
     this.coverage = template.options.coverage;
@@ -11883,7 +11930,7 @@ class FittedConformal {
     // groups: true, rows of one group on both sides make the intervals
     // optimistic for new groups, as row-wise folds make crossValidate's
     // estimate optimistic: say so.
-    this.warnings = [];
+    this.warnings = warnings.slice();
     const { groups } = template.options;
     const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
     // (SampleID, and what the pipeline draws by: rowsTogether.)
@@ -21299,8 +21346,9 @@ export function randomSearch(...args) {
  * replicate scans are averaged, the chosen specimen's rows all returned). Returns rows (0-based pool rows), ranking
  * (every specimen, best first: poolUnit, specimenId, scanCount, predicted,
  * score, limitingCalibrationId, predictorDistance, responseDistance),
- * selectedId, topTieCount, method, grouped. Without groups the specimen ids
- * are 0-based rows.
+ * selectedId, topTieCount, method, grouped, and warnings when a specimen of
+ * each side is one number, written in two ways. Without groups the specimen
+ * ids are 0-based rows.
  */
 export function nextReferenceSample(...args) {
   const run = async (xCal, yCal, xPool, predictedPool, options = {}) => {
@@ -21311,7 +21359,7 @@ export function nextReferenceSample(...args) {
     if (cal.cols !== pool.cols) throw selectionError("patworks:modelSelection:ReferenceWidth", "Calibration and pool predictors must have the same width.");
     const y = numericVector(yCal, "yCal");
     const predicted = numericVector(predictedPool, "predictedPool");
-    const [calibrationGroups, poolGroups] = labelsTogether([[xCal, options.calibrationGroups, "calibrationGroups"], [xPool, options.poolGroups, "poolGroups"]]);
+    const { labels: [calibrationGroups, poolGroups], warnings } = labelsTogether([[xCal, options.calibrationGroups, "calibrationGroups", "calibration"], [xPool, options.poolGroups, "poolGroups", "pool"]], (why) => selectionError("patworks:modelSelection:ReferenceOverlap", `A specimen cannot appear in both calibration and candidate pools: ${why}`));
     const groupsGiven = [calibrationGroups, poolGroups].map((g) => g !== undefined && g !== null && Array.from(g).length > 0);
     if (groupsGiven[0] !== groupsGiven[1]) throw selectionError("patworks:modelSelection:ReferenceGroups", "Supply specimen IDs for both the calibration and candidate rows.");
     const grouped = groupsGiven[0];
@@ -21325,8 +21373,8 @@ export function nextReferenceSample(...args) {
       const textual = (kind) => kind === "string";
       if (textual(c.kind) !== textual(q.kind)) throw selectionError("patworks:modelSelection:ReferenceGroups", "Use numeric IDs or text IDs for both populations.");
       if (q.labels.some((id) => c.labels.includes(id))) throw selectionError("patworks:modelSelection:ReferenceOverlap", "A specimen cannot appear in both calibration and candidate pools.");
-      calIds = c.labels;
-      poolIds = q.labels;
+      calIds = idsGiven(options.calibrationGroups, c.labels);
+      poolIds = idsGiven(options.poolGroups, q.labels);
       calCodes = c.codes;
       poolCodes = q.codes;
     }
@@ -21346,7 +21394,7 @@ export function nextReferenceSample(...args) {
       predictorDistance: r.predictorDistance,
       responseDistance: r.responseDistance,
     }));
-    return { rows: out.rows, ranking, selectedId: ranking[0]?.specimenId ?? null, topTieCount: out.topTieCount, method, grouped };
+    return { rows: out.rows, ranking, selectedId: ranking[0]?.specimenId ?? null, topTieCount: out.topTieCount, method, grouped, ...(warnings.length ? { warnings } : {}) };
   };
   return viaExtras(run, this, args);
 }

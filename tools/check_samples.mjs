@@ -539,11 +539,16 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   same("stack(): whole numbers beside 10.0 are that entry, in any order", [[first, whole], [whole, first], [first, typedDoses]].map((parts) => stack(parts).withGroups("Dose").groupNames()), Array(3).fill(["10.0", "12.5", "20.0", "50"]));
   same("... which needs no note", [stack([first, whole]), stack([first, second]), stack([whole, other])].map((d) => d.source.notes), [undefined, undefined, undefined]);
   same("... where the others write it in two ways, the plain one", stack([doses("a", ["10.0", "10", "12.5"]), typedDoses]).column("Dose").text(9), "10");
+  const unknownLots = new pw.Dataset({ ...twins.take([0, 1]), ids: ["x", "y"], samples: [{ name: "Lot", values: [1.2, 1.3] }] });
+  const lostNames = stack([twins.withoutSamples("Op"), unknownLots]);
+  same("... numbers with decimals that do not say how they were written: 1.10 is 1.1 then, and that is said", [lostNames.withGroups("Lot").groupNames(), lostNames.source.notes], [["1.1", "1.2", "1.3"], ['Lot no longer knows how its numbers were written ("1.10" is 1.1), because one of the datasets has decimals and does not say how they were written. If they are labels, make them the groups of each dataset before stacking, with withGroups().']]);
+  same("... that way 1.10 is kept, and where nothing is lost nothing is said", [stack([twins.withGroups("Lot"), unknownLots.withGroups("Lot")]), stack([twins.take([0, 4]), unknownLots])].map((d) => [d.groups, d.source.notes]), [[["1.1", "1.10", "1.1", "1.10", "1.2", "1.2", "1.2", "1.3"], undefined], [null, undefined]]);
   const twoWays = [first, doses("e", ["10", "15.5"])];
   check("... one number that two files write in two ways is said", [stack(twoWays).source.notes].every((notes) => notes?.length === 1 && /^Dose is read as numbers, so "10\.0" and "10" are one entry for where\(\) and sortBy\(\), but two as groups/.test(notes[0])), said(stack(twoWays).source.notes));
   const stackedGroups = (...parts) => stack(parts).source.notes;
   const inTwoWays = (a, b) => [`The groups (Dose) "${a}" and "${b}" are one number, written in two ways, and stay two groups; if they are one, write them alike in the files.`];
   same("... as the groups too: known on both sides or on one, and a decimal comma beside withGroups()", [stackedGroups(...twoWays.map((d) => d.withGroups("Dose"))), stackedGroups(grouped[0], whole.withGroups("Dose")), stackedGroups(...[{ group: "Dose" }, {}].map((more, k) => fromTable(`SampleID;Dose;1;2\nr${k};1,10;0,5;1\n`, more)).map((d, k) => (k ? d.withGroups("Dose") : d)))], [inTwoWays("10.0", "10"), inTwoWays("10.0", "10"), inTwoWays("1,10", "1.10")]);
+  same("... not of codes too long for a number to tell apart", stackedGroups(...["12345678901234567", "12345678901234568"].map((lot, k) => made([[1, 2]], { ids: [`n${k}`], groups: [lot], groupName: "Lot" }))), undefined);
   same("... not of groups that agree, that are names, or that one of the two tells apart", [stackedGroups(...grouped), stackedGroups(...["R1", "R2"].map((lot, k) => made([[1, 2]], { ids: [`n${k}`], groups: [lot], groupName: "Lot" }))), stackedGroups(twins.withGroups("Lot"), fromTable("SampleID,Lot,Op,1,2,3\nz,1.10,k,1,2,3\n").withGroups("Lot"))], [undefined, undefined, undefined]);
   for (const [what, groups, a, b] of [["written alike", "Dose", first, second], ["10.0 and 10", "Dose", first, whole], ["10 and 10.0", "Dose", whole, first], ["as the groups", true, grouped[0], whole.withGroups("Dose")], ["the groups by name", "Dose", grouped[0], typedDoses]])
     await refusedLater(`splitConformal(): a dose in training and calibration, ${what}`, () => pw.splitConformal(oneLV(), { groups }).fitCalibration(a, b), "GROUP_LEAKAGE", "disjoint");
@@ -555,7 +560,41 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
   same("nextReferenceSample(): bottles 1.1 and 3.0, or 3", [(await next(bottles("c", ["3.0", "4.0", "5.0"]))).selectedId, (await next(bottles("c", ["3", "4", "5"]))).selectedId], ["3.0", "3"]);
   for (const pool of [["2.0", "4.0"], ["2", "4"]]) await refusedLater(`... bottle ${pool[0]} is in both`, () => next(bottles("c", pool)), "INVALID_LABELS", "cannot appear in both");
   await refusedLater("... text and numbers are still refused", () => next(bottles("c", ["3", "4"]), { calibrationGroups: ["w", "x", "y", "z"] }), "INVALID_LABELS", "Use numeric IDs or text IDs");
+  // Both sides know how their numbers were written, and wrote one of them in two ways.
+  const decimals = doses("f", ["10", "15.5", "20"]);
+  for (const [what, groups, a, b] of [["by name", "Dose", first, decimals], ["as the groups", true, first.withGroups("Dose"), decimals.withGroups("Dose")], ["groups by name", "Dose", first.withGroups("Dose"), decimals]])
+    await refusedLater(`splitConformal(): the dose 10.0 in training, 10 in calibration, both files with decimals, ${what}`, () => pw.splitConformal(oneLV(), { groups }).fitCalibration(a, b), "GROUP_LEAKAGE", "disjoint", '"10.0" (training) and "10" (calibration) are one number');
+  await refusedLater("nextReferenceSample(): the same", () => next(bottles("c", ["2", "7.5"])), "INVALID_LABELS", "cannot appear in both", '"2.0" (calibration) and "2" (pool) are one number');
+  const kernel = (a, b, more) => pw.kernelTwoSampleTest(a, b, { referenceSpecimenIds: "Dose", newSpecimenIds: "Dose", numPermutations: 0, ...more });
+  await refusedLater("kernelTwoSampleTest(): the same", () => kernel(first, decimals), "INVALID_LABELS", "occurs in both populations", '"10.0" (reference) and "10" (new) are one number');
+  // 1.1 and 1.10 are one number too, until both sides say that they are labels.
+  const lotSides = [doses("a", ["1.1", "1.2"]), doses("c", ["1.10", "1.3"])];
+  const lotGroups = lotSides.map((d) => d.withGroups("Dose"));
+  await refusedLater("numbers 1.1 and 1.10 on two sides are refused, with the way out", () => kernel(...lotSides), "INVALID_LABELS", '"1.1" (reference) and "1.10" (new)', "withGroups()");
+  const taken = await pw.splitConformal(oneLV(), { groups: true }).fitCalibration(...lotGroups);
+  const lotNumber = (d) => d.ids.map((_, i) => Math.floor(i / 3));
+  const warned = [taken.warnings, (await kernel(...lotGroups)).warnings, (await pw.nextReferenceSample(lotGroups[0], lotNumber(lotGroups[0]), lotGroups[1], lotNumber(lotGroups[1]), { calibrationGroups: "Dose", poolGroups: "Dose" })).warnings];
+  taken.dispose();
+  same("... as the groups of both they are two lots, and that is a warning", warned, [["training", "calibration"], ["reference", "new"], ["calibration", "pool"]].map(([a, b]) => [`"1.1" (${a}) and "1.10" (${b}) are one number, written in two ways, and count as two labels; if they are one, write them alike in the files.`]));
+  const alone = await pw.splitConformal(oneLV(), { groups: true }).fitCalibration(...[["a", ["10.0", "12.5"]], ["c", ["10", "30"]]].map(([id, list]) => doses(id, list, { samples: false, group: "Dose" })));
+  check("... groups without a column of numbers beside them: 10.0 and 10 are a warning", alone.warnings.length === 1 && alone.warnings[0].startsWith('"10.0" (training) and "10" (calibration) are one number'), said(alone.warnings));
+  alone.dispose();
+  same("... which is not there otherwise", ["warnings" in (await kernel(first, other)), "warnings" in (await next(bottles("c", ["3.0"])))], [false, false]);
+  // A list of numbers does not know how they were written.
+  const listed = (calibrationGroups, pool) => next(bottles("c", pool), { calibrationGroups });
+  same("a list of numbers beside a column: written 3.0 and 4.0, or 3 and 4", [(await listed([1, 2, 6, 7], ["3.0", "4.0", "5.0"])).selectedId, (await listed([1, 2, 6, 7], ["3", "4", "5"])).selectedId], ["3.0", 3]);
+  same("... and gives its own numbers back", [await next(bottles("c", ["3.0", "4.0"]), { poolGroups: [3, 4] }), await kernel(first, other, { newSpecimenIds: Array(6).fill(30).fill(40, 3) })].map((r) => r.ranking?.map((one) => one.specimenId) ?? r.newSpecimenIds), [[3, 4], ["30", "40"]]);
+  for (const pool of [["2.0", "4.0"], ["2", "4"]]) await refusedLater(`... 2 of the list is the bottle ${pool[0]}`, () => listed([1, 2, 6, 7], pool), "INVALID_LABELS", "cannot appear in both");
   await refusedLater("kernelTwoSampleTest(): a specimen in both", () => pw.kernelTwoSampleTest(first, whole, { referenceSpecimenIds: "Dose", newSpecimenIds: "Dose", numPermutations: 0 }), "INVALID_LABELS", "occurs in both populations (10.0)");
+  // Groups drawn from one seed: a column of plain whole numbers goes by value, one written 2.0 by its names, as groups do.
+  const drawn = async (point, name) => {
+    seed = 5;
+    const d = doses("g", ["2", "10", "5", "30", "7", "11"].map((dose) => dose + point));
+    const { loadings } = await pw.bootstrapPLS(oneLV(), name ? d : d.withGroups("Dose"), { resample: "groups", groups: name ? "Dose" : true, numBootstraps: 50, seed: 3 });
+    return Array.from(loadings.lower.values);
+  };
+  const [plainName, plainGroups, pointName, pointGroups] = [await drawn("", true), await drawn("", false), await drawn(".0", true), await drawn(".0", false)];
+  check("bootstrapPLS() by the name of a column: 2 and 10 go by value, 2.0 and 10.0 as withGroups() has them", said(plainName) !== said(plainGroups) && said(pointName) === said(pointGroups) && said(plainName) !== said(pointName), said([plainName, plainGroups, pointName, pointGroups]));
   // A number finds by value, also when the numbers are the groups or classes by now.
   const mixedDoses = fromTable("SampleID,Dose,1,2\ns1,20.5,1,2\ns2,30.0,1,3\ns3,30,2,2\ns4,20.50,2,5\n");
   same("where() with a number, before and after withGroups()", [mixedDoses, mixedDoses.withGroups("Dose"), new pw.Dataset({ ...mixedDoses, classes: mixedDoses.withGroups("Dose").groups, className: "Dose" })].map((d) => [d.where("Dose", 30).ids, d.where("Dose", [20.5, 7]).ids]), Array(3).fill([["s2", "s3"], ["s1", "s4"]]));
@@ -640,7 +679,17 @@ console.log("\nJoining, choosing, ordering and averaging rows\n");
     same(`times ${own.join(", ")} by ${there.join(", ")}: groups and a plain column, by columns, CSV text, groups and a table`, [runsOf(...own), plainRuns].map((d) => everyTable(there).map((table) => d.join(table, { key: "Run" }).column("B").values)), Array(2).fill(Array(4).fill(want)));
   }
   same("... words that a script gave for its times", made([[1, 2], [3, 4]]).withSamples([{ name: "Run", type: "time", values: [0, 1000], text: ["start", "later"], zone: "none" }]).join({ columns: [{ name: "Run", values: ["later", "1970-01-01"] }, { name: "B", values: ["x", "y"] }] }, { key: "Run" }).column("B").values, ["y", "x"]);
-  same("... classes that are numbers are compared as they are written too", new pw.Dataset({ ...made([[1, 2], [3, 4]]), classes: [2, 3], className: "Run" }).join("Run,B\n2.0,x\n3,y\n", { key: "Run" }).column("B").values, [null, "y"]);
+  // Labels made of numbers: 10.0 is 10, in a table that writes it so; 1.10 is not 1.1, which may be another lot.
+  const doseTables = (cells) => [`Dose,B\n${cells.map((cell, i) => `${cell},b${i}`).join("\n")}\n`, { columns: [{ name: "Dose", values: cells.map(Number) }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }, pw.datasets.fromTable(`SampleID,Dose,B,1,2\n${cells.map((cell, i) => `t${i},${cell},b${i},1,2`).join("\n")}\n`)];
+  const byDoses = (cells) => pw.datasets.fromTable(`SampleID,Dose,1,2\n${cells.map((cell, i) => `d${i},${cell},1,2`).join("\n")}\n`).withGroups("Dose");
+  const joinedDoses = (own, there) => doseTables(there).map((table) => byDoses(own).join(table, { key: "Dose" })).map((d) => [d.column("B").values, d.source.notes]);
+  same("join() after withGroups(): the dose 10.0 finds 10, in CSV text, columns and a dataset", joinedDoses(["10.0", "20.0", "30.0"], ["10", "20", "30"]), Array(3).fill([["b0", "b1", "b2"], undefined]));
+  same("... beside a dose with decimals too, on both sides", joinedDoses(["10.0", "12.5", "20.0"], ["10", "12.5", "20"]).map(([values]) => values), Array(3).fill(["b0", "b1", "b2"]));
+  same("... and 10 finds 10.0, also where the table is grouped by it", [byDoses(["10", "20"]).join(doseTables(["20.0", "10.0"])[0], { key: "Dose" }), pw.datasets.fromTable("SampleID,Dose,1,2\na,10,1,2\nb,20,1,3\n").join(byDoses(["20.0", "10.0"]).withSamples([{ name: "B", values: ["b0", "b1"] }]), { key: "Dose" })].map((d) => d.column("B").values), Array(2).fill(["b1", "b0"]));
+  same("... the ids that average() makes of it as well, on either side", [byDoses(["10.0", "20.0", "10.0"]).average({ by: "Dose" }).join("id,B\n20,x\n10,y\n").column("B").values, made([[1, 2], [3, 4]], { ids: ["20", "10"] }).join(byDoses(["10.0", "20.0"]).withSamples([{ name: "B", values: ["y", "x"] }]).average({ by: "Dose" })).column("B").values], [["y", "x"], ["x", "y"]]);
+  same("... where one side has 10.0 and 10, both stay as they are written", [[["10.0", "10", "20.5"], ["10"]], [["10.0", "20.5"], ["10.00", "10"]]].map(([own, there]) => byDoses(own).join(doseTables(there)[0], { key: "Dose" }).column("B").values), [[null, "b0", null], [null, null]]);
+  same("... 1.10 and 1.1 are not matched, and that is said", byDoses(["1.10", "1.2"]).join("Dose,B\n1.1,x\n1.2,y\n", { key: "Dose" }).source.notes, ['Dose "1.10" here and "1.1" in the table are one number, written in two ways. As labels they are not matched: if they are one, join before withGroups(), or write them alike.', "1 of 2 rows are not in the table joined by Dose (d0)."]);
+  same("... classes that are numbers are compared in the same way", new pw.Dataset({ ...made([[1, 2], [3, 4]]), classes: [2, 3], className: "Run" }).join("Run,B\n2.0,x\n3,y\n", { key: "Run" }).column("B").values, ["x", "y"]);
   refused("... one moment written twice in the table", () => runsOf("2026-01-31T14:05").join({ columns: [{ name: "Run", values: ["2026-01-31 14:05", "2026-01-31T14:05"] }, { name: "B", values: [1, 2] }] }, { key: "Run" }), "DUPLICATE_KEY", '"2026-01-31 14:05" and "2026-01-31T14:05", which are one key, in Run (rows 1 and 2)');
   refused("... one number written twice", () => made([[1, 2]], { samples: [{ name: "K", values: [1] }] }).join("K,B\n2,x\n1,y\n1.0,z\n", { key: "K" }), "DUPLICATE_KEY", '"1" and "1.0", which are one key, in K (rows 2 and 3 below the header)');
   same("... missing entries of a CSV text match nothing, but an id may be NA", [five.join("Code,B\nNA,1\nNA,2\n7,3\n", { key: "Code" }).column("B").values, made([[1, 2], [3, 4]], { ids: ["NA", "K"] }).join("id,B\nK,1\nNA,2\n").column("B").values], [[NaN, 3, NaN, NaN, 3], [2, 1]]);
@@ -700,22 +749,22 @@ console.log("\nThe keys of join(), drawn at random against a model of the rule\n
   const table = (cells, more, marks) => pw.datasets.fromTable(`SampleID,Key${marks ? ",B" : ""},1,2\n${cells.map((cell, i) => `r${i},${cell}${marks ? `,b${i}` : ""},1,2`).join("\n")}\n`, more);
   const withMarks = (d, cells) => d.withSamples([{ name: "B", values: cells.map((_, i) => `b${i}`) }]);
   const blank = (cells) => made(cells.map((_, i) => [i, i]));
-  /** Ways to hold a column in a dataset: what the model is told ({ type, label, cells as they are written }) and the dataset; null where a way cannot hold it. */
+  /** Ways to hold a column in a dataset: what the model is told ({ type, label, numbers: is there a column of numbers behind it, cells as they are written }) and the dataset; null where a way cannot hold it. */
   const HELD = {
-    "read by fromTable": (cells) => ({ type: kindOf(cells), cells, make: () => table(cells, {}) }),
+    "read by fromTable": (cells) => ({ type: kindOf(cells), numbers: kindOf(cells) === "number", cells, make: () => table(cells, {}) }),
     "text of a script": (cells) => ({ type: "text", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "text", values: cells.map((cell) => cell || null) }]) }),
-    "numbers of a script": (cells) => (kindOf(cells) === "number" ? { type: "number", cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => blank(cells).withSamples([{ name: "Key", type: "number", values: cells.map((cell) => (cell === "" ? NaN : Number(cell))) }]) } : null),
+    "numbers of a script": (cells) => (kindOf(cells) === "number" ? { type: "number", numbers: true, cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => blank(cells).withSamples([{ name: "Key", type: "number", values: cells.map((cell) => (cell === "" ? NaN : Number(cell))) }]) } : null),
     "times of a script": (cells) => (asTime(cells) === "time" ? { type: "time", cells, make: () => blank(cells).withSamples([{ name: "Key", type: "time", values: cells }]) } : null),
-    "groups read by fromTable": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, cells, make: () => table(cells, { group: "Key" }) }),
+    "groups read by fromTable": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, numbers: kindOf(cells) === "number", cells, make: () => table(cells, { group: "Key" }) }),
     "groups of a script": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, cells, make: () => new pw.Dataset({ ...blank(cells), groups: cells, groupName: "Key" }) }),
     "classes of text": (cells) => (cells.includes("") ? null : { type: asTime(cells), label: true, cells, make: () => new pw.Dataset({ ...blank(cells), classes: cells, className: "Key" }) }),
-    "classes of whole numbers": (cells) => (cells.every((cell) => /^[1-9]\d*$/.test(cell)) ? { type: "number", label: true, cells, make: () => new pw.Dataset({ ...blank(cells), classes: cells.map(Number), className: "Key" }) } : null),
+    "classes of whole numbers": (cells) => (cells.every((cell) => /^[1-9]\d*$/.test(cell)) ? { type: "number", label: true, numbers: true, cells, make: () => new pw.Dataset({ ...blank(cells), classes: cells.map(Number), className: "Key" }) } : null),
   };
   const GIVEN = {
     ...Object.fromEntries(Object.entries(HELD).map(([name, hold]) => [`a dataset (${name})`, (cells) => { const held = hold(cells); return held && { ...held, make: () => withMarks(held.make(), cells) }; }])),
     "{ columns } of text": (cells) => ({ type: "text", cells, make: () => ({ columns: [{ name: "Key", values: cells }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }) }),
-    "{ columns } of numbers": (cells) => (kindOf(cells) === "number" ? { type: "number", cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => ({ columns: [{ name: "Key", values: cells.map((cell) => (cell === "" ? null : Number(cell))) }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }) } : null),
-    "CSV text": (cells) => ({ type: kindOf(cells), cells, make: () => `Key,B\n${cells.map((cell, i) => `${cell},b${i}`).join("\n")}\n` }),
+    "{ columns } of numbers": (cells) => (kindOf(cells) === "number" ? { type: "number", numbers: true, cells: cells.map((cell) => (cell === "" ? "" : String(Number(cell)))), make: () => ({ columns: [{ name: "Key", values: cells.map((cell) => (cell === "" ? null : Number(cell))) }, { name: "B", values: cells.map((_, i) => `b${i}`) }] }) } : null),
+    "CSV text": (cells) => ({ type: kindOf(cells), numbers: kindOf(cells) === "number", cells, make: () => `Key,B\n${cells.map((cell, i) => `${cell},b${i}`).join("\n")}\n` }),
   };
   /** The rule: whether two entries are one. */
   const alike = (a, b, x, y) => {
@@ -724,9 +773,11 @@ console.log("\nThe keys of join(), drawn at random against a model of the rule\n
     if (x.normalize("NFC") === y.normalize("NFC")) return true;
     return [a.type, b.type].includes("time") && ![a.type, b.type].includes("number") && moment(x) !== null && moment(x) === moment(y);
   };
+  /** ... and a whole number that both sides have is one entry too, where each writes it in one way only. */
+  const wholeAlike = (a, b, x, y) => a.numbers && b.numbers && x !== "" && y !== "" && Number.isInteger(Number(x)) && Number(x) === Number(y) && [a, b].every(({ cells }) => new Set(cells.filter((cell) => cell !== "" && Number(cell) === Number(x))).size === 1);
   const tried = new Map();
   const wrong = [];
-  const seen = { matched: 0, none: 0, refused: 0 };
+  const seen = { matched: 0, none: 0, refused: 0, whole: 0 };
   const names = Object.keys(POOLS);
   for (let round = 0; round < 12000; round++) {
     const mine = names[draw(names.length)];
@@ -739,7 +790,12 @@ console.log("\nThe keys of join(), drawn at random against a model of the rule\n
     const pair = `${ownWay} by ${thereWay}`;
     tried.set(pair, (tried.get(pair) ?? 0) + 1);
     const twice = there.cells.some((x, i) => there.cells.some((y, j) => j < i && alike(own, there, x, y)));
-    const places = own.cells.map((x) => there.cells.findIndex((y) => alike(own, there, x, y)));
+    const places = own.cells.map((x) => {
+      const written = there.cells.findIndex((y) => alike(own, there, x, y));
+      const place = written >= 0 ? written : there.cells.findIndex((y) => wholeAlike(own, there, x, y));
+      if (written < 0 && place >= 0 && !twice) seen.whole++;
+      return place;
+    });
     const lost = places.filter((k) => k < 0).length;
     const want = twice ? "DUPLICATE_KEY" : { B: places.map((k) => (k < 0 ? null : `b${k}`)), lost };
     let got;
@@ -754,7 +810,7 @@ console.log("\nThe keys of join(), drawn at random against a model of the rule\n
     if (said(got) !== said(want)) wrong.push(`${pair}: ${said(own.cells)} by ${said(there.cells)}: got ${said(got)}, want ${said(want)}`);
   }
   check(`every row gets the entry that the rule says, in ${[...tried.values()].reduce((a, b) => a + b, 0)} joins`, !wrong.length, `${wrong.length} wrong:\n         ${wrong.slice(0, 8).join("\n         ")}`);
-  check(`... every way to hold a key (${Object.keys(HELD).length}) by every table (${Object.keys(GIVEN).length}), with matches, rows without one and keys twice`, tried.size === Object.keys(HELD).length * Object.keys(GIVEN).length && Math.min(seen.matched, seen.none, seen.refused) > 500, said([tried.size, seen]));
+  check(`... every way to hold a key (${Object.keys(HELD).length}) by every table (${Object.keys(GIVEN).length}), with matches, rows without one and keys twice`, tried.size === Object.keys(HELD).length * Object.keys(GIVEN).length && Math.min(seen.matched, seen.none, seen.refused) > 500 && seen.whole > 10, said([tried.size, seen]));
 }
 
 console.log("\nA plan of what to leave out: pw.curation()\n");

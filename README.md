@@ -5191,15 +5191,29 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **One number, written in two ways** in two files (`10.0` and `10`). `stack`
   says so in `source.notes`, as reading does within a file: one entry for
   `where` and `sortBy`, two groups. A side that does not know how its numbers
-  were written, or has only plain whole numbers, takes the words of the other:
-  in `stack`, in `splitConformal`, `nextReferenceSample` and
-  `kernelTwoSampleTest` 10 is then the entry `10.0`. Groups that are made
-  already keep their names in `stack`, which says when two of them are one
-  number (`1,10` beside `1.10` too): stack first, then `withGroups`. `groupCenterStep()`
-  compares names: a model of `10.0` refuses a row of the group `10`.
-  Groups are text, so `bootstrapPLS` and other methods that go through them in
-  order take `"10"` before `"2"`; the name of a column of whole numbers goes
-  by value, and the same seed then draws other rows.
+  were written, or has only plain whole numbers, takes the words of the other,
+  so that 10 is then the entry `10.0`. In `stack` only whole numbers can: where
+  the numbers of a script or a workbook have decimals, the column loses how
+  the other files wrote it (`1.10` is then 1.1, one group with `1.1`), and
+  `source.notes` says so; make the groups before stacking there. Groups that
+  are made already keep their names in `stack`, which says when two of them are
+  one number (`1,10` beside `1.10` too). `groupCenterStep()` compares names: a
+  model of `10.0` refuses a row of the group `10`.
+- **One label on both sides**: `splitConformal`, `nextReferenceSample` and
+  `kernelTwoSampleTest` refuse a group or specimen that both datasets have, and
+  compare numbers by value for it: `10.0` in one and `10` in the other are
+  refused, naming both, and a list of numbers is compared with a column in the
+  same way. Lots 1.1 and 1.10 may be two: where the column is the groups or
+  classes of both datasets they count as two, and `warnings` of the result
+  names them; otherwise they are refused as well. Groups that `fromCSV` read
+  with `{ group }` have no column of numbers beside them, so there `10.0` and
+  `10` are a warning too.
+- **Order of the groups.** Groups are text, so `bootstrapPLS` and other methods
+  that go through them in order take `"10"` before `"2"`. The name of a column
+  of plain whole numbers (`2`, `10`) goes by value, so that the same seed draws
+  other rows than after `withGroups`. A column written `2.0`, `10.0` gives its
+  names, which are text and go in that order too: other draws from the same
+  seed, and so other limits, than for the same data written `2`, `10`.
 - **Rows that belong together** and lie on both sides of a split are said in
   `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
   entry of a column that the pipeline itself names (`groupField` of the
@@ -5251,10 +5265,14 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   text. Two columns of numbers match by value. All else matches as it is
   written (`"1.10"` is not `"1.1"`), groups and classes always: lots that are
   to be told apart as `1.1` and `1.10` are the groups in at least one of the
-  two. `source.notes` says when they are text on one side and numbers on the
-  other. Rows without a match get missing entries, and `source.notes` names
-  them. A key twice in the table is `DUPLICATE_KEY`, naming the two rows and
-  how each is written.
+  two. Only a whole number also matches by value when both sides are columns of
+  numbers, or groups, classes or averaged ids made of one: the group `10.0`
+  finds 10 in the table, unless one side has both. `source.notes` says when
+  labels are text on one side and numbers on the other, and when an entry is
+  not matched because the table writes the same number in another way. Rows
+  without a match get missing entries, and `source.notes` names them. A key
+  twice in the table is `DUPLICATE_KEY`, naming the two rows and how each is
+  written.
 - **`data.where("Operator", "Ann")`** gives the rows with that entry, with one
   of a list, or for which a function `(value, { id, position, text })` is true:
   `where("Lot", (_, { text }) => text === "1.10")` tells `1.10` from `1.1`.

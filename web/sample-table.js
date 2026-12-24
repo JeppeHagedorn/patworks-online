@@ -272,7 +272,10 @@ export function withoutColumns(table, names) {
  * column when it is the groups or classes of a dataset (`label`). Two columns
  * of times are compared by the moment, and so are times with the entries of a
  * text that are times; two columns of numbers by value, unless one is groups
- * or classes; all else as it is written. A missing entry matches nothing.
+ * or classes; all else as it is written. But labels that were made of numbers
+ * (`numbers`: that column) also match a whole number by value ("10.0" and 10),
+ * where no two entries of a side are that number: 1.10 and 1.1 may be two
+ * lots, 10.0 and 10 are not. A missing entry matches nothing.
  * Gives { table (null without other columns), lost (the ids without a match),
  * notes }.
  */
@@ -333,14 +336,34 @@ export function joined(given, key, own, ids, theirs = null) {
   }
   // The same text always matches, also of times that a script gave other words for.
   if (byMoment) for (let i = 0; i < rows; i++) if (written(there, i) !== "" && !at.has(written(there, i))) at.set(written(there, i), i);
-  const positions = ids.map((_, i) => at.get(entry(own, i)) ?? (byMoment ? at.get(written(own, i)) : undefined) ?? -1);
+  // The rows by the number behind their entry and by how it is written, where a side has numbers.
+  // (Ids are text; beside ids that were made of numbers, "10" is one.)
+  const plain = (value) => (/^-?[1-9]\d{0,14}$|^0$/.test(value) ? Number(value) : NaN);
+  const [sizes, theirNumbers] = [[own, there], [there, own]].map(([column, other]) => column.numbers?.values ?? (column.type === "number" ? column.values : wanted === "id" && other.numbers ? column.values.map(plain) : []));
+  const [here, inTable] = [sizes, theirNumbers].map((numbers, side) => {
+    const column = [own, there][side];
+    const named = new Map(); // number: its names, each with its first row
+    numbers.forEach((v, i) => {
+      if (isMissing(v)) return;
+      if (!named.has(v)) named.set(v, new Map());
+      if (!named.get(v).has(written(column, i))) named.get(v).set(written(column, i), i);
+    });
+    return named;
+  });
+  const whole = (v) => (Number.isInteger(v) && here.get(v).size === 1 && inTable.get(v)?.size === 1 ? [...inTable.get(v).values()][0] : undefined);
+  const positions = ids.map((_, i) => at.get(entry(own, i)) ?? (byMoment ? at.get(written(own, i)) : undefined) ?? whole(sizes[i]) ?? -1);
   const others = names.flatMap((_, j) => (j === places[0] ? [] : [j]));
   const table = others.length ? sampleTable(read(others), all).take(positions, ids) : null;
   // Labels on one side, numbers on the other, which have lost how they were written.
   const lossy = (column) => column.type === "number" && !column.label && !column.cells && !column.text;
-  const coded = (column) => (column.type === "text" || column.label) && column.values.some((value) => /^\s*(\d+[.,]\d+|0\d+)\s*$/.test(value ?? ""));
-  const [here, inTable] = lossy(there) && coded(own) ? ["text", "numbers"] : lossy(own) && coded(there) ? ["numbers", "text"] : [];
-  if (here) notes = [...notes, `${own.name} is ${here} here and ${inTable} in the table, where 1.10 is 1.1: if these are labels, make them the groups on both sides, or text.`];
+  const coded = (column) => (column.type === "text" || column.label) && column.values.some((value, i) => /^\s*(\d+[.,]\d+|0\d+)\s*$/.test(value ?? "") && !Number.isInteger(column.numbers?.values[i]));
+  const kinds = lossy(there) && coded(own) ? ["text", "numbers"] : lossy(own) && coded(there) ? ["numbers", "text"] : null;
+  if (kinds) notes = [...notes, `${own.name} is ${kinds[0]} here and ${kinds[1]} in the table, where 1.10 is 1.1: if these are labels, make them the groups on both sides, or text.`];
+  else {
+    // One number under two names, which neither side tells apart.
+    const twice = positions.findIndex((row, i) => row < 0 && inTable.has(sizes[i]) && ![...inTable.get(sizes[i]).keys()].some((name) => here.get(sizes[i]).has(name)));
+    if (twice >= 0) notes = [...notes, `${own.name} "${written(own, twice)}" here and "${[...inTable.get(sizes[twice]).keys()][0]}" in the table are one number, written in two ways. As labels they are not matched: if they are one, join before withGroups(), or write them alike.`];
+  }
   return { table, lost: ids.filter((_, i) => positions[i] < 0), notes };
 }
 
@@ -352,7 +375,8 @@ export function joined(given, key, own, ids, theirs = null) {
  * all); otherwise, and for times with and without a zone, it becomes text.
  * Whole numbers that do not know how they were written take the words of the
  * other datasets for them. Gives { table, notes }: the columns in which one
- * number is written in two ways, but not that of the groups (`groupName`).
+ * number is written in two ways, or that lost how their numbers were written,
+ * but not that of the groups (`groupName`).
  */
 export function stackTables(parts, ids, groupName) {
   const names = [...new Set(parts.flatMap(({ table }) => table?.names ?? []))];
@@ -379,6 +403,12 @@ export function stackTables(parts, ids, groupName) {
     }
     return frozenColumn({ name, type, unit: units[0] ?? "", values, text, zone });
   });
-  const notes = columns.flatMap(({ name, type, values, text }) => (type === "number" && text && name !== groupName && numberTwice(name, values, text)) || []);
+  const notes = columns.flatMap(({ name, type, values, text }) => {
+    if (type !== "number" || name === groupName) return [];
+    if (text) return numberTwice(name, values, text) ?? [];
+    const known = parts.flatMap(({ table }) => table?.columns.filter((column) => column.name === name && column.text) ?? []);
+    const lost = known.flatMap((column) => column.text.filter((entry, i) => !isMissing(column.values[i]) && entry !== String(column.values[i])));
+    return lost.length ? [`${name} no longer knows how its numbers were written ("${lost[0]}" is ${Number(lost[0])}), because one of the datasets has decimals and does not say how they were written. If they are labels, make them the groups of each dataset before stacking, with withGroups().`] : [];
+  });
   return { table: new SampleTable(ids, columns), notes };
 }
