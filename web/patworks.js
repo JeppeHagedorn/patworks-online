@@ -25,7 +25,8 @@
 // the calling thread. Errors are PatworksError with a stable `code`.
 
 import init, * as engine from "./pkg/patworks_wasm.js";
-import { readSpectraCsv, readReferenceTable } from "./csv.js";
+import { freeName, readSpectraCsv, readReferenceTable } from "./csv.js";
+import { entryText, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
 import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
@@ -320,10 +321,14 @@ export class Dataset {
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
    * responseUnit, X (Float64Array, rows x axis.length), y (Float64Array),
    * ids, roles, sourceRows (arrays, one entry per row), source (provenance);
-   * optionally groups (one string per row: batch, run, lot) and groupName.
+   * optionally groups (one string per row: batch, run, lot) and groupName;
+   * samples: other columns about the rows, a list of { name, values, unit }
+   * or the samples of a dataset with the same rows (sample-table.js). A
+   * table made for other ids is left out: entries never move to other rows.
    */
   constructor(fields) {
-    Object.assign(this, fields);
+    const { samples, ...rest } = fields;
+    Object.assign(this, rest);
     this.groups ??= null;
     this.groupName ??= null;
     this.classes ??= null;
@@ -337,6 +342,9 @@ export class Dataset {
       throw new PatworksError("SHAPE_MISMATCH", `X has ${this.X.length} values for ${rows} rows of ${this.axis.length} variables.`);
     }
     if (new Set(this.ids).size !== rows) throw new PatworksError("DUPLICATE_ID", "Row ids must be unique.");
+    // An own field only when there is a table: other datasets keep their fields, their JSON and their copies.
+    const table = samplesCall(() => sampleTable(samples, this.ids));
+    if (table) this.samples = table;
     Object.freeze(this);
   }
 
@@ -410,7 +418,52 @@ export class Dataset {
       groups: this.groups ? positions.map((row) => this.groups[row]) : null,
       classes: this.classes ? positions.map((row) => this.classes[row]) : null,
       sourceRows: positions.map((row) => this.sourceRows[row]),
+      samples: this.samples?.take(positions),
     });
+  }
+
+  /**
+   * One column about the rows, by name: the groups or the classes (by
+   * groupName and className), a column of `samples` (its unit may be left
+   * out when only one column has that name), "id" or "role". Gives { name,
+   * type ("number", "text" or "time"), unit, values (missing: NaN, or null
+   * in text), text(i) (the entry of row i as text, "" when missing) }, and
+   * zone ("given" or "none") for times, whose values are milliseconds.
+   */
+  column(name) {
+    const found = findColumn(this, name);
+    return { name: found.name, type: found.type, unit: found.unit, values: found.values, ...(found.zone ? { zone: found.zone } : {}), text: (i) => entryText(found, i) };
+  }
+
+  /**
+   * A copy with more columns about the rows: a list of { name, values, unit,
+   * type }, one value per row (null, undefined and NaN are missing). Numbers
+   * and booleans give a number column, text a text column, dates a time
+   * column; { type: "time" } reads text such as "2026-01-31 14:05". A name
+   * that is there already is COLUMN_EXISTS, unless { replace: true }.
+   */
+  withSamples(columns, options = {}) {
+    onlyOptions("withSamples()", options, ["replace"], ["replace"]);
+    if (columns === null || typeof columns !== "object") throw new PatworksError("INVALID_OPTION", "withSamples needs a list of columns { name, values }.");
+    const added = samplesCall(() => sampleTable(columns, this.ids));
+    if (!added) {
+      if (!(Array.isArray(columns) ? columns : columns.columns).length) return this;
+      throw new PatworksError("SHAPE_MISMATCH", "These samples were made for other rows (their ids are not those of this dataset, in the same order).");
+    }
+    return addSamples(this, added, options.replace ?? false);
+  }
+
+  /** A copy without the columns called `names` (one name or a list) of `samples`; without any of them when no name is given. */
+  withoutSamples(names) {
+    if (names === undefined) return new Dataset({ ...this, samples: null });
+    const list = typeof names === "string" ? [names] : names;
+    if (!Array.isArray(list)) throw new PatworksError("INVALID_OPTION", "withoutSamples needs a column name or a list of names.");
+    const found = list.map((name) => {
+      const column = typeof name === "string" ? this.samples?.column(name) : null;
+      if (!column) throw new PatworksError("NO_COLUMN", `The samples of this dataset have no column ${shown(name)} (${this.samples ? this.samples.names.slice(0, 20).join(", ") : "it has no samples"}).`, { columns: this.samples?.names ?? [] });
+      return column.name;
+    });
+    return new Dataset({ ...this, samples: this.samples && withoutColumns(this.samples, found) });
   }
 
   /** The distinct groups in a stable order (natural sort), or [] without groups. */
@@ -498,6 +551,62 @@ export class Dataset {
     return new Dataset({ ...this, roles });
   }
 }
+// No information about the samples (writable, so that a field of that name can be set on a dataset).
+Object.defineProperty(Dataset.prototype, "samples", { value: null, writable: true });
+
+/** `run`, with an error of sample-table.js as a PatworksError. */
+function samplesCall(run) {
+  try {
+    return run();
+  } catch (error) {
+    throw error?.code ? new PatworksError(error.code, error.message, error.details) : error;
+  }
+}
+
+/** The groups and the classes of a dataset as columns, looked up before its table: a script may have changed them after reading. */
+function labelColumns(dataset) {
+  const { groups, classes } = dataset;
+  return [
+    ...(groups ? [{ name: dataset.groupName ?? "group", type: "text", unit: "", values: Object.freeze(groups.slice()) }] : []),
+    ...(classes ? [{ name: dataset.className ?? "class", type: typeof classes[0] === "number" ? "number" : "text", unit: "", values: Object.freeze(classes.slice()) }] : []),
+  ];
+}
+
+/** The column of a dataset called `name` (Dataset.column says where it looks), or NO_COLUMN. */
+function findColumn(dataset, name) {
+  if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
+  const key = name.normalize("NFC");
+  const labels = labelColumns(dataset).find((column) => column.name.normalize("NFC") === key);
+  if (labels) return labels;
+  const column = dataset.samples?.column(key);
+  if (column) return column;
+  if (key === "id" || key === "role") return { name: key, type: "text", unit: "", values: Object.freeze((key === "id" ? dataset.ids : dataset.roles).slice()) };
+  throw noColumn(dataset, name);
+}
+
+function noColumn(dataset, name) {
+  const columns = [...new Set(["id", "role", ...labelColumns(dataset).map((column) => column.name), ...(dataset.samples?.names ?? [])])];
+  const more = columns.length > 20 ? `, and ${columns.length - 20} more` : "";
+  return new PatworksError(
+    "NO_COLUMN",
+    `There is no column ${shown(name)}. The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and role() keep it, a new Dataset with other ids does not."}`,
+    { columns },
+  );
+}
+
+/** `dataset` with the columns of `added`, a table of its rows. `hint`: how to avoid a name that is there already. */
+function addSamples(dataset, added, replace, hint = "give { replace: true } to replace it") {
+  // The names of the groups and classes are looked up first: another column of that name would never be found.
+  for (const labels of labelColumns(dataset)) {
+    const column = added.columns.find((c) => c.name === labels.name.normalize("NFC"));
+    if (column && !labels.values.every((label, i) => String(label) === entryText(column, i))) {
+      throw new PatworksError("COLUMN_EXISTS", `The ${dataset.groups && labels.name === (dataset.groupName ?? "group") ? "groups" : "classes"} of this dataset are called "${labels.name}" and have other entries; give the new column another name.`, { column: labels.name });
+    }
+  }
+  const there = replace ? undefined : added.names.find((name) => dataset.samples?.names.includes(name));
+  if (there !== undefined) throw new PatworksError("COLUMN_EXISTS", `There is already a column "${there}"; ${hint}.`, { column: there });
+  return new Dataset({ ...dataset, samples: withColumns(dataset.samples, added) });
+}
 
 export const datasets = {
   /** Load a bundled study by name ("beer"). */
@@ -526,8 +635,11 @@ export const datasets = {
    * column per wavelength with the wavelength as its header. Comma, semicolon
    * (with decimal comma) or tab. Missing values (empty, NA) are kept as NaN;
    * fitting refuses them by row id. See csv.js for every rule.
+   * Other columns are refused, or left out when the response is named, unless
+   * they are kept as dataset.samples: options.samples lists their headers, or
+   * is true for every column that is not id, role, response, groups or classes.
    * options: { name, response, classes, group (the column of batches), ignore
-   *            (headers of columns not to read), layout ("rows", or "columns"
+   *            (headers of columns not to read), samples, layout ("rows", or "columns"
    *            for one spectrum per column), axisName, axisUnit, delimiter }
    */
   fromCSV(text, options = {}) {
@@ -540,7 +652,7 @@ export const datasets = {
       }
       throw new PatworksError("NO_TEXT", `fromCSV needs the text of a file; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : typeof text}.`);
     }
-    onlyOptions("fromCSV()", options, ["name", "response", "classes", "group", "ignore", "layout", "axisName", "axisUnit", "delimiter"]);
+    onlyOptions("fromCSV()", options, ["name", "response", "classes", "group", "ignore", "samples", "layout", "axisName", "axisUnit", "delimiter"]);
     try {
       return new Dataset(readSpectraCsv(text, options));
     } catch (error) {
@@ -583,7 +695,11 @@ export const datasets = {
    * names may differ: the first is kept unless options.axisName is given,
    * and all are in source.axisNames. Ids must stay unique (DUPLICATE_ID).
    * Every row keeps its record of the file it came from (source.spectra,
-   * through sourceRows). options: { name, axisName, groupName }
+   * through sourceRows). Class labels are kept when every dataset has them
+   * under one name and of one kind (text or whole numbers). The columns of
+   * `samples` are matched by name, missing where a dataset lacks one; a
+   * column that is of two types becomes text; two units are UNIT_MISMATCH.
+   * options: { name, axisName, groupName }
    */
   stack(list, options = {}) {
     return stackDatasets(list, options);
@@ -610,14 +726,23 @@ export const datasets = {
    * column their groups. Missing response cells (empty, NA) become NaN. A
    * response column that counts the rows is refused (AMBIGUOUS_RESPONSE),
    * and so is a spectra file (SPECTRA_NOT_TABLE). See csv.js.
+   * options.samples keeps other columns of the table with the spectra, as in
+   * fromCSV; a name that dataset.samples has already is COLUMN_EXISTS.
    * options: { name (the table's file name, for messages), response, classes, group,
-   *            delimiter }
+   *            samples, delimiter }
    */
   withReferences(dataset, text, options = {}) {
     return joinReferences(dataset, text, options);
   },
-  /** CSV text of a dataset in the layout fromCSV reads (numbers at full precision). */
-  toCSV(dataset) {
+  /**
+   * CSV text of a dataset in the layout fromCSV reads (numbers at full
+   * precision). { samples: true } writes the columns of dataset.samples
+   * after the role; one that would read as another column gets a new name
+   * ("Batch_1"). Read them back with fromCSV(text, { samples: [names] }).
+   */
+  toCSV(dataset, options = {}) {
+    if (typeof options === "number") options = {}; // list.map(pw.datasets.toCSV): the position in the list
+    onlyOptions("toCSV()", options, ["samples"], ["samples"]);
     const quote = (text) => (/[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
     // A unit goes in brackets; a name that itself ends in brackets gets an
     // empty unit, so that it reads back unchanged.
@@ -632,13 +757,25 @@ export const datasets = {
     const groupHeader = dataset.groups ? [dataset.groupName && /^(group|batch|run|lot)$/i.test(dataset.groupName) ? dataset.groupName : "group"] : [];
     // Class labels go in a column fromCSV reads as such (its name if it is one of class, classe, category, label).
     const classHeader = dataset.classes ? [dataset.className && /^(class|classe|category|label)$/i.test(dataset.className.trim()) ? dataset.className.trim() : "class"] : [];
-    const header = ["id", "role", ...groupHeader, ...classHeader, ...(response ? [response] : []), ...Array.from(dataset.axis, String)].map(quote).join(",");
+    const fixed = [...groupHeader, ...classHeader, ...(response ? [response] : [])];
+    const taken = new Set(["id", "role", ...fixed].map((name) => name.toLowerCase()));
+    // (The column the groups or the classes were read from is there already.)
+    const labels = labelColumns(dataset);
+    const again = (column) => fixed.includes(column.name) && labels.some(({ name, values }) => name === column.name && values.every((label, i) => String(label) === entryText(column, i)));
+    const samples = options.samples && dataset.samples ? dataset.samples.columns.filter((column) => !again(column)) : [];
+    const names = samples.map(({ name }) => name);
+    const sampleHeader = names.map((name) => {
+      // (A number as the header would be read as part of the spectrum.)
+      const clash = taken.has(name.toLowerCase()) || /^[+-]?[\d.,]+(e[+-]?\d+)?$/i.test(name);
+      return clash ? freeName(name, { has: (other) => taken.has(other.toLowerCase()) || names.includes(other) }) : name;
+    });
+    const header = ["id", "role", ...sampleHeader, ...fixed, ...Array.from(dataset.axis, String)].map(quote).join(",");
     const lines = [header];
     for (let i = 0; i < dataset.rows; i++) {
       const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
       const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
       const y = cell(dataset.y[i]);
-      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(entryText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
     }
     return lines.join("\n") + "\n";
   },
@@ -949,6 +1086,8 @@ function stackDatasets(list, options) {
     roles: list.flatMap((d) => d.roles),
     groups: first.groups ? list.flatMap((d) => d.groups) : null,
     groupName: first.groups ? (options.groupName ?? first.groupName) : null,
+    ...stackedClasses(list),
+    samples: samplesCall(() => stackTables(list.map((d) => ({ table: d.samples, rows: d.rows })), ids)),
     sourceRows,
     source: {
       format: [...new Set(sources.map((s) => s?.format ?? "dataset"))].join("+"),
@@ -958,6 +1097,13 @@ function stackDatasets(list, options) {
       spectra,
     },
   });
+}
+
+/** The class labels of stacked datasets, when all have them under one name and of one kind (as PATworks keeps its class column); otherwise none. */
+function stackedClasses(list) {
+  const kind = (d) => (d.classes?.length ? `${typeof d.classes[0]} ${d.className}` : null);
+  if (kind(list[0]) === null || list.some((d) => kind(d) !== kind(list[0]))) return {};
+  return { classes: list.flatMap((d) => d.classes), className: list[0].className };
 }
 
 /** "sample1.jdx" -> "sample1"; a name without an extension stays as it is. */
@@ -973,7 +1119,7 @@ function joinReferences(dataset, text, options) {
   }
   if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
   for (const key of Object.keys(options)) {
-    if (!["name", "response", "classes", "group", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, classes, group, delimiter.`);
+    if (!["name", "response", "classes", "group", "samples", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, classes, group, samples, delimiter.`);
   }
   checkImportOptions({ name: options.name });
   for (const key of ["response", "classes", "group"]) {
@@ -1080,7 +1226,7 @@ function joinReferences(dataset, text, options) {
   const matched = new Set(match);
   if (matched.size !== n) throw new PatworksError("INTERNAL", "withReferences gave one reference row to two spectra; please report this.");
   const ignored = table.ids.filter((_, r) => !matched.has(r));
-  return new Dataset({
+  const joined = new Dataset({
     ...dataset,
     responseName: table.responseName,
     responseUnit: table.responseUnit,
@@ -1102,9 +1248,13 @@ function joinReferences(dataset, text, options) {
         lines: match.map((r) => table.lines[r]),
         byFileName,
         ignored,
+        ...(table.notes?.length ? { notes: table.notes } : {}),
       },
     },
   });
+  // The columns of the table kept with { samples }, each with its spectrum.
+  const kept = table.samples ? samplesCall(() => sampleTable(table.samples, table.ids)) : null;
+  return kept ? addSamples(joined, kept.take(match, dataset.ids), false, `leave it out with { samples: [...] }, or take the old one away with withoutSamples()`) : joined;
 }
 
 // ------------------------------------------------------------------ steps
@@ -7870,7 +8020,7 @@ const augmenter = (op) => (options = {}) => new AugmenterTemplate(op, options);
  * default) followed by `copies` perturbed copies of every row, each copy
  * made by the augmenters in order (one template or a list; each fitted
  * once on `dataset`). Copy k of row "C1" is "C1~aug<k>" (idSuffix "~aug"),
- * with C1's reference value, role, class and group; without groups, rows
+ * with C1's reference value, role, class, group and samples; without groups, rows
  * are grouped by their original (groupName "origin") unless groupByOrigin
  * is false. source.augmentation records the augmenters (steps), the copies
  * and each row's original id (origins); an earlier record is kept in
@@ -7927,6 +8077,7 @@ async function augmentDataset(dataset, augmenters, options = {}) {
     groups,
     groupName: dataset.groups ? dataset.groupName : o.groupByOrigin ? "origin" : null,
     classes: repeat(dataset.classes),
+    samples: dataset.samples?.take(ids.map((_, i) => i % n), ids),
     source: {
       ...(dataset.source ?? {}),
       augmentation: {
@@ -12936,7 +13087,8 @@ export function bootstrapPCA(...args) {
 // rows through role(), select(), take(), window() and assignRoles(), and are
 // what a pw.plsda() pipeline fits and what evaluate() scores its
 // predictions against. fromCSV and withReferences read them from a class
-// column; stack() and the instrument-file importers do not carry them.
+// column, stack() keeps them when every dataset has them under one name; the
+// instrument-file importers do not carry them.
 
 /** Check a dataset's class labels (the Dataset constructor calls this). */
 function checkClasses(classes, rows) {
@@ -16488,7 +16640,7 @@ export function propagateSpectralUncertainty(...args) {
         for (let done = 0; done < copies[s]; ) {
           const m = Math.min(perBatch, copies[s] - done);
           const stacked = precisionCall("PROPAGATION_FAILED", () => plan.perturbed(s, m));
-          const batch = new Dataset({ ...dataset, X: stacked, y: new Float64Array(n * m).fill(NaN), ids: Array.from({ length: n * m }, (_, i) => `${dataset.ids[i % n]}#${Math.floor(i / n) + done + 1}`), roles: new Array(n * m).fill("test"), sourceRows: Array.from({ length: n * m }, (_, i) => i % n), groups: null, classes: null });
+          const batch = new Dataset({ ...dataset, X: stacked, y: new Float64Array(n * m).fill(NaN), ids: Array.from({ length: n * m }, (_, i) => `${dataset.ids[i % n]}#${Math.floor(i / n) + done + 1}`), roles: new Array(n * m).fill("test"), sourceRows: Array.from({ length: n * m }, (_, i) => i % n), groups: null, classes: null, samples: null });
           const values = await predictValues(batch);
           if (values.length !== n * m * q) throw pfail("patworks:validation:UnfittedModel", "The model must return one prediction row per spectrum.");
           draws.set(values, at);
@@ -23873,8 +24025,9 @@ Object.assign(datasets, {
    * options.response names; roles only from the column options.role names
    * (calibration or test; a Role column is otherwise a sample column, as in
    * PATworks); groups from the column options.group names. Every other column (options.metadata lists them)
-   * is kept per row in source.spectra[r].samples, as numbers when the whole
-   * column is numeric. PATworks' readTable; see table.js.
+   * is kept as a column of dataset.samples (number, text or time: csv.js
+   * says when), and per row in source.spectra[r].samples, as numbers when the
+   * whole column is numeric. PATworks' readTable; see table.js.
    * options: { name, spectra, sampleId, response, responseUnit, metadata,
    *            role, group, axisName, axisUnit, delimiter }
    */

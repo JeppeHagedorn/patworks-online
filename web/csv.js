@@ -31,6 +31,11 @@
 // guessed. Empty cells, NA and NaN are missing values (NaN): fitting refuses
 // them, naming the rows. Anything else that is not a number is an error with
 // its line and column.
+//
+// { samples } keeps other columns as information about the samples (the
+// table of sample-table.js): a list of headers, which are then no candidates
+// for the response, the groups or the classes, or true for every column that
+// is not the id, the role, the response, the groups or the classes.
 
 export class CsvError extends Error {
   constructor(code, message, details) {
@@ -146,10 +151,11 @@ const looksNumeric = (text) => {
 };
 
 /**
- * The decimal mark of a semicolon or tab file, from its numeric cells. A
- * comma-delimited file always uses ".". Mixed marks are refused.
+ * The decimal mark of a semicolon or tab file, from its numeric cells; null
+ * when none of them has one. A comma-delimited file always uses ".". Mixed
+ * marks are refused.
  */
-function decimalMark(delimiter, tokens) {
+function markIn(delimiter, tokens) {
   if (delimiter === ",") return ".";
   let commas = 0;
   let dots = 0;
@@ -164,8 +170,9 @@ function decimalMark(delimiter, tokens) {
       `The numbers use both "," (${commas} cells) and "." (${dots} cells) as decimal mark; thousands separators such as 1.234 are not supported. Export the numbers without thousands separators.`,
     );
   }
-  return commas ? "," : ".";
+  return commas ? "," : dots ? "." : null;
 }
+const decimalMark = (delimiter, tokens) => markIn(delimiter, tokens) ?? ".";
 
 // A Map, not an object: a role cell such as "constructor" must not find an
 // inherited property.
@@ -257,7 +264,7 @@ function readRows(rows, delimiter, options) {
   const absent = ignore.find((name) => !header.some((h) => h === name && !looksNumeric(h)));
   if (absent !== undefined) throw new CsvError("UNKNOWN_COLUMN", `No column beside the spectrum is called "${absent}".`);
   const axisColumns = [];
-  const otherColumns = [];
+  let otherColumns = [];
   let ignored = 0;
   header.forEach((h, j) => {
     if (looksNumeric(h)) axisColumns.push(j);
@@ -275,10 +282,12 @@ function readRows(rows, delimiter, options) {
 
   const lower = (j) => header[j].toLowerCase();
   checkBoth(options);
+  const named = (j, name) => header[j] === name || nameAndUnit(header[j]).name === name;
+  const listed = listedSamples(options, otherColumns, header, named, ID_NAMES);
+  otherColumns = otherColumns.filter((j) => !listed.includes(j));
   const idColumn = otherColumns.find((j) => ID_NAMES.has(lower(j)));
   const roleColumn = otherColumns.find((j) => lower(j) === "role");
   const unnamed = otherColumns.filter((j) => header[j] === "");
-  const named = (j, name) => header[j] === name || nameAndUnit(header[j]).name === name;
   // A column named as the class column is that, whatever its name.
   const explicitClass = options.classes !== undefined ? otherColumns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.classes)) : undefined;
   if (options.classes !== undefined && explicitClass === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.classes}".`);
@@ -329,10 +338,11 @@ function readRows(rows, delimiter, options) {
   }
 
   const body = rows.slice(1);
-  const mark = decimalMark(delimiter, [
+  const markSeen = markIn(delimiter, [
     ...axisColumns.map((j) => header[j]),
     ...body.flatMap(({ cells }) => [...axisColumns.map((j) => cells[j] ?? ""), ...(responseColumn !== undefined ? [cells[responseColumn] ?? ""] : [])]),
   ]);
+  const mark = markSeen ?? ".";
   const parse = numberParser(mark);
   if (maybeLabels && isLabelColumn(body, responseColumn, header, parse)) {
     classColumn = responseColumn;
@@ -414,6 +424,8 @@ function readRows(rows, delimiter, options) {
     seen.set(id, lines[i]);
   });
   const response = responseColumn !== undefined ? nameAndUnit(header[responseColumn]) : { name: "", unit: "" };
+  const classes = classFields(body, classColumn, header, responseColumn !== undefined);
+  const { samples, notes } = keptSamples(options, listed, otherColumns, [idColumn, roleColumn, responseColumn, groupColumn, classes.classes ? classColumn : undefined], header, body, markSeen);
   return {
     axis,
     responseName: response.name,
@@ -424,15 +436,17 @@ function readRows(rows, delimiter, options) {
     roles,
     groups,
     groupName: groupColumn !== undefined ? header[groupColumn] : null,
-    ...classFields(body, classColumn, header, responseColumn !== undefined),
+    ...classes,
+    ...(samples.length ? { samples } : {}),
     sourceRows,
-    source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length + ignored },
+    source: { file: options.name ?? null, layout: "rows", delimiter, decimalMark: mark, ignoredColumns: unnamed.length + ignored, ...(notes.length ? { notes } : {}) },
   };
 }
 
 function readColumns(rows, delimiter, options) {
   if (options.classes !== undefined) throw new CsvError("INVALID_OPTION", 'With { layout: "columns" } there is no class column: each column is one spectrum. Set the classes with pw.datasets.withClasses.');
   if (options.ignore !== undefined) throw new CsvError("INVALID_OPTION", 'With { layout: "columns" } each column is one spectrum: there is no column to ignore.');
+  if (options.samples) throw new CsvError("INVALID_OPTION", 'With { layout: "columns" } each column is one spectrum: there are no columns about the samples. Add them with withSamples().');
   const header = rows[0].cells.map((h) => h.trim());
   if (header.length < 2) throw new CsvError("INVALID_CSV", "With one spectrum per column, there must be an axis column and at least one spectrum column.");
   const body = rows.slice(1);
@@ -481,7 +495,8 @@ function readColumns(rows, delimiter, options) {
 /**
  * Parse spectra from CSV text into the fields of a patworks.js Dataset.
  * options: { layout: "rows" | "columns", delimiter, response, classes,
- *            ignore (headers of columns not to read), name, axisName, axisUnit }
+ *            ignore (headers of columns not to read), samples (headers of
+ *            columns to keep, or true), name, axisName, axisUnit }
  */
 export function readSpectraCsv(text, options = {}) {
   const delimiter = options.delimiter ?? detectDelimiter(text);
@@ -545,14 +560,118 @@ export function fileColumns(text) {
 
 // An ISO 8601 date, or date and time, with seconds, decimals and a zone optional.
 const ISO_TIME = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(:\d{2}(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
-function isoTime(text) {
+/** A date, or date and time: { at (ms; without a zone read as UTC), zone ("given" or "none") }; null for anything else. */
+export function readTime(text) {
   const m = ISO_TIME.exec(text);
-  if (!m) return NaN;
+  if (!m) return null;
   const zone = m[4] ? (/^z$/i.test(m[4]) ? "Z" : m[4].replace(/^([+-]\d{2}):?(\d{2})$/, "$1:$2")) : "Z";
   const at = Date.parse(`${m[1]}T${m[2] ?? "00:00"}${(m[3] ?? ":00").replace(",", ".")}${zone}`);
   // Date.parse takes 2026-02-30 as 2 March: a date that does not exist is no date.
   const day = Date.parse(`${m[1]}T00:00:00Z`);
-  return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === m[1] ? at : NaN;
+  if (!Number.isFinite(at) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== m[1]) return null;
+  return { at, zone: m[4] ? "given" : "none" };
+}
+const isoTime = (text) => readTime(text)?.at ?? NaN;
+
+// Columns kept as information about the samples. One rule for every reader,
+// per column, over the cells that are not missing (empty, NA, NaN, N/A):
+//   text    if a cell is a whole number with a leading zero or of more than
+//           15 digits: a code, which a number would change
+//   number  if every cell is a number with the file's decimal mark
+//   time    if every cell is a date, or date and time, as readTime reads
+//           them, all with a zone or all without
+//   text    otherwise (31/01/2026 too: day and month cannot be told apart)
+// A column without any entry is a number column.
+const CODE = /^[+-]?(0\d+|\d{16,})$/;
+
+function sampleColumn(name, cells, mark) {
+  const text = cells.map((cell) => cell.trim());
+  const present = text.filter((cell) => !MISSING.test(cell));
+  const column = { name, unit: nameAndUnit(name).unit };
+  if (!present.some((cell) => CODE.test(cell))) {
+    const values = text.map(numberParser(mark));
+    if (!values.includes(undefined)) return { column: { ...column, type: "number", values } };
+    const times = text.map((cell) => (MISSING.test(cell) ? null : readTime(cell)));
+    if (times.filter(Boolean).length === present.length) {
+      const zones = new Set(times.filter(Boolean).map((time) => time.zone));
+      if (zones.size === 1) return { column: { ...column, type: "time", values: times.map((time) => time?.at ?? NaN), text, zone: [...zones][0] } };
+      return { column: textColumn(column, text), note: `${name} is text: some entries have a time zone and some have none, so they cannot be put in order.` };
+    }
+  }
+  return { column: textColumn(column, text) };
+}
+const textColumn = (column, text) => ({ ...column, type: "text", values: text.map((cell) => (MISSING.test(cell) ? null : cell.normalize("NFC"))) });
+
+/** `name`, or name_1, name_2, ... : the first not in `taken`. */
+export function freeName(name, taken) {
+  if (!taken.has(name)) return name;
+  let k = 1;
+  while (taken.has(`${name}_${k}`)) k++;
+  return `${name}_${k}`;
+}
+
+/**
+ * Columns [{ name, cells }] as columns of a sample table, and notes on what
+ * is not as it seems. `mark` is the file's decimal mark, null when its
+ * spectra and responses show none: these columns then decide it. A column
+ * called id or role, which every row has of its own, gets another name.
+ */
+export function sampleColumns(columns, mark) {
+  if (mark === null) {
+    const has = (pattern) => columns.some(({ cells }) => cells.some((cell) => pattern.test(cell.trim())));
+    mark = has(COMMA_DECIMAL) && !has(DOT_DECIMAL) ? "," : ".";
+  }
+  const taken = new Set(["id", "role"]);
+  for (const { name } of columns) if (name !== "id" && name !== "role") taken.add(name.normalize("NFC"));
+  const seen = new Set();
+  const notes = [];
+  const samples = columns.map(({ name: header, cells }) => {
+    let name = header.normalize("NFC");
+    if (name === "id" || name === "role" || seen.has(name)) {
+      name = freeName(name, taken);
+      taken.add(name);
+      notes.push(`The column "${header}" is kept as "${name}".`);
+    }
+    seen.add(name);
+    const { column, note } = sampleColumn(name, cells, mark);
+    if (note) notes.push(note);
+    return column;
+  });
+  return { samples, notes };
+}
+
+/** The positions of the columns { samples: [...] } lists, among `columns`; `named(j, name)` says whether column j is called so, `idNames` how a column of ids is headed. */
+function listedSamples(options, columns, header, named, idNames) {
+  const given = options.samples;
+  if (given === undefined || typeof given === "boolean") return [];
+  if (!Array.isArray(given) || given.some((name) => typeof name !== "string" || name.trim() === "")) throw new CsvError("INVALID_OPTION", "samples must be true or a list of column headers.");
+  const listed = new Set();
+  for (const name of given) {
+    const exact = columns.filter((j) => header[j] !== "" && header[j] === name);
+    const matches = exact.length ? exact : columns.filter((j) => header[j] !== "" && named(j, name));
+    if (!matches.length) throw new CsvError("UNKNOWN_COLUMN", options.ignore?.includes(name) ? `"${name}" is named both in samples and in ignore.` : `No column beside the spectrum is called "${name}".`);
+    if (matches.length > 1) throw new CsvError("INVALID_CSV", `Several columns are called "${name}"; give them different names.`, { columns: matches.map((j) => header[j]) });
+    listed.add(matches[0]);
+  }
+  const free = columns.filter((j) => !listed.has(j));
+  for (const j of listed) {
+    const lower = header[j].toLowerCase();
+    if ((lower === "id" && !free.some((k) => idNames.has(header[k].toLowerCase()))) || (lower === "role" && !free.some((k) => header[k].toLowerCase() === "role"))) {
+      throw new CsvError("INVALID_OPTION", `"${header[j]}" holds the ${lower} of every row; leave it out of samples.`);
+    }
+    for (const key of ["response", "classes", "group"]) {
+      if (typeof options[key] === "string" && named(j, options[key]) && !free.some((k) => named(k, options[key]))) throw new CsvError("INVALID_OPTION", `"${options[key]}" is named both in samples and as the ${key}; leave it out of samples.`);
+    }
+  }
+  return [...listed];
+}
+
+/** The sample columns of a file: those listed, or with { samples: true } those of `columns` not in `used`. */
+function keptSamples(options, listed, columns, used, header, body, mark) {
+  const kept = options.samples === true ? columns.filter((j) => header[j] !== "" && !used.includes(j)) : listed.slice().sort((a, b) => a - b);
+  const twice = kept.find((j, k) => kept.some((other, m) => m < k && header[other] === header[j]));
+  if (twice !== undefined) throw new CsvError("INVALID_CSV", `Several columns are called "${header[twice]}"; give them different names, or leave them out of samples.`, { columns: [header[twice]] });
+  return sampleColumns(kept.map((j) => ({ name: header[j], cells: body.map(({ cells }) => cells[j] ?? "") })), mark);
 }
 
 /**
@@ -605,9 +724,10 @@ const REFERENCE_ID_NAMES = new Set([...ID_NAMES, "file", "filename", "file name"
 
 /**
  * Parse a reference table. options: { name (for messages), response,
- * classes, group, delimiter }. Returns { ids, y, roles (or null), groups (or null),
+ * classes, group, samples, delimiter }. Returns { ids, y, roles (or null), groups (or null),
  * groupName, responseName, responseUnit, lines, delimiter, decimalMark },
- * and with a class column classes (or null), className and classProblem.
+ * and with a class column classes (or null), className and classProblem;
+ * with { samples } the columns kept (samples, notes), as for a spectra file.
  */
 export function readReferenceTable(text, options = {}) {
   const delimiter = options.delimiter ?? detectDelimiter(text);
@@ -615,7 +735,7 @@ export function readReferenceTable(text, options = {}) {
   if (rows.length < 2) throw new CsvError("INVALID_CSV", "A reference table needs a header row and at least one more row.");
   const header = rows[0].cells.map((h) => h.trim());
   const lower = header.map((h) => h.toLowerCase());
-  const columns = header.map((_, j) => j).filter((j) => header[j] !== "");
+  let columns = header.map((_, j) => j).filter((j) => header[j] !== "");
   const quoteList = (list) => list.slice(0, 5).map((j) => `"${header[j]}"`).join(", ") + (list.length > 5 ? `, and ${list.length - 5} more` : "");
   // A spectra file (numbers as headers) is not a reference table.
   const numbered = columns.filter((j) => looksNumeric(header[j]));
@@ -627,6 +747,9 @@ export function readReferenceTable(text, options = {}) {
     );
   }
 
+  const named = (j, name) => header[j].toLowerCase() === name.toLowerCase() || nameAndUnit(header[j]).name.toLowerCase() === name.toLowerCase();
+  const listed = listedSamples(options, columns, header, named, REFERENCE_ID_NAMES);
+  columns = columns.filter((j) => !listed.includes(j));
   const idColumns = columns.filter((j) => REFERENCE_ID_NAMES.has(lower[j]));
   if (!idColumns.length) {
     throw new CsvError("NO_ID_COLUMN", `A reference table needs an id column, headed id, sample, name, file or spectrum; the headers are ${quoteList(columns) || "empty"}.`);
@@ -636,7 +759,6 @@ export function readReferenceTable(text, options = {}) {
   const roleColumns = columns.filter((j) => lower[j] === "role");
   if (roleColumns.length > 1) throw new CsvError("INVALID_CSV", "The table has more than one role column.");
   const roleColumn = roleColumns[0];
-  const named = (j, name) => header[j].toLowerCase() === name.toLowerCase() || nameAndUnit(header[j]).name.toLowerCase() === name.toLowerCase();
   checkBoth(options);
   const explicitClass = options.classes !== undefined ? columns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.classes)) : undefined;
   if (options.classes !== undefined && explicitClass === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.classes}".`);
@@ -682,7 +804,8 @@ export function readReferenceTable(text, options = {}) {
   }
 
   const body = rows.slice(1);
-  const mark = decimalMark(delimiter, responseColumn === undefined ? [] : body.map(({ cells }) => cells[responseColumn] ?? ""));
+  const markSeen = markIn(delimiter, responseColumn === undefined ? [] : body.map(({ cells }) => cells[responseColumn] ?? ""));
+  const mark = markSeen ?? ".";
   const parse = numberParser(mark);
   if (maybeLabels && isLabelColumn(body, responseColumn, header, parse)) {
     classColumn = responseColumn;
@@ -730,13 +853,15 @@ export function readReferenceTable(text, options = {}) {
     );
   }
   const response = responseColumn !== undefined ? nameAndUnit(header[responseColumn]) : { name: "", unit: "" };
+  const classes = classFields(body, classColumn, header, responseColumn !== undefined);
   return {
     ids,
     y,
     roles,
     groups,
     groupName: groupColumn !== undefined ? header[groupColumn] : null,
-    ...classFields(body, classColumn, header, responseColumn !== undefined),
+    ...classes,
+    ...(options.samples ? keptSamples(options, listed, columns, [idColumn, roleColumn, responseColumn, groupColumn, classes.classes ? classColumn : undefined], header, body, markSeen) : {}),
     responseName: response.name,
     responseUnit: response.unit,
     lines,

@@ -861,6 +861,47 @@ print(`MRSpectra: ids ${mr.ids}, axis ${Array.from(mr.axis)} ${mr.axisUnit}`);
 //   pw.datasets.fromOPUS({ name: "s1.0", bytes: files["s1.0"] }, { block: "a" })
 ```
 
+## Information about the samples: temperature, operator, time
+
+A small file of beer spectra with three more columns, written in the script and read with `{ samples: true }`. Each column gets its type (number, text or time), the unit comes from its header, and every row keeps its entries when rows are chosen, stacked or preprocessed. The model does not change: the same calibration rows give the same prediction with and without the columns.
+
+<!-- expect: columns: Temperature \(°C\) \(number\), Operator \(text\), Measured \(time\) -->
+<!-- expect: T3: 23 °C, Bo, 2026-01-31 09:45 -->
+<!-- expect: after stack, SNV and select, T3 is still at 23 °C -->
+<!-- expect: same predictions with and without the columns: true -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = (await pw.datasets.load("beer")).window(1100, 1300);
+
+// 1. A file as an instrument PC writes it: other columns beside the reference values
+const plain = pw.datasets.toCSV(beer).trim().split("\n");
+const operators = ["Ann", "Bo", "007"];
+const text = plain.map((line, i) => {
+  const [id, role, ...rest] = line.split(",");
+  const time = `2026-01-31 ${String(9 + Math.floor((i % 40) / 4)).padStart(2, "0")}:${["00", "15", "30", "45"][i % 4]}`;
+  return [id, role, ...(i ? [i % 7 ? 20 + (i % 10) + (i % 2 ? 0 : 1.5) : "", operators[i % 3], time] : ["Temperature (°C)", "Operator", "Measured"]), ...rest].join(",");
+}).join("\n");
+const data = pw.datasets.fromCSV(text, { response: "Original extract", axisUnit: "nm", samples: true });
+print(`columns: ${data.samples.columns.map((c) => `${c.name} (${c.type})`).join(", ")}`);
+table(data.ids.slice(0, 5).map((id, i) => ({ id, ...data.samples.row(i), Measured: data.column("Measured").text(i) })));
+const at = (d, id, name) => d.column(name).text(d.ids.indexOf(id));
+print(`T3: ${at(data, "T3", "Temperature")} °C, ${at(data, "T3", "Operator")}, ${at(data, "T3", "Measured")}`);
+
+// 2. The entries follow their rows
+const cal = data.role("calibration"), test = data.role("test");
+const moved = pw.preprocess(pw.datasets.stack([test, cal]), [pw.snv()]).select(["C5", "T3"]);
+print(`after stack, SNV and select, T3 is still at ${at(moved, "T3", "Temperature")} °C`);
+
+// 3. The numbers do not change
+const template = pw.pipeline(pw.snv(), pw.pls({ components: 4 }));
+const [a, b] = [await (await template.fit(cal)).predict(test), await (await template.fit(beer.role("calibration"))).predict(beer.role("test"))];
+print(`same predictions with and without the columns: ${a.values.every((v, i) => v === b.values[i])}`);
+
+// 4. Out again as a CSV file with the columns
+print(pw.datasets.toCSV(moved, { samples: true }).split("\n")[0].split(",").slice(0, 7).join(","));
+```
+
 ## Readers: Excel workbooks and importSpectra
 
 Beer as an Excel workbook built in the script (a tidy table: SampleID, a Role column, a date column in a date format, the reference values and 926 spectrum columns, deflated with the browser's `CompressionStream`), read back with `pw.datasets.fromXLSX` (PATworks' `readTable` of an `.xlsx` file): the spectra come back bit for bit, the dates as ISO text, and SNV + 4-LV PLS on the workbook's calibration rows gives the test RMSEP of beer itself. Then `pw.datasets.importSpectra` (PATworks' `importSpectra`) on the same workbook (a tidy table, no response: readTable's defaults), on a plain numeric CSV (`"text"`: column names kept, axis from the `XAxis` of `metadata`) and on a JCAMP-DX file with a missing value (the variable dropped, as PATworks' `MissingVariables` "exclude").

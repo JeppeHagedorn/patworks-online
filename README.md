@@ -4521,6 +4521,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
   likely sample number. `{ ignore: ["Time", "Temp"] }` leaves columns out by
   their headers, whatever they hold.
+  `{ samples: ["Time", "Temp"] }` keeps them instead, with their rows (see
+  *Information about the samples*).
 - A class column (for [PLS-DA](#classification-pls-da)) gives
   `dataset.classes` and `dataset.className`, by rules that leave every file
   read before reading exactly as before: `{ classes: "variety" }` names
@@ -4662,7 +4664,8 @@ files together:
   named differently (`batch` and `lot`) are `GROUP_MISMATCH` unless
   `{ groupName }` names them; axis names that differ (one axis, one unit,
   e.g. "Raman shift" and "Wavenumber") keep the first unless `{ axisName }`
-  is given, and every part's is in `source.axisNames`.
+  is given, and every part's is in `source.axisNames`. Class labels are kept
+  when every part has them under one name.
 
 ```js
 const spectra = pw.datasets.stack([
@@ -4986,6 +4989,7 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   (values as in a spectra CSV; without it every row is calibration and a
   `Role` column is a sample column like any other, as in PATworks); groups
   from `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
+  as a column of `dataset.samples` (see *Information about the samples*) and
   per row in `source.spectra[r].samples`, as numbers when the whole column
   is numeric, else as text. Errors follow PATworks' order and names:
   `TABLE_NO_SPECTRA`, `TABLE_COLUMN` (a named column that is not there),
@@ -5009,6 +5013,62 @@ linear in the input. `node tools/check_readers.mjs` reads the fixtures
 formats and PATworks' documentation, compares every value and every
 per-row detail, and tries every truncated prefix and thousands of mutated
 copies.
+
+## Information about the samples
+
+A table often says more about a sample than its reference value: temperature,
+operator, site, time. `dataset.samples` keeps such columns, and every row keeps
+its own entries through whatever gives a dataset back: `take`, `select`,
+`role`, `window`, `assignRoles`, `stack`, `withReferences`, augmentation,
+preprocessing, transfer, folds and resamples.
+
+```js
+const data = pw.datasets.fromCSV(files["spectra.csv"], { response: "Moisture (%)", samples: true });
+data.samples.names;                    // ["Temperature (°C)", "Operator", "Time"]
+data.column("Temperature").values;     // [21.5, 22, NaN, …], unit "°C"
+data.column("Time").text(0);           // "2026-01-31 14:05"
+const more = data.withSamples([{ name: "Site", values: ["north", "south", "north"] }]);
+```
+
+- **Read it.** `fromCSV` and `withReferences` take `{ samples: ["Time",
+  "Operator"] }`, or `{ samples: true }` for every column that is not id, role,
+  response, groups or classes. Listed columns are no candidates for the
+  response or the groups; with `true` the response must still be clear, or
+  named. Without the option they do what they did: refuse columns they cannot
+  tell apart, or leave out the others when the response is named. `fromTable`,
+  `fromXLSX` and `importSpectra` of a table keep every other column without
+  being asked (`{ metadata }` chooses), as they always did in `source`.
+- **Types**, per column: `text` when an entry is a whole number with a leading
+  zero (`007`) or more than 15 digits (a code, which a number would change);
+  `number` when every entry is one, with the file's decimal mark; `time` when
+  every entry is a date or a date and time as `2026-01-31 14:05`, all with a
+  time zone or all without; otherwise `text`, `31/01/2026` included. Empty,
+  `NA`, `NaN` and `N/A` are missing: NaN in numbers and times, `null` in
+  text. A time is milliseconds, with the entry as written in `text`. One
+  without a zone is a clock reading, never converted; `source.notes` says so
+  when a column mixes both and is therefore text.
+- **`data.column(name)`** gives `{ name, type, unit, values, text(i) }`. It
+  looks at the groups (by `groupName`), the classes, `samples`, then `id` and
+  `role`. The unit may be left out when only one column has the name.
+  Otherwise `NO_COLUMN`, which lists the columns.
+- **`data.withSamples(columns)`** adds columns `{ name, values, unit, type }`,
+  one value per row: numbers and booleans, text, or dates (`type: "time"` reads
+  text). A name that is there is `COLUMN_EXISTS` unless `{ replace: true }`.
+  `data.withoutSamples(names)` takes them away.
+- **`stack`** matches columns by name; what a dataset lacks is missing. A
+  column of two types becomes text; one name in two units is `UNIT_MISMATCH`.
+- **`toCSV(data, { samples: true })`** writes the columns after `role`. One
+  that would read as another column gets a new name (`Batch_1`), unless it
+  is the column the groups or classes came from, which is written once. Without
+  the option the file is as before.
+- The table belongs to its ids. `new pw.Dataset({ ...data, ids: others })`
+  leaves it out, so that no row gets another row's entries, and everything in
+  it is frozen. A dataset without such columns has `samples: null` and no
+  field for it.
+
+`node tools/check_samples.mjs` compares with PATworks' own test of stacking and
+follows one column through every function above on rows in a shuffled order;
+every comparison is exact.
 
 ## Your own spectra (Excel workbooks and importSpectra)
 
@@ -6433,7 +6493,8 @@ non-empty strings or all whole numbers, one per row: the labels PATworks'
 from a list or a function of each row (`{ id, role, reference, group,
 position }`); they follow the rows through `role()`, `select()`, `take()`,
 `window()` and `assignRoles()`; `fromCSV` and `withReferences` read them
-from a class column (see *Your own spectra (CSV)*), while `stack()` and the
+from a class column (see *Your own spectra (CSV)*), and `stack()` keeps them
+when every dataset has them under one name and of one kind; the
 instrument-file readers do not carry
 them). `y` and `groups` are untouched, so a classifier can still be
 validated by batch.
@@ -7061,6 +7122,7 @@ node tools/check_monitoring.mjs
 node tools/check_mixture.mjs
 node tools/check_uncertainty.mjs
 node tools/check_readers.mjs
+node tools/check_samples.mjs
 node tools/check_regressors.mjs
 node tools/check_augment.mjs
 node tools/check_doe.mjs
@@ -7228,6 +7290,10 @@ node tools/check_glucose.mjs
   format through `importSpectra`, against PATworks' tests of `readTable`
   and `importSpectra` and an independent openpyxl reading of the fixtures in
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
+- `tools/check_samples.mjs` follows the information about the samples
+  (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
+  that gives a dataset back, row by row, and holds `stack` to PATworks' own
+  test of it (`tools/extract_samples_fixtures.py`).
 - `tools/check_readers.mjs` reads the OPUS, MRSpectra and tidy-table
   fixtures in `tools/fixtures/readers` (written by
   `python3 -I tools/make_reader_fixtures.py`, byte by byte from public
@@ -7731,6 +7797,15 @@ identifiers. Indices and fold numbers are 0-based.
   makes such a column text), column names as strict numbers (`1d3`,
   `1+0i` and names over 256 characters are not), and SampleIDs are kept as written (`007`, where MATLAB
   reads the number 7).
+- **Information about the samples** (`dataset.samples`): PATworks'
+  `Samples` table with these differences. The ids are the dataset's own
+  (`data.ids`, unique), not a `SampleID` column. Codes with leading zeros or
+  more than 15 digits stay text. Columns of two types are stacked as text
+  (`patworks:data:Samples` there), one name in two units is `UNIT_MISMATCH`,
+  and TRUE and FALSE are 1 and 0 from the start (PATworks turns them into
+  numbers once a column has gaps). A time knows whether its zone was given.
+  Class labels are stacked when every part has them (PATworks takes the first
+  part's class column, with missing labels where another has none).
 - **Excel workbooks and importSpectra** (`table.js`, `fromXLSX`,
   `importSpectra`) follow `readTable` on an Excel file and `importSpectra`
   with `patworks:io:UnsupportedImportFormat` as `UNSUPPORTED_FORMAT`,

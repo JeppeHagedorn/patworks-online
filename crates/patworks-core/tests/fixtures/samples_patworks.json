@@ -1,0 +1,169 @@
+{
+ "description": "What PATworks' tests expect of the table of samples of patworks.SpectralData (see the generator's docstring).",
+ "generator": "tools/extract_samples_fixtures.py",
+ "source": "https://github.com/JeppeHagedorn/patworks",
+ "patworksCommit": "b882c28c4bdbc2720f884bc47a6e920eae158eff",
+ "stacking": {
+  "name": "stacking_by_name",
+  "sources": [
+   {
+    "file": "tests/SpectralDataOperationsTest.m",
+    "test": "example",
+    "lines": [
+     368,
+     370,
+     371,
+     372
+    ],
+    "matlab": [
+     "X = [1 2 3 4 5; 2 3 5 4 6; 1 1 2 3 3; 4 2 5 1 3; 2 5 3 6 4; 3 3 4 4 5] + 0.1*(1:6).';",
+     "[\"calibration\";\"calibration\";\"test\";\"calibration\";\"test\";\"calibration\"], ...",
+     "[1;2;1;2;1;2], 'VariableNames', {'SampleID','Role','Batch'});",
+     "Axis=1000:100:1400"
+    ]
+   },
+   {
+    "file": "tests/SpectralDataOperationsTest.m",
+    "test": "stackingMatchesResponsesAndColumnsByName",
+    "lines": [
+     67,
+     68,
+     70,
+     77,
+     78,
+     79,
+     80,
+     81
+    ],
+    "matlab": [
+     "first = d.rows(1:2);",
+     "other = patworks.SpectralData(d.X(5:6, :), Axis=d.Axis",
+     "Samples=table([\"S5\"; \"S6\"], [true; false], 'VariableNames', {'SampleID', 'Coated'}), ...",
+     "{'SampleID', 'Role', 'Batch', 'Coated'});",
+     "testCase.verifyEqual(stacked.SampleID, [\"S1\"; \"S2\"; \"S5\"; \"S6\"]);",
+     "testCase.verifyEqual(ismissing(stacked.Samples.Role), [false; false; true; true]);",
+     "testCase.verifyEqual(stacked.Samples.Batch, [1; 2; NaN; NaN]);",
+     "testCase.verifyEqual(stacked.Samples.Coated, [NaN; NaN; 1; 0]);"
+    ]
+   }
+  ],
+  "axis": [
+   1000,
+   1100,
+   1200,
+   1300,
+   1400
+  ],
+  "parts": [
+   {
+    "ids": [
+     "S1",
+     "S2"
+    ],
+    "X": [
+     [
+      1.1,
+      2.1,
+      3.1,
+      4.1,
+      5.1
+     ],
+     [
+      2.2,
+      3.2,
+      5.2,
+      4.2,
+      6.2
+     ]
+    ],
+    "columns": [
+     {
+      "name": "Role",
+      "values": [
+       "calibration",
+       "calibration"
+      ]
+     },
+     {
+      "name": "Batch",
+      "values": [
+       1,
+       2
+      ]
+     }
+    ]
+   },
+   {
+    "ids": [
+     "S5",
+     "S6"
+    ],
+    "X": [
+     [
+      2.5,
+      5.5,
+      3.5,
+      6.5,
+      4.5
+     ],
+     [
+      3.6,
+      3.6,
+      4.6,
+      4.6,
+      5.6
+     ]
+    ],
+    "columns": [
+     {
+      "name": "Coated",
+      "values": [
+       true,
+       false
+      ]
+     }
+    ]
+   }
+  ],
+  "expected": {
+   "ids": [
+    "S1",
+    "S2",
+    "S5",
+    "S6"
+   ],
+   "columns": [
+    {
+     "name": "Role",
+     "type": "text",
+     "values": [
+      "calibration",
+      "calibration",
+      null,
+      null
+     ]
+    },
+    {
+     "name": "Batch",
+     "type": "number",
+     "values": [
+      1,
+      2,
+      null,
+      null
+     ]
+    },
+    {
+     "name": "Coated",
+     "type": "number",
+     "values": [
+      null,
+      null,
+      1,
+      0
+     ]
+    }
+   ]
+  }
+ }
+}

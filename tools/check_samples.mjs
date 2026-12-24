@@ -1,0 +1,367 @@
+#!/usr/bin/env node
+// Information about the samples: the table of columns a dataset carries
+// beside its spectra (web/sample-table.js, dataset.samples), through the
+// public API (web/patworks.js) on the built WebAssembly modules.
+//
+// 1. PATworks' own expected values (samples_patworks.json, written by
+//    tools/extract_samples_fixtures.py from SpectralDataOperationsTest.m);
+// 2. how the readers tell numbers, codes, text and times apart, and which
+//    columns they keep;
+// 3. every row keeps its own entries: one column tells the row's id, on
+//    rows shuffled by a fixed seed, and is compared with the ids after every
+//    function that gives a dataset back, and in every dataset a workflow
+//    function is called with;
+// 4. a dataset without such a table is as it was: its fields, its JSON, its
+//    CSV file.
+//
+// Every comparison is exact: entries are moved, never computed.
+//
+//   node tools/check_samples.mjs
+//
+// Exits non-zero on any failure.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as pw from "../web/patworks.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm"), extra: readFileSync(root + "web/pkg/patworks_extra_bg.wasm") });
+const patworks = JSON.parse(readFileSync(root + "crates/patworks-core/tests/fixtures/samples_patworks.json", "utf8"));
+const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8")));
+
+let failures = 0;
+let checks = 0;
+const check = (what, ok, detail = "") => {
+  checks++;
+  if (!ok) failures++;
+  console.log(`    ${ok ? "ok  " : "FAIL"} ${what}${!ok && detail ? `\n         ${detail}` : ""}`);
+};
+// NaN and null told apart, so that a missing number is not a missing text.
+const said = (value) => JSON.stringify(value, (key, v) => (Number.isNaN(v) ? "NaN" : v === undefined ? "undefined" : v));
+const same = (what, got, want) => check(what, said(got) === said(want), `got  ${said(got)}\n         want ${said(want)}`);
+const caught = (run) => {
+  try {
+    run();
+    return { code: "no error" };
+  } catch (error) {
+    return error;
+  }
+};
+/** `run` refuses with `code`, as a PatworksError, and its words hold each of `words`. */
+const refused = (what, run, code, ...words) => {
+  const error = caught(run);
+  check(what, error.code === code && error instanceof pw.PatworksError && words.every((word) => error.message.includes(word)), `${error.code}: ${error.message}`);
+};
+const columnsOf = (dataset) => dataset.samples?.columns.map(({ name, type, values }) => ({ name, type, values })) ?? null;
+
+console.log("\nPATworks' own values\n");
+{
+  const { axis, parts, expected, sources } = patworks.stacking;
+  const made = parts.map(({ ids, X, columns }) => new pw.Dataset({ name: "part", axis: Float64Array.from(axis), axisName: "Wavelength", axisUnit: "nm", responseName: "", responseUnit: "", X: Float64Array.from(X.flat()), y: new Float64Array(ids.length).fill(NaN), ids, roles: ids.map(() => "calibration"), sourceRows: ids.map((_, i) => i), source: {}, samples: columns }));
+  const stacked = pw.datasets.stack(made);
+  const want = expected.columns.map((column) => ({ ...column, values: column.values.map((v) => (v === null && column.type === "number" ? NaN : v)) }));
+  same(`stack: columns by name, gaps where a dataset has none (${sources[1].test})`, [stacked.ids, columnsOf(stacked)], [expected.ids, want]);
+}
+
+console.log("\nHow a column is read\n");
+const table = (header, ...rows) => [`id,${header},1100,1101`, ...rows.map((row, i) => `s${i + 1},${row},0.${i + 1},0.${i + 2}`)].join("\n");
+/** The one side column of a file, read with { samples: true } from a file whose response is named. */
+const read = (header, cells, delimiter = ",") => {
+  const lines = [["id", "y", header, "1100", "1101"], ...cells.map((cell, i) => [`s${i + 1}`, String(i), cell, String(i), String(i + 1)])];
+  const quoted = (cell) => (cell.includes(delimiter) ? `"${cell}"` : cell);
+  return pw.datasets.fromCSV(lines.map((line) => line.map(quoted).join(delimiter)).join("\n"), { response: "y", samples: true }).samples.columns[0];
+};
+const ms = (...parts) => Date.UTC(...parts);
+for (const [what, cells, type, values, more] of [
+  ["numbers, with empty, NA, NaN and N/A missing", ["1", "2.5", "", "NA", "nan", "n/a", "-3e2"], "number", [1, 2.5, NaN, NaN, NaN, NaN, -300]],
+  ["a leading zero is a code: text", ["007", "12", ""], "text", ["007", "12", null]],
+  ["0 and 0.5 are numbers", ["0", "0.5"], "number", [0, 0.5]],
+  ["more than 15 digits is a code: text", ["1234567890123456", "1"], "text", ["1234567890123456", "1"]],
+  ["15 digits are a number, and so are many decimals", ["123456789012345", "0.12345678901234567"], "number", [123456789012345, 0.12345678901234567]],
+  ["a number among text is text", ["1", "two"], "text", ["1", "two"]],
+  ["no entry at all: number", ["", "NA"], "number", [NaN, NaN]],
+  ["dates and times without a zone", ["2026-01-31 14:05", "2026-02-01", "", "2026-02-01T00:00:01.5"], "time", [ms(2026, 0, 31, 14, 5), ms(2026, 1, 1), NaN, ms(2026, 1, 1, 0, 0, 1, 500)], { zone: "none", text: ["2026-01-31 14:05", "2026-02-01", "", "2026-02-01T00:00:01.5"] }],
+  ["times with a zone", ["2026-01-31T14:05Z", "2026-01-31 15:05+01:00"], "time", [ms(2026, 0, 31, 14, 5), ms(2026, 0, 31, 14, 5)], { zone: "given", text: ["2026-01-31T14:05Z", "2026-01-31 15:05+01:00"] }],
+  ["with and without a zone: text", ["2026-01-31T14:05Z", "2026-01-31 15:05"], "text", ["2026-01-31T14:05Z", "2026-01-31 15:05"]],
+  ["31/01/2026: text", ["31/01/2026", "01/02/2026"], "text", ["31/01/2026", "01/02/2026"]],
+  ["30 February: text", ["2026-02-30", "2026-02-01"], "text", ["2026-02-30", "2026-02-01"]],
+]) {
+  const column = read("Info", cells);
+  same(what, { type: column.type, values: column.values, ...(column.zone ? { zone: column.zone, text: column.text } : {}) }, { type, values, ...more });
+}
+{
+  const accent = read("Info", ["Cafe\u0301", "x"]);
+  same("text is trimmed and in one Unicode form", accent.values, ["Caf\u00e9", "x"]);
+  const units = read("Temperature (°C)", ["20", "21"]);
+  same("the unit comes from the header, the name stays whole", [units.name, units.unit], ["Temperature (°C)", "°C"]);
+  const semicolon = (spectra, info) => pw.datasets.fromCSV(`id;y;T;1100;1101\n${info.map((cell, i) => `s${i};${i};${cell};${spectra[0]};${spectra[1]}`).join("\n")}`, { response: "y", samples: true }).samples.columns[0];
+  same("the file's decimal mark: 1,5 beside 0,1", [semicolon(["0,1", "0,2"], ["1,5", "2,5"]).values], [[1.5, 2.5]]);
+  same("1,234 beside 0.1 is not a number", [semicolon(["0.1", "0.2"], ["1,234", "2,345"]).type], ["text"]);
+  same("whole numbers as spectra: the column decides its own mark", [semicolon(["1", "2"], ["1,5", "2,5"]).values, semicolon(["1", "2"], ["1.5", "2.5"]).values, semicolon(["1", "2"], ["1,5", "2.5"]).type], [[1.5, 2.5], [1.5, 2.5], "text"]);
+  const mixed = pw.datasets.fromCSV(table("y,When", "1,2026-01-31T14:05Z", "2,2026-01-31 14:05"), { response: "y", samples: true });
+  check("a mixture of zones is said in source.notes", mixed.source.notes?.length === 1 && /When is text: some entries have a time zone/.test(mixed.source.notes[0]), said(mixed.source.notes));
+}
+
+console.log("\nWhich columns the readers keep\n");
+{
+  const text = table("role,Moisture (%),Protein,Batch,Class,Operator,Remark", "cal,1,5,b1,x,Ann,", "test,2,6,b2,y,Bob,late");
+  const all = pw.datasets.fromCSV(text, { response: "Moisture", samples: true });
+  same("fromCSV, samples: true: all but id, role, response, groups and classes", [all.samples.names, all.responseName, all.groupName, all.className], [["Protein", "Operator", "Remark"], "Moisture", "Batch", "Class"]);
+  const plain = pw.datasets.fromCSV(text, { response: "Moisture" });
+  check("without the option: no table, and no field for one", plain.samples === null && !Object.keys(plain).includes("samples"));
+  const some = pw.datasets.fromCSV(text, { samples: ["Operator", "Protein", "Remark"] });
+  same("listed columns are no candidates: the response is clear; the file's order", [some.samples.names, some.responseName], [["Protein", "Operator", "Remark"], "Moisture"]);
+  refused("with { samples: true } the response must still be clear", () => pw.datasets.fromCSV(text, { samples: true }), "AMBIGUOUS_RESPONSE", "Protein");
+  const batches = table("y,Batch,Run", "1,b1,r1", "2,b2,r1");
+  refused("two columns of batches are refused", () => pw.datasets.fromCSV(batches, { samples: true }), "AMBIGUOUS_GROUP");
+  same("... unless one is listed", [pw.datasets.fromCSV(batches, { samples: ["Run"] })].map((d) => [d.groupName, d.samples.names]), [["Batch", ["Run"]]]);
+  same("a class column with a gap is kept, since it gives no classes", [pw.datasets.fromCSV(table("y,Class", "1,a", "2,"), { response: "y", samples: true })].map((d) => [d.classes, d.samples.columns[0].values]), [[null, ["a", null]]]);
+  refused("a header that is not there", () => pw.datasets.fromCSV(text, { response: "Moisture", samples: ["Operater"] }), "UNKNOWN_COLUMN", "Operater");
+  refused("a wavelength is no sample column", () => pw.datasets.fromCSV(text, { response: "Moisture", samples: ["1100"] }), "UNKNOWN_COLUMN");
+  refused("the only role column", () => pw.datasets.fromCSV(text, { response: "Moisture", samples: ["role"] }), "INVALID_OPTION", "role of every row");
+  refused("the only id column", () => pw.datasets.fromCSV(text, { response: "Moisture", samples: ["id"] }), "INVALID_OPTION", "id of every row");
+  refused("one column as the response and as information", () => pw.datasets.fromCSV(text, { response: "Moisture", samples: ["Moisture (%)"] }), "INVALID_OPTION", "both in samples and as the response");
+  refused("one column as the groups and as information", () => pw.datasets.fromCSV(text, { response: "Moisture", group: "Batch", samples: ["Batch"] }), "INVALID_OPTION", "both in samples and as the group");
+  refused("one column kept and ignored", () => pw.datasets.fromCSV(text, { response: "Moisture", ignore: ["Remark"], samples: ["Remark"] }), "UNKNOWN_COLUMN", "both in samples and in ignore");
+  refused("samples of another type", () => pw.datasets.fromCSV(text, { response: "Moisture", samples: "Remark" }), "INVALID_OPTION", "true or a list");
+  refused("two columns of one name", () => pw.datasets.fromCSV(table("y,Info,Info", "1,a,b", "2,c,d"), { response: "y", samples: true }), "INVALID_CSV", "Info");
+  refused("one spectrum per column has none", () => pw.datasets.fromCSV("nm,a,b\n1,2,3\n2,3,4", { layout: "columns", samples: true }), "INVALID_OPTION");
+
+  const tidy = "SampleID,role,Batch,Site,1100,1101,y\na,left,1,north,1,2,3\nb,right,2,,2,3,4\n";
+  const fromTable = pw.datasets.fromTable(tidy, { response: "y", group: "Batch" });
+  same("fromTable keeps every other column; one called role gets another name, and says so", [columnsOf(fromTable), fromTable.source.notes], [
+    [{ name: "role_1", type: "text", values: ["left", "right"] }, { name: "Batch", type: "number", values: [1, 2] }, { name: "Site", type: "text", values: ["north", null] }],
+    ['The column "role" is kept as "role_1".'],
+  ]);
+  same("... and its records and list of columns stay as they were", [fromTable.source.sampleColumns, { ...fromTable.source.spectra[0].samples }], [[{ name: "role", type: "text" }, { name: "Batch", type: "number" }, { name: "Site", type: "text" }], { role: "left", Batch: 1, Site: "north" }]);
+  same("{ metadata } chooses among them", pw.datasets.fromTable(tidy, { metadata: ["Site"] }).samples.names, ["Site"]);
+  check("a tidy table of ids and spectra has none", !("samples" in { ...pw.datasets.fromTable("SampleID,1,2\na,1,2\n") }));
+  const imported = await pw.datasets.importSpectra({ name: "t.csv", text: tidy });
+  same("importSpectra: the same table", imported.samples.names, ["role_1", "Batch", "Site", "y"]);
+
+  const spectra = pw.datasets.fromCSV(table("Site", "north", "south", "west"), { samples: ["Site"] });
+  const refs = "Name;Moisture (%);Weight;When\ns3;3,5;30;2026-01-03\ns1;1,5;10;2026-01-01\nother;9;90;\ns2;2,5;20;2026-01-02\n";
+  const joined = pw.datasets.withReferences(spectra, refs, { response: "moisture", samples: ["weight", "When"] });
+  same("withReferences: each entry with its spectrum, beside the columns there", [Array.from(joined.y), columnsOf(joined)], [
+    [1.5, 2.5, 3.5],
+    [{ name: "Site", type: "text", values: ["north", "south", "west"] }, { name: "Weight", type: "number", values: [10, 20, 30] }, { name: "When", type: "time", values: [ms(2026, 0, 1), ms(2026, 0, 2), ms(2026, 0, 3)] }],
+  ]);
+  same("... { samples: true }", pw.datasets.withReferences(spectra, refs, { response: "Moisture", samples: true }).samples.names, ["Site", "Weight", "When"]);
+  same("... without the option only what was there", pw.datasets.withReferences(spectra, refs, { response: "Moisture" }).samples.names, ["Site"]);
+  refused("... a column that is there already", () => pw.datasets.withReferences(spectra, "id,y,Site\ns1,1.5,a\ns2,2,b\ns3,3,c\n", { samples: ["Site"] }), "COLUMN_EXISTS", "Site");
+}
+
+console.log("\nAsking for a column, adding and taking away\n");
+{
+  const d = pw.datasets.fromCSV(table("y,Batch,Class,Temperature (°C),When", "1,b1,x,20.5,2026-01-31 14:05", "2,b2,y,,"), { response: "y", samples: true });
+  const column = d.column("Temperature");
+  same("column(): by its name without the unit", [column.name, column.type, column.unit, column.values, column.text(0), column.text(1)], ["Temperature (°C)", "number", "°C", [20.5, NaN], "20.5", ""]);
+  same("... a time as it was written", [d.column("When").text(0), d.column("When").zone, d.column("When").text(1)], ["2026-01-31 14:05", "none", ""]);
+  same("... groups, classes, id and role", ["Batch", "Class", "id", "role"].map((name) => d.column(name).values), [["b1", "b2"], ["x", "y"], ["s1", "s2"], ["calibration", "calibration"]]);
+  const changed = new pw.Dataset({ ...d.withSamples([{ name: "Lot", values: [7, 8] }]), groups: ["p", "q"], groupName: "Lot" });
+  same("... the groups the dataset has now come first", changed.column("Lot").values, ["p", "q"]);
+  refused("... a name that is not there lists those that are", () => d.column("Temp"), "NO_COLUMN", 'no column "Temp"', "id, role, Batch, Class, Temperature (°C), When");
+  refused("... and without a table, how to get one", () => beer.column("Batch"), "NO_COLUMN", "{ samples: true }", "withSamples()");
+  const near = beer.take([0, 1]).withSamples([{ name: "T (°C)", values: [1, 2] }, { name: "T (K)", values: [3, 4] }]);
+  refused("... two columns that differ in the unit only", () => near.column("T"), "NO_COLUMN", "T (°C), T (K)");
+  same("samples.row()", { ...d.samples.row(0) }, { "Temperature (°C)": 20.5, When: ms(2026, 0, 31, 14, 5) });
+
+  const small = beer.take([0, 1, 2]);
+  const more = small.withSamples([{ name: "Pass", values: [true, false, null] }, { name: "Mass", values: Float64Array.of(1, 2, NaN), unit: "g" }, { name: "Who", values: ["Ann", "", undefined] }, { name: "At", values: [new Date(ms(2026, 0, 1)), null, new Date(NaN)] }, { name: "Seen", type: "time", values: ["2026-01-01 08:00", "", "2026-01-02"] }, { name: "Code", type: "text", values: [1, 2, 3] }]);
+  same("withSamples(): booleans, typed arrays, text, dates, times as text, numbers as text", [columnsOf(more), more.column("Mass").unit, more.column("At").zone, more.column("Seen").zone], [
+    [
+      { name: "Pass", type: "number", values: [1, 0, NaN] }, { name: "Mass", type: "number", values: [1, 2, NaN] }, { name: "Who", type: "text", values: ["Ann", null, null] },
+      { name: "At", type: "time", values: [ms(2026, 0, 1), NaN, NaN] }, { name: "Seen", type: "time", values: [ms(2026, 0, 1, 8), NaN, ms(2026, 0, 2)] }, { name: "Code", type: "text", values: ["1", "2", "3"] },
+    ], "g", "given", "none",
+  ]);
+  check("... a copy: the dataset itself has none", small.samples === null);
+  refused("... a name that is there", () => more.withSamples([{ name: "Who", values: [1, 2, 3] }]), "COLUMN_EXISTS", '"Who"', "replace: true");
+  const replaced = more.withSamples([{ name: "Who", values: [1, 2, 3] }], { replace: true });
+  same("... replaced where it stands", [replaced.samples.names, replaced.column("Who").values], [more.samples.names, [1, 2, 3]]);
+  refused("... other entries under the name of the groups", () => d.withSamples([{ name: "Batch", values: ["b1", "b9"] }], { replace: true }), "COLUMN_EXISTS", "groups");
+  same("withoutSamples()", [more.withoutSamples("Mass").samples.names, more.withoutSamples(["Pass", "Mass", "Who", "At", "Seen", "Code"]).samples, more.withoutSamples().samples], [["Pass", "Who", "At", "Seen", "Code"], null, null]);
+  refused("... a column that is not there", () => more.withoutSamples("Batch"), "NO_COLUMN", "Pass, Mass");
+  for (const [what, columns, code] of [
+    ["too few entries", [{ name: "A", values: [1] }], "SHAPE_MISMATCH"],
+    ["numbers and text in one column", [{ name: "A", values: [1, "a", 2] }], "INVALID_OPTION"],
+    ["text in a number column", [{ name: "A", type: "number", values: [1, "2", 3] }], "INVALID_OPTION"],
+    ["text that is no time", [{ name: "A", type: "time", values: ["1 May", "", ""] }], "INVALID_OPTION"],
+    ["times with and without a zone", [{ name: "A", type: "time", values: ["2026-01-01", "2026-01-01T00:00Z", ""] }], "INVALID_OPTION"],
+    ["a list as an entry", [{ name: "A", values: [[1], [2], [3]] }], "INVALID_OPTION"],
+    ["a column called id", [{ name: "id", values: [1, 2, 3] }], "INVALID_OPTION"],
+    ["no name", [{ name: " ", values: [1, 2, 3] }], "INVALID_OPTION"],
+    ["one name twice", [{ name: "A", values: [1, 2, 3] }, { name: "A", values: [1, 2, 3] }], "INVALID_OPTION"],
+    ["a misspelled field", [{ name: "A", value: [1, 2, 3] }], "INVALID_OPTION"],
+    ["a type there is not", [{ name: "A", type: "date", values: [1, 2, 3] }], "INVALID_OPTION"],
+    ["the table of other rows", beer.take([3, 4, 5]).withSamples([{ name: "A", values: [1, 2, 3] }]).samples, "SHAPE_MISMATCH"],
+    ["not a list", "A", "INVALID_OPTION"],
+  ]) refused(`refused: ${what}`, () => small.withSamples(columns), code);
+  refused("a misspelled option", () => small.withSamples([], { overwrite: true }), "INVALID_OPTION", "overwrite");
+}
+
+console.log("\nA table belongs to its rows\n");
+// Rows in an order of their own, so that a position is never the row's number.
+let state = 7;
+const shuffled = beer.ids.map((_, i) => i);
+for (let i = shuffled.length - 1; i > 0; i--) {
+  state = (48271 * state) % 2147483647;
+  const j = state % (i + 1);
+  [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+}
+const bare = beer.take(shuffled).window(1100, 1300);
+const data = bare.withSamples([{ name: "Tag", values: bare.ids }, { name: "Row", values: bare.sourceRows.map((r, i) => r + (bare.roles[i] === "test" ? 0.5 : 0)), unit: "u" }, { name: "At", type: "time", values: bare.ids.map((_, i) => ms(2026, 0, 1 + shuffled[i])) }]);
+const entries = new Map(data.ids.map((id, i) => [id, said(data.samples.row(i))]));
+/** Every row of `dataset` has the entries of its own id; `origin`: the id a new id comes from. */
+const kept = (dataset, origin = (id) => id) =>
+  dataset?.samples !== null && dataset?.samples !== undefined && said(dataset.samples.ids) === said(dataset.ids) && dataset.ids.every((id, i) => dataset.column("Tag").values[i] === origin(id) && said(dataset.samples.row(i)) === entries.get(origin(id)));
+const keeps = (what, dataset, origin) => check(what, kept(dataset, origin), said([dataset?.ids?.slice(0, 5), dataset?.samples?.names, dataset?.samples?.columns[0].values.slice(0, 5)]));
+{
+  const renamed = data.ids.map((id) => `${id}x`);
+  check("other ids: the table is left out, the rest is as it was", (() => {
+    const [a, b] = [data, bare].map((d) => new pw.Dataset({ ...d, ids: renamed }));
+    return a.samples === null && said(Object.keys(a)) === said(Object.keys(b)) && said(a) === said(b);
+  })());
+  check("the same ids in another order: left out too", new pw.Dataset({ ...data, ids: data.ids.slice().reverse() }).samples === null);
+  check("more rows: left out", new pw.Dataset({ ...data, ids: [...data.ids, "new"], X: new Float64Array(data.X.length + data.cols), y: new Float64Array(data.rows + 1) }).samples === null);
+  check("the same ids, another X: the very same table", new pw.Dataset({ ...data, X: data.X.slice() }).samples === data.samples);
+  same("a table comes back from JSON, missing numbers and all", (() => {
+    const gaps = data.withSamples([{ name: "Gap", values: data.ids.map((_, i) => (i % 2 ? i : null)) }, { name: "Note", values: data.ids.map((_, i) => (i % 2 ? "x" : null)) }]);
+    const back = new pw.Dataset({ ...gaps, samples: JSON.parse(JSON.stringify(gaps.samples)) });
+    return [columnsOf(back), back.column("At").text(3)];
+  })(), (() => {
+    const gaps = data.withSamples([{ name: "Gap", values: data.ids.map((_, i) => (i % 2 ? i : NaN)) }, { name: "Note", values: data.ids.map((_, i) => (i % 2 ? "x" : null)) }]);
+    return [columnsOf(gaps), gaps.column("At").text(3)];
+  })());
+  keeps("a worker's copy (structuredClone)", new pw.Dataset(structuredClone({ ...data })));
+  const frozen = (value) => value === null || typeof value !== "object" || (Object.isFrozen(value) && Object.values(value).every(frozen));
+  check("nothing in it can be changed", frozen(data.samples) && frozen(data.take([1, 2]).samples) && frozen(pw.datasets.stack([data]).samples));
+  const given = [1, 2];
+  const two = beer.take([0, 1]).withSamples([{ name: "A", values: given }]);
+  given[0] = 9;
+  same("a list given for a column is copied", two.column("A").values, [1, 2]);
+}
+
+console.log("\nEvery row keeps its information\n");
+const cal = data.role("calibration");
+const test = data.role("test");
+{
+  keeps("role()", cal);
+  keeps("take()", data.take([5, 3, 41, 0]));
+  keeps("select()", data.select(["T3", "C17", "C2"]));
+  keeps("window()", data.window(1150, 1200));
+  const selection = await pw.selectSamples(cal, { count: 12 });
+  const assigned = data.assignRoles(selection);
+  keeps("assignRoles()", assigned);
+  keeps("... and the role it gave", assigned.role("test"));
+  keeps("withClasses()", pw.datasets.withClasses(data, (row) => (row.position % 2 ? "a" : "b")));
+  keeps("withReferences()", pw.datasets.withReferences(data, `id,z\n${data.ids.slice().sort().map((id, i) => `${id},${i * 1.5}`).join("\n")}\n`));
+  keeps("stack()", pw.datasets.stack([test, cal]));
+  keeps("augmentation.augment()", await pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 1 })], { copies: 2 }), (id) => id.replace(/~aug\d+$/, ""));
+  keeps("an augmenter's fitTransform()", await pw.augmentation.addNoise({ scale: 0.001, seed: 1 }).fitTransform(cal));
+  keeps("preprocess()", await pw.preprocess(data, [pw.snv(), pw.savgol({ window: 7, polyOrder: 2, derivative: 1 })]));
+  keeps("fitSteps().transform()", await (await pw.fitSteps([pw.msc(), pw.savgol({ window: 7, polyOrder: 2 })], cal)).transform(data));
+  keeps("fittedImputer()", await (await pw.fittedImputer({ strategy: "interpolate" }).fit(cal)).transform(data));
+  keeps("groupCenter()", await (await pw.groupCenter().fit(cal, { groups: cal.ids.map((id) => id.at(-1)) })).transform(test, { groups: test.ids.map((id) => id.at(-1)) }));
+  keeps("hampelDespike()", (await pw.hampelDespike(data)).dataset);
+  keeps("interpolateAxis()", pw.interpolateAxis(data, { commonXAxis: Float64Array.from({ length: 20 }, (_, k) => 1110 + 5 * k) }));
+  keeps("subtractReference()", pw.subtractReference(data, data.X.slice(0, data.cols)));
+  keeps("featureSchema()", await (await pw.featureSchema({ alignment: "reorder" }).fit(cal)).transform(data));
+  keeps("spectralRegistration()", await (await pw.spectralRegistration({ maxShift: 2 }).fit(cal)).transform(test));
+  const scaled = await pw.fitSteps([pw.minMaxScale()], cal);
+  keeps("inverseTransform()", await scaled.inverseTransform(await scaled.transform(test)));
+  const standards = { primary: cal, secondary: new pw.Dataset({ ...cal, X: cal.X.map((v) => 1.1 * v + 0.01) }) };
+  keeps("a calibration transfer", await (await pw.directStandardization().fit(standards)).transform(test));
+  const counts = new pw.Dataset({ ...cal, X: cal.X.map((v) => 1000 * (2 + v)), groups: cal.ids.map((_, i) => `g${i % 8}`), groupName: "sample" });
+  keeps("removeCosmicRays()", (await pw.removeCosmicRays(counts, { groups: true, gain: 1, readNoise: 5 })).dataset);
+  const rows = data.ids.map((id, i) => [id, id, i, i + 1].join(","));
+  const moved = await pw.datasets.importSpectra({ name: "d.csv", text: `SampleID,Tag,1,2\n${rows.join("\n")}\n` }, { metadata: { XAxis: [10, 20] } });
+  same("importSpectra(), its axis replaced", [Array.from(moved.axis), moved.column("Tag").values], [[10, 20], data.ids]);
+}
+{
+  // The datasets a workflow function is called with: folds, resamples, subsets.
+  const spied = async (what, run) => {
+    const seen = [];
+    const spy = (...datasets) => seen.push(...datasets.filter((d) => d instanceof pw.Dataset));
+    await run(spy);
+    check(`${what}: ${seen.length} datasets`, seen.length > 0 && seen.every((d) => kept(d)), said(seen.find((d) => !kept(d))?.ids?.slice(0, 5)));
+  };
+  const groups = cal.ids.map((id) => id.at(-1));
+  const grouped = new pw.Dataset({ ...cal, groups, groupName: "digit" });
+  for (const design of [{ method: "venetian" }, { method: "contiguous" }, { method: "kfold", numRepeats: 2 }, { method: "loo" }, { method: "group", groups: true }, { method: "stratified", labels: groups.map((digit) => (digit < "5" ? "low" : "high")) }, { method: "predefined", foldIds: groups }, { method: "holdout" }, { method: "time" }, { method: "group-time", groups: cal.ids.map((_, i) => `run ${Math.floor(i / 4)}`) }]) {
+    const parts = (await pw.makeSplits(grouped, design)).splits.flatMap((split) => [split.trainIndices, split.testIndices]).map((rows) => grouped.take(Array.from(rows)));
+    check(`the rows of makeSplits(), ${design.method}: ${parts.length} parts`, parts.length > 1 && parts.every((d) => kept(d)));
+  }
+  const classed = pw.datasets.withClasses(grouped, (row) => (row.reference > 12 ? "high" : "low"));
+  await spied("crossValidate(): the rows fitted and held out in each fold", async (spy) => {
+    // (crossValidate keeps a template with a fit() of its own, as web/recipe-fit.js uses.)
+    const template = pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 }));
+    const watched = Object.create(template, { fit: { value: async (train) => {
+      spy(train);
+      const fitted = await template.fit(train);
+      const own = (value) => ({ value });
+      return Object.create(fitted, { model: own(fitted.model), warnings: own(fitted.warnings), dispose: own(() => fitted.dispose()), predict: own(async (held) => { spy(held); return fitted.predict(held); }) });
+    } } });
+    await pw.crossValidate(watched, classed, { method: "venetian", folds: 4 });
+  });
+  await spied("permutationTest() of a workflow function", (spy) => pw.permutationTest(async (d) => { spy(d); return d.y[0] + 2 * d.y[1]; }, grouped, { numPermutations: 4, direction: "minimize" }));
+  await spied("nestedValidate()", (spy) => pw.nestedValidate(async (train, inner) => { spy(train); return pw.gridSearch(({ k }) => pw.pipeline(pw.pls({ components: k })), [{ k: 1 }, { k: 2 }], train, inner); }, grouped, { method: "groups" }));
+  await spied("selectionStability()", (spy) => pw.selectionStability((train) => { spy(train); return [0, train.rows % 5]; }, grouped, { numResamples: 4 }));
+}
+{
+  const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 3 })).fit(bare.role("calibration"));
+  const options = { noiseSD: 0.001, numSimulations: 40, seed: 5 };
+  same("propagateSpectralUncertainty(): the same numbers with a table", await pw.propagateSpectralUncertainty(fitted, test, options), await pw.propagateSpectralUncertainty(fitted, bare.role("test"), options));
+  fitted.dispose();
+  // Rows of a new dataset made of another's rows: whoever gives new ids says what becomes of the table.
+  const source = readFileSync(root + "web/patworks.js", "utf8");
+  const silent = [];
+  for (let at = source.indexOf("new Dataset({"); at >= 0; at = source.indexOf("new Dataset({", at + 1)) {
+    let depth = 0;
+    let end = at + "new Dataset(".length;
+    do depth += { "{": 1, "}": -1 }[source[end++]] ?? 0; while (depth);
+    const call = source.slice(at, end);
+    if (/\{ ?\s*\.\.\.(this|\w*[dD]ataset|data|input|target)\b/.test(call) && /[{,]\s*ids\s*[:,}]/.test(call.replace(/ids: \w+\.ids\b/g, "")) && !/\bsamples\b/.test(call)) silent.push(source.slice(0, at).split("\n").length);
+  }
+  same("web/patworks.js: every dataset made with new ids says what its samples are (lines)", silent, []);
+}
+
+console.log("\nStacking\n");
+{
+  const part = (rows, samples, more = {}) => new pw.Dataset({ ...beer.take(rows), samples, ...more });
+  const [a, b] = [(samples, more) => part([0, 1], samples, more), (samples, more) => part([2, 3], samples, more)];
+  const stacked = (...parts) => columnsOf(pw.datasets.stack(parts));
+  same("no table in any: none", [stacked(a(), b())], [null]);
+  same("in one only: missing in the other", stacked(a(), b([{ name: "T", values: [1, 2] }, { name: "S", values: ["x", "y"] }])), [{ name: "T", type: "number", values: [NaN, NaN, 1, 2] }, { name: "S", type: "text", values: [null, null, "x", "y"] }]);
+  same("numbers with text become text", stacked(a([{ name: "T", values: [1.5, null] }]), b([{ name: "T", values: ["x", "y"] }])), [{ name: "T", type: "text", values: ["1.5", null, "x", "y"] }]);
+  same("a column without an entry takes the other's type", stacked(a([{ name: "T", values: [null, null] }]), b([{ name: "T", values: ["x", "y"] }])), [{ name: "T", type: "text", values: [null, null, "x", "y"] }]);
+  const time = (values) => [{ name: "T", type: "time", values }];
+  same("times stay times", stacked(a(time(["2026-01-01", ""])), b(time(["2026-01-02", "2026-01-03"]))), [{ name: "T", type: "time", values: [ms(2026, 0, 1), NaN, ms(2026, 0, 2), ms(2026, 0, 3)] }]);
+  same("... with and without a zone: text, as written", stacked(a(time(["2026-01-01", ""])), b(time(["2026-01-02T00:00Z", "2026-01-03T00:00Z"]))), [{ name: "T", type: "text", values: ["2026-01-01", null, "2026-01-02T00:00Z", "2026-01-03T00:00Z"] }]);
+  refused("one name in two units", () => stacked(a([{ name: "T", values: [1, 2], unit: "°C" }]), b([{ name: "T", values: [1, 2], unit: "K" }])), "UNIT_MISMATCH", "°C", "K");
+  const classes = (...parts) => [pw.datasets.stack(parts)].map((d) => [d.classes, d.className])[0];
+  const named = (labels, className = "class") => ({ classes: labels, className });
+  same("class labels are kept when all have them under one name", classes(a(null, named(["x", "y"])), b(null, named(["y", "z"]))), [["x", "y", "y", "z"], "class"]);
+  same("... whole numbers too", classes(a(null, named([1, 2])), b(null, named([2, 3]))), [[1, 2, 2, 3], "class"]);
+  same("... otherwise there are none, as before", [classes(a(null, named(["x", "y"])), b()), classes(a(null, named(["x", "y"])), b(null, named(["x", "y"], "kind"))), classes(a(null, named([1, 2])), b(null, named(["1", "2"])))], [[null, null], [null, null], [null, null]]);
+}
+
+console.log("\nCSV files, and datasets without a table\n");
+{
+  const { toCSV, fromCSV } = pw.datasets;
+  same("beer: the fields it always had", [Object.keys(beer), Object.keys(JSON.parse(JSON.stringify(beer)))], Array(2).fill(["name", "axis", "axisName", "axisUnit", "responseName", "responseUnit", "X", "y", "ids", "roles", "sourceRows", "source", "groups", "groupName", "classes", "className"]));
+  check("toCSV(): the same text with and without the option", toCSV(beer) === toCSV(beer, { samples: true }) && toCSV(beer) === toCSV(beer, {}));
+  check("... and the columns only when asked for", toCSV(data) === toCSV(bare) && toCSV(data) !== toCSV(data, { samples: true }));
+  check("... in list.map(toCSV) too", [beer, data].map(toCSV).join("|") === [toCSV(beer), toCSV(data)].join("|"));
+  refused("a misspelled option", () => toCSV(beer, { sample: true }), "INVALID_OPTION", "sample");
+  const back = fromCSV(toCSV(data, { samples: true }), { samples: data.samples.names });
+  same("written and read back", [back.ids, columnsOf(back), back.column("Row").unit === "" && back.column("At").zone, back.responseName], [data.ids, columnsOf(data), "given", data.responseName]);
+  const awkward = new pw.Dataset({ ...beer.take([0, 1]), groups: ["b1", "b2"], groupName: "Batch" }).withSamples([{ name: "Role", values: ["x", "y"] }, { name: "Batch", values: ["b1", "b2"] }, { name: "1200", values: [1, 2] }, { name: beer.responseName, values: [3, 4] }, { name: 'a "quoted", name', values: ["one, two", "line\nbreak"] }]);
+  const header = toCSV(awkward.window(1100, 1102), { samples: true }).split("\n")[0];
+  check("names that would read as another column get a new one; the groups are not written twice", header.startsWith('id,role,Role_1,1200_1,Original extract,"a ""quoted"", name",Batch,Original extract (% Plato),1100'), header);
+  same("... and read back", [fromCSV(toCSV(awkward, { samples: true }), { response: "Original extract (% Plato)", samples: true })].map((d) => [d.groupName, d.groups, columnsOf(d)]), [["Batch", ["b1", "b2"], [
+    { name: "Role_1", type: "text", values: ["x", "y"] }, { name: "1200_1", type: "number", values: [1, 2] }, { name: "Original extract", type: "number", values: [3, 4] }, { name: 'a "quoted", name', type: "text", values: ["one, two", "line\nbreak"] },
+  ]]]);
+}
+
+console.log(failures ? `\n${failures} of ${checks} checks FAILED.` : `\nAll ${checks} checks of the samples passed.`);
+process.exit(failures ? 1 : 0);

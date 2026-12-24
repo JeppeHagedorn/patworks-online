@@ -22,7 +22,8 @@ const PREFIX = "patworks-online:copy:";
 // 11: the Batches card (batch-card.js). 12: the rule for presses (press.js).
 // 13: the fit shared by the page and patworks.js (fit-core.js).
 // 14: the recipe card (recipe-card.js), the fit of a recipe (recipe-fit.js) and what is shown of its model (recipe-views.js).
-const PROTOCOL = 14;
+// 15: information about the samples (sample-table.js, which patworks.js imports).
+const PROTOCOL = 15;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -42,6 +43,7 @@ const ASSETS = [
   "patworks.js",
   "contract.js",
   "csv.js",
+  "sample-table.js",
   "jcamp.js",
   "spc.js",
   "opus.js",

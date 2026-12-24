@@ -8,8 +8,9 @@
 // What it adds to fromCSV (csv.js): nothing is guessed but the spectrum
 // columns. The response is the column named by `response` (none by
 // default), the ids the "SampleID" column (or the one named), and every
-// other column is kept, per row, as sample information (strings, or numbers
-// when the whole column is numeric). Spectrum columns may be anywhere and
+// other column is kept, per row, as sample information: in `samples` (the
+// table of sample-table.js, with the types csv.js tells) and in the source
+// record of each row (strings, or numbers when the whole column is numeric). Spectrum columns may be anywhere and
 // need not be next to each other; with `spectra` they can be any columns,
 // and when their names are not all numbers the axis is 1..p. A header such
 // as "1100,5" is a decimal comma, as PATworks reads it (decimalPoints).
@@ -25,7 +26,7 @@
 // Method "text", and "auto" when no column name is a number): every column
 // numeric, the names kept as feature names.
 
-import { splitCsv, detectDelimiter } from "./csv.js";
+import { splitCsv, detectDelimiter, sampleColumns as readSampleColumns } from "./csv.js";
 
 export class TableError extends Error {
   constructor(code, message, details) {
@@ -211,6 +212,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
   // Cells: the decimal mark from the spectrum and response cells, then numbers.
   const numericColumns = [...spectra, ...responses].map((name) => position.get(name));
   let mark = fixedMark ?? ".";
+  let markSeen = true;
   if (fixedMark === null && delimiter !== ",") {
     let commas = 0;
     let dots = 0;
@@ -225,6 +227,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
       fail("MIXED_DECIMALS", `The numbers use both "," (${commas} cells) and "." (${dots} cells) as decimal mark; thousands separators such as 1.234 are not supported. Export the numbers without thousands separators.`);
     }
     if (commas) mark = ",";
+    markSeen = commas + dots > 0;
   }
   /** The first cell of a column that is not a number: { line, cell }, or null. */
   const notNumber = (name) => {
@@ -301,6 +304,8 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
     }
     return { file: options.name ?? null, index: i + 1, inFile: n, line, samples };
   });
+  // The column read as the roles is not kept a second time when it is called "role".
+  const { samples, notes } = readSampleColumns(metadata.filter((name) => !(name === "role" && name === roleName)).map((name) => ({ name, cells: body.map(({ cells }) => cells[position.get(name)]) })), markSeen ? mark : null);
   return {
     name: options.name ?? "imported",
     axis,
@@ -314,6 +319,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
     roles,
     groups,
     groupName,
+    ...(samples.length ? { samples } : {}),
     sourceRows: ids.map((_, i) => i),
     source: {
       format: "table",
@@ -327,6 +333,7 @@ export function tidyTable(rows, delimiter, options = {}, fixedMark = null, boole
       groupColumn: groupName,
       sampleColumns,
       ignoredColumns: ignored,
+      ...(notes.length ? { notes } : {}),
       spectra: spectraRecords,
     },
   };
