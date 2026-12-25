@@ -384,6 +384,9 @@ export function attachBatchCard(host) {
 // ------------------------------------------------------------ where the batches come from
 
 const PANELS = {
+  samples: {
+    help: "A column that the file was read with as sample information. Every sample needs an entry in it; equal entries are one batch.",
+  },
   table: {
     help: 'A CSV file with a column of sample ids (headed id, sample, name or file) and one of batches. Every sample must be in it once.',
   },
@@ -400,10 +403,11 @@ const PANELS = {
 };
 
 /**
- * host: { propose, apply, suggest, readTable, close }. propose(kind, given):
+ * host: { propose, apply, suggest, readTable, columns, close }. propose(kind, given):
  * what these batches would be, { text, notes, problem }; apply(kind, given):
  * use them, a promise of "" or why not; suggest(): a pattern for the ids, or
- * null; readTable(file): a promise of { table, file, note } or { problem }.
+ * null; readTable(file): a promise of { table, file, note } or { problem };
+ * columns(): the headers of the columns that can be batches.
  * Nothing is applied that was not shown first.
  */
 export function attachBatchPanel(host) {
@@ -463,6 +467,7 @@ export function attachBatchPanel(host) {
     kind = next;
     given = null;
     const { label, placeholder, help } = PANELS[kind];
+    const columns = kind === "samples" ? host.columns() : null;
     const row = element("div", { class: "row" });
     if (kind === "table") {
       const input = element("input", { type: "file", id: "batch-table-open", class: "visually-hidden", accept: ".csv,.tsv,.txt,text/csv,text/plain,text/tab-separated-values" });
@@ -472,6 +477,14 @@ export function attachBatchPanel(host) {
         input.value = "";
       });
       row.append(input, element("label", { class: "button", for: "batch-table-open", text: "Choose the table…" }), element("span", { class: "hint", id: "batch-table-name" }));
+    } else if (columns) {
+      const select = element("select", { id: "batch-given", style: "max-width: 100%", "aria-label": "Column", "aria-describedby": "batch-panel-help" });
+      for (const name of columns) select.append(new Option(name.length > 60 ? `${name.slice(0, 59)}…` : name, name));
+      select.addEventListener("change", () => {
+        status("");
+        preview(select.value);
+      });
+      row.append(select);
     } else {
       const input = element("input", { type: "text", id: "batch-given", "aria-label": label, "aria-describedby": "batch-panel-help", placeholder, autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false", maxlength: kind === "pattern" ? "200" : "20000" });
       input.addEventListener("input", () => {
@@ -497,6 +510,7 @@ export function attachBatchPanel(host) {
       element("div", { class: "row" }, [use, cancel, element("span", { class: "code-status", id: "batch-panel-status", "aria-live": "polite" })]),
     );
     panel.hidden = false;
+    if (columns) preview($("batch-given").value);
     const suggestion = kind === "pattern" ? host.suggest() : null;
     if (suggestion) {
       $("batch-given").value = suggestion;

@@ -75,11 +75,12 @@ function fillTable(table, headers, rows, selected = () => false) {
  * "storage"; read only): `hidden` holds the studies whose test references are
  * hidden now (their own test set, or that of the split in use for them),
  * `splits` those of them whose split in use is the hidden one, `recorded`
- * every study with a record. In doubt a study is hidden: a hide this tab
+ * every study with a record, `plain` whose study the file's own key is. In doubt a study is hidden: a hide this tab
  * still owes a record counts, and a record of a newer build is read by the
  * same fields.
  */
 function blindStudies() {
+  const plain = {}; // by file: the columns of the study under the file's own key, where the file does not say them (columns-card.js, noteOf)
   const kinds = ["logs:v4", "logs:v3", "exposures:v2", "exposures"]; // newest first: the first one there decides
   const records = new Map();
   const readJson = (storage, key) => {
@@ -92,8 +93,13 @@ function blindStudies() {
   };
   try {
     for (let i = 0; i < localStorage.length; i++) {
-      const m = /^patworks-online:(.+):(logs:v4|logs:v3|exposures:v2|exposures)$/.exec(localStorage.key(i) ?? "");
+      const m = /^patworks-online:(.+):(logs:v4|logs:v3|exposures:v2|exposures|columns:v1)$/.exec(localStorage.key(i) ?? "");
       if (!m) continue;
+      if (m[2] === "columns:v1") {
+        const { response = null, classes = null } = readJson(localStorage, m[0])?.plain ?? {};
+        if (response ?? classes) plain[m[1]] = { plain: { response, classes } };
+        continue;
+      }
       const rank = kinds.indexOf(m[2]);
       const held = records.get(m[1]);
       if (held && held.rank <= rank) continue;
@@ -142,8 +148,9 @@ function blindStudies() {
   // The same file with other columns chosen is a study of its own there (`~read-…`), and here it is that file: hidden while any of
   // them is. Only now, once the split in use for each is known: a later split of another one, not hidden, would else decide.
   const withFile = (keys_) => [...new Set([...keys_].flatMap((key) => [key, key.replace(/~read-[0-9a-f]{16}$/, "")]))];
-  // (Not in `recorded`: a record made with other columns does not say that this study was locked here.)
-  return { hidden: withFile(hidden), splits: withFile(splits), recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")) };
+  // (Not in `recorded`: a record made with other columns does not say that this study was locked here. The worker looks there for the
+  // key of the study that a saved analysis is of.)
+  return { hidden: withFile(hidden), splits: withFile(splits), recorded: [...keys].map((key) => key.replace(/~split-[0-9a-f]{16}$/, "")), plain };
 }
 
 // ------------------------------------------------------------------ workers
@@ -517,6 +524,10 @@ const oneLine = (text) => String(text ?? "").replace(/[\r\n\u2028\u2029\u0085\v\
 const codeString = (text) => JSON.stringify(String(text)).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 const names = (list) => `[${list.map(codeString).join(", ")}]`;
 
+/** The options that a file is read with, as code: its name, and which columns are what. */
+const readingOptions = (file, { response, group, ignore } = {}) =>
+  `{ name: ${codeString(file)}${response === undefined ? "" : `, response: ${codeString(response)}`}${group === undefined ? "" : `, group: ${codeString(group)}`}${ignore ? `, ignore: ${names(ignore)}` : ""} }`;
+
 /**
  * Code that reads a source into `name`, with the files it needs. `order`:
  * "none" (as read: the readers' order, as a study is read), "time" (by
@@ -563,8 +574,7 @@ function sourceCode(plan, name, order = "name") {
   if (plan.example === "beer-test") return { needs: [], lines: [`const ${name} = (await pw.datasets.load("beer")).role("test");`] };
   if (plan.csv) {
     const file = `files[${codeString(plan.csv)}]`;
-    const { response, ignore, group } = plan.csvOptions ?? {};
-    const options = `{ name: ${codeString(plan.csv)}${response === undefined ? "" : `, response: ${codeString(response)}`}${group === undefined ? "" : `, group: ${codeString(group)}`}${ignore ? `, ignore: ${names(ignore)}` : ""} }`;
+    const options = readingOptions(plan.csv, plan.csvOptions);
     if (plan.orderColumn === undefined) return { needs: [plan.csv], lines: [`const ${name} = pw.datasets.fromCSV(${file}, ${options});`] };
     return {
       needs: [plan.csv],
@@ -586,7 +596,7 @@ function sourceCode(plan, name, order = "name") {
   const needs = [...(plan.jcamp ?? []), ...(plan.spc ?? []), ...(plan.opus ?? []), ...(plan.mrspectra ?? []).flat(), ...(plan.table ? [plan.table] : [])];
   const read = reads.length > 1 ? `pw.datasets.stack([\n  ${reads.join(",\n  ")},\n])` : reads[0];
   const raw = `${name}Read`;
-  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${codeString(plan.table)}], { name: ${codeString(plan.table)}${plan.group === undefined ? "" : `, group: ${codeString(plan.group)}`} });`] : [])];
+  const lines = [`let ${raw} = ${read};`, ...(plan.table ? [`${raw} = pw.datasets.withReferences(${raw}, files[${codeString(plan.table)}], ${readingOptions(plan.table, plan.options)});`] : [])];
   if (order === "none") return { needs, lines: [...lines, `const ${name} = ${raw};`] };
   return {
     needs,
@@ -1085,6 +1095,11 @@ function calibrationParts(c) {
     const ids = c.ignoredExclusions;
     parts.push(`Ignored: excluded ${ids.length > 1 ? "ids" : "id"} not among the calibration rows (${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}). `);
   }
+  if (c.columns) {
+    const { response, group } = c.columns;
+    parts.push(`Its columns as in the analysis: "${response}" holds the reference values${group === null ? "" : `, "${group}" the batches`}. `);
+  }
+  if (c.gaps) parts.push(`As in the analysis: ${c.gaps.words.charAt(0).toLowerCase()}${c.gaps.words.slice(1)} `);
   const r = c.reproduction;
   if (r) {
     if (r.reproduces) parts.push(`Reproduces ${c.analysisName}: every saved cross-validated prediction agrees (largest difference ${r.maxDifference === 0 ? "0" : r.maxDifference.toExponential(1)}). `);
@@ -1140,6 +1155,8 @@ async function openCalibrationSpectra() {
     $("cal-to").value = out.summary.axisMax;
   } catch (error) {
     if (chartState.calFiles !== files) return;
+    // (The columns of a file are chosen in the workbench only: its saved analysis then says what they are.)
+    if (/^AMBIGUOUS_(RESPONSE|GROUP)$/.test(error.code)) error.message = `${chartState.calFiles.map((f) => f.name).slice(0, 3).join(", ")}: several columns could be the reference values or the batches. Open it in the workbench, say there what the columns are, press Save analysis, and use that file here (From: a saved analysis).`;
     sayError("cal-text", error, "Not opened: ");
     return;
   }
@@ -1231,7 +1248,8 @@ function blindShown() {
         ? " Blind: the references are hidden, and nothing is computed from them."
         : " Residuals (prediction − reference) are charted.";
     const order = s.orderColumn ? ` In the order of the column ${s.orderColumn.header}.` : "";
-    $("seq-source").textContent = sourceText(s, `${order}${refs}`).replace(s.orderColumn ? / In file order \(one spectrum per row\)\./ : /$^/, "");
+    const gaps = s.gaps ? " Some spectra have points without a value (gaps): a model whose calibration had its gaps filled takes them." : "";
+    $("seq-source").textContent = sourceText(s, `${order}${refs}${gaps}`).replace(s.orderColumn ? / In file order \(one spectrum per row\)\./ : /$^/, "");
   }
   chartCode();
 }
@@ -1355,6 +1373,22 @@ function noChartWhy(job, r = chartState.result) {
   return "No EWMA or CUSUM: the sequence has no references; give your set point and process SD to chart the predictions.";
 }
 
+/** What was filled in the new spectra, before the model saw them or by its first step. */
+function gapsSaid({ gaps, ids, calibration }) {
+  const unit = calibration.axisUnit ? ` ${calibration.axisUnit}` : "";
+  const at = ([from, to]) => `${sig(from, 6)}${from === to ? "" : ` to ${sig(to, 6)}`}${unit}`;
+  const { count, spectra, longest, nowhere } = gaps;
+  return [
+    `${plural(count, "point")} without a value (gaps) in ${spectra} of the ${plural(ids.length, "new spectrum", "new spectra")} ${count === 1 ? "is" : "are"} filled ${gaps.by === "model" ? "by the first step of the model, with what it learned from the calibration" : "with a straight line between the neighbouring values of the same spectrum, as in the calibration"}`,
+    longest.points > 1 ? `; the longest gap is ${plural(longest.points, "point")} (${at([longest.from, longest.to])})` : "",
+    ". ",
+    gaps.by === "line" && longest.points > 10 ? "A straight line may hide a peak there. " : "",
+    nowhere.length ? `No new spectrum has a value at ${listed(nowhere.slice(0, 5).map(at))}${nowhere.length > 5 ? ", …" : ""}: the model gets filled values only there. ` : "",
+  ].join("");
+}
+/** The same of one row, or "". */
+const rowGaps = (r, i) => (r.gaps?.rows[i] ? `${plural(r.gaps.rows[i], "gap")} filled` : "");
+
 function chartSummaryParts(r) {
   const c = r.chart;
   const unit = r.calibration.responseUnit ? ` ${r.calibration.responseUnit}` : "";
@@ -1363,6 +1397,7 @@ function chartSummaryParts(r) {
   const count = (flags) => flags.filter(Boolean).length;
   const parts = [`${plural(r.ids.length, "check")}. `];
   if (r.blind) parts.push(strong("Blind"), `: the references are hidden${r.hiddenBy === "workbench" ? " (the test set these spectra belong to is blind in the workbench)" : ""}, and nothing here is computed from them. `);
+  if (r.gaps) parts.push(gapsSaid(r));
   if (r.mode === "residual") parts.push("Charted: the residuals (prediction − reference). ");
   else if (r.mode === "process") parts.push(`Charted: (prediction − your set point ${sig(r.setPoint)}${unit}) / your process SD ${sig(r.processSd)}${unit}. `);
   if (c) {
@@ -1637,7 +1672,7 @@ function markParts(r, i) {
   const reason = r.checks.reasons[i];
   return [
     strong(r.ids[i]),
-    ` · check ${i + 1}${r.orderText ? ` · ${r.orderText[i]}` : ""} · predicted ${sig(r.predictions[i], 4)}${r.withReferences ? ` · reference ${sig(r.references[i], 4)}` : ""}. `,
+    ` · check ${i + 1}${r.orderText ? ` · ${r.orderText[i]}` : ""} · predicted ${sig(r.predictions[i], 4)}${r.withReferences ? ` · reference ${sig(r.references[i], 4)}` : ""}${r.gaps?.rows[i] ? ` · ${rowGaps(r, i)}` : ""}. `,
     reason ? strong(`Flagged: ${reason}.`, "alarm") : "No check failed.",
   ];
 }
@@ -1738,7 +1773,7 @@ function fillPredictions() {
   const ordered = r.orderText !== null;
   const head = document.createElement("thead");
   const top = document.createElement("tr");
-  const headers = [["Check"], ["Id", "id"], ["Reason", "reason"], ...(ordered ? [[r.orderKind === "time" ? "Time" : r.sequence.orderColumn.header]] : []), ["Predicted"], ...(r.withReferences ? [["Reference"], ["Residual"]] : []), ["T²"], ["Q"]];
+  const headers = [["Check"], ["Id", "id"], ["Reason", "reason"], ...(ordered ? [[r.orderKind === "time" ? "Time" : r.sequence.orderColumn.header]] : []), ["Predicted"], ...(r.withReferences ? [["Reference"], ["Residual"]] : []), ["T²"], ["Q"], ...(r.gaps ? [["Gaps"]] : [])];
   for (const [text, className] of headers) {
     const th = node("th", text, className);
     th.scope = "col";
@@ -1767,6 +1802,7 @@ function fillPredictions() {
       ...(r.withReferences ? [node("td", sig(r.references[i], 4)), node("td", sig(r.residuals[i], 3))] : []),
       node("td", sig(r.diagnostics.t2[i], 3)),
       node("td", sig(r.diagnostics.q[i], 3)),
+      ...(r.gaps ? [node("td", rowGaps(r, i))] : []),
     );
     body.append(row);
   });
@@ -1789,7 +1825,7 @@ function predictionsCsv() {
   const lines = [
     [
       "check", "source_row", "id", "order", "predicted", "reference", "residual", "t2", "t2_limit_new_sample", "t2_flag", "q", "q_limit", "q_flag",
-      "calibration_min", "calibration_max", "range_flag", "chart_rule", "chart_flag", "flagged", "reason", "confidence", "references_hidden",
+      "calibration_min", "calibration_max", "range_flag", "chart_rule", "chart_flag", "flagged", "reason", "confidence", "references_hidden", ...(r.gaps ? ["gaps_filled"] : []),
     ].join(","),
   ];
   const checked = (name, i) => (skipped.includes(name) ? "" : flag(flags[name][i]));
@@ -1798,7 +1834,7 @@ function predictionsCsv() {
       [
         i + 1, r.sourceRows[i], csvCell(id), r.orderText ? csvCell(r.orderText[i]) : i + 1, num(r.predictions[i]), num(r.references[i]), num(r.residuals[i]),
         num(d.t2[i]), num(L.t2), checked("t2", i), num(d.q[i]), num(L.q), checked("q", i),
-        num(range[0]), num(range[1]), checked("range", i), rule, rule === "none" ? "" : checked("chart", i), flag(flagged[i]), csvCell(reasons[i].replaceAll("T²", "T2")), d.confidence, flag(r.blind),
+        num(range[0]), num(range[1]), checked("range", i), rule, rule === "none" ? "" : checked("chart", i), flag(flagged[i]), csvCell(reasons[i].replaceAll("T²", "T2")), d.confidence, flag(r.blind), ...(r.gaps ? [r.gaps.rows[i]] : []),
       ].join(","),
     );
   });
@@ -1866,7 +1902,7 @@ function chartCsv() {
   const header = [
     "check", "id", "predicted", "reference", "charted_value", "charted", "ewma", "ewma_lower_limit", "ewma_upper_limit", "ewma_alarm",
     "cusum_positive", "cusum_negative", "cusum_decision_interval", "cusum_alarm", "t2", "t2_limit_new_sample", "t2_beyond", "q", "q_limit_jackson_mudholkar_in_sample", "q_beyond",
-    "chart_scale", "chart_reference", "set_point", "calibration_reproduces_saved_analysis",
+    "chart_scale", "chart_reference", "set_point", "calibration_reproduces_saved_analysis", ...(r.gaps ? ["gaps_filled"] : []),
   ];
   const charted = { residual: "residual", process: "(prediction - set point) / process SD", none: "none" }[r.mode];
   const scaleWord = { residual: r.calibration.residualSource === "fit" ? "fit residual SD (no cross-validation)" : "cross-validated residual SD", process: "process SD (given)", none: "" }[r.mode];
@@ -1880,7 +1916,7 @@ function chartCsv() {
         num(at(c?.ewma, i)), num(at(c?.lowerLimit, i)), num(at(c?.upperLimit, i)), c ? flag(c.ewmaAlarm[i]) : "",
         num(at(c?.cusumPositive, i)), num(at(c?.cusumNegative, i)), c ? num(c.options.decisionInterval) : "", c ? flag(c.cusumAlarm[i]) : "",
         num(d.t2[i]), num(L.t2), d.t2Ratio[i] === null ? "" : flag(r.checks.flags.t2[i]), num(d.q[i]), num(L.q), d.qRatio[i] === null ? "" : flag(r.checks.flags.q[i]),
-        num(scale), csvCell(scaleWord), num(r.setPoint), flag(reproduces(r.calibration)),
+        num(scale), csvCell(scaleWord), num(r.setPoint), flag(reproduces(r.calibration)), ...(r.gaps ? [r.gaps.rows[i]] : []),
       ].join(","),
     );
   });
@@ -1899,7 +1935,16 @@ function chartCode() {
   const calls = c?.stepsCode ?? preprocessCalls(isPreprocessToken(s.preprocess) ? s.preprocess : "none", null);
   const model = s.recipe ? JSON.stringify({ ...s.recipe.model, components: lv }) : s.model === "pcr" ? `pw.pcr({ components: ${lv}, scale: false, fitIntercept: true })` : `pw.pls({ components: ${lv}, scale: false })`;
   const cv = s.batches?.whole ? `{ foldIds }` : s.cvMethod === "loo" ? `{ method: "loo" }` : s.cvMethod === "kfold" ? `{ method: "kfold", folds: ${s.folds}, seed: ${s.seed} }` : `{ method: "${s.cvMethod}", folds: ${s.folds}, blockSize: 1 }`;
-  const study = spec.source === "beer" || (spec.source === "analysis" && !c?.plan) ? { lines: [`const study = await pw.datasets.load("beer");`], needs: [] } : sourceCode(c?.plan, "study", "none");
+  // Gaps filled as when the spectra were opened, over the points that some spectrum has.
+  const filled = c?.gaps ?? null;
+  const within = filled && (filled.ends[0] || filled.ends[1]) ? `.window(${filled.from}, ${filled.to})` : "";
+  const study = spec.source === "beer" || (spec.source === "analysis" && !c?.plan) ? { lines: [`const study = await pw.datasets.load("beer");`], needs: [] } : sourceCode(c?.plan, filled ? "opened" : "study", "none");
+  if (filled) {
+    study.lines.push(
+      oneLine(`// ${filled.words}`),
+      ...(filled.count && filled.by === "line" ? [`const fill = async (d) => (await pw.fittedImputer({ strategy: "interpolate" }).fit(d)).transform(d);`, `const study = await fill(opened${within});`] : [`const study = opened${within};`]),
+    );
+  }
   const seqSummary = chartState.seqSummary;
   const seqOrder = !seqSummary ? "none" : seqSummary.csv || seqSummary.example ? "none" : $("seq-order").value === "time" && seqSummary.timed ? "time" : "name";
   const seq = seqSummary ? sourceCode(seqSummary.plan, "sequence", seqOrder) : null;
@@ -1933,7 +1978,7 @@ function chartCode() {
     const withRefs = seqSummary.references > 0 && !hiddenHere;
     if (hiddenHere) lines.push(`// (Blind: the new spectra's references are not used.)`);
     const process = !withRefs && Number.isFinite(job.setPoint) && job.processSd > 0;
-    lines.push(`// 2) The sequence, in acquisition order, on the calibration's window.`, ...seq.lines, `const seq = sequence.window(${s.from}, ${s.to});`, `const predicted = Array.from((await fitted.predict(seq)).values);`);
+    lines.push(`// 2) The sequence, in acquisition order, on the calibration's window.`, ...seq.lines, `const seq = ${filled?.count && filled.by === "line" && seqSummary.gaps ? `(await fill(sequence${within}))` : `sequence${within}`}.window(${s.from}, ${s.to});`, `const predicted = Array.from((await fitted.predict(seq)).values);`);
     if (withRefs) {
       lines.push(
         `// Reference distribution: the ${crossValidated ? "cross-validated" : "fit's own"} residuals of the calibration rows.`,
@@ -2252,7 +2297,7 @@ wireCopy("batch-copy", "batch-code");
 // ================================================================== offline
 
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this view. */
-const OFFLINE_PROTOCOL = 18;
+const OFFLINE_PROTOCOL = 19;
 
 async function registerOffline() {
   const status = $("offline-status");

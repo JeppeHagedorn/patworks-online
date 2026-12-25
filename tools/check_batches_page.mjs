@@ -106,14 +106,17 @@ const SIZES = [2, 3, 5, 10, 20];
 const labels = inRuns(SIZES);
 const testLabel = (i) => (i < 2 ? "T1" : i < 7 ? "T2" : "T3");
 const FILE = csv({ batch: (i, role) => (role === "calibration" ? labels[i] : testLabel(i)) });
-/** Open a CSV; `ask`: what to choose in the page's question about its columns (null: none of them). */
+/** Open a CSV; `ask`: the column of batches to choose in the page's list of its columns, what is not used left out (null: Cancel). */
 const openCsv = async (page, content, name = "batches.csv", ask = undefined) => {
   await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
   await page.setInputFiles("#spectra-open", { name, mimeType: "text/csv", buffer: Buffer.from(content) });
   if (ask !== undefined) {
-    await page.waitForSelector("#ask[open]");
-    if (ask !== null) await page.selectOption("#ask-column", ask);
-    await page.click(ask === null ? "#ask-no" : "#ask-yes");
+    await page.waitForSelector("#columns-dialog[open]");
+    if (ask !== null) {
+      await page.selectOption(`#columns-dialog select[data-column="${ask}"]`, "batches");
+      for (const select of await page.$$("#columns-dialog select")) if ((await select.inputValue()) === "sample") await select.selectOption("out");
+    }
+    await page.click(ask === null ? "#columns-cancel" : "#columns-open");
   }
   await page.waitForFunction(() => /^Opened|not opened/.test(document.getElementById("file-status").textContent), null, { timeout: 60000 });
   await idle(page);
@@ -991,7 +994,7 @@ section("Which column holds the batches");
   const p = await openPage();
   const day = (i) => `D${1 + (i % 4)}`;
   const two = csv({ lot: (i, role) => (role === "calibration" ? labels[i] : "N"), run: day });
-  check("two batch columns: asked; cancelled, nothing changes", [/no column of batches was chosen\. Nothing changed\./.test(await openCsv(p, two, "two.csv", null)), await visible(p, "batch-controls")], [true, false]);
+  check("two batch columns: asked; cancelled, nothing changes", [/no columns were chosen\. Nothing changed\./.test(await openCsv(p, two, "two.csv", null)), await visible(p, "batch-controls")], [true, false]);
   check("... chosen: that one", [/^Opened two\.csv/.test(await openCsv(p, two, "two.csv", "run")), await p.$eval("#batch-source", (e) => e.selectedOptions[0].text), (await numbers(p)).batch.count], [true, 'Column "run"', 4]);
   check("... named in the code, which runs, and in the saved file", [(await text(p, "code")).includes('fromCSV(files["two.csv"], { group: "run" })'), /^Same results/.test(await runCode(p)), (await save(p)).batches.readOptions], [true, true, { group: "run" }]);
   {
@@ -1008,7 +1011,7 @@ section("Which column holds the batches");
   check("... and Monitoring reads that column and fits its shuffled folds", [/shuffled batches, \d folds, as saved; every row equal/.test(said) || said.match(/[^\n]*as saved[^\n]*/)?.[0], /Reproduces saved\.json/.test(said), /group: "run"/.test(await monitor.textContent("#chart-code"))], [true, true, true]);
   await monitor.close();
   const odd = csv({ BatchID: (i, role) => String(100 + (role === "calibration" ? Number(labels[i].slice(1)) : 9)) });
-  check("a column it does not know: asked; none of them is refused as ever", /AMBIGUOUS_RESPONSE/.test(await openCsv(p, odd, "odd.csv", null)));
+  check("a column it does not know: asked; cancelled, nothing changes", /^odd\.csv was not opened: no columns were chosen\. Nothing changed\.$/.test(await openCsv(p, odd, "odd.csv", null)));
   await openCsv(p, odd, "odd.csv", "BatchID");
   check("... chosen: the batches, and the extract is the response", [(await numbers(p)).batch.count, await text(p, "tile-rmsecv")], [5, units.batch.units.batch.rmsecv.toFixed(3)]);
   const saved = await save(p);

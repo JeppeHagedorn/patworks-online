@@ -35,7 +35,7 @@ import { applySplitCard, idle, openPage, openSpectra, saveAnalysis, setDigest } 
 const dir = join(root, "tools/fixtures/saved");
 // The set as it stands. It only grows: change this only after adding files
 // (make_saved_analyses.mjs prints the new line), never to a smaller number.
-const SET = { files: 62, digest: "afdb65c4313e5b1fa3c65fe9db6f80da3206c8fcc96736dde840783a93940d95" };
+const SET = { files: 64, digest: "8b6103545f38f32a337bce79fd02eff60de5c5e5d27ddc510d6abf96fd34cd85" };
 // The numbers that a correction changes on purpose, after it; `made`: this engine has the correction.
 const CHANGED = {
   // The last point after a linear baseline is exactly 0, so Autoscale no longer makes its rounding noise a predictor (was 1.1113411103 and 1.2217677910).
@@ -123,7 +123,7 @@ for (const { file, study, testSet, changed } of index.files) {
     const again = JSON.parse(await saveAnalysis(page));
     // (When a split was applied is a fact about this browser, not about the split.)
     if (saved.split) again.split.appliedAt = saved.split.appliedAt;
-    const parts = ["settings", "split", "batches", "gaps", "results", "study"].filter((part) => !(corrected && part === "results"));
+    const parts = ["settings", "split", "batches", "gaps", "read", "results", "study"].filter((part) => !(corrected && part === "results"));
     const same = parts.flatMap((part) => (saved[part] === undefined ? [] : differences(saved[part], again[part], part)));
     check(`${file}: saved again, it has the same settings${corrected ? "" : ` and results (${count(saved.results)} numbers)`}`, same.slice(0, 5), []);
     // (The names of its results too: a blind one gains no test result.)

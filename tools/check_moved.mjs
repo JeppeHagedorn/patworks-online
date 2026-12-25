@@ -37,7 +37,7 @@ const BY_HAND = {
   setBatches: [["({ study, dataset: studyDataset } = undo);", "putStudy(undo.study);\n    putStudyDataset(undo.dataset);"]],
   fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
-  OFFLINE_PROTOCOL: [["= 14;", "= 18;"]], // (the offline copy has the new files)
+  OFFLINE_PROTOCOL: [["= 14;", "= 19;"]], // (the offline copy has the new files)
 };
 /** Words changed since the move, so that they are true in the one-page view and in stages: by declaration, [as they were, as they are]. The rest is compared as before. */
 const WORDS = {
@@ -79,7 +79,6 @@ const WORDS = {
 const byHandAndWords = () => Object.fromEntries([...new Set([...Object.keys(BY_HAND), ...Object.keys(WORDS)])].map((what) => [what, [...(BY_HAND[what] ?? []), ...(WORDS[what] ?? [])]]));
 /** Changed since the move, on purpose, or new: by declaration, why. */
 const SINCE = {
-  bindControls: "as the page is left, log entries are stored before a recipe that waits for room",
   // Also when the page is drawn again:
   keepAgain: "a recipe that waits for room is written after the log entries that do",
   storeAgain: "new: what keepAgain has tried first",
@@ -104,16 +103,26 @@ const SINCE = {
   // A number that a correction of the engine changed: why
   update: "writes the line of the study again (showLede); its texts are functions of their own",
   openedText: "says so of a model that was locked before the correction",
+  // The person says what the columns of a file are (columns-card.js):
+  readWithBatches: "asks what every column is, not only which holds the batches; and again for the study on screen",
+  batchLikeResponse: "the page asks what each column holds",
+  groupOption: "every reading option, as code",
+  spectraDataset: "takes the reading options",
+  spectraCode: "takes the reading options",
+  readingProblem: "new: whether a saved analysis was read with the columns of the study on screen",
+  splitStudy: "the record's name says which columns were chosen",
+  bindControls: "as the page is left, log entries are stored before a recipe that waits for room; and the button Columns…",
+  registerOffline: "the worker of an earlier version answers until this version's has a whole copy",
   // Spectra with gaps are filled along the spectrum at opening, after a question:
   withoutGaps: "new: the question, and the filling",
   gapsText: "new: what was filled, or left to the model, in words",
   unfit: "tells infinite values, missing reference values and empty spectra apart; gaps are no reason",
-  openSpectra: "asks withoutGaps",
-  openSpectraSet: "asks withoutGaps",
+  openSpectra: "asks withoutGaps; can read the file of the study on screen again, with other columns",
+  openSpectraSet: "asks withoutGaps; can read the files of the study on screen again, with other columns",
   ledeRecipe: "new",
   showLede: "new: was a part of setStudyText",
   ledeText: "new: was a part of setStudyText, and says what was filled, or that the model on screen does it",
-  setStudyText: "calls showLede for that part",
+  setStudyText: "calls showLede for that part; shows the button Columns…",
   // A recipe whose first step fills gaps gets them back, in every route that fits what is on screen:
   fillsGaps: "new",
   recipeFillsGaps: "new",
@@ -130,16 +139,16 @@ const SINCE = {
   gapSource: "new: the filling, in the generated code",
   OWN_GAPS: "new: what the code says of a recipe that fills them itself",
   gapsBack: "new: the code that gives rows their gaps back",
-  dataCode: "fills the gaps, or gives them back",
+  dataCode: "fills the gaps, or gives them back; every reading option",
   recipeGapsText: "new",
   stepsKey: "has recipeGapsText, which depends on the study",
   showRecipeSteps: "says that the first step fills the gaps itself, or that a later one finds none",
   withConfirmation: "the recipe says what was filled",
   // ... a saved analysis needs them filled again:
-  KNOWN_FEATURES: "has filled-gaps",
+  KNOWN_FEATURES: "has filled-gaps and column-choice",
   savedGaps: "new",
   gapsFileProblem: "new",
-  analysisFile: "has the gaps",
+  analysisFile: "has the gaps and the columns",
   // ... and the raw view shows them:
   gapsOfSpectrum: "new",
   strokeSpectrum: "breaks the line at a gap",

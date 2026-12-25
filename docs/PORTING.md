@@ -453,12 +453,12 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
 | `residuals` | page view in part | – | – | `index.html#chart-residuals`: against the measured value; not against prediction, order or time |
-| `scores` | page view in part | – | – | `index.html#chart-scores` (PCA, any two of its first six components) and `index.html#chart-class-scores` (PLS-DA); no scores of a PLS or PCR model, no T² ellipse (`pw.scoreEllipse`) |
+| `scores` | page view in part | – | – | `index.html#chart-scores` (PCA, any two of its first six components, coloured by the response, the class or a column of the file) and `index.html#chart-class-scores` (PLS-DA); no scores of a PLS or PCR model, no T² ellipse (`pw.scoreEllipse`) |
 | `scree` | page view in part | – | – | `index.html#table-lv`: cumulative X and y variance of PLS and PCR, as a table; not drawn, and not for the PCA |
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
 | `shapley` | no page view yet | – | – | its numbers, `permutationShapley` and `permutationImportance`, come in wave 12 |
-| `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response or the class; no mean ± SD |
+| `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response, the class or a column of the file (*Colour by*); no mean ± SD |
 | `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
@@ -478,7 +478,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `DistancesPlot` | page view in part | – | – | as `plot.distances`: `index.html#chart-outliers`, `index.html#table-diagnostics` |
 | `ExplainedVariancePlot` | page view in part | – | – | as `plot.scree`: `index.html#table-lv`, not drawn |
 | `FeatureSelectionPlot` | page view | – | – | `index.html#chart-spectra` shades the excluded ranges and dims what lies outside the window |
-| `getColorsFromLabels` | page view | – | – | one colour and shape per class: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |
+| `getColorsFromLabels` | page view | – | – | one colour and shape per class, or per entry of a column with up to eight: `index.html#class-legend-spectra`, `index.html#class-legend-pca` |
 | `InfluenceExplorer` | page view in part | – | – | `index.html#chart-outliers` linked with `index.html#chart-spectra` by selecting a sample; no contributions |
 | `InnerRelationsPlot` | no page view yet | – | – | the numbers: `fitted.plsInnerRelations()` |
 | `isDisplayable` | page view | – | – | tests for the `Display` interface; the page has one chart class, `plot.js#Chart` |
@@ -525,7 +525,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `Classification` | page view in part | – | – | PLS-DA: `index.html#chart-class-cv`, `index.html#class-confusion-cv`, `index.html#class-report-cv`, `index.html#chart-class-scores`. SIMCA, k-NN and discriminant analysis from a recipe only (`index.html#recipe-open`): their measures, confusion matrices and each sample's score for its own class, nothing to set; no Coomans plot |
 | `Compare` | page view in part | – | – | `index.html#check-grid`: leaderboard of PATworks' five default recipes and five more by PLS and PCR (rank, count, RMSECV, RMSEC, R2CV, BiasCV, ReferenceSD, RPDCV, status), CV curves, lowest RMSECV or van der Voet rule, Use candidate, Stop keeping finished candidates, code and CSV. Missing: own recipes and grids, LSSVM and KNN candidates, the fold RMSE range, the predicted-vs-reference and residual views of a candidate, undo |
 | `CVScheme` | page view in part | – | – | `index.html#cv-method`, `index.html#cv-folds` choose the design; no map of the folds, no check for groups in both parts, no second design |
-| `Data` | page view | – | – | `index.html#chart-spectra` (drag to set the window or exclude a range) and `index.html#curation` (exclude calibration samples with a reason) |
+| `Data` | page view | – | – | `index.html#chart-spectra` (drag to set the window or exclude a range), `index.html#curation` (exclude calibration samples with a reason) and `index.html#samples-card` (every sample with the columns of the file, for a file with several) |
 | `Diagnostics` | page view in part | – | – | `index.html#chart-diagnostics`, `index.html#table-diagnostics`, `index.html#chart-outliers`; no contributions, inner relations or explanations |
 | `Explore` | page view in part | – | – | `index.html#chart-scores`: PCA scores only; no loadings, ellipse, rotated or sparse PCA, UMAP or t-SNE |
 | `Model` | page view in part | – | – | `index.html#model`, `index.html#lv`, `index.html#chart-rmse`, `index.html#chart-predicted`, `index.html#chart-residuals`: PLS and PCR. MLR, k-NN regression, Huber, kernel and locally weighted PLS, LS-SVM, SPORT, CLS and PACLS from a recipe only (`index.html#recipe-open`): their predictions and errors, nothing to set |

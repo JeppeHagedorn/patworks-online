@@ -3135,15 +3135,15 @@ const openAnalysisIn = async (path) => {
   await idle(inst);
   return inst.textContent("#file-status");
 };
-/** `asked`: the page asks which column holds the batches (this is what it says); none is chosen. */
+/** `asked`: the page asks what the columns of the table are (this is what it says); no answer is given. */
 const openSet = async (files, asked = null) => {
   await inst.evaluate(() => (document.getElementById("file-status").textContent = ""));
   await inst.setInputFiles("#spectra-open", asInputs(files));
   if (asked) {
-    await inst.waitForSelector("#ask[open]", { timeout: 30000 });
-    const question = await inst.textContent("#ask");
-    check("instrument: asked which column holds the batches", asked.test(question) ? true : question, true);
-    await inst.click("#ask-no");
+    await inst.waitForSelector("#columns-dialog[open]", { timeout: 30000 });
+    const question = await inst.textContent("#columns-dialog");
+    check("instrument: asked what the columns are", asked.test(question) ? true : question, true);
+    await inst.click("#columns-cancel");
   }
   await inst.waitForFunction(() => /^(Opened|.* not opened)/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
   await idle(inst);
@@ -3317,8 +3317,8 @@ const refusals2 = [
     /were not opened: 10 spectra have no row in refs\.csv \(s01\.jdx, s02\.jdx, s03\.jdx, s04\.jdx, s05\.jdx, …\)\. The ids are file names, not titles, because a title repeats: "Sample 04" \(s04\.jdx, s05\.jdx\); titles become ids only when every spectrum read together has a different one\./,
   ],
   ["a reference column that counts the rows", [...jcampOnly, { name: "count.csv", buffer: Buffer.from(["Sample,Nr", ...jcampOnly.map((_, i) => `Sample ${String(i + 1).padStart(2, "0")},${i + 1}`)].join("\n")) }], /were not opened: AMBIGUOUS_RESPONSE: count\.csv: The column "Nr" counts the rows \(1, 2, 3, \.\.\.\): is it a sample number\?/],
-  ["two group columns, neither chosen", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: no column of batches was chosen in grp\.csv\. Nothing changed\.$/, /grp\.csv has several columns of batches\./],
-  ["two response columns, in the page's words", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: in wide\.csv, several columns could be the reference values \("a", "b"\); keep only one besides id, role and group \(a column with an empty header is ignored\)\.$/, /wide\.csv has 2 columns besides the spectra that could be the reference values\./],
+  ["two group columns, neither chosen", [...jcampOnly, { name: "grp.csv", buffer: Buffer.from("Sample,Batch,Run,Moisture (%)\nSample 01,1,2,3\n") }], /^12 JCAMP-DX files and grp\.csv were not opened: no columns were chosen\. Nothing changed\.$/, /say what each column of grp\.csv holds\./],
+  ["two response columns, neither chosen", [...jcampOnly, { name: "wide.csv", buffer: Buffer.from("id,a,b\nSample 01,1,2\n") }], /^12 JCAMP-DX files and wide\.csv were not opened: no columns were chosen\. Nothing changed\.$/, /say what each column of wide\.csv holds\..*Choose which column holds the reference values\./],
   ["a spectra CSV picked as the table, briefly", [fixtures.jcamp[0], { name: "beer.csv", buffer: Buffer.from(beerText) }], /^s01\.jdx and beer\.csv were not opened: beer\.csv holds spectra \(926 columns headed by numbers\), not reference values\. Open a spectra CSV file on its own; with instrument files, pick a reference table: an id column and one column of reference values\.$/],
 ];
 for (const [what, files, pattern, asked] of refusals2) {

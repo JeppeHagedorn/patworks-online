@@ -18,7 +18,7 @@
 <header class="masthead">
   <div>
     <h1>PATworks Online</h1>
-    <div data-stages="data" class="room study-line"><p class="lede" id="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p></div>
+    <div data-stages="data" class="room study-line"><p class="lede" id="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p><button type="button" id="columns-change" hidden>Columns…</button></div>
   </div>
   <div class="masthead-side">
     <p data-stages="data" class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
@@ -674,6 +674,10 @@
   </section>
 
   <section class="tables">
+    <details data-stages="data" id="samples-card" hidden>
+      <summary>Samples</summary>
+      <p class="hint" id="samples-said"></p>
+    </details>
     <details data-stages="model">
       <summary id="table-lv-title">Table: errors by number of components</summary>
       <div class="table-scroll"><table id="table-lv"></table></div>

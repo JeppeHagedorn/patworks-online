@@ -81,6 +81,7 @@ a { color: var(--accent); }
 .lede { color: var(--ink-2); max-width: 68ch; margin-top: 4px; }
 .room.study-line { max-width: 68ch; margin-top: 4px; font-size: inherit; }
 .study-line > .lede { margin-top: 0; }
+.study-line > button { grid-area: 1 / 2; align-self: start; min-height: 44px; margin-left: 12px; }
 .masthead-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .file-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 label.button { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; font-size: 14px; }

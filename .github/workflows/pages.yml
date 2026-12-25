@@ -282,6 +282,14 @@ jobs:
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 8
         run: node tools/check_gaps_page.mjs --view=stages
+      - name: Files with several columns, read as the person says they are; hidden test results stay hidden
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node tools/check_columns_page.mjs
+      - name: ... and in stages
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 6
+        run: node tools/check_columns_page.mjs --view=stages
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 8
@@ -398,6 +406,15 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_gaps_page.mjs --browser=webkit
+      # wave 11: what the columns of a file are
+      - name: Files with several columns
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_columns_page.mjs --browser=webkit
+      - name: Files with several columns, in stages
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_columns_page.mjs --browser=webkit --view=stages
 
   # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.
   webkit-stages:

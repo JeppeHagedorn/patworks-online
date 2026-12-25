@@ -133,6 +133,11 @@ const SHORT = {
     "files.map((file) => file.name)": "at most two files",
   },
   "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
+  "columns-card.js": { children: "the parts of the list, as written there", "column.uses.map((use) => new Option(USES[use], use))": "at most six uses of a column" },
+  "samples-card.js": {
+    children: "the parts of an element: at most 50 lines, or a cell for each of at most 60 columns", parts: "at most eight values, and what the grey is", keys: "at most three",
+    options: "at most 60 columns", // (the list of the columns takes no more)
+  },
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
   "curation.js": {
@@ -161,7 +166,9 @@ const SHORT = {
     "tokens.filter(isPreprocessToken).map((token) => { const option = new Option(capital(describePreprocess(token)), token); option.selected = token === chosen; return option; })": "the choices of preprocessing",
     '(ordered ? [node("td", r.orderKind === "column" && r.sequence.orderColumn.kind === "number" ? sig(Number(r.orderText[i]), 6) : r.orderText[i])] : [])': "one cell",
     '(r.withReferences ? [node("td", sig(r.references[i], 4)), node("td", sig(r.residuals[i], 3))] : [])': "two cells",
+    '(r.gaps ? [node("td", rowGaps(r, i))] : [])': "one cell",
     "Array.from({ length: 10 }, (_, k) => new Option(String(k + 1), String(k + 1), k === 3, k === 3))": "ten options",
+    '(filled.count && filled.by === "line" ? [`const fill = async (d) => (await pw.fittedImputer({ strategy: "interpolate" }).fit(d)).transform(d);`, `const study = await fill(opened${within});`] : [`const study = opened${within};`])': "one or two lines of code",
     "seq.lines": "lines of code",
     "(withRefs ? [ `const known = [...seq.ids.keys()].filter((i) => Number.isFinite(seq.y[i]));`, `if (known.length >= 2) {`, ` const [s] = (await pw.regressionStatistics(known.map((i) => seq.y[i]), known.map((i) => predicted[i]))).summary;`, ` print(\\`RMSEP \\${s.rmse.toFixed(4)}, bias \\${s.bias.toFixed(4)}, SEP \\${s.sep.toFixed(4)}, R² \\${s.r2.toFixed(4)}, RPDP (SD/RMSE) \\${s.rpd.toFixed(4)}\\`);`, `}`, ] : [])": "lines of code",
   },

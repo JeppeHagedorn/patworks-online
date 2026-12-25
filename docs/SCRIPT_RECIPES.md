@@ -875,6 +875,8 @@ A small file of beer spectra with three more columns, written in the script and 
 <!-- expect: split 1: trained up to 2026-01-31 [0-9:]+, tested from 2026-01-31 [0-9:]+ -->
 <!-- expect: Lot holds labels, and "1\.9" and "1\.10" do not stand alike -->
 <!-- expect: tested after the earlier lots: 1\.9 and 1\.10, then 1\.11 and 1\.12 -->
+<!-- expect: AMBIGUOUS_RESPONSE -->
+<!-- expect: references: Protein; kept: Operator -->
 
 ```js
 const pw = await import("./patworks.js"); await pw.load();
@@ -923,7 +925,14 @@ const lotsOf = (rows) => [...new Set(Array.from(rows, (i) => lots.groups[i]))].j
 print(`tested after the earlier lots: ${splits.map(({ testIndices }) => lotsOf(testIndices)).join(", then ")}`);
 
 // 6. Out again as a CSV file with the columns
-print(pw.datasets.toCSV(moved, { samples: true }).split("\n")[0].split(",").slice(0, 7).join(","));
+const out = pw.datasets.toCSV(moved, { samples: true });
+print(out.split("\n")[0].split(",").slice(0, 7).join(","));
+
+// 7. A file with two reference columns: say which one, and which of the others to keep (as the page's list of columns does)
+const two = out.split("\n").filter(Boolean).map((line, i) => `${line},${i ? (i * 7) % 5 : "Protein (%)"}`).join("\n");
+await Promise.resolve().then(() => pw.datasets.fromCSV(two)).catch((error) => print(error.code));
+const chosen = pw.datasets.fromCSV(two, { response: "Protein (%)", samples: ["Operator"], ignore: ["Original extract (% Plato)"] });
+print(`references: ${chosen.responseName}; kept: ${chosen.samples.columns.map(({ name }) => name).join(", ")}`);
 ```
 
 ## Repeat scans: average them, add a table, leave some out

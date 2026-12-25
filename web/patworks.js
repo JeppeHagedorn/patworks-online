@@ -1075,7 +1075,7 @@ export const datasets = {
    * options.samples keeps other columns of the table with the spectra, as in
    * fromCSV; a name that dataset.samples has already is COLUMN_EXISTS.
    * options: { name (the table's file name, for messages), response, classes, group,
-   *            samples, delimiter }
+   *            ignore (headers of columns not to read), samples, delimiter }
    */
   withReferences(dataset, text, options = {}) {
     return joinReferences(dataset, text, options);
@@ -1492,7 +1492,7 @@ function joinReferences(dataset, text, options) {
   }
   if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
   for (const key of Object.keys(options)) {
-    if (!["name", "response", "classes", "group", "samples", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, classes, group, samples, delimiter.`);
+    if (!["name", "response", "classes", "group", "ignore", "samples", "delimiter"].includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of withReferences; the options are name, response, classes, group, ignore, samples, delimiter.`);
   }
   checkImportOptions({ name: options.name });
   for (const key of ["response", "classes", "group"]) {

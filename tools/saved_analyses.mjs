@@ -30,10 +30,14 @@ export async function openPage(browser, url, errors) {
   return page;
 }
 
-/** Open a CSV of spectra with Open spectra… (its gaps, if it has any, filled as the page asks). */
+/** What the columns of the made-up files are, where the page asks. */
+const COLUMNS = { "made-up-columns.csv": { "made-up content (%)": "reference", "made-up other (%)": "other", run: "batches", lot: "out", "Temperature (°C)": "sample", Time: "sample" } };
+
+/** Open a CSV of spectra with Open spectra… (its gaps, if it has any, filled as the page asks, and its columns those of COLUMNS). */
 export async function openSpectra(page, path, name) {
   await page.setInputFiles("#spectra-open", path);
-  await page.waitForFunction((file) => document.querySelector("#ask[open]") || document.getElementById("file-status").textContent.includes(`Opened ${file}`), name.replace(/\.csv$/, ""), { timeout: 30000 });
+  await page.waitForFunction((file) => document.querySelector("#ask[open], #columns-dialog[open]") || document.getElementById("file-status").textContent.includes(`Opened ${file}`), name.replace(/\.csv$/, ""), { timeout: 30000 });
+  if (await page.isVisible("#columns-dialog[open]")) await chooseColumns(page, COLUMNS[name]);
   if (await page.isVisible("#ask[open] #ask-yes")) await page.click("#ask-yes");
   await page.waitForFunction((file) => document.getElementById("file-status").textContent.includes(`Opened ${file}`), name.replace(/\.csv$/, ""), { timeout: 30000 });
   await idle(page);
@@ -48,6 +52,14 @@ export async function applySplitCard(page, { blind }) {
   await page.click("#split-apply");
   await page.waitForFunction(() => globalThis.patworksPage.split().split, null, { timeout: 30000 });
   await idle(page);
+}
+
+/** Answer "What are these columns?": `uses`: { header: "reference", "batches", "classes", "sample", "other" or "out" }, the others as proposed; null: Cancel. */
+export async function chooseColumns(page, uses = {}) {
+  await page.waitForSelector("#columns-dialog[open]", { timeout: 30000 });
+  if (uses === null) return page.click("#columns-cancel");
+  for (const [header, use] of Object.entries(uses)) await page.selectOption(`#columns-dialog select[data-column=${JSON.stringify(header)}]`, use);
+  await page.click("#columns-open");
 }
 
 /** One checksum over a set's records (index.json: the files with their commits and SHA-256, and the studies), whatever their order. */
