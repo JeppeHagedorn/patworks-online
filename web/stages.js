@@ -100,9 +100,10 @@ const make = (tag, props = {}, ...children) => {
 /**
  * Show the page in stages, as the address says from now on.
  * `host`, what the page does: classes(): is a classifier on screen; showSplit(open): open or close the Calibration and test
- * card, and whether it was not so already; entered(stage): it is on screen now; facts(): for stageStatus and the bar.
+ * card, and whether it was not so already; entered(stage): it is on screen now; facts(): for stageStatus and the bar; followed():
+ * the stages where what the message on screen can ask for was done since it was written. `late`: loaded from one page, not with the page.
  */
-export function attachStages(host) {
+export function attachStages(host, late) {
   const root = document.documentElement;
   const side = document.querySelector(".side");
 
@@ -174,7 +175,7 @@ export function attachStages(host) {
   let toldAt = 0; // when the message came
   let sends = new Set(); // the stages it names that were not on screen since
   let told = null; // the watch over it
-  let saidInPage = now === PAGE; // it came in one page, where it names none
+  let saidInPage = late || now === PAGE; // it came in one page, where it names none
   const named = () => new Set(STAGES.filter((stage) => message.textContent.includes(` in stage ${listName(stage)}`)).map(({ id }) => id));
   // How far each stage was scrolled, and its settings. (Read while the address is still that of the stage: Back can scroll before it says so.)
   const at = new Map([[PAGE, scrollY]]);
@@ -193,11 +194,11 @@ export function attachStages(host) {
     if (now === "splits" && host.showSplit(true)) openedHere.add("split");
   }
 
-  /** What was written in the other view sends to a card as this one says it. (Not in a script, and not what a person wrote in a log.) */
+  /** What was written in the other view sends to a card as this one says it. (Not in a script, and not where a reason stands that a person typed.) */
   function reword() {
     const put = (from, to, key, text) => {
       const placed = placedText(text);
-      if (placed !== text && !from.closest("pre, code, textarea, script, :is(.curation-log, .blind-status) ol")) to[key] = placed;
+      if (placed !== text && !from.closest("pre, code, textarea, script, .curation-reason, #selection-text, #batch-line, :is(.curation-log, .blind-status) ol")) to[key] = placed;
     };
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (texts.nextNode()) put(texts.currentNode.parentElement, texts.currentNode, "data", texts.currentNode.data);
@@ -228,9 +229,13 @@ export function attachStages(host) {
     const stage = STAGES.find(({ id }) => id === next);
     root.dataset.view = "stages";
     root.dataset.stage = next;
-    if (first || other) reword();
-    if (saidInPage) sends = named();
-    saidInPage = false;
+    if (first || other) {
+      const followed = host.followed(); // (before its words change)
+      reword();
+      if (saidInPage) sends = named();
+      saidInPage = false;
+      for (const id of followed) sends.delete(id); // (done in one page)
+    }
     // The message was for the stage it was said in. It stays when it sends to this one, or to one not yet on screen, or has only just come.
     if (sends.size) root.dataset.message = ""; // (also after a visit to one page)
     const here = sends.delete(next);
@@ -381,7 +386,7 @@ export function attachStages(host) {
   told.observe(message, { childList: true, characterData: true, subtree: true });
   // (The page gets as much longer as it is high: what stands last can be scrolled above it.)
   new ResizeObserver(() => root.style.setProperty("--said", "message" in root.dataset ? `${message.offsetHeight + 8}px` : "0px")).observe(message);
-  if (now === null) tell(); // (written while this was loading)
+  if (now === null && !late) tell(); // (written while this was loading)
   close.addEventListener("click", () => {
     sends.clear();
     delete root.dataset.message;

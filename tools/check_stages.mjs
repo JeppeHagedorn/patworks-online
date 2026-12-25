@@ -24,9 +24,9 @@
 //
 // Exits non-zero on any failure.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { launchBrowser, root, servePage, web } from "./page_browser.mjs";
+import { answers, launchBrowser, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
 import { CHANGES, movedByResults, pressWhile, resized, underHeader } from "./presses.mjs";
@@ -1099,6 +1099,192 @@ section("a message, and the red words of a split", async () => {
   await at(page, null);
   check("a split chosen after test results were seen: said in red in every stage (as in one page, once), and not before", [none, each.filter((count) => count !== 1).length, await red()], [0, 0, 1]);
   await page.context().close();
+});
+
+section("a message from one page whose advice was followed, or that sends nowhere", async () => {
+  const said = (page) => page.evaluate(() => ("message" in document.documentElement.dataset ? document.getElementById("file-status").textContent : null));
+  const to = async (page, view, stage) => {
+    await page.tap(`#view-${view}`);
+    await at(page, stage);
+    await page.waitForFunction(() => Boolean(document.getElementById("stage-title"))); // (loaded with the first)
+    await page.waitForTimeout(200);
+  };
+  const lines = readFileSync(join(root, "tools/fixtures/saved/made-up.csv"), "utf8").trim().split("\n").map((line) => line.split(","));
+  for (const line of lines.slice(1)) line[18] = "";
+  const gaps = lines.map((line) => line.join(",")).join("\n");
+  for (const size of SIZES) {
+    for (const seen of [false, true]) {
+      const page = await opened("/?lv=4", size);
+      const name = `${size.width} x ${size.height}, ${seen ? "back from" : "before the first visit to"} the stages`;
+      if (seen) for (const [view, stage] of [["stages", "data"], ["page", null]]) await to(page, view, stage);
+      const offer = async (file) => {
+        await page.setInputFiles("#analysis-open", { name: file, mimeType: "application/json", buffer: readFileSync(join(root, "tools/fixtures/saved/v4-split-blind.json")) });
+        await page.waitForFunction((which) => document.getElementById("file-status").textContent.startsWith(which) && document.getElementById("split-apply")?.hidden === false, file, { timeout: 30000 });
+      };
+      // The split it offers is put to use in one page.
+      await offer("a.json");
+      await page.check("#split-replace");
+      await applySplitCard(page, { blind: true });
+      const [shown, kept] = await page.evaluate(() => [document.getElementById("file-status").textContent, Boolean(globalThis.patworksPage.split().split)]);
+      await to(page, "stages", "data");
+      check(`${name}: a split applied in one page, as the message there asked for: it does not come over the stages`, [/now offers that split/.test(shown), kept, await said(page)], [true, true, null]);
+      await to(page, "page", null);
+      // Gaps, filled long ago.
+      await page.setInputFiles("#spectra-open", { name: "hole.csv", mimeType: "text/csv", buffer: Buffer.from(gaps) });
+      await page.click("#ask-yes");
+      await page.waitForFunction(() => /^Opened hole/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 60000 });
+      await to(page, "stages", "data");
+      check("... nor what was said of the gaps of a file", [/has no value in any spectrum; exclude that range/.test(await page.textContent("#file-status")), await said(page)], [true, null]);
+      await page.context().close();
+    }
+    // Not followed: it was, but that was taken back and the same said again; or another control of the same stage was used.
+    {
+      const page = await opened("/?lv=4", size);
+      const offer = async () => {
+        await page.evaluate(() => (globalThis.before = document.getElementById("file-status").firstChild));
+        await page.setInputFiles("#analysis-open", { name: "a.json", mimeType: "application/json", buffer: readFileSync(join(root, "tools/fixtures/saved/v4-split-blind.json")) });
+        await page.waitForFunction(() => document.getElementById("file-status").firstChild !== globalThis.before && /now offers that split/.test(document.getElementById("file-status").textContent) && document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+        await idle(page);
+      };
+      await offer();
+      await page.check("#split-replace");
+      await applySplitCard(page, { blind: true });
+      await page.check("#split-confirm");
+      await page.tap("#split-restore");
+      await page.waitForFunction(() => !globalThis.patworksPage.split().split, null, { timeout: 30000 });
+      await idle(page);
+      await offer();
+      await to(page, "stages", "data");
+      const again = await said(page);
+      await to(page, "page", null);
+      await page.tap("#cv-folds");
+      await to(page, "stages", "data");
+      check(`${size.width} x ${size.height}: a split applied and taken back before the same was said again is not what it asks for, nor is a tap in the field of the folds: it comes over the stages`, [again, await said(page)].map((text) => /in stage 3 Splits now offers that split/.test(text)), [true, true]);
+      // The other card that such a message sends to. (Its words as openAnalysisNow() has them.)
+      await to(page, "page", null);
+      await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v2.json"));
+      await page.waitForFunction(() => /^(?!a\.json).+/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy && !document.getElementById("remove-copied").hidden, null, { timeout: 30000 });
+      const seen = [];
+      for (const remove of [false, true]) {
+        await page.evaluate(() => (document.getElementById("file-status").textContent = "b.json was not opened. Remove copied entries (under Curation) to make room, or open it and accept. Nothing changed."));
+        if (remove) {
+          await page.click("#remove-copied");
+          await page.click("#ask-yes");
+          await page.waitForFunction(() => document.getElementById("remove-copied").hidden, null, { timeout: 30000 });
+        }
+        await page.evaluate(() => (location.hash = "stage=explore"));
+        await at(page, "explore");
+        await page.waitForTimeout(200);
+        seen.push(Boolean(await said(page)));
+        await to(page, "page", null);
+      }
+      check("... and one that says to remove copied entries comes until they are removed", seen, [true, false]);
+      await page.context().close();
+    }
+    // The first visit to the stages, with the advice still to follow. (Blind, so that no warning stands before the button.)
+    const page = await opened("/?lv=4&blind=1", size);
+    await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
+    await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent) && document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+    await to(page, "stages", "data");
+    const offered = await said(page);
+    await page.evaluate(() => (location.hash = "stage=splits"));
+    await at(page, "splits");
+    const there = await said(page);
+    await page.tap("#split-see");
+    await page.waitForTimeout(200);
+    const free = await page.evaluate(() => {
+      const [button, plot] = ["split-apply", "split-plot"].map((id) => document.getElementById(id).getBoundingClientRect());
+      return [[button.x + 20, button.y + 4], [button.x + 20, button.bottom - 4], [plot.x + 5, plot.y + 5], [plot.x + 5, plot.bottom - 5]].map(([x, y]) => document.elementFromPoint(x, y)?.id);
+    });
+    check(`${size.width} x ${size.height}: not followed yet, it comes with the first visit and is there in Splits; See the proposal shows the picture and the button that it speaks of, both whole and under nothing`, [/Calibration and test in stage 3 Splits now offers/.test(offered), there === offered, free], [true, true, ["split-apply", "split-apply", "split-plot", "split-plot"]]);
+    await page.context().close();
+  }
+  // That message was the only one to say that the file is still to be opened.
+  for (const size of SIZES) {
+    const page = await opened("/?lv=4#stage=data", size);
+    const file = join(root, "tools/fixtures/saved/v4-split-blind.json");
+    const status = () => page.textContent("#split-status");
+    await page.setInputFiles("#analysis-open", file);
+    await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent) && document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+    await page.evaluate(() => (location.hash = "stage=splits"));
+    await at(page, "splits");
+    await page.check("#split-replace");
+    await page.tap("#split-see");
+    await applySplitCard(page, { blind: true });
+    const applied = [await said(page), await status(), await page.isVisible("#split-status")];
+    await page.setInputFiles("#analysis-open", file);
+    await page.waitForFunction(() => /^Opened v4-split-blind/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 });
+    check(`${size.width} x ${size.height}: See the proposal, then applied: the card says that the file is still to be opened, until it is`, [applied[0], / Now open v4-split-blind\.json again: the model saved in it is not on screen yet\.$/.test(applied[1]), applied[2], /^Split applied: .*lock a model\.$/.test(await status())], [null, true, true, true]);
+    await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
+    check("... and nothing of the split of another study", await status(), "");
+    await page.context().close();
+  }
+});
+
+section("a reason stays as it was typed", async () => {
+  const REASON = "odd one, see under Batches 7";
+  const page = await opened("/?lv=4");
+  await page.evaluate((reason) => {
+    document.getElementById("exclude-id").value = "C3";
+    document.getElementById("exclude-id-reason").value = reason;
+    document.getElementById("exclude-id-button").click();
+  }, REASON);
+  await page.waitForFunction(() => document.querySelector("#curation-list .curation-reason"), null, { timeout: 30000 });
+  await idle(page);
+  await page.click("#curation-list .row-id");
+  const typed = () => page.evaluate((reason) => ["curation-list", "selection-text", "curation-log"].map((id) => document.getElementById(id).textContent.includes(`“${reason}”`)), REASON);
+  const before = await typed();
+  await page.tap("#view-stages");
+  await at(page, "data");
+  await page.waitForFunction(() => Boolean(document.getElementById("stage-title")));
+  const inStages = await typed();
+  const other = REASON.replace("Batches", "Batches in stage 3 Splits");
+  await page.evaluate((text) => (document.querySelector("#curation-list .curation-reason").firstChild.data = `“${text}”`), other);
+  await page.tap("#view-page");
+  await at(page, null);
+  check("words like those of a place, in the list of exclusions, the selection and the log: the same in the other view, and in one page again", [before, inStages, await page.textContent("#curation-list .curation-reason")], [[true, true, true], [true, true, true], `“${other}”`]);
+  await page.context().close();
+});
+
+section("a tap on Exclude beside Drag moves nothing", async () => {
+  for (const query of ["/", "/#stage=model"]) {
+    const page = await opened(query);
+    const tried = [];
+    for (const own of [false, true]) {
+      if (own) await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
+      if (own && query !== "/") (await page.evaluate(() => (location.hash = "stage=model")), await at(page, "model"));
+      for (const size of SIZES) {
+        await resized(page, size);
+        const place = () => page.evaluate(() => ["drag-mode", "chart-spectra"].map((id) => document.getElementById(id).getBoundingClientRect().y + scrollY).join());
+        const was = await place();
+        const seen = [];
+        for (const label of ["drag-exclude", "view-model", "view-raw", "drag-window"]) {
+          await page.tap(`label[for="${label}"]`);
+          await idle(page);
+          seen.push((await place()) === was);
+        }
+        tried.push(seen.every(Boolean));
+      }
+    }
+    check(`${query === "/" ? "one page" : "in stages"}: beer and spectra of one's own, 1024 x 768 and 768 x 1024`, tried, [true, true, true, true]);
+    await page.context().close();
+  }
+});
+
+section("a suite whose browser stops answering ends", async () => {
+  // In the workflow: each command that starts a browser has a step, and so a limit, of its own.
+  const steps = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").split(/^ +- (?=name:|uses:)/m);
+  const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
+  const runs = steps.map((step) => ({ limit: Number(/^ +timeout-minutes: (\d+)/m.exec(step)?.[1] ?? 0), of: [...step.matchAll(/node tools\/(check_\w+\.mjs)/g)].map(([, file]) => file).filter((file) => suites.includes(file)) })).filter(({ of }) => of.length);
+  check(`the workflow runs all ${suites.length} page suites, one to a step, each with a limit`, [suites.filter((file) => !runs.some(({ of }) => of.includes(file))), runs.filter(({ limit, of }) => !limit || of.length > 1).map(({ of }) => of.join())], [[], []]);
+  // In WebKit, where they are slowest: twice what each took at most in eight runs of 24 December 2026, in seconds; and a job has the time of all its steps.
+  const TOOK = { "check_page_core.mjs --browser=webkit": 429, "check_saved_analyses.mjs --browser=webkit": 189, "check_page_turns.mjs --browser=webkit": 495, "check_page_reopen.mjs --browser=webkit": 316, "check_recipe_page.mjs --browser=webkit": 421, "check_gaps_page.mjs --browser=webkit": 88 };
+  const minutes = (text, indent) => Number(new RegExp(`^ {${indent}}timeout-minutes: (\\d+)`, "m").exec(text)?.[1] ?? 0);
+  const jobs = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").split(/^ {2}(?=[\w-]+:$)/m).filter((job) => job.startsWith("webkit"));
+  const inWebKit = jobs.flatMap((job) => job.split(/^ {6}- /m).slice(1)).map((step) => [/node tools\/(.*)$/m.exec(step)?.[1], 60 * minutes(step, 8)]).filter(([run]) => run);
+  check("... in WebKit twice what it took at most, and the job as long as all of its steps", [Object.entries(TOOK).filter(([run, took]) => !(new Map(inWebKit).get(run) >= 2 * took)), jobs.map((job) => minutes(job, 4) >= job.split(/^ {6}- /m).slice(1).reduce((sum, step) => sum + minutes(step, 8), 0))], [[], [true, true, true]]);
+  // Everywhere: a new size that is never answered is a failure, not a wait without end.
+  check("a new size that the browser never answers fails, and says so", await answers(new Promise(() => {}), 50).then(() => "came", (error) => error.message), "The browser stopped answering (0.05 s for a new size of the window). Run the suite again.");
 });
 
 section("a page made out of date by another tab", async () => {

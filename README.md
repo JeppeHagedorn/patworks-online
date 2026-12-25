@@ -53,7 +53,9 @@ data from the public PATworks repository. Another runs the core of the page
 in Playwright's WebKit, one more what crosses on the page (a press and a
 result, a lock and a fit) and what a locked study opens with, and a last one
 the page in stages. Publishing waits
-for these three as well, but not for the glucose check. WebKit on a Linux runner is not Safari on an iPad,
+for these three as well, but not for the glucose check. Each page suite has a time limit
+of its own, as now and then the browser stops answering; the job then fails and is run
+again by hand (*Re-run failed jobs*), never by itself. WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
@@ -118,7 +120,9 @@ page* goes back. Nothing is fitted again and nothing is lost by it.
   page it does not, whichever view it was written in.
 - What became of a file or a press is said over the page, just above the bar, until the
   next stage or its Close (×). If it names a stage it stays until that one has been on
-  screen, also when the way there leads through others.
+  screen, also when the way there leads through others. Doing what it asks for in one page
+  counts as that, and *See the proposal* puts it away, as it would lie over *Apply this
+  split*; once applied, the card says that the file is still to be opened.
 
 A new card needs the names of its stages in `data-stages` in `index.html`;
 `tools/check_stages.mjs` fails without them. Which view a page opens in for the

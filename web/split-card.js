@@ -224,6 +224,7 @@ export function attachSplitCard(host) {
     if (s.key !== studyKey) {
       studyKey = s.key;
       proposal = null;
+      setStatus(""); // (it was of the study before)
       defaults(s);
     }
     if (proposal && proposal.stamp !== (proposal.file ? s.key : stampOf(s))) {
@@ -355,7 +356,10 @@ export function attachSplitCard(host) {
   }
 
   $("split-preview").addEventListener("click", preview);
-  $("split-see").addEventListener("click", () => host.bringUp($("split-proposal")));
+  $("split-see").addEventListener("click", () => {
+    delete document.documentElement.dataset.message; // (in stages: the line that sent the person here would lie over Apply)
+    host.bringUp($("split-proposal"));
+  });
   $("split-apply").addEventListener("click", () => {
     if (!proposal) return;
     const { def, file } = proposal;

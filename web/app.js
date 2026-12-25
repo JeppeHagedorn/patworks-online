@@ -1248,8 +1248,11 @@ function reserveRoom(batch) {
   }
   // Texts that have a room of their own: the longest of several.
   for (const of of [asked, shown]) if (of && !isRecipeModel(of.model)) for (const [id, hints] of Object.entries(longestHints(of))) hinted.push([$(id).parentElement, hints]);
-  // (The line of the study, over all of the page: who fills its gaps can change with the model.)
-  if ([asked, shown].some((of) => of && recipeFillsGaps(of.recipe))) hinted.push([$("lede").parentElement, [ledeText(true), ledeText(false)]]);
+  // (What is pressed beside Drag changes the hint above it.)
+  hinted.push([$("spectra-hint").parentElement, [["raw", "window"], ["raw", "exclude"]].map(([view, dragMode]) => spectraHint(shown, { view, dragMode }))]);
+  // (The line of the study, over all of the page: who fills its gaps, and whether a range can be excluded, change with the recipe.)
+  const recipes = info().gaps ? [asked, shown].flatMap((of) => of?.recipe ?? []) : [];
+  if (recipes.length) hinted.push([$("lede").parentElement, [...recipes, null].map(ledeText)]);
   // Each text lies under the notes on its own, so that the room is that of the tallest at every width.
   const fresh = roomsOf !== info().key;
   roomsOf = info().key;
@@ -2233,7 +2236,7 @@ function gapSource(source, own) {
   const { axis } = study;
   const opened = `${read}${gaps.ends[0] || gaps.ends[1] ? `.window(${axis[0]}, ${axis[axis.length - 1]})` : ""}`;
   const itself = own && !info().split;
-  const said = `// ${oneLine(gapsText(itself, "Curation"))}`;
+  const said = `// ${oneLine(gapsText(displayed().recipe, itself))}`;
   if (itself) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   if (!gaps.count) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   return [...source.slice(0, -1), `const opened = ${opened};`, said, `const complete = await (await pw.fittedImputer({ strategy: "interpolate" }).fit(opened)).transform(opened);`, `const data = complete.window(${window});`];
@@ -4302,7 +4305,7 @@ function update() {
   const shown = displayed();
   if (!result) return;
   if (textsWithBatches !== Boolean(shown.batch)) setStudyText();
-  if (ledeOwnGaps !== recipeFillsGaps(shown.recipe)) showLede();
+  if (ledeRecipe !== shown.recipe) showLede();
   const { cv, pls, pca, timings } = result;
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
@@ -4487,14 +4490,13 @@ function longestHints(of) {
 /** "pca0, pca1, pca2, …": the features that the steps of a recipe computed. */
 const featureNames = (most = 4) => `${result.features.slice(0, most).map((name) => clipped(name, 30)).join(", ")}${result.features.length > most ? ", …" : ""}`;
 /** The Spectra plot's hint. */
-function spectraHint(shown) {
-  const corrected = correctedWord(shown);
-  if (state.view === "model" && result.features) return `What the model sees: ${result.p} features that the recipe's steps compute from the spectra (${featureNames()}), numbered from 1. Choose the window in the raw view.`;
-  return state.dragMode === "exclude"
+function spectraHint(shown, { view, dragMode } = state) {
+  if (view === "model" && result.features) return `What the model sees: ${result.p} features that the recipe's steps compute from the spectra (${featureNames()}), numbered from 1. Choose the window in the raw view.`;
+  return dragMode === "exclude"
     ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under ${placeOf("Curation")}.`
-    : state.view === "raw"
+    : view === "raw"
       ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}${classMode() ? " Coloured by true class." : ""}`
-      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept && shown.recipe ? " (those the recipe keeps)" : result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${corrected}. Drag to narrow the window; double-click for the full range.`;
+      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept && shown.recipe ? " (those the recipe keeps)" : result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${correctedWord(shown)}. Drag to narrow the window; double-click for the full range.`;
 }
 
 /** What every redraw ends with, for every model. */
@@ -6059,20 +6061,19 @@ function beerInfo(dataset) {
   };
 }
 
-let ledeOwnGaps = false; // whether the line of the study says that the model on screen fills the gaps itself
-/** The line of the study under the title (update() writes it again when who fills the gaps has changed). */
+let ledeRecipe = null; // the recipe (null: the controls) that the line of the study was written for: it may fill the gaps itself, and takes no exclusions
+/** The line of the study under the title (update() writes it again when a recipe is in use, or another, or none again). */
 function showLede() {
-  ledeOwnGaps = recipeFillsGaps(displayed().recipe);
+  ledeRecipe = displayed().recipe;
   if (info().bundled) $("lede").innerHTML = ledeHtml;
-  else $("lede").textContent = ledeText(ledeOwnGaps);
+  else $("lede").textContent = ledeText(ledeRecipe);
 }
-/** `own`: whether the model fills the gaps itself. */
-function ledeText(own) {
+function ledeText(recipe) {
   const i = info();
   const nTest = study.test.y.length;
   return (
     `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(own)}` : ""} Computed in your browser; nothing is uploaded.`
+    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(recipe)}` : ""} Computed in your browser; nothing is uploaded.`
   );
 }
 let textsWithBatches = false;
@@ -6259,10 +6260,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   return fitted;
 }
 
-/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that on screen fills them itself). `curation`: how they name that card. */
-function gapsText(own = recipeFillsGaps(displayed().recipe), curation = placeOf("Curation")) {
+/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that of `recipe` fills them itself). */
+function gapsText(recipe = displayed().recipe, own = recipeFillsGaps(recipe)) {
   const { gaps, axisUnit: unit } = info();
-  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), curation })[own ? "own" : "filled"];
+  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), recipe })[own ? "own" : "filled"];
 }
 
 /**
@@ -6277,7 +6278,7 @@ async function withoutGaps(dataset, who) {
   const [first, last] = [gaps.ends[0], dataset.cols - gaps.ends[1]];
   if (last - first < 10) return { why: `its spectra have ${last - first} points with a value; the page needs at least 10.` };
   const untaught = onlyInTest({ roles: dataset.roles, cols: last - first, axis: dataset.axis.slice(first, last) }, gaps.cells);
-  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught, curation: placeOf("Curation") }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
+  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
   try {
     const inside = last - first < dataset.cols ? dataset.window(dataset.axis[first], dataset.axis[last - 1]) : dataset;
     if (!gaps.count) return { dataset: inside, gaps };
@@ -7468,7 +7469,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     leaveOpenedText();
     const message = () =>
       `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
-      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning)."}${openedText()}`;
+      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning)."}${openedText()}${file && file === unopened ? `${OPEN_AGAIN}${file} again: the model saved in it is not on screen yet.` : ""}`;
     await switchStudy(next.study, next.dataset, next.info, { keep: true, onSwitched: () => said?.(message()) });
     return { ok: true, message: message() };
   } finally {
@@ -7536,7 +7537,12 @@ function splitFileProblem(saved, name) {
     }
     return "";
   }
-  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) return "";
+  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) {
+    if (unopened) $("split-status").textContent = $("split-status").textContent.split(OPEN_AGAIN)[0]; // (done)
+    unopened = "";
+    return "";
+  }
+  unopened = name;
   offeredSplits.add(splitDigest(fileSplit.testIds));
   offerFileSplit(fileSplit, name);
   return (
@@ -7545,6 +7551,8 @@ function splitFileProblem(saved, name) {
   );
 }
 
+let unopened = ""; // the saved analysis whose split was offered last: it is to be opened again once that is in use (a recipe is not)
+const OPEN_AGAIN = " Now open ";
 let splitCard = null;
 let splitCardLoading = null;
 /** The card's module loads when the card is first opened (or a file offers its split). */
@@ -7870,6 +7878,9 @@ function attachDiagnostics() {
 
 let stages = null;
 let stagesLoading = null;
+let whenSaid = {}; // whatOf() when the line about a file was written
+/** What the cards have that this line can ask to change, by stage: the split in use, and how much the copied entries take. */
+const whatOf = () => ({ splits: study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
 /** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
 function bringUp(target) {
   const element = typeof target === "string" ? $(target) : target;
@@ -7879,6 +7890,8 @@ function bringUp(target) {
 /** The page in stages, for an address that names one: its part of the page is loaded with the first. The view chosen with a button is the one the page opens in next time (boot.js). */
 function bindStages() {
   const view = document.documentElement.dataset;
+  // (Here, as stages.js is not loaded in one page.)
+  new MutationObserver(() => (whenSaid = whatOf())).observe($("file-status"), { childList: true, characterData: true, subtree: true });
   for (const name of ["stages", "page"]) {
     $(`view-${name}`).addEventListener("click", () => {
       try {
@@ -7886,15 +7899,15 @@ function bindStages() {
       } catch {
         // Storage is full or refused: the choice lasts for this visit.
       }
-      if (name === "stages") load(); // (the address may name one already, if it could not load before)
+      if (name === "stages") load(true); // (the address may name one already, if it could not load before)
     });
   }
   const named = () => location.hash.startsWith("#stage=");
-  const load = () => {
+  const load = (late) => {
     if (stages || stagesLoading || !(named() || view.view === "stages")) return;
     stagesLoading = import("./stages.js")
       .then(({ attachStages }) => {
-        stages = attachStages(stagesHost());
+        stages = attachStages(stagesHost(), late);
         onBusy(stages.refresh);
       })
       .catch((error) => {
@@ -7907,9 +7920,9 @@ function bindStages() {
   };
   addEventListener("popstate", () => {
     followAddress();
-    load();
+    load(true);
   });
-  addEventListener("hashchange", load);
+  addEventListener("hashchange", () => load(true));
   load();
 }
 let lockSeen = []; // the log, and the lock in it (a log can have thousands of entries)
@@ -7965,6 +7978,7 @@ function stagesHost() {
   return {
     classes: () => Boolean(result) && classMode(),
     facts: stageFacts,
+    followed: () => Object.entries(whatOf()).flatMap(([stage, what]) => (what === whenSaid[stage] ? [] : stage)),
     /** Open or close the Calibration and test card; whether it was not so already. */
     showSplit: (open) => {
       const changes = $("split-card").hidden === open;
