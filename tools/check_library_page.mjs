@@ -772,12 +772,19 @@ section("the entries", async () => {
     await toEntry(page, entry);
     await drawer(page).getByRole("button", { name: "Put in Script" }).tap();
     await page.waitForFunction(() => document.activeElement.id === "script-run");
-    const inView = await page.evaluate(() => ["script-run", "script-title"].map((id) => document.getElementById(id).getBoundingClientRect()).every(({ top, bottom }) => top >= -1 && bottom <= innerHeight));
-    check(`${at}: Put in Script: the cell with the example, Run in view with the keyboard on it, one's own script kept`, [await page.isVisible("#library"), inView, await script(page) === (await setup(page, entry)).code, await page.textContent("#script-status"), await kept(page)], [false, true, true, "The example is in the Script cell. Press Run to run it.", own(NOT_IN)]);
+    // (What Run says, and where the output begins: above the bar that stages have at the bottom edge.)
+    const sight = () => page.evaluate(() => {
+      const bar = document.getElementById("model-bar");
+      const lower = bar?.checkVisibility() ? bar.getBoundingClientRect().top : innerHeight;
+      return [document.getElementById("script-run").getBoundingClientRect().top >= 0, document.getElementById("script-status").getBoundingClientRect().bottom <= lower, (document.querySelector("#script-output pre")?.getBoundingClientRect().top ?? 0) < lower];
+    });
+    const inView = (await sight()).every(Boolean);
+    check(`${at}: Put in Script: the cell with the example, Run and the line under it in view with the keyboard on Run, one's own script kept`, [await page.isVisible("#library"), inView, await script(page) === (await setup(page, entry)).code, await page.textContent("#script-status"), await kept(page)], [false, true, true, "The example is in the Script cell. Press Run to run it.", own(NOT_IN)]);
     await tap(page, "#script-run");
     await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
     const text = (await printed(page)).join("\n");
     check(`${at}: ... and it runs`, expected.get(entry.n).filter((pattern) => !pattern.test(text)).map(String), []);
+    check(`${at}: ... with what it says and prints in sight`, await sight(), [true, true, true]);
     await context.close();
   }
 

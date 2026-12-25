@@ -42,3 +42,4 @@
 /* Show it on the page: a link where the place is on another page; and the place itself, outlined for two seconds (nothing moves). */
 #library a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: var(--surface); font-size: 14px; font-weight: 600; text-decoration: none; }
 .shown-place { outline: 3px solid var(--accent) !important; outline-offset: 2px !important; scroll-margin: 12px; }
+#script-run { scroll-margin-top: 12px; }

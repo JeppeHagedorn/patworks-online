@@ -451,9 +451,9 @@ function attach(host) {
         returnTo = null;
         close();
         host.putScript(now, "The example is in the Script cell. Press Run to run it.");
-        // One page: the cell from its title on, as far as the window shows it; in stages its stage.
-        if (document.documentElement.dataset.view !== "stages") $("script-title").closest("section").scrollIntoView();
+        // Run on top, so that what it says and prints under the cell is in sight when it is pressed.
         host.bringUp("script-run");
+        $("script-run").scrollIntoView();
       }, { className: entry.at ? "" : "primary" }),
       button("Copy", async () => {
         try {
