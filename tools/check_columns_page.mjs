@@ -884,6 +884,13 @@ section("in the Monitoring view", async () => {
   const other = asCsv(file({ "Fat (%)": moisture, Site: site }), "other.csv");
   check("other spectra, without these columns: refused as other spectra", (await calibratedBy(view, saved, "moisture.json", other)).said, "Not fitted: The spectra picked are not the ones moisture.json was made from (wide.csv): their SHA-256 differs.");
 
+  // A column of classes beside the reference values: a regression still, and the classes are not read.
+  await again(page, { Operator: "classes" });
+  const classed = JSON.parse(await save(page));
+  const third = await calibratedBy(view, classed, "classed.json", wide);
+  check("a regression in a file with a column of classes", [classed.read.classes, /Reproduces classed\.json/.test(third.said) || third.said], ["Operator", true]);
+  await again(page, { Operator: "batches" });
+
   // The same file with its other column of results: another analysis, whose results are hidden now.
   await again(page, { "Protein (%)": "reference", "Moisture (%)": "other" });
   const protein2 = JSON.parse(await save(page));
@@ -990,6 +997,12 @@ section("instrument files with a table, and gaps", async () => {
   check("the code reads the table so, and gives the same results", [(await page.textContent("#code")).includes('{ name: "lab.csv", response: "Moisture (%)", samples: ["Operator", "Run"] })'), /^Same results/.test(await runCode(page))], [true, true]);
   const saved = JSON.parse(await save(page));
   check("the file names the gaps and the columns, and opens again", [saved.requires, /all \d+ saved predictions match/.test(await openAnalysis(page, saved, "lab.json")) || (await status(page))], [["batches", "filled-gaps", "column-choice"], true]);
+  const view = await monitor(context);
+  const { said, rmsecv } = await calibratedBy(view, saved, "lab.json", files);
+  check("the Monitoring view reads the files and the table so too, and fills the gap", [/Reproduces lab\.json/.test(said) || said, rmsecv === saved.results.rmsecv, said.includes('"Moisture (%)" holds the reference values, "Batch" the batches. As in the analysis: 1 point without a value')], [true, true, true]);
+  const now = await charted(view, files.filter(({ name }) => /^M(4|8|12)\.jdx$/.test(name)), null);
+  check("... predicts new files of the instrument, and its code gives the same", [now.status, (await codeOf(view, files))[0]], ["Done in a worker. No EWMA or CUSUM: the sequence has no references; give your set point and process SD to chart the predictions.", `RMSECV ${saved.results.rmsecv.toFixed(4)}`]);
+  await view.close();
   await again(page, { "Protein (%)": "reference" });
   const second = await study(page);
   check("Columns…: the gaps are not asked about again; another study of the same files", [second.key.split("~")[0], second.key === first.key, second.rmsecv === first.rmsecv, await page.evaluate(() => /filled/.test(document.getElementById("lede").textContent))], [first.key.split("~")[0], false, false, true]);
