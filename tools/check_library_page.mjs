@@ -970,7 +970,7 @@ section("the cell and its output", async () => {
 
   // The header in stages is in no stage and at no width higher than before the Library had a button in it. (With the fonts of this machine.)
   if (browserName !== "chromium") return;
-  const HIGHEST = { 320: [88, 188, 138], 375: [88, 188, 138], 390: [88, 188, 138], 402: [88, 188, 138], 430: [88, 138, 88], 440: [88, 138, 88], 507: [63, 138, 88], 600: [63, 138, 63], 744: [63, 88, 63], 768: [63, 88, 63], 810: [63, 88, 63], 820: [63, 88, 63], 834: [63, 63, 63], 1024: [63, 63, 63], 1180: [63, 63, 63] }; // (any stage, Data, Preprocess)
+  const HIGHEST = { 320: [88, 188, 138], 375: [88, 188, 138], 390: [88, 188, 138], 402: [88, 188, 138], 430: [88, 138, 88], 440: [88, 138, 88], 460: [63, 138, 88], 507: [63, 138, 88], 570: [63, 138, 63], 600: [63, 138, 63], 744: [63, 88, 63], 768: [63, 88, 63], 810: [63, 88, 63], 820: [63, 88, 63], 834: [63, 63, 63], 1024: [63, 63, 63], 1180: [63, 63, 63] }; // (any stage, Data, Preprocess; from 449 to 457 px, the width of no tablet or phone, a line more)
   const stages = await newContext();
   const on = await go(stages, "/#stage=data");
   const higher = [];

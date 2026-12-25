@@ -594,13 +594,13 @@ label.button[for="recipe-open"] { height: 44px; }
 :root:not([data-view="stages"]) .masthead-side { position: relative; }
 :root:not([data-view="stages"]) #open-library { position: absolute; right: 0; bottom: 0; }
 :root:not([data-view="stages"]) .monitor-link { padding-right: 76px; }
-/* (Upright, its row of the header has less room between and in the buttons, so that the Library makes it no line higher.) */
-@media (max-width: 900px) {
+/* (Upright, its row of the header has less room between and in the buttons, so that the Library makes it no line higher; from 761 to 805 px that wins nothing.) */
+@media (max-width: 760px), (min-width: 806px) and (max-width: 900px) {
   [data-view="stages"] .masthead { column-gap: 12px; }
   [data-view="stages"] .file-actions { gap: 4px; }
   [data-view="stages"] .file-actions :is(button, .button) { padding-inline: 7px; font-size: 13px; }
 }
-@media (max-width: 450px) {
+@media (max-width: 600px) {
   [data-view="stages"] .file-actions { gap: 3px; }
   [data-view="stages"] .file-actions :is(button, .button) { padding-inline: 6px; }
 }
