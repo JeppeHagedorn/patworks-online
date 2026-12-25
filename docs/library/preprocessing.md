@@ -7,7 +7,7 @@
 - Purpose: Removes a smooth background; points above the baseline lose all weight.
 - Use it when: Peaks stand on a curved background, such as fluorescence, and you want one number to set. Raise λ until the baseline no longer rises into the bands.
 - Not when: The bands are as broad as the background, as in most NIR spectra: the baseline follows them and takes signal away. A background that is highest in the middle can stay when λ is large, because points above the baseline count for nothing; try arPLS. The baseline runs along the lower edge of the noise. λ counts points: with twice as many points over the same range it must be 16 times as large.
-- Also called: background, fluorescence, drift, adaptive, reweighted, asymmetric, raman, zhang
+- Also called: background, fluorescence, drift, adaptive, reweighted, asymmetric, raman, zhang, baseline correction, background removal
 - Needs: nothing
 - On the page: prep-card
 - Compare with: ArPLS, AsLS, SNIPBaseline, fitSteps
@@ -20,7 +20,7 @@
 - Purpose: Removes a smooth background, with weights taken from the noise below the baseline.
 - Use it when: Noisy spectra have peaks on a curved background, as in Raman with fluorescence. The baseline runs through the middle of the noise, so regions without a band end near zero.
 - Not when: The bands are as broad as the background, as in most NIR spectra: signal goes with it. With λ too large for the bend of the background, the baseline ends far below the spectrum and leaves most of it there: lower λ. On spectra with almost no noise it can do so at any λ, because the weights come from the noise: use airPLS or AsLS there. λ counts points: with twice as many points over the same range it must be 16 times as large.
-- Also called: background, fluorescence, drift, asymmetric, reweighted, raman, baek
+- Also called: background, fluorescence, drift, asymmetric, reweighted, raman, baek, baseline correction, background removal
 - Needs: nothing
 - On the page: prep-card
 - Compare with: AirPLS, AsLS, SNIPBaseline, IModPolyBaseline, fitSteps
@@ -33,7 +33,7 @@
 - Purpose: Removes a smooth background by asymmetric least squares.
 - Use it when: Peaks stand on a curved background and you want a simple rule that is easy to describe: p is the weight of a point above the baseline, 1 - p of one below it. Start with p = 0.01 and λ = 10⁵, then change λ.
 - Not when: The bands are as broad as the background, as in most NIR spectra: signal goes with it. With λ too small the baseline rises into the bands: 1000 takes a fifth of the height of a band that is 20 points wide at half height. With λ too large it leaves a part of the background. λ counts points: with twice as many points over the same range it must be 16 times as large.
-- Also called: als, background, fluorescence, drift, eilers, boelens, asymmetric, raman
+- Also called: als, background, fluorescence, drift, eilers, boelens, asymmetric, raman, baseline correction, background removal
 - Needs: nothing
 - On the page: prep-card
 - Compare with: ArPLS, AirPLS, SNIPBaseline, PolynomialBaseline, fitSteps
@@ -122,7 +122,7 @@ print(`percent read as fractions: every absorbance is ${(spectra.X[0] - wrong.X[
 - Purpose: Subtracts the line through the first and last point.
 - Use it when: A straight slope lies under the spectrum, and neither end of the window has a band. Set the wavelength window so that this is true.
 - Not when: One of the ends absorbs, as often in NIR: the line then carries that band into the whole spectrum. Each end is one reading, so its noise goes into every channel; detrending with order 1 uses all points. A second derivative removes a straight line by itself.
-- Also called: two point, offset, slope, tilt
+- Also called: two point, offset, slope, tilt, remove slope, remove offset
 - Needs: nothing
 - On the page: prep-card
 - Compare with: PolynomialBaseline, ConstantBaseline, SplineBaseline
@@ -148,7 +148,7 @@ print(`percent read as fractions: every absorbance is ${(spectra.X[0] - wrong.X[
 - Purpose: Smooths with a moving average.
 - Use it when: You want quick, simple smoothing and the bands are much wider than the window. Noise that differs from point to point falls with the square root of the window: 5 points leave 45 % of it.
 - Not when: The bands are narrow: a window as wide as the band at half height takes a fifth of its height, where Savitzky-Golay of degree 2 takes 2 %. It spreads a spike over the window; remove spikes first. In front of a derivative use one Savitzky-Golay step that does both.
-- Also called: boxcar, smoothing, noise, average, rolling mean
+- Also called: boxcar, smoothing, noise, average, rolling mean, denoise, remove noise, noise reduction
 - Needs: nothing
 - On the page: prep-card
 - Compare with: SavGol, GaussianSmoother, MedianFilter, WhittakerFilter
@@ -174,7 +174,7 @@ print(`percent read as fractions: every absorbance is ${(spectra.X[0] - wrong.X[
 - Purpose: Removes offset and scale of each spectrum against a reference spectrum.
 - Use it when: Particle size, packing or path length changes from sample to sample, as with powders, tablets and grain, and the corrected spectra should still look like the measured ones. The reference is the mean of the calibration. SNV usually gives almost the same model.
 - Not when: The composition varies much, or new samples are of another kind than the calibration: the fit to the mean spectrum then takes chemistry for scatter. It leaves a slope or a bend; use EMSC. In a script, weights of 0 keep the band of the analyte out of the fit. The mean comes from the calibration spectra, not from the reference values; a pipeline takes it anew in every fold.
-- Also called: multiplicative scatter correction, scattering, particle size, path length, geladi
+- Also called: multiplicative scatter correction, scattering, particle size, path length, geladi, scatter correction
 - Needs: nothing
 - On the page: prep-card
 - Compare with: SNV, EMSC, EISC, normalizationReport
@@ -217,7 +217,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Purpose: Averages over a segment, then takes the first or second difference across a gap.
 - Use it when: You repeat a calibration that was made with a gap-segment derivative, or your laboratory is used to it.
 - Not when: You are free to choose: a Savitzky-Golay derivative of about the same width gives nearly the same curve and is easier to describe. A short segment with a short gap makes noise larger than the signal. Programs count the gap and scale the result differently: here a gap of 5 compares points that are 4 apart and divides by 5, so coefficients from another program may not fit.
-- Also called: gap segment, first, second, derivative, nw, norris gap
+- Also called: gap segment, first, second, derivative, nw, norris gap, first derivative, second derivative
 - Needs: nothing
 - On the page: prep-card
 - Script name: norrisWilliams
@@ -259,7 +259,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Purpose: Subtracts a low-order polynomial from each spectrum.
 - Use it when: The whole spectrum slopes (order 1) or bends gently (order 2), as NIR spectra of powders and grain do. It is the usual partner of SNV; on the page it comes before SNV, so that the slope does not enter the size SNV divides by.
 - Not when: Peaks stand on a curved background: the polynomial is fitted through all points, so strong peaks pull it up, lose height and get a dip beside them. Use arPLS or airPLS there. Broad bands lose the part that looks like the polynomial, more with a higher order. In a script, indices limits the fit to points without bands. In front of EMSC of the same order it adds nothing.
-- Also called: detrending, baseline, background, slope, curvature, barnes, offset
+- Also called: detrending, baseline, background, slope, curvature, barnes, offset, snv and detrend, remove slope, background removal
 - Needs: nothing
 - On the page: prep-card
 - Script name: detrend
@@ -314,7 +314,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Purpose: Smooths or differentiates by fitting a polynomial in a moving window.
 - Use it when: You smooth, or want a derivative of NIR spectra. The first derivative removes an offset, the second also a straight slope, and both separate overlapping bands better. Try windows up to the width of your narrowest band at half height; a derivative of degree 2 ("ord." on the page) has then lost about a quarter of its height. Degree 3 is the same as degree 2 for smoothing and for the second derivative.
 - Not when: The window is short: a derivative makes noise larger, the second much more than the first. On beer from 1100 to 1328 nm the second derivative gave RMSECV 0.44 with 5 points and 0.10 with 15. A derivative does not remove differences in size; keep SNV or MSC. Half a window at each end is distorted, because the end value is repeated there. The axis must have even steps.
-- Also called: sg, derivative, smoothing, first, second, noise, golay
+- Also called: sg, derivative, smoothing, first, second, noise, golay, first derivative, second derivative, denoise, noise reduction
 - Needs: nothing
 - On the page: prep-card
 - Compare with: NorrisWilliamsDerivative, WhittakerFilter, ModifiedSincFilter, SIMCADerivative
@@ -327,7 +327,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Purpose: Removes scatter by centring and scaling each spectrum on its own.
 - Use it when: Particle size, packing or path length changes from sample to sample, as with powders, tablets, grain and turbid liquids. It is the usual first choice in NIR. There is nothing to set and nothing is learned, so a new spectrum is treated exactly like the old ones.
 - Not when: The path length is fixed and the sample clear, so that the size of the spectrum carries content: compare with no correction. One strong band that changes moves all other wavelengths. Noisy or saturated ends count in the mean and the SD: cut them off with the wavelength window. It leaves a slope or a bend; detrend first or use EMSC. MSC does nearly the same: take one of them.
-- Also called: standard normal variate, scatter, scattering, particle size, path length, normalization, barnes
+- Also called: standard normal variate, scatter, scattering, particle size, path length, normalization, barnes, scatter correction
 - Needs: nothing
 - On the page: prep-card
 - Compare with: MSC, EMSC, SubsetSNV, VSN, RNV, normalizationReport
@@ -368,7 +368,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Purpose: Smooths by penalised least squares; can choose its own strength.
 - Use it when: You want to smooth with one number, up to the ends of the spectrum. λ halves waves of a certain length and takes more of shorter ones: 20 points for λ = 100, 35 for 1000, 112 for 10⁵. For twice the length, λ must be 16 times as large.
 - Not when: Your bands are as narrow as those waves: a band 20 points wide at half height loses 4 % of its height with λ = 100 and 17 % with 1000. "GCV" and "CV" choose λ from the noise and take it as independent from point to point; an instrument that smooths its spectra breaks that, and they smooth too little. In front of a model choose one λ for the calibration set, or noisy spectra are smoothed more than others.
-- Also called: penalized, smoothing, noise, eilers, gcv
+- Also called: penalized, smoothing, noise, eilers, gcv, denoise, remove noise, noise reduction
 - Needs: nothing
 - On the page: prep-card
 - Script name: whittaker
@@ -648,7 +648,7 @@ for (const [name, step] of Object.entries(corrections)) {
 - Purpose: Removes the directions that an external disturbance, such as temperature or moisture, moves the spectra in.
 - Use it when: You know the disturbance and can measure it: the same few samples at several temperatures, moisture levels or probes. New spectra taken under those conditions then change the prediction much less. It does not use the reference values.
 - Not when: You have no such spectra; without them the step does nothing. When the disturbance looks like the content, as water and temperature do, signal goes with it: check that RMSECV does not rise much. It helps only for the conditions you measured.
-- Also called: external parameter orthogonalisation, temperature, moisture, humidity, robust, interference, roger
+- Also called: external parameter orthogonalisation, temperature, moisture, humidity, robust, interference, roger, remove water, water band
 - Needs: response, external spectra
 - Compare with: GLSW, TransferOrthogonalProjection, DirectOrthogonalization
 - Evidence: orthogonal_patworks.json#cases[projection_epo_grouped]; orthogonal_reference.json#crossValidations[cv_epo_2]
@@ -1296,7 +1296,7 @@ print(`scaled over the whole axis: ${await after({ scaleReference: true })}`);
 - Purpose: First derivative from a parabola in a moving window, with the window and the ends as in that program.
 - Use it when: You must repeat a model that was made in SIMCA with this derivative.
 - Not when: You are free to choose. It is the Savitzky-Golay first derivative with degree 2, and Savitzky-Golay offers other degrees and the second derivative, and keeps the ends, though less exactly. A derivative makes noise larger: a short window can leave more noise than signal.
-- Also called: umetrics, sartorius, derivative, savitzky, golay, first derivative
+- Also called: umetrics, sartorius, derivative, savitzky, golay, first derivative, second derivative
 - Needs: nothing
 - Compare with: SavGol, NorrisWilliamsDerivative
 - Evidence: smoothers_patworks.json#cases[simca_quadratic_derivative]; smoothers_reference.json#cases[simca_beer_W17_crop]
@@ -1324,7 +1324,7 @@ print(`${cropped.cols} of ${cal.cols} points are left; the largest difference fr
 - Purpose: Finds the smooth background under sharp peaks by repeated clipping, and subtracts it.
 - Use it when: Many narrow peaks sit on a slow background, as in Raman or XRF. You need one number only, the width of the widest peak.
 - Not when: The bands are as broad as the background, as in most NIR spectra. It then removes part of the signal. Use a derivative, MSC or detrending there.
-- Also called: raman, fluorescence, background, peak clipping, xrf, drift
+- Also called: raman, fluorescence, background, peak clipping, xrf, drift, baseline correction, background removal
 - Needs: nothing
 - Compare with: AsLS, ArPLS, TopHatBaseline
 - Evidence: smoothers_patworks.json#cases[snip_keeps_peaks_flat_baseline]; smoothers_reference.json#cases[snip_beer_axis_units]
@@ -1564,7 +1564,7 @@ plot.line({ x: Array.from(cal.axis), ys: [Weights], names: ["weight"], xLabel: c
 - Purpose: Removes noise by shrinking wavelet coefficients.
 - Use it when: A spectrum has both sharp and broad bands, so that one window is too long for some and too short for others. It finds the strength from the noise itself.
 - Not when: The noise of neighbouring points is alike, because the instrument smooths or interpolates: the noise is then judged too low and little happens; try noiseEstimate "level". Spikes count as signal and stay: use the Hampel filter first. With fewer than about 50 points there is little to work with. Small ripples beside sharp peaks can come from the method.
-- Also called: smoothing, noise, wavelets, donoho, johnstone, sureshrink, visushrink, symlet, daubechies
+- Also called: smoothing, noise, wavelets, donoho, johnstone, sureshrink, visushrink, symlet, daubechies, remove noise, noise reduction
 - Needs: nothing
 - Compare with: SavGol, WhittakerFilter, PSplineSmoother, HampelFilter
 - Evidence: smoothers_patworks.json#cases[wavelet_haar_piecewise_constant]; smoothers_reference.json#cases[wavelet_beer_sym8]
@@ -1602,7 +1602,7 @@ for (const [name, step] of Object.entries(steps)) {
 - Purpose: Estimates the gain and the read noise of a detector from repeated dark scans or from scans at several light levels.
 - Use it when: Before removeCosmicRays, which needs both numbers. First "darks": two or more scans without light, at the exposure time and temperature of the samples, for the read noise. Then "photonTransfer": repeat scans of a stable material at several light levels, a weak one among them, for the gain.
 - Not when: The spectra are absorbances, normalised, smoothed or averaged: only raw counts have this noise. Give the dark signal in "dark", so that it is subtracted first; left in, it counts as light: the gain comes out too low, or, when the read variance is fitted too, that one does, even below zero. A source that flickers, or a sample that bleaches or moves between the scans, makes the gain too high. Too low a number is the dangerous side: removeCosmicRays then refuses every scan, or replaces good channels.
-- Also called: raman, photon transfer, ccd, read noise, gain, electrons, counts, dark
+- Also called: raman, photon transfer, ccd, read noise, gain, electrons, counts, dark, signal to noise, snr
 - Needs: repeats
 - Compare with: removeCosmicRays, PoissonScaler
 - Evidence: raman_patworks.json#detectorNoise.transfer; raman_reference.json#detectorNoise.darks

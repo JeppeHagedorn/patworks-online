@@ -27,6 +27,11 @@
 //     as measured, not of copies made from them;
 //   - the advice is short enough for the drawer, and where a run of the
 //     engine can show a sentence of it, it does;
+//   - the search of the page's drawer finds what a person types: each of the
+//     words in tools/fixtures/library_queries.json has one of its methods
+//     among the first three, each of library_searches.json (typed in the
+//     review of the drawer; words were added for those that missed) among
+//     the first five; and a word that no entry has does not empty the list;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
 //     network, no folds of its own.
@@ -40,6 +45,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
+import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
 import { BUILT, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
 import { CALLS, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
@@ -387,6 +393,7 @@ function wordFaults({ name, code, fields, file }) {
   if (/(?<![.\w$])data(?![\w$])(?!\s*:)|\?\s*data\b/.test(text)) faults.push("it uses `data`, the study with its test rows; use cal, or fresh for the test spectra");
   if (/\brole\s*\(/.test(text)) faults.push("it asks for the rows of a role; use cal, or fresh for the test spectra");
   for (const word of ["files", "import", "fetch"]) if (new RegExp(`(?<![.\\w$])${word}\\b`).test(text)) faults.push(`it uses \`${word}\`: an example needs no file and no network`);
+  if (/(?<!folds )on screen/.test(code)) faults.push("it speaks of the model on screen: it can get another one, or built-in data, and the lines before it say which; say the model");
   // Whole batches left out are always fair; any other design must be the one on screen.
   const whole = /method: "groups"/.test(code) && !/method: "(?!groups")/.test(code);
   if (new RegExp(`\\bpw\\.(?:${FOLDED})\\(`).test(text) && !/(?<![.\w$])folds(?![\w$:])/.test(text) && !whole && fields.Stage !== "splits") faults.push("it cross-validates with folds of its own, which can split a batch; use `folds`, the design on screen");
@@ -618,7 +625,7 @@ const ON_BEER = {
   nestedValidate: ["best of 32 settings: RMSECV 0.7078 with derivative, components 6", "on samples it did not use: RMSECV 0.7540"],
   imputedCrossValidate: ["nothing missing: RMSECV 1.1864; the samples without a gap 1.3273", "filled with interpolate: RMSECV 1.6670; the samples without a gap 1.6758", "without that stretch in any sample: RMSECV 2.3648"],
   challengeModel: ["shift: downwards passes to -0.2, fails at -0.4; upwards passes to 0.2, fails at 0.4; at 0.8: 20 of 20 predictions too far off, 18 of them without an alarm; undisturbed, 4 of 20 raise one"],
-  compareChallenges: ["RMSEP as measured: without preprocessing 0.8114, as on screen 0.9272", "without preprocessing is disqualified"],
+  compareChallenges: ["RMSEP as measured: without preprocessing 0.8114, with it 0.9272", "without preprocessing is disqualified"],
   propagateSpectralUncertainty: ["predictions scatter by 0.3634: noise 0.0126, shift 0.3276, baseline 0.1609, gain 0.0000; RMSECV 1.1864"],
   pairedModelComparison: ["with a derivative: RMSECV 0.9310 instead of 1.1864; difference -0.2554, between -0.4344 and -0.1461"],
   pairedClassifierComparison: ["only PLS-DA right: 5; only k-NN right: 6; both 14, none 15 of 40 samples"],
@@ -2897,7 +2904,74 @@ const nestedFaults = async (inner) => {
   return callFaults(nested(inner), given, done);
 };
 check("a search inside a cross-validation that hands on the folds it is given is no fault", await nestedFaults("inner"));
+/** What is typed into the search -> the methods of which one must be among the first three. */
+const queries = Object.entries(JSON.parse(read("tools/fixtures/library_queries.json")));
+const searchFaults = (list) => {
+  const search = searchOf(list);
+  return queries.filter(([typed, wanted]) => !search(typed).found.slice(0, 3).some(({ n }) => wanted.includes(n))).map(([typed, wanted]) => `"${typed}" finds ${search(typed).found.slice(0, 3).map(({ n }) => n).join(", ") || "nothing"} first, not ${wanted.join(" or ")}`);
+};
+check(`the search of the page finds what is meant among the first three, for ${queries.length} searches`, searchFaults(JSON.parse(now.list)));
+/** The same for what was typed in the review: among the first five on screen, those that have every word and then those that have the most. */
+const searches = Object.entries(JSON.parse(read("tools/fixtures/library_searches.json")));
+const shownFaults = (list, search = searchOf(list)) =>
+  searches.flatMap(([typed, wanted]) => {
+    const { found, close } = search(typed);
+    const first = [...found, ...close].slice(0, 5).map(({ n }) => n);
+    return first.some((n) => wanted.includes(n)) ? [] : [`"${typed}" shows ${first.join(", ") || "nothing"} first, not ${wanted.join(" or ")}`];
+  });
+check(`... and among the first five, for ${searches.length} searches of the review`, shownFaults(JSON.parse(now.list)));
+/** With a word more that nothing has, a search shows what it showed without. */
+const strangerFaults = (list, search = searchOf(list)) =>
+  queries.filter(([typed, wanted]) => ((all) => all.found.length || !all.close.some(({ n }) => wanted.includes(n)))(search(`${typed} xqzwv`))).map(([typed]) => `"${typed} xqzwv" shows ${search(`${typed} xqzwv`).close.map(({ n }) => n).join(", ") || "nothing"}`);
+check("... and a word that no entry has does not empty the list", strangerFaults(JSON.parse(now.list)));
+check("... but such a word alone finds nothing", ((all) => [...all.found, ...all.more, ...all.close].map(({ n }) => n))(searchOf(JSON.parse(now.list))("xqzwv")));
+/** What only PATworks has, by its name in words ("random forest"), also with its kind ("random forest regression"): the search says that it is known there, whatever else has one of the words. */
+const theirs = JSON.parse(now.list).rest.map((row) => [row, row.n.replace(/([a-z])([A-Z])|([A-Z])([A-Z][a-z])/g, "$1$3 $2$4").replace(/[+/].*/, "").trim()]);
+const elsewhereFaults = (list, search = searchOf(list)) =>
+  theirs.flatMap(([{ n, m }, name]) =>
+    [name, `${name} ${m}`].flatMap((typed) => {
+      const all = search(typed);
+      return all.found.length || (all.elsewhere && all.more.slice(0, 2).some((row) => row.n === n && row.m === m)) ? [] : [`"${typed}" does not say first that PATworks has ${n} (${m})`];
+    }),
+  );
+check(`... and what only PATworks has is the answer to its name, alone and with its kind, of ${theirs.length}`, elsewhereFaults(JSON.parse(now.list)));
+/** What is typed -> the first of the answers, a method that only PATworks has, and its kind. */
+const KINDLY = {
+  "random forest regression": "RandomForest regression",
+  "random forest classification": "RandomForest classification",
+  "random forest classifier": "RandomForest classification",
+  "random forest model": "RandomForest regression",
+  "gaussian process regression": "GaussianProcess regression",
+  "gaussian process model": "GaussianProcess regression",
+  "gradient boosting classification": "GradientBoosting classification",
+  "gradient boosting regressor": "GradientBoosting regression",
+  "svm classification": "SVMDA classification",
+  "svm classifier": "SVMDA classification",
+  "one class svm outliers": "OneClassSVM outliers",
+  "autoencoder model": "Autoencoder decomposition",
+  "regression with random forest": "RandomForest regression",
+};
+const kindFaults = (list, search = searchOf(list)) =>
+  Object.entries(KINDLY).flatMap(([typed, wanted]) => {
+    const { elsewhere, more } = search(typed);
+    const first = more.length ? `${more[0].n} ${more[0].m}` : "nothing";
+    return elsewhere && first === wanted ? [] : [`"${typed}" ${elsewhere ? `has ${first} first` : "does not say first what PATworks has"}, not ${wanted}`];
+  });
+check(`... also as these methods are usually called, for ${Object.keys(KINDLY).length} searches`, kindFaults(JSON.parse(now.list)));
+/** A method that is here, with its kind: what is only there does not come before it. */
+const hereFaults = (search) =>
+  Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
+check("... but not before a method that is here and called so", hereFaults(searchOf(JSON.parse(now.list))));
+check("... but not to words that stand only in a note about it", ((all) => (all.more.length && all.close.length && !all.elsewhere ? [] : [`"random seed" gives ${JSON.stringify(all.more.map(({ n }) => n))}, elsewhere ${all.elsewhere}`]))(searchOf(JSON.parse(now.list))("random seed")));
+/** The search as it was: every word or nothing. */
+const everyWord = (list) => ((search) => (typed) => ({ ...search(typed), close: [] }))(searchOf(list));
+
 const planted = {
+  "a list without search words": async () => searchFaults({ ...JSON.parse(now.list), e: JSON.parse(now.list).e.map((entry) => ({ ...entry, q: "" })) }),
+  "a search that wants every word": async () => shownFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
+  "a method of PATworks alone behind those that share a word": async () => elsewhereFaults(JSON.parse(now.list), ((search) => (typed) => ({ ...search(typed), elsewhere: false }))(searchOf(JSON.parse(now.list)))),
+  "a method of PATworks whose kind counts as no more than a note": async () => kindFaults({ ...JSON.parse(now.list), rest: JSON.parse(now.list).rest.map((row) => ({ ...row, m: "", r: `${row.m} ${row.r ?? ""}` })) }),
+  "a word that empties the list": async () => strangerFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
   "an option that does not exist": async () => (await building("permutationTest", "| numPermutations |", "| numPermutation |")).faults,
   "an option left out of the table": async () => (await building("MCR", /\| closure \|.*\n/, "")).faults,
   "a default that is not PATworks'": async () => sourceFaults(await building("mccvOutlierMap", "| 3 | 3 |", "| 4 | 3 |"), "mccvOutlierMap").faults,
@@ -2952,6 +3026,7 @@ const planted = {
   "built files that are older than a source": async () => staleFaults(await build({ ...sources, studies: sources.studies.replace("MCR-ALS", "MCR") }, ctx), committed),
   "too many words for the drawer": async () => (await building("removeCosmicRays", "- Not when: ", `- Not when: ${"One more word. ".repeat(20)}`)).entries.flatMap(lengthFaults),
   "a line of code too long for the drawer": async () => wordFaults(await entryFrom("estimateDetectorNoise", 'const about = { name: "made up", axis', `const about = { name: "${"made up ".repeat(30)}", axis`)),
+  "an example that takes its model for the one on screen": async () => wordFaults(await entryFrom("permutationTest", "// The model (template)", "// The model on screen")),
   "a window of three points whatever the study": async () => wordFaults(await entryFrom("ColumnTransformer", "2 * Math.max(1, Math.round(cal.cols / 40)) + 1", "3")),
   "a loop that carries nothing": async () => wordFaults(await entryFrom("AddNoise", '[name, copies] of [["no copies", 0], ["3 copies of each", 3]]', '[name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]')),
   "copies among the spectra that judge": async () => onBatches("Augmenter", /const best = .*/, "const best = ({ rmsecv }) => Math.min(...rmsecv).toFixed(4);"),

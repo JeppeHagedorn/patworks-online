@@ -35,6 +35,8 @@
       <label data-stages="data preprocess" class="button" for="recipe-open">Open recipe…</label>
       <input type="file" id="recipe-open" class="visually-hidden" accept=".json,application/json">
       <a class="button only-stages" id="open-code" href="#stage=code">Code</a>
+      <!-- Every method, in a drawer over the page (library.js, loaded with the first press). In one page it stands beside the link to Monitoring (style.css). -->
+      <button type="button" id="open-library">Library</button>
       <!-- The two views of the page (stages.js). The links work by themselves too: before it runs, and in a new tab. -->
       <a data-stages="none" class="button view-switch" id="view-stages" href="#stage=data" title="One step of the work at a time">Stages</a>
       <a class="button view-switch only-stages" id="view-page" href="?view=page" title="All of the page at once">One page</a>
@@ -649,18 +651,20 @@
     <div class="card-head">
       <div>
         <h2 id="script-title">Script</h2>
-        <p class="hint">JavaScript against <code>patworks.js</code>, run on this device in a Web Worker, so Stop always works and the page stays usable. <code>console.log</code>, <code>console.table</code>, <code>plot.scatter({x, y})</code> and <code>plot.line({x, ys})</code> write below; <code>select("T2")</code> selects a beer on the page. Attached files are in <code>files["name.csv"]</code>: text as a string, SPC and other binary files as bytes (a <code>Uint8Array</code>). <code>pw.datasets.fromCSV(text)</code> reads spectra from a CSV file (<em>Example CSV</em> shows the layout), <code>fromJCAMP</code> and <code>fromSPC</code> from instrument files. Each run starts fresh. It is your code running with this page's access, not a sandbox: run only scripts you trust.</p>
+        <p class="hint">JavaScript against <code>patworks.js</code>, run on this device in a Web Worker, so Stop always works and the page stays usable. <code>console.log</code>, <code>console.table</code>, <code>plot.scatter({x, y})</code> and <code>plot.line({x, ys})</code> write below; <code>save("name.csv", text)</code> gives a button that saves a file; <code>select("T2")</code> selects a beer on the page. Attached files are in <code>files["name.csv"]</code>: text as a string, SPC and other binary files as bytes (a <code>Uint8Array</code>). <code>pw.datasets.fromCSV(text)</code> reads spectra from a CSV file (<em>Example CSV</em> shows the layout), <code>fromJCAMP</code> and <code>fromSPC</code> from instrument files. Each run starts fresh. It is your code running with this page's access, not a sandbox: run only scripts you trust.</p>
       </div>
       <div class="card-tools">
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
         <button type="button" id="script-insert">Use the page's settings</button>
+        <button type="button" id="script-library">Library…</button>
         <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
         <label class="button" for="script-files-input">Attach files…</label>
         <button type="button" id="script-example">Example CSV</button>
       </div>
     </div>
     <textarea id="script" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Script"></textarea>
+    <p class="code-status" id="script-kept" aria-live="polite" hidden><span></span><button type="button">Put my script back</button></p>
     <p class="code-status" id="script-files" aria-live="polite"></p>
     <p class="code-status" id="script-status" aria-live="polite"></p>
     <div class="script-output" id="script-output"></div>

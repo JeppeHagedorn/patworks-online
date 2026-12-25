@@ -50,7 +50,8 @@ const EARLIER = "patworks-online:copy:";
 // 17: more of patworks.js that loads on first use: challenges and spectral precision (validation-studies.js), runs of a process (process-runs.js).
 // 18: the page in stages (stages.css, stages.js).
 // 19: what the columns of a file are (columns-card.js), and what they say of the samples (samples-card.js).
-const PROTOCOL = 19;
+// 20: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js).
+const PROTOCOL = 20;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
 // Every file the app can load (tools/check_page.mjs checks this against web/).
@@ -95,6 +96,11 @@ const ASSETS = [
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
+  "example-setup.js",
+  "library.js",
+  "library.css",
+  "library-list.json",
+  "library-data.json",
   "diagnostics-card.js",
   "diagnostics-worker.js",
   "sample-diagnostics.js",

@@ -266,6 +266,15 @@ jobs:
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 30
         run: node tools/check_page.mjs
+      # wave 11: the Script cell and the Library
+      - name: The Script cell keeps a script of one's own, saves files, and the Library's drawer and examples
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 15
+        run: node tools/check_library_page.mjs
+      - name: ... and in stages
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 10
+        run: node tools/check_library_page.mjs --view=stages --skip="every example"
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
         timeout-minutes: 10
@@ -347,7 +356,7 @@ jobs:
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.built == 'success' }} # (also when a check of `test` failed)
     runs-on: ubuntu-latest
-    timeout-minutes: 50 # (the install alone has taken 11; the checks have their own limits)
+    timeout-minutes: 70 # (the install alone has taken 11; the checks have their own limits)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -379,6 +388,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_columns_page.mjs --browser=webkit --view=stages
+      - name: The Script cell and the Library
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: node tools/check_library_page.mjs --browser=webkit --skip="every example"
 
   # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
   webkit-turns:
@@ -423,7 +436,7 @@ jobs:
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.built == 'success' }} # (also when a check of `test` failed)
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -448,6 +461,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: node tools/check_gaps_page.mjs --browser=webkit --view=stages --only="where they stand"
+      - name: The Script cell and the Library, in stages
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: node tools/check_library_page.mjs --browser=webkit --view=stages --skip="every example"
 
   # No status function here: so it also needs success() of every job it names, and of those they name. Skipped is not success.
   deploy:

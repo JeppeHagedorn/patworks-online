@@ -41,8 +41,8 @@ import { CALLS, NO_OPTIONS, exampleOptions, factoryOptions, loadEngine, setting,
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(`${root}${path}`, "utf8");
 
-/** Where the built files are. They move to web/ (and into its offline list) with the page's drawer, which is the first to load them. */
-export const BUILT = { list: "docs/library/library-list.json", data: "docs/library/library-data.json" };
+/** Where the built files are: where the page's drawer (web/library.js) loads them. */
+export const BUILT = { list: "web/library-list.json", data: "web/library-data.json" };
 /** The files of docs/library/, in the order of the list. */
 export const FAMILIES = ["data", "diagnostics", "model-selection", "preprocessing", "compose", "selection", "regression", "classification", "validation", "monitoring", "studies"];
 export const STAGES = ["data", "explore", "splits", "preprocess", "select", "model", "compare", "validate", "predict", "studies"];

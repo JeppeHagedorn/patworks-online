@@ -2,12 +2,12 @@
 
 Each method of the engine has one entry in this folder, 211 in all when the last was written (wave 11). A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
-    node tools/build_library.mjs                build library-list.json and library-data.json
+    node tools/build_library.mjs                build web/library-list.json and web/library-data.json
     node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
     node tools/check_library.mjs                everything, as before a release
     node tools/check_library.mjs --time         how long the examples take on 786 spectra of 2729 points; those that cross-validate also with 100 batches left out one at a time
 
-The two built files are committed. After any change here, and after any change of an option, a default or a row of `docs/PORTING.md`, build them again.
+The two built files are committed; the drawer of the page (`web/library.js`) loads them. After any change here, and after any change of an option, a default or a row of `docs/PORTING.md`, build them again.
 
 ## The files
 
@@ -35,7 +35,7 @@ The heading is the name in PATworks (`docs/PORTING.md`). Title, Stage, Purpose, 
 | Stage | data, explore, splits, preprocess, select, model, compare, validate, predict or studies |
 | Purpose | One sentence: what it does |
 | Use it when, Not when | The advice, at most 90 words each, the most important warning first. Run the example and read what it prints on beer before you call it done; no check can tell whether advice is right |
-| Also called | Words a person might search for, and abbreviations, with commas between them |
+| Also called | Words a person might search for, and abbreviations, with commas between them: also the plain ones ("remove outliers", "train test split"). What is typed must have all its words in an entry to stand first; try some in the drawer and add those that miss to `tools/fixtures/library_searches.json` |
 | Needs | What the study must have: response, classes, batches, new spectra, no negative values. What the example makes itself: files, own function, plan, blocks, pure spectra, second instrument, temperatures, repeats, external spectra. Or: nothing, order of time |
 | On the page | The id of its control in `web/index.html`, or `monitor.html#id`. Without one, the entry needs an example |
 | Script name | Only where it does not follow from the heading. `none` for what only the page does |
@@ -75,10 +75,12 @@ It runs in the Script cell on the study, the model and the cross-validation on s
 | `pw` | the engine |
 | `cal` | the calibration samples |
 | `fresh` | the test spectra as new ones, without reference values or classes; only with "Needs: new spectra" |
-| `template` | the preprocessing and model on screen, not fitted |
+| `template` | the preprocessing and model on screen, not fitted. Say "the model", not "the model on screen": where that one does not fit, it is another, and the first lines of the script say which |
 | `folds` | the cross-validation on screen. Every cross-validation of the whole of `cal` is given it, so that batches are never split by accident; one of a part of `cal` has folds of its own, in batches where `whole` is true: see `PACLS` |
 | `whole` | true when batches are kept whole. A function with an option `groups` or `groupField`, because it draws or shuffles samples, is then told to keep them together |
 | `print`, `table`, `plot`, `save` | the output of the Script cell |
+
+On the page, `web/example-setup.js` writes the lines before the example, in a function, so that the example can use any other name. `cal` is without the excluded samples, and complete when the study has gaps. Where the model on screen does not fit the routes or models of "Model", the template is SNV and PLS, and the first lines of the script and the entry in the drawer say why; also with PLS-DA on screen, because an example prints errors of numbers. When the study lacks what "Needs" names (a response, classes, batches, new spectra, no negative values), the example runs on built-in data, with the reason. `tools/check_library_page.mjs` runs every example on thirteen kinds of study on screen.
 
 The check watches these calls, on studies of 2 to 8 batches of equal and of unequal size. A permutation test follows the page instead of `whole`: it shuffles whole batches from 7 on, all of one size, whatever the folds are. If a method cannot take so few whole batches, or batches of unequal size, let the example take single samples and print why, with the words "one by one": see `mccvOutlierMap` and `permutationTest`. A training set can hold as few as 2 samples: do not ask for more components than that, nor print the error of a third one that is not there. The whole calibration can be 6 samples: divide it so that each part has what the method needs, or print why not. An example never stops with an error for these reasons.
 

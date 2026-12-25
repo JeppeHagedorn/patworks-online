@@ -7,7 +7,7 @@
 - Purpose: Excludes a sample or a wavelength range with a reason, and keeps the log.
 - Use it when: You know that a spectrum is wrong: a bubble, an empty cell, two samples exchanged. Or a range carries nothing: too little light, or noise at the ends of the detector. Write the reason; it goes into the log, the saved analysis and the script.
 - Not when: The only reason is that the sample fits badly. Then the error gets smaller and new samples are predicted no better: a sample left out is not counted in RMSECV. First look for what went wrong with it. If you find nothing, keep it, or report the error with it and without it. Ranges that you choose by trying which gives the lowest error belong inside the validation: use RangeSelector or nestedValidate.
-- Also called: exclude, remove, delete, outlier, sample, mask, wavelength, log, reason, audit, plan
+- Also called: exclude, remove, delete, outlier, sample, mask, wavelength, log, reason, audit, plan, remove outliers, bad samples, bad spectra, leave out
 - Needs: nothing
 - On the page: selection-text
 - Compare with: RangeSelector, latentDiagnostics, StudentizedResiduals
@@ -20,7 +20,7 @@
 - Purpose: Holds spectra, axis, response, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
 - Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
-- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where
+- Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans
 - Needs: nothing
 - Script name: Dataset
 - Compare with: stack, readTable, removeCosmicRays, makeSplits
@@ -204,7 +204,7 @@ print("off by: the largest error, in % of the range of the data");
 - Purpose: Writes a fitted model as a small Python program with its limits.
 - Use it when: The model must predict on a computer without this page. For a colleague who should be able to check it there, use exportBundle(model, spectra), which adds test spectra with their answers and a program that compares.
 - Not when: Others may not see the numbers of the model: they show the mean of your calibration spectra and how these vary. Nor for steps it cannot write, such as EMSC or a baseline that is fitted to each spectrum; it says which one.
-- Also called: export, deploy, python, hand over, numpy, code
+- Also called: export, deploy, python, hand over, numpy, code, deployment, code generation
 - Needs: response
 - Model: pls, pcr
 - Evidence: export_patworks.json#limits; export_reference.json#cases.LimitsBeerPCR
@@ -222,7 +222,7 @@ print("off by: the largest error, in % of the range of the data");
 <!-- expect: \d+ lines of Python for spectra of \d+ points -->
 <!-- expect: T2 [\d.]+ \(F-prediction\), Q [\d.e+-]+ \(Jackson-Mudholkar\), leverage [\d.]+ \(calibration-percentile\)|No limits -->
 ```js
-// The model on screen as a Python file, with the limits that this page uses for new spectra.
+// The model (template) as a Python file, with the limits that this page uses for new spectra.
 const fitted = await template.fit(cal);
 const write = (calibration) => pw.exportModel(fitted, { calibration, filename: "my_model.py" });
 const { source, report } = await write(cal).catch((error) => {
@@ -273,7 +273,7 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Purpose: Reads CSV, TSV and Excel files with one spectrum per row, repeat scans of one sample too, and keeps every other column with its sample.
 - Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values, or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
 - Not when: You want to open the file in the page: Open spectra takes no workbook and no repeated ids. Save the sheet as CSV with one row for each spectrum. Nothing is guessed here: without response: "Fat" there are no reference values, and without role or group no test samples and no batches. The first row must hold the wavelengths as numbers, not as "1100 nm".
-- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates
+- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples
 - Needs: files
 - On the page: spectra-open
 - Script name: datasets.fromTable

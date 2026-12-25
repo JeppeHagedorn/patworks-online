@@ -7,7 +7,7 @@
 - Purpose: Puts an interval around every prediction that holds the true value with the share you ask for.
 - Use it when: A single number is not enough and you do not want to assume a normal error.
 - Not when: The new samples come from other conditions than the calibration; the promise then fails. All intervals have the same width. With few samples use a lower coverage: 95 % needs at least 19 samples set aside.
-- Also called: conformal, uncertainty, confidence interval, error bar, coverage
+- Also called: conformal, uncertainty, confidence interval, error bar, coverage, prediction uncertainty
 - Needs: response, new spectra
 - Script name: splitConformal
 - Compare with: bootstrapPLS
@@ -278,7 +278,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
 - Use it when: There are few samples or many wavelengths, and a low error could be luck.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
-- Also called: chance, overfitting, y scrambling, randomisation, p-value, significance
+- Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm
 - Compare with: nestedValidate, randomizationTest
@@ -296,16 +296,16 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 | returnPermutations | Keeps the shuffles used | | false | false |
 
 <!-- expect: observed RMSECV \d+\.\d{4}, p = [01]\.\d{3} \(99 shuffles of (single samples|whole batches), smallest possible 0\.010\) -->
-<!-- expect: Every shuffle keeps the settings of the model on screen -->
+<!-- expect: Every shuffle keeps the settings of the model -->
 ```js
-// The model on screen against 99 shuffles of the reference values.
+// The model (template) against 99 shuffles of the reference values.
 // Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const sizes = [...new Set(cal.groups)].map((batch) => cal.groups.filter((other) => other === batch).length);
 const batches = sizes.length >= 7 && new Set(sizes).size === 1; // as the page, whatever the folds are: at least 7 batches, all of one size
 const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: batches });
 print(`observed RMSECV ${test.observedStatistic.toFixed(4)}, p = ${test.pValue.toFixed(3)} (99 shuffles of ${batches ? "whole batches" : "single samples"}, smallest possible 0.010)`);
 if (sizes.length > 1 && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
-print("Every shuffle keeps the settings of the model on screen. If you picked its number of components from the RMSECV curve, p comes out too low; choosing it again in every shuffle is the honest test.");
+print("Every shuffle keeps the settings of the model. If you picked its number of components from the RMSECV curve, p comes out too low; choosing it again in every shuffle is the honest test.");
 ```
 
 ## assessSpectralPrecision
@@ -315,7 +315,7 @@ print("Every shuffle keeps the settings of the model on screen. If you picked it
 - Purpose: Splits the scatter between spectra of the same material into scans, preparations, days and more, and says what to average.
 - Use it when: You must decide between more scans and more preparations for each result. Measure a few materials, several preparations of each and several scans of each preparation; give model, and it does the sums for the predicted content. Averaging scans reduces the scan part only. What is left, the floor, comes down with more preparations. averagingCheck compares means of real scans with that rule.
 - Not when: You have few preparations: from 4 in all, their SD can come out at a third of the true one or at nearly twice. Read lower and upper; the decision rests on the estimate alone. Every new preparation needs a label of its own, or its scatter counts as that of the scans, and you buy scans in vain. Scans of one preparation share its label. Days or instruments count only if several were measured, and need a scope of their own. It says nothing of bias.
-- Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, iso 5725
+- Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, iso 5725, signal to noise, how many replicates
 - Needs: repeats
 - Compare with: propagateSpectralUncertainty, regressionStatistics, variogram
 - Evidence: precision_patworks.json#precision; precision_reference.json#precision[beer replicate study, PLS model]
@@ -445,10 +445,10 @@ for (const [disturbance, most] of Object.entries(largest)) {
 | --- | --- | --- | --- | --- |
 | names | Names of the two models, for the table and the decision | | ["A", "B"] | your names |
 
-<!-- expect: RMSEP as measured: without preprocessing \d+\.\d{4}, as on screen \d+\.\d{4} -->
-<!-- expect: largest change with a gain of 2 %: without preprocessing \d+\.\d{4}, as on screen \d+\.\d{4} -->
+<!-- expect: RMSEP as measured: without preprocessing \d+\.\d{4}, with it \d+\.\d{4} -->
+<!-- expect: largest change with a gain of 2 %: without preprocessing \d+\.\d{4}, with it \d+\.\d{4} -->
 ```js
-// The model on screen, and the same without its preprocessing. Every second sample (or batch) makes the models; the others are measured with a gain, as from another path length.
+// The model (template), and the same without its preprocessing. Every second sample (or batch) makes the models; the others are measured with a gain, as from another path length.
 const divide = (unit) => [0, 1].map((k) => cal.take(cal.ids.map((_, i) => i).filter((i) => [...new Set(unit)].indexOf(unit[i]) % 2 === k)));
 const batches = whole ? divide(cal.groups) : [];
 const least = (Number(template.steps.at(-1).components) || 1) + 1; // samples that the model takes
@@ -456,10 +456,10 @@ const enough = whole && batches[0].rows >= least && batches[1].rows > 0;
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes both errors look too good");
 const [half, others] = enough ? batches : divide(cal.ids);
 const steps = half.rows < least ? [...template.steps.slice(0, -1), pw.pls({ components: half.rows - 1 })] : template.steps;
-if (half.rows < least) print(`${half.rows} samples make the models: PLS with ${half.rows - 1} component${half.rows > 2 ? "s" : ""} instead of the model on screen`);
+if (half.rows < least) print(`${half.rows} samples make the models: PLS with ${half.rows - 1} component${half.rows > 2 ? "s" : ""} instead of the model above`);
 const { rmse } = await pw.crossValidate(template, cal, folds);
 const challenge = async (chain) => pw.challengeModel(await pw.pipeline(...chain).fit(half), others, "gain", [-0.05, -0.02, -0.01, 0.01, 0.02, 0.05], { limit: rmse / 2, mandatoryRange: [-0.02, 0.02] });
-const names = ["without preprocessing", "as on screen"];
+const names = ["without preprocessing", "with it"];
 const both = [await challenge(steps.slice(-1)), await challenge(steps)];
 const { procedures, decision } = await pw.compareChallenges(...both, { names });
 print(`RMSEP as measured: ${procedures.map(({ procedure, nominalRMSEP }) => `${procedure} ${nominalRMSEP.toFixed(4)}`).join(", ")}`);
@@ -495,7 +495,7 @@ print(decision);
 
 <!-- expect: predictions scatter by \d+\.\d{4}: noise \d+\.\d{4}, shift \d+\.\d{4}, baseline \d+\.\d{4}, gain \d+\.\d{4}; RMSECV \d+\.\d{4} -->
 ```js
-// What do errors of an instrument do to the model on screen? The sizes are made up: put those of your own instrument here.
+// What do errors of an instrument do to the model (template)? The sizes are made up: put those of your own instrument here.
 const middle = cal.X.reduce((sum, v) => sum + v, 0) / cal.X.length;
 const spread = Math.sqrt(cal.X.reduce((sum, v) => sum + (v - middle) ** 2, 0) / cal.X.length); // SD of all readings
 const errors = { noiseSD: 0.0005 * spread, shiftSD: 0.1 * Math.abs(cal.axis[1] - cal.axis[0]), baselineOffsetSD: 0.01 * spread, baselineSlopeSD: 0.01 * spread, multiplicativeSD: 0.01 };
@@ -527,10 +527,10 @@ print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}
 
 <!-- expect: saved: summary\.csv, .*paired-predictions\.csv.*, comparison\.html -->
 ```js
-// The model on screen against the same without its preprocessing, as files.
+// The model (template) against the same without its preprocessing, as files.
 const [first, second] = [await pw.crossValidate(template, cal, folds), await pw.crossValidate(pw.pipeline(template.steps.at(-1)), cal, folds)];
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" };
-const comparison = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["on screen", "without preprocessing"], numBootstraps: 2000 });
+const comparison = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["with preprocessing", "without preprocessing"], numBootstraps: 2000 });
 const written = await pw.writePairedModelReport(comparison, { title: `${cal.name}: with and without preprocessing` });
 const parts = written["files"]; // the page, comparison.html, and the tables
 for (const [name, text] of Object.entries(parts)) save(name, text);
@@ -546,7 +546,7 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 - Purpose: Counts right and wrong classes: how many samples of each true class were given each class.
 - Use it when: You read any classifier. Look at the table first: it shows which classes are taken for each other, and that is what you can work on. Accuracy is the share of all samples that are right. Balanced accuracy is the mean of that share over the classes, so that a small class counts as much as a large one.
 - Not when: The classes differ in size and you read accuracy alone: where 90 of 100 samples are good, always saying good gives 0.90. So compare it with the share of the largest class, and balanced accuracy with 1 divided by the number of classes. Numbers from the fit say little; use the cross-validation, with whole batches left out if samples of a batch are alike. With 40 samples an accuracy of 0.85 is uncertain by about 0.11 either way.
-- Also called: balanced accuracy, confusion matrix, misclassification, error rate, sensitivity, recall
+- Also called: balanced accuracy, confusion matrix, misclassification, error rate, sensitivity, recall, error matrix
 - Needs: classes
 - On the page: class-confusion-cv
 - Script name: classificationScore
@@ -573,7 +573,7 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 - Purpose: Chooses a threshold for a score that says present or absent, and counts what it finds, misses and wrongly reports.
 - Use it when: A number tells how likely a contamination, a wrong material or a defect is, such as Q, a net analyte signal or a PLS prediction, and you must draw a line. The threshold is chosen on one cohort and applied unchanged to the others: only these tell what it is worth. Set maxFalsePositiveRate when a false alarm is costly; otherwise the best sum of found and rightly passed is taken (Youden's J).
 - Not when: One set must do both: the rates of the samples that chose the threshold are too good. The rates have no interval here: no false alarm among 20 negatives still allows up to 14 % of them (at 95 %). precision holds only for the share of positives in your set; where they are rare, most alarms are false even with a good test. Positives stronger than those you must find flatter it. Scans of one specimen belong in one cohort, with specimenIds.
-- Also called: roc, auc, false alarm, sensitivity, specificity, threshold, cut-off, youden, contamination, presence absence
+- Also called: roc, auc, false alarm, sensitivity, specificity, threshold, cut-off, youden, contamination, presence absence, two classes
 - Needs: classes
 - Compare with: limitOfDetection, classificationReport, fitNetAnalyteSignal
 - Evidence: validation_patworks.json#detection[held-out labels a]; validation_patworks.json#detection[specimen calibration]; validation_reference.json#detection
@@ -632,7 +632,7 @@ else {
 - Purpose: RMSE, bias, SEP, R², slope and more, also by batch.
 - Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season, not a bad model.
 - Not when: You chose the model by the same number: the lowest RMSECV of many is too low; see nestedValidate. The error of the reference method is in every RMSE. R² here is 1 minus the squared errors over the scatter of the references; it grows with their range and can be negative for new samples. An RMSE over all samples hides a bad batch: look at the batches one by one. The slope is that of predicted on reference, and is below 1 for a sound model with noise.
-- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error
+- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured
 - Needs: response
 - On the page: tile-rmsecv
 - Compare with: regressionStatistics, rpd, crossValidate, nestedValidate
@@ -667,7 +667,7 @@ else {
 
 <!-- expect: detection limit \d+\.\d{3} to \d+\.\d{3}, quantification limit up to \d+\.\d{3} -->
 ```js
-// Limits of the model on screen, with the cross-validated error as the error of the references.
+// Limits of the model (template), with the cross-validated error as the error of the references.
 const fitted = await template.fit(cal);
 const cv = await pw.crossValidate(template, cal, folds);
 const limit = await pw.limitOfDetection(fitted, cal, { cvPredictions: cv.predictions });
@@ -755,14 +755,14 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 <!-- expect: without preprocessing: RMSECV \d+\.\d{4} instead of \d+\.\d{4}; difference -?\d+\.\d{4}, between -?\d+\.\d{4} and -?\d+\.\d{4} -->
 <!-- expect: with a derivative: RMSECV \d+\.\d{4} instead of \d+\.\d{4}; difference -?\d+\.\d{4}, between -?\d+\.\d{4} and -?\d+\.\d{4} -->
 ```js
-// The model on screen against two others, on the same folds: without its preprocessing, and with a derivative before the model.
+// The model (template) against two others, on the same folds: without its preprocessing, and with a derivative before the model.
 const first = await pw.crossValidate(template, cal, folds);
 const [before, model] = [template.steps.slice(0, -1), template.steps.at(-1)];
 const derivative = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 60)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" }; // batches kept whole are drawn whole
 for (const [name, steps] of [["without preprocessing", [model]], ["with a derivative", [...before, derivative, model]]]) {
   const second = await pw.crossValidate(pw.pipeline(...steps), cal, folds);
-  const { summary, intervals } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["on screen", name], numBootstraps: 2000 });
+  const { summary, intervals } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", name], numBootstraps: 2000 });
   const { estimate, lower, upper } = intervals.find(({ metric }) => metric === "DeltaRMSE");
   print(`${name}: RMSECV ${summary[0].rmseB.toFixed(4)} instead of ${summary[0].rmseA.toFixed(4)}; difference ${estimate.toFixed(4)}, between ${lower.toFixed(4)} and ${upper.toFixed(4)}`);
 }
@@ -777,7 +777,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Purpose: Tests whether two models differ in their errors on the same samples, as van der Voet does.
 - Use it when: The RMSECV curve is flat and you want no more components than the data support. On the page the rule takes the fewest whose cross-validation errors are not significantly larger than at the lowest RMSECV (p of 0.05 or more). In a script it compares any two models on the same samples; give groups, so that the scans or samples of a batch count as one unit.
 - Not when: You take "not significant" for "equal": with few samples even a large difference stays above 0.05, and the rule takes too few components. With 2 to 4 batches p cannot get below 0.05, so the rule always takes 1: use the lowest RMSECV and look at the curve. In a script the test is two-sided unless you give tail; then 5 batches are too few as well. Testing many models against each other finds a "better" one by chance. How large a gain is, pairedModelComparison tells.
-- Also called: van der voet, number of components, significance, parsimony, permutation, sign test
+- Also called: van der voet, number of components, significance, parsimony, permutation, sign test, how many components, number of factors, latent variables
 - Needs: response
 - On the page: grid-rule
 - Compare with: pairedModelComparison, crossValidate, permutationTest
@@ -790,7 +790,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Purpose: All error statistics of a set of predictions, by cohort and by batch, with bootstrap intervals.
 - Use it when: An RMSEP goes into a report and needs an interval. In a script give batches and numBootstraps, such as 2000: whole batches are drawn again, so the interval tells how the number would change with other batches of the same kind. byBatch shows a batch that is off. With specimenIds repeated scans count once, and repeatability gives the SD between scans of one specimen.
 - Not when: You have few batches: from 5 the interval is too narrow, and from one there is none. It holds the model as it was fitted and does not cover a new season or instrument, nor that the model was chosen on these samples. It is an interval for the RMSE, bias or slope, not for a single prediction; that is splitConformal. The error of the reference method is in all of them.
-- Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch
+- Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch, r squared, standard error of prediction, predicted against measured
 - Needs: response
 - On the page: tile-rmsep
 - Compare with: evaluate+rmse, pairedModelComparison, SplitConformalRegressor, assessSpectralPrecision
@@ -835,7 +835,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 <!-- expect: fit alone: RMSEC \d+\.\d{4}; .*MissingValidationCohort -->
 <!-- expect: with the cross-validation: RMSEC \d+\.\d{4}, RMSECV \d+\.\d{4}; (warnings: |no warning) -->
 ```js
-// The record of the model on screen, without and with its cross-validation.
+// The record of the model (template), without and with its cross-validation.
 const fitted = await template.fit(cal);
 const crossValidation = await pw.crossValidate(template, cal, folds);
 const names = ({ warnings }) => (warnings.length ? `warnings: ${warnings.map(({ code }) => code.split(":").at(-1)).join(", ")}` : "no warning");

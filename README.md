@@ -4840,6 +4840,11 @@ script, and nothing carries over between runs. Inside a script:
   editor, numbers at full precision;
 - `plot.scatter({ x, y, labels, xLabel, yLabel, title })` and
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
+- `save("repaired.csv", pw.datasets.toCSV(dataset))` shows a button *Save
+  repaired.csv (1.2 MB)*: the file is saved when it is pressed, never by the
+  script. It takes text only, at most 50 MB for all files of a run; the same
+  name again replaces the file, and the next run removes the buttons. A CSV
+  file saved so opens in the page as a new study, with the same numbers;
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
@@ -4850,10 +4855,57 @@ script, and nothing carries over between runs. Inside a script:
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
-the editor). The script is kept in the browser and in saved analyses. It is
-your code running with the page's access, not a sandbox: run only scripts you
+the editor). The script is kept in the browser and in saved analyses.
+
+When the page writes a script into the cell (its settings, or the script of a
+saved analysis), one of your own that was there is kept: *Put my script back*
+under the cell gives it back, the last one first when there are several, also
+after a reload of the same tab. Nothing of your own is dropped for it: what you
+changed in the cell meanwhile is then kept in its turn. A script that is kept,
+not in the cell, is not in a saved analysis. What the script before printed
+stays under the new one, grey and with a word that it is from another script,
+until the next run or until the script it is of comes back, by the button or by the
+browser's undo; a script that still runs then is named as such. At the end of a run
+that was started with *Run* the output comes into sight, unless you are writing in
+the script by then.
+`tools/check_library_page.mjs` checks this by touch in both directions of an
+iPad's screen.
+
+An example of the Library (docs/library) can become a script on the study, the
+model and the cross-validation on screen, or on built-in data with the reason
+where the study lacks what it needs (`web/example-setup.js`). Where the method
+does not take the model on screen (PLS-DA for an example that predicts a number),
+the example gets SNV and PLS, and the second line of the script and the entry say
+so. It gets the test
+spectra as new samples: no reference value or class goes with them.
+
+A script runs with the page's access, not in a sandbox: run only scripts you
 trust. In blind mode, running a script is logged, because a script can read
 the test references.
+
+### The Library
+
+*Library* in the header (and *Library…* above the script) opens a drawer with
+every method of the engine: type what you want to remove, find or test, or a
+name, or choose a stage. An entry says what a method is for, when to use it and
+when not, its options with their defaults, and how it was checked. Where no
+method has every word that was typed, those with some of them are shown, the closest
+first, and a line says so. *Put in
+Script* writes its example into the Script cell, where *Run* runs it; one of
+your own that was there is kept, as above. What PATworks has and this page has
+not is found too, with its status; where only PATworks has what was typed ("random
+forest", "random forest regression"), that is said first, before the methods here with some of the words. The drawer (`web/library.js`) loads with the
+first press, and works offline.
+
+A method with a control, a plot or a number on the page has *Show it on the page*:
+the drawer closes, and the place comes on screen (in stages with its stage; a closed
+panel is opened) and is outlined for two seconds. It changes no setting and starts
+nothing. The button is grey, with the reason, while the place cannot be there: the
+checks of PLS models with PLS-DA on screen, for example. Where something else comes
+first, the button leads to that and says so: to *Open recipe…* while no recipe is
+open, to *Set batches…* for spectra without batches. Three methods are on the
+Monitoring page; their button is a link to the card there. As with every link to that
+page, what is not saved here can be lost: save the analysis first.
 
 ## Your own spectra (CSV)
 
@@ -7986,7 +8038,11 @@ node tools/check_glucose.mjs
   cross-validation, with few and with unequal batches kept whole, and with
   every model; watches that what it calls is given the folds and the batches
   on screen; and plants faults that it must find, an entry without its advice
-  among them. The page does not show the Library yet.
+  among them. It also tries the search of the page's drawer with the words of
+  `tools/fixtures/library_queries.json` and `library_searches.json`. `tools/check_library_page.mjs` checks
+  the drawer itself and, with `--only="in the real page"` (minutes; not among
+  the daily checks), puts every example into the Script cell and runs it, on
+  beer and on beer with classes.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares
@@ -8376,7 +8432,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision) and `process-runs.js` (the replay of a run, and scans matched to samples), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision) and `process-runs.js` (the replay of a run, and scans matched to samples), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

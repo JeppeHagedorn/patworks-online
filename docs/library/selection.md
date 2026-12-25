@@ -46,7 +46,7 @@ print(`all ${cal.cols}: PLS ${Math.min(...full.rmsecv).toFixed(4)} at best, with
 - Purpose: Keeps one or more ranges of the axis.
 - Use it when: You know which part of the spectrum to trust: leave out what is noisy, saturated, or beyond the detector or the fibre, and what cannot say anything of your analyte. This can be worth as much as an automatic selection. Cut noisy ends before SNV, which uses every point of a spectrum. The page cuts before the first step, so a derivative is less exact at the ends of the range; to cut after it, put selectRange behind it in a script.
 - Not when: You try many ranges and keep the one with the lowest RMSECV: that number is then too good. Let every fold choose with interval selection, or judge with samples that took no part. A range from the literature holds for its own samples; look at your spectra first.
-- Also called: window, cut, crop, region, trim, interval, wavelengths
+- Also called: window, cut, crop, region, trim, interval, wavelengths, remove region, water band, wavelength range
 - Needs: nothing
 - On the page: window-from
 - Script name: selectRange
@@ -60,7 +60,7 @@ print(`all ${cal.cols}: PLS ${Math.min(...full.rmsecv).toFixed(4)} at best, with
 - Purpose: Fits one PLS model per wavelength interval and compares them.
 - Use it when: You want to see which part of the spectrum predicts, before you choose a range. Compare the intervals with each other and with the whole spectrum. An interval that is good because the analyte absorbs there is worth more than one that is best by a hair.
 - Not when: You need an error to report: the lowest of ten or twenty is too good, because the same samples chose it. Judge the range with samples that took no part, or choose again in every fold with IntervalPLSSelector. A band on the border of two intervals is cut in half; try other numbers of intervals. If two bands are needed together, no single interval shows it.
-- Also called: ipls, region, wavelength selection, window, norgaard
+- Also called: ipls, region, wavelength selection, window, norgaard, variable selection, feature selection, interval selection
 - Needs: response
 - On the page: check-ipls
 - Compare with: multiIntervalPLSSearch, IntervalPLSSelector, RangeSelector, intervalSteps
@@ -237,7 +237,7 @@ print(`chosen most often of ${most}: ${often.map(({ share, j }) => `${+spectra.a
 - Purpose: Ranks wavelengths by explained over residual variation on the target projection.
 - Use it when: You want to see where the variation of the spectra goes along with the prediction. The model is turned into one direction, that of its predictions; the ratio is what that direction explains at a wavelength over what is left there. A high ratio marks a wavelength that follows the analyte and little else, which helps to explain a model.
 - Not when: You take a low ratio for useless: a wavelength that corrects for something else in the sample follows that, and the model can need it. The step keeps the choice of the model you give it, so crossValidate refuses it: its error would be too good. Use FoldPLSSelector with method "sr" to predict. A threshold of 1 is a habit, no test: on the beer spectra 26 wavelengths lie above it with 2 components, 11 with 4.
-- Also called: sr, target projection, important variables, kvalheim
+- Also called: sr, target projection, important variables, kvalheim, variable selection, feature selection
 - Needs: response
 - Compare with: VIPSelector, FoldPLSSelector, plsSelectionWorkflow
 - Evidence: patworks_selection.json#modelSelection.cases[SRSelector_single_alg1_scale0]; prep_reference.json#selectors[SRSelector]
@@ -280,7 +280,7 @@ for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${
 - Purpose: Ranks wavelengths by their share in the PLS model.
 - Use it when: You want to see which wavelengths a PLS model leans on. The mean of the squared VIP is 1, so above 1 means more than the average wavelength. Compare it with the bands you know: a model that leans on noise or on a solvent band deserves a second look.
 - Not when: You take 1 for a test: with reference values dealt out at random often a fifth of the wavelengths or more lies above 1 too. The VIP changes with the preprocessing and the number of components. If you remove the wavelengths below 1 and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. A high VIP is no proof that the analyte absorbs there.
-- Also called: variable importance in projection, important wavelengths, vip scores
+- Also called: variable importance in projection, important wavelengths, vip scores, variable selection, feature selection
 - Needs: response
 - On the page: chart-coef
 - Compare with: SRSelector, FoldPLSSelector, selectionStability
@@ -293,7 +293,7 @@ for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${
 - Purpose: Finds a small set of wavelengths by repeated PLS fits in which weak wavelengths drop out.
 - Use it when: You expect a few wavelengths to carry the signal, for example to choose filters.
 - Not when: You cannot check the result outside the selection: its own RMSECV is always too good. Neighbouring wavelengths can replace each other from run to run, so do not read a kept wavelength as a band assignment.
-- Also called: competitive adaptive reweighted sampling, wavelength selection, variable selection
+- Also called: competitive adaptive reweighted sampling, wavelength selection, variable selection, feature selection
 - Needs: response
 - Compare with: selectionStability, MCUVESelector, IntervalPLSSelector
 - Evidence: selectors_reference.json#beer.cars
@@ -338,7 +338,7 @@ if (whole && !byBatch) print("CARS drew samples one by one: a fold leaves fewer 
 - Purpose: Picks wavelengths one by one by covariance with the response.
 - Use it when: You want a handful of wavelengths, for a filter instrument or for MLR, and to know what they lose against the whole spectrum. It takes the wavelength that varies most along with the reference values, removes what that one says from all others, and goes on; so each says something new. As a step it chooses again in every fold.
 - Not when: You need the best prediction from whole spectra: PLS averages the noise of all of them, a few points do not. A wavelength with small variation comes late, even when it follows the analyte closely. The number of wavelengths is a choice too: the lowest RMSECV of several numbers is a little too good. Single points suffer more from a shift of the axis between instruments.
-- Also called: covariance selection, roger, few wavelengths, filter sensor
+- Also called: covariance selection, roger, few wavelengths, filter sensor, variable selection, feature selection
 - Needs: response
 - Compare with: SPASelector, MLR, IndexSelector, selectionStability
 - Evidence: selection_workflows_patworks.json#covSel[recoversEachResponseBand]; selection_workflows_reference.json#covSel[SNV, one response, 15]
@@ -491,7 +491,7 @@ if (whole) print("The inner folds divide the samples one by one, not in whole ba
 - Purpose: Removes wavelengths whose coefficients are unstable.
 - Use it when: Much of the spectrum is noise and you want to leave out the wavelengths whose regression coefficient changes from one part of the samples to the next. It fits PLS many times on random parts and compares the mean of each coefficient with its SD. It removes what is useless; it does not look for the fewest wavelengths.
 - Not when: You leave numComponents at 2 while your model needs more: a coefficient can be very stable and still belong to the wrong wavelengths, and with topK the error can be several times that of plain PLS. The threshold of 1 removes little. Neighbours are stable together, so many wavelengths of one band stay. Give groupField when a sample has several scans.
-- Also called: monte carlo, uninformative variable elimination, stability, uve
+- Also called: monte carlo, uninformative variable elimination, stability, uve, variable selection, feature selection
 - Needs: response
 - Compare with: CARSSelector, FoldPLSSelector, selectionStability
 - Evidence: selectors_patworks.json#mcuve[moments equal per-draw PLS fits]; selectors_reference.json#beer.mcuve
@@ -546,7 +546,7 @@ if (whole && !settings.groupField) print("MC-UVE drew samples one by one: the ba
 - Purpose: Repeats PLS with its own coefficients as weights until few wavelengths remain.
 - Use it when: You want few wavelengths without fixing how many: each round multiplies every wavelength by its coefficient, so strong ones grow and weak ones fade. It needs no random draws, so it gives the same answer each time. Then compare several numbers of rounds with PLS on all wavelengths.
 - Not when: You rely on the start values: the result depends strongly on the number of components and of rounds, and of the 926 wavelengths of the beer spectra 2 rounds with 3 components keep 323 and 8 rounds 3; with 7 components they keep 337 and 17. Look at how many it keeps. Trying many settings and taking the lowest RMSECV is a choice that needs samples of its own to judge.
-- Also called: rpls, rinnan, recursive weighted
+- Also called: rpls, rinnan, recursive weighted, variable selection, feature selection
 - Needs: response
 - Compare with: CARSSelector, CovSelSelector, FoldPLSSelector
 - Evidence: selection_workflows_patworks.json#recursivePLS[recursiveUpdateMatchesWeightedPLS]; selection_workflows_reference.json#recursivePLS[raw defaults]
@@ -591,7 +591,7 @@ for (const numComponents of new Set([3, 6].map((k) => Math.min(k, limit)))) {
 - Purpose: Picks wavelengths with little overlap.
 - Use it when: You want a few wavelengths for MLR that say different things, and cannot or will not use the reference values for the choice. It starts at the wavelength with the largest variation and adds, each time, the one that the chosen ones explain least. First cut the noisy ends and smooth.
 - Not when: Part of the spectrum is noise: noise overlaps with nothing, so it is chosen first, and the model can be worse than the mean. It does not know what you want to predict; CovSel does. The number of wavelengths is still chosen with the reference values, by cross-validation. This is one chain from one start; the published method tries every start and compares them on validation samples.
-- Also called: successive projections algorithm, collinearity, mlr, few wavelengths
+- Also called: successive projections algorithm, collinearity, mlr, few wavelengths, variable selection, feature selection
 - Needs: response
 - Compare with: CovSelSelector, MLR, IndexSelector
 - Evidence: selectors_patworks.json#spa[projection chain removes collinearity]; selectors_reference.json#beer.spa

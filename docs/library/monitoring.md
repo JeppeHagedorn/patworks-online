@@ -7,7 +7,7 @@
 - Purpose: Finds when the spectra of a blend stop changing.
 - Use it when: Scans of a blender, or of anything that should settle, come in the order of time. The value is the SD within the last few scans, averaged over the wavelengths; it falls, and stays low, when the scans look alike. It needs no calibration and no reference values. Take the threshold beforehand from uniform blends that kept moving past the probe, with the same preprocessing, block and statistic. A sample that stands still shows only the noise of the instrument, and a moving blend hardly gets that low.
 - Not when: You want to know whether the content is right. Powder that sticks to the window or stands still in front of it gives the lowest value of all; check with a calibration or with samples. A slow drift stays hidden, because a block sees only its own few scans. A band of a few wavelengths is lost in the mean: narrow the range, or follow the largest SD. No step may learn from the whole run, as MSC does. The threshold on the page belongs to its example.
-- Also called: mbsd, blending, homogeneity, uniformity, mixing, end point
+- Also called: mbsd, blending, homogeneity, uniformity, mixing, end point, process monitoring, blend monitoring
 - Needs: order of time
 - On the page: monitor.html#blend-card
 - Compare with: variogram, BatchMonitor, SNV
@@ -66,7 +66,7 @@ table(matched.map((row) => {
 - Purpose: Compares a new set of spectra with those of the calibration, or of good batches.
 - Use it when: A new batch, delivery or month of spectra has no reference values, and you ask whether the calibration covers it. It learns from the old spectra only. For each new spectrum, Q rises with something never seen, T² with more of what is known. For each wavelength it gives how far the mean moved, in SDs, and the PSI, which compares the whole distribution.
 - Not when: You ask whether the predictions are right: only the laboratory tells. The limits come from leaving out one spectrum or a few, not one batch: with many scans of few batches, good new ones exceed them far too often. Those by "resubstitution" are tighter still. A 99 % limit needs about 100 old spectra. PSI is above 0.2 for nearly every good batch of a few dozen spectra: set its flag from such batches. It knows no order of time; for the course of finished batches see MultiwayPCA.
-- Also called: mspc, golden batch, process, psi, population stability, drift, shift, new spectra
+- Also called: mspc, golden batch, process, psi, population stability, drift, shift, new spectra, process monitoring, batch monitoring, statistical process control, control limits, instrument drift, sensor drift
 - Needs: nothing
 - On the page: monitor.html#batch-card
 - Compare with: MultiwayPCA, kernelTwoSampleTest, HotellingT2, QResiduals
@@ -225,7 +225,7 @@ plot.line({ x: hours, ys: [hours.map(product), ...ys.slice(0, 2)], names: ["true
 - Purpose: Finds slow drift between the model and the laboratory, sooner than the single errors show it.
 - Use it when: You compare the model with laboratory values now and then during routine use. The chart learns the usual mean and SD of the errors (prediction minus reference) from a first period in which the model was known to be good. EWMA and CUSUM then add up small errors in one direction. The page takes 0 as the mean and the SD of the cross-validated residuals of the calibration; where routine errors are larger than these, it alarms too often.
 - Not when: The rows are not in the order of time: the chart reads them in the order of the file. A bias that was already there in the first period counts as normal, unless the mean is taken as 0, in a script by fit(residuals, { target: 0 }). Fewer than about 50 errors give limits with too many false alarms, and so do errors that resemble the one before. An alarm does not say what changed: the model, the instrument, the samples or the laboratory. Measure again before you correct.
-- Also called: spc, drift, alarm, maintenance, ewma, cusum, shewhart
+- Also called: spc, drift, alarm, maintenance, ewma, cusum, shewhart, control limits, process monitoring, statistical process control, warning limits, instrument drift, sensor drift, residuals over time
 - Needs: response, order of time
 - On the page: monitor.html#chart-card
 - Model: crossValidate

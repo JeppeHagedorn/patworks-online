@@ -114,7 +114,7 @@ for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training))))
 - Purpose: One PCA model per class; a sample may fit one class, several or none.
 - Use it when: You must be able to say "this is none of the known materials", as in identity tests.
 - Not when: The classes overlap and every sample must get a class; PLS-DA or discriminant analysis separate them better.
-- Also called: class model, identity, authentication, soft independent modelling, raw material identification
+- Also called: class model, identity, authentication, soft independent modelling, raw material identification, authenticity, one class, class modelling
 - Needs: classes
 - Compare with: PLSDA, DiscriminantAnalysis
 - Evidence: classifiers_patworks.json#simca; classifiers_reference.json#crossValidation[beer SNV SIMCA 2 PCs]

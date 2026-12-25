@@ -710,6 +710,14 @@ section("in every stage: widths, heights, dialogs", async () => {
       return [Math.round(left + right - document.documentElement.clientWidth), Math.round(top + bottom - innerHeight)];
     });
     check(`${size.width} x ${size.height}: the header of Data is one row (upright: the buttons under the name), and a question stands in the middle`, [header, off], [size.width > 900 ? [63, "63px"] : [88, "88px"], [0, 0]]);
+    await page.locator("#open-library").tap();
+    await page.waitForSelector("#library[open]");
+    const drawer = await page.evaluate(() => {
+      const { left, right, top, bottom } = document.getElementById("library").getBoundingClientRect();
+      return [innerWidth - right, right - left, top, innerHeight - bottom, document.documentElement.scrollWidth - innerWidth];
+    });
+    await page.keyboard.press("Escape");
+    check(`${size.width} x ${size.height}: the Library stands at the right edge over the whole height, and makes nothing wider`, drawer, [0, 440, 0, 0, 0]);
   }
   await page.context().close();
 });
