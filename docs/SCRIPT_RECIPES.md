@@ -2,6 +2,8 @@
 
 Copy any block below into the page's *Script* card and tap *Run*. Each one uses only the built-in beer data, so nothing needs attaching, and finishes in well under a second. They cover what the page has no buttons for yet. Expected numbers are printed beside the results, so a mismatch is visible.
 
+For a single method, see its entry in the [Library](library/README.md): when to use it and when not and, where the page has no control for it, its options and a short example that runs on your own study.
+
 `node tools/check_recipes.mjs` runs every block in the page's Script cell (headless Chromium, iPad emulation). It fails if a block errors or its expected output changes, so these recipes cannot quietly go out of date. Each `<!-- expect: … -->` line is a regular expression the output must match.
 
 ## Preprocessing chains and PCA solvers
