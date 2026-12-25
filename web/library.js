@@ -1,0 +1,413 @@
+// The Library: every method of the engine in a drawer over the page, to find
+// by what it is for, and a tested example of it for the Script cell.
+//
+// Its two files are built from docs/library (tools/build_library.mjs, which
+// says what each field is). Loaded with the first press on Library: this file,
+// the style and the list, then what the entries say. Every text of those files
+// is written into the page as text, never as HTML.
+//
+// The search and the words of an option need no page:
+// tools/check_library.mjs runs them under Node.
+
+import { OUTDATED } from "./curation.js";
+import { exampleSetup } from "./example-setup.js";
+import { outdated } from "./page-state.js";
+import { whenReleased } from "./press.js";
+
+/** The stages of docs/library, as the page names them. */
+export const STAGES = { data: "Data", explore: "Explore", splits: "Splits", preprocess: "Preprocess", select: "Select", model: "Model", compare: "Compare", validate: "Validate", predict: "Predict", studies: "Studies" };
+
+// ---------------------------------------------------------------- search
+
+const ALIKE = { "²": "2", "₂": "2", "’": "'", "–": "-" };
+/** Lower case, without accents; "T²" is "t2". */
+const plain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[²₂’–]/g, (sign) => ALIKE[sign]).toLowerCase();
+const spaced = (text) => plain(text).split(/[^a-z0-9]+/).join(" ").trim();
+/** The words of a text; also "plsda" for "PLS-DA", and "conformal" for "splitConformal". */
+const wordsOf = (text) => [
+  ...plain(text).split(/[^a-z0-9]+/),
+  ...(plain(text).match(/[a-z0-9]+(?:-[a-z0-9]+)+/g) ?? []).map((word) => word.replaceAll("-", "")),
+  ...(text.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? []).map((word) => word.toLowerCase()),
+].filter(Boolean);
+const SMALL = new Set("a an the of for to in on my is i how do with and or from by".split(" "));
+/** "normalisation" and "normalize", "spikes" and "spike" begin alike. */
+const stem = (word) => (word.length > 4 ? word.replace(/ies$/, "y").replace(/(i[sz]ation|i[sz]e|i[sz]ed|i[sz]ing)$/, "iz").replace(/([^s])s$/, "$1") : word);
+/** One letter wrong, missing, too many, or two of them exchanged. */
+function near(a, b) {
+  if (a.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+  let k = 0;
+  while (k < a.length && a[k] === b[k]) k++;
+  const [x, y] = [a.slice(k), b.slice(k)];
+  return x.slice(1) === y || y.slice(1) === x || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
+}
+
+/**
+ * A search through library-list.json: query -> { found, more, loose }, the
+ * entries and the rows of what else PATworks has that match, the best first;
+ * all of them, in their own order, without a word to look for. `loose`:
+ * nothing matched as it was typed, and these are close to it.
+ */
+export function searchOf({ e, rest }) {
+  // (What counts most comes first: the names and the title, the search words, the sentence.)
+  const entries = e.map((item) => ({ item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${item.n.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(item.q)], [1, wordsOf(item.p)]], phrases: plain(` ${item.t} | ${item.q} `) }));
+  const others = rest.map((item) => ({ item, names: [spaced(item.n)], parts: [[4, wordsOf(item.n)], [1, wordsOf(`${item.m} ${(item.r ?? "").replace(/\S+\.(?:html|js)#\S+/g, "")}`)]], phrases: "" }));
+  const match = (words, word, loose) => {
+    const start = stem(word);
+    let best = 0;
+    for (const other of words) {
+      if (other === word || stem(other) === start) return 3;
+      if (other.startsWith(start)) best = Math.max(best, (2 * start.length) / other.length + 0.2);
+      else if (loose && near(word, other)) best = Math.max(best, 0.6);
+    }
+    return best;
+  };
+  const among = (all, words, loose) =>
+    all
+      .flatMap((one, k) => {
+        const scores = words.map((word) => Math.max(...one.parts.map(([weight, its]) => weight * match(its, word, loose))));
+        if (!scores.every(Boolean)) return []; // (every word must match)
+        const more = one.names.includes(words.join(" ")) ? 10 : words.length > 1 && one.phrases.includes(words.join(" ")) ? 4 : 0; // (it is called so; it says so)
+        return [{ item: one.item, k, score: scores.reduce((sum, score) => sum + score, more) }];
+      })
+      // (Of two that match alike, first what has a control on the page.)
+      .sort((a, b) => b.score - a.score || Boolean(b.item.at) - Boolean(a.item.at) || a.k - b.k)
+      .map(({ item }) => item);
+  return (query) => {
+    const typed = [...new Set(plain(query).split(/[^a-z0-9]+/).filter(Boolean))];
+    const words = typed.some((word) => !SMALL.has(word)) ? typed.filter((word) => !SMALL.has(word)) : typed;
+    if (!words.length) return { found: e, more: rest, loose: false };
+    const tried = [false, true].map((loose) => () => ({ found: among(entries, words, loose), more: among(others, words, loose), loose }));
+    const exact = tried[0]();
+    return exact.found.length || exact.more.length ? exact : tried[1]();
+  };
+}
+
+// ---------------------------------------------------------------- words
+
+const LEVELS = { patworks: "Checked against numbers stored in PATworks' own tests (MATLAB was not run here).", independent: "Checked against an independent calculation." };
+/** How a method was checked, from the levels of its evidence. */
+const checked = ({ ev = [], by = [] }) => (ev.length ? [...ev.map((level) => LEVELS[level]), ...(by.length ? [`Checked by its properties: ${by.join("; ")}.`] : [])].filter(Boolean).join(" ") : "Not tested against anything but itself.");
+
+/** A value as a script writes it. */
+const valueText = (value) => (value?.count ? `${value.count} values from ${value.from} to ${value.to}` : Array.isArray(value) ? `[${value.map(valueText).join(", ")}]` : JSON.stringify(value));
+/** An option's name, default and limits, and what it does, as [name, facts, text]. */
+export function optionText({ n, h, u, s, d, req, c, k, low, only }) {
+  const facts = [
+    req ? "must be given" : d !== undefined ? `default ${valueText(d)}` : "",
+    c ? `one of ${c.map(valueText).join(", ")}` : "",
+    k === "flag" ? "true or false" : k === "whole" ? "a whole number" : "",
+    low ? (low[1] ? `above ${low[0]}` : `${low[0]} or more`) : "",
+    only ? `only with ${only[0]}: ${valueText(only[1])}` : "",
+  ];
+  return [n, facts.filter(Boolean).join("; "), `${h ? `${h}${u ? ` (${u})` : ""}.` : ""}${s ? ` Start with: ${s}.` : ""}`.trim()];
+}
+
+/** What PATworks has and this page has not, or only as a plot: the words for its status. */
+const STATUS = {
+  excluded: "In PATworks, but not offered in the browser",
+  "waiting for a real need": "In PATworks; to be ported when a study asks for it",
+  "page view": "A plot of PATworks; this page shows it",
+  "page view in part": "A plot of PATworks; this page shows some of it",
+  "no page view yet": "A plot of PATworks; this page does not draw it yet",
+};
+/** "planned, wave 13" -> "Planned: wave 13". */
+export const statusText = (status) => STATUS[status] ?? status.replace(/^planned, /, "Planned: ");
+
+/** `pw.snv()`, or what a method of a fitted pipeline is called on. */
+const inScript = (name) => (name.startsWith("FittedPipeline.") ? `${name.slice(15)}() of a fitted pipeline` : `pw.${name}${/^[A-Z]/.test(name) ? "" : "()"}`);
+
+// ---------------------------------------------------------------- the drawer
+
+const $ = (id) => document.getElementById(id);
+const make = (tag, props = {}, ...children) => {
+  const element = Object.assign(document.createElement(tag), props);
+  element.append(...children.filter((child) => child !== null && child !== ""));
+  return element;
+};
+const button = (text, press, props = {}) => {
+  const element = make("button", { type: "button", ...props }, text);
+  element.addEventListener("click", press);
+  return element;
+};
+/** What the page calls the place of an id: a button by its text, else the card, tile or control it is in by its title. */
+function titleOf(id) {
+  if (id === "batch-card") return "Batches in training and held out"; // (both are filled when they are first shown)
+  if (id.startsWith("recipe-") && id !== "recipe-open") return "Recipe";
+  const element = $(id);
+  const title = element?.labels?.length ? element.labels[0] : element?.matches("button") ? element : element?.closest("section, details, fieldset, .card, .tile, .field")?.querySelector("h2, h3, summary, legend, .tile-label, label");
+  return title?.textContent.trim().replace(/, \d.*/, "");
+}
+/** The notes of docs/PORTING.md point to places by file and id: here in the words of the page. */
+const inWords = (note) =>
+  note
+    .replace(/ \(plot\.js#\w+\)/g, "")
+    .replace(/plot\.js#\w+/g, "its own charts")
+    .replace(/(index|monitor)\.html#([\w-]+)/g, (_, page, id) => {
+      const title = page === "monitor" ? "" : titleOf(id);
+      return page === "monitor" ? "the Monitoring page" : title ? `“${title}”` : "the page";
+    })
+    .replace(/(“[^”]+”|the Monitoring page|the page)(?:(?:, | and )\1)+/g, "$1")
+    .replace(/ \(the page\)/g, "");
+
+let loading = null; // the style and the list
+let list = null; // { e, rest }
+let details = null; // { name: what its entry says }
+let box = null; // the drawer, once made
+
+async function json(asked) {
+  const response = await asked;
+  if (!response.ok) throw new Error(`${response.url}: HTTP ${response.status}`);
+  return response.json();
+}
+let detailsLoading = null;
+/** The larger file: asked for when the list is on screen, and again by an entry where that failed. */
+const loadDetails = () =>
+  (detailsLoading ??= json(fetch("library-data.json")).then(
+    ({ e }) => (details = e),
+    () => (detailsLoading = null),
+  ));
+
+function loadStyle() {
+  const link = make("link", { rel: "stylesheet", href: new URL("./library.css", import.meta.url).href });
+  return new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = () => {
+      link.remove();
+      reject(new Error("library.css did not load"));
+    };
+    document.head.append(link);
+  });
+}
+
+/**
+ * Open the drawer: at an entry (`id`, its name in PATworks), at the methods of
+ * a `stage`, or where it was. `host`, what the page does: screen(): what
+ * exampleSetup asks of it, null without a model; putScript(text, said),
+ * bringUp(id), testHidden(). Rejects when its files cannot be loaded. `from`:
+ * the button that gets the keyboard back.
+ */
+export async function open(host, { stage, id } = {}, from = null) {
+  loading ??= Promise.all([json(fetch("library-list.json")), loadStyle()]).catch((error) => {
+    loading = null;
+    throw error;
+  });
+  [list] = await loading;
+  await new Promise((resolve) => whenReleased(resolve)); // (it comes later than the press that asked for it: not under the next one)
+  if (document.querySelector("dialog[open]")) return; // (it is open, or the page has asked something meanwhile)
+  box ??= attach(host);
+  box.show({ stage, id, from });
+  loadDetails();
+}
+
+function attach(host) {
+  const search = searchOf(list);
+  const byName = new Map(list.e.map((entry) => [entry.n, entry]));
+  const dialog = make("dialog", { id: "library", tabIndex: -1 });
+  dialog.setAttribute("aria-label", "Library");
+  let returnTo = null;
+  const close = () => dialog.close();
+  const closer = () => button("Close", close);
+
+  // The list.
+  const input = make("input", { type: "search", placeholder: "Search the Library", enterKeyHint: "search", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+  input.setAttribute("aria-label", "Search the Library: what to remove, find or test, or a name");
+  input.setAttribute("autocorrect", "off");
+  const chips = make("div", { className: "chips" });
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", "Stage");
+  const count = make("p", { className: "count" });
+  count.setAttribute("role", "status");
+  const rows = make("div", { className: "rows" });
+  const found = make("div", { className: "body" }, count, rows);
+  const listView = make("div", { className: "view" }, make("div", { className: "top" }, make("div", { className: "bar" }, input, closer()), chips), found);
+  // An entry.
+  const said = make("div", { className: "body" });
+  const foot = make("div", { className: "foot" });
+  const entryView = make("div", { className: "view", hidden: true }, make("div", { className: "top" }, make("div", { className: "bar" }, button("Back to the list", () => showList()), closer())), said, foot);
+  dialog.append(listView, entryView);
+  document.body.append(dialog);
+
+  let filter = "";
+  const choices = new Map([["", "All"], ...Object.entries(STAGES)].map(([key, name]) => [key, button(name, () => choose(key))]));
+  chips.append(...choices.values());
+  function choose(stage) {
+    filter = stage;
+    for (const [key, choice] of choices) choice.setAttribute("aria-pressed", String(key === stage));
+    drawList();
+    // (Into view in its own row: scrollIntoView would also move the page.)
+    const its = choices.get(stage);
+    if (its.offsetLeft < chips.scrollLeft || its.offsetLeft + its.offsetWidth > chips.scrollLeft + chips.clientWidth) chips.scrollLeft = its.offsetLeft - 40;
+  }
+
+  const methods = (n) => `${n} method${n === 1 ? "" : "s"}`;
+  function drawList() {
+    const query = input.value.trim();
+    const all = search(query);
+    const here = filter ? all.found.filter((entry) => entry.s === filter) : all.found;
+    count.textContent = here.length
+      ? `${all.loose ? `Nothing found for “${query}” as it is written. Close to it: ` : ""}${methods(here.length)}${filter ? ` in ${STAGES[filter]}` : ""}`
+      : all.found.length
+        ? `Nothing found for “${query}” in ${STAGES[filter]}, but ${methods(all.found.length)} in other stages.`
+        : all.more.length
+          ? `No method here is found for “${query}”, but PATworks has:`
+          : `Nothing found for “${query}”. Try the name in PATworks, or what you want to remove, find or test.`;
+    const more = filter && all.found.length ? [] : all.more; // (these have no stage)
+    rows.replaceChildren(
+      ...(here.length || !all.found.length ? [] : [button("Show them", () => choose(""), { className: "others" })]),
+      ...here.map((entry) => {
+        const row = button("", () => showEntry(entry.n), { className: "item", name: entry.n });
+        row.append(make("b", {}, entry.t), make("i", {}, entry.at ? "on the page" : "script"), make("span", {}, entry.p));
+        return row;
+      }),
+      ...(more.length
+        ? [
+            make(
+              "details",
+              { open: !all.found.length },
+              make("summary", {}, `More of PATworks: not here, or as a plot (${more.length})`),
+              make("dl", {}, ...more.flatMap(({ n, s, r }) => [make("dt", {}, n), make("dd", {}, `${statusText(s)}${r ? `: ${inWords(r)}` : ""}${/[.]$/.test(r ?? "") ? "" : "."}`)])),
+            ),
+          ]
+        : []),
+    );
+    found.scrollTop = 0;
+  }
+  input.addEventListener("input", drawList);
+  // "Search" on the keyboard of a tablet puts it away: the results are then on the whole screen.
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    (rows.querySelector("button") ?? dialog).focus({ preventScroll: true });
+  });
+
+  let listAt = 0; // how far down the list was
+  let shown = null; // the entry on screen
+  found.addEventListener("scroll", () => dialog.open && !listView.hidden && (listAt = found.scrollTop), { passive: true });
+  function showList() {
+    const from = shown;
+    shown = null;
+    entryView.hidden = true;
+    listView.hidden = false;
+    found.scrollTop = listAt;
+    ([...rows.children].find((row) => row.name === from) ?? dialog).focus({ preventScroll: true });
+  }
+
+  /** Its example as a script on what is on screen now. */
+  const setup = (name) => exampleSetup({ ...byName.get(name), ...details[name] }, host.screen());
+  function showEntry(name) {
+    if (!listView.hidden) listAt = found.scrollTop;
+    shown = name;
+    const title = make("h2", { tabIndex: -1 }, byName.get(name).t);
+    said.replaceChildren(title, make("p", {}, byName.get(name).p));
+    foot.replaceChildren();
+    foot.hidden = true;
+    listView.hidden = true;
+    entryView.hidden = false;
+    said.scrollTop = 0;
+    title.focus({ preventScroll: true });
+    if (details) return drawEntry(name);
+    const wait = make("p", { className: "hint" }, "Loading…");
+    said.append(wait);
+    loadDetails().then(() =>
+      whenReleased(() => {
+        if (shown !== name || !wait.isConnected) return;
+        if (!details) return void (wait.textContent = "The rest of this entry could not be loaded. Check the connection, go back to the list and open it again.");
+        wait.remove();
+        drawEntry(name);
+      }),
+    );
+  }
+  function drawEntry(name) {
+    const entry = byName.get(name);
+    const more = details[name];
+    const { code = "", why } = setup(name);
+    const part = (heading, ...content) => [make("h3", {}, heading), ...content];
+    const options = more.o ?? [];
+    said.append(
+      ...(why ? [make("p", { className: "note" }, why)] : []),
+      ...(code && host.testHidden() ? [make("p", { className: "note" }, "Test results are hidden. This example does not use them, but every script run while blind is written in the log.")] : []),
+      ...(more.sec ? [make("p", { className: "note" }, `Takes long on large studies: ${more.sec} s for 786 spectra of 2729 points, on the computer it was tried on.`)] : []),
+      ...(more.w ? part("Use it when", make("p", {}, more.w)) : []),
+      ...(more.x ? part("Not when", make("p", {}, more.x)) : []),
+      ...part(
+        "Names",
+        make("p", {}, `${entry.here ? "Only here, not in PATworks." : `In PATworks: ${entry.n.replaceAll("+", ", ")}.`} ${entry.j ? `In a script: ${inScript(entry.j)}.` : "Not in a script: the page does it."}${entry.at ? " It has a control on the page." : ""}`),
+        more.miss ? make("p", {}, `Not here, or not as in PATworks: ${inWords(more.miss)}.`) : "",
+      ),
+      ...(more.w ? part("How it was checked", make("p", {}, checked(more))) : []),
+      ...(options.length
+        ? [make("details", {}, make("summary", {}, options.length === 1 ? "1 option" : `${options.length} options`), make("dl", {}, ...options.map(optionText).flatMap(([option, facts, text]) => [make("dt", {}, make("code", {}, option), facts ? ` ${facts}` : ""), make("dd", {}, text)])))]
+        : []),
+      ...(code ? part("The script", make("pre", {}, make("code", {}, code))) : []),
+      ...(more.see ? part("Compare with", make("div", { className: "see" }, ...more.see.map((other) => button(byName.get(other).t, () => showEntry(other))))) : []),
+    );
+    if (!code) return;
+    const word = make("p", { className: "code-status" });
+    word.setAttribute("role", "status");
+    foot.append(
+      button("Put in Script", () => {
+        if (outdated) return void (word.textContent = `Not done: ${OUTDATED}`);
+        const { code: now } = setup(name); // (a fit may have ended since the entry was opened)
+        returnTo = null;
+        close();
+        host.putScript(now, "The example is in the Script cell. Press Run to run it.");
+        // One page: the cell from its title on, as far as the window shows it; in stages its stage.
+        if (document.documentElement.dataset.view !== "stages") $("script-title").closest("section").scrollIntoView();
+        host.bringUp("script-run");
+      }, { className: "primary" }),
+      button("Copy", async () => {
+        try {
+          await navigator.clipboard.writeText(setup(name).code);
+          word.textContent = "Copied.";
+        } catch {
+          word.textContent = "Copying is blocked here: select the script above and copy it by hand.";
+        }
+      }),
+      word,
+    );
+    foot.hidden = false;
+  }
+
+  // A press outside closes it: one that began there, not the end of a selection.
+  let began = false;
+  const outside = ({ target, clientX }) => target === dialog && clientX < dialog.getBoundingClientRect().left;
+  dialog.addEventListener("pointerdown", (event) => (began = outside(event)));
+  dialog.addEventListener("click", (event) => began && outside(event) && close());
+  dialog.addEventListener("close", () => {
+    dialog.style.cssText = "";
+    returnTo?.focus({ preventScroll: true }); // (not every browser gives a button the keyboard when it is pressed)
+  });
+
+  // The keyboard of a tablet lies over the page, and only visualViewport knows: the drawer ends above it, so that the last
+  // result can be scrolled to. (With the page enlarged by two fingers it stays as it is.)
+  const fit = () =>
+    whenReleased(() => {
+      if (!dialog.open) return;
+      const { height, offsetTop, scale } = visualViewport;
+      dialog.style.cssText = scale > 1.01 || (height > innerHeight - 1 && offsetTop < 1) ? "" : `top: ${offsetTop}px; bottom: auto; height: ${height}px;`;
+    });
+  for (const change of ["resize", "scroll"]) globalThis.visualViewport?.addEventListener(change, fit);
+
+  choose("");
+  return {
+    show({ stage, id, from }) {
+      returnTo = from;
+      input.readOnly = true; // (a dialog gives the keyboard to its first field: a tablet would open its own over the list)
+      dialog.showModal();
+      dialog.focus({ preventScroll: true });
+      input.readOnly = false;
+      if (stage in STAGES) {
+        input.value = "";
+        choose(stage);
+      }
+      if (byName.has(id)) showEntry(id);
+      else if (stage in STAGES && !entryView.hidden) showList();
+      else if (shown) showEntry(shown); // (the script is of what is on screen now)
+      else {
+        found.scrollTop = listAt;
+        if (matchMedia("(hover: hover) and (pointer: fine)").matches) input.focus({ preventScroll: true });
+      }
+      fit();
+    },
+  };
+}

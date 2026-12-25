@@ -585,3 +585,9 @@ label.button[for="recipe-open"] { height: 44px; }
 #transfer-interp-method { height: 44px; }
 /* Monitoring view: the link to it in the masthead (monitor.html has its own monitor.css). */
 .monitor-link a { display: inline-flex; align-items: center; min-height: 44px; font-size: 13px; font-weight: 600; }
+/* Library: in stages among the buttons of the header; in one page, where they fill their rows, at the end of the line below them. */
+#open-library { height: 44px; }
+:root:not([data-view="stages"]) .masthead-side { position: relative; }
+:root:not([data-view="stages"]) #open-library { position: absolute; right: 0; bottom: 0; }
+:root:not([data-view="stages"]) .monitor-link { padding-right: 76px; }
+button[aria-busy="true"] { opacity: 0.5; }

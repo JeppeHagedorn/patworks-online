@@ -1,0 +1,39 @@
+/* The Library's drawer (library.js): over the page at the right, which it covers and does not move. Two views, the list and
+   an entry, each with what stays in place on top (and the buttons of an entry below) and one part that scrolls. */
+#library { position: fixed; inset: 0 0 0 auto; box-sizing: border-box; width: min(440px, 100vw); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--axis); background: var(--surface); color: var(--ink); font-size: 14px; overflow: hidden; touch-action: pinch-zoom; }
+#library:focus, #library h2:focus { outline: none; } /* (they get the keyboard on arrival, and are no control) */
+#library::backdrop { background: rgba(0, 0, 0, 0.35); touch-action: pinch-zoom; }
+#library .view { display: flex; flex-direction: column; height: 100%; }
+#library .top { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+#library .bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#library .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 14px 16px; touch-action: auto; overflow-wrap: anywhere; }
+#library .foot { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
+#library .foot p { flex: 1 1 0; min-width: 0; align-self: center; }
+
+/* 44 px for a finger; 16 px in the field, or Safari enlarges the page. */
+#library button { height: auto; min-width: 44px; min-height: 44px; padding: 4px 12px; }
+#library input { flex: 1 1 auto; min-width: 0; height: 44px; padding: 0 10px; font: 16px/1.2 var(--font); color: var(--ink); background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; }
+#library .chips { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior: contain; touch-action: auto; position: relative; margin: 0 -14px; padding: 0 14px 2px; }
+#library .chips button { flex: none; }
+#library .chips [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--wash); font-weight: 600; }
+
+#library .count { padding: 10px 0; color: var(--ink-2); }
+#library .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; min-height: 56px; padding: 10px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; text-align: left; }
+#library .item i { font-style: normal; font-size: 12px; line-height: 20px; color: var(--ink-2); }
+#library .item span { grid-column: 1 / -1; color: var(--ink-2); }
+#library .others { margin-bottom: 12px; }
+
+#library h2 { padding-top: 14px; font-size: 18px; }
+#library h3 { margin: 14px 0 2px; font-size: 14px; }
+#library .note { margin-top: 10px; padding: 8px 10px; border-left: 3px solid var(--series-2); background: rgba(244, 114, 48, 0.12); }
+#library details { margin-top: 14px; padding: 0 12px; background: none; }
+#library summary { min-height: 44px; padding: 12px 0; line-height: 20px; }
+#library dl { margin: 0 0 12px; }
+#library dt { margin-top: 10px; }
+#library .rows dt { font-weight: 600; }
+#library dt code { font-weight: 600; }
+#library dd { margin: 2px 0 0; color: var(--ink-2); }
+/* (A line of an example can be 280 characters long: wrapped, so that nothing has to be moved sideways to be read.) */
+#library pre { margin: 4px 0 0; padding: 10px; border-radius: 6px; background: var(--page); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+#library .see { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+#library .see button { color: var(--accent); text-align: left; }

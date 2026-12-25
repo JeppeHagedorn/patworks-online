@@ -2,12 +2,12 @@
 
 Each method of the engine has one entry in this folder: 211 when it began. A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
-    node tools/build_library.mjs                build library-list.json and library-data.json
+    node tools/build_library.mjs                build web/library-list.json and web/library-data.json
     node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
     node tools/check_library.mjs                everything, as before a release
     node tools/check_library.mjs --time         how long the examples take on 786 spectra of 2729 points
 
-The two built files are committed. After any change here, and after any change of an option, a default or a row of `docs/PORTING.md`, build them again.
+The two built files are committed; the drawer of the page (`web/library.js`) loads them. After any change here, and after any change of an option, a default or a row of `docs/PORTING.md`, build them again.
 
 ## The files
 

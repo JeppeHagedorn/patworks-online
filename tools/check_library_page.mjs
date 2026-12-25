@@ -11,7 +11,12 @@
 //   - an example runs on the study, the model and the cross-validation on
 //     screen, and on built-in data with the reason where it cannot: every
 //     example on every kind of study, in Node, and some in the Script cell.
-//     The setup gives no reference value and no class of a test sample.
+//     The setup gives no reference value and no class of a test sample;
+//   - the Library's drawer, on an iPad and on a phone: its place, the search
+//     over an open keyboard, every entry, hidden results, files that do not
+//     come, no network; an example from it to the cell, run there. All of them
+//     so, on beer and on beer with classes, takes minutes and is asked for:
+//     --only="in the real page" [--entry=<name in PATworks>].
 //
 //   NODE_PATH=$(npm root -g) node tools/check_library_page.mjs [--browser=webkit] [--view=stages] [--only=<words of a section>] [--skip=<words>] [--screen=<words of a study of "every example">]
 //
@@ -21,7 +26,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadEngine, run as runExample, synthetic } from "./library_engine.mjs";
-import { launchBrowser, servePage } from "./page_browser.mjs";
+import { browserName, launchBrowser, servePage } from "./page_browser.mjs";
 import { pageFixtures } from "./page_fixtures.mjs";
 import { onScreen } from "./page_stages.mjs";
 import { applySplitCard, idle } from "./saved_analyses.mjs";
@@ -40,7 +45,7 @@ const browser = await launchBrowser();
 const skip = process.argv.find((arg) => arg.startsWith("--skip="))?.slice(7);
 const errors = [];
 const sections = [];
-const section = (name, run) => sections.push([name, run]);
+const section = (name, run, long = false) => sections.push([name, run, long]);
 const SIZES = [{ width: 1024, height: 768 }, { width: 768, height: 1024 }];
 
 const newContext = (options = {}) => browser.newContext({ viewport: SIZES[0], hasTouch: true, acceptDownloads: true, serviceWorkers: "block", ...options });
@@ -254,8 +259,8 @@ section("the limits of save()", async () => {
 });
 
 // ---------------------------------------------------------------- examples on what is on screen
-const LIBRARY = process.argv.find((arg) => arg.startsWith("--library="))?.slice(10) ?? fileURLToPath(new URL("../docs/library/", import.meta.url));
-const read = (name) => JSON.parse(readFileSync(join(LIBRARY, name), "utf8"));
+const LIBRARY = fileURLToPath(new URL("../docs/library/", import.meta.url));
+const read = (name) => JSON.parse(readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8"));
 /** What the example of an entry must print on every study: the <!-- expect --> lines of its text. */
 const expected = new Map(readdirSync(LIBRARY).filter((file) => file.endsWith(".md")).flatMap((file) => readFileSync(join(LIBRARY, file), "utf8").split(/^## /m).slice(1)).map((text) => [text.split("\n", 1)[0].trim(), [...text.matchAll(/^<!-- expect: (.*) -->$/gm)].map(([, pattern]) => new RegExp(pattern))]));
 /** The entries with an example, each as the drawer has it: its parts of both files in one. */
@@ -390,9 +395,13 @@ section("an example in the Script cell", async () => {
   await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
   check("... and runs in the cell, whatever names it uses", await printed(page), ["40 2 venetian 10"]);
 
-  for (const entry of some) {
-    const ran = await inCell(page, entry);
-    check(`beer: ${entry.n} runs in the cell`, [/^Done/.test(ran.status), expected.get(entry.n).filter((pattern) => !pattern.test(ran.text)).map(String)], [true, []]);
+  // Through the drawer. (All of them: "in the real page".)
+  const classed = await go(context, ON["beer with classes"]);
+  for (const [on, screen] of [["beer", page], ["beer with classes", classed]]) {
+    for (const entry of some) {
+      const ran = await byHand(screen, entry);
+      check(`${on}: ${entry.n} runs in the cell`, [/^Done/.test(ran.status), expected.get(entry.n).filter((pattern) => !pattern.test(ran.text)).map(String)], [true, []]);
+    }
   }
   // Built-in data, with the reason.
   const classes = await inCell(page, { n: "x", t: "x", need: "classes", c: "print(cal.rows, [...new Set(cal.classes)].sort().join());" });
@@ -425,6 +434,380 @@ section("an example in the Script cell", async () => {
   const none = exampleSetup({ n: "x", t: "x\n*/ break", need: "nothing", c: "print(cal.rows);" }, null);
   check("without a model on screen: built-in data, and a title stays on its line", [none.why, none.code.split("\n")[0], (await inNode(none.code)).text], ["No model is on screen. The example runs on the built-in beer data.", "// PATworks Library: x */ break (x).", "40"]);
 });
+
+// ---------------------------------------------------------------- the drawer
+/** The drawer, opened by touch, at rest. */
+const openDrawer = async (page, by = "#open-library") => {
+  await tap(page, by);
+  await page.waitForSelector("#library[open]");
+  await page.waitForFunction(() => document.querySelector("#library .item") && !document.querySelector("[aria-busy=true]#open-library"));
+};
+const drawer = (page) => page.locator("#library");
+const shownRows = (page) => page.locator("#library .item:visible b").allTextContents();
+const look = (page, words) => page.fill("#library input", words);
+/** Open an entry the way a person finds it: by its name in PATworks. */
+const toEntry = async (page, entry) => {
+  if (await page.locator("#library .view").nth(1).isVisible()) await drawer(page).getByRole("button", { name: "Back to the list" }).tap();
+  await look(page, entry.n.replaceAll("+", " "));
+  await page.locator("#library .item", { has: page.locator("b", { hasText: new RegExp(`^${entry.t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) }).first().tap();
+  await page.waitForFunction((title) => document.querySelector("#library h2")?.textContent === title && !document.querySelector("#library .hint"), entry.t);
+};
+const everyEntry = () => {
+  const { e: more } = read("library-data.json");
+  return read("library-list.json").e.map((entry) => ({ ...entry, ...more[entry.n] }));
+};
+/** What of the drawer is wrong where it stands: wider than it is, or a target smaller than 44 px. */
+const drawerFaults = (page) =>
+  page.evaluate(() => {
+    const box = document.getElementById("library");
+    const faults = [];
+    const { left, right, width, height } = box.getBoundingClientRect();
+    if (innerWidth - right || width !== Math.min(440, innerWidth) || height !== innerHeight || left < 0) faults.push(`it stands at ${left} to ${right}, ${height} high`);
+    if (document.documentElement.scrollWidth > innerWidth) faults.push("the page is wider than the window");
+    for (const part of box.querySelectorAll(".body, .top, .foot, pre, .rows, dl")) if (part.scrollWidth > part.clientWidth + 1 && part.checkVisibility()) faults.push(`${part.className || part.localName} is ${part.scrollWidth} wide in ${part.clientWidth}`);
+    for (const part of box.querySelectorAll("button, summary, input")) {
+      const its = part.getBoundingClientRect();
+      if (part.checkVisibility() && (its.height < 44 || its.width < 44)) faults.push(`${part.textContent || part.localName}: ${its.width} x ${its.height}`);
+    }
+    return faults;
+  });
+
+section("the drawer", async () => {
+  for (const viewport of [...SIZES, { width: 390, height: 844 }]) {
+    const at = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    const asked = [];
+    context.on("request", (request) => asked.push(new URL(request.url()).pathname.slice(1)));
+    const page = await go(context);
+    check(`${at}: nothing of the Library is loaded with the page`, asked.filter((path) => /library|example-setup/.test(path)), []);
+    const header = await page.evaluate(() => {
+      const [button, bar] = [document.getElementById("open-library"), document.querySelector(".masthead")];
+      const [its, height] = [button.getBoundingClientRect(), bar.offsetHeight];
+      button.style.display = "none";
+      const without = bar.offsetHeight;
+      button.style.display = "";
+      const over = [...bar.querySelectorAll("a, button, label")].filter((other) => other !== button && other.checkVisibility()).filter((other) => {
+        const { left, right, top, bottom } = other.getBoundingClientRect();
+        return left < its.right && right > its.left && top < its.bottom && bottom > its.top;
+      });
+      return [its.width >= 44 && its.height >= 44, height - without, over.map((other) => other.textContent), its.right <= innerWidth];
+    });
+    check(`${at}: its button is 44 px, over no other, and the header is no higher for it`, header, [true, 0, [], true]);
+
+    const stood = await page.evaluate(() => [scrollX, scrollY]);
+    await openDrawer(page);
+    check(`${at}: it opens at the right edge, over the whole height; every target is 44 px`, await drawerFaults(page), []);
+    check(`${at}: the page behind it has not moved, and the keyboard of a tablet does not open`, [await page.evaluate(() => [scrollX, scrollY]), await page.evaluate(() => document.activeElement.localName)], [stood, "dialog"]);
+    check(`${at}: the field is 16 px (Safari enlarges the page for less) and says what it is`, await page.$eval("#library input", (field) => [getComputedStyle(field).fontSize, Boolean(field.getAttribute("aria-label")), field.readOnly]), ["16px", true, false]);
+    const all = everyEntry();
+    check(`${at}: every method is in the list`, [(await shownRows(page)).length, await page.textContent("#library .count")], [all.length, `${all.length} methods`]);
+
+    // Search, a stage, and both.
+    await look(page, "snv");
+    check(`${at}: "snv" finds SNV first`, (await shownRows(page))[0], all.find(({ n }) => n === "SNV").t);
+    await look(page, "calibration transfer");
+    const everywhere = (await shownRows(page)).length;
+    await drawer(page).getByRole("button", { name: "Explore", exact: true }).tap();
+    check(`${at}: a search that finds nothing in the chosen stage says where it does`, await page.textContent("#library .count"), `Nothing found for “calibration transfer” in Explore, but ${everywhere} methods in other stages.`);
+    await drawer(page).getByRole("button", { name: "Show them" }).tap();
+    check(`${at}: ... and shows them`, (await shownRows(page)).length, everywhere);
+    await look(page, "");
+    await drawer(page).getByRole("button", { name: "Studies", exact: true }).tap();
+    check(`${at}: a stage shows its methods`, [(await shownRows(page)).length, await page.$$eval("#library [aria-pressed=true]", (chips) => chips.map((chip) => chip.textContent))], [all.filter(({ s }) => s === "studies").length, ["Studies"]]);
+    await drawer(page).getByRole("button", { name: "All", exact: true }).tap();
+    await look(page, "savitzki golay");
+    check(`${at}: one wrong letter: what is close to it, and that it is not the same`, [(await page.textContent("#library .count")).startsWith("Nothing found for “savitzki golay” as it is written. Close to it: "), (await shownRows(page)).length > 0], [true, true]);
+    await look(page, "xqzw");
+    check(`${at}: nothing found: what to try`, [await page.textContent("#library .count"), await page.locator("#library details").count()], ["Nothing found for “xqzw”. Try the name in PATworks, or what you want to remove, find or test.", 0]);
+    await look(page, "autoencoder");
+    check(`${at}: what PATworks has and this page has not is found too, with its status`, [await page.textContent("#library .count"), await page.$eval("#library details", (more) => more.open), /In PATworks, but not offered in the browser: /.test(await page.textContent("#library .rows"))], ["No method here is found for “autoencoder”, but PATworks has:", true, true]);
+    check(`${at}: ... on nothing wider than the drawer`, await drawerFaults(page), []);
+
+    // The keyboard of a tablet covers the lower half, and only visualViewport knows.
+    await look(page, "pls");
+    const keyboard = (height, offsetTop = 0) => page.evaluate(([h, top]) => {
+      for (const [name, value] of [["height", h], ["offsetTop", top]]) h ? Object.defineProperty(visualViewport, name, { configurable: true, get: () => value }) : delete visualViewport[name];
+      visualViewport.dispatchEvent(new Event("resize"));
+    }, [height, offsetTop]);
+    const half = Math.round(viewport.height / 2);
+    const last = () => page.evaluate(() => {
+      const body = document.querySelector("#library .body");
+      body.scrollTop = body.scrollHeight;
+      const rows = body.querySelectorAll(".item");
+      return [document.getElementById("library").getBoundingClientRect(), rows[rows.length - 1].getBoundingClientRect(), document.querySelector("#library .item").getBoundingClientRect(), body.getBoundingClientRect()].map(({ top, bottom }) => [top, bottom]);
+    });
+    await keyboard(half, 20);
+    const [frame, end, , body] = await last();
+    check(`${at}: over an open keyboard the drawer ends above it, and the last result can be reached`, [frame, end[1] <= half + 20, body[1] - body[0] > 150], [[20, half + 20], true, true]);
+    await page.mouse.move(...(await page.locator("#library .chips button").nth(1).boundingBox().then(({ x, y }) => [x + 9, y + 9])));
+    await page.mouse.down();
+    await keyboard(0);
+    check(`${at}: while a finger is down it does not move`, (await last())[0], [20, half + 20]);
+    await page.mouse.move(viewport.width - 3, half + 10);
+    await page.mouse.up();
+    await page.waitForFunction(() => !document.getElementById("library").style.height);
+    check(`${at}: without the keyboard it is as high as the window`, (await last())[0], [0, viewport.height]);
+    await page.press("#library input", "Enter");
+    check(`${at}: Search on the keyboard puts it away: the first result is next`, await page.evaluate(() => document.activeElement === document.querySelector("#library .item")), true);
+
+    // An entry, and back to the same place of the list.
+    await look(page, "");
+    await page.$eval("#library .body", (part) => (part.scrollTop = 2000));
+    await page.waitForTimeout(100);
+    const place = await page.evaluate(() => {
+      const row = [...document.querySelectorAll("#library .item")].find((one) => one.getBoundingClientRect().top > 300);
+      return [row.name, row.getBoundingClientRect().top];
+    });
+    await page.locator(`#library .item[name="${place[0]}"]`).tap();
+    check(`${at}: a press on a row opens its entry`, [await page.textContent("#library h2"), await page.evaluate(() => document.activeElement.localName)], [all.find(({ n }) => n === place[0]).t, "h2"]);
+    await drawer(page).getByRole("button", { name: "Back to the list" }).tap();
+    check(`${at}: back: the list where it was, the keyboard on that row`, await page.evaluate(() => [document.activeElement.name, document.activeElement.getBoundingClientRect().top]), place);
+
+    // Closing: the button, Escape, a press beside it; not the end of a selection.
+    await drawer(page).getByRole("button", { name: "Close" }).first().tap();
+    check(`${at}: Close closes it, the keyboard is on Library, the page has not moved`, [await page.isVisible("#library"), await page.evaluate(() => document.activeElement.id), await page.evaluate(() => [scrollX, scrollY])], [false, "open-library", stood]);
+    await openDrawer(page);
+    check(`${at}: opened again it is where it was`, await page.locator(`#library .item[name="${place[0]}"]`).evaluate((row) => row.getBoundingClientRect().top), place[1]);
+    await page.keyboard.press("Escape");
+    check(`${at}: Escape closes it`, await page.isVisible("#library"), false);
+    if (viewport.width > 440) {
+      await openDrawer(page);
+      await page.mouse.move(viewport.width - 200, 300);
+      await page.mouse.down();
+      await page.mouse.move(100, 300);
+      await page.mouse.up();
+      check(`${at}: a press that ends beside it does not close it`, await page.isVisible("#library"), true);
+      await page.touchscreen.tap(100, 300);
+      check(`${at}: a press beside it does, and presses nothing of the page`, [await page.isVisible("#library"), await page.evaluate(() => document.activeElement.id)], [false, "open-library"]);
+    }
+    await context.close();
+  }
+});
+
+/** What no text of an entry may have: a value that is not there, two full stops, an address of the page. */
+const ODD = /undefined|\[object|(?<!\.)\.\.(?!\.)|(?:html|js)#| ,|“”/;
+section("the entries", async () => {
+  const all = everyEntry();
+  for (const viewport of [SIZES[1], { width: 390, height: 844 }]) {
+    const at = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    const page = await go(context);
+    await openDrawer(page);
+    // Every one of them, as it is written: all options open.
+    const wrong = [];
+    for (const { n } of all) {
+      await page.evaluate((name) => document.querySelector(`#library .item[name="${CSS.escape(name)}"]`).click(), n);
+      if (all[0].n === n) await page.waitForFunction(() => !document.querySelector("#library .hint"));
+      await page.evaluate(() => document.querySelectorAll("#library details").forEach((part) => (part.open = true)));
+      const entry = all.find((one) => one.n === n);
+      const { text, buttons } = await page.evaluate(() => ({ text: document.querySelector("#library h2").parentElement.innerText, buttons: [...document.querySelectorAll("#library .foot button")].filter((one) => one.checkVisibility()).map((one) => one.textContent) }));
+      for (const fault of await drawerFaults(page)) wrong.push(`${n}: ${fault}`);
+      const own = text.split("The script")[0];
+      if (ODD.test(own)) wrong.push(`${n}: ${own.slice(Math.max(0, own.search(ODD) - 60), own.search(ODD) + 40)}`);
+      if (JSON.stringify(buttons) !== JSON.stringify(entry.c ? ["Put in Script", "Copy"] : [])) wrong.push(`${n}: its buttons are ${buttons}`);
+      if (Boolean(entry.at) !== text.includes("It has a control on the page.")) wrong.push(`${n}: whether it has a control on the page`);
+      for (const part of [entry.p, entry.w, entry.x, ...(entry.o ?? []).map(({ n: name }) => name)]) if (part && !text.includes(part)) wrong.push(`${n}: ${part} is not there`);
+      await page.evaluate(() => [...document.querySelectorAll("#library button")].find((one) => one.textContent === "Back to the list").click());
+    }
+    check(`${at}: each of the ${all.length} entries is written out, as wide as the drawer, with Put in Script where it has an example`, wrong, []);
+    await toEntry(page, all.find(({ see }) => see));
+    const other = page.locator("#library .see button").first();
+    const title = await other.textContent();
+    await other.tap();
+    check(`${at}: Compare with opens the other entry`, await page.textContent("#library h2"), title);
+    // The browser's own enlargement to 200 %: half of the points (a phone: down to 320).
+    await page.setViewportSize({ width: Math.max(320, viewport.width / 2), height: viewport.height / 2 });
+    await toEntry(page, all.find(({ n }) => n === "SNIPBaseline"));
+    check(`${at}: enlarged twice there is no scrolling sideways, and an entry can be read between its buttons`, [await drawerFaults(page), await page.evaluate(() => [...document.querySelectorAll("#library .body")].find((part) => part.checkVisibility()).clientHeight > 200)], [[], true]);
+    await context.close();
+  }
+
+  // Put in Script: the cell, with the keyboard on Run; one's own script is kept.
+  for (const viewport of SIZES) {
+    const at = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    const page = await go(context);
+    if (await page.isVisible("#open-code")) await tap(page, "#open-code");
+    await page.fill("#script", "print('mine')");
+    const entry = all.find(({ n }) => n === "SNIPBaseline");
+    await onScreen(page, "#script-library");
+    await openDrawer(page, "#script-library");
+    await toEntry(page, entry);
+    await drawer(page).getByRole("button", { name: "Put in Script" }).tap();
+    await page.waitForFunction(() => document.activeElement.id === "script-run");
+    const inView = await page.evaluate(() => ["script-run", "script-title"].map((id) => document.getElementById(id).getBoundingClientRect()).every(({ top, bottom }) => top >= -1 && bottom <= innerHeight));
+    check(`${at}: Put in Script: the cell with the example, Run in view with the keyboard on it, one's own script kept`, [await page.isVisible("#library"), inView, await script(page) === (await setup(page, entry)).code, await page.textContent("#script-status"), await kept(page)], [false, true, true, "The example is in the Script cell. Press Run to run it.", own(NOT_IN)]);
+    await tap(page, "#script-run");
+    await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+    const text = (await printed(page)).join("\n");
+    check(`${at}: ... and it runs`, expected.get(entry.n).filter((pattern) => !pattern.test(text)).map(String), []);
+    await context.close();
+  }
+
+  // Copy: the same text. (Only Chromium lets a check read the clipboard.)
+  const context = await newContext(browserName === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {});
+  const page = await go(context);
+  await openDrawer(page);
+  const entry = all.find(({ n }) => n === "PQN");
+  await toEntry(page, entry);
+  if (browserName === "chromium") {
+    await drawer(page).getByRole("button", { name: "Copy" }).tap();
+    await page.waitForFunction(() => document.querySelector("#library .code-status").textContent);
+    check("Copy: the script as it is shown", [await page.textContent("#library .code-status"), await page.evaluate(() => navigator.clipboard.readText()) === await page.textContent("#library pre")], ["Copied.", true]);
+  }
+  // At an entry, or a stage: how other parts of the page open it.
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => globalThis.patworksPage.openLibrary({ id: "EPO" }));
+  check("it opens at an entry", await page.textContent("#library h2"), all.find(({ n }) => n === "EPO").t);
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => globalThis.patworksPage.openLibrary({ stage: "validate" }));
+  check("it opens at a stage", await page.textContent("#library .count"), `${all.filter(({ s }) => s === "validate").length} methods in Validate`);
+  await page.keyboard.press("Escape");
+  // Another tab has updated the page: this one runs nothing any more, and says so.
+  await page.evaluate(() => globalThis.patworksPage.openLibrary({ id: "EPO" }));
+  const before = await script(page);
+  await page.evaluate(async () => (await import("./records.js")).markOutdated());
+  await drawer(page).getByRole("button", { name: "Put in Script" }).tap();
+  check("an outdated page puts nothing in the cell", [(await page.textContent("#library .code-status")).startsWith("Not done: "), await script(page) === before], [true, true]);
+  await context.close();
+});
+
+section("hidden results, texts and the network", async () => {
+  const all = everyEntry();
+  // While the test results are hidden nothing in the drawer or in the scripts is a reference value of a test sample.
+  const hidden = await newContext();
+  const page = await go(hidden, "/?from=1100&to=1328&blind=1");
+  await openDrawer(page);
+  await toEntry(page, all.find(({ n }) => n === "EPO"));
+  check("blind: an example says what a script does to the log", await page.locator("#library .note").allTextContents(), ["Test results are hidden. This example does not use them, but every script run while blind is written in the log."]);
+  await toEntry(page, all.find(({ at, c }) => at && !c));
+  check("... an entry without an example does not", /Test results are hidden/.test(await page.textContent("#library")), false);
+  const beer = pw.Dataset.fromStudy(JSON.parse(beerFile()));
+  const known = new Set([...beer.role("calibration").y].map(String));
+  const secret = [...beer.role("test").y].map(String).filter((value) => !known.has(value) && value.includes("."));
+  const scripts = [];
+  for (const entry of entries()) scripts.push([entry.n, (await setup(page, entry)).code.replace(entry.c.trim(), "")]);
+  const finds = (text) => secret.filter((value) => new RegExp(`(?<![\\d.])${value.replace(".", "\\.")}(?![\\d.])`).test(text));
+  check("... and no script before its example has a reference value of a test sample", [secret.length > 5, scripts.filter(([, code]) => finds(code).length).map(([n]) => n), finds(`x ${secret[0]}, y`).length], [true, [], 1]);
+  await hidden.close();
+
+  // Every text of the two files is text: none of it can be HTML.
+  const context = await newContext();
+  const evil = (text) => `${text}<img src=x onerror="globalThis.reached = 1"><b>bold</b>`;
+  const spoil = (value, key = "") => (typeof value === "string" ? (["n", "s", "j", "need", "at", "m"].includes(key) ? value : evil(value)) : Array.isArray(value) ? value.map((one) => spoil(one, ["see", "ev", "m"].includes(key) ? "n" : key)) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([name, one]) => [name, spoil(one, name)])) : value);
+  await context.route("**/library-*.json", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: spoil(await response.json()) });
+  });
+  const spoiled = await go(context);
+  await openDrawer(spoiled);
+  const bold = [];
+  for (const n of ["SNIPBaseline", "SNV", "EPO", "PLSDA", "challengeModel"]) {
+    await spoiled.evaluate((name) => document.querySelector(`#library .item[name="${name}"]`).click(), n);
+    await spoiled.waitForFunction(() => !document.querySelector("#library .hint"));
+    bold.push(await spoiled.evaluate(() => [document.querySelectorAll("#library img").length, [...document.querySelectorAll("#library b")].filter((one) => one.textContent === "bold").length, document.querySelector("#library h2").parentElement.textContent.split("<b>bold</b>").length > 2]));
+    await spoiled.evaluate(() => [...document.querySelectorAll("#library button")].find((one) => one.textContent === "Back to the list").click());
+  }
+  check("HTML in a text of the Library is shown as it is written", [bold, await spoiled.evaluate(() => [document.querySelectorAll("#library img").length, globalThis.reached ?? null])], [bold.map(() => [0, 0, true]), [0, null]]);
+  await context.close();
+
+  // Files that do not come: each says so, and comes with the next press.
+  const FAILED = "The Library could not be loaded. Check the connection and press Library again.";
+  const expectedErrors = errors.length;
+  for (const file of ["library.js", "library.css", "library-list.json"]) {
+    const broken = await newContext();
+    const on = await go(broken);
+    await broken.route(`**/${file}*`, (route) => route.abort());
+    await tap(on, "#open-library");
+    await on.waitForFunction(() => document.getElementById("file-status").textContent);
+    const said = await on.textContent("#file-status");
+    await broken.unroute(`**/${file}*`);
+    await openDrawer(on);
+    check(`without ${file} the page says so, and the next press opens it`, [said, await on.locator("#library").count(), await on.evaluate(() => document.getElementById("file-status").textContent), await drawerFaults(on)], [FAILED, 1, "", []]);
+    await broken.close();
+  }
+  const broken = await newContext();
+  const on = await go(broken);
+  await broken.route("**/library-data.json", (route) => route.abort());
+  await openDrawer(on);
+  await on.locator("#library .item").first().tap();
+  await on.waitForFunction(() => /could not be loaded/.test(document.querySelector("#library .hint")?.textContent));
+  await broken.unroute("**/library-data.json");
+  await drawer(on).getByRole("button", { name: "Back to the list" }).tap();
+  await on.locator("#library .item").first().tap();
+  await on.waitForFunction(() => !document.querySelector("#library .hint") && document.querySelector("#library h3"));
+  check("without its larger file an entry says so, and comes when it is opened again", await on.locator("#library h3").count() > 1);
+  await broken.close();
+  errors.splice(expectedErrors, Infinity, ...errors.slice(expectedErrors).filter((text) => !/ERR_FAILED|Failed to load resource|access control checks|Load failed/i.test(text)));
+
+  // A slow file does not come under a finger that is on something else.
+  const slow = await newContext();
+  const waiting = await go(slow);
+  let come;
+  const askedFor = new Promise((resolve) => slow.route("**/library-list.json", (route) => ((come = () => route.continue()), resolve())));
+  await tap(waiting, "#open-library");
+  await askedFor;
+  const place = await waiting.locator("#open-library").boundingBox();
+  await waiting.mouse.move(place.x + 5, place.y + 5);
+  await waiting.mouse.down();
+  come();
+  await waiting.waitForTimeout(600);
+  const during = await waiting.locator("#library").count();
+  await waiting.mouse.move(5, 5);
+  await waiting.mouse.up();
+  await waiting.waitForSelector("#library[open]");
+  check("a list that comes late opens nothing while a finger is down", during, 0);
+  await slow.close();
+
+  // Without a network, once the page is stored. (Playwright's WebKit stores no page.)
+  if (browserName !== "chromium") return;
+  const stored = await newContext({ serviceWorkers: "allow" });
+  const first = await go(stored);
+  await first.evaluate(() => navigator.serviceWorker.ready);
+  await first.reload();
+  await started(first);
+  await stored.setOffline(true);
+  await openDrawer(first);
+  await toEntry(first, all.find(({ n }) => n === "SNIPBaseline"));
+  await drawer(first).getByRole("button", { name: "Put in Script" }).tap();
+  await tap(first, "#script-run");
+  await first.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+  check("offline: the drawer, an entry and its example, none of them opened before", await first.textContent("#script-status").then((text) => text.startsWith("Done")), true);
+  await stored.close();
+});
+
+/** By hand, through the drawer: found by its name, put in the cell and run there. */
+const byHand = async (page, entry) => {
+  await openDrawer(page, (await page.isVisible("#script-library")) ? "#script-library" : "#open-library");
+  await toEntry(page, entry);
+  const why = await page.locator("#library .note").allTextContents();
+  await drawer(page).getByRole("button", { name: "Put in Script" }).tap();
+  await tap(page, "#script-run");
+  const since = Date.now();
+  await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 120000 });
+  return { why, seconds: (Date.now() - since) / 1000, code: await script(page), status: await page.textContent("#script-status"), text: (await printed(page)).join("\n") };
+};
+const ON = { beer: "/?from=1100&to=1328", "beer with classes": "/?from=1100&to=1328&model=plsda&classes=cut:10.6,11.5" };
+// (Every example twice: minutes. Not among the daily checks; asked for by its name, --only="in the real page".)
+section("in the real page", async () => {
+  const wanted = process.argv.find((arg) => arg.startsWith("--entry="))?.slice(8);
+  const all = entries().filter(({ n }) => !wanted || n === wanted);
+  for (const [name, query] of Object.entries(ON)) {
+    const context = await newContext();
+    const page = await go(context, query);
+    const [wrong, long] = [[], []];
+    let builtIn = 0;
+    for (const entry of all) {
+      const ran = await byHand(page, entry);
+      const missing = expected.get(entry.n).filter((pattern) => !pattern.test(ran.text));
+      if (!/^Done/.test(ran.status) || missing.length) wrong.push(`${entry.n}: ${ran.status}; not printed: ${missing}; printed: ${ran.text.slice(0, 200)}`);
+      if (ran.why.some((line) => /The example runs on/.test(line))) builtIn++;
+      if (ran.seconds > 5) long.push(`${entry.n} ${ran.seconds.toFixed(1)} s`);
+    }
+    check(`${name}: all ${all.length} examples, each found, put in the cell and run, print what they must; ${builtIn} on built-in data${long.length ? `; longer than 5 s: ${long.join(", ")}` : ""}`, wrong, []);
+    await context.close();
+  }
+}, true);
 
 section("every example", async () => {
   const all = entries();
@@ -477,8 +860,8 @@ section("every example", async () => {
 });
 
 // ---------------------------------------------------------------- run
-for (const [name, runs] of sections) {
-  if (!name.includes(only) || (skip && name.includes(skip))) continue;
+for (const [name, runs, long] of sections) {
+  if (!name.includes(only) || (skip && name.includes(skip)) || (long && !only)) continue;
   console.log(`-- ${name}`);
   await runs();
 }

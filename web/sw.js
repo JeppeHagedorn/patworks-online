@@ -28,7 +28,7 @@ const PREFIX = "patworks-online:copy:";
 // for repeat scans (scans.js) and those that plan experiments (doe-design.js).
 // 17: more of patworks.js that loads on first use: challenges and spectral precision (validation-studies.js), runs of a process (process-runs.js).
 // 18: the page in stages (stages.css, stages.js).
-// 19: the Library (example-setup.js).
+// 19: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js).
 const PROTOCOL = 19;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
@@ -73,6 +73,10 @@ const ASSETS = [
   "script-cell.js",
   "script-worker.js",
   "example-setup.js",
+  "library.js",
+  "library.css",
+  "library-list.json",
+  "library-data.json",
   "diagnostics-card.js",
   "diagnostics-worker.js",
   "sample-diagnostics.js",

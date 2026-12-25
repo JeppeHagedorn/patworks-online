@@ -2282,13 +2282,26 @@ function dataCode(shown, excludedIds, own = recipeFillsGaps(shown.recipe)) {
   return { needs, source, calibration, design: designCode(shown) };
 }
 
-/** An example of the Library (its entry in the two built files) as a script on the study and the model on screen, or on built-in data: { code, own, why } of example-setup.js, which loads with the first. */
-async function exampleSetup(entry) {
-  const file = await import("./example-setup.js");
-  return file.exampleSetup(entry, result ? exampleScreen() : null);
+let library = null;
+let libraryTries = 0;
+/** Open the Library (library.js, loaded with the first press): at an entry (`id`), at the methods of a `stage`, or where it was. `from`: the button pressed. */
+async function openLibrary(at, from) {
+  const status = $(from?.id === "script-library" ? "script-status" : "file-status");
+  const lost = "The Library could not be loaded. Check the connection and press Library again.";
+  from?.setAttribute("aria-busy", "true");
+  try {
+    // (A module that did not load is not asked for again under the same address.)
+    library ??= await (libraryTries++ ? import(`./library.js?${libraryTries}`) : import("./library.js"));
+    await library.open({ screen: exampleScreen, putScript, bringUp, testHidden }, at, from);
+    if (status.textContent === lost) status.textContent = "";
+  } catch {
+    whenReleased(() => (status.textContent = lost));
+  }
+  from?.removeAttribute("aria-busy");
 }
-/** What that file asks of the screen. */
+/** What an example of the Library (example-setup.js) asks of the screen; null without a model. */
 function exampleScreen() {
+  if (!result) return null;
   const shown = displayed();
   const { ids, ranges } = shownCuration(shown);
   const lv = result.pls.numComponents;
@@ -8176,6 +8189,7 @@ async function start(saved) {
     });
     state.script = openScript(() => analysisCode({ relative: true }), saved?.script);
     $("script-insert").addEventListener("click", () => putScript(analysisCode({ relative: true }), "The page's settings are in the script. Press Run to run them."));
+    for (const id of ["open-library", "script-library"]) $(id).addEventListener("click", (event) => openLibrary({}, event.currentTarget));
     $("script-files-input").addEventListener("change", async (event) => {
       const list = [...(event.target.files ?? [])];
       event.target.value = "";
@@ -8216,7 +8230,9 @@ async function start(saved) {
     bringUp,
     // Put a text of the page's own, such as an example, in the script cell.
     putScript,
-    exampleSetup,
+    // An example as the Library puts it there; and the Library at an entry or a stage.
+    exampleSetup: async (entry) => (await import("./example-setup.js")).exampleSetup(entry, exampleScreen()),
+    openLibrary,
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, busy: Boolean(engine.busy), drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),

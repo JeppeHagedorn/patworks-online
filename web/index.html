@@ -35,6 +35,8 @@
       <label data-stages="data preprocess" class="button" for="recipe-open">Open recipe…</label>
       <input type="file" id="recipe-open" class="visually-hidden" accept=".json,application/json">
       <a class="button only-stages" id="open-code" href="#stage=code">Code</a>
+      <!-- Every method, in a drawer over the page (library.js, loaded with the first press). In one page it stands beside the link to Monitoring (style.css). -->
+      <button type="button" id="open-library">Library</button>
       <!-- The two views of the page (stages.js). The links work by themselves too: before it runs, and in a new tab. -->
       <a data-stages="none" class="button view-switch" id="view-stages" href="#stage=data" title="One step of the work at a time">Stages</a>
       <a class="button view-switch only-stages" id="view-page" href="?view=page" title="All of the page at once">One page</a>
@@ -655,6 +657,7 @@
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
         <button type="button" id="script-insert">Use the page's settings</button>
+        <button type="button" id="script-library">Library…</button>
         <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
         <label class="button" for="script-files-input">Attach files…</label>
         <button type="button" id="script-example">Example CSV</button>

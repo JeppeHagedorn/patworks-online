@@ -27,6 +27,9 @@
 //     as measured, not of copies made from them;
 //   - the advice is short enough for the drawer, and where a run of the
 //     engine can show a sentence of it, it does;
+//   - the search of the page's drawer finds what a person types: each of the
+//     words in tools/fixtures/library_queries.json has one of its methods
+//     among the first three;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
 //     network, no folds of its own.
@@ -39,6 +42,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
+import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
 import { BUILT, MISSING, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
 import { CALLS, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
@@ -1981,7 +1985,16 @@ const nestedFaults = async (inner) => {
   return callFaults(nested(inner), given, done);
 };
 check("a search inside a cross-validation that hands on the folds it is given is no fault", await nestedFaults("inner"));
+/** What is typed into the search -> the methods of which one must be among the first three. */
+const queries = Object.entries(JSON.parse(read("tools/fixtures/library_queries.json")));
+const searchFaults = (list) => {
+  const search = searchOf(list);
+  return queries.filter(([typed, wanted]) => !search(typed).found.slice(0, 3).some(({ n }) => wanted.includes(n))).map(([typed, wanted]) => `"${typed}" finds ${search(typed).found.slice(0, 3).map(({ n }) => n).join(", ") || "nothing"} first, not ${wanted.join(" or ")}`);
+};
+check(`the search of the page finds what is meant among the first three, for ${queries.length} searches`, searchFaults(JSON.parse(now.list)));
+
 const planted = {
+  "a list without search words": async () => searchFaults({ ...JSON.parse(now.list), e: JSON.parse(now.list).e.map((entry) => ({ ...entry, q: "" })) }),
   "an option that does not exist": async () => (await building("permutationTest", "| numPermutations |", "| numPermutation |")).faults,
   "an option left out of the table": async () => (await building("MCR", /\| closure \|.*\n/, "")).faults,
   "a default that is not PATworks'": async () => sourceFaults(await building("mccvOutlierMap", "| 3 | 3 |", "| 4 | 3 |"), "mccvOutlierMap").faults,

@@ -112,9 +112,11 @@ function builtIn(entry, names) {
  * parts of the built files in one (n, t, need, c, m). `page`: what app.js says
  * of the screen (exampleScreen), or null without a model. `own`: whether it
  * runs on the study on screen (null: the example makes all its data itself);
- * `why`: why it does not, and on what it does.
+ * `why`: why it does not, and on what it does. Without an example: "" for
+ * the script, and why the study does not fit the method.
  */
 export function exampleSetup(entry, page) {
+  if (!entry.c) return { own: null, why: page ? whyNot(entry.need, page) : "", code: "" }; // (its control is on the page)
   const names = NAMES.filter((name) => uses(entry.c, name));
   const used = names.length > 0;
   const why = used ? whyNot(entry.need, page) : "";

@@ -219,11 +219,12 @@ jobs:
           node tools/check_stages.mjs
           node tools/check_page.mjs
       # wave 11: the Script cell and the Library
-      - name: The Script cell keeps a script of one's own, saves files and runs the Library's examples on the study on screen
+      - name: The Script cell keeps a script of one's own, saves files, and the Library's drawer and examples
         timeout-minutes: 15
-        run: |
-          node tools/check_library_page.mjs
-          node tools/check_library_page.mjs --view=stages --skip="every example"
+        run: node tools/check_library_page.mjs
+      - name: ... and in stages
+        timeout-minutes: 10
+        run: node tools/check_library_page.mjs --view=stages --skip="every example"
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
@@ -281,7 +282,7 @@ jobs:
   webkit:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 40 # (the install alone has taken 11; the checks have their own limits)
+    timeout-minutes: 65 # (the install alone has taken 11; the checks have their own limits)
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -304,7 +305,7 @@ jobs:
         run: node tools/check_saved_analyses.mjs --browser=webkit
       - name: The Script cell and the Library
         if: ${{ !cancelled() }}
-        timeout-minutes: 6
+        timeout-minutes: 20
         run: node tools/check_library_page.mjs --browser=webkit --skip="every example"
 
   # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
