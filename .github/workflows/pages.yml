@@ -260,6 +260,7 @@ jobs:
         timeout-minutes: 8
         run: node tools/check_monitor_page.mjs
       - name: The offline copy while a new version arrives
+        timeout-minutes: 10
         run: node tools/check_offline_page.mjs
       - name: Script-cell recipes run in the page and print their expected numbers
         timeout-minutes: 8
