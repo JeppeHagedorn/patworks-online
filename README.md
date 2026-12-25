@@ -4712,7 +4712,8 @@ method has every word that was typed, those with some of them are shown, the clo
 first, and a line says so. *Put in
 Script* writes its example into the Script cell, where *Run* runs it; one of
 your own that was there is kept, as above. What PATworks has and this page has
-not is found too, with its status. The drawer (`web/library.js`) loads with the
+not is found too, with its status; where only PATworks has what was typed ("random
+forest"), that is said first, before the methods here with one of the words. The drawer (`web/library.js`) loads with the
 first press, and works offline.
 
 A method with a control, a plot or a number on the page has *Show it on the page*:

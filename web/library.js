@@ -46,12 +46,13 @@ function near(a, b) {
 const FEW = 3; // with fewer entries that have every word, those that have some of them are given too
 const CLOSEST = 12; // how many of these
 /**
- * A search through library-list.json: query -> { found, more, loose, close },
+ * A search through library-list.json: query -> { found, more, loose, close, elsewhere },
  * the entries and the rows of what else PATworks has that have every word, the
  * best first; all of them, in their own order, without a word to look for.
  * `loose`: nothing matched as it was typed, and these are close to it.
  * `close`: where none or few have every word, entries that have some, the
- * closest first.
+ * closest first. `elsewhere`: no entry has every word, but a row of `more` is
+ * called so ("random forest"): that is the answer, before what is `close`.
  */
 export function searchOf({ e, rest }) {
   // (What counts most comes first: the names and the title, the search words, the sentence.)
@@ -75,11 +76,10 @@ export function searchOf({ e, rest }) {
         const scores = words.map((word) => scoreOf(one, word, loose));
         if (!scores.every(Boolean)) return []; // (every word must match)
         const more = one.names.includes(words.join(" ")) ? 10 : words.length > 1 && one.phrases.includes(words.join(" ")) ? 4 : 0; // (it is called so; it says so)
-        return [{ item: one.item, k, score: scores.reduce((sum, score) => sum + score, more) }];
+        return [{ item: one.item, k, called: words.every((word) => match(one.parts[0][1], word, loose)), score: scores.reduce((sum, score) => sum + score, more) }];
       })
       // (Of two that match alike, first what has a control on the page.)
-      .sort((a, b) => b.score - a.score || Boolean(b.item.at) - Boolean(a.item.at) || a.k - b.k)
-      .map(({ item }) => item);
+      .sort((a, b) => b.score - a.score || Boolean(b.item.at) - Boolean(a.item.at) || a.k - b.k);
   /** The entries that have some of the words, without those `found`: the most words first; a word that few entries have counts for more, one that is only near another for less. */
   const closeTo = (words, found) => {
     const table = words.map((word) => {
@@ -99,8 +99,11 @@ export function searchOf({ e, rest }) {
   return (query) => {
     const typed = [...new Set(plain(query).split(/[^a-z0-9]+/).filter(Boolean).map((word) => SAME[word] ?? word))];
     const words = typed.some((word) => !SMALL.has(word)) ? typed.filter((word) => !SMALL.has(word)) : typed;
-    if (!words.length) return { found: e, more: rest, loose: false, close: [] };
-    const tried = (loose) => ({ found: among(entries, words, loose), more: among(others, words, loose), loose });
+    if (!words.length) return { found: e, more: rest, loose: false, close: [], elsewhere: false };
+    const tried = (loose) => {
+      const [found, more] = [entries, others].map((all) => among(all, words, loose));
+      return { found: found.map(({ item }) => item), more: more.map(({ item }) => item), loose, elsewhere: !found.length && more.some(({ called }) => called) };
+    };
     let all = tried(false);
     if (!all.found.length && !all.more.length) all = tried(true);
     return { ...all, close: words.length > 1 && all.found.length < FEW ? closeTo(words, all.found) : [] };
@@ -343,12 +346,12 @@ function attach(host) {
     const all = search(query);
     const staged = (entries) => (filter ? entries.filter((entry) => entry.s === filter) : entries);
     const [here, close] = [staged(all.found), staged(all.close)];
-    const others = here.length || close.length ? 0 : all.found.length || all.close.length; // (in another stage)
+    const others = here.length || close.length || all.elsewhere ? 0 : all.found.length || all.close.length; // (in another stage)
     count.textContent = here.length
       ? `${all.loose ? `Nothing found for “${query}” as it is written. Close to it: ` : ""}${methods(here.length)}${filter ? ` in ${STAGES[filter]}` : ""}`
       : others
         ? `Nothing found for “${query}” in ${STAGES[filter]}, but ${methods(others)} in other stages.`
-        : close.length
+        : close.length && !all.elsewhere
           ? `No method${filter ? ` in ${STAGES[filter]}` : ""} has every word of “${query}”. These have some of them:`
           : all.more.length
             ? `No method here is found for “${query}”, but PATworks has:`
@@ -359,21 +362,24 @@ function attach(host) {
       row.append(make("b", {}, entry.t), make("i", {}, entry.at ? "on the page" : "script"), make("span", {}, entry.p));
       return row;
     };
+    const beyond = more.length
+      ? [
+          make(
+            "details",
+            { open: !all.found.length },
+            make("summary", {}, `More of PATworks: not here, or as a plot (${more.length})`),
+            make("dl", {}, ...more.flatMap(({ n, s, r }) => [make("dt", {}, n), make("dd", {}, `${statusText(s)}${r ? `: ${inWords(r)}` : ""}${/[.]$/.test(r ?? "") ? "" : "."}`)])),
+          ),
+        ]
+      : [];
+    const before = here.length ? "Others with some of these words:" : all.elsewhere ? "Methods here with some of these words:" : ""; // (of those in `close`)
     rows.replaceChildren(
+      ...(all.elsewhere ? beyond : []),
       ...(others ? [button("Show them", () => choose(""), { className: "others" })] : []),
       ...here.map(rowOf),
-      ...(here.length && close.length ? [make("p", { className: "count close" }, "Others with some of these words:")] : []),
+      ...(before && close.length ? [make("p", { className: "count close" }, before)] : []),
       ...close.map(rowOf),
-      ...(more.length
-        ? [
-            make(
-              "details",
-              { open: !all.found.length },
-              make("summary", {}, `More of PATworks: not here, or as a plot (${more.length})`),
-              make("dl", {}, ...more.flatMap(({ n, s, r }) => [make("dt", {}, n), make("dd", {}, `${statusText(s)}${r ? `: ${inWords(r)}` : ""}${/[.]$/.test(r ?? "") ? "" : "."}`)])),
-            ),
-          ]
-        : []),
+      ...(all.elsewhere ? [] : beyond),
     );
     found.scrollTop = 0;
   }
@@ -382,7 +388,7 @@ function attach(host) {
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.isComposing) return;
     event.preventDefault();
-    (rows.querySelector("button") ?? dialog).focus({ preventScroll: true });
+    (rows.querySelector("button, summary") ?? dialog).focus({ preventScroll: true });
   });
 
   let listAt = 0; // how far down the list was
