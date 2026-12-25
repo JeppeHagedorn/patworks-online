@@ -63,18 +63,13 @@ export async function pressWhile(page, selector, comes, { x = 15, y = 9, how = "
 
 /**
  * Wait until what stands beside the page in stages has taken over the height of the header (a new one, after a change of
- * size, letters or stage): stages.js measures it a frame later. A person sees nothing of it; a check can be quicker.
+ * size, letters or stage): stages.js measures it a frame later. A person sees nothing of it; a check can be quicker. (A new
+ * size waits for it by itself: page_browser.mjs.)
  */
 export const underHeader = (page) => page.waitForFunction(() => {
   const root = document.documentElement;
   return root.dataset.view !== "stages" || !document.getElementById("stage-nav") || root.style.getPropertyValue("--head") === `${document.querySelector(".masthead").offsetHeight}px`;
 }, null, { timeout: 10000 });
-/** Give the page another size, and wait for that. */
-export async function resized(page, size) {
-  await page.setViewportSize(size);
-  await underHeader(page);
-}
-
 /** Letters 10 % wider than those of this machine, as a style: other fonts wrap at other places. */
 export const WIDE_LETTERS = "* { letter-spacing: 0.06em !important }";
 /** The page as wide as an iPad upright, on its side and beside another app, a phone, and a desktop. */
@@ -95,7 +90,7 @@ export async function movedByResults(page, { changes = CHANGES, widths = WIDTHS,
     for (const wider of [false, true]) {
       const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
       for (const width of wider ? wide : widths) {
-        await resized(page, { width, height: width > 1000 ? 768 : 1024 });
+        await page.setViewportSize({ width, height: width > 1000 ? 768 : 1024 });
         out.set(`${width}${wider ? " wide letters" : ""}`, await page.evaluate(([not, stages]) => {
           const seen = new Map();
           const root = document.documentElement;

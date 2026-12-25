@@ -5,6 +5,7 @@
   "scripts": {
     "build": "./tools/build.sh",
     "check": "node tools/check_wasm.mjs",
+    "check:letters": "export PAGE_FONT=\"${PAGE_FONT:-DejaVu Sans}\"; node tools/check_stages.mjs && node tools/check_page_core.mjs && node tools/check_page_turns.mjs",
     "serve": "python3 -m http.server 8080 --directory web"
   }
 }

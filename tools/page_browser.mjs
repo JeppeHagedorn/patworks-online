@@ -7,14 +7,25 @@
 // Playwright's WebKit on Linux is an engine build of its own: it is not
 // Safari, and says nothing about an iPad's fonts, keyboard, downloads,
 // Files app or memory. What passes there still has to be tried on an iPad.
+//
+//   node tools/check_page_core.mjs --font="DejaVu Sans"
+//   PAGE_FONT="DejaVu Sans" node tools/check_page_core.mjs
+//
+// The page as another machine shows it, whose own font is this one: system-ui,
+// sans-serif and what else --font in style.css names give this installed font,
+// for this browser only. What fits in the font of one machine need not fit in
+// that of another; DejaVu Sans, on many Linux machines, is wider than most.
 
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inStages, openInStages } from "./page_stages.mjs";
+import { underHeader } from "./presses.mjs";
 
 export const root = fileURLToPath(new URL("..", import.meta.url));
 export const web = join(root, "web");
@@ -36,10 +47,45 @@ export function answers(size, ms = 120000) {
   return Promise.race([size, late]).finally(() => clearTimeout(timer));
 }
 
-/** Start the browser asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
+const font = process.argv.find((arg) => arg.startsWith("--font="))?.slice("--font=".length) ?? process.env.PAGE_FONT ?? "";
+const matched = (family) => {
+  try {
+    return execFileSync("fc-match", ["-f", "%{family[0]}", family], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return null; // (no fontconfig)
+  }
+};
+/** The names of the page's own font (--font in style.css), as `system-ui, -apple-system, "Segoe UI", …`. */
+const PAGE_FONTS = /^ *--font: (.*);$/m.exec(readFileSync(join(web, "style.css"), "utf8"))[1];
+
+/** The environment of a browser on a machine whose font is `family`: a fontconfig file of its own, in a folder that goes with this process. */
+function withFont(family) {
+  if (matched(family) !== family) throw new Error(`The font ${JSON.stringify(family)} is not installed here: fontconfig gives ${JSON.stringify(matched(family))}.`);
+  const folder = mkdtempSync(join(tmpdir(), "page-font-"));
+  process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
+  const xml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+  const rules = PAGE_FONTS.split(",").map((name) => name.trim().replaceAll('"', "")).map((name) => `<match target="pattern"><test qual="any" name="family"><string>${xml(name)}</string></test><edit name="family" mode="prepend_first" binding="strong"><string>${xml(family)}</string></edit></match>`);
+  writeFileSync(join(folder, "fonts.conf"), `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n<include>/etc/fonts/fonts.conf</include>\n${rules.join("\n")}\n</fontconfig>\n`);
+  return { ...process.env, FONTCONFIG_FILE: join(folder, "fonts.conf") };
+}
+
+/** Start the browser asked for, with the font asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
 export async function launchBrowser() {
   const playwright = createRequire(import.meta.url)("playwright");
-  const browser = await playwright[browserName].launch();
+  const browser = await playwright[browserName].launch(font ? { env: withFont(font) } : {});
+  if (font) {
+    // Is it what the page's letters are drawn in?
+    const page = await browser.newPage();
+    const widths = await page.evaluate(([own, asked]) => [own, `"${asked}"`].map((family) => {
+      const text = Object.assign(document.createElement("span"), { textContent: "4 Preprocess, 7 Compare: Wellenlänge 1680 nm" });
+      text.style.cssText = `position: absolute; white-space: nowrap; font: 600 40px ${family}`;
+      document.body.append(text);
+      return text.getBoundingClientRect().width;
+    }), [PAGE_FONTS, font]);
+    await page.close();
+    if (widths[0] !== widths[1]) throw new Error(`The page is not in ${font}: a line is ${widths[0]} px wide, and ${widths[1]} in that font.`);
+  }
+  console.log(`     (letters: ${font || matched("system-ui") || "not known"})`);
   if (browserName !== "chromium") console.log(`     (${browserName} ${browser.version()}, as Playwright builds it for ${process.platform}${browserName === "webkit" ? "; not Safari" : ""})`);
   if (inStages) openInStages(browser);
   const newContext = browser.newContext.bind(browser);
@@ -47,7 +93,10 @@ export async function launchBrowser() {
     const context = await newContext(...options);
     context.on("page", (page) => {
       const resize = page.setViewportSize.bind(page);
-      page.setViewportSize = (size) => answers(resize(size));
+      page.setViewportSize = async (size) => {
+        await answers(resize(size));
+        await underHeader(page); // (before the next frame, which no person sees, what stands beside the page would still move)
+      };
     });
     return context;
   };

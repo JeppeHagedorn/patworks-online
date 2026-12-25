@@ -20,7 +20,7 @@
 // The core of the page (numbers, logs, blind mode, files) is checked in stages
 // by check_page_core.mjs --view=stages.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_stages.mjs [--browser=webkit] [--only=<words of a section>]
+//   NODE_PATH=$(npm root -g) node tools/check_stages.mjs [--browser=webkit] [--font="DejaVu Sans"] [--only=<words of a section>]
 //
 // Exits non-zero on any failure.
 
@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { answers, launchBrowser, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
-import { CHANGES, movedByResults, pressWhile, resized, underHeader } from "./presses.mjs";
+import { CHANGES, movedByResults, pressWhile, underHeader, WIDE_LETTERS } from "./presses.mjs";
 import { STAGES as LISTED, emptyStages, listName, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7);
@@ -675,6 +675,27 @@ section("in every stage: widths, heights, dialogs", async () => {
     }
   }
   check("7 widths, 11 stages: nothing scrolls sideways, all that can be pressed is 44 px high, the edges cover nothing", [wrong.length, wrong.slice(0, 12)], [0, []]);
+  // The names in the list, also those of the groups, at every width an iPad gives the page and in wider letters: by the text itself, whatever box it is in.
+  const cut = [];
+  for (const wider of [false, true]) {
+    const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
+    for (const stage of ["data", "model", "validate"]) { // (one of each group that has more than one)
+      await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+      await at(page, stage);
+      for (const width of [320, 360, 375, 390, 430, 507, 600, 601, 639, 678, 694, 744, 768, 820, 834, 900, 901, 1024]) {
+        await page.setViewportSize({ width, height: 900 });
+        cut.push(...(await page.evaluate(() => [...document.querySelectorAll("#stage-nav a")].filter((link) => link.checkVisibility()).flatMap((link) => {
+          const range = document.createRange();
+          range.selectNodeContents((link.querySelector("b") ?? link).firstChild);
+          const [text, box, mark] = [range, link, link.querySelector(".stage-mark")].map((one) => one.getBoundingClientRect());
+          const beside = mark.width && mark.top < text.bottom && innerWidth > 600 ? mark.left : box.right; // (in half a window the mark is in the corner, over the name)
+          return text.width > 10 && text.left >= box.left && text.right <= beside && text.top >= box.top && text.bottom <= box.bottom && box.left >= 0 && box.right <= innerWidth ? [] : [`${range} at ${innerWidth}`];
+        }))).map((words) => (wider ? `${words}, wide letters` : words)));
+      }
+    }
+    await style?.evaluate((node) => node.remove());
+  }
+  check("18 widths, also with wider letters: each name in the list of stages is in its place, and not under its mark", cut, []);
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await page.evaluate(() => (location.hash = "stage=data"));
@@ -694,7 +715,7 @@ section("in every stage: widths, heights, dialogs", async () => {
 });
 
 section("something happens in another stage", async () => {
-  const page = await openedAt("data");
+  const page = await openedAt("data", { late: true }); // (a new size, then a press at once: a slow machine measures the header in between)
   const said = () => page.evaluate(() => {
     const [line, close, bar] = ["file-status", "status-close", "model-bar"].map((id) => document.getElementById(id).getBoundingClientRect());
     const over = document.elementFromPoint(line.x + 20, line.y + line.height / 2)?.id;
@@ -715,7 +736,8 @@ section("something happens in another stage", async () => {
     await page.waitForFunction(() => /none\.json/.test(document.getElementById("file-status").textContent) && "message" in document.documentElement.dataset, null, { timeout: 20000 });
     const now = await said();
     check(`${size.width} x ${size.height}: a file refused is said just above the bar, with a Close; nothing moved, and the stage stays`, [/^none\.json was not opened/.test(now[0]), ...now.slice(1), (await places()) === before, (await where(page))[1]], [true, "file-status", 8, 44, 44, true, true, "data"]);
-    // The end of the page comes out from under it, so that it covers nothing for good.
+    // The end of the page comes out from under it, so that it covers nothing for good. (The page is longer by its height from the next frame on.)
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--said") === `${document.getElementById("file-status").offsetHeight + 8}px`, null, { timeout: 10000 });
     await page.evaluate(() => scrollTo(0, 1e6));
     await page.waitForTimeout(100);
     check("... and the last lines of the page can be scrolled above it", await page.evaluate(() => document.getElementById("footer").getBoundingClientRect().bottom <= document.getElementById("file-status").getBoundingClientRect().top), true);
@@ -1072,7 +1094,7 @@ section("a message, and the red words of a split", async () => {
   await page.waitForFunction(() => document.getElementById("split-replace") && !document.getElementById("split-replace").disabled, null, { timeout: 30000 });
   await click(page, "split-replace");
   for (const size of SIZES) {
-    await resized(page, size);
+    await page.setViewportSize(size);
     await page.evaluate(() => document.getElementById("split-preview").scrollIntoView({ block: "center" }));
     const place = () => page.evaluate(() => [scrollY, ...["split-preview", "split-see", "split-solver"].map((id) => document.getElementById(id).getBoundingClientRect().y)].join());
     const seen = () => page.evaluate(() => getComputedStyle(document.getElementById("split-see")).visibility);
@@ -1249,12 +1271,24 @@ section("a reason stays as it was typed", async () => {
 section("a tap on Exclude beside Drag moves nothing", async () => {
   for (const query of ["/", "/#stage=model"]) {
     const page = await opened(query);
+    // In no font: the choice made is no wider than the others.
+    const wide = await page.evaluate(() => [...document.querySelectorAll(".segmented")].flatMap((row) => {
+      const widths = () => [...row.querySelectorAll("label")].map((label) => label.getBoundingClientRect().width).join();
+      const boxes = [...row.querySelectorAll("input")];
+      const was = boxes.find((box) => box.checked);
+      const seen = boxes.map((box) => ((box.checked = true), widths()));
+      if (was) was.checked = true;
+      return new Set(seen).size === 1 ? [] : [row.textContent.trim().replace(/\s+/g, " ")];
+    }));
+    check(`${query === "/" ? "one page" : "in stages"}: a row of choices is as wide whichever is chosen`, wide, []);
     const tried = [];
+    const moved = [];
     for (const own of [false, true]) {
       if (own) await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
       if (own && query !== "/") (await page.evaluate(() => (location.hash = "stage=model")), await at(page, "model"));
-      for (const size of SIZES) {
-        await resized(page, size);
+      // (Upright and on its side; beer also as wide as the other iPads and half a window.)
+      for (const size of [...SIZES, ...(own ? [] : [507, 639, 694, 744, 820, 834, 1180, 1194, 1366].map((width) => ({ width, height: width > 1000 ? 768 : 1024 })))]) {
+        await page.setViewportSize(size);
         const place = () => page.evaluate(() => ["drag-mode", "chart-spectra"].map((id) => document.getElementById(id).getBoundingClientRect().y + scrollY).join());
         const was = await place();
         const seen = [];
@@ -1263,18 +1297,79 @@ section("a tap on Exclude beside Drag moves nothing", async () => {
           await idle(page);
           seen.push((await place()) === was);
         }
-        tried.push(seen.every(Boolean));
+        if (SIZES.includes(size)) tried.push(seen.every(Boolean));
+        else if (!seen.every(Boolean)) moved.push(size.width);
       }
     }
     check(`${query === "/" ? "one page" : "in stages"}: beer and spectra of one's own, 1024 x 768 and 768 x 1024`, tried, [true, true, true, true]);
+    check("... beer at nine other widths", moved, []);
     await page.context().close();
   }
+});
+
+const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
+section("one run shows every failure, and only one without any is published", () => {
+  // The workflow played through, with GitHub's rules: an `if` without a status function also asks for success(): of every step before
+  // it, or of every job needed and those these need, where skipped is none. A job has its outputs also when it failed.
+  const text = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").replace(/^\s*#.*\n/gm, "");
+  const key = (block, indent, name) => new RegExp(`^ {${indent}}${name}: (.*?)(?: #.*)?$`, "m").exec(block)?.[1];
+  const jobs = new Map(text.slice(text.indexOf("\njobs:\n") + 7).split(/^ {2}(?=[\w-]+:$)/m).filter((block) => block.trim()).map((block) => {
+    const [head, steps] = block.split(/^ {4}steps:\n/m);
+    return [/^[\w-]+/.exec(block)[0], {
+      needs: (key(head, 4, "needs") ?? "").replace(/[[\]]/g, "").split(",").map((name) => name.trim()).filter(Boolean),
+      when: key(head, 4, "if"),
+      outputs: [...(/^ {4}outputs:\n((?: {6}.*\n)+)/m.exec(head)?.[1] ?? "").matchAll(/^ {6}([\w-]+): \$\{\{ (.*?) \}\}/gm)].map(([, name, of]) => [name, of]),
+      steps: steps.split(/^ {6}- /m).slice(1).map((step) => `${" ".repeat(8)}${step}`).map((step) => ({ id: key(step, 8, "id"), when: key(step, 8, "if"), title: /node (tools\/check_\w+\.mjs.*)$/m.exec(step)?.[1] ?? key(step, 8, "name") ?? key(step, 8, "uses") })),
+    }];
+  }));
+  const holds = (when, success, cancelled, values) => {
+    const rule = (when ?? "success()").replace(/^\$\{\{ (.*) \}\}$/, "$1");
+    const names = { success: () => success, failure: () => !success && !cancelled, always: () => true, cancelled: () => cancelled, github: { event_name: "push", ref: "refs/heads/main" }, ...values };
+    const said = Boolean(new Function(...Object.keys(names), `return (${rule.replace(/needs\.([\w-]+)/g, 'needs["$1"]')});`)(...Object.values(names)));
+    return said && (/\b(success|failure|always|cancelled)\(\)/.test(rule) || success);
+  };
+  /** What runs, and how it ends, when these steps fail ("job: title"), or when the run is cancelled at one of them. */
+  const played = (failing, cancelledAt = null) => {
+    const [ran, results] = [[], {}];
+    let cancelled = false;
+    const all = (name) => jobs.get(name).needs.flatMap((one) => [one, ...all(one)]);
+    for (const [name, job] of jobs) {
+      if (!holds(job.when, all(name).every((one) => results[one].result === "success"), cancelled, { needs: results })) {
+        results[name] = { result: "skipped", outputs: {} };
+        continue;
+      }
+      let fine = true;
+      const steps = Object.fromEntries(job.steps.filter(({ id }) => id).map(({ id }) => [id, { outcome: "skipped" }]));
+      for (const step of job.steps) {
+        const here = `${name}: ${step.title}`;
+        if (!holds(step.when, fine && !cancelled, cancelled, { steps, needs: results })) continue;
+        ran.push(here);
+        if (here === cancelledAt) cancelled = true;
+        const ends = failing.includes(here) || here === cancelledAt ? "failure" : "success";
+        if (ends === "failure") fine = false;
+        if (step.id) steps[step.id].outcome = ends;
+      }
+      results[name] = { result: fine ? "success" : cancelled ? "cancelled" : "failure", outputs: Object.fromEntries(job.outputs.map(([output, of]) => [output, new Function("steps", `return ${of};`)(steps)])) };
+    }
+    return { ran, results };
+  };
+  const everything = [...jobs].flatMap(([name, { steps }]) => steps.map(({ title }) => `${name}: ${title}`));
+  const published = ({ ran }) => ran.filter((step) => /^deploy: |upload-pages-artifact/.test(step));
+  const good = played([]);
+  check("nothing fails: every step of every job runs, and the page is published", [everything.length > 90, everything.filter((step) => !good.ran.includes(step)), published(good).length], [true, [], everything.filter((step) => /^deploy: |upload-pages-artifact/.test(step)).length]);
+  const holdUp = everything.filter((step) => /^(test|webkit[\w-]*): /.test(step) && !/upload-pages-artifact/.test(step));
+  check(`any of the ${holdUp.length} steps of the four jobs before it fails: nothing is published`, [holdUp.length > 80, jobs.get("deploy").needs, holdUp.filter((step) => played([step]).results.deploy.result !== "skipped")], [true, ["test", "webkit", "webkit-turns", "webkit-stages"], []]);
+  check("... and when the run is cancelled at one of them, nor does another job begin", holdUp.filter((step) => { const { ran, results } = played([], step); return results.deploy.result !== "skipped" || (step.startsWith("test: ") && ran.some((other) => !other.startsWith("test: "))); }), []);
+  const inPages = everything.filter((step) => suites.some((file) => step.includes(`tools/${file}`)));
+  check(`one of the ${inPages.length} steps with a page suite fails, or all: the others run all the same, in Chromium and in WebKit`, [inPages.length > 20, inPages.filter((step) => inPages.some((other) => !played([step]).ran.includes(other))), inPages.filter((step) => !played(inPages).ran.includes(step))], [true, [], []]);
+  check("... but not the upload of what is published, when the suite is one in Chromium", inPages.filter((step) => step.startsWith("test: ") && published(played([step])).length), []);
+  const build = "test: Build the WebAssembly module";
+  check("without a build no page suite runs, and no job in WebKit", [holdUp.includes(build), played([build]).ran.filter((step) => inPages.includes(step) || !step.startsWith("test: "))], [true, []]);
 });
 
 section("a suite whose browser stops answering ends", async () => {
   // In the workflow: each command that starts a browser has a step, and so a limit, of its own.
   const steps = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").split(/^ +- (?=name:|uses:)/m);
-  const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
   const runs = steps.map((step) => ({ limit: Number(/^ +timeout-minutes: (\d+)/m.exec(step)?.[1] ?? 0), of: [...step.matchAll(/node tools\/(check_\w+\.mjs)/g)].map(([, file]) => file).filter((file) => suites.includes(file)) })).filter(({ of }) => of.length);
   check(`the workflow runs all ${suites.length} page suites, one to a step, each with a limit`, [suites.filter((file) => !runs.some(({ of }) => of.includes(file))), runs.filter(({ limit, of }) => !limit || of.length > 1).map(({ of }) => of.join())], [[], []]);
   // In WebKit, where they are slowest: twice what each took at most in eight runs of 24 December 2026, in seconds; and a job has the time of all its steps.

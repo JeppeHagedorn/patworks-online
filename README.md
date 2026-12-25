@@ -53,7 +53,9 @@ data from the public PATworks repository. Another runs the core of the page
 in Playwright's WebKit, one more what crosses on the page (a press and a
 result, a lock and a fit) and what a locked study opens with, and a last one
 the page in stages. Publishing waits
-for these three as well, but not for the glucose check. Each page suite has a time limit
+for these three as well, but not for the glucose check. A page suite that fails stops
+none of the others, here or in WebKit, so that one run shows all there is to
+mend. Each page suite has a time limit
 of its own, as now and then the browser stops answering; the job then fails and is run
 again by hand (*Re-run failed jobs*), never by itself. WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
@@ -8047,7 +8049,11 @@ node tools/check_glucose.mjs
   `PAGE_BROWSER`) runs it in another of Playwright's browsers;
   `check_page`, `check_monitor_page`, `check_recipes` and
   `check_saved_analyses` take the same choice, but only the last has been run
-  outside Chromium (in WebKit, by CI).
+  outside Chromium (in WebKit, by CI). Every page suite takes `--font="DejaVu Sans"`
+  (or `PAGE_FONT`): the page in the letters of a machine whose own font is that
+  one, by a fontconfig file for this browser only. What fits in one font need
+  not fit in another; `npm run check:letters` runs the stages, the core and the
+  crossing presses in DejaVu Sans, which is wider than most (CI's machine has it).
 - `tools/check_gaps_page.mjs` opens in the page what it cannot take, or takes
   only with a word about it: a saved analysis of a format later than 4, and a
   file whose test set is hidden with other columns chosen (the records of those

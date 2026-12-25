@@ -26,7 +26,7 @@ import * as pw from "../web/patworks.js";
 import { launchBrowser, servePage } from "./page_browser.mjs";
 import { synthetic } from "./page_fixtures.mjs";
 import { inStages, onScreen } from "./page_stages.mjs";
-import { movedByResults, resized } from "./presses.mjs";
+import { movedByResults } from "./presses.mjs";
 import { applySplitCard, idle } from "./saved_analyses.mjs";
 import { STAGES } from "../web/stages.js";
 
@@ -842,7 +842,7 @@ section("the texts where they stand", async () => {
   const file = "made-up-spectra-of-the-second-instrument-2026-12-24.csv";
   for (const size of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
     const of = `${size.width}x${size.height}`;
-    await resized(page, size);
+    await page.setViewportSize(size);
     await onScreen(page, "#lede");
     await page.setInputFiles("#spectra-open", asFile(worst, file));
     await page.waitForSelector("#ask[open]", { timeout: 60000 });
