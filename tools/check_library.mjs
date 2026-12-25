@@ -313,13 +313,19 @@ async function valueFaults(name, js, code, options, given) {
   const count = { choices: 0, limits: 0 };
   if (!options.some(({ c, low }) => c || low)) return { ...count, faults };
   const ask = asker(pw, js, code, given);
-  for (const { n, c, low } of options) {
-    // What the engine says of a value, alone or as a list of one ("one per view", "one or two").
+  for (const { n, c, low, d } of options) {
+    // What the engine says of a value, alone or as a list of one ("one per view", "one or two"),
+    // or as a list as long as the default where that is one (BEADS: three weights).
     const wrong = async (value) => {
       const told = await ask({ [n]: value });
       if (told === null || !about(told, n)) return {};
       const listed = await ask({ [n]: [value] });
-      return listed === null || !about(listed, n) ? {} : toldBy([told]);
+      if (listed === null || !about(listed, n)) return {};
+      if (Array.isArray(d) && d.length > 1) {
+        const filled = await ask({ [n]: d.map(() => value) });
+        if (filled === null || !about(filled, n)) return {};
+      }
+      return toldBy([told]);
     };
     if (c) {
       count.choices++;

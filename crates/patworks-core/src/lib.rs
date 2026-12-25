@@ -59,6 +59,7 @@
 //! | [`paired_comparison`] | `+metrics/pairedModelComparison.m` (summaries, cluster bootstrap) |
 //! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
+//! | [`background_fit`], [`beads`], [`vsn`] | `+preprocessing/{BackgroundFit,BEADS,VSN}.m`, `+internal/beads{PCG,Filter}.m`, `+internal/*VariableSorting.m`, steps of [`smoothers`] |
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
 //! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
 //! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
@@ -100,9 +101,11 @@ pub mod acquisition;
 pub mod agreement;
 pub mod align;
 pub mod augment;
+pub mod background_fit;
 pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;
+pub mod beads;
 pub mod bias_correction;
 pub mod bootstrap;
 pub mod challenge;
@@ -200,6 +203,7 @@ pub mod transfer_projection;
 pub mod uncertainty_propagation;
 pub mod variable_selection;
 pub mod variogram;
+pub mod vsn;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};

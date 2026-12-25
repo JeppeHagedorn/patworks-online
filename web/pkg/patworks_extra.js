@@ -2728,6 +2728,16 @@ export function fitVariableSelector(step_json, x, y, rows, cols, groups) {
 }
 
 /**
+ * Spectra that have gone through a baseline or smoother step so far, for the
+ * checks: a leading one is applied once per validation, not once per fold.
+ * @returns {number}
+ */
+export function rowsSmoothed() {
+    const ret = wasm.rowsSmoothed();
+    return ret >>> 0;
+}
+
+/**
  * `[score, pooled, mean, fold scores...]` of out-of-fold predictions with
  * a named metric (`search::cv_score`); `aggregation` "pooled" or
  * "mean-fold"; empty `weights` for none.
@@ -8759,7 +8769,7 @@ export class NormalizationReport {
         }
     }
     /**
-     * CenteredVectorNormalizer's amplitude and scaled spread (empty otherwise).
+     * CenteredVectorNormalizer's and VSN's amplitude and scaled spread (empty otherwise).
      * @returns {Float64Array}
      */
     get amplitude() {

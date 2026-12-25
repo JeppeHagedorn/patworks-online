@@ -202,7 +202,7 @@ const SCREENED = {
   // The smoothers and EISC with given spectra: numbers of fitStep, which check_smoothers holds against NumPy.
   const SMOOTHERS = [
     pw.splineBaseline(), pw.imodpolyBaseline(), pw.snipBaseline(), pw.topHatBaseline(), pw.gaussianSmoother({ sigma: 15 }), pw.lowessSmoother({ span: 0.3 }), pw.psplineSmoother({ numKnots: 12 }),
-    pw.modifiedSincFilter({ window: 9 }), pw.waveletDenoiser(), pw.simcaDerivative(), pw.eisc({ constituentSpectra: pure }),
+    pw.modifiedSincFilter({ window: 9 }), pw.waveletDenoiser(), pw.simcaDerivative(), pw.eisc({ constituentSpectra: pure }), pw.backgroundFit({ background: pure[0] }), pw.beads({ cutoff: 0.05, maxIterations: 5 }), pw.vsn({ numCouples: 20, numIterations: 30 }),
   ];
   const differ = [];
   for (const step of SMOOTHERS) {

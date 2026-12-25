@@ -90,7 +90,9 @@ async function withoutCounts(wasm, study, settings, { model, cal, included, temp
   // Every fold's predictions pass by here: what the classes were decided from is not kept by pw.crossValidate.
   // (crossValidate works on copies of what it is given, but keeps a template with a fit() of its own.)
   const position = new Map(cal.ids.map((id, i) => [id, i]));
-  const watched = Object.create(template, {
+  // (withSteps: the same for the steps that are left once pw.crossValidate has applied the leading ones to all rows.)
+  const watch = (template) => Object.create(template, {
+    withSteps: { value: (steps) => watch(pw.pipeline(...steps)) },
     fit: {
       value: async (rows) => {
         const fitted = await template.fit(rows);
@@ -110,7 +112,7 @@ async function withoutCounts(wasm, study, settings, { model, cal, included, temp
       },
     },
   });
-  const cv = await pw.crossValidate(classifies ? watched : template, cal, { foldIds });
+  const cv = await pw.crossValidate(classifies ? watch(template) : template, cal, { foldIds });
   const fitted = await template.fit(cal);
   try {
     const rowsOf = (part, role, rows) => datasetOf(study, part, role, rows, window, null);

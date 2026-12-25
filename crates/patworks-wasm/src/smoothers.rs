@@ -8,6 +8,13 @@ use patworks_core::json::Value;
 use patworks_core::smoothers::{FittedSmoother, Smoother};
 use wasm_bindgen::prelude::*;
 
+/// Spectra that have gone through a baseline or smoother step so far, for the
+/// checks: a leading one is applied once per validation, not once per fold.
+#[wasm_bindgen(js_name = rowsSmoothed)]
+pub fn rows_smoothed() -> usize {
+    patworks_core::smoothers::rows_smoothed()
+}
+
 /// One fitted step of the smoothers group.
 #[wasm_bindgen]
 pub struct SmootherFit {

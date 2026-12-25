@@ -2161,3 +2161,77 @@ print(`read variance ${dark.readVariance.toFixed(2)} +- ${dark.readVarianceSE.to
 print(`gain ${light.gain.toFixed(3)} +- ${light.gainSE.toFixed(3)} counts per electron (true 2); warnings: ${light.warnings.length}`);
 // Then: const fix = await pw.removeCosmicRays(scans, { groups, noiseModel: light });
 ```
+
+## A measured background: glass in front of the sample
+
+`pw.backgroundFit` takes a measured spectrum of the glass, the container or the solvent and finds how much of it is in each scan, beside a smooth baseline. It is a step like any other: `pw.pipeline(pw.backgroundFit({ background: glass }), pw.snv(), pw.pls({ components: 3 }))`, and `background` can be a dataset with the scan of the empty vial. The scans are made up, because beer has no glass scan. The amounts come out about 0.04 too low: the glass spectrum is broad, and the baseline takes a part of it. What is left of the peak is what counts for a model. `background` must have one value for each variable that reaches the step.
+
+<!-- expect: amount of glass found: 0\.37, 0\.77, 1\.16, 1\.55 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Glass in front of the sample: how much of its spectrum is in each scan?
+const p = 400, axis = Float64Array.from({ length: p }, (_, j) => -1 + (2 * j) / (p - 1));
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const glass = Array.from(axis, (x) => Math.exp(-(((x + 0.2) / 0.5) ** 2)) + 0.3 * Math.exp(-(((x - 0.5) / 0.15) ** 2)));
+const amounts = [0.4, 0.8, 1.2, 1.6];
+const X = Float64Array.from({ length: 4 * p }, (_, k) => {
+  const i = Math.floor(k / p), x = axis[k % p];
+  return (1 + 0.1 * i) * Math.exp(-(((x - 0.3) / 0.02) ** 2)) + amounts[i] * glass[k % p] + 0.1 + 0.05 * x + 0.005 * noise(k);
+});
+const spectra = new pw.Dataset({ name: "behind glass", axis, axisName: "shift", axisUnit: "", responseName: "", responseUnit: "", X, y: Float64Array.from([1, 1.1, 1.2, 1.3]), ids: ["1", "2", "3", "4"], roles: Array(4).fill("calibration"), sourceRows: [0, 1, 2, 3], source: {} });
+const step = await pw.fitStep(pw.backgroundFit({ background: glass, order: 2 }), spectra);
+const { scale } = await step.details(spectra);
+print(`amount of glass found: ${scale.map((s) => s[0].toFixed(2)).join(", ")} (put in: ${amounts.join(", ")})`);
+const clean = await step.transform(spectra);
+plot.line({ x: Array.from(axis), ys: [Array.from(X.subarray(0, p)), Array.from(clean.X.subarray(0, p))], names: ["measured", "glass and baseline removed"], xLabel: "shift", title: "Scan 1" });
+```
+
+## BEADS: the weights are in the units of the data
+
+`pw.beads` divides a spectrum into a smooth baseline, sharp peaks and noise. Its three weights (`lambdas`) are compared with the spectra themselves. The defaults suit peaks of a height of about 10; on a peak of 1 they take a part of it, and on counts they are far too small and background stays. About 0.04, 0.4 and 0.32 times the height of the spectra is a good start. `pw.fitStep(...).warnings` says when the first weight is too small; a pipeline does not. Nothing says when the weights are too large: if you divide the spectra by their height, take `[0.04, 0.4, 0.32]` too, not the defaults or the weights of the counts. With `filterOrder: 2`, a very low `cutoff` or counts, take `solver: "pcg"`.
+
+<!-- expect: weights 0\.4, 4, 3\.2: peak top 0\.842 of 1 -->
+<!-- expect: weights 0\.04, 0\.4, 0\.32: peak top 0\.950 of 1 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// BEADS on a peak of height 1. Its weights are in the units of the data: too large and the peak goes with the background.
+const p = 800, axis = Float64Array.from({ length: p }, (_, j) => j);
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const X = axis.map((i) => Math.exp(-(((i - 250) / 5) ** 2)) + 0.7 * Math.exp(-(((i - 520) / 8) ** 2)) + 0.6 + 0.5 * Math.sin((Math.PI * i) / 800) + 0.01 * noise(i));
+const one = new pw.Dataset({ name: "one spectrum", axis, axisName: "channel", axisUnit: "", responseName: "", responseUnit: "", X, y: Float64Array.of(NaN), ids: ["1"], roles: ["calibration"], sourceRows: [0], source: {} });
+for (const lambdas of [[0.4, 4, 3.2], [0.04, 0.4, 0.32]]) {
+  const step = await pw.fitStep(pw.beads({ lambdas }), one);
+  const clean = await step.transform(one);
+  print(`weights ${lambdas.join(", ")}: peak top ${clean.X[250].toFixed(3)} of 1`);
+}
+```
+
+## VSN: scatter correction that leaves the bands of the chemistry out
+
+`pw.vsn` is an SNV that first finds which variables carry only gain and offset. A band that changes with the chemistry then no longer shifts the whole spectrum. It learns from the calibration spectra, so a pipeline fits it again in every fold, and it draws at random: on noisy spectra try a second `seed`, and raise `numCouples` if the result changes. `pw.fitStep(...).properties.Weights` shows which variables count.
+
+<!-- expect: weight in the band 0\.000, elsewhere 1\.000 -->
+<!-- expect: band height against chemistry: r = 0\.6300 raw, 1\.0000 after VSN -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Eight spectra with their own gain and offset; one band carries the chemistry. VSN finds the variables to leave out of the correction.
+const p = 60, axis = Float64Array.from({ length: p }, (_, j) => j);
+const chemistry = [0.1, 0.5, 0.3, 0.7, 0.2, 0.6, 0.4, 0.8];
+const X = Float64Array.from({ length: 8 * p }, (_, k) => {
+  const i = Math.floor(k / p), j = k % p;
+  return (0.8 + 0.1 * i) * (1 + 0.5 * Math.cos(j / 8) + 0.01 * j + 0.2 * chemistry[i] * Math.exp(-(((j - 45) / 3) ** 2))) + 0.05 * i;
+});
+const spectra = new pw.Dataset({ name: "gain and offset", axis, axisName: "variable", axisUnit: "", responseName: "chemistry", responseUnit: "", X, y: Float64Array.from(chemistry), ids: chemistry.map((_, i) => String(i + 1)), roles: Array(8).fill("calibration"), sourceRows: chemistry.map((_, i) => i), source: {} });
+const step = await pw.fitStep(pw.vsn(), spectra);
+const w = step.properties.Weights;
+const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
+const r = (a, b) => { const x = mean(a), y = mean(b); return a.reduce((s, v, i) => s + (v - x) * (b[i] - y), 0) / Math.sqrt(a.reduce((s, v) => s + (v - x) ** 2, 0) * b.reduce((s, v) => s + (v - y) ** 2, 0)); };
+const at45 = (M) => chemistry.map((_, i) => M[i * p + 45]);
+print(`weight in the band ${mean(w.slice(43, 48)).toFixed(3)}, elsewhere ${mean(w.slice(0, 30)).toFixed(3)}`);
+print(`band height against chemistry: r = ${r(at45(X), chemistry).toFixed(4)} raw, ${r(at45((await step.transform(spectra)).X), chemistry).toFixed(4)} after VSN`);
+```

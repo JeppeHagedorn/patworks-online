@@ -10,7 +10,8 @@ use patworks_core::fitted_scalers::{
 };
 use patworks_core::json::Value;
 use patworks_core::pipeline::Preprocessing;
-use patworks_core::preprocess::normalization::{report_for_steps, Report};
+use patworks_core::preprocess::normalization::{report_after, report_for_steps, Report, Reported};
+use patworks_core::smoothers::{step_name, Smoother};
 use wasm_bindgen::prelude::*;
 
 fn parse(text: &str) -> Result<Value, JsError> {
@@ -50,18 +51,36 @@ impl NormalizationReport {
         low: f64,
         high: f64,
     ) -> Result<NormalizationReport, JsError> {
-        let steps = Preprocessing::from_json(&parse(steps_json)?).map_err(js_error)?;
         let calibration = matrix_of(calibration, calibration_rows, cols)?;
         let x = matrix_of(x, rows, cols)?;
-        let (report, axis, kept) = report_for_steps(
-            &steps,
-            &calibration,
-            axis_of(calibration_axis),
-            whole("step", step, 0)?,
-            &x,
-            axis_of(axis),
-            [low, high],
-        )
+        let step = whole("step", step, 0)?;
+        let mut steps = parse(steps_json)?;
+        let vsn = match &mut steps {
+            Value::Array(items) if items.get(step).and_then(step_name) == Some("VSN") => {
+                let vsn = Smoother::from_json(&items[step]).map_err(js_error)?;
+                items.truncate(step);
+                Some(vsn)
+            }
+            _ => None,
+        };
+        let steps = Preprocessing::from_json(&steps).map_err(js_error)?;
+        let (own_axis, axis) = (axis_of(calibration_axis), axis_of(axis));
+        let limits = [low, high];
+        let (report, axis, kept) = match &vsn {
+            Some(Smoother::Vsn(vsn)) => {
+                let reported = Reported::Vsn(vsn);
+                report_after(
+                    &steps.steps,
+                    reported,
+                    &calibration,
+                    own_axis,
+                    &x,
+                    axis,
+                    limits,
+                )
+            }
+            _ => report_for_steps(&steps, &calibration, own_axis, step, &x, axis, limits),
+        }
         .map_err(js_error)?;
         Ok(NormalizationReport { report, axis, kept })
     }
@@ -88,7 +107,7 @@ impl NormalizationReport {
         self.report.y.data.clone()
     }
 
-    /// CenteredVectorNormalizer's amplitude and scaled spread (empty otherwise).
+    /// CenteredVectorNormalizer's and VSN's amplitude and scaled spread (empty otherwise).
     #[wasm_bindgen(getter)]
     pub fn amplitude(&self) -> Vec<f64> {
         self.report.amplitude.clone().unwrap_or_default()

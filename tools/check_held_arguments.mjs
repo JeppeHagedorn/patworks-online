@@ -230,6 +230,14 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("challengeModel()", async (fresh) => [await fitted(fresh), scans(fresh), "noise", [0, 0.01], { limit: 1, seed: 3, y: Float64Array.from(source.y), calibration: scans(fresh) }], (fresh) => fresh.challengeModel);
   await first("compareChallenges()", async () => [...structuredClone(await Promise.all([plain, model].map((one) => pw.challengeModel(one, study(), "offset", [0, 0.01], { limit: 1 })))), { names: ["PLS", "SNV + PLS"] }], (fresh) => fresh.compareChallenges);
   await first("assessSpectralPrecision()", () => [structuredClone(nested.X), structuredClone(nested.study), { scansPerResult: [4], numSimulations: 0, model: [2, -1] }], (fresh) => fresh.assessSpectralPrecision);
+  const predictions = (fresh, e) => ({ ids: scans(fresh).ids, values: Float64Array.from(source.y, (v, i) => v + e * (i % 3)) });
+  await first("pairedModelComparison()", (fresh) => [scans(fresh), predictions(fresh, 0.1), predictions(fresh, 0.2), { modelNames: ["A", "B"] }], (fresh) => fresh.pairedModelComparison);
+  const labels = (shift) => study().ids.map((id, i) => ({ sampleId: id, observed: i % 2 ? "b" : "a", predicted: (i + shift) % 3 ? "a" : "b" }));
+  await first("pairedClassifierComparison()", () => [labels(0), labels(1), { modelNames: ["A", "B"] }], (fresh) => fresh.pairedClassifierComparison);
+  await first("propagateSpectralUncertainty()", async (fresh) => [await fitted(fresh), scans(fresh), { noiseSD: Array(source.axis.length).fill(0.01), numSimulations: 20 }], (fresh) => fresh.propagateSpectralUncertainty);
+  await first("mccvOutlierMap()", (fresh) => [1, scans(fresh), { numResamples: 20 }], (fresh) => fresh.mccvOutlierMap);
+  await first("detectionPerformance()", () => [source.y.map((_, i) => i % 2), Float64Array.from(source.y, (v, i) => v + 2 * (i % 2)), { cohort: source.y.map(() => "calibration") }], (fresh) => fresh.detectionPerformance);
+  await first("spectralDistance()", (fresh) => [scans(fresh), scans(fresh), { method: "mahalanobis", calibration: scans(fresh), regularization: 0.1 }], (fresh) => fresh.spectralDistance);
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {

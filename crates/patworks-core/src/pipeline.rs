@@ -96,6 +96,17 @@ fn check_output(input: &Mat, x: &Mat, fitted: &Fitted) -> Result<()> {
     Ok(())
 }
 
+/// The axis of `x`, if any, has one value per column.
+pub(crate) fn check_axis(x: &Mat, axis: Option<&[f64]>) -> Result<()> {
+    if axis.is_some_and(|a| a.len() != x.cols) {
+        return Err(Error::new(
+            "patworks:preprocessing:InvalidAxis",
+            "The axis must have one value per variable.",
+        ));
+    }
+    Ok(())
+}
+
 impl Preprocessing {
     pub fn new(steps: Vec<Step>) -> Self {
         Preprocessing { steps }
@@ -138,14 +149,7 @@ impl Preprocessing {
         axis: Option<&[f64]>,
         first_criteria: Option<(&Mat, &[usize])>,
     ) -> Result<(FittedPreprocessing, Mat)> {
-        if let Some(a) = axis {
-            if a.len() != x.cols {
-                return Err(Error::new(
-                    "patworks:preprocessing:InvalidAxis",
-                    "The axis must have one value per variable.",
-                ));
-            }
-        }
+        check_axis(x, axis)?;
         // The input is borrowed until the first step makes a new matrix.
         let mut owned: Option<Mat> = None;
         let mut kept: Vec<usize> = (0..x.cols).collect();

@@ -34,15 +34,13 @@ use crate::agreement::{moments, Parts};
 use crate::class_metrics::Labels;
 use crate::cv::CvModel;
 use crate::error::{Error, Result};
-use crate::layout::State;
 use crate::matrix::Mat;
 use crate::metrics;
-use crate::pipeline::{remap_row, Preprocessing};
+use crate::pipeline::remap_row;
 use crate::pls2::Pls2Options;
 use crate::plsda::{validate_labels, Plsda};
-use crate::preprocess::Step;
 use crate::search::Folds;
-use crate::supervised_pipeline::{no_responses, Chain, ChainItem};
+use crate::supervised_pipeline::{no_responses, Chain, Leading};
 
 /// The statistics of one pipeline and count.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,45 +115,6 @@ pub struct ClassPipelineOutcome {
     pub counts: Vec<ClassCountOutcome>,
 }
 
-/// Row-wise prefixes applied so far (longest common beginning reused).
-#[derive(Default)]
-struct Prefixes {
-    steps: Vec<Step>,
-    outputs: Vec<(Mat, State)>,
-}
-
-impl Prefixes {
-    fn apply(&mut self, x: &Mat, axis: Option<&[f64]>, prefix: &[Step]) -> Result<(Mat, State)> {
-        let common = self
-            .steps
-            .iter()
-            .zip(prefix)
-            .take_while(|(a, b)| a == b)
-            .count();
-        self.steps.truncate(common);
-        self.outputs.truncate(common);
-        for step in &prefix[common..] {
-            let start;
-            let (input, state) = match self.outputs.last() {
-                Some((m, s)) => (m, s),
-                None => {
-                    start = State::input(x.cols, axis);
-                    (x, &start)
-                }
-            };
-            let (fit, output) = Preprocessing::new(vec![step.clone()])
-                .fit_transform(input, state.layout.axis.as_deref())?;
-            let state = state.after_steps(&fit);
-            self.steps.push(step.clone());
-            self.outputs.push((output, state));
-        }
-        Ok(match self.outputs.last() {
-            Some(output) => output.clone(),
-            None => (x.clone(), State::input(x.cols, axis)),
-        })
-    }
-}
-
 /// What the models are fitted to.
 enum Task {
     Regression {
@@ -199,7 +158,7 @@ pub struct Screen {
     groups: Option<Vec<usize>>,
     task: Task,
     next: usize,
-    prefixes: Prefixes,
+    prefixes: Leading,
 }
 
 fn chain_error(error: Error) -> Error {
@@ -429,7 +388,7 @@ impl Screen {
             groups: None,
             task,
             next: 0,
-            prefixes: Prefixes::default(),
+            prefixes: Leading::default(),
         })
     }
 
@@ -525,21 +484,11 @@ impl Screen {
 
     /// Fit the chain of pipeline `k` on all rows and on every training set.
     fn prepare(&mut self, k: usize) -> Result<Prepared> {
-        let mut rest = self.pipelines[k].clone();
-        let mut prefix: Vec<Step> = Vec::new();
-        if let Some(ChainItem::Steps(first)) = rest.items.first_mut() {
-            let split = first.rowwise_prefix();
-            prefix = first.steps[..split].to_vec();
-            first.steps.drain(..split);
-            if first.steps.is_empty() {
-                rest.items.remove(0);
-            }
-        }
-        // The state holds the cuts of the prefix too, so that a later filter's
-        // nuisance spectra are cut as in a cross-validation.
-        let (xp, state) = self
-            .prefixes
-            .apply(&self.x, self.axis.as_deref(), &prefix)?;
+        // The state holds the cuts of the leading steps too, so that a later
+        // filter's nuisance spectra are cut as in a cross-validation.
+        let (xp, state, rest) =
+            self.prefixes
+                .apply(&self.pipelines[k], &self.x, self.axis.as_deref())?;
         let y = match &self.task {
             Task::Regression { y, .. } => Some(y.as_slice()),
             Task::Classes { .. } => None,

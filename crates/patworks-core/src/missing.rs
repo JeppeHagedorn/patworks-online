@@ -170,7 +170,7 @@ pub fn pinv(a: &Mat) -> Mat {
 
 /// The 1-norm reciprocal condition of the k x k upper triangular R (by
 /// rows); 0 when R is singular.
-fn rcond_upper(r: &[f64], k: usize) -> f64 {
+pub(crate) fn rcond_upper(r: &[f64], k: usize) -> f64 {
     if k == 0 {
         return f64::INFINITY;
     }

@@ -1036,21 +1036,29 @@ section("With the main line's selectors, filters, smoothers, regressors and clas
   }
 }
 
-section("The file of challenges and spectral precision");
+section("The file of the studies");
 check("web/validation-studies.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("validation-studies.js"), [...atStart()].join(", "));
 {
   const said = await without("validation-studies.js", async (away) => {
     const rows = new away.Dataset({ ...test });
     const model = await away.pipeline(away.pls({ components: 1 })).fit(rows);
-    return Promise.all([
-      saidBy(away.challengeModel(model, rows, "gain", [0.01], { limit: 1 })),
-      saidBy(away.compareChallenges({}, {})),
-      saidBy(away.assessSpectralPrecision(rows, rows.ids.map(() => ({ Material: "a" })))),
-      saidBy(away.propagateSpectralUncertainty(model, rows, { noiseSD: 0.01, numSimulations: 20 })),
-    ]);
+    const calls = {
+      challengeModel: () => away.challengeModel(model, rows, "gain", [0.01], { limit: 1 }),
+      compareChallenges: () => away.compareChallenges({}, {}),
+      assessSpectralPrecision: () => away.assessSpectralPrecision(rows, rows.ids.map(() => ({ Material: "a" }))),
+      propagateSpectralUncertainty: () => away.propagateSpectralUncertainty(model, rows, { noiseSD: 0.01, numSimulations: 20 }),
+      pairedModelComparison: () => away.pairedModelComparison(rows, {}, {}),
+      pairedClassifierComparison: () => away.pairedClassifierComparison([], []),
+      mccvOutlierMap: () => away.mccvOutlierMap(1, rows),
+      detectionPerformance: () => away.detectionPerformance([1, 0], [2, 1]),
+      spectralDistance: () => away.spectralDistance(rows, rows),
+      "contributions of a fitted pipeline": () => model.modelContributions(rows),
+    };
+    return Promise.all(Object.entries(calls).map(async ([name, call]) => [name, await saidBy(call())]));
   });
-  check("where it does not load that is LOAD_FAILED", said.slice(0, 3).every((words) => words.startsWith("LOAD_FAILED: The functions that challenge a model and assess spectral precision did not load; is the device offline?")), said.join(" | "));
-  check("... and propagateSpectralUncertainty() does not need it", said[3] === "done", said[3]);
+  const wrong = said.slice(0, -1).filter(([, words]) => !words.startsWith("LOAD_FAILED: The functions that challenge and compare models did not load; is the device offline?"));
+  check(`where it does not load that is LOAD_FAILED, for its ${said.length - 1} functions`, !wrong.length, wrong.join(" | "));
+  check("... and the methods of a fitted pipeline do not need it", said.at(-1)[1] === "done", said.at(-1)[1]);
 }
 
 console.log(`\ntimings (ms): ${Object.entries(timings).map(([k, v]) => `${k} ${v.toFixed(0)}`).join(", ")}`);

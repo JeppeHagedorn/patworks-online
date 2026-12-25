@@ -330,7 +330,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Also called: standard normal variate, scatter, scattering, particle size, path length, normalization, barnes
 - Needs: nothing
 - On the page: prep-card
-- Compare with: MSC, EMSC, SubsetSNV, RNV, normalizationReport
+- Compare with: MSC, EMSC, SubsetSNV, VSN, RNV, normalizationReport
 - Evidence: upstream_preprocessing.json#cases[snv]; preprocessing_reference.json#cases[snv]
 
 ## StandardScaler
@@ -374,6 +374,99 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Script name: whittaker
 - Compare with: SavGol, PSplineSmoother, GaussianSmoother, MeanFilter
 - Evidence: upstream_preprocessing.json#cases[whittaker_default]; baseline_reference.json#cases[whittaker_raman_l10000]
+
+## BackgroundFit
+
+- Title: Measured background
+- Stage: preprocess
+- Purpose: Takes a measured spectrum of glass, container or solvent out of each spectrum, by the amount found in it.
+- Use it when: You measured what stands in front of or around the sample: the empty vial, the window, the solvent. Each spectrum gets its own amount, so a vial that sits differently does not matter. A smooth baseline is fitted beside it. Look at the amounts (details): they should be plausible, and one that is far off marks a bad scan.
+- Not when: The background has a band where the sample has one: part of the sample then goes with it. Or the background is almost as smooth as the baseline: a warning says that its amount means little. Broad bands of the sample are taken for glass too: on beer, amounts of -0.4 were found without any. If you did not measure the background, use AsLS or SNIPBaseline. It needs values of its own at every channel: cut the axis first, then the background too.
+- Also called: glass, vial, container, solvent, blank, subtraction, raman, substrate, window, fluorescence
+- Needs: external spectra
+- Compare with: SNIPBaseline, AsLS, PolynomialBaseline, EPO
+- Evidence: raman_patworks.json#backgroundFit[two_backgrounds]; raman_reference.json#backgroundFit.cases[polynomial]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| background | The measured background: one spectrum, one row per background, or a dataset | | your scan of the empty vial |
+| backgroundAxis | The axis it was measured on; it must be that of the spectra. A dataset brings its own | axis units | leave out |
+| baseline | The smooth curve beside it: "polynomial", "whittaker" (a stiff curve) or "none" | | "polynomial" |
+| order (only with baseline: "polynomial") | Degree of the polynomial, up to 15 | | 1 to 3 |
+| lambda (only with baseline: "whittaker") | Stiffness of the curve; it counts points, as in AsLS. From 1e11 on it costs digits, and a warning says how many | | 1e6 |
+| asymmetry | Weight of the points above the fit; the peaks lie there. Exactly 0 or 1 is for spectra without noise only: with noise, rounding decides the result | | 0.01 |
+| nonNegativeScale | Keeps every amount at 0 or above | | true |
+| removeBaseline | false takes out the background only and leaves the baseline | | true |
+| maxIterations | Most rounds for one spectrum; a warning says when they were not enough | | 50 |
+
+<!-- expect: glass put in: 0\.10, 0\.15, 0\.20 of the highest value -->
+<!-- expect: found with it: -?\d+\.\d\d, .*; without it: -?\d+\.\d\d, .*; the difference: 0\.10, 0\.15, 0\.20 -->
+```js
+// Put a known amount of a made-up glass band into each spectrum, and let the step find it again.
+const p = cal.cols;
+const glass = Array.from({ length: p }, (_, j) => Math.exp(-(((j / (p - 1) - 0.4) / 0.15) ** 2))); // yours: a scan of the empty vial
+const height = cal.X.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+const amounts = cal.ids.map((_, i) => 0.1 + 0.05 * (i % 3)); // parts of the highest value
+const behindGlass = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v + height * amounts[Math.floor(k / p)] * glass[k % p]) });
+const step = pw.backgroundFit({ background: glass, order: p > 8 ? 2 : 0, nonNegativeScale: false }); // false, to see what the samples give by themselves
+const amountsIn = async (spectra) => (await (await pw.fitStep(step, spectra)).details(spectra)).scale.map((found) => found[0] / height);
+const [without, found] = [await amountsIn(cal), await amountsIn(behindGlass)];
+const show = (values) => values.slice(0, 3).map((v) => v.toFixed(2)).join(", ");
+print(`glass put in: ${show(amounts)} of the highest value`);
+print(`found with it: ${show(found)}; without it: ${show(without)}; the difference: ${show(found.map((v, i) => v - without[i]))}`);
+// What is found without glass is the samples' own: the more their bands look like the glass, the further it is from 0.
+const clean = await (await pw.fitStep(step, behindGlass)).transform(behindGlass);
+const row = (X) => Array.from(X.subarray(0, p));
+plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], names: ["with glass", "glass and baseline removed"], xLabel: cal.axisUnit || "axis", title: `Measured background on ${cal.ids[0]}` });
+```
+
+## BEADS
+
+- Title: BEADS: baseline and noise by sparsity
+- Stage: preprocess
+- Purpose: Splits each spectrum into a smooth baseline, sharp peaks and noise in one fit.
+- Use it when: Separate peaks stand on a drifting baseline, as in chromatograms and many Raman spectra, and you want the noise gone too. "corrected" takes out the baseline only; "denoised" returns the peaks alone. Set the weights (lambdas) first: about 0.04, 0.4 and 0.32 times the height of the spectra. Then raise or lower the cutoff until the baseline follows the drift and not the peaks.
+- Not when: The bands are broad and overlap, as in NIR: they go with the baseline. The weights are in the units of the spectra. Too large and the peaks shrink; too small and background stays, most at both ends. On counts the defaults are far too small, and only fitStep warns of it. On spectra divided by their height they are ten times too large, and nothing warns of that. It is slow, and AsLS or SNIPBaseline often do as well.
+- Also called: baseline estimation and denoising with sparsity, chromatogram, chromatography, raman, drift, denoise, ning, selesnick
+- Needs: nothing
+- Compare with: AsLS, SNIPBaseline, WaveletDenoiser, IModPolyBaseline
+- Evidence: raman_patworks.json#beads; raman_reference.json#beads.cases[order_1]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| lambdas | Three weights that keep the signal small, flat and straight between the peaks; larger removes more noise and more of the peaks | units of the spectra | 0.04, 0.4 and 0.32 times their height |
+| cutoff | How fast the baseline may change; lower is smoother | cycles per variable | 0.006 |
+| asymmetry | How much more a peak below 0 costs than one above | | 6 |
+| output | "corrected" is the spectrum minus its baseline, "denoised" the peaks alone | | "corrected" |
+| solver | "pcg" is right or stops with an error; "original" is quicker, but on counts, at a low cutoff or with filterOrder 2 it stops with an error or is off: usually by less than 0.001 of the height, at times by several times that, also without a warning. It helps to divide the spectra by their height, with lambdas of 0.04, 0.4 and 0.32 | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
+| filterOrder | 1, or 2 for a sharper division between baseline and peaks | | 1 |
+| padding | Variables mirrored onto each end, to soften the ends | points | leave out |
+| maxIterations | Rounds; there is no early stop | | 30 |
+
+<!-- expect: (peak of \d.* put in at .*\n.* is left with lambdas .*\n.* is left with lambdas .*|BEADS needs at least 5 variables; these spectra have \d) -->
+```js
+// Put a sharp peak into the first spectra and see how much of it two sets of weights leave.
+const p = cal.cols;
+const some = cal.select(cal.ids.slice(0, 3));
+const heights = some.ids.map((_, i) => some.X.subarray(i * p, (i + 1) * p).reduce((most, v) => Math.max(most, Math.abs(v)), 0));
+const height = Number(Math.max(...heights).toPrecision(2)), at = Math.floor(p / 2);
+const peak = (j) => 0.5 * height * Math.exp(-(((j - at) / Math.max(1, p / 200)) ** 2));
+const withPeak = new pw.Dataset({ ...some, X: some.X.map((v, k) => v + peak(k % p)) });
+if (p < 5) print(`BEADS needs at least 5 variables; these spectra have ${p}`);
+else {
+  print(`peak of ${Number((0.5 * height).toPrecision(2))} put in at ${Number(cal.axis[at].toPrecision(6))} ${cal.axisUnit}`);
+  let clean;
+  for (const share of [0.4, 0.04]) {
+    const lambdas = [1, 10, 8].map((weight) => Number((share * weight * height).toPrecision(2)));
+    const apply = async (spectra) => (await pw.fitStep(pw.beads({ lambdas, solver: "pcg" }), spectra)).transform(spectra);
+    clean = await apply(withPeak);
+    const before = await apply(some);
+    print(`${((100 * (clean.X[at] - before.X[at])) / peak(at)).toFixed(0)} % is left with lambdas ${lambdas.join(", ")}`);
+  }
+  const row = (X) => Array.from(X.subarray(0, p));
+  plot.line({ x: Array.from(cal.axis), ys: [row(withPeak.X), row(clean.X)], names: ["with the peak", "corrected"], xLabel: cal.axisUnit || "axis", title: `BEADS on ${some.ids[0]}` });
+}
+```
 
 ## BlockScaler
 
@@ -911,14 +1004,14 @@ print(`roughness left: Savitzky-Golay (${points} points) ${golay} %, modified si
 - Not when: You want to know whether a spectrum looks right: a normal divisor says nothing about its shape. Look at Q residuals and T² for that. Steps that do not divide each scan by one number, such as derivatives and baselines, are refused.
 - Also called: snv, check, divisor, quality, scan report, empty cell, air
 - Needs: nothing
-- Compare with: SNV, QResiduals, sampleDiagnostics
+- Compare with: SNV, VSN, QResiduals, sampleDiagnostics
 - Evidence: scalers_patworks.json#reports[report = transform: snv]; scalers_reference.json#reports[SNV]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | absDivisorLimits | Lowest and highest divisor that pass, without their sign | signal | none | half the lowest and twice the highest of the calibration |
 | step | Which of several steps is the normalisation, counted from 0 | | 0 | leave out for a single step |
-| fitOn | The calibration samples. MSC, EMSC and PQN learn from them; without them such a step is fitted on the scans themselves | | none | your calibration, for steps that learn |
+| fitOn | The calibration samples. MSC, EMSC, PQN and VSN learn from them; without them such a step is fitted on the scans themselves | | none | your calibration, for steps that learn |
 | scanIds | Names of the scans | | none | leave out: the sample names |
 
 <!-- expect: divisors of the calibration: \d+\.\d{3} to \d+\.\d{3} -->
@@ -1423,6 +1516,45 @@ for (const scaling of ["none", "sample-std", "iqr", "vast"]) {
   const cv = await pw.crossValidate(pw.pipeline(pw.vastScale({ center: "mean", scaling }), pw.pls({ components })), cal, folds);
   print(`${scaling}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
 }
+```
+
+## VSN
+
+- Title: VSN: an SNV that finds its own variables
+- Stage: preprocess
+- Purpose: Learns which variables carry only scatter and scales each spectrum by those.
+- Use it when: Scatter must go, but strong bands that change with the content move the whole spectrum after SNV, and you cannot name a quiet region yourself. It compares many random pairs of calibration spectra and gives weight to the variables where one is just the other times a number plus an offset.
+- Not when: SNV predicts as well: this is slower and is fitted again in every fold. It draws at random: try a second seed, and raise numCouples if the model changes. Look at the weights (Weights of fitStep): if nearly all are 0 or all are 1, it has found nothing to choose. Spectra on different baselines or with spikes: remove those first. The tolerance is in the units of the spectra.
+- Also called: variable sorting for normalization, weighted snv, scatter, ransac, rabatel, roger, standard normal variate
+- Needs: response
+- Compare with: SNV, SubsetSNV, MSC, RNV, normalizationReport
+- Evidence: raman_patworks.json#vsn.cases[chemical_band]; raman_reference.json#vsn.cases[defaults]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numParameters | What may differ between two spectra by scatter alone: 1 a scale, 2 also an offset, 3 also a slope, more a curve. A list, or "auto" for 1 to 5, tries each and keeps the one that divides the variables best | | 2 |
+| residualTolerance | How far a variable may miss and still count as scatter. A list tries each; "auto" tries seven around the spread of the spectra | units of the spectra | "auto" |
+| numCouples | Pairs of spectra compared; more makes the weights steadier | | "auto" |
+| numIterations | Tries for each pair | | "auto" |
+| zeroScale | A spectrum without any variation on those variables: "error" refuses it, "zero" returns zeros | | "error" |
+
+<!-- expect: SNV: RMSECV \d+\.\d{4} -->
+<!-- expect: VSN, seed 2300: RMSECV \d+\.\d{4} -->
+<!-- expect: VSN, seed 1: RMSECV \d+\.\d{4} -->
+<!-- expect: least weight at \S+ -->
+```js
+// SNV against VSN with two seeds, each fitted again in every fold. If the seeds disagree, raise numCouples.
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const components = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // fewer where a training set is small
+const vsn = (seed) => pw.vsn({ numCouples: 60, numIterations: 60, seed });
+for (const [name, step] of [["SNV", pw.snv()], ["VSN, seed 2300", vsn(2300)], ["VSN, seed 1", vsn(1)]]) {
+  const cv = await pw.crossValidate(pw.pipeline(step, pw.pls({ components })), cal, folds);
+  print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)}`);
+}
+const { Weights } = (await pw.fitStep(vsn(2300), cal)).properties;
+print(`least weight at ${Number(cal.axis[Weights.indexOf(Math.min(...Weights))].toPrecision(6))} ${cal.axisUnit}`);
+plot.line({ x: Array.from(cal.axis), ys: [Weights], names: ["weight"], xLabel: cal.axisUnit || "axis", title: "Weights of VSN: 1 is scatter alone" });
 ```
 
 ## WaveletDenoiser

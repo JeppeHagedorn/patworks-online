@@ -139,6 +139,8 @@ jobs:
         run: node tools/check_doe.mjs
       - name: Repeat scans (cosmic rays, detector noise, Hampel details) against their references
         run: node tools/check_raman.mjs
+      - name: Leading row-wise steps run once per validation, digit for digit
+        run: node tools/check_first_steps.mjs
       # ---- end of wave 11
       # ---- wave 7: scalers, row normalisers, fixed baselines
       - name: Scalers, normalizationReport, GroupCenter and FittedImputer against their references
