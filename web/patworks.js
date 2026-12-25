@@ -14918,131 +14918,12 @@ Object.assign(FittedPipeline.prototype, {
   },
 });
 
-// ---- mccvOutlierMap
-
-const MCCV_CATEGORIES = ["inlier", "y-error-suspect", "leverage-sensitive", "joint-outlier"];
-
-/** An error of the splits, the steps' own with their code and the sample's id. When every split failed, its words stay before those of the first failure. */
-function mccvError(error, dataset) {
-  const message = error?.message ?? String(error);
-  const [none, cause] = /^(No split could be fitted.*? The first of \d+: )(.*)$/s.exec(message)?.slice(1) ?? ["", message];
-  const plain = new Error(cause);
-  const typed = STEP_ERROR.test(cause) ? preprocessError(plain, dataset, null, "MCCV_FAILED") : validationError(none ? plain : error, "MCCV_FAILED");
-  return none ? new PatworksError(typed.code, none + typed.message, typed.details) : typed;
-}
-
-/**
- * Find samples that predict badly whichever samples train the model
- * (patworks.outliers.mccvOutlierMap; Cao et al. 2010): `numResamples`
- * random splits (default 250, at least 20) train on `sampleFraction` of the
- * samples (or of whole groups; default 0.8, 0.5 to 0.95), refit `template`
- * and record every left-out sample's error yhat - y. Samples whose mean
- * absolute error or error SD lies above median + thresholdZ (default 3)
- * robust SDs (1.4826 MAD) are flagged: "y-error-suspect" (high mean
- * error), "leverage-sensitive" (high SD) or "joint-outlier" (both); samples
- * left out fewer than twice are never flagged.
- *
- * `template`: a number of components (PLS without scaling) or a pipeline
- * ending with pls(), pcr() or mlr(); a plain PLS fits min(A, n_train - 1,
- * p) components per split, a pipeline refits every step on each training
- * subset (a step that reads the dataset's groups gets those of the subset);
- * a split that cannot be fitted is skipped (failedSplits), and when none can,
- * the error is that of the first.
- * `groups`: true (the dataset's groups), the name of a column or one label
- * per row (at least 4 groups). Splits come from MATLAB's mt19937ar stream (`seed`, default
- * 2300), not PATworks' mrg32k3a substreams: reproducible, but other splits
- * than PATworks draws.
- *
- * Returns { rows: [{ position, id, testCount, meanAbsError,
- * meanSignedError, errorSD, sampleRMSE, category }], flaggedIds, meanCutoff,
- * sdCutoff, thresholdZ, pooledRMSE, numResamples, sampleFraction, seed,
- * failedSplits, numTrainUnits, numUnits, errors (one Float64Array per row,
- * one value per split; NaN where it trained) }.
- */
-export function mccvOutlierMap(...args) {
-  const run = async (template, dataset, options = {}) => {
-    onlyOptions("mccvOutlierMap()", options, ["numResamples", "sampleFraction", "groups", "thresholdZ", "seed"]);
-    const { numResamples = 250, sampleFraction = 0.8, thresholdZ = 3, seed = 2300 } = options;
-    if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "mccvOutlierMap() needs a dataset with reference values.");
-    requireFinite(dataset, { response: true });
-    if (!Number.isInteger(numResamples) || numResamples < 20) throw vfail("MATLAB:validators:mustBeGreaterThanOrEqual", `numResamples must be a whole number of at least 20; got ${shown(numResamples)}.`);
-    if (typeof sampleFraction !== "number" || !(sampleFraction >= 0.5 && sampleFraction <= 0.95)) throw vfail("MATLAB:validators:mustBeGreaterThanOrEqual", `sampleFraction must lie from 0.5 to 0.95; got ${shown(sampleFraction)}.`);
-    if (typeof thresholdZ !== "number" || !(thresholdZ > 0) || !Number.isFinite(thresholdZ)) throw vfail("MATLAB:validators:mustBePositive", `thresholdZ must be a positive finite number; got ${shown(thresholdZ)}.`);
-    if (!Number.isInteger(seed) || seed < 0 || seed > 4294967295) throw vfail("MATLAB:validators:mustBeInteger", `seed must be a whole number from 0 to 4294967295; got ${shown(seed)}.`);
-    let spec;
-    let reads = [new Uint32Array(0), new Float64Array(0), new Uint32Array(0)];
-    if (typeof template === "number") {
-      if (!Number.isInteger(template) || template < 1) throw new PatworksError("INVALID_ESTIMATOR", "A numeric template is a number of PLS components: a whole number of at least 1.");
-      spec = { kind: "plain", components: template, scale: false };
-    } else {
-      const plan = resolvePlan(isPipelineTemplate(template) ? template : null, "mccvOutlierMap");
-      const pre = template.steps.slice(0, -1);
-      const last = template.steps[template.steps.length - 1];
-      const model = MODELS[last.op].engine;
-      const payload = chainPayloadWithGroups(pre, dataset);
-      reads = [payload.codes, payload.data, payload.shapes];
-      if (plan.rows.length && !dataset.groups) {
-        // Every split would fail for want of the groups, and be skipped: the fit on all rows says so.
-        try {
-          fitChain(payload, dataset, dataset.y).free();
-        } catch (error) {
-          throw preprocessError(error, dataset, null, "MCCV_FAILED");
-        }
-      }
-      spec = pre.length === 0 && model === "pls"
-        ? { kind: "plain", components: last.components, scale: last.scale ?? false }
-        : { kind: "pipeline", steps: JSON.parse(payload.json), model, components: last.components ?? 1, fitIntercept: last.fitIntercept ?? true, scale: last.scale ?? false };
-    }
-    let groups = null;
-    if (options.groups !== undefined && options.groups !== null && options.groups !== false) {
-      const labels = Array.from(labelsOf(dataset, options.groups, "groups"), (g) => (typeof g === "number" ? matlabNumberLabel(g) : String(g)));
-      if (labels.length !== dataset.rows) throw vfail("patworks:outliers:GroupMismatch", `Groups must have one entry per sample (${dataset.rows}).`);
-      const codes = new Map();
-      groups = labels.map((g) => (codes.has(g) ? codes.get(g) : (codes.set(g, codes.size), codes.size - 1)));
-    }
-    const request = { numResamples, sampleFraction, groups, thresholdZ, seed };
-    let result;
-    try {
-      result = xengine().mccvOutlierMap(dataset.X, dataset.rows, dataset.cols, dataset.y, Float64Array.from(dataset.axis), JSON.stringify(spec), JSON.stringify(request), ...reads);
-    } catch (error) {
-      throw mccvError(error, dataset);
-    }
-    return unpack(
-      result,
-      (v, codes) => {
-        const [n, B, meanCutoff, sdCutoff, pooledRMSE, failedSplits, numTrainUnits, numUnits] = v;
-        let at = 8;
-        const column = () => v.slice(at, (at += n));
-        const [testCount, meanAbsError, meanSignedError, errorSD, sampleRMSE] = [column(), column(), column(), column(), column()];
-        const errors = rowsOf2(v, n, B, at);
-        const rows = dataset.ids.map((id, i) => ({ position: i, id, testCount: testCount[i], meanAbsError: meanAbsError[i], meanSignedError: meanSignedError[i], errorSD: errorSD[i], sampleRMSE: sampleRMSE[i], category: MCCV_CATEGORIES[codes[i]] }));
-        return {
-          rows,
-          flaggedIds: rows.filter((r) => r.category !== "inlier").map((r) => r.id),
-          meanCutoff,
-          sdCutoff,
-          thresholdZ,
-          pooledRMSE,
-          numResamples: B,
-          sampleFraction,
-          seed,
-          failedSplits,
-          numTrainUnits,
-          numUnits,
-          errors,
-        };
-      },
-    );
-  };
-  return viaExtras(run, this, args);
-}
-
-// ---- challengeModel and compareChallenges
+// ---- challengeModel, compareChallenges and mccvOutlierMap
 //
 // These and assessSpectralPrecision are in validation-studies.js, which loads
 // with the first call; what the rest of the group takes too is here.
 
-const studyPart = laterPart("The functions that challenge a model and assess spectral precision", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, PatworksError, checkConfidence, core, engineJSON, frozenCopy, matrixInput, onlyOptions, pfail, precisionCall, refuseClassifierModel, requireFinite, shown, sprintfG, validationCall, validationJSON, vfail, viaCopies, viaExtras, xengine }));
+const studyPart = laterPart("The functions that challenge a model and assess spectral precision", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, onlyOptions, pfail, precisionCall, preprocessError, refuseClassifierModel, requireFinite, resolvePlan, rowsOf2, shown, sprintfG, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
@@ -15062,6 +14943,11 @@ export function challengeModel(...args) {
 /** Two results of challengeModel() side by side: (a, b, { names }) => { procedures, bySeverity, recommended, decision, rule, design }. See validation-studies.js. */
 export function compareChallenges(...args) {
   return viaPart(studyPart, "compareChallenges", args);
+}
+
+/** Samples that predict badly whichever samples train the model: (template, dataset, { numResamples, groups, ... }) => { rows, flaggedIds, ... }. See validation-studies.js. */
+export function mccvOutlierMap(...args) {
+  return viaPart(studyPart, "mccvOutlierMap", args);
 }
 
 // ================================================== end of the validation group

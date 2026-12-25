@@ -1047,9 +1047,10 @@ check("web/validation-studies.js is not among the files that patworks.js starts 
       saidBy(away.compareChallenges({}, {})),
       saidBy(away.assessSpectralPrecision(rows, rows.ids.map(() => ({ Material: "a" })))),
       saidBy(away.propagateSpectralUncertainty(model, rows, { noiseSD: 0.01, numSimulations: 20 })),
+      saidBy(away.mccvOutlierMap(1, rows, { numResamples: 20 })),
     ]);
   });
-  check("where it does not load that is LOAD_FAILED", said.slice(0, 3).every((words) => words.startsWith("LOAD_FAILED: The functions that challenge a model and assess spectral precision did not load; is the device offline?")), said.join(" | "));
+  check("where it does not load that is LOAD_FAILED", [...said.slice(0, 3), said[4]].every((words) => words.startsWith("LOAD_FAILED: The functions that challenge a model and assess spectral precision did not load; is the device offline?")), said.join(" | "));
   check("... and propagateSpectralUncertainty() does not need it", said[3] === "done", said[3]);
 }
 
