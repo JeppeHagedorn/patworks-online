@@ -575,8 +575,11 @@ const outside = async (fold) => {
   (await bestEstimator.predict(spectra.take(test))).labels.forEach((label, k) => (labels[test[k]] = label));
 };
 const unknown = lackingIn(outer);
+const units = whole ? cal.groups : cal.ids;
+const few = [...new Set(cal.classes)].filter((name) => [...new Set(outer)].some((fold) => new Set(units.filter((_, i) => cal.classes[i] === name && outer[i] !== fold)).size < 2)); // too few left without one of those folds
 try {
   if (!lacking.length && unknown.length) print(`the screen as a whole could not be judged: ${unknown.join(", ")}: once the folds are joined, all spectra of such a class lie in one`);
+  else if (!lacking.length && few.length) print(`the screen as a whole could not be judged: ${few.join(", ")}: that takes at least three ${whole ? "batches" : "samples"} of a class, in different folds, as one fold is left out before the rest is divided again`);
   else if (!lacking.length) {
     for (const fold of new Set(outer)) await outside(fold);
     const again = count > 5 ? (await screen(spectra, { foldIds: outer })).models : screened.models;

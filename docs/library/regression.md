@@ -104,7 +104,7 @@ else {
 - Stage: model
 - Purpose: PLS that gives less weight to samples with large residuals.
 - Use it when: A few reference values may be wrong, such as swapped samples or typing errors, and you cannot trace them all. Samples whose residual is large against the others count less, round by round. Its weights are a list of samples to look at: details.trainingWeights of the fitted pipeline.
-- Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. Many components hide a wrong value too. Much of the spectrum is noise: on whole beer spectra with 4 of 40 references wrong it mostly loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves. With right references it can lose too, as hard samples lose weight. Judge both on references you trust.
+- Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. Many components hide a wrong value too. Much of the spectrum is noise: on whole beer spectra with 4 of 40 references wrong it often loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves. With right references it can lose too, as hard samples lose weight. Judge both on references you trust.
 - Also called: robust, wrong references, outlier, irls, m-estimator, reweighted
 - Needs: response
 - Compare with: PLS, StudentizedResiduals, mccvOutlierMap

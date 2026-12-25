@@ -623,7 +623,7 @@ const ON_BEER = {
   bootstrapPLS: ["as measured: 513 of 926 coefficients clear of zero one by one, 228 all together", "values of other samples: 426 of 926 coefficients clear of zero one by one, 8 all together", "all together 8 still are: so few prove nothing"],
   nestedValidate: ["best of 32 settings: RMSECV 0.7078 with derivative, components 6", "on samples it did not use: RMSECV 0.7540"],
   imputedCrossValidate: ["nothing missing: RMSECV 1.1864; the samples without a gap 1.3273", "filled with interpolate: RMSECV 1.6670; the samples without a gap 1.6758", "without that stretch in any sample: RMSECV 2.3648"],
-  challengeModel: ["shift: downwards passes to -0.2, fails at -0.4; upwards passes to 0.2, fails at 0.4; at 0.80: 20 of 20 predictions too far off, 18 of them without an alarm; undisturbed, 4 of 20 raise one"],
+  challengeModel: ["shift: downwards passes to -0.2, fails at -0.4; upwards passes to 0.2, fails at 0.4; at 0.8: 20 of 20 predictions too far off, 18 of them without an alarm; undisturbed, 4 of 20 raise one"],
   compareChallenges: ["RMSEP as measured: without preprocessing 0.8114, as on screen 0.9272", "without preprocessing is disqualified"],
   propagateSpectralUncertainty: ["predictions scatter by 0.3634: noise 0.0126, shift 0.3276, baseline 0.1609, gain 0.0000; RMSECV 1.1864"],
   pairedModelComparison: ["with a derivative: RMSECV 0.9310 instead of 1.1864; difference -0.2554, between -0.4344 and -0.1461"],
@@ -732,6 +732,10 @@ const ODD = {
     "two samples of the others": rare((i) => i !== 1 && i !== 6),
     // (every third sample: the score puts none of them above the others)
     "classes that the spectra do not tell": rare((i) => i % 3 === 0),
+  },
+  challengeModel: {
+    // The channels lie 125 cm-1 apart at one end and 4 at the other.
+    "beer over wavenumbers": new pw.Dataset({ ...all.beer, axis: all.beer.axis.map((nm) => 1e7 / nm), axisUnit: "cm-1" }),
   },
 };
 /** Classes without references: one class is a single sample, which only one fold can show. */
@@ -939,6 +943,14 @@ async function joinedFaults(entry) {
     const pair = new pw.Dataset({ ...study, classes: study.classes.map((name, i) => (i === first || i === first + 5 ? "special" : name)) });
     const { text, error } = await run(pw, entry.code, setting(pw, pair, { folds: { method: "loo" } }));
     if (error || !/special: once the folds are joined, all spectra of such a class lie in one/.test(text)) faults.push(`${entry.name}: it does not say that the joined folds leave a class out: ${error?.message ?? text}`);
+    // In two folds after joining, one sample of the class is left when a fold is taken out: too few for the screen, which divides the rest again. Three are enough.
+    if (entry.name === "screenPLSDA") {
+      for (const [size, says] of [[2, /special: that takes at least three samples of a class/], [3, /the screen as a whole, on samples it did not see: \d+ right/]]) {
+        const some = new pw.Dataset({ ...study, classes: study.classes.map((name, i) => (i >= first && i < first + size ? "special" : name)) });
+        const done = await run(pw, entry.code, setting(pw, some, { folds: { method: "loo" } }));
+        if (done.error || !says.test(done.text)) faults.push(`${entry.name}, ${size} samples of a class: it does not print ${says}: ${done.error?.message ?? done.text}`);
+      }
+    }
   }
   return faults;
 }
@@ -961,7 +973,7 @@ const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), 
 const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1], "one pair for the model": [20, 2, 2, 1], "a single scan first": [1, 5, 5], "3 pairs": [2, 2, 2] };
 const SMALL = ["a large and a small batch", "a batch of two scans", "four single scans", "one pair for the model", "a single scan first", "3 pairs"];
 /** Examples that give an interval, a p-value or an error from samples drawn or judged one by one. Where the folds on screen divide batches, they say that it is too good. */
-const WARNS = ["nestedValidate", "pairedClassifierComparison", "pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest", "detectionPerformance"];
+const WARNS = ["nestedValidate", "pairedClassifierComparison", "pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest", "detectionPerformance", "SplitConformalRegressor"];
 const TOO_GOOD = /batch.*(?:too (?:low|narrow|good))/;
 /** Examples that divide the batches into parts themselves, and so must say what they do with a single one. */
 const ALONE = ["BiasCorrectedRegressor", "correctBias", "DomainInvariantPLS", "DynamicOrthogonalProjection", "PACLS", "SBC", "CanonicalCorrelationTransfer", "LoadingSpaceStandardization", "TransferOrthogonalProjection", "scoreEllipse", "latentDiagnostics"];
@@ -1374,6 +1386,15 @@ const SAYS = {
       const text = await printed("imputedCrossValidate");
       const complete = (name) => numberIn(text, new RegExp(`${name}: RMSECV \\S+; the samples without a gap ([\\d.]+)`));
       return ["mean", "median", "interpolate"].every((strategy) => complete(`filled with ${strategy}`) > 1.2 * complete("nothing missing"));
+    },
+  }, {
+    says: /Leave out a wavelength without any reading in a training set: "mean" and "median" stop there, but "interpolate" fills it without a word/,
+    was: [/"mean" and "median" stop there, but .*? without a word/, "it stops"],
+    shown: async () => {
+      const { cal, template, folds } = setting(pw, all.beer);
+      const dead = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => (k % cal.cols === 300 ? NaN : v)) });
+      const stops = (strategy) => pw.imputedCrossValidate(template, dead, { ...folds, imputer: pw.fittedImputer({ strategy }) }).then(({ rmse, warnings = [] }) => (Number.isFinite(rmse) && !warnings.length ? "without a word" : "with a word"), () => "stops");
+      return (await Promise.all(["mean", "median", "interpolate"].map(stops))).join() === "stops,stops,without a word";
     },
   }],
   movingBlockSD: [{
@@ -2073,13 +2094,12 @@ const SAYS = {
     },
   },
   HuberPLS: [{
-    says: /on whole beer spectra with 4 of 40 references wrong it mostly loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves/,
-    was: ["it mostly loses to PLS at 2 components and gains about a tenth at 4;", "it loses to PLS;"],
+    says: /on whole beer spectra with 4 of 40 references wrong it often loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves/,
+    was: ["it often loses to PLS at 2 components and gains about a tenth at 4;", "it loses to PLS;"],
     shown: async () => {
-      // 40 random choices of the four wrong samples: the error of Huber PLS divided by that of PLS, both against the true values.
-      const ratios = async (study, components) => {
+      // 40 random choices of the four wrong samples: the error of Huber PLS divided by that of PLS, both against the true values. In 5 folds, where it mostly loses at 2 components, and in 10, where it loses in a quarter of them or more.
+      const ratios = async (study, components, folds) => {
         const spectra = snvOf(study);
-        const { folds } = setting(pw, all[study]);
         const step = 3 * spreadOf(spectra.y);
         const list = [];
         for (let k = 1; k <= 40; k++) {
@@ -2094,9 +2114,13 @@ const SAYS = {
         }
         return list.sort((a, b) => a - b);
       };
-      const [two, four] = [await ratios("beer", 2), await ratios("beer", 4)];
-      const good = [await ratios("beer 1100-1328 nm", 2), await ratios("beer 1100-1328 nm", 4)];
-      return two.filter((ratio) => ratio > 1).length > 25 && Math.abs(four[20] - 0.9) < 0.05 && good.every((list) => list[20] < 0.5);
+      const five = { method: "venetian", folds: 5, blockSize: 1 };
+      const ten = { ...five, folds: 10 };
+      const losses = async (folds) => (await ratios("beer", 2, folds)).filter((ratio) => ratio > 1).length;
+      const [four, fourInTen] = [(await ratios("beer", 4, five))[20], (await ratios("beer", 4, ten))[20]];
+      const good = [];
+      for (const folds of [five, ten]) for (const components of [2, 4]) good.push((await ratios("beer 1100-1328 nm", components, folds))[20]);
+      return (await losses(five)) > 25 && (await losses(ten)) >= 10 && Math.abs(four - 0.9) < 0.05 && fourInTen < 0.95 && good.every((ratio) => ratio < 0.5);
     },
   },
   {
@@ -2957,6 +2981,7 @@ const planted = {
   "plain PLS on other folds than the search as a whole": async () => joinedFaults(await entryFrom("randomSearch", "most })), spectra, { foldIds: outer });", "most })), spectra, folds);")),
   ...Object.fromEntries(["screenPLS", "plsdaPathSearch", "screenPLSDA"].map((name) => [`joined folds without a word, and the numbers of the folds on screen (${name})`, async () => joinedFaults(await entryFrom(name, "new Set(foldIds).size;", "5;"))])),
   "a class that only the joined folds leave out, without a word": async () => joinedFaults(await entryFrom("plsdaPathSearch", "if (unknown.length)", "if (false)")),
+  "a screen that two samples of a class are too few for, in the engine's words": async () => joinedFaults(await entryFrom("screenPLSDA", "!lacking.length && few.length", "false")),
   "a place of T² when only Q is above its limit": async () => explainedFaults(await entryFrom("modelContributions", 'if (alarm.includes("T²")) print', "print")),
   ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
   "LDA on a single class": async () => onBatches("DiscriminantAnalysis", ".size < 2);\nif (single)", ".size < 1);\nif (single)"),
@@ -2971,8 +2996,10 @@ const planted = {
   "a threshold printed as Infinity": async () => (await studyFaults(await entryFrom("detectionPerformance", /\$\{Number\.isFinite\(threshold\) \? .*? : none\}/, "threshold ${threshold.toFixed(3)}"))).faults,
   "a useless score said to find none within the limit": async () => (await studyFaults(await entryFrom("detectionPerformance", 'maxFalsePositiveRate ? "no threshold with so few finds one" :', 'true ? "no threshold with so few finds one" :'))).faults,
   "one page saved under two names": async () => (await studyFaults(await entryFrom("writeValidationReport", 'const parts = written["files"];', 'const parts = { "report.html": written.html, ...written["files"] };'))).faults,
-  ...Object.fromEntries(["pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest"].map((name) => [`no word that the folds divide batches in ${name}`, async () => onBatches(name, /\n *if \(!whole && new Set\(cal\.groups\)\.size > 1\) print\(.*/, "")])),
+  ...Object.fromEntries(["pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest", "SplitConformalRegressor"].map((name) => [`no word that the folds divide batches in ${name}`, async () => onBatches(name, /\n *if \(!whole && new Set\(cal\.groups\)\.size > 1\) print\(.*/, "")])),
   "the same in detectionPerformance": async () => onBatches("detectionPerformance", "!byBatch && new Set(cal.groups).size > 1", "whole && !byBatch"),
+  "a shift of two channels where they lie wide apart": async () => (await studyFaults(await entryFrom("challengeModel", "(2 * Math.min(...ends)) / 3", "2 * Math.abs(cal.axis[1] - cal.axis[0])"))).faults.filter((fault) => fault.includes("wavenumbers")),
+  "a size written as 2e+2": async () => (await studyFaults(await entryFrom("challengeModel", "+worst.severity.toPrecision(3)", "worst.severity.toPrecision(2)"))).faults.filter((fault) => fault.includes("does not print")),
   ...Object.fromEntries(["detectionPerformance", "pairedClassifierComparison"].map((name) => [`more components than a training set of 2 samples (${name})`, async () => onBatches(name, ", cal.rows - largest - 1));", "));")])),
   "steps of a shift that are too wide": async () => (await studyFaults(await entryFrom("challengeModel", "-0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1,", "0,"))).faults.filter((fault) => /on beer:/.test(fault)),
   "an option the function's refusal does not name, left out of the table": async () => (await building("imputedCrossValidate", /\| imputer \|.*\n/, "")).faults,

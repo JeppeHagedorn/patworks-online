@@ -35,6 +35,7 @@ const model = await fit(byBatch).catch((error) => (whole ? fit((byBatch = false)
 const p = await model.predict(fresh);
 print(`${model.calibrationCount} ${byBatch ? "batches" : "samples"} set the width: every prediction +- ${p.width.toFixed(3)} at ${100 * model.coverage} % coverage`);
 if (whole && !byBatch) print("Samples were set aside one by one: without whole batches too few samples were left for this model. For a new batch the interval is then too narrow.");
+if (!whole && new Set(cal.groups).size > 1) print("Samples are set aside one by one, but batches differ: the interval is too narrow for a new batch.");
 table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3), lower: +p.lower[i].toFixed(3), upper: +p.upper[i].toFixed(3) })));
 ```
 
@@ -169,7 +170,7 @@ if (fits.length) {
 - Stage: validate
 - Purpose: Cross-validates spectra with missing readings, filling the gaps anew in each fold.
 - Use it when: Some spectra lack readings, and you want the error of the model as it will be used: with the gaps filled. In each fold the filling learns from the training samples only; filling the whole table once lets the samples that judge take part. It is crossValidate with fittedImputerStep as the first step; use that step for the final model too. The option imputer says how. Compare several ways, and a model without that stretch: filled gaps in the calibration can make predictions of complete spectra worse too.
-- Not when: New spectra with gaps will get no prediction: then leave the samples with gaps out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. A wavelength without a single reading in a training set stops it: leave that wavelength out.
+- Not when: New spectra with gaps will get no prediction: then leave the samples with gaps out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. Leave out a wavelength without any reading in a training set: "mean" and "median" stop there, but "interpolate" fills it without a word.
 - Also called: nan, missing values, gaps, impute, imputation, cross validation
 - Needs: response
 - Compare with: FittedImputer, crossValidate, IndexSelector
@@ -395,7 +396,8 @@ print(recommendation[0].decision);
 | numRepeats | Draws of the noise | | 1 | 20 with "noise" |
 | repeatQuantile | Which quantile of those draws is judged | | 0.95 | 0.95 |
 
-<!-- expect: tilt: downwards .*; upwards .*; at -?\d\S*: \d+ of \d+ predictions too far off, \d+ of them without an alarm; undisturbed, \d+ of \d+ raise one -->
+<!-- expect: ^(shift|tilt): downwards .*; upwards .*; at -?\d+(\.\d+)?(e-\d+)?: \d+ of \d+ predictions too far off -->
+<!-- expect: tilt: downwards .*; upwards .*; at -?\d+(\.\d+)?(e-\d+)?: \d+ of \d+ predictions too far off, \d+ of them without an alarm; undisturbed, \d+ of \d+ raise one -->
 ```js
 // How far may the instrument drift until a new prediction moves by more than half of the RMSECV? And do T² and Q notice?
 const { rmse } = await pw.crossValidate(template, cal, folds);
@@ -404,7 +406,8 @@ const used = Array.from(cal.axis.keys()).slice(free, cal.cols - free);
 const model = await pw.pipeline(pw.selectFeatures({ features: used }), ...template.steps).fit(cal);
 const middle = cal.X.reduce((sum, v) => sum + v, 0) / cal.X.length;
 const spread = Math.sqrt(cal.X.reduce((sum, v) => sum + (v - middle) ** 2, 0) / cal.X.length); // SD of all readings
-const largest = { ...(free && { shift: 2 * Math.abs(cal.axis[1] - cal.axis[0]) }), tilt: spread / 10 }; // a few filters have no neighbours to shift to
+const ends = [[0, free], [cal.cols - 1 - free, cal.cols - 1]].map(([from, to]) => Math.abs(cal.axis[to] - cal.axis[from])); // how far those three reach
+const largest = { ...(free && { shift: (2 * Math.min(...ends)) / 3 }), tilt: spread / 10 }; // a few filters have no neighbours to shift to
 for (const [disturbance, most] of Object.entries(largest)) {
   const sizes = [-1, -0.4, -0.2, -0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1, 0.2, 0.4, 1].map((share) => share * most);
   const { summary, boundaries } = await pw.challengeModel(model, fresh, disturbance, sizes, { limit: rmse / 2, calibration: cal, requiredChannels: used });
@@ -412,7 +415,7 @@ for (const [disturbance, most] of Object.entries(largest)) {
   const [down, up] = boundaries.map(({ interpretation }) => interpretation);
   const silent = `${worst.numFailedSamples} of ${worst.numSamples} predictions too far off, ${worst.numSilentFailures} of them without an alarm`;
   const still = summary.find(({ severity }) => severity === 0).numAlarms;
-  print(`${disturbance}: downwards ${down}; upwards ${up}; at ${worst.severity.toPrecision(2)}: ${silent}; undisturbed, ${still} of ${worst.numSamples} raise one`);
+  print(`${disturbance}: downwards ${down}; upwards ${up}; at ${+worst.severity.toPrecision(3)}: ${silent}; undisturbed, ${still} of ${worst.numSamples} raise one`);
   if (summary.some(({ severity, status }) => status === "fail" && Math.abs(severity) < most / 40)) print(`  the smallest ${disturbance} fails already: take finer sizes to find how far it may go`);
   table(summary.map(({ severity, status, maxAbsChange, numAlarms }) => ({ [disturbance]: +severity.toPrecision(3), status, "largest change": +maxAbsChange.toFixed(3), alarms: numAlarms })));
 }
