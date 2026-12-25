@@ -347,9 +347,11 @@ jobs:
     needs: test
     if: ${{ !cancelled() && needs.test.outputs.built == 'success' }} # (also when a check of `test` failed)
     runs-on: ubuntu-latest
-    timeout-minutes: 40 # (the install alone has taken 11; the checks have their own limits)
+    timeout-minutes: 50 # (the install alone has taken 11; the checks have their own limits)
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # (the columns check opens files in the page as it was)
       - uses: actions/download-artifact@v8
         with:
           name: wasm-build
@@ -368,6 +370,15 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_saved_analyses.mjs --browser=webkit
+      # wave 11: what the columns of a file are
+      - name: Files with several columns
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_columns_page.mjs --browser=webkit
+      - name: Files with several columns, in stages
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node tools/check_columns_page.mjs --browser=webkit --view=stages
 
   # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
   webkit-turns:
@@ -406,15 +417,6 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: node tools/check_gaps_page.mjs --browser=webkit
-      # wave 11: what the columns of a file are
-      - name: Files with several columns
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        run: node tools/check_columns_page.mjs --browser=webkit
-      - name: Files with several columns, in stages
-        if: ${{ !cancelled() }}
-        timeout-minutes: 8
-        run: node tools/check_columns_page.mjs --browser=webkit --view=stages
 
   # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.
   webkit-stages:
