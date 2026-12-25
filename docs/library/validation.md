@@ -175,6 +175,7 @@ if (fits.length) {
 - Needs: response
 - Compare with: FittedImputer, crossValidate, IndexSelector
 - Evidence: cv_patworks.json#cases[imputed leave-one-out, weighted pooled R2]; missing_patworks.json#trainingFill
+- Time: 6 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
