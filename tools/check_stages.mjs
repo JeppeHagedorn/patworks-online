@@ -20,7 +20,7 @@
 // The core of the page (numbers, logs, blind mode, files) is checked in stages
 // by check_page_core.mjs --view=stages.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_stages.mjs [--browser=webkit] [--only=<words of a section>]
+//   NODE_PATH=$(npm root -g) node tools/check_stages.mjs [--browser=webkit] [--font="DejaVu Sans"] [--only=<words of a section>]
 //
 // Exits non-zero on any failure.
 
@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { answers, launchBrowser, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
-import { CHANGES, movedByResults, pressWhile, resized, underHeader } from "./presses.mjs";
+import { CHANGES, movedByResults, pressWhile, underHeader } from "./presses.mjs";
 import { STAGES as LISTED, emptyStages, listName, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7);
@@ -1072,7 +1072,7 @@ section("a message, and the red words of a split", async () => {
   await page.waitForFunction(() => document.getElementById("split-replace") && !document.getElementById("split-replace").disabled, null, { timeout: 30000 });
   await click(page, "split-replace");
   for (const size of SIZES) {
-    await resized(page, size);
+    await page.setViewportSize(size);
     await page.evaluate(() => document.getElementById("split-preview").scrollIntoView({ block: "center" }));
     const place = () => page.evaluate(() => [scrollY, ...["split-preview", "split-see", "split-solver"].map((id) => document.getElementById(id).getBoundingClientRect().y)].join());
     const seen = () => page.evaluate(() => getComputedStyle(document.getElementById("split-see")).visibility);
@@ -1254,7 +1254,7 @@ section("a tap on Exclude beside Drag moves nothing", async () => {
       if (own) await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
       if (own && query !== "/") (await page.evaluate(() => (location.hash = "stage=model")), await at(page, "model"));
       for (const size of SIZES) {
-        await resized(page, size);
+        await page.setViewportSize(size);
         const place = () => page.evaluate(() => ["drag-mode", "chart-spectra"].map((id) => document.getElementById(id).getBoundingClientRect().y + scrollY).join());
         const was = await place();
         const seen = [];
