@@ -43,7 +43,7 @@ table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3
 - Title: Bootstrap of a PCA
 - Stage: validate
 - Purpose: Shows how certain the loadings and scores of a PCA are, by refitting it on resampled spectra.
-- Use it when: You want to read bands in a loading, or a pattern in a score plot, and ask whether other samples of the same kind would have given it. Look first whether the component itself comes back: loadings.mean against loadings.original. Only then look where the band of the loading stays clear of zero. Take simultaneousLower and simultaneousUpper for that: they hold for all wavelengths of a component together.
+- Use it when: You want to read bands in a loading, or a pattern in a score plot, and ask whether other samples of the same kind would have given it. Look first whether the component itself comes back: loadings.mean against loadings.original. Only then look where the band of the loading stays clear of zero. Take simultaneousLower and simultaneousUpper for that: they are made for all wavelengths of a component together.
 - Not when: You read the intervals wavelength by wavelength (lower and upper): on beer they are clear of zero at hundreds of wavelengths even for a component that hardly comes back. Two components that explain nearly as much change places or mix from one refit to the next, so their loadings mean little one by one. Scans of one sample drawn one by one make everything look certain: draw whole batches. varianceExplained has no interval. New batches of another kind are not covered.
 - Also called: confidence interval, loadings, scores, resampling, uncertainty, stability
 - Needs: nothing
@@ -87,6 +87,7 @@ for (let k = 0; k < components; k++) {
   print(`component ${k + 1}: ${(100 * boot.varianceExplained[k]).toFixed(2)} % of the variance; a refit agrees with it by ${agrees.toFixed(2)}; clear of zero at ${clear(lower, upper)} of ${some.cols} wavelengths one by one, ${clear(low, high)} all together`);
 }
 print(`${boot.numValid} refits, each from ${units} ${whole ? "batches" : "samples"} drawn with replacement`);
+if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the intervals are too narrow for new batches.");
 ```
 
 ## bootstrapPLS
@@ -94,8 +95,8 @@ print(`${boot.numValid} refits, each from ${units} ${whole ? "batches" : "sample
 - Title: Bootstrap of a PLS model
 - Stage: validate
 - Purpose: Gives intervals for coefficients, VIP, loadings and predictions of a PLS model by refitting it on resampled data.
-- Use it when: You want to know which parts of the regression vector, or of VIP, would come back with other samples of the same kind. Read simultaneousLower and simultaneousUpper: they hold for all wavelengths together. queryX adds an interval for the prediction of each new spectrum, and gives up no sample for it, as SplitConformalRegressor must.
-- Not when: You read wavelength by wavelength (lower and upper): on beer 250 to 550 of the 926 coefficients are "clear of zero" even when the reference values belong to other samples. Clear of zero does not mean a band of the analyte: a coefficient also serves to remove what disturbs. The number of components, the window and the preprocessing stay as they are, so the doubt of having chosen them is not in the intervals. Scans of one sample must be drawn together. A new kind of sample is not covered.
+- Use it when: You want to know which parts of the regression vector, or of VIP, would come back with other samples of the same kind. Read simultaneousLower and simultaneousUpper: they are made for all wavelengths together. queryX adds an interval for the prediction of each new spectrum, and gives up no sample for it, as SplitConformalRegressor must.
+- Not when: You read wavelength by wavelength (lower and upper): on beer 250 to 550 of the 926 coefficients are "clear of zero" even with shuffled reference values. With many components for few samples the intervals for all together fail too: with 4, a few coefficients stayed clear in each of 20 shuffles, with 2 in none. So shuffle yours, as the example does. Clear of zero is no proof of a band of the analyte. The intervals do not know that you chose the model. Draw scans of one sample together.
 - Also called: confidence interval, prediction interval, coefficients, regression vector, vip, uncertainty, resampling, jackknife, out of bag
 - Needs: response
 - Compare with: SplitConformalRegressor, VIPSelector, selectionStability, bootstrapPCA
@@ -109,7 +110,7 @@ print(`${boot.numValid} refits, each from ${units} ${whole ? "batches" : "sample
 | resample | What is drawn: "samples", whole "groups", or a "moving-block" of consecutive spectra, for a series in time. "wild-rademacher" and "wild-mammen" keep the spectra and change the residuals instead: for reference errors that differ in size | | "samples" | "groups" when samples were scanned more than once |
 | groups | true for the batches of the data, the name of another column of the samples, or one label for each. It counts with resample: "groups" and with the two wild ones | | none | true with resample: "groups" |
 | blockLength (only with resample: "moving-block") | Samples in a block; left out, the cube root of their number | samples | none | as long as neighbours resemble each other |
-| queryX | New spectra: each gets a prediction with an interval for its reference value, in queryPrediction. At 95 % it takes 19 calibration samples; with fewer it has no end. Not with the wild ones | | none | your new spectra |
+| queryX | New spectra: each gets a prediction with an interval for its reference value, in queryPrediction. At 95 % it takes 19 calibration spectra; with fewer it has no end. It counts scans, not batches: with 5 or 10 batches the interval is too narrow for a new one, also with resample: "groups". Not with the wild ones | | none | your new spectra |
 | quantities | What gets intervals: "reg" are the coefficients; hold "vip" against 1, not against zero; "scores" can be added | | ["loadings", "weights", "reg", "vip"] | ["reg", "vip"] |
 | alignment | How the components of a refit are matched to the original: "correlation" by sign and order, "procrustes" by a rotation. Coefficients and VIP do not depend on it | | "correlation" | "correlation" |
 | procrustesMode (only with alignment: "procrustes") | What the rotation fits: the "scores", the "loadings" or "both" | | "both" | "both" |
@@ -142,10 +143,17 @@ for (const [name, rows] of [["as measured", some], ["values of other samples", d
     fits.push(b);
   }
 }
+if (fits[1]) {
+  const { original, simultaneousLower, simultaneousUpper } = fits[1];
+  const wrong = original.values.filter((_, j) => simultaneousLower.values[j] > 0 || simultaneousUpper.values[j] < 0).length;
+  if (wrong) print(`With the values of other samples none should be, but all together ${wrong} still ${wrong === 1 ? "is" : "are"}: so few prove nothing in the model as measured either.`);
+  else print("With the values of other samples none is, all together, as it should be; another shuffle can still give some.");
+}
+if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the intervals are too narrow for new batches.");
 if (fits.length) {
   const { original, simultaneousLower, simultaneousUpper } = fits[0];
   const ys = [original, simultaneousLower, simultaneousUpper].map(({ values }) => values);
-  plot.line({ x: some.axis, ys, names: ["coefficients", "lower", "upper"], xLabel: cal.axisUnit, yLabel: "coefficient", title: "Intervals that hold for all wavelengths together" });
+  plot.line({ x: some.axis, ys, names: ["coefficients", "lower", "upper"], xLabel: cal.axisUnit, yLabel: "coefficient", title: "Intervals for all wavelengths together" });
 }
 ```
 
@@ -154,7 +162,7 @@ if (fits.length) {
 - Title: Cross-validation with gaps
 - Stage: validate
 - Purpose: Cross-validates spectra with missing readings, filling the gaps anew in each fold.
-- Use it when: Some spectra lack readings, and you want the error of the model as it will be used: with the gaps filled. In each fold the filling learns from the training samples only; filling the whole table once lets the samples that judge take part. It is crossValidate with fittedImputerStep as the first step; use that step for the final model too. The option imputer names the filling. Compare several, and leaving that region out of all spectra: gaps in the calibration can make predictions of complete spectra worse too.
+- Use it when: Some spectra lack readings, and you want the error of the model as it will be used: with the gaps filled. In each fold the filling learns from the training samples only; filling the whole table once lets the samples that judge take part. It is crossValidate with fittedImputerStep as the first step; use that step for the final model too. The option imputer says how. Compare several ways, and a model without that stretch: filled gaps in the calibration can make predictions of complete spectra worse too.
 - Not when: New spectra with gaps will get no prediction: then leave the samples with gaps out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. A wavelength without a single reading in a training set stops it: leave that wavelength out.
 - Also called: nan, missing values, gaps, impute, imputation, cross validation
 - Needs: response
@@ -163,6 +171,7 @@ if (fits.length) {
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
+| imputer | What fills the gaps: pw.fittedImputer({ strategy: "interpolate" }) draws a line between the neighbouring wavelengths; "mean" and "median" take that of the training samples at the wavelength. Left out, the mean | | none | "interpolate" for gaps of a few points; for wider ones compare |
 | method | How samples are left out: "venetian" (every fifth), "contiguous", "kfold" (at random), "loo" (one at a time) or "groups" (one batch at a time) | | "venetian" | as your model; "groups" when samples were scanned more than once |
 | folds | Number of folds; not with "loo" and "groups" | | 5 | 5 |
 | blockSize | Neighbours that stay together with "venetian", such as 2 for duplicates | samples | 1 | scans per sample |
@@ -291,7 +300,7 @@ print("Every shuffle keeps the settings of the model on screen. If you picked it
 - Stage: validate
 - Purpose: Splits the scatter between spectra of the same material into scans, preparations, days and more, and says what to average.
 - Use it when: You must decide between more scans and more preparations for each result. Measure a few materials, several preparations of each and several scans of each preparation; give model, and it does the sums for the predicted content. Averaging scans reduces the scan part only. What is left, the floor, comes down with more preparations. averagingCheck compares means of real scans with that rule.
-- Not when: You have few preparations: from 4 in all, their SD can come out at a third of the true one or at nearly twice. So read lower and upper, not only the decision, which rests on the estimate alone. Give one label to all scans without a new preparation, or the scan part swallows the other. Days or instruments count only if several were measured, and need a scope of their own. It says nothing of bias: precise results can all be wrong. One SD stands for all materials.
+- Not when: You have few preparations: from 4 in all, their SD can come out at a third of the true one or at nearly twice. Read lower and upper; the decision rests on the estimate alone. Every new preparation needs a label of its own, or its scatter counts as that of the scans, and you buy scans in vain. Scans of one preparation share its label. Days or instruments count only if several were measured, and need a scope of their own. It says nothing of bias.
 - Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, iso 5725
 - Needs: repeats
 - Compare with: propagateSpectralUncertainty, regressionStatistics, variogram
@@ -359,7 +368,7 @@ print(recommendation[0].decision);
 - Model: pls, pcr
 - Compare with: compareChallenges, propagateSpectralUncertainty, HotellingT2, QResiduals
 - Evidence: validation_patworks.json#challenge.cases[silent shift failure]; validation_reference.json#challenge.studies[shift]
-- Time: 30 s
+- Time: 36 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -380,22 +389,25 @@ print(recommendation[0].decision);
 | numRepeats | Draws of the noise | | 1 | 20 with "noise" |
 | repeatQuantile | Which quantile of those draws is judged | | 0.95 | 0.95 |
 
-<!-- expect: tilt: downwards .*; upwards .*; at -?\d\S*: \d+ of \d+ predictions too far off, \d+ of them without an alarm -->
+<!-- expect: tilt: downwards .*; upwards .*; at -?\d\S*: \d+ of \d+ predictions too far off, \d+ of them without an alarm; undisturbed, \d+ of \d+ raise one -->
 ```js
 // How far may the instrument drift until a new prediction moves by more than half of the RMSECV? And do T² and Q notice?
 const { rmse } = await pw.crossValidate(template, cal, folds);
-const free = cal.cols < 20 ? 0 : Math.max(2, Math.round(cal.cols / 100)); // channels at both ends that the model does without, so that a shift loses none it needs
+const free = cal.cols < 20 ? 0 : 3; // channels at both ends that the model does without, so that a shift loses none it needs
 const used = Array.from(cal.axis.keys()).slice(free, cal.cols - free);
 const model = await pw.pipeline(pw.selectFeatures({ features: used }), ...template.steps).fit(cal);
 const middle = cal.X.reduce((sum, v) => sum + v, 0) / cal.X.length;
 const spread = Math.sqrt(cal.X.reduce((sum, v) => sum + (v - middle) ** 2, 0) / cal.X.length); // SD of all readings
-const largest = { ...(free && { shift: 0.99 * free * Math.abs(cal.axis[1] - cal.axis[0]) }), tilt: spread / 10 }; // a few filters have no neighbours to shift to
+const largest = { ...(free && { shift: 2 * Math.abs(cal.axis[1] - cal.axis[0]) }), tilt: spread / 10 }; // a few filters have no neighbours to shift to
 for (const [disturbance, most] of Object.entries(largest)) {
-  const sizes = [-1, -0.5, -0.2, -0.1, -0.05, 0, 0.05, 0.1, 0.2, 0.5, 1].map((share) => share * most);
+  const sizes = [-1, -0.4, -0.2, -0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1, 0.2, 0.4, 1].map((share) => share * most);
   const { summary, boundaries } = await pw.challengeModel(model, fresh, disturbance, sizes, { limit: rmse / 2, calibration: cal, requiredChannels: used });
   const worst = summary.reduce((a, b) => (b.numSilentFailures > a.numSilentFailures ? b : a)); // the size with most silent failures
   const [down, up] = boundaries.map(({ interpretation }) => interpretation);
-  print(`${disturbance}: downwards ${down}; upwards ${up}; at ${worst.severity.toPrecision(2)}: ${worst.numFailedSamples} of ${worst.numSamples} predictions too far off, ${worst.numSilentFailures} of them without an alarm`);
+  const silent = `${worst.numFailedSamples} of ${worst.numSamples} predictions too far off, ${worst.numSilentFailures} of them without an alarm`;
+  const still = summary.find(({ severity }) => severity === 0).numAlarms;
+  print(`${disturbance}: downwards ${down}; upwards ${up}; at ${worst.severity.toPrecision(2)}: ${silent}; undisturbed, ${still} of ${worst.numSamples} raise one`);
+  if (summary.some(({ severity, status }) => status === "fail" && Math.abs(severity) < most / 40)) print(`  the smallest ${disturbance} fails already: take finer sizes to find how far it may go`);
   table(summary.map(({ severity, status, maxAbsChange, numAlarms }) => ({ [disturbance]: +severity.toPrecision(3), status, "largest change": +maxAbsChange.toFixed(3), alarms: numAlarms })));
 }
 ```
@@ -444,7 +456,7 @@ print(decision);
 - Title: From instrument noise to prediction error
 - Stage: validate
 - Purpose: Adds random noise, shift, baseline and gain errors to spectra, and shows how much each makes the predictions scatter.
-- Use it when: You know, or were promised, how well the instrument repeats, and ask what that does to the result and which error to reduce first. Take the SDs from repeated scans of a stable sample, or from the specification. noiseRMSD, shiftRMSD, baselineRMSD and multiplicativeRMSD are the scatter from each error alone. Compare the total with RMSECV: if it is much smaller, a better instrument will not help.
+- Use it when: You ask which instrument error to reduce first. Take the SDs from the specification, or scan a stable sample many times and fit each scan by least squares as the mean scan plus an offset, a tilt, a gain (a share of the mean) and a shift (a multiple of its slope): take the SD of each, and of what the fit leaves, the noise. noiseRMSD, shiftRMSD and the like are the scatter from one error alone. If the total is far below RMSECV, a better instrument will not help.
 - Not when: You want the uncertainty of a prediction. It holds only the errors you put in, not that of the calibration, the reference values, the sampling or a new kind of sample: its interval is too narrow for the true content. Each spectrum gets errors of its own; a drift that all share is a case for challengeModel. The noise is independent from channel to channel, which it is not in smoothed spectra; the model must take spectra as they are measured.
 - Also called: uncertainty budget, error budget, monte carlo, instrument specification, gum, noise, wavelength accuracy
 - Needs: response
@@ -454,11 +466,11 @@ print(decision);
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
-| noiseSD | Noise of each reading: one number, or one for each channel | signal | 0 | SD between scans of one sample that stays in place |
-| shiftSD | Shift of the axis, the same for all channels of a spectrum | axis units | 0 | the repeatability of the axis in the specification |
-| baselineOffsetSD | Offset added to a spectrum | signal | 0 | from repeated scans |
-| baselineSlopeSD | Tilt: this much up at one end of the axis and down at the other | signal | 0 | from repeated scans |
-| multiplicativeSD | Gain, as a share: 0.01 is 1 % | | 0 | from repeated scans |
+| noiseSD | Noise of each reading: one number, or one for each channel | signal | 0 | SD of what that fit leaves. The SD between the scans themselves holds the other errors too, and would count them twice |
+| shiftSD | Shift of the axis, the same for all channels of a spectrum | axis units | 0 | the repeatability of the axis in the specification, or from the fit |
+| baselineOffsetSD | Offset added to a spectrum | signal | 0 | from the fit of repeated scans |
+| baselineSlopeSD | Tilt: this much up at one end of the axis and down at the other | signal | 0 | from the fit of repeated scans |
+| multiplicativeSD | Gain, as a share: 0.01 is 1 % | | 0 | from the fit of repeated scans |
 | axis | Axis values, if the spectra carry none | axis units | none | leave out |
 | numSimulations | Disturbed copies of each spectrum; at least 20 | | 500 | 500 |
 | confidence | Level of the interval | | 0.95 | 0.95 |
@@ -497,16 +509,17 @@ print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}
 | title | The heading of the page | | "Paired model comparison" | what was compared, and when |
 | includePlots | Taken, but no figure is drawn here | | true | leave out |
 
-<!-- expect: saved: report\.html, .*summary\.csv.*paired-predictions\.csv -->
+<!-- expect: saved: summary\.csv, .*paired-predictions\.csv.*, comparison\.html -->
 ```js
 // The model on screen against the same without its preprocessing, as files.
 const [first, second] = [await pw.crossValidate(template, cal, folds), await pw.crossValidate(pw.pipeline(template.steps.at(-1)), cal, folds)];
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" };
 const comparison = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["on screen", "without preprocessing"], numBootstraps: 2000 });
 const written = await pw.writePairedModelReport(comparison, { title: `${cal.name}: with and without preprocessing` });
-const parts = { "report.html": written.html, ...written["files"] };
+const parts = written["files"]; // the page, comparison.html, and the tables
 for (const [name, text] of Object.entries(parts)) save(name, text);
 print(`saved: ${Object.keys(parts).join(", ")}`);
+if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the intervals in the report are too narrow for new batches.");
 print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 ```
 
@@ -554,32 +567,38 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 | cohort | The set each row belongs to, such as "calibration" or "test"; one name is that of all rows | | "calibration" | a list, one for each row |
 | calibrationCohort | The set that chooses the threshold | | "calibration" | "calibration" |
 | threshold | A threshold of your own; none is then chosen | score | none | the one in use, for later sets |
-| maxFalsePositiveRate | Highest share of false alarms allowed when the threshold is chosen; left out, Youden's J decides | | none | 0.05, or what you can live with |
+| maxFalsePositiveRate | Highest share of false alarms allowed when the threshold is chosen; left out, Youden's J decides | | none | what you can live with; with fewer than 20 negatives 0.05 allows no false alarm at all |
 | calibrationUnit | What counts when it is chosen: each "row", or each "specimen", which needs specimenIds | | "row" | "specimen" when scans were repeated |
 | specimenIds | The specimen of each row: it is found when its highest score is over the threshold | | none | the column that names the sample |
 | noCall | true for each row that gets no answer; these are counted apart | | none | leave out |
 | originalRows | Your own numbers of the rows, for the list of rows | | none | leave out |
 
-<!-- expect: threshold -?\d+\.\d{3}: \d+ of \d+ found, \d+ false alarms? in \d+ among the samples that chose it -->
-<!-- expect: the others: \d+ of \d+ found, \d+ false alarms? in \d+ -->
+<!-- expect: (Youden's J, threshold -?\d+\.\d{3}: \d+ of \d+ found, \d+ false alarms? in \d+ among the samples that chose it|too few: ) -->
+<!-- expect: (the others: \d+ of [1-9]\d* found, \d+ false alarms? in [1-9]\d*|too few: ) -->
 ```js
-// Is a sample of the first class? The score is the cross-validated prediction of a PLS model for 1 (yes) and 0 (no). Half of the samples choose the threshold.
+// Is a sample of the first class? The score is the cross-validated prediction of a PLS model for 1 (yes) and 0 (no). Half of the samples of each kind choose the threshold.
 const isPositive = cal.classes.map((name) => name === cal.classes[0]);
-const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
-const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: Math.min(3, cal.cols - 1) })), yesNo, folds);
-const chooses = (unit) => unit.map((name) => ([...new Set(unit)].indexOf(name) % 2 ? "others" : "calibration"));
+const chooses = (unit) => {
+  const found = new Set(unit.filter((_, i) => isPositive[i]));
+  const kinds = [true, false].map((kind) => [...new Set(unit)].filter((name) => found.has(name) === kind)); // every second one of each kind
+  return unit.map((name) => (kinds.some((names) => names.indexOf(name) % 2 === 1) ? "others" : "calibration"));
+};
 const both = (cohort) => ["calibration", "others"].every((part) => [true, false].every((kind) => cohort.some((name, i) => name === part && isPositive[i] === kind)));
 const byBatch = whole && both(chooses(cal.groups)); // whole batches when they are kept whole
 const cohort = chooses(byBatch ? cal.groups : cal.ids);
-if (whole && !byBatch) print("divided one by one: whole batches leave a half without one of the two kinds; the others then look too good");
-for (const maxFalsePositiveRate of [undefined, 0.05]) {
-  const { threshold, summary } = await pw.detectionPerformance(isPositive, cv.predictions.values, { cohort, maxFalsePositiveRate });
-  const line = (part) => {
-    const { tp, fp, positives, negatives } = summary.find((row) => row.cohort === part);
-    return `${tp} of ${positives} found, ${fp} false alarm${fp === 1 ? "" : "s"} in ${negatives}`;
-  };
-  print(`${maxFalsePositiveRate ? "at most 5 % false alarms" : "Youden's J"}, threshold ${threshold.toFixed(3)}: ${line("calibration")} among the samples that chose it`);
-  print(`  the others: ${line("others")}`);
+if (!both(cohort)) print(`too few: ${isPositive.filter(Boolean).length} of the first class and ${isPositive.filter((is) => !is).length} of the others; each half needs some of both`);
+else {
+  if (!byBatch && new Set(cal.groups).size > 1) print(`divided one by one${whole ? ", as whole batches leave a half without one of the two kinds" : ""}: samples of a batch are in both halves, so the others look too good`);
+  const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: Math.min(3, cal.cols - 1) })), yesNo, folds);
+  for (const maxFalsePositiveRate of [undefined, 0.05]) {
+    const { threshold, summary } = await pw.detectionPerformance(isPositive, cv.predictions.values, { cohort, maxFalsePositiveRate });
+    const [chose, others] = ["calibration", "others"].map((part) => summary.find((row) => row.cohort === part));
+    const line = ({ tp, fp, positives, negatives }) => `${tp} of ${positives} found, ${fp} false alarm${fp === 1 ? "" : "s"} in ${negatives}`;
+    const rule = maxFalsePositiveRate ? `at most 5 % false alarms, here ${Math.floor(chose.negatives / 20)} of ${chose.negatives}` : "Youden's J";
+    print(`${rule}, ${Number.isFinite(threshold) ? `threshold ${threshold.toFixed(3)}` : "no threshold does that and finds one"}: ${line(chose)} among the samples that chose it`);
+    print(`  the others: ${line(others)}`);
+  }
 }
 ```
 
@@ -637,11 +656,11 @@ print(`detection limit ${limit.lodMin.toFixed(3)} to ${limit.lodMax.toFixed(3)},
 - Title: MCC
 - Stage: validate
 - Purpose: One number for a confusion table that uneven classes do not flatter.
-- Use it when: You must rank classifiers by one number and the classes differ in size. The Matthews correlation is 1 when all is right and about 0 for guessing, also when always the largest class is guessed often. With two classes, -1 is all wrong. It is high only if every class is found and the calls are right, so it is stricter than accuracy.
+- Use it when: You must rank classifiers by one number and the classes differ in size. Take it from the cross-validation: a test set that ranks is no test any more. The Matthews correlation is 1 when all is right and about 0 for guessing, even if nearly every guess is the largest class, where accuracy is high. With two classes, -1 is all wrong. It is high only if every class is found and the calls are right.
 - Not when: You want to know what goes wrong; read the confusion table. When all samples are given one class there is no value, not a 0. It depends on the mixture of classes in the set, so compare it only between models judged on the same samples. With few samples it jumps by one mistake; pairedClassifierComparison shows how many samples make a difference.
 - Also called: matthews correlation coefficient, phi, unbalanced, imbalance
 - Needs: classes
-- On the page: ctile-test-acc
+- On the page: ctile-cv-acc
 - Compare with: accuracy, classificationReport, pairedClassifierComparison
 - Evidence: plsda_patworks.json#mcc
 
@@ -651,7 +670,7 @@ print(`detection limit ${limit.lodMin.toFixed(3)} to ${limit.lodMax.toFixed(3)},
 - Stage: validate
 - Purpose: Tests whether two classifiers differ in how many samples they get right, on the same samples (McNemar's test).
 - Use it when: One classifier has a higher cross-validated accuracy, and you ask whether that could be chance. Only the samples that exactly one of the two gets right count: onlyACorrect and onlyBCorrect. Give specimenIds when samples were scanned more than once: then each sample votes once, with the class most of its scans get. Read pValueMidP; pValueExact is on the safe side.
-- Not when: Few samples are judged differently: with 5 of them the exact p cannot fall below 0.06, however good the second is, so a high p says little. The second classifier was the best of many: the test does not know that, and p is too low. Classes of unequal size: the test counts samples, so the largest class decides; look at deltaBalancedAccuracy too. Samples of one batch are not independent; if they are not one specimen of one class, p is too low.
+- Not when: Few samples are judged differently: with 5 of them the exact p cannot fall below 0.06, so a high p says little. The second classifier was the best of many: p is then too low. Classes of unequal size: the test counts samples, so the largest class decides; look at deltaBalancedAccuracy too. Samples of one batch resemble each other, so p is too low: where each batch is of one class, give the batches as specimenIds. Where batches hold several classes, that is refused, and a low p proves little.
 - Also called: mcnemar, better, significance, paired, classification, discordant
 - Needs: classes
 - Compare with: accuracy, matthewsCorrelation, pairedModelComparison
@@ -721,6 +740,7 @@ for (const [name, steps] of [["without preprocessing", [model]], ["with a deriva
   print(`${name}: RMSECV ${summary[0].rmseB.toFixed(4)} instead of ${summary[0].rmseA.toFixed(4)}; difference ${estimate.toFixed(4)}, between ${lower.toFixed(4)} and ${upper.toFixed(4)}`);
 }
 print(`drawn ${whole ? `from ${new Set(cal.groups).size} whole batches` : `from ${cal.rows} samples`}; a negative difference favours the second model`);
+if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one, but batches differ: the intervals are too narrow for new batches.");
 ```
 
 ## randomizationTest
@@ -729,7 +749,7 @@ print(`drawn ${whole ? `from ${new Set(cal.groups).size} whole batches` : `from 
 - Stage: validate
 - Purpose: Tests whether two models differ in their errors on the same samples, as van der Voet does.
 - Use it when: The RMSECV curve is flat and you want no more components than the data support. On the page the rule takes the fewest whose cross-validation errors are not significantly larger than at the lowest RMSECV (p of 0.05 or more). In a script it compares any two models on the same samples; give groups, so that the scans or samples of a batch count as one unit.
-- Not when: You take "not significant" for "equal": with few samples even a large difference stays above 0.05, and the rule then takes too few components. With 2 to 4 batches p cannot get below 0.05, so the rule always takes 1: use the lowest RMSECV and look at the curve. Testing many models against each other finds a "better" one by chance. The p-value does not say how large a gain is; pairedModelComparison gives an interval.
+- Not when: You take "not significant" for "equal": with few samples even a large difference stays above 0.05, and the rule takes too few components. With 2 to 4 batches p cannot get below 0.05, so the rule always takes 1: use the lowest RMSECV and look at the curve. In a script the test is two-sided unless you give tail; then 5 batches are too few as well. Testing many models against each other finds a "better" one by chance. How large a gain is, pairedModelComparison tells.
 - Also called: van der voet, number of components, significance, parsimony, permutation, sign test
 - Needs: response
 - On the page: grid-rule

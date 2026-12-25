@@ -97,13 +97,13 @@ for (const [name, x, y, options] of [
 - Title: Q residuals
 - Stage: explore
 - Purpose: How much of a spectrum the model cannot describe.
-- Use it when: You ask whether a spectrum holds something the calibration never showed: another raw material, a bubble, a new interferent, a wavelength axis that moved. Look at it before you trust a prediction; T² can be small all the while. In a script modelContributions tells at which wavelengths the rest lies.
-- Not when: You count on 1 false alarm in 20 among new samples. The limit comes from the residuals of the calibration, which the model was fitted to; with few samples or many components good new ones exceed it far more often. On beer 7 of 40 samples that were left out did with 4 components, 18 with 7. BatchMonitor takes its limits from samples left out. A small Q does not make a prediction right: what looks like the analyte stays inside the model.
+- Use it when: You ask whether a spectrum holds something the calibration never showed: another raw material, a bubble, a new interferent, a wavelength axis that moved far. Look at it before you trust a prediction; T² can be small all the while. In a script modelContributions tells at which wavelengths the rest lies.
+- Not when: You count on 1 false alarm in 20: good new samples exceed the limit more often, as it comes from the samples of the fit. On beer 7 of 40 samples that were left out did with 4 components, 18 with 7. A small Q does not make a prediction right: what looks like the analyte stays inside the model. A small shift of the axis hardly shows: 1 nm on beer spoiled all 20 test predictions, and Q flagged 3. Guard the axis with a stable standard; see challengeModel.
 - Also called: spe, squared prediction error, residual variance, outlier, jackson, mudholkar, unknown component, rss
 - Needs: response
 - On the page: chart-outliers
 - Script name: FittedPipeline.diagnostics
-- Compare with: HotellingT2, DModX, modelContributions, BatchMonitor, latentDiagnostics
+- Compare with: HotellingT2, DModX, modelContributions, BatchMonitor, latentDiagnostics, challengeModel
 - Evidence: outliers_independent.json#cases[pls4_snv_c0.95]; outliers_reference.json#cases[pls_q_jackson_mudholkar]
 
 ## mccvOutlierMap
@@ -281,7 +281,7 @@ table(rows.map((r) => ({ components: r.components, "Q above, in the fit (%)": r.
 <!-- expect: the second half moved by one point: (p = [01]\.\d{3}|too few) -->
 <!-- expect: the new spectra: (p = [01]\.\d{3}|too few|\d+ of the batches? are on both sides) -->
 ```js
-// After SNV: two halves of the calibration, where nothing differs; the same with every spectrum of the second half moved by one point; then the new spectra.
+// After SNV: two halves of the calibration, every second sample in each, which should not differ; the same with every spectrum of the second half moved by one point; then the new spectra.
 const unit = (rows) => (whole ? rows.groups : rows.ids);
 const compare = async (name, a, b) => {
   const [first, second] = [a, b].map((rows) => [...new Set(unit(rows))]);
@@ -293,7 +293,8 @@ const compare = async (name, a, b) => {
   const specimens = whole ? { referenceSpecimenIds: a.groups, newSpecimenIds: b.groups } : {}; // scans of a batch count once
   const { pValue } = await pw.kernelTwoSampleTest(reference, incoming, { numPermutations: 199, ...specimens });
   const ways = Array.from({ length: Math.min(n, m) }, (_, k) => (n + m - k) / (k + 1)).reduce((product, v) => product * v, 1); // of dividing them so
-  print(`${name}: p = ${pValue.toFixed(3)} (${n} against ${m} ${whole ? "batches" : "samples"}, lowest possible about ${Math.max(1 / 200, (n === m ? 2 : 1) / ways).toFixed(3)})`);
+  print(`${name}: p = ${pValue.toFixed(3)} (${n} against ${m} ${whole ? "batches" : "samples"}, the largest difference there can be gives about ${Math.max(1 / 200, (n === m ? 2 : 1) / ways).toFixed(3)})`);
+  if (!whole && new Set(cal.groups).size > 1) print("  each sample counts by itself, but samples of a batch resemble each other: p can be too low");
 };
 const turn = [...new Set(unit(cal))];
 const half = (k) => cal.take(cal.ids.map((_, i) => i).filter((i) => turn.indexOf(unit(cal)[i]) % 2 === k));
