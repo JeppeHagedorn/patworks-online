@@ -533,9 +533,12 @@ export function attachClassView(host) {
       `Each calibration ${info().noun} is classified by a model that did not see it (balanced accuracy: the mean of the classes' recalls; accuracy: the share right). ` +
       `The library's rule chooses ${r.cv.best} (the highest balanced accuracy, the fewest latent variables on ties). Click a point to use that many latent variables.`;
     const stable = r.pls.maxStableComponents < r.pls.maxComponents ? ` Only ${r.pls.maxStableComponents} of ${r.pls.maxComponents} components are numerically stable.` : "";
-    $("class-scores-hint").textContent = single() ? host.recipeViews().classHint() :
+    const scoresHint = (k, stable, excluded) =>
       `Scores of the PLS-DA model fitted on the ${nIn} calibration ${info().nouns} (test${excluded ? " and excluded" : ""} ${info().nouns} projected), coloured by true class${test && blind ? " (test hidden: grey)" : ""}; crosses are the class centroids. ` +
       `A ${info().noun} is assigned to the nearest centroid over the first ${k} score${k === 1 ? "" : "s"}.${stable}`;
+    $("class-scores-hint").textContent = single() ? host.recipeViews().classHint() : scoresHint(k, stable, excluded);
+    // Room for any number of components, so that the next result moves nothing.
+    if (!single()) host.keepRoom($("class-scores-hint").parentElement, scoresHint(10, " Only 10 of 10 components are numerically stable.", true));
     confusionTable($("class-confusion-cv"), C().cvScore, `Cross-validation confusion matrix with ${lvs(k, `${k} latent variables`)}`);
     reportTable($("class-report-cv"), C().cvScore.report, `Classification report, cross-validation, ${lvs(k, `${k} latent variables`)}`);
     $("class-cv-matrix-hint").textContent = `Calibration ${info().nouns} of the model, out of fold, ${lvs(k)}: true class in rows, predicted in columns (excluded ${info().nouns} are not counted).`;

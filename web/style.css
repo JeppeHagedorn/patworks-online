@@ -79,10 +79,14 @@ a { color: var(--accent); }
 
 .masthead { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; }
 .lede { color: var(--ink-2); max-width: 68ch; margin-top: 4px; }
+.room.study-line { max-width: 68ch; margin-top: 4px; font-size: inherit; }
+.study-line > .lede { margin-top: 0; }
 .masthead-side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .file-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 label.button { display: inline-flex; align-items: center; height: 32px; padding: 0 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; font-size: 14px; }
 label.button:hover { border-color: var(--ink-2); }
+/* Stages and One page: links that look as the buttons beside them, 44 px high. */
+a.view-switch { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border: 1px solid var(--axis); border-radius: 6px; background: var(--surface); color: var(--ink); text-decoration: none; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .visually-hidden:focus-visible + label, input.visually-hidden:focus-visible { outline: 2px solid var(--accent); }
 @media (max-width: 700px) { .masthead-side { align-items: flex-start; } .file-actions { justify-content: flex-start; } }
@@ -173,7 +177,14 @@ input:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .room > * { grid-area: 1 / 1; min-width: 0; }
 .room > [data-room] { visibility: hidden; font-style: normal; }
 .room > [data-room]::before { content: attr(data-room); display: block; white-space: pre-line; padding-bottom: 2px; }
-.room.label > [data-room]::before { padding-bottom: 0; }
+:is(.room.label, .room.title, .room.hint, .room.model-line, .room.note, .room.study-line) > [data-room]::before { padding-bottom: 0; }
+/* The titles and texts of the cards, with the room for what a result can write there: in the letters of the text itself. */
+.room.title { font-size: 15px; line-height: 1.3; font-weight: 700; } /* (as the h2 in it) */
+.room.model-line { font-size: 13px; }
+.room.note { font-size: 13px; }
+.room.note[hidden] { display: none; }
+.room.note:has(> .check-stale) > [data-room] { padding: 6px 10px; border-left: 3px solid; }
+.room:is(.title, .hint, .model-line, .note, .study-line) > [data-room] { overflow-wrap: anywhere; }
 /* The same in the blind mode box, whose first words are bold (data-lead). */
 .blind-status .room { font-size: inherit; }
 .room > [data-lead]::before { content: attr(data-lead); display: inline; font-weight: 600; }
@@ -477,6 +488,7 @@ path.map-both { fill: none; stroke: var(--critical); stroke-width: 2; }
 #grid-table tr.not-done td { color: var(--ink-2); padding-top: 12px; padding-bottom: 12px; }
 #grid-table .th-unit { display: block; font-weight: 400; }
 #grid-table td.recipe { white-space: normal; min-width: 9em; max-width: 22em; }
+#grid-table td.recipe .room { align-items: center; }
 #grid-table td.status { white-space: normal; min-width: 8em; }
 .check-code { border: 0; padding: 0; }
 .check-code > summary, .mcheck details > summary { line-height: 44px; font-weight: 500; color: var(--ink-2); }
@@ -511,7 +523,8 @@ table.report tfoot td { white-space: normal; text-align: left; border-top: 1px s
 .split-toggle { height: 44px; font-size: 14px; }
 /* The file actions (32 px) stay centred on its row. */
 .file-actions:has(.split-toggle) { align-items: center; }
-.split-card h2 { outline: none; }
+.split-card h2, #split-proposal { outline: none; }
+#split-see.unseen { visibility: hidden; }
 .split-late { color: var(--critical); }
 .split-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border: 1px solid var(--critical); border-left-width: 4px; border-radius: 8px; background: var(--surface); padding: 6px 14px; font-size: 14px; }
 .split-banner button { height: 44px; }

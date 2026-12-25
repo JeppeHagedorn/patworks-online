@@ -715,15 +715,19 @@ export function attachDiagnosticsCard(host) {
     if (!fresh()) return `Computing the sample diagnostics of ${host.modelText()}…`;
     const l = shown.out.limits;
     const counts = { excluded: rows.filter((r) => r.role === "excluded").length, test: rows.filter((r) => r.role === "test").length };
+    return scoredText(host.modelText(), l, counts, shown.out.notes.map((note) => note.id));
+  }
+  /** What the numbers drawn are of, and what the lines mean. */
+  function scoredText(model, l, counts, notScored) {
     const nouns = (count) => `${count} ${host.noun(count !== 1)}`;
     const others = [...(counts.excluded ? [`${counts.excluded} excluded`] : []), ...(counts.test ? [`${counts.test} test`] : [])];
     return (
-      `${host.modelText()}: ${nouns(l.numTraining)} in the model` +
+      `${model}: ${nouns(l.numTraining)} in the model` +
       (others.length ? `; ${others.join(" and ")} scored as new samples` : "") +
       `. Lines: |studentized residual| = ${l.studentized} and, in red, Cook's distance above 4/N = ${precise(l.cooksDistance)} (screening lines, not confidence limits)` +
       `; 95 % limits: T² ${precise(l.t2Calibration)} for a calibration row and ${precise(l.t2Prediction)} for a new one, Q ${precise(l.q)} (Jackson–Mudholkar), DModX ${precise(l.dmodx)}.` +
       (l.stableComponents < l.components ? ` Only ${l.stableComponents} of ${l.components} components are stable; the diagnostics use those.` : "") +
-      (shown.out.notes.length ? ` Not scored: ${shown.out.notes.map((note) => note.id).join(", ")}.` : "") +
+      (notScored.length ? ` Not scored: ${notScored.join(", ")}.` : "") +
       (host.hidden() && counts.test ? ` Blind: the test ${host.noun(true)}' studentized residuals are hidden until you lock the model.` : "")
     );
   }
@@ -769,6 +773,14 @@ export function attachDiagnosticsCard(host) {
   }
 
   return {
+    /** Room for what the diagnostics of a model asked for can say (`model`: its text, `excluded`: how many samples it leaves out), so that they move nothing when they come. */
+    keepRoom(model, excluded) {
+      if (!panel.open) return;
+      const { cal, test } = host.ids();
+      const wide = -8.88e-88;
+      const limits = { numTraining: cal.length, studentized: 2, cooksDistance: 0.0888, t2Calibration: 88.8, t2Prediction: 88.8, q: wide, dmodx: 88.8, stableComponents: 1, components: 1 };
+      host.keepRoom(status.parentElement, scoredText(model, limits, { excluded, test: test.length }, []));
+    },
     /** The model or blind state changed (the page redrew). */
     update() {
       const forgotten = forgetOtherStudy();

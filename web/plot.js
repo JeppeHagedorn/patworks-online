@@ -233,6 +233,16 @@ export class Chart {
       target.height = Math.round(rect.height * dpr);
     }
     this.theme = readTheme(this.canvas);
+    // Some charts set their range while they draw, after their axes were drawn: then all of it once more, in that range.
+    const range = () => [...this.x, ...this.y].join();
+    const before = range();
+    this.drawBase(dpr);
+    if (range() !== before) this.drawBase(dpr);
+    this.paint();
+  }
+
+  /** The base layer: the frame, then the data. */
+  drawBase(dpr) {
     const ctx = this.base.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
@@ -244,7 +254,6 @@ export class Chart {
     ctx.clip();
     this.options.draw?.(ctx, this);
     ctx.restore();
-    this.paint();
   }
 
   /** Repaint the cached base layer and the hover layer. */

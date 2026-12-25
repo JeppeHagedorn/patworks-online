@@ -124,16 +124,17 @@ const LONG_GAP = 10;
 /**
  * What the page says of the gaps of `rows` spectra: `question` (after the
  * file's name and "has"), `filled`, once they are, and `own`, for a model whose
- * first step fills them itself. `unit`: of the axis; `untaught`: onlyInTest().
+ * first step fills them itself. `unit`: of the axis; `untaught`: onlyInTest();
+ * `curation`: where the page has the card to exclude them (placeOf()).
  */
-export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [] }) {
+export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [], curation = "Curation" }) {
   const at = (from, to) => `${[...new Set([from, to])].map((v) => Number(v.toPrecision(8))).join(" to ")}${unit ? ` ${unit}` : ""}`;
   const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
   const sides = [ends[0] ? `the first ${ends[0] === 1 ? "point" : points(ends[0])}` : "", ends[1] ? `the last ${ends[1] === 1 ? "point" : points(ends[1])}` : ""].filter(Boolean).join(" and ");
   const several = ends[0] + ends[1] > 1;
   const without = (runs, any, where = "") => {
     const none = runs.map(([from, to]) => at(from, to));
-    return !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; exclude ${none.length > 1 ? "those ranges" : "that range"} under Curation${where} if the model should not use ${none.length > 1 ? "them" : "it"}.`;
+    return !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; exclude ${none.length > 1 ? "those ranges" : "that range"} under ${curation}${where} if the model should not use ${none.length > 1 ? "them" : "it"}.`;
   };
   const named = (where) => `${without(nowhere, "spectrum", where)}${without(untaught, "calibration spectrum", where)}`;
   const inside = named("");

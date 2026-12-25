@@ -169,7 +169,7 @@ const SHORT = {
   "prep-card.js": { "values.map((value) => new Option(label(value), String(value)))": "the choices of a control" },
   "recipe-card.js": {
     'Object.values(SAYS).filter((said) => said !== words).map((said) => { const room = line("i"); room.dataset.room = said; return room; })': "the sentences of the card",
-    'next.notes.map((note) => line("li", { textContent: note }))': "sentences about a recipe",
+    'next.notes.map((note) => line("li", { textContent: placedText(note) }))': "sentences about a recipe",
     "design.notes": "sentences about a recipe", "design.unused": "sentences about a recipe",
     "r.notes.filter((note) => !/^(It names no window|It records no folds|Its author had seen)/.test(note))": "sentences about a recipe",
   },
@@ -195,6 +195,7 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
     "step.steps": "the steps of a chain",
   },
+  "stages.js": { children: "the parts of an element, as written there", items: "the stages of a group", "tabs.values()": "the groups of the stages", "lists.values()": "the groups of the stages" },
 };
 /** Functions whose arguments are few whatever the data: what they take. */
 const FEW = { pipeline: "the steps of a pipeline", padded: "a range: two ends", axisRange: "a range: two ends", axis: "a range: two ends", spacing: "a range: two ends", range: "a range: two ends", AsyncFunction: "the names a script can use" };

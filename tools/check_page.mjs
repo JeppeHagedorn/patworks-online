@@ -2802,7 +2802,7 @@ const consoleErrors = (pages, label) => {
   check(
     "review7 7, 8: a file refused for want of room gives its size and the room its log entries would need in plain words, shows the storage panel with what makes room, and opens after it",
     [
-      /^room\.json \([\d.]+ MB\) was not opened: its log entries would need [\d.]+ MB more of this browser's storage for this site, which \(about 10\.5 MB\) already holds [\d.]+ MB\. The storage panel under the tiles now offers what makes room/.test(status7),
+      /^room\.json \([\d.]+ MB\) was not opened: its log entries would need [\d.]+ MB more of this browser's storage for this site, which \(about 10\.5 MB\) already holds [\d.]+ MB\. The storage panel now offers what makes room/.test(status7),
       /There is not room in this browser's storage for this site to open room\.json\. Nothing was changed\./.test(warning7),
       offered7,
       /^Opened room\.json/.test(reopened),
@@ -7643,7 +7643,7 @@ await broken.close();
   check(
     "split: a banner says the numbers are of a split chosen in the page, with Restore",
     await sp.evaluate(() => [document.getElementById("split-banner").hidden, document.getElementById("split-banner-text").textContent, document.getElementById("split-banner-restore").getBoundingClientRect().height >= 44]),
-    [false, "This is a split of roleless.csv chosen in this page, not the file's roles: every number below is of this split.", true],
+    [false, "This is a split of roleless.csv chosen in this page, not the file's roles: every number on this page is of this split.", true],
   );
   check("split: the file's own record holds no split entry", JSON.stringify(await stored(baseKey) ?? {}).includes("split"), false);
   // The page's numbers are the API's for the same roles.
@@ -8021,7 +8021,7 @@ await broken.close();
   check(
     "split review: beer's split carries a banner saying it is not Appendix A2's, with Restore",
     await a.evaluate(() => [document.getElementById("split-banner").hidden, document.getElementById("split-banner-text").textContent]),
-    [false, "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number below is of this split."],
+    [false, "This is your split of beer, chosen in this page, not the published split of Appendix A2: every number on this page is of this split."],
   );
   // The example beer CSV while the split is blind: neither A2's test rows nor the split's carry references.
   const [example] = await Promise.all([a.waitForEvent("download"), a.locator("#script-example").tap()]);

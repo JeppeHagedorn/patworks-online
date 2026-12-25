@@ -12,6 +12,7 @@
 import { padded } from "./plot.js";
 import { greatest, least } from "./fit-core.js";
 import { NOT_ASSIGNED, RECIPE_MODELS, isClassifier, isRecipeModel, recipeModelWords } from "./analysis.js";
+import { placeOf } from "./page-state.js";
 
 /** The cards below the plots: the title, and the <details> that holds the rest. */
 const WIDE = {
@@ -68,7 +69,7 @@ export function attachRecipeViews(host) {
       put("class-scores-title", "Class scores");
       $("chart-class-scores").setAttribute("aria-label", `${classLabels().y}, for every ${host.noun()}, side by side by true class`);
       put("class-note-title", `Not shown for ${name()}`);
-      put("class-note", `Outlier statistics, regression coefficients and VIP, Sample diagnostics, Model checks and Calibration transfer are of regression models.${host.hasResponse() ? " To see them, use the controls instead (under Preprocessing) and choose PLS or PCR." : ""}`);
+      put("class-note", `Outlier statistics, regression coefficients and VIP, Sample diagnostics, Model checks and Calibration transfer are of regression models.${host.hasResponse() ? ` To see them, use the controls instead (under ${placeOf("Preprocessing")}) and choose PLS or PCR.` : ""}`);
       return;
     }
     $("rmse-title").textContent = "Choosing the number of components";

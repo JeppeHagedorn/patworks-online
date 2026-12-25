@@ -6,39 +6,44 @@
 <title>PATworks Online beer calibration</title>
 <meta name="claude:search" content="PATworks Online is a browser chemometrics workbench running on the beer near-infrared study. Choose SNV preprocessing, a wavelength window and a cross-validation design, and it fits PCA and PLS models in WebAssembly and shows spectra, RMSECV curve, predicted versus measured, scores and regression coefficients as linked interactive plots. A PLS calibration tool, similar to a small PLS_Toolbox or Unscrambler session.">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="stages.css">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="PATworks">
 <meta name="theme-color" content="#1b64be">
-<script src="boot.js"></script>
+<script src="boot.js" data-views></script>
 </head>
 <body>
 <header class="masthead">
   <div>
     <h1>PATworks Online</h1>
-    <p class="lede" id="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p>
+    <div data-stages="data" class="room study-line"><p class="lede" id="lede">Beer study: 60 visible/NIR spectra, original extract in % Plato. SNV, PCA, PLS and cross-validation run in your browser, in Rust compiled to WebAssembly. Nothing is uploaded.</p></div>
   </div>
   <div class="masthead-side">
-    <p class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
+    <p data-stages="data" class="engine" id="engine" aria-live="polite">Starting WebAssembly…</p>
     <div class="file-actions">
       <input type="file" id="spectra-open" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream" aria-describedby="spectra-open-hint">
-      <label class="button" for="spectra-open" title="One CSV file of spectra, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table">Open spectra…</label>
-      <button type="button" id="study-beer" hidden>Back to beer</button>
+      <label data-stages="data" class="button" for="spectra-open" title="One CSV file of spectra, or JCAMP-DX, SPC, OPUS or MRSpectra files with one reference table">Open spectra…</label>
+      <button data-stages="data" type="button" id="study-beer" hidden>Back to beer</button>
       <!-- Which roles are in use; opens the Calibration and test card (split-card.js, loaded then). -->
-      <button type="button" class="split-toggle" id="split-toggle" aria-expanded="false" aria-controls="split-card">Calibration/test: <span id="split-line"></span></button>
+      <button data-stages="none" type="button" class="split-toggle" id="split-toggle" aria-expanded="false" aria-controls="split-card">Calibration/test: <span id="split-line"></span></button>
       <button type="button" id="analysis-save">Save analysis</button>
-      <label class="button" for="analysis-open">Open analysis…</label>
+      <label data-stages="data" class="button" for="analysis-open">Open analysis…</label>
       <input type="file" id="analysis-open" class="visually-hidden" accept=".json,application/json">
       <!-- A recipe is a method, also from other spectra (recipe-card.js, loaded with the first one). -->
-      <label class="button" for="recipe-open">Open recipe…</label>
+      <label data-stages="data preprocess" class="button" for="recipe-open">Open recipe…</label>
       <input type="file" id="recipe-open" class="visually-hidden" accept=".json,application/json">
+      <a class="button only-stages" id="open-code" href="#stage=code">Code</a>
+      <!-- The two views of the page (stages.js). The links work by themselves too: before it runs, and in a new tab. -->
+      <a data-stages="none" class="button view-switch" id="view-stages" href="#stage=data" title="One step of the work at a time">Stages</a>
+      <a class="button view-switch only-stages" id="view-page" href="?view=page" title="All of the page at once">One page</a>
     </div>
     <p class="visually-hidden" id="spectra-open-hint">Open one CSV file of spectra, or JCAMP-DX (.jdx, .dx, .jcamp), SPC (.spc), OPUS (.0, .1, … or .opus) and MRSpectra (.mrspectra with its .json sidecar) files together with one reference table (.csv, .tsv or .txt) that gives each spectrum's reference value.</p>
     <p class="code-status" id="file-status" aria-live="polite"></p>
-    <p class="code-status" id="offline-status" aria-live="polite"></p>
+    <p data-stages="data" class="code-status" id="offline-status" aria-live="polite"></p>
     <!-- Monitoring view (monitor.html) -->
-    <p class="monitor-link"><a href="monitor.html" id="monitor-link">Monitoring: blend end point, control charts, batch monitor →</a></p>
+    <p data-stages="none" class="monitor-link"><a href="monitor.html" id="monitor-link">Monitoring: blend end point, control charts, batch monitor →</a></p>
   </div>
 </header>
 
@@ -46,15 +51,16 @@
 
 <main id="app">
   <p class="split-banner" id="split-banner" role="status" hidden><strong id="split-banner-text"></strong> <button type="button" id="split-banner-restore">Restore the file's roles…</button></p>
-  <section class="card wide split-card" id="split-card" aria-labelledby="split-title" hidden>
+  <section data-stages="splits" class="card wide split-card" id="split-card" aria-labelledby="split-title" hidden>
     <h2 id="split-title" tabindex="-1">Calibration and test</h2>
     <p id="split-state"></p>
     <div class="split-body" id="split-body">Loading…</div>
   </section>
   <!-- The recipe opened last, what to know about it, and Undo (recipe-card.js). -->
-  <section class="card wide recipe-card" id="recipe-card" aria-labelledby="recipe-title" hidden></section>
-  <form class="controls" id="controls" aria-label="Model settings">
-    <fieldset class="prep-card" id="prep-card" aria-describedby="prep-summary">
+  <section data-stages="preprocess" class="card wide recipe-card" id="recipe-card" aria-labelledby="recipe-title" hidden></section>
+  <div class="side">
+  <form data-stages="data splits preprocess select model compare validate" class="controls" id="controls" aria-label="Model settings">
+    <fieldset data-stages="preprocess" class="prep-card" id="prep-card" aria-describedby="prep-summary">
       <legend>Preprocessing</legend>
       <div class="prep-slots">
         <div class="prep-slot">
@@ -148,7 +154,7 @@
       <div class="recipe-steps" id="recipe-steps" hidden></div>
     </fieldset>
 
-    <fieldset>
+    <fieldset data-stages="data preprocess select">
       <legend id="window-legend">Wavelength window (nm)</legend>
       <div class="row">
         <input type="number" id="window-from" min="400" max="2250" step="2" value="400" aria-label="Window start in nm">
@@ -160,7 +166,7 @@
       </div>
     </fieldset>
 
-    <fieldset>
+    <fieldset data-stages="splits">
       <legend>Cross-validation</legend>
       <div class="row">
         <select id="cv-method" aria-label="Cross-validation design">
@@ -179,8 +185,8 @@
     </fieldset>
 
     <!-- Batches: only for a study whose file has them, or that is given some (from a table, the sample ids or runs of rows; batch-card.js fills the panel). -->
-    <button type="button" id="batch-offer" title="Rows that belong together: production batches, runs, days" hidden>Set batches…</button>
-    <fieldset id="batch-controls" class="batched" aria-describedby="batch-line" hidden>
+    <button data-stages="splits" type="button" id="batch-offer" title="Rows that belong together: production batches, runs, days" hidden>Set batches…</button>
+    <fieldset data-stages="splits" id="batch-controls" class="batched" aria-describedby="batch-line" hidden>
       <legend>Batches</legend>
       <div class="row">
         <select id="batch-source" aria-label="Where the batches come from">
@@ -200,7 +206,7 @@
       <div class="room hint"><p class="hint" id="batch-line" aria-live="polite"></p></div>
     </fieldset>
 
-    <fieldset>
+    <fieldset data-stages="model compare">
       <legend id="lv-legend">Model</legend>
       <div class="row">
         <select id="model" aria-label="Regression model">
@@ -212,7 +218,7 @@
     </fieldset>
 
     <!-- Classification (PLS-DA): where the classes come from; the PLS-DA model appears once there are classes. -->
-    <fieldset id="class-controls" aria-describedby="class-hint">
+    <fieldset data-stages="model" id="class-controls" aria-describedby="class-hint">
       <legend id="class-legend-text">Classes (PLS-DA)</legend>
       <div class="row">
         <select id="class-source" aria-label="Classes for PLS-DA: none (regression), the study's class column, or thresholds on the reference values">
@@ -224,7 +230,7 @@
       <p class="hint class-hint" id="class-hint" aria-live="polite" hidden></p>
     </fieldset>
 
-    <fieldset id="test-set-controls">
+    <fieldset data-stages="validate" id="test-set-controls">
       <legend>Test set</legend>
       <div class="row">
         <label class="check" for="blind"><input type="checkbox" id="blind"> Blind</label>
@@ -247,14 +253,14 @@
     <p class="code-status" id="batch-reason-status" aria-live="polite"></p>
   </section>
 
-  <section class="tiles" aria-label="Model summary" data-regression>
+  <section data-stages="model validate" class="tiles" aria-label="Model summary" data-regression>
     <div class="tile"><span class="room label"><span class="tile-label" id="tile-lv-label">Latent variables</span></span><span class="tile-value" id="tile-lv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-lv-note"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-1"></i>RMSEC</span><span class="tile-value" id="tile-rmsec">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-rmsec-note">% Plato, calibration fit</span><span class="tile-note" id="tile-rpdc"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-2"></i>RMSECV</span><span class="tile-value" id="tile-rmsecv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-rmsecv-note">% Plato</span><span class="tile-note" id="tile-rpdcv"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-3"></i>RMSEP</span><span class="tile-value" id="tile-rmsep">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-rmsep-note">% Plato, 20 test beers</span><span class="tile-note" id="tile-rpdp"></span></span></span></div>
     <div class="tile"><span class="tile-label">R² test</span><span class="tile-value" id="tile-r2">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="tile-bias"></span><span class="tile-note" id="tile-sep"></span></span></span></div>
   </section>
-  <section class="tiles" aria-label="Classification summary" data-classes>
+  <section data-stages="model validate" class="tiles" aria-label="Classification summary" data-classes>
     <div class="tile"><span class="tile-label" id="ctile-lv-label">Latent variables</span><span class="tile-value" id="ctile-lv">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-lv-note"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-2"></i>Balanced accuracy CV</span><span class="tile-value" id="ctile-cv-ba">–</span><span class="room"><span class="tile-notes"><span class="tile-note" id="ctile-cv-ba-note"></span></span></span></div>
     <div class="tile"><span class="tile-label"><i class="key key-1"></i>Accuracy CV</span><span class="tile-value" id="ctile-cv-acc">–</span><span class="tile-note" id="ctile-cv-acc-note"></span></div>
@@ -262,11 +268,11 @@
     <div class="tile"><span class="tile-label">Accuracy test</span><span class="tile-value" id="ctile-test-acc">–</span><span class="tile-note" id="ctile-test-acc-note"></span></div>
   </section>
 
-  <section class="blind-status" id="blind-status" aria-live="polite" hidden></section>
+  <section data-stages="validate" class="blind-status" id="blind-status" aria-live="polite" hidden></section>
   <p class="storage-warning" id="outdated" role="alert" hidden><strong>This page was updated in another tab — reload to continue.</strong> <span id="outdated-save" hidden><strong>Save analysis to keep the entries of models shown on this page, then reload.</strong></span> Until then test results, Lock, decisions and opening files are off; entries already owed for what was shown are still stored. <button type="button" id="outdated-reload">Reload</button></p>
   <p class="storage-warning" id="storage-warning" role="alert" hidden></p>
 
-  <section class="selection" aria-label="Selected beer">
+  <section data-stages="data explore preprocess select model validate" class="selection" aria-label="Selected beer">
     <p id="selection-text" aria-live="polite">Tap a point, a spectrum or a beer in the list to follow it through every plot, or to exclude it from the calibration.</p>
     <div class="selection-actions" id="curation-actions" hidden>
       <input type="text" id="exclude-reason" maxlength="200" placeholder="Reason (optional)" aria-label="Reason for excluding it (optional)" autocomplete="off">
@@ -293,21 +299,23 @@
     </details>
   </section>
 
-  <section class="curation" id="curation" aria-labelledby="curation-title" hidden>
+  <section data-stages="data explore preprocess select model validate" class="curation" id="curation" aria-labelledby="curation-title" hidden>
     <p class="curation-head"><span class="curation-title" id="curation-title" tabindex="-1">Curation</span> <span id="curation-summary"></span></p>
-    <ul class="curation-list" id="curation-list" aria-label="Excluded now" hidden></ul>
+    <ul data-stages="data select" class="curation-list" id="curation-list" aria-label="Excluded now" hidden></ul>
     <p class="code-status" id="curation-status" aria-live="polite"></p>
-    <div class="curation-more">
+    <div data-stages="data select" class="curation-more">
       <button type="button" id="remove-copied" hidden>Remove copied entries</button>
       <details id="curation-log-panel" hidden><summary id="curation-log-title">Curation log</summary><div class="curation-log" id="curation-log"></div></details>
     </div>
   </section>
 
-  <section class="card wide">
+  </div>
+  <div class="cards">
+  <section data-first="data preprocess select" data-stages="data explore preprocess select model" class="card wide">
     <div class="card-head">
       <div>
         <h2>Spectra</h2>
-        <p class="hint" id="spectra-hint">Drag across the plot to choose the wavelength window. Double-click for the full range.</p>
+        <div class="room hint"><p class="hint" id="spectra-hint">Drag across the plot to choose the wavelength window. Double-click for the full range.</p></div>
       </div>
       <div class="card-tools">
         <div class="inline" id="drag-mode">Drag
@@ -333,72 +341,72 @@
   </section>
 
   <div class="grid">
-    <section class="card" data-classes>
+    <section data-first="model" data-stages="model" class="card" data-classes>
       <div class="card-head">
-        <div><h2 id="class-cv-title">Choosing the latent variables</h2><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div>
+        <div><div class="room title"><h2 id="class-cv-title">Choosing the latent variables</h2></div><div class="room hint"><p class="hint" id="class-cv-hint">Click a point to use that many latent variables.</p></div></div>
         <div class="legend"><span><i class="key key-2 line"></i>Balanced accuracy</span><span><i class="key key-1 line"></i>Accuracy</span></div>
       </div>
       <canvas id="chart-class-cv" class="chart" role="img" aria-label="Cross-validated balanced accuracy and accuracy of PLS-DA against the number of latent variables"></canvas>
     </section>
 
-    <section class="card" data-classes>
+    <section data-stages="model" class="card" data-classes>
       <div class="card-head">
-        <div><h2 id="class-scores-title">PLS-DA scores by class</h2><p class="hint" id="class-scores-hint"></p></div>
+        <div><h2 id="class-scores-title">PLS-DA scores by class</h2><div class="room hint"><p class="hint" id="class-scores-hint"></p></div></div>
         <div class="legend" id="class-legend"></div>
       </div>
       <canvas id="chart-class-scores" class="chart" role="img" aria-label="Scores of the PLS-DA model on its first two latent variables, coloured by class, with the class centroids"></canvas>
     </section>
 
-    <section class="card" data-classes aria-labelledby="class-cv-matrix-title">
+    <section data-stages="model" class="card" data-classes aria-labelledby="class-cv-matrix-title">
       <div class="card-head">
-        <div><h2 id="class-cv-matrix-title">Cross-validation: confusion matrix</h2><p class="hint" id="class-cv-matrix-hint"></p></div>
+        <div><h2 id="class-cv-matrix-title">Cross-validation: confusion matrix</h2><div class="room hint"><p class="hint" id="class-cv-matrix-hint"></p></div></div>
       </div>
       <div class="table-scroll"><table class="confusion" id="class-confusion-cv"></table></div>
       <div class="table-scroll"><table class="report" id="class-report-cv"></table></div>
     </section>
 
-    <section class="card" data-classes aria-labelledby="class-test-matrix-title">
+    <section data-first="validate" data-stages="validate" class="card" data-classes aria-labelledby="class-test-matrix-title">
       <div class="card-head">
-        <div><h2 id="class-test-matrix-title">Test set: confusion matrix</h2><p class="hint" id="class-test-matrix-hint"></p></div>
+        <div><h2 id="class-test-matrix-title">Test set: confusion matrix</h2><div class="room hint"><p class="hint" id="class-test-matrix-hint"></p></div></div>
       </div>
       <div class="table-scroll"><table class="confusion" id="class-confusion-test"></table></div>
       <div class="table-scroll"><table class="report" id="class-report-test"></table></div>
     </section>
 
-    <section class="card" data-regression>
+    <section data-first="model" data-stages="model" class="card" data-regression>
       <div class="card-head">
-        <div><h2 id="rmse-title">Choosing the latent variables</h2><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div>
+        <div><div class="room title"><h2 id="rmse-title">Choosing the latent variables</h2></div><div class="room hint"><p class="hint" id="rmse-hint">Click a point to use that many latent variables.</p></div></div>
         <div class="legend"><span><i class="key key-1 line"></i>RMSEC</span><span><i class="key key-2 line"></i>RMSECV</span></div>
       </div>
       <canvas id="chart-rmse" class="chart" role="img" aria-label="RMSEC and RMSECV against the number of latent variables"></canvas>
     </section>
 
-    <section class="card" data-regression>
+    <section data-first="validate" data-stages="model validate" class="card" data-regression>
       <div class="card-head">
-        <div><h2>Predicted against measured</h2><p class="hint" id="predicted-hint"></p></div>
+        <div><h2>Predicted against measured</h2><div class="room hint"><p class="hint" id="predicted-hint"></p></div></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-predicted" class="chart" role="img" aria-label="Predicted against measured original extract for cross-validation and test samples"></canvas>
     </section>
 
-    <section class="card" data-regression>
+    <section data-stages="model" class="card" data-regression>
       <div class="card-head">
-        <div><h2>Residuals</h2><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div>
+        <div><h2>Residuals</h2><div class="room hint"><p class="hint" id="residual-hint">Predicted minus measured. Tap a point to select that beer.</p></div></div>
         <div class="legend"><span><i class="key key-2 dot"></i>Cross-validation</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key key-3 diamond"></i>Test</span></div>
       </div>
       <canvas id="chart-residuals" class="chart" role="img" aria-label="Residuals, predicted minus measured original extract, against measured original extract"></canvas>
     </section>
 
-    <section class="card" id="share-card" data-regression>
+    <section data-stages="validate" class="card" id="share-card" data-regression>
       <div class="card-head">
-        <div><h2 id="share-title">Which test beers drive the error</h2><p class="hint" id="share-hint"></p></div>
+        <div><h2 id="share-title">Which test beers drive the error</h2><div class="room hint"><p class="hint" id="share-hint"></p></div></div>
       </div>
       <ol class="share-list" id="share-list" aria-label="Test beers ranked by their share of the squared test error"></ol>
     </section>
 
-    <section class="card">
+    <section data-first="explore" data-stages="explore" class="card">
       <div class="card-head">
-        <div><h2>PCA scores</h2><p class="hint" id="pca-hint"></p></div>
+        <div><h2>PCA scores</h2><div class="room hint"><p class="hint" id="pca-hint"></p></div></div>
         <div class="card-tools">
           <label class="inline" for="pc-x">x <select id="pc-x"></select></label>
           <label class="inline" for="pc-y">y <select id="pc-y"></select></label>
@@ -409,9 +417,9 @@
       <canvas id="chart-scores" class="chart" role="img" aria-label="PCA score plot of calibration and test spectra, coloured by original extract"></canvas>
     </section>
 
-    <section class="card" data-regression>
+    <section data-stages="model" class="card" data-regression>
       <div class="card-head">
-        <div><h2>Outliers: Q residual against Hotelling T²</h2><p class="hint" id="outliers-hint"></p></div>
+        <div><h2>Outliers: Q residual against Hotelling T²</h2><div class="room hint"><p class="hint" id="outliers-hint"></p></div></div>
         <div class="card-tools">
           <div class="legend"><span><i class="key dot ink"></i>Calibration</span><span class="excluded-key" hidden><i class="key dot hollow"></i>Excluded</span><span class="test-only"><i class="key diamond ink"></i>Test</span><span><i class="key dash ink"></i>95 % limits</span></div>
         </div>
@@ -419,25 +427,25 @@
       <canvas id="chart-outliers" class="chart" role="img" aria-label="Q residual against Hotelling T² of the PLS model, with 95 % limits"></canvas>
     </section>
 
-    <section class="card" data-regression>
+    <section data-stages="select model" class="card" data-regression>
       <div class="card-head">
-        <div><h2>Regression coefficients</h2><p class="hint" id="coef-hint"></p></div>
+        <div><h2>Regression coefficients</h2><div class="room hint"><p class="hint" id="coef-hint"></p></div></div>
       </div>
       <canvas id="chart-coef" class="chart" role="img" aria-label="PLS regression coefficients against wavelength"></canvas>
     </section>
 
-    <section class="card" data-classes>
+    <section data-stages="model" class="card" data-classes>
       <div class="card-head"><div><h2 id="class-note-title">Not shown for PLS-DA</h2></div></div>
       <p class="hint" id="class-note">Outlier statistics (Hotelling T², Q residual), regression coefficients and VIP, the Sample diagnostics card and the Model checks card are for the regression models. The library does not port them for PLS-DA (<code>diagnostics()</code>, <code>vip()</code> of a <code>plsda()</code> pipeline are refused, and the permutation test, interval PLS and the preprocessing comparison score regression models), so the page hides them rather than show regression numbers computed on class codes. Choose PLS or PCR (Classes: None) to see them.</p>
     </section>
   </div>
 
-  <section class="card wide diagnostics-card" aria-labelledby="diagnostics-title" data-regression>
+  <section data-stages="model" class="card wide diagnostics-card" aria-labelledby="diagnostics-title" data-regression>
     <details id="diagnostics-panel">
       <summary><h2 id="diagnostics-title">Sample diagnostics: leverage, studentized residuals, Cook's distance</h2></summary>
       <div class="diagnostics-body">
         <p class="hint" id="diagnostics-hint">How to read it: leverage (across) is how far a sample's spectrum lies from the centre of the model's scores; the studentized residual (up) is its reference error, measured minus fitted, in units of its expected spread. A sample with both high leverage and a large residual is influential: it pulls the model toward itself, and Cook's distance (red above 4/N) measures by how much. High leverage alone widens the model's range; a large residual alone may be an error in the reference value. 4/N and ±2 are screening lines, not confidence limits; at 95 % about 1 in 20 samples is beyond a limit by chance. Tap a point or a row to select that sample in every plot.</p>
-        <p class="code-status" id="diagnostics-status" aria-live="polite"></p>
+        <div class="room hint"><p class="code-status" id="diagnostics-status" aria-live="polite"></p></div>
         <div class="legend"><span><i class="key key-1 dot"></i>Calibration (in the model)</span><span><i class="key dot critical"></i>Cook's distance above 4/N</span><span id="diagnostics-excluded-key" hidden><i class="key dot hollow"></i>Excluded (new sample)</span><span><i class="key dash ink"></i>Studentized ±2</span><span id="diagnostics-line-key" hidden><i class="key dash ink vertical"></i>T² limit (95 %) as leverage</span></div>
         <canvas id="chart-diagnostics" class="chart" role="img" aria-label="Influence plot: studentized residual against leverage of each calibration sample of the PLS model, with Cook's distance marked and the reference lines of PATworks' sample diagnostics"></canvas>
         <div class="selection diagnostics-actions" id="diagnostics-actions" hidden>
@@ -458,16 +466,16 @@
   </section>
 
   <!-- The map of the batches (batch-card.js): only for a study that has them. It comes with a result, and as tall as its folds: so below everything that excludes. -->
-  <section class="card wide batch-card" id="batch-card" aria-labelledby="batch-card-title" hidden></section>
+  <section data-stages="splits" class="card wide batch-card" id="batch-card" aria-labelledby="batch-card-title" hidden></section>
 
-  <section class="card wide checks-card" id="checks-card" aria-labelledby="checks-title" data-regression>
+  <section data-stages="select compare validate" class="card wide checks-card" id="checks-card" aria-labelledby="checks-title" data-regression>
     <details id="checks-panel">
       <summary><span class="checks-title" id="checks-title">Model checks</span> <span class="checks-sub">permutation test · interval PLS · preprocessing and models compared</span></summary>
       <div class="checks-body">
-        <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds above: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
-        <p class="checks-model" id="checks-model" aria-live="polite"></p>
+        <p class="hint">Cross-validation statistics of the <strong>calibration rows only</strong>, with the window, preprocessing, exclusions and folds of the model on screen: no test row is read, so the checks also run in blind mode. Every number comes from <code>patworks.js</code>, run in a worker so the page stays usable; the code under each check makes the same calls. A result stays tied to the model it was run on and is marked stale when the settings change.</p>
+        <div class="room model-line"><p class="checks-model" id="checks-model" aria-live="polite"></p></div>
 
-        <section class="mcheck" id="check-perm" aria-labelledby="perm-title">
+        <section data-stages="validate" class="mcheck" id="check-perm" aria-labelledby="perm-title">
           <h3 id="perm-title">Permutation test: does the model beat chance?</h3>
           <p class="hint">The reference values are shuffled among the calibration rows and the model (same preprocessing, latent variables and folds) is cross-validated again for every shuffle. A real RMSECV below nearly all the shuffled ones means the model found more than chance correlation. When the number of latent variables was chosen from the RMSECV, every shuffle must choose it again by the same rule, or p comes out too small. p = (1 + shuffles at least as good) / (1 + shuffles).</p>
           <div class="row check-controls">
@@ -479,10 +487,10 @@
             <button type="button" id="perm-stop" disabled>Stop</button>
           </div>
           <label class="check check-option" for="perm-rechoose"><input type="checkbox" id="perm-rechoose" aria-describedby="perm-rechoose-note"> Choose the number of latent variables again in every shuffle</label>
-          <p class="hint" id="perm-rechoose-note"></p>
+          <div class="room hint"><p class="hint" id="perm-rechoose-note"></p></div>
           <p class="code-status" id="perm-status" aria-live="polite"></p>
           <p class="code-status" id="perm-progress"></p>
-          <p class="check-stale" id="check-perm-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="check-perm-stale" role="status" hidden></p></div>
           <div id="perm-result" hidden>
             <canvas id="chart-perm" class="chart short" role="img" aria-label="Histogram of the RMSECV of models fitted to shuffled reference values"></canvas>
             <p class="check-text" id="perm-text" aria-live="polite"></p>
@@ -490,7 +498,7 @@
           <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="perm-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="perm-code"></code></pre></details>
         </section>
 
-        <section class="mcheck" id="check-ipls" aria-labelledby="ipls-title">
+        <section data-stages="select" class="mcheck" id="check-ipls" aria-labelledby="ipls-title">
           <h3 id="ipls-title">Interval PLS: which part of the window predicts best?</h3>
           <p class="hint">The window is cut into intervals of equal width and a PLS model with 1 to the page's largest number of latent variables is cross-validated on each (Nørgaard et al. 2000), after preprocessing the whole window inside every training fold. Forward combination adds intervals while the RMSECV improves.</p>
           <div class="row check-controls">
@@ -505,7 +513,7 @@
           </div>
           <p class="code-status" id="ipls-status" aria-live="polite"></p>
           <p class="code-status" id="ipls-progress"></p>
-          <p class="check-stale" id="check-ipls-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="check-ipls-stale" role="status" hidden></p></div>
           <div id="ipls-result" hidden>
             <canvas id="chart-ipls" class="chart short" role="img" aria-label="RMSECV of each interval"></canvas>
             <p class="legend"><span><i class="key key-1"></i>Chosen</span><span><i class="key ink"></i>Other intervals</span><span><i class="key dash ink"></i>The whole window</span></p>
@@ -518,9 +526,9 @@
           <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="ipls-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="ipls-code"></code></pre></details>
         </section>
 
-        <section class="mcheck" id="check-grid" aria-labelledby="grid-title">
+        <section data-stages="compare" class="mcheck" id="check-grid" aria-labelledby="grid-title">
           <h3 id="grid-title">Compare preprocessing and models</h3>
-          <p class="hint">Ten preprocessing chains (none, SNV, MSC, EMSC, Savitzky–Golay derivatives with window 15, scaling, Whittaker smoothing), each with PLS and PCR and every number of components, cross-validated on the same folds without the excluded variables. The rule chooses each candidate's count and can be switched afterwards. Nothing changes above until you select a candidate and use it.</p>
+          <p class="hint">Ten preprocessing chains (none, SNV, MSC, EMSC, Savitzky–Golay derivatives with window 15, scaling, Whittaker smoothing), each with PLS and PCR and every number of components, cross-validated on the same folds without the excluded variables. The rule chooses each candidate's count and can be switched afterwards. The model on screen stays as it is until you select a candidate and use it.</p>
           <div class="row check-controls">
             <label class="check check-option" for="grid-pls"><input type="checkbox" id="grid-pls" checked> PLS</label>
             <label class="check check-option" for="grid-pcr"><input type="checkbox" id="grid-pcr" checked> PCR</label>
@@ -532,7 +540,7 @@
           </div>
           <p class="code-status" id="grid-status" aria-live="polite"></p>
           <p class="code-status" id="grid-progress"></p>
-          <p class="check-stale" id="check-grid-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="check-grid-stale" role="status" hidden></p></div>
           <div id="grid-result" hidden>
             <p class="legend"><span><i class="key line key-1"></i>Selected</span><span><i class="key dash key-1-dash"></i>its RMSEC</span><span><i class="key line key-2"></i>Lowest RMSECV</span><span><i class="key line ink"></i>Other candidates</span><span><i class="key dot ink"></i>Chosen count</span><span>Numbers: rank in the table</span></p>
             <div class="grid-figures">
@@ -546,7 +554,7 @@
             </div>
             <p class="hint">Use candidate sets the preprocessing, the model and the components rule above together.</p>
             <div class="table-scroll"><table id="grid-table"></table></div>
-            <p class="check-text" id="grid-text"></p>
+            <div class="room note"><p class="check-text" id="grid-text"></p></div>
           </div>
           <details class="check-code"><summary>Code</summary><p class="row"><button type="button" id="grid-copy">Copy code</button><span class="code-status" aria-live="polite"></span></p><pre class="code"><code id="grid-code"></code></pre></details>
         </section>
@@ -555,12 +563,12 @@
   </section>
 
   <!-- Calibration transfer card (transfer-card.js, loaded when first opened) -->
-  <section class="card wide checks-card transfer-card" id="transfer-card" aria-labelledby="transfer-title" data-regression>
+  <section data-stages="transfer" class="card wide checks-card transfer-card" id="transfer-card" aria-labelledby="transfer-title" data-regression>
     <details id="transfer-panel">
       <summary><span class="checks-title" id="transfer-title">Calibration transfer</span> <span class="checks-sub">the model on a second instrument · DS · PDS · SST</span></summary>
       <div class="checks-body">
         <p class="hint">The model on screen, calibrated on this study's instrument (the <em>primary</em>), predicting spectra of a <em>secondary</em> instrument once they are mapped into the primary's space. The map is learnt from <strong>transfer standards</strong>: calibration samples measured on both instruments, paired by id. Every number comes from <code>patworks.js</code> in a worker (the code below makes the same calls); a result stays tied to the model and settings it was run with and is marked stale when they change. Not kept in saved analyses: open the secondary file again after reloading.</p>
-        <p class="checks-model" id="transfer-model" aria-live="polite"></p>
+        <div class="room model-line"><p class="checks-model" id="transfer-model" aria-live="polite"></p></div>
 
         <section class="mcheck" aria-labelledby="transfer-secondary-title">
           <h3 id="transfer-secondary-title">1. Secondary spectra</h3>
@@ -616,7 +624,7 @@
 
         <section class="mcheck" id="transfer-results" aria-labelledby="transfer-results-title">
           <h3 id="transfer-results-title">4. Results: transfer on standards</h3>
-          <p class="check-stale" id="transfer-stale" role="status" hidden></p>
+          <div class="room note" hidden><p class="check-stale" id="transfer-stale" role="status" hidden></p></div>
           <div id="transfer-result" hidden>
             <div class="table-scroll"><table id="transfer-table"></table></div>
             <p class="check-text" id="transfer-text" aria-live="polite"></p>
@@ -637,7 +645,7 @@
     </details>
   </section>
 
-  <section class="card wide script-card" aria-labelledby="script-title">
+  <section data-stages="code" class="card wide script-card" aria-labelledby="script-title">
     <div class="card-head">
       <div>
         <h2 id="script-title">Script</h2>
@@ -646,7 +654,7 @@
       <div class="card-tools">
         <button type="button" id="script-run" class="primary">Run</button>
         <button type="button" id="script-stop" disabled>Stop</button>
-        <button type="button" id="script-insert">Use the settings above</button>
+        <button type="button" id="script-insert">Use the page's settings</button>
         <input type="file" id="script-files-input" class="visually-hidden" multiple accept=".csv,.tsv,.txt,.jdx,.dx,.jcamp,.spc,.opus,.0,.1,.2,.3,.4,.5,.6,.7,.8,.9,.mrspectra,.json,text/csv,text/plain,text/tab-separated-values,chemical/x-jcamp-dx,chemical/x-galactic-spc,application/json,application/octet-stream">
         <label class="button" for="script-files-input">Attach files…</label>
         <button type="button" id="script-example">Example CSV</button>
@@ -658,18 +666,25 @@
     <div class="script-output" id="script-output"></div>
   </section>
 
+  <!-- In stages only. Predictions and monitoring are a page of their own (monitor.html). A link in the list of the stages would leave this page with one tap, and what is not saved with it. -->
+  <section data-stages="predict" class="card wide only-stages" id="predict-card" aria-labelledby="predict-title">
+    <h2 id="predict-title">Predictions and monitoring</h2>
+    <p>Predictions of new spectra, control charts and batch monitoring are on a page of their own, which works on a saved analysis. What you have not saved here can be lost when you leave.</p>
+    <p class="row"><button type="button" id="predict-save" class="primary">Save analysis</button><a class="button" href="monitor.html" id="predict-open">Open the Monitoring page</a></p>
+  </section>
+
   <section class="tables">
-    <details>
-      <summary id="table-lv-title">Table: errors by number of latent variables</summary>
+    <details data-stages="model">
+      <summary id="table-lv-title">Table: errors by number of components</summary>
       <div class="table-scroll"><table id="table-lv"></table></div>
     </details>
-    <details id="test-table-panel">
+    <details data-stages="validate" id="test-table-panel">
       <summary>Table: test set predictions</summary>
       <p class="hint" id="table-test-note" hidden></p>
       <div class="table-scroll"><table id="table-test"></table></div>
       <p class="row export"><button type="button" id="download-csv">Download every prediction (CSV)</button><span class="hint" id="csv-hint">All 60 beers: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits, at full precision (as Export: Predictions).</span></p>
     </details>
-    <details id="export-panel">
+    <details data-stages="validate" id="export-panel">
       <summary>Export: predictions, outliers, coefficients, PCA (CSV)</summary>
       <p class="hint export-intro">Each file is made on this device and offered as a download; nothing is uploaded. One row per sample or per variable, a header line with fixed column names (listed in the README), numbers at full precision, the settings in the file name. On an iPad, Safari asks before saving (by default to Downloads in Files).</p>
       <ul class="export-list">
@@ -685,10 +700,10 @@
       </ul>
       <p class="code-status" id="export-status" aria-live="polite"></p>
     </details>
-    <details id="code-panel">
+    <details data-stages="code" id="code-panel">
       <summary>Reproduce this analysis from code</summary>
       <div class="code-body">
-        <p class="hint" id="code-hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the settings above and the number of components fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> runs this code, as shown, in a worker and compares every prediction with the plots.</p>
+        <p class="hint" id="code-hint">The same analysis written against <code>patworks.js</code>, the page's public module, with the page's settings and the number of components fixed. Paste it into the browser console on this page. (<code>examples/beer_snv_pls4.mjs</code> in the repository runs the default 4-LV calculation under Node.) <em>Run it here</em> runs this code, as shown, in a worker and compares every prediction with the plots.</p>
         <div class="row">
           <button type="button" id="code-run">Run it here</button>
           <button type="button" id="code-copy">Copy code</button>
@@ -700,9 +715,10 @@
       </div>
     </details>
   </section>
+</div>
 </main>
 
-<footer id="footer">
+<footer data-stages="data" id="footer">
   <p><strong>Data.</strong> L. Nørgaard, A. Saudland, J. Wagner, J. P. Nielsen, L. Munck and S. B. Engelsen (2000). Interval Partial Least-Squares Regression (iPLS): A Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy. <em>Applied Spectroscopy</em> 54(3), 413–419. <a href="https://doi.org/10.1366/0003702001949500">doi:10.1366/0003702001949500</a>. Spectra: Lars Nørgaard, University of Copenhagen Chemometrics (formerly KVL). Extract reference values: Carlsberg A/S. 40 calibration and 20 test beers, the authors' split.</p>
   <p><strong>Method.</strong> A port of the PATworks MATLAB toolbox: SNV with the population standard deviation, PLS by Improved Kernel PLS algorithm 1 (mean-centred, unscaled) or PCR, PCA by singular value decomposition, pooled RMSECV. Centring, and every preprocessing step that learns from the data (MSC, EMSC, the scalers), is learned inside every training fold.</p>
 </footer>

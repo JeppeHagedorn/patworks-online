@@ -59,6 +59,21 @@ export const hasTest = () => study.test.y.length > 0;
 
 export let outdated = false;
 
+/** Where the cards that a message sends to are, when the page is in stages: each stage as its list names it (stages.js). */
+const PLACES = {
+  Curation: "1 Data", "Calibration and test": "3 Splits", "Cross-validation": "3 Splits", Batches: "3 Splits",
+  Preprocessing: "4 Preprocess", "Latent variables": "6 Model", Classes: "6 Model",
+};
+/** The name of a card for a message; in stages with its stage: "Batches in stage 3 Splits". (Under Node there is no page.) */
+export const placeOf = (card) => (globalThis.document?.documentElement.dataset.view === "stages" ? `${card} in stage ${PLACES[card]}` : card);
+/** A text that may have been written in the other view, as the one on screen says it: a stage is named where there are stages, and only there. */
+export function placedText(text) {
+  if (placeOf("Batches") === "Batches") return Object.entries(PLACES).reduce((said, [card, stage]) => said.replaceAll(`${card} in stage ${stage}`, card), text);
+  return text.replace(SENT_TO, (_, under = "", card = "Calibration and test") => under + placeOf(card));
+}
+// ("Calibration and test (which is open) now offers …": splitFileProblem() in app.js.)
+const SENT_TO = new RegExp(`\\b(?:(under )(${Object.keys(PLACES).join("|")})\\b(?! in stage )|Calibration and test(?: \\(which is open\\))?(?= now offers))`, "g");
+
 // What opening a study with batches, or one locked here, replaced, for the next study: the design in use before (`design`), and
 // the preprocessing, model and choice of components that the model it opened with brought with it
 // (`replaced`: [setting, before, brought]). Batches given to such a study replace its design again, until they are taken away:
@@ -68,9 +83,12 @@ export let beforeBatches = null;
 // Busy while a fit runs or a write to the logs waits for its turn (checks wait for both).
 export let computing = false;
 export let operations = 0;
+let tellBusy = () => {}; // (this module imports nothing: who shows whether the page is busy says so here)
+export const onBusy = (tell) => (tellBusy = tell);
 export function refreshBusy() {
   if (computing || operations) document.body.dataset.busy = "1";
   else delete document.body.dataset.busy;
+  tellBusy();
 }
 
 // Each study's blind state and log, also in memory: a round trip through

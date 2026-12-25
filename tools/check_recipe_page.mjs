@@ -1424,6 +1424,66 @@ section("the recipes kept beside the log", async () => {
   check("... and the recipe after it", await kept(page), [["waits.json", 3]]);
   await context.close();
 
+  // Something of beer could not be stored, and then another tab removes the entries that beer's log had copied from a file:
+  // they stay removed as this page is drawn again, which tries to store what beer still lacks.
+  context = await newContext();
+  page = await go(context, "/?blind=1");
+  await click(page, "reveal");
+  for (const lv of ["2", "3"]) await choose(page, "lv", lv);
+  const copy = await saveAnalysis(page);
+  await context.close();
+  const small = scripted([pw.snv(), pw.snv(), pw.pls({ components: 3, scale: false })]);
+  for (const [what, refused, more] of [
+    ["the entry of a script run", null, 1],
+    ["an exclusion", (page) => page.evaluate(() => ((document.getElementById("exclude-id").value = "C4"), document.getElementById("exclude-id-button").click())), 0],
+  ]) {
+    context = await newContext();
+    page = await go(context, "/?blind=1");
+    await page.setInputFiles("#analysis-open", { name: "copy.json", mimeType: "application/json", buffer: Buffer.from(typeof copy === "string" ? copy : JSON.stringify(copy)) });
+    await page.waitForFunction(() => /copy\.json/.test(document.getElementById("file-status").textContent));
+    await idle(page);
+    const ofBeer = () => page.evaluate(() => {
+      const { generation, exposures } = JSON.parse(localStorage.getItem("patworks-online:beer:logs:v4"));
+      return [generation, exposures.filter((entry) => !entry.imported).length, exposures.filter((entry) => entry.imported).length];
+    });
+    await click(page, "reveal"); // (an entry of its own)
+    await click(page, "reblind");
+    const first = await ofBeer();
+    if (refused) {
+      await room(page, 0);
+      await refused(page);
+      await page.waitForFunction(() => /was not/i.test(document.getElementById("curation-status").textContent));
+      await idle(page);
+    }
+    // Another file, locked with a recipe that this browser then loses: drawn again, it is stored again, after the log entries that wait.
+    await openCsv(page, csv(), "other.csv");
+    if (refused) await room(page, 1e6);
+    await click(page, "blind");
+    await openRecipe(page, small, "small.json");
+    await click(page, "reveal");
+    await lose();
+    if (!refused) {
+      await room(page, 0);
+      const quiet = await page.locator("#storage-warning").isHidden();
+      await page.evaluate(() => document.getElementById("script-run").click());
+      await page.waitForFunction(() => !document.getElementById("storage-warning").hidden, null, { timeout: 5000 }).catch(() => {});
+      check("a script is run while beer's test set is hidden and the storage is full: the page says at once that the entry in beer's log is only here", [quiet, says(await text(page, "storage-warning"), /Entries of beer, which this page left, are only on this page, and closing or reloading it would lose them/), await ofBeer()], [true, true, first]);
+      await idle(page);
+    }
+    const other = await context.newPage();
+    await go(other, "/");
+    await click(other, "remove-copied");
+    await click(other, "ask-yes");
+    await other.waitForFunction(() => /Copied entries removed/.test(document.getElementById("curation-status").textContent));
+    const removed = await ofBeer();
+    await room(page, 1e6);
+    await redraw(page);
+    await page.waitForFunction(() => Object.keys(localStorage).some((key) => key.endsWith(":recipes:v1"))); // (the last of what is stored)
+    const shown = await other.evaluate(() => globalThis.patworksPage.state().exposures.filter((entry) => entry.imported).length);
+    check(`${what} of beer finds no room, another tab removes beer's copied entries, and this one is drawn again: they stay removed, and nothing is lost`, [first.slice(1).every((count) => count > 0), removed, await ofBeer(), shown, await page.locator("#storage-warning").isHidden()], [true, [1, first[1], 0], [1, first[1] + more, 0], 0, !refused]); // (a refusal is said until a decision is stored)
+    await context.close();
+  }
+
   // Every logged model asks for its recipe at every redraw: a large one is read, and checked against its digest, once.
   context = await newContext();
   await context.addInitScript(() => {
