@@ -24,9 +24,9 @@
 //
 // Exits non-zero on any failure.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { launchBrowser, root, servePage, web } from "./page_browser.mjs";
+import { answers, launchBrowser, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
 import { CHANGES, movedByResults, pressWhile, resized, underHeader } from "./presses.mjs";
@@ -1205,6 +1205,16 @@ section("a tap on Exclude beside Drag moves nothing", async () => {
     check(`${query === "/" ? "one page" : "in stages"}: beer and spectra of one's own, 1024 x 768 and 768 x 1024`, tried, [true, true, true, true]);
     await page.context().close();
   }
+});
+
+section("a suite whose browser stops answering ends", async () => {
+  // In the workflow: each command that starts a browser has a step, and so a limit, of its own.
+  const steps = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").split(/^ +- (?=name:|uses:)/m);
+  const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
+  const runs = steps.map((step) => ({ limit: Number(/^ +timeout-minutes: (\d+)/m.exec(step)?.[1] ?? 0), of: [...step.matchAll(/node tools\/(check_\w+\.mjs)/g)].map(([, file]) => file).filter((file) => suites.includes(file)) })).filter(({ of }) => of.length);
+  check(`the workflow runs all ${suites.length} page suites, one to a step, each with a limit`, [suites.filter((file) => !runs.some(({ of }) => of.includes(file))), runs.filter(({ limit, of }) => !limit || of.length > 1).map(({ of }) => of.join())], [[], []]);
+  // Everywhere: a new size that is never answered is a failure, not a wait without end.
+  check("a new size that the browser never answers fails, and says so", await answers(new Promise(() => {}), 50).then(() => "came", (error) => error.message), "The browser stopped answering (0.05 s for a new size of the window). Run the suite again.");
 });
 
 section("a page made out of date by another tab", async () => {

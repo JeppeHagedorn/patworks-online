@@ -206,29 +206,56 @@ jobs:
         run: node tools/check_moved.mjs
       - name: Example script
         run: node examples/beer_snv_pls4.mjs
-      - name: Page in Chromium, desktop and emulated iPad
+      # The page suites, each a step with a limit of its own, three times or more what it took in the last runs: now and then
+      # the browser stops answering (page_browser.mjs), and would hold the publication up for hours. A suite that fails, or
+      # runs into its limit, is not tried again here: the job fails, and "Re-run failed jobs" is a decision someone takes.
+      # (check_stages.mjs fails if a suite has no limit.)
+      - name: Chromium
+        timeout-minutes: 15
         run: |
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps chromium
-          node tools/check_page_core.mjs
-          node tools/check_page_core.mjs --without-field-sizing
-          node tools/check_page_core.mjs --view=stages
-          node tools/check_page_turns.mjs
-          node tools/check_page_reopen.mjs
-          node tools/check_recipe_page.mjs
-          node tools/check_stages.mjs
-          node tools/check_page.mjs
+      - name: The core of the page, desktop and emulated iPad
+        timeout-minutes: 10
+        run: node tools/check_page_core.mjs
+      - name: ... as browsers without field-sizing show it
+        timeout-minutes: 10
+        run: node tools/check_page_core.mjs --without-field-sizing
+      - name: ... and in stages
+        timeout-minutes: 12
+        run: node tools/check_page_core.mjs --view=stages
+      - name: Presses, locks, splits and files that cross
+        timeout-minutes: 12
+        run: node tools/check_page_turns.mjs
+      - name: Locked studies opened again
+        timeout-minutes: 8
+        run: node tools/check_page_reopen.mjs
+      - name: Recipes opened with the page's controls
+        timeout-minutes: 10
+        run: node tools/check_recipe_page.mjs
+      - name: The page in stages, and what a result may not move
+        timeout-minutes: 20
+        run: node tools/check_stages.mjs
+      - name: The page in Chromium, everything else
+        timeout-minutes: 30
+        run: node tools/check_page.mjs
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
+        timeout-minutes: 10
         run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
+        timeout-minutes: 8
         run: node tools/check_saved_analyses.mjs
       - name: Files and spectra that need a word of their own (later formats, hidden with other columns, corrected numbers, no limit, gaps)
-        run: |
-          node tools/check_gaps_page.mjs
-          node tools/check_gaps_page.mjs --view=stages
+        timeout-minutes: 8
+        run: node tools/check_gaps_page.mjs
+      - name: ... and in stages
+        timeout-minutes: 8
+        run: node tools/check_gaps_page.mjs --view=stages
       - name: Monitoring view in Chromium, desktop, emulated iPad and offline
+        timeout-minutes: 8
         run: node tools/check_monitor_page.mjs
       - name: Script-cell recipes run in the page and print their expected numbers
+        timeout-minutes: 8
         run: node tools/check_recipes.mjs
       - uses: actions/upload-artifact@v7
         with:
@@ -318,7 +345,7 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: Presses, locks, splits and files that cross
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: node tools/check_page_turns.mjs --browser=webkit
       - name: Locked studies opened again
         if: ${{ !cancelled() }}
@@ -327,9 +354,11 @@ jobs:
       # wave 10: recipes opened in the page
       - name: Recipes opened with the page's controls
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: node tools/check_recipe_page.mjs --browser=webkit
       - name: Files and spectra that need a word of their own
         if: ${{ !cancelled() }}
+        timeout-minutes: 8
         run: node tools/check_gaps_page.mjs --browser=webkit
 
   # The page in stages in WebKit: what the stages have of their own, and the core of the page once more in that view.

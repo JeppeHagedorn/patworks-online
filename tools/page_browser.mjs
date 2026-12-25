@@ -26,12 +26,31 @@ if (!BROWSERS.includes(browserName)) {
   process.exit(2);
 }
 
+/**
+ * What a new size of the window brings, or an error after `ms`. Playwright waits for it without a limit. Seen twice, and not
+ * found: Chromium takes the size and answers nothing from then on, while its page uses no processor.
+ */
+export function answers(size, ms = 120000) {
+  let timer;
+  const late = new Promise((_, fail) => (timer = setTimeout(() => fail(new Error(`The browser stopped answering (${ms / 1000} s for a new size of the window). Run the suite again.`)), ms)));
+  return Promise.race([size, late]).finally(() => clearTimeout(timer));
+}
+
 /** Start the browser asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
 export async function launchBrowser() {
   const playwright = createRequire(import.meta.url)("playwright");
   const browser = await playwright[browserName].launch();
   if (browserName !== "chromium") console.log(`     (${browserName} ${browser.version()}, as Playwright builds it for ${process.platform}${browserName === "webkit" ? "; not Safari" : ""})`);
   if (inStages) openInStages(browser);
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...options) => {
+    const context = await newContext(...options);
+    context.on("page", (page) => {
+      const resize = page.setViewportSize.bind(page);
+      page.setViewportSize = (size) => answers(resize(size));
+    });
+    return context;
+  };
   return browser;
 }
 

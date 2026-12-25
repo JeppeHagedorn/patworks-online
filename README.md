@@ -53,7 +53,9 @@ data from the public PATworks repository. Another runs the core of the page
 in Playwright's WebKit, one more what crosses on the page (a press and a
 result, a lock and a fit) and what a locked study opens with, and a last one
 the page in stages. Publishing waits
-for these three as well, but not for the glucose check. WebKit on a Linux runner is not Safari on an iPad,
+for these three as well, but not for the glucose check. Each page suite has a time limit
+of its own, as now and then the browser stops answering; the job then fails and is run
+again by hand (*Re-run failed jobs*), never by itself. WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
 out of the module, so a build from the same source and toolchain (Rust 1.97.0,
 wasm-bindgen 0.2.100) should match the committed `web/pkg` byte for byte; CI
