@@ -122,6 +122,7 @@ export const STEPS = {
   SpectralBandFeatures: { ...smoother, output: "features", axis: "gone" },
   BackgroundFit: smoother,
   BEADS: smoother,
+  VSN: { ...smoother, learns: "x" },
   FoldPLSSelector: selector,
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, rows: byGroupField },

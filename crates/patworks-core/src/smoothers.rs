@@ -3,8 +3,8 @@
 //! `SplineBaseline`, `IModPolyBaseline`, `SNIPBaseline`, `TopHatBaseline`,
 //! `GaussianSmoother`, `LOWESSSmoother`, `PSplineSmoother`,
 //! `ModifiedSincFilter`, `WaveletDenoiser`, `SIMCADerivative`, `EISC`,
-//! `OPLEC`, `SpectralBandFeatures`, `BackgroundFit` ([`crate::background_fit`])
-//! and `BEADS` ([`crate::beads`]).
+//! `OPLEC`, `SpectralBandFeatures`, `BackgroundFit` ([`crate::background_fit`]),
+//! `BEADS` ([`crate::beads`]) and `VSN` ([`crate::vsn`]).
 //!
 //! [`Smoother`] holds a step's options (PATworks' option names in JSON, keys
 //! in any case, `{"step": "SNIPBaseline", "MaxHalfWidth": 30}`),
@@ -19,8 +19,8 @@
 //! smoother with a fixed or per-spectrum lambda, ModifiedSincFilter along
 //! the spectra, SIMCADerivative and SpectralBandFeatures. EISC (reference
 //! and constituent spectra), OPLEC (loadings and path-length model, from the
-//! responses) and a P-spline lambda chosen on the calibration rows learn
-//! from the data; ModifiedSincFilter with `Dimension = 1` smooths across the
+//! responses), VSN (weights of the variables) and a P-spline lambda chosen on
+//! the calibration rows learn from the data; ModifiedSincFilter with `Dimension = 1` smooths across the
 //! rows it is given.
 //!
 //! Indices are 0-based (PATworks' are 1-based): SplineBaseline's `Indices`
@@ -38,6 +38,7 @@ use crate::lstsq::Qr;
 use crate::matrix::Mat;
 use crate::preprocess::{PositionUnits, SmoothingLambda};
 use crate::svd::{jacobi, svd_econ};
+use crate::vsn::{FittedVsn, Vsn, MOST_DRAWS};
 
 const INVALID_OPTION: &str = "patworks:preprocessing:InvalidOption";
 
@@ -226,10 +227,12 @@ pub enum Smoother {
     BackgroundFit(BackgroundFit),
     /// Baseline, sparse peaks and noise (Ning et al. 2014).
     Beads(Beads),
+    /// Variable sorting for normalization (Rabatel et al. 2020).
+    Vsn(Vsn),
 }
 
 /// The class names of this module's steps.
-pub const STEP_NAMES: [&str; 15] = [
+pub const STEP_NAMES: [&str; 16] = [
     "SplineBaseline",
     "IModPolyBaseline",
     "SNIPBaseline",
@@ -245,6 +248,7 @@ pub const STEP_NAMES: [&str; 15] = [
     "SpectralBandFeatures",
     "BackgroundFit",
     "BEADS",
+    "VSN",
 ];
 
 /// The step of this module a JSON step object names, if it is one
@@ -406,6 +410,41 @@ impl Opts<'_> {
         } else {
             Some(values)
         })
+    }
+
+    /// VSN's settings: "auto" (or nothing: an empty list), a positive number,
+    /// or, where `list` says so, several to choose from.
+    fn settings(&self, key: &str, integer: bool, list: bool) -> Result<Vec<f64>> {
+        let given = match self.get(key) {
+            None => Some(Vec::new()),
+            Some(Value::String(s)) if s == "auto" => Some(Vec::new()),
+            Some(Value::Number(v)) => Some(vec![*v]),
+            Some(v) => v.as_f64_vec().filter(|v| list || v.len() < 2),
+        };
+        given
+            .filter(|v| {
+                v.iter().all(|v| {
+                    v.is_finite()
+                        && *v > 0.0
+                        && (!integer || (v.fract() == 0.0 && *v <= MOST_DRAWS as f64))
+                })
+            })
+            .ok_or_else(|| {
+                let kind = if integer { "whole number" } else { "number" };
+                Error::new(
+                    "patworks:preprocessing:VSNInvalidSetting",
+                    format!(
+                        "{}: {key} must be a positive {kind}{}{} or \"auto\".",
+                        self.step,
+                        if integer {
+                            format!(" of at most {MOST_DRAWS}")
+                        } else {
+                            String::new()
+                        },
+                        if list { ", a list of them" } else { "" },
+                    ),
+                )
+            })
     }
 
     /// Rows of a matrix (a flat list is one row); empty or absent is `None`.
@@ -843,6 +882,39 @@ impl Smoother {
                         == "denoised",
                 })
             }
+            "VSN" => {
+                o.only(&[
+                    "NumParameters",
+                    "ResidualTolerance",
+                    "NumCouples",
+                    "NumIterations",
+                    "Seed",
+                    "ZeroScale",
+                ])?;
+                let whole = |v: Vec<f64>| v.into_iter().map(|v| v as usize).collect::<Vec<_>>();
+                Smoother::Vsn(Vsn {
+                    num_parameters: if o.get("NumParameters").is_none() {
+                        vec![2]
+                    } else {
+                        whole(o.settings("NumParameters", true, true)?)
+                    },
+                    tolerances: o.settings("ResidualTolerance", false, true)?,
+                    num_couples: whole(o.settings("NumCouples", true, false)?).pop(),
+                    num_iterations: whole(o.settings("NumIterations", true, false)?).pop(),
+                    seed: match o.number("Seed", 2300.0)? {
+                        v if v.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&v) => {
+                            v as u32
+                        }
+                        v => {
+                            return Err(option_error(format!(
+                                "VSN: Seed must be a whole number from 0 to {}; got {v}.",
+                                u32::MAX
+                            )))
+                        }
+                    },
+                    zero: o.member("ZeroScale", "error", &["error", "zero"])? == "zero",
+                })
+            }
             _ => {
                 o.only(&["Bands", "BandNames", "Measures", "BaselineCorrection"])?;
                 let windows = || {
@@ -935,6 +1007,7 @@ impl Smoother {
             Smoother::SpectralBandFeatures { .. } => "SpectralBandFeatures",
             Smoother::BackgroundFit(_) => "BackgroundFit",
             Smoother::Beads(_) => "BEADS",
+            Smoother::Vsn(_) => "VSN",
         }
     }
 
@@ -943,7 +1016,7 @@ impl Smoother {
     /// axis).
     pub fn is_rowwise(&self) -> bool {
         match self {
-            Smoother::Eisc { .. } | Smoother::Oplec { .. } => false,
+            Smoother::Eisc { .. } | Smoother::Oplec { .. } | Smoother::Vsn(_) => false,
             Smoother::PSplineSmoother {
                 lambda,
                 calibration_scope,
@@ -1183,6 +1256,22 @@ impl Smoother {
                     s(if f.denoised { "denoised" } else { "corrected" }),
                 ),
             ]),
+            Smoother::Vsn(f) => {
+                let auto = |v: Vec<f64>| match v[..] {
+                    [] => s("auto"),
+                    [one] => n(one),
+                    _ => list(&v),
+                };
+                let counts = |v: &[usize]| auto(v.iter().map(|v| *v as f64).collect());
+                m.extend([
+                    ("NumParameters", counts(&f.num_parameters)),
+                    ("ResidualTolerance", auto(f.tolerances.clone())),
+                    ("NumCouples", counts(f.num_couples.as_slice())),
+                    ("NumIterations", counts(f.num_iterations.as_slice())),
+                    ("Seed", n(f64::from(f.seed))),
+                    ("ZeroScale", s(if f.zero { "zero" } else { "error" })),
+                ]);
+            }
         }
         Value::Object(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
@@ -1221,7 +1310,7 @@ pub(crate) fn eps_of(x: f64) -> f64 {
 }
 
 /// MATLAB `linspace(a, b, n)`: `a + k (b - a) / (n - 1)`, ends exact.
-fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
+pub(crate) fn linspace(a: f64, b: f64, n: usize) -> Vec<f64> {
     if n == 1 {
         return vec![b];
     }
@@ -2484,6 +2573,7 @@ enum State {
     },
     Background(Box<FittedBackground>),
     Beads(Box<FittedBeads>),
+    Vsn(Box<FittedVsn>),
 }
 
 /// A fitted step.
@@ -3015,6 +3105,7 @@ impl Smoother {
                 warnings.extend(f.weigh(median(&heights)));
                 State::Beads(Box::new(f.fit(p)?))
             }
+            Smoother::Vsn(f) => State::Vsn(Box::new(f.fit(x)?)),
         };
         Ok(FittedSmoother {
             step: self.clone(),
@@ -3371,6 +3462,20 @@ impl FittedSmoother {
                     ));
                 }
                 z
+            }
+            State::Vsn(f) => {
+                let mut c = f.apply(x);
+                for i in (0..n).filter(|i| c.flat[*i]) {
+                    if !matches!(&self.step, Smoother::Vsn(o) if o.zero) {
+                        return Err(Error::new(
+                            "patworks:preprocessing:VSNZeroScale",
+                            format!("VSN: no spread is left on the weighted variables of row {i} (0-based) beside its baseline. Set ZeroScale to \"zero\" to return zeros for such spectra."),
+                        )
+                        .at_row(i));
+                    }
+                    c.y.row_mut(i).fill(0.0);
+                }
+                c.y
             }
             _ => {
                 let baseline = self.baselines(x)?;
@@ -3802,6 +3907,35 @@ impl FittedSmoother {
                 }
             }
             State::Beads(f) => m.push(("FittedPadding", Value::Number(f.padding as f64))),
+            State::Vsn(f) => m.extend([
+                ("Weights", list(&f.weights)),
+                ("InlierProbability", list(&f.probability)),
+                ("NumParametersFitted", n(f.order as f64)),
+                ("ToleranceFitted", n(f.tolerance)),
+                (
+                    "PairIndices",
+                    Value::Array(f.pairs.iter().map(|q| ints(q)).collect()),
+                ),
+                ("NumIterationsFitted", n(f.iterations as f64)),
+                ("ValidCouples", n(f.valid_couples as f64)),
+                ("ValidTrials", n(f.valid_trials as f64)),
+                (
+                    "Candidates",
+                    Value::Array(
+                        f.candidates
+                            .iter()
+                            .map(|c| {
+                                Value::Object(vec![
+                                    ("NumParameters".into(), n(c.order as f64)),
+                                    ("Tolerance".into(), n(c.tolerance)),
+                                    ("Score".into(), c.score.map_or(Value::Null, n)),
+                                    ("ValidCouples".into(), n(c.couples as f64)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+            ]),
         }
         if !self.warnings.is_empty() {
             m.push((
@@ -3919,6 +4053,27 @@ impl FittedSmoother {
                     ("Baseline", part(&|s| list(&s.baseline))),
                     ("Signal", part(&|s| list(&s.signal))),
                     ("Residual", part(&|s| Value::Number(s.residual))),
+                ])
+            }
+            State::Vsn(f) => {
+                let c = f.apply(x);
+                let divisor: Vec<f64> = (0..x.rows)
+                    .map(|i| {
+                        if c.flat[i] {
+                            f64::NAN
+                        } else {
+                            c.amplitude[i] * c.spread[i]
+                        }
+                    })
+                    .collect();
+                obj(vec![
+                    ("Amplitude", list(&c.amplitude)),
+                    ("ScaledSpread", list(&c.spread)),
+                    ("Divisor", list(&divisor)),
+                    (
+                        "Flat",
+                        Value::Array(c.flat.iter().map(|b| Value::Bool(*b)).collect()),
+                    ),
                 ])
             }
             State::Background(f) => {

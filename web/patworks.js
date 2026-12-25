@@ -1925,6 +1925,7 @@ const SCALER_CODES = {
   "patworks:preprocessing:NormalizationIDs": "INVALID_OPTION",
   "patworks:preprocessing:NormalizationStep": "INVALID_OPTION",
   "patworks:preprocessing:InvalidOption": "INVALID_OPTION",
+  "patworks:preprocessing:VSNInvalidSetting": "INVALID_OPTION",
   "patworks:preprocessing:MissingGroupLabels": "MISSING_GROUPS",
   "patworks:preprocessing:UnseenGroup": "UNSEEN_GROUP",
   "patworks:preprocessing:GroupLabelType": "INVALID_LABELS",
@@ -2005,13 +2006,14 @@ function normalizerSteps(source) {
  * orthogonal filters and the smoothers section's steps are chain items the
  * report does not run: one at or before `step` is refused; after it, it is
  * not needed (the report carries the scans through the steps before the
- * normaliser only).
+ * normaliser only). VSN is a chain item the report does run, as the normaliser.
  */
 function reportedSteps(steps, step) {
   const reported = steps.slice(0, step + 1);
-  resolvePlan(reported, "normalizationReport");
+  resolvePlan(isVsn(reported[step]) ? reported.slice(0, step) : reported, "normalizationReport");
   return reported;
 }
+const isVsn = (step) => declared(step).op === "VSN";
 
 /** A fitted source of a report (its steps were fitted on its calibration rows), or null. */
 function fittedSource(source) {
@@ -2110,10 +2112,10 @@ function recordCalibrationDigest(fitted, steps, dataset) {
   const pre = steps.length && isAnyModel(steps[steps.length - 1]) ? steps.slice(0, -1) : steps;
   const first = pre.findIndex((s) => declared(s).item !== "plain");
   const plain = first < 0 ? pre : pre.slice(0, first);
-  if (!plain.length) return;
-  let learned;
+  let learned = first >= 0 && isVsn(pre[first]);
+  if (!plain.length && !learned) return;
   try {
-    learned = Array.from(engine.rowwiseSteps(engineSteps(plain))).some((rowwise) => !rowwise);
+    learned ||= Array.from(engine.rowwiseSteps(engineSteps(plain))).some((rowwise) => !rowwise);
   } catch {
     learned = true;
   }
@@ -2183,7 +2185,7 @@ async function requireCalibrationRows(fitted, fitOn, learned) {
  * needed. A disposed fitted source is refused (STALE_HANDLE). The scans (and `fitOn`) of a
  * fitted source must be on its axis (AXIS_MISMATCH otherwise). Normalisers: vectorNormalize,
  * rangeNormalize, snv, rnv, msc, emsc, bandNormalize, peakNormalize, subsetSNV,
- * centeredVectorNormalize, pqn and poissonScale({ dimension: "samples" }).
+ * centeredVectorNormalize, pqn, vsn and poissonScale({ dimension: "samples" }).
  * `scanIds` (default the dataset's ids), `absDivisorLimits: [low, high]`
  * (|divisor| outside is flagged; default [0, Infinity]). Scans with NaN or
  * infinite values are rejected and the others reported. Returns { method,
@@ -2212,7 +2214,8 @@ export function normalizationReport(...args) {
       requireFittedAxis(fitted, dataset, "these scans");
       let rowwise;
       try {
-        rowwise = Array.from(engine.rowwiseSteps(engineSteps(steps.slice(0, step + 1))));
+        rowwise = Array.from(engine.rowwiseSteps(engineSteps(steps.filter((s) => !isVsn(s)))));
+        if (rowwise.length === step) rowwise.push(0); // VSN learns
       } catch (error) {
         throw scalerError(error, "INVALID_STEP", dataset);
       }
@@ -5540,7 +5543,7 @@ export function openRecipe(text, options = {}) {
 // Ports of patworks.preprocessing SplineBaseline, IModPolyBaseline,
 // SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother,
 // PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative,
-// EISC, OPLEC, SpectralBandFeatures, BackgroundFit and BEADS
+// EISC, OPLEC, SpectralBandFeatures, BackgroundFit, BEADS and VSN
 // (crate::smoothers, extras module).
 //
 //   const fit = await pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.pls({ components: 4 })).fit(cal);
@@ -5585,6 +5588,7 @@ const SMOOTHER_STEPS = {
   SpectralBandFeatures: { factory: "spectralBandFeatures", options: ["bands", "bandNames", "measures", "baselineCorrection"] },
   BackgroundFit: { factory: "backgroundFit", options: ["background", "backgroundAxis", "baseline", "order", "lambda", "asymmetry", "nonNegativeScale", "removeBaseline", "maxIterations"] },
   BEADS: { factory: "beads", options: ["solver", "cutoff", "filterOrder", "asymmetry", "lambdas", "maxIterations", "padding", "output"] },
+  VSN: { factory: "vsn", options: ["numParameters", "residualTolerance", "numCouples", "numIterations", "seed", "zeroScale"] },
 };
 
 function smootherStep(name, options = {}) {
@@ -5663,6 +5667,23 @@ export const backgroundFit = (options) => {
  */
 export const beads = (options) => smootherStep("BEADS", options);
 
+/**
+ * Variable sorting for normalization (VSN, Rabatel et al. 2020): SNV on the
+ * variables that carry scatter, which it learns from the calibration spectra:
+ * { numParameters = 2 (1: scale; 2: and offset; 3: and slope; "auto": 1 to 5),
+ * residualTolerance: "auto" | how far a variable may miss, in the units of the
+ * spectra, numCouples: "auto", numIterations: "auto", seed = 2300,
+ * zeroScale: "error" | "zero" }. The first two also take a list to choose
+ * from. pw.fitStep(...).properties gives the Weights and the Candidates tried,
+ * details() { amplitude, scaledSpread, divisor, flat } of each spectrum. The
+ * draws are the port's own: a seed gives other weights than in PATworks.
+ */
+export const vsn = (options) => {
+  const other = isPlainObject(options) && Object.keys(options).find((k) => /^(njobs|batchsize|maxmemorymb)$/i.test(k) && options[k] !== undefined);
+  if (other) throw new PatworksError("INVALID_OPTION", `"${other}" is an option of PATworks' VSN that this port does not take: the fit runs in one piece and gives the same result for every value.`);
+  return smootherStep("VSN", options);
+};
+
 /** An engine error of fitStep or of a step it fitted, typed by its PATworks id (kept in details.id), with the row of `dataset` at fault: only transform() can fail on one row. */
 function smootherError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
@@ -5674,7 +5695,7 @@ function smootherError(error, fallback, dataset) {
   }
   const { text, ids } = withRowId(message, dataset);
   const option =
-    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector|MissingBackground|BackgroundSize|InvalidPadding)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
+    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector|MissingBackground|BackgroundSize|InvalidPadding|VSNInvalidSetting)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
   return new PatworksError(option ? "INVALID_OPTION" : id === "patworks:preprocessing:MissingResponse" ? "MISSING_RESPONSE" : fallback, text, { id, ...(ids ? { ids } : {}) });
 }
 
@@ -5686,7 +5707,7 @@ function smootherDetails(json) {
     if (!Array.isArray(value)) out[name] = value;
     else if (value.some((v) => Array.isArray(v))) {
       out[name] = value.map((row) => (row.some((v) => typeof v === "boolean") ? row.slice() : Float64Array.from(row, (v) => v ?? NaN)));
-    } else out[name] = Float64Array.from(value, (v) => v ?? NaN);
+    } else out[name] = typeof value[0] === "boolean" ? value : Float64Array.from(value, (v) => v ?? NaN);
   }
   return out;
 }
@@ -5767,7 +5788,8 @@ class FittedStep {
    * error), { scale, background, baseline, iterations } of BackgroundFit
    * (decompose; `scale` holds each spectrum's amounts), { baseline, signal,
    * residual } of BEADS (decompose; how far its equations are from being met,
-   * relative). Matrices are arrays of rows; `ids` names the rows.
+   * relative), { amplitude, scaledSpread, divisor, flat } of VSN (diagnostics;
+   * the divisor is the product of the first two). Matrices are arrays of rows; `ids` names the rows.
    */
   async details(dataset) {
     const handle = this.#live();
@@ -5797,7 +5819,8 @@ class FittedStep {
  * (decompose, denoise, pathLengths, selectLambda, extract), properties (what
  * it learned, PATworks' names: FittedHalfWidth, Kernel, FittedLambda,
  * NumBasis, FittedLevel, ActualWindow, OutputIndices, ReferenceSpectrum,
- * FittedConstituents, Loadings, Alpha, Beta, PathLengths, OutputNames, ...),
+ * FittedConstituents, Loadings, Alpha, Beta, PathLengths, OutputNames, Weights,
+ * ...),
  * warnings, describe() and dispose(). EISC (without constituentSpectra) and
  * OPLEC use the dataset's reference values.
  */

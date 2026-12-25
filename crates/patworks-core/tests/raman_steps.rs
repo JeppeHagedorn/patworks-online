@@ -1,4 +1,4 @@
-//! BackgroundFit and BEADS as pipeline steps, against PATworks' own numbers
+//! BackgroundFit, BEADS and VSN as pipeline steps, against PATworks' own numbers
 //! (raman_patworks.json, tools/extract_raman_fixtures.py) and an independent
 //! NumPy/SciPy reference on noisy data (raman_reference.json,
 //! tools/make_raman_reference.py).
@@ -555,5 +555,330 @@ fn beads_says_what_is_wrong() {
             z.data.iter().all(|v| v.is_finite()) && z.row(1).iter().all(|v| v.abs() < 1e-6),
             "{z:?}"
         );
+    }
+}
+
+// ---------------------------------------------------------------------- VSN
+
+fn vsn(x: &Mat, options: &Value) -> (FittedSmoother, Value) {
+    let fitted = step("VSN", options).fit(x, None, None).unwrap();
+    let learned = serde_json::from_str(&fitted.properties().to_json()).unwrap();
+    (fitted, learned)
+}
+
+/// PATworks' formula for a corrected spectrum, written out for the constant
+/// and the slope: `Z = X - X W L pinv(L' W L) L'`, then the spread of `Z W`.
+fn corrected(x: &[f64], w: &[f64], order: usize) -> Vec<f64> {
+    let p = x.len();
+    let t: Vec<f64> = (0..p)
+        .map(|j| -1.0 + 2.0 * j as f64 / (p - 1) as f64)
+        .collect();
+    let mut z = x.to_vec();
+    // Weighted Gram-Schmidt over 1, t, t^2, ...
+    let inner = |a: &[f64], b: &[f64]| -> f64 { (0..p).map(|j| w[j] * a[j] * b[j]).sum() };
+    let mut terms: Vec<Vec<f64>> = Vec::new();
+    for k in 0..order - 1 {
+        let mut term: Vec<f64> = t.iter().map(|t| t.powi(k as i32)).collect();
+        for _ in 0..2 {
+            for q in &terms {
+                let c = inner(&term, q) / inner(q, q);
+                term.iter_mut().zip(q).for_each(|(a, b)| *a -= c * b);
+            }
+        }
+        let c = inner(&z, &term) / inner(&term, &term);
+        z.iter_mut().zip(&term).for_each(|(a, b)| *a -= c * b);
+        terms.push(term);
+    }
+    let zw: Vec<f64> = z.iter().zip(w).map(|(a, b)| a * b).collect();
+    let mean = zw.iter().sum::<f64>() / p as f64;
+    let sd = (zw.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (p - 1) as f64).sqrt();
+    z.iter().map(|v| v / sd).collect()
+}
+
+/// PATworks' constructed cases: what a seed draws does not matter there, so
+/// its assertions hold for ours, for any seed.
+#[test]
+fn vsn_matches_patworks() {
+    let fixture = &load("raman_patworks.json")["vsn"];
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let (x, future) = (mat(&case["X"]), mat(&case["future"]));
+        for seed in [0, 2, 4, 9, 2300, 4294967295u32] {
+            let mut options = case["options"].clone();
+            options["seed"] = json!(seed);
+            let (fitted, learned) = vsn(&x, &options);
+            let weights = flat(&learned["Weights"]);
+            let z = fitted.transform(&future).unwrap();
+            if let Some(tolerance) = case["weightsAbsTol"].as_f64() {
+                close(name, &weights, &flat(&case["weights"]), 0.0, tolerance);
+                let order = options["numParameters"].as_u64().unwrap() as usize;
+                let tolerance = case["transformTol"].as_f64().unwrap();
+                for i in 0..future.rows {
+                    let expected = corrected(future.row(i), &weights, order);
+                    close(name, z.row(i), &expected, tolerance, tolerance);
+                }
+            } else {
+                for (key, weight) in [("unitWeights", 1.0), ("zeroWeights", 0.0)] {
+                    for j in flat(&case[key]) {
+                        assert_eq!(weights[j as usize], weight, "{name}, seed {seed}");
+                    }
+                }
+                let tolerance = case["equalRowsTol"].as_f64().unwrap();
+                close(name, z.row(0), z.row(1), 0.0, tolerance);
+            }
+        }
+    }
+    let grid = &fixture["grid"];
+    let (_, learned) = vsn(&mat(&grid["X"]), &grid["options"]);
+    let tried = learned["Candidates"].as_array().unwrap();
+    assert_eq!(tried.len(), 35);
+    let best = tried
+        .iter()
+        .filter_map(|c| c["Score"].as_f64())
+        .fold(0.0, f64::max);
+    let kept = tried
+        .iter()
+        .find(|c| c["Score"].as_f64() == Some(best))
+        .unwrap();
+    assert_eq!(kept["NumParameters"], learned["NumParametersFitted"]);
+    assert_eq!(kept["Tolerance"], learned["ToleranceFitted"]);
+    let errors = &fixture["errors"];
+    for case in errors["cases"].as_array().unwrap() {
+        let mut o = errors["options"].clone();
+        for (k, v) in case["options"].as_object().unwrap() {
+            o[k] = v.clone();
+        }
+        assert_eq!(
+            refusal("VSN", o, &mat(&case["X"])),
+            format!("patworks:preprocessing:{}", case["id"].as_str().unwrap()),
+            "{}",
+            case["name"]
+        );
+    }
+}
+
+/// Noisy spectra against NumPy, which has the same generator: the couples and
+/// the shares (counts over counts) exactly, scores and spectra to rounding.
+#[test]
+fn vsn_matches_numpy() {
+    let reference = &load("raman_reference.json")["vsn"];
+    let x = mat(&reference["X"]);
+    for case in reference["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let expected = &case["expected"];
+        let (fitted, learned) = vsn(&x, &case["options"]);
+        assert_eq!(
+            flat(&learned["PairIndices"]),
+            flat(&expected["pairs"]),
+            "{name}"
+        );
+        assert_eq!(
+            learned["NumParametersFitted"].as_f64(),
+            expected["numParameters"].as_f64(),
+            "{name}"
+        );
+        let one = |v: &Value| vec![v.as_f64().unwrap()];
+        close(
+            name,
+            &one(&learned["ToleranceFitted"]),
+            &one(&expected["tolerance"]),
+            1e-14,
+            0.0,
+        );
+        close(
+            name,
+            &flat(&learned["InlierProbability"]),
+            &flat(&expected["probability"]),
+            1e-15,
+            0.0,
+        );
+        let tried = learned["Candidates"].as_array().unwrap();
+        let theirs = expected["candidates"].as_array().unwrap();
+        assert_eq!(tried.len(), theirs.len(), "{name}");
+        for (a, e) in tried.iter().zip(theirs) {
+            assert_eq!(a["NumParameters"].as_f64(), e["order"].as_f64(), "{name}");
+            assert_eq!(a["ValidCouples"].as_f64(), e["couples"].as_f64(), "{name}");
+            close(
+                name,
+                &one(&a["Tolerance"]),
+                &one(&e["tolerance"]),
+                1e-14,
+                0.0,
+            );
+            assert_eq!(a["Score"].is_null(), e["score"].is_null(), "{name}");
+            if !e["score"].is_null() {
+                close(name, &one(&a["Score"]), &one(&e["score"]), 1e-12, 1e-15);
+            }
+        }
+        let first = x.select_rows(&[0, 1, 2, 3]);
+        close(
+            name,
+            &fitted.transform(&first).unwrap().data,
+            &flat(&expected["corrected"]),
+            1e-10,
+            1e-11,
+        );
+        let d = details(&fitted, &first);
+        let divisor: Vec<f64> = flat(&d["Amplitude"])
+            .iter()
+            .zip(flat(&d["ScaledSpread"]))
+            .map(|(a, s)| a * s)
+            .collect();
+        close(name, &flat(&d["Divisor"]), &divisor, 1e-15, 0.0);
+    }
+}
+
+/// An order gives the same alone and among others, and the seed decides.
+#[test]
+fn vsn_draws_the_same_for_every_order() {
+    let x = mat(&load("raman_reference.json")["vsn"]["X"]);
+    let run = |order: Value, seed: u32| {
+        vsn(
+            &x,
+            &json!({ "numParameters": order, "residualTolerance": 0.02, "numCouples": 9, "numIterations": 20, "seed": seed }),
+        )
+        .1
+    };
+    let all = run(json!("auto"), 7);
+    for k in 1..=5 {
+        let alone = run(json!(k), 7);
+        assert_eq!(alone["Candidates"][0], all["Candidates"][k - 1]);
+        assert_eq!(alone["PairIndices"], all["PairIndices"]);
+    }
+    assert_ne!(run(json!(2), 7)["Weights"], run(json!(2), 8)["Weights"]);
+    assert_eq!(run(json!(2), 0), run(json!(2), 5489), "MATLAB's seed 0");
+}
+
+#[test]
+fn vsn_says_what_is_wrong() {
+    let rows = |v: Vec<Vec<f64>>| Mat::new(v.len(), v[0].len(), v.concat()).unwrap();
+    let wave = |a: f64, b: f64| -> Vec<f64> {
+        (0..40)
+            .map(|j| a * (2.0 + (j as f64 / 5.0).sin()) + b)
+            .collect()
+    };
+    let x = rows(
+        (1..7)
+            .map(|i| wave(1.0 + 0.1 * i as f64, 0.3 * i as f64))
+            .collect(),
+    );
+    let id = |o: Value| refusal("VSN", o, &x);
+    let area = |name: &str| format!("patworks:preprocessing:{name}");
+    for (key, value) in [
+        ("numParameters", json!("prompt")),
+        ("numParameters", json!(1.5)),
+        ("numParameters", json!([2, 0])),
+        ("residualTolerance", json!(0)),
+        ("residualTolerance", json!([0.1, -1])),
+        ("numCouples", json!(2.5)),
+        ("numCouples", json!([5, 6])),
+        ("numCouples", json!(1_000_001)),
+        ("numIterations", json!(true)),
+    ] {
+        assert_eq!(
+            id(json!({ key: value })),
+            area("VSNInvalidSetting"),
+            "{key}"
+        );
+    }
+    for (key, value) in [
+        ("seed", json!(-1)),
+        ("seed", json!(1.5)),
+        ("seed", json!(4294967296u64)),
+        ("zeroScale", json!("nan")),
+        ("nJobs", json!(1)),
+    ] {
+        assert_eq!(id(json!({ key: value })), area("InvalidOption"), "{key}");
+    }
+    // An empty list and nothing are "auto", as in PATworks.
+    let auto = json!({ "numParameters": [], "numCouples": [], "residualTolerance": null });
+    let written = step("VSN", &auto).to_json().to_json();
+    assert_eq!(
+        written,
+        r#"{"step":"VSN","NumParameters":"auto","ResidualTolerance":"auto","NumCouples":"auto","NumIterations":"auto","Seed":2300,"ZeroScale":"error"}"#
+    );
+    // Counts of "auto": 200 log10(6) couples and 100 log10(40) trials.
+    let (fitted, learned) = vsn(&x, &json!({}));
+    assert_eq!(learned["PairIndices"].as_array().unwrap().len(), 156);
+    assert_eq!(learned["NumIterationsFitted"], 160.0);
+    assert_eq!(learned["ValidCouples"], 156.0);
+    // A flat spectrum among others: named, or zeros.
+    let some = rows(vec![
+        wave(1.0, 0.0),
+        vec![3.0; 40],
+        wave(2.0, 1.0),
+        vec![0.0; 40],
+    ]);
+    let error = fitted.transform(&some).unwrap_err();
+    assert_eq!(
+        (error.id, error.row),
+        ("patworks:preprocessing:VSNZeroScale", Some(1))
+    );
+    let zero = vsn(&x, &json!({ "zeroScale": "zero" })).0;
+    let z = zero.transform(&some).unwrap();
+    assert!([1, 3].iter().all(|i| z.row(*i).iter().all(|v| *v == 0.0)));
+    assert!(z
+        .row(0)
+        .iter()
+        .zip(z.row(2))
+        .all(|(a, b)| (a - b).abs() < 1e-12));
+    let d = details(&zero, &some);
+    assert_eq!(d["Flat"], json!([false, true, false, true]));
+    // Weights on one variable alone cannot hold a line.
+    let mut spikes = vec![vec![0.0; 6]; 4];
+    for (i, row) in spikes.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v = ((i * 7 + j * j * 3) % 11) as f64;
+        }
+    }
+    let tight = json!({ "numParameters": 4, "residualTolerance": 1e-300, "numCouples": 1, "numIterations": 1 });
+    let given = refusal("VSN", tight, &rows(spikes));
+    assert!(
+        ["VSNBaselineSupport", "VSNNoConsensus"]
+            .map(|n| area(n))
+            .contains(&given.to_string()),
+        "{given}"
+    );
+}
+
+/// PATworks' NormalizationReportTest, vsnRetainsSequentialFactorsAndFlatStatus:
+/// the report keeps both factors of the divisor, and says which row is flat.
+#[test]
+fn vsn_in_a_normalization_report() {
+    use patworks_core::preprocess::normalization::{report_after, Reported};
+    let base = [2.0, 6.0, 3.0, 5.0, 4.0, 7.0];
+    let rows: Vec<f64> = [(1.0, 0.0), (2.0, 2.0), (3.0, -1.0), (4.0, 1.0)]
+        .iter()
+        .flat_map(|(a, b)| base.map(|v| a * v + b))
+        .collect();
+    let x = Mat::new(4, 6, rows.clone()).unwrap();
+    let scans = Mat::new(5, 6, [rows, vec![1.0; 6]].concat()).unwrap();
+    let options = json!({ "numParameters": 2, "numCouples": 6, "numIterations": 32, "residualTolerance": 1e-8, "seed": 4 });
+    let Smoother::Vsn(vsn) = step("VSN", &options) else {
+        panic!("not VSN")
+    };
+    let report = |steps: &[_]| {
+        report_after(
+            steps,
+            Reported::Vsn(&vsn),
+            &x,
+            None,
+            &scans,
+            None,
+            [0.0, f64::INFINITY],
+        )
+        .unwrap()
+        .0
+    };
+    let r = report(&[]);
+    assert_eq!((r.method, r.action[4]), ("VSN", "reject"));
+    assert_eq!(r.needs_review(), [false, false, false, false, true]);
+    let fitted = vsn.fit(&x).unwrap();
+    let used: Vec<usize> = (0..6).filter(|j| fitted.weights[*j] != 0.0).collect();
+    assert_eq!(r.band_sets[0].indices, used);
+    let (amplitude, spread) = (r.amplitude.unwrap(), r.scaled_spread.unwrap());
+    for i in 0..4 {
+        assert_eq!(r.divisor[i], amplitude[i] * spread[i]);
+        assert_eq!(r.y.row(i), fitted.apply(&x).y.row(i));
     }
 }

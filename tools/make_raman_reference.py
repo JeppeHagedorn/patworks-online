@@ -754,7 +754,7 @@ def vsn(X, options):
     limits = (X.std(ddof=1) * 10.0 ** np.arange(-4, 3)).tolist() if o["residualTolerance"] == "auto" else listed(o["residualTolerance"])
     couples = max(1, round(200 * np.log10(n))) if o["numCouples"] == "auto" else o["numCouples"]
     trials = max(1, round(100 * np.log10(p))) if o["numIterations"] == "auto" else o["numIterations"]
-    stream = np.random.RandomState(o["seed"])
+    stream = np.random.RandomState(o["seed"] or 5489)  # MATLAB's seed 0
     targets = [draw(stream, n) for _ in range(couples)]
     partners = [q + (q >= t) for t, q in zip(targets, [draw(stream, n - 1) for _ in range(couples)])]
     state = stream.get_state()

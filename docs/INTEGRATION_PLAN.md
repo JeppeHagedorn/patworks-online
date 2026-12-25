@@ -186,10 +186,10 @@ The last column of the table names the main check for each package. Every row in
 
 | PATworks family | Place | Stage control | Library form or script |
 |---|---|---|---|
-| File readers, `SpectralData`, `Curation`, example studies | Data | files, roles, exclusions, *sample table*, *examples* | reference arithmetic, axis interpolation, axis check (`FeatureSchema`), *cosmic-ray repair*, *detector noise* |
+| File readers, `SpectralData`, `Curation`, example studies | Data | files, roles, exclusions, *sample table*, *examples* | reference arithmetic, axis interpolation, axis check (`FeatureSchema`), cosmic-ray repair, detector noise |
 | PCA, outliers, distances | Explore | scores, loadings, T² and Q, contributions | distances, kernel test, variogram, *robust PCA*, *rotations*, *UMAP* |
 | Splits and sample selection | Splits | all split designs, batch map, leakage, scoring unit, Kennard-Stone, DUPLEX | next-assay choice, own split function |
-| Preprocessing, orthogonal filters, imputer, `compose` | Preprocess | about 15 common steps, OSC, OPLS, imputer, GroupCenter | all other steps; DO, EPO, GLSW; *`BackgroundFit`, `BEADS`, `VSN`*; *branches* |
+| Preprocessing, orthogonal filters, imputer, `compose` | Preprocess | about 15 common steps, OSC, OPLS, imputer, GroupCenter | all other steps; DO, EPO, GLSW; `BackgroundFit`, `BEADS`, `VSN`; *branches* |
 | Augmentation | Preprocess, "Training only" | – | all |
 | Variable selection | Select | VIP, interval PLS, CARS, MC-UVE | SPA, CovSel, rPLS, SR, stability |
 | Regression | Model | PLS, PCR, LS-SVM, k-NN, *several responses* | MLR, Huber, kernel, local, SPORT, multiblock, ensembles; *robust*, *SVR* |

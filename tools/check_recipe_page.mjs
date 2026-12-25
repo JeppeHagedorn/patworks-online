@@ -599,6 +599,7 @@ section("steps the controls cannot show", async () => {
     "band features": [[pw.spectralBandFeatures({ bands: [[1100, 1200], [1300, 1500]], measures: ["area", "height"] }), pw.pls({ components: 2 })]],
     "a measured background": [[pw.backgroundFit({ background: study.select([study.ids[0]]), nonNegativeScale: false }), pw.pls({ components: 3 })]],
     "BEADS, the peaks alone": [[pw.beads({ solver: "pcg", cutoff: 0.01, lambdas: [0.02, 0.2, 0.16], maxIterations: 4, output: "denoised" }), pw.snv(), pw.pls({ components: 3 })]],
+    "VSN": [[pw.vsn({ numParameters: 3, numCouples: 40, numIterations: 60, seed: 5 }), pw.pls({ components: 3 })]],
     "a window, shuffled folds, samples left out": [[pw.snipBaseline({ maxHalfWidth: 40 }), pw.msc(), pw.pls({ components: 4 })], 3, { window: [1100, 1900], validation: { method: "kfold", folds: 6, seed: 3 }, excluded: ["C3", "C17"] }],
   };
   for (const [name, [list, lv = list.at(-1).components, options = {}]] of Object.entries(cases)) {

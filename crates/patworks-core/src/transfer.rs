@@ -797,7 +797,7 @@ pub fn uncentered_pls1(x: &Mat, y: &[f64], count: usize, scale: bool) -> Vec<f64
 /// Solve `a x = b` by LU with partial pivoting; also returns the reciprocal
 /// 1-norm condition number (computed exactly from the inverse, where MATLAB's
 /// `rcond` estimates it).
-fn lu_solve(a: &[Vec<f64>], b: &[f64]) -> Option<(Vec<f64>, f64)> {
+pub(crate) fn lu_solve(a: &[Vec<f64>], b: &[f64]) -> Option<(Vec<f64>, f64)> {
     let n = a.len();
     let mut lu: Vec<Vec<f64>> = a.to_vec();
     let mut perm: Vec<usize> = (0..n).collect();

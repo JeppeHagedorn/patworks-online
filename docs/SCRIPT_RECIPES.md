@@ -2207,3 +2207,29 @@ for (const lambdas of [[0.4, 4, 3.2], [0.04, 0.4, 0.32]]) {
   print(`weights ${lambdas.join(", ")}: peak top ${clean.X[250].toFixed(3)} of 1`);
 }
 ```
+
+## VSN: scatter correction that leaves the bands of the chemistry out
+
+`pw.vsn` is an SNV that first finds which variables carry only gain and offset. A band that changes with the chemistry then no longer shifts the whole spectrum. It learns from the calibration spectra, so a pipeline fits it again in every fold, and it draws at random: on noisy spectra try a second `seed`, and raise `numCouples` if the result changes. `pw.fitStep(...).properties.Weights` shows which variables count.
+
+<!-- expect: weight in the band 0\.000, elsewhere 1\.000 -->
+<!-- expect: band height against chemistry: r = 0\.6300 raw, 1\.0000 after VSN -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Eight spectra with their own gain and offset; one band carries the chemistry. VSN finds the variables to leave out of the correction.
+const p = 60, axis = Float64Array.from({ length: p }, (_, j) => j);
+const chemistry = [0.1, 0.5, 0.3, 0.7, 0.2, 0.6, 0.4, 0.8];
+const X = Float64Array.from({ length: 8 * p }, (_, k) => {
+  const i = Math.floor(k / p), j = k % p;
+  return (0.8 + 0.1 * i) * (1 + 0.5 * Math.cos(j / 8) + 0.01 * j + 0.2 * chemistry[i] * Math.exp(-(((j - 45) / 3) ** 2))) + 0.05 * i;
+});
+const spectra = new pw.Dataset({ name: "gain and offset", axis, axisName: "variable", axisUnit: "", responseName: "chemistry", responseUnit: "", X, y: Float64Array.from(chemistry), ids: chemistry.map((_, i) => String(i + 1)), roles: Array(8).fill("calibration"), sourceRows: chemistry.map((_, i) => i), source: {} });
+const step = await pw.fitStep(pw.vsn(), spectra);
+const w = step.properties.Weights;
+const mean = (v) => v.reduce((a, b) => a + b, 0) / v.length;
+const r = (a, b) => { const x = mean(a), y = mean(b); return a.reduce((s, v, i) => s + (v - x) * (b[i] - y), 0) / Math.sqrt(a.reduce((s, v) => s + (v - x) ** 2, 0) * b.reduce((s, v) => s + (v - y) ** 2, 0)); };
+const at45 = (M) => chemistry.map((_, i) => M[i * p + 45]);
+print(`weight in the band ${mean(w.slice(43, 48)).toFixed(3)}, elsewhere ${mean(w.slice(0, 30)).toFixed(3)}`);
+print(`band height against chemistry: r = ${r(at45(X), chemistry).toFixed(4)} raw, ${r(at45((await step.transform(spectra)).X), chemistry).toFixed(4)} after VSN`);
+```

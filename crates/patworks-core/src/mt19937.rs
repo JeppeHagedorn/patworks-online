@@ -12,6 +12,7 @@
 const N: usize = 624;
 const M: usize = 397;
 
+#[derive(Clone)]
 pub struct Mt19937 {
     state: [u32; N],
     index: usize,

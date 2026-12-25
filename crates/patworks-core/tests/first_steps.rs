@@ -60,17 +60,21 @@ const ALONE: [&str; 11] = [
     r#"{"step":"PSplineSmoother","numKnots":10}"#,
     r#"{"step":"BEADS","cutoff":0.05,"maxIterations":4}"#,
 ];
-const LEARNING: [&str; 6] = [
+const LEARNING: [&str; 7] = [
     r#"{"step":"MeanCenter"}"#,
     r#"{"step":"StandardScaler"}"#,
     r#"{"step":"MSC"}"#,
     r#"{"step":"EISC"}"#,
+    r#"{"step":"VSN","NumCouples":8,"NumIterations":12}"#,
     r#"{"step":"OSC"}"#,
     r#"{"step":"SPASelector","numVariables":6}"#,
 ];
 
+/// Whether the engine counts its rows: all of `ALONE` but the plain steps,
+/// and the two of `LEARNING` of the same family.
 fn is_smoother(step: &str) -> bool {
     ALONE.iter().position(|s| *s == step).is_some_and(|k| k > 2)
+        || ["EISC", "VSN"].iter().any(|name| step.contains(name))
 }
 
 #[test]
@@ -87,7 +91,7 @@ fn a_cross_validation_is_every_fold_by_hand() {
             steps.push(pick(&LEARNING));
             steps.push(pick(&ALONE)); // stays in the folds
         }
-        let behind = usize::from(steps.len() > first.len() && is_smoother(steps[steps.len() - 1]));
+        let behind = steps[first.len()..].iter().filter(|s| is_smoother(s)).count();
         let once = first.iter().filter(|s| is_smoother(s)).count();
         let chain = chain(&steps);
         let model = CvModel::Pls { scale: false };
@@ -131,7 +135,7 @@ fn a_cross_validation_is_every_fold_by_hand() {
         if behind == 0 {
             assert_eq!(smoothed, once * N, "{steps:?}");
         } else {
-            assert!(smoothed >= (once + 5) * N, "{steps:?}: {smoothed}");
+            assert!(smoothed >= (once + 5 * behind) * N, "{steps:?}: {smoothed}");
         }
     }
     assert!(refused < 6, "{refused} refused");

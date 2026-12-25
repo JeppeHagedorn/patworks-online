@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Repeat scans through the public API (web/patworks.js) on the built
 // WebAssembly modules: removeCosmicRays, estimateDetectorNoise,
-// hampelDespike, and the pipeline steps backgroundFit and beads.
+// hampelDespike, and the pipeline steps backgroundFit, beads and vsn.
 //
 // 1. PATworks' own numbers (raman_patworks.json, tools/extract_raman_fixtures.py):
 //    its 23 cosmic-ray situations, the four stored cases of the "ubs" rule
@@ -29,6 +29,11 @@
 //    (pcg 1e-9; original 1e-6 at the default cutoff and 1e-9 at 0.045), the
 //    same common checks as 5, the warning of weights too small for the
 //    spectra, and the end of the original solver: a warning, then an error.
+// 7. vsn: PATworks' constructed cases, whose answer no draw changes (1e-14
+//    and 1e-12, for four seeds), its grid of candidates, the NumPy reference
+//    with the same generator (couples and shares to the last digit, spectra
+//    1e-10), the common checks of 5, the flat spectrum and the report of
+//    normalizationReport.
 //
 //   node tools/check_raman.mjs
 //
@@ -524,8 +529,10 @@ for (const c of reference.backgroundFit.cases) {
  * What every step of this kind must do, on `data`: the same in the folds of a
  * cross-validation as fitted by hand, on a falling axis, a spectrum at a time,
  * and from a reopened recipe. `make(dataset)` gives the step for that dataset.
+ * Without `mirror` the step draws variables by their position: the spectra then
+ * keep their order, and only the numbers of the axis fall.
  */
-async function anyPipeline(name, make, data) {
+async function anyPipeline(name, make, data, { mirror = true } = {}) {
   const t = gather(`${name}: folds by hand, a falling axis, one spectrum at a time, a reopened recipe`);
   const model = () => pw.pls({ components: 2 });
   const pipe = pw.pipeline(make(data), pw.snv(), model());
@@ -542,7 +549,7 @@ async function anyPipeline(name, make, data) {
   const whole = await pw.fitStep(make(data), data);
   const out = await whole.transform(data);
   t.is("the same axis", Array.from(out.axis).join() === Array.from(data.axis).join());
-  const back = (d) => new pw.Dataset({ ...d, axis: d.axis.slice().reverse(), X: Float64Array.from(d.X, (_, k) => d.X[Math.floor(k / d.cols) * d.cols + d.cols - 1 - (k % d.cols)]) });
+  const back = (d) => new pw.Dataset({ ...d, axis: d.axis.slice().reverse(), X: Float64Array.from(d.X, (v, k) => !mirror ? v : d.X[Math.floor(k / d.cols) * d.cols + d.cols - 1 - (k % d.cols)]) });
   const falling = back(data);
   const mirrored = await (await pw.fitStep(make(falling), falling)).transform(falling);
   t.near("a falling axis", back(mirrored).X, out.X, { abs: 1e-9 });
@@ -635,6 +642,83 @@ const longScan = reference.beads.long.X.flat();
   check(`the original solver at cutoff 0.001: ${low.warnings}`, low.warnings.length === 1 && /misses its own equations by up to \de-\d in 1 of 1 spectra; the first is row s0\. Use solver: "pcg"\.$/.test(low.warnings[0]));
 }
 
+console.log("\nVSN\n");
+{
+  const { cases, grid } = patworks.vsn;
+  for (const c of cases) {
+    const t = gather(`PATworks: ${c.name}, with any seed`);
+    const [data, future] = [scans(c.X), scans(c.future)];
+    for (const seed of [0, 2, 9, 2300]) {
+      const fitted = await pw.fitStep(pw.vsn({ ...c.options, seed }), data);
+      const weights = fitted.properties.Weights;
+      if (c.weights) t.near("weights", weights, c.weights, { abs: c.weightsAbsTol });
+      t.is("unit weights", (c.unitWeights ?? []).every((j) => weights[j] === 1));
+      t.is("zero weights", (c.zeroWeights ?? []).every((j) => weights[j] === 0));
+      const out = await fitted.transform(future);
+      if (c.equalRowsTol) t.near("spectra that differ in the band and in scatter alone", rowOf(out, 0).filter((_, j) => c.unitWeights.includes(j)), rowOf(out, 1).filter((_, j) => c.unitWeights.includes(j)), { abs: c.equalRowsTol });
+    }
+    t.done();
+  }
+  const { Candidates: tried } = (await pw.fitStep(pw.vsn(grid.options), scans(grid.X))).properties;
+  check("PATworks: 5 orders and 7 tolerances are 35 candidates", tried.length === 35 && new Set(tried.map((c) => c.NumParameters)).size === 5);
+  const { X } = reference.vsn;
+  const data = scans(X);
+  for (const c of reference.vsn.cases) {
+    const t = gather(`NumPy: ${c.name}`);
+    const fitted = await pw.fitStep(pw.vsn(c.options), data);
+    const got = fitted.properties;
+    t.same("couples", got.PairIndices, c.expected.pairs);
+    t.same("parameters", got.NumParametersFitted, c.expected.numParameters);
+    t.near("tolerance", got.ToleranceFitted, c.expected.tolerance, { rel: 1e-14 });
+    t.near("shares", got.InlierProbability, c.expected.probability, { rel: 1e-15 });
+    t.near("scores", got.Candidates.map((v) => v.Score), c.expected.candidates.map((v) => v.score), { rel: 1e-12, abs: 1e-15 });
+    t.near("corrected", (await fitted.transform(data.select(data.ids.slice(0, 4)))).X, c.expected.corrected.flat(), { rel: 1e-10, abs: 1e-11 });
+    t.done();
+  }
+  await anyPipeline("defaults", () => pw.vsn(), study(X), { mirror: false });
+  await anyPipeline("a list to choose from", () => pw.vsn({ numParameters: [1, 2, 3], residualTolerance: "auto", numCouples: 20, numIterations: 30, seed: 1 }), study(X), { mirror: false });
+  const all = await pw.fitStep(pw.vsn(), data);
+  const first = data.ids.slice(0, Math.ceil(data.rows / 2));
+  check("other calibration spectra, other weights: it is fitted again in each fold", JSON.stringify(all.properties.Weights) !== JSON.stringify((await pw.fitStep(pw.vsn(), data.select(first))).properties.Weights));
+
+  // One flat spectrum: named, or zeros; and what details() says of it.
+  const some = scans([X[0], X[1].map(() => 3), X[2]]);
+  const zero = await pw.fitStep(pw.vsn({ zeroScale: "zero" }), data);
+  const said = await zero.details(some);
+  const out = await zero.transform(some);
+  check('a flat spectrum with zeroScale: "zero" is zeros', rowOf(out, 1).every((v) => v === 0) && rowOf(out, 0).some((v) => v !== 0));
+  check("details(): amplitude x scaledSpread is the divisor, and which are flat", JSON.stringify(said.flat) === "[false,true,false]" && Number.isNaN(said.divisor[1]) && [0, 2].every((i) => said.divisor[i] === said.amplitude[i] * said.scaledSpread[i]), JSON.stringify(said));
+
+  // PATworks' NormalizationReportTest vsnRetainsSequentialFactorsAndFlatStatus.
+  const ref = [2, 6, 3, 5, 4, 7];
+  const own = scans([ref, ref.map((v) => 2 * v + 2), ref.map((v) => 3 * v - 1), ref.map((v) => 4 * v + 1)]);
+  const step = pw.vsn({ numParameters: 2, numCouples: 6, numIterations: 32, residualTolerance: 1e-8, seed: 4 });
+  const later = scans([...[0, 1, 2, 3].map((i) => Array.from(rowOf(own, i))), new Array(6).fill(1)]);
+  const r = await pw.normalizationReport([step], later, { fitOn: own });
+  const [learned, line] = [await pw.fitStep(step, own), r.scans[4]];
+  const t = gather("PATworks: normalizationReport of VSN keeps both factors and says which spectrum is flat");
+  t.same("the actions", r.scans.map((s) => s.action), ["divide", "divide", "divide", "divide", "reject"]);
+  t.is(`the reason of the flat one: ${line.reason}`, line.needsReview && line.reason !== "");
+  t.near("divisors", r.scans.slice(0, 4).map((s) => s.rawDivisor), r.scans.slice(0, 4).map((s) => s.amplitude * s.scaledSpread), { rel: 1e-14 });
+  t.same("the variables with a weight", r.bandSets[0].indices, learned.properties.Weights.flatMap((w, j) => (w ? [j] : [])));
+  t.near("their weights", r.bandSets[0].weights, learned.properties.Weights.filter((w) => w), {});
+  t.same("the same spectra as transform()", Array.from(r.transformed.X.slice(0, 24)), Array.from((await learned.transform(own)).X));
+  t.done();
+  const pipe = pw.pipeline(pw.snv(), pw.vsn({ numCouples: 20, numIterations: 30 }), pw.pls({ components: 2 }));
+  const fit = await pipe.fit(study(X));
+  const report = await pw.normalizationReport(fit, study(X), { step: 1, fitOn: study(X) });
+  const plain = await (await pw.fitSteps([pw.snv(), pw.vsn({ numCouples: 20, numIterations: 30 })], study(X))).transform(study(X));
+  check("... behind another step, from a fitted pipeline: the numbers of that pipeline", report.method === "VSN" && JSON.stringify(Array.from(report.transformed.X)) === JSON.stringify(Array.from(plain.X)));
+  for (const [what, run, code, words] of [
+    ["... which asks for the calibration spectra", () => pw.normalizationReport(fit, study(X), { step: 1 }), "INVALID_OPTION", "fitOn"],
+    ["... and refuses others", () => pw.normalizationReport(fit, study(X), { step: 1, fitOn: study(X.map((row) => row.map((v) => 1.01 * v))) }), "INVALID_OPTION", "fitOn"],
+    ["... and refuses VSN before another normaliser", () => pw.normalizationReport([pw.vsn(), pw.snv()], study(X), { step: 1, fitOn: study(X) }), null, "VSN"],
+  ]) {
+    const error = await run().then(() => null, (e) => e);
+    check(what, error !== null && (!code || error.code === code) && error.message.includes(words), `${error?.code}: ${error?.message}`);
+  }
+}
+
 console.log("\nRefusals\n");
 const pair = scans(spiky, { ids: ["a1", "a2"] });
 const six = scans([...triple, ...triple]);
@@ -700,6 +784,16 @@ for (const [what, run, code, id, words] of [
   ["a padding of two numbers", () => pw.fitStep(pw.beads({ padding: [1, 2] }), pair), "INVALID_OPTION", "InvalidPadding", "one whole number"],
   ["a cutoff of 0.5", () => pw.fitStep(pw.beads({ cutoff: 0.5 }), pair), "INVALID_OPTION", "InvalidOption", "over 0 and under 0.5"],
   ["an unknown option of beads", () => pw.beads({ tolerance: 1 }), "INVALID_OPTION", null, '"tolerance" is not an option of beads()'],
+  ["VSN on one spectrum", () => pw.fitStep(pw.vsn(), scans([spiky[0]])), "FIT_FAILED", "VSNTooFewSamples", "two"],
+  ["VSN with more parameters than variables", () => pw.fitStep(pw.vsn({ numParameters: pair.cols + 1 }), pair), "FIT_FAILED", "VSNTooFewVariables", "variables"],
+  ["VSN on flat spectra", () => pw.fitStep(pw.vsn(), scans([new Array(9).fill(1), new Array(9).fill(2)])), "FIT_FAILED", "VSNNoConsensus", ""],
+  ["a flat spectrum in VSN", async () => (await pw.fitStep(pw.vsn(), scans(reference.vsn.X))).transform(scans([reference.vsn.X[0], reference.vsn.X[0].map(() => 1)])), "TRANSFORM_FAILED", "VSNZeroScale", "variables of row s1 beside its baseline"],
+  ["1.5 parameters", () => pw.fitStep(pw.vsn({ numParameters: 1.5 }), pair), "INVALID_OPTION", "VSNInvalidSetting", "NumParameters"],
+  ["a tolerance of 0", () => pw.fitStep(pw.vsn({ residualTolerance: 0 }), pair), "INVALID_OPTION", "VSNInvalidSetting", "ResidualTolerance"],
+  ["a seed of -1", () => pw.fitStep(pw.vsn({ seed: -1 }), pair), "INVALID_OPTION", "InvalidOption", "Seed"],
+  ["zeroScale \"nan\"", () => pw.fitStep(pw.vsn({ zeroScale: "nan" }), pair), "INVALID_OPTION", "InvalidOption", "ZeroScale"],
+  ["NJobs", () => pw.vsn({ NJobs: 4 }), "INVALID_OPTION", null, "gives the same result for every value"],
+  ["an unknown option of vsn", () => pw.vsn({ order: 2 }), "INVALID_OPTION", null, '"order" is not an option of vsn()'],
   ["Hampel with an even window", () => pw.hampelDespike(pair, { window: 6 }), "INVALID_STEP", null, "Window must be odd"],
   ["Hampel with a gap", () => pw.hampelDespike(gapped), "NON_FINITE", null, "a1, a2"],
 ]) {

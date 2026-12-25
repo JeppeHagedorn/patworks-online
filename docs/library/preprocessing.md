@@ -330,7 +330,7 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Also called: standard normal variate, scatter, scattering, particle size, path length, normalization, barnes
 - Needs: nothing
 - On the page: prep-card
-- Compare with: MSC, EMSC, SubsetSNV, RNV, normalizationReport
+- Compare with: MSC, EMSC, SubsetSNV, VSN, RNV, normalizationReport
 - Evidence: upstream_preprocessing.json#cases[snv]; preprocessing_reference.json#cases[snv]
 
 ## StandardScaler
@@ -1004,14 +1004,14 @@ print(`roughness left: Savitzky-Golay (${points} points) ${golay} %, modified si
 - Not when: You want to know whether a spectrum looks right: a normal divisor says nothing about its shape. Look at Q residuals and T² for that. Steps that do not divide each scan by one number, such as derivatives and baselines, are refused.
 - Also called: snv, check, divisor, quality, scan report, empty cell, air
 - Needs: nothing
-- Compare with: SNV, QResiduals, sampleDiagnostics
+- Compare with: SNV, VSN, QResiduals, sampleDiagnostics
 - Evidence: scalers_patworks.json#reports[report = transform: snv]; scalers_reference.json#reports[SNV]
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | absDivisorLimits | Lowest and highest divisor that pass, without their sign | signal | none | half the lowest and twice the highest of the calibration |
 | step | Which of several steps is the normalisation, counted from 0 | | 0 | leave out for a single step |
-| fitOn | The calibration samples. MSC, EMSC and PQN learn from them; without them such a step is fitted on the scans themselves | | none | your calibration, for steps that learn |
+| fitOn | The calibration samples. MSC, EMSC, PQN and VSN learn from them; without them such a step is fitted on the scans themselves | | none | your calibration, for steps that learn |
 | scanIds | Names of the scans | | none | leave out: the sample names |
 
 <!-- expect: divisors of the calibration: \d+\.\d{3} to \d+\.\d{3} -->
@@ -1516,6 +1516,45 @@ for (const scaling of ["none", "sample-std", "iqr", "vast"]) {
   const cv = await pw.crossValidate(pw.pipeline(pw.vastScale({ center: "mean", scaling }), pw.pls({ components })), cal, folds);
   print(`${scaling}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)} with ${cv.bestComponents} component${cv.bestComponents > 1 ? "s" : ""}`);
 }
+```
+
+## VSN
+
+- Title: VSN: an SNV that finds its own variables
+- Stage: preprocess
+- Purpose: Learns which variables carry only scatter and scales each spectrum by those.
+- Use it when: Scatter must go, but strong bands that change with the content move the whole spectrum after SNV, and you cannot name a quiet region yourself. It compares many random pairs of calibration spectra and gives weight to the variables where one is just the other times a number plus an offset.
+- Not when: SNV predicts as well: this is slower and is fitted again in every fold. It draws at random: try a second seed, and raise numCouples if the model changes. Look at the weights (Weights of fitStep): if nearly all are 0 or all are 1, it has found nothing to choose. Spectra on different baselines or with spikes: remove those first. The tolerance is in the units of the spectra.
+- Also called: variable sorting for normalization, weighted snv, scatter, ransac, rabatel, roger, standard normal variate
+- Needs: response
+- Compare with: SNV, SubsetSNV, MSC, RNV, normalizationReport
+- Evidence: raman_patworks.json#vsn.cases[chemical_band]; raman_reference.json#vsn.cases[defaults]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numParameters | What may differ between two spectra by scatter alone: 1 a scale, 2 also an offset, 3 also a slope, more a curve. A list, or "auto" for 1 to 5, tries each and keeps the one that divides the variables best | | 2 |
+| residualTolerance | How far a variable may miss and still count as scatter. A list tries each; "auto" tries seven around the spread of the spectra | units of the spectra | "auto" |
+| numCouples | Pairs of spectra compared; more makes the weights steadier | | "auto" |
+| numIterations | Tries for each pair | | "auto" |
+| zeroScale | A spectrum without any variation on those variables: "error" refuses it, "zero" returns zeros | | "error" |
+
+<!-- expect: SNV: RMSECV \d+\.\d{4} -->
+<!-- expect: VSN, seed 2300: RMSECV \d+\.\d{4} -->
+<!-- expect: VSN, seed 1: RMSECV \d+\.\d{4} -->
+<!-- expect: least weight at \S+ -->
+```js
+// SNV against VSN with two seeds, each fitted again in every fold. If the seeds disagree, raise numCouples.
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const components = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // fewer where a training set is small
+const vsn = (seed) => pw.vsn({ numCouples: 60, numIterations: 60, seed });
+for (const [name, step] of [["SNV", pw.snv()], ["VSN, seed 2300", vsn(2300)], ["VSN, seed 1", vsn(1)]]) {
+  const cv = await pw.crossValidate(pw.pipeline(step, pw.pls({ components })), cal, folds);
+  print(`${name}: RMSECV ${Math.min(...cv.rmsecv).toFixed(4)}`);
+}
+const { Weights } = (await pw.fitStep(vsn(2300), cal)).properties;
+print(`least weight at ${Number(cal.axis[Weights.indexOf(Math.min(...Weights))].toPrecision(6))} ${cal.axisUnit}`);
+plot.line({ x: Array.from(cal.axis), ys: [Weights], names: ["weight"], xLabel: cal.axisUnit || "axis", title: "Weights of VSN: 1 is scatter alone" });
 ```
 
 ## WaveletDenoiser

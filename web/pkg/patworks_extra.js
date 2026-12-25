@@ -8769,7 +8769,7 @@ export class NormalizationReport {
         }
     }
     /**
-     * CenteredVectorNormalizer's amplitude and scaled spread (empty otherwise).
+     * CenteredVectorNormalizer's and VSN's amplitude and scaled spread (empty otherwise).
      * @returns {Float64Array}
      */
     get amplitude() {

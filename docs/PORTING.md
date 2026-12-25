@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 154 ported, 54 partly ported, 0 in progress, 28 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 155 ported, 54 partly ported, 0 in progress, 27 planned, 18 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -86,7 +86,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `LOWESSSmoother` | ported | low | easy |  |
 | `MinMaxScaler` | ported | low | easy | pw.minMaxScale; inverseTransform on `pw.fitSteps([step])` |
 | `ModifiedSincFilter` | ported | medium | easy |  |
-| `normalizationReport` | ported | medium | easy | every ported normaliser (VSN is not); no FeatureNames column; pw.normalizationReport |
+| `normalizationReport` | ported | medium | easy | every normaliser; no FeatureNames column; pw.normalizationReport |
 | `OPLEC` | ported | medium | moderate | one response column; warnings in `warnings`; refused before the classifiers and in `plsdaPathSearch` (`INVALID_STEP`: class labels, as PATworks) |
 | `OPLSFilter` | partly ported | medium | easy | `pw.oplsFilter`; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines, `plsdaPathSearch` and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit pls/pcr/mlr candidates with it per fold; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`) |
 | `OSC` | partly ported | medium | moderate | `pw.osc`, wold / sjoblom / fearn; pipeline step refitted on every training fold; one response in pipelines (raw `OrthogonalFilter` binding: several); refused (`UNSUPPORTED_PIPELINE`) in `plsda()`, `simca()`, `knn()` and `discriminantAnalysis()` pipelines, `plsdaPathSearch` and `batchMonitor` (`gridSearch`, `nestedValidate` and `permutationTest` refit pls/pcr/mlr candidates with it per fold; `bootstrapPLS` refits it on every replicate, `bootstrapPCA` refuses it: no responses); `preprocess()` and `selectSamples` refuse it (`INVALID_OPTION`); fearn beyond min(n, p) components refused |
@@ -102,7 +102,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `SubsetSNV` | ported | medium | easy | pw.subsetSNV |
 | `TopHatBaseline` | ported | low | easy |  |
 | `VastScaler` | ported | low | easy | pw.vastScale; inverseTransform on `pw.fitSteps([step])` |
-| `VSN` | planned, wave 11 | medium | hard | package A6. The fit draws random pairs of spectra, so the weights of a seed will not be MATLAB's; the transform from given weights has no random part |
+| `VSN` | ported | medium | hard | `pw.vsn`, a step of any pipeline, fitted again in every fold. The fit draws random pairs of spectra with the port's own generator, so the weights of a seed are not MATLAB's; the transform from given weights has no random part |
 | `WaveletDenoiser` | ported | low | easy |  |
 
 ## decomposition
@@ -587,11 +587,11 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | deletionRefit | VIPSelector, SRSelector | pls, pcr, mlr | fitted-model | refused too | stays refused |
 | deletionRefit | FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | runs | stays refused |
 | batchMonitor, selectSamples, preprocess, fitSteps | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, FeatureUnion(y) | its own model or none | no-response | refused too | stays refused |
-| preprocess | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SpectralBandFeatures, BackgroundFit, BEADS, SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
+| preprocess | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SpectralBandFeatures, BackgroundFit, BEADS, VSN, SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | preprocess | PCA, ColumnTransformer, FeatureUnion | its own model or none | features | runs | stays refused |
 | sportView, domainInvariantPls | SavGol(samples) | its own model or none | samples | refused too | stays refused |
-| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | chain | runs | stays refused |
-| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
+| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | chain | runs | stays refused |
+| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
 | domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |
 

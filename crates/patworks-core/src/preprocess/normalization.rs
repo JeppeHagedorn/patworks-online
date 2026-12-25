@@ -4,9 +4,9 @@
 //!
 //! Supported steps, as in PATworks (each one's `normalizeRows`):
 //! VectorNormalizer, RangeNormalizer, SNV, RNV, MSC, EMSC, BandNormalizer,
-//! PeakNormalizer, SubsetSNV, CenteredVectorNormalizer, PQN and
+//! PeakNormalizer, SubsetSNV, CenteredVectorNormalizer, PQN, VSN and
 //! PoissonScaler with Dimension "samples". Any other step raises
-//! `patworks:preprocessing:NormalizationMethod`. (VSN is not ported.)
+//! `patworks:preprocessing:NormalizationMethod`.
 //!
 //! A scan with a NaN or infinite value is rejected ("nonfinite input") and
 //! the others are still reported. A dividing scan whose divisor is zero,
@@ -19,6 +19,7 @@ use crate::error::{Error, Result};
 use crate::matrix::Mat;
 use crate::pipeline::Preprocessing;
 use crate::snv::{deviation, is_flat, undefined_slope};
+use crate::vsn::{FittedVsn, Vsn};
 
 /// The variables each scan's divisor was read from.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,7 +39,7 @@ struct Details {
     reason: Vec<String>,
     bands: Bands,
     weights: Option<Vec<f64>>,
-    /// CenteredVectorNormalizer: amplitude and scaled spread.
+    /// CenteredVectorNormalizer and VSN: amplitude and scaled spread.
     factors: Option<(Vec<f64>, Vec<f64>)>,
 }
 
@@ -74,7 +75,7 @@ impl Details {
 pub struct BandSet {
     /// 0-based variables of the step's input.
     pub indices: Vec<usize>,
-    /// MSC and EMSC: the weights of those variables.
+    /// MSC, EMSC and VSN: the weights of those variables.
     pub weights: Option<Vec<f64>>,
 }
 
@@ -92,7 +93,7 @@ pub struct Report {
     /// 1-based band set of each scan, 0 for a rejected non-finite scan.
     pub band_set: Vec<usize>,
     pub band_sets: Vec<BandSet>,
-    /// CenteredVectorNormalizer: `Amplitude` and `ScaledSpread`.
+    /// CenteredVectorNormalizer and VSN: `Amplitude` and `ScaledSpread`.
     pub amplitude: Option<Vec<f64>>,
     pub scaled_spread: Option<Vec<f64>>,
     /// The normalised scans (NaN rows where rejected).
@@ -474,6 +475,24 @@ fn normalize_rows(fitted: &Fitted, x: &Mat) -> Result<(Mat, Details)> {
     Ok((y, details))
 }
 
+/// VSN's `normalizeRows` with details (finite rows).
+fn normalize_by_vsn(fitted: &FittedVsn, zero: bool, x: &Mat) -> (Mat, Details) {
+    let c = fitted.apply(x);
+    let mut y = c.y;
+    let raw: Vec<f64> = c
+        .amplitude
+        .iter()
+        .zip(&c.spread)
+        .map(|(a, s)| a * s)
+        .collect();
+    let used = (0..x.cols).filter(|&j| fitted.weights[j] != 0.0).collect();
+    let mut d = Details::new(raw.clone(), raw, Bands::Shared(used));
+    d.weights = Some(fitted.weights.clone());
+    d.factors = Some((c.amplitude, c.spread));
+    d.flat(&mut y, &c.flat, zero);
+    (y, d)
+}
+
 /// PATworks `addReason`.
 fn add_reason(reason: &mut String, message: &str) {
     if !reason.is_empty() {
@@ -485,6 +504,18 @@ fn add_reason(reason: &mut String, message: &str) {
 /// The report of a fitted normaliser on `x` (PATworks `normalizationReport`
 /// on one fitted transformer). `limits` are `AbsDivisorLimits` [low, high].
 pub fn report(fitted: &Fitted, x: &Mat, limits: [f64; 2]) -> Result<Report> {
+    report_of(fitted.step.name(), fitted.columns, x, limits, |x| {
+        normalize_rows(fitted, x)
+    })
+}
+
+fn report_of(
+    method: &'static str,
+    columns: usize,
+    x: &Mat,
+    limits: [f64; 2],
+    normalize: impl Fn(&Mat) -> Result<(Mat, Details)>,
+) -> Result<Report> {
     let [low, high] = limits;
     if !(low.is_finite() && low >= 0.0 && !high.is_nan() && high >= 0.0 && low <= high) {
         return Err(Error::new(
@@ -492,7 +523,7 @@ pub fn report(fitted: &Fitted, x: &Mat, limits: [f64; 2]) -> Result<Report> {
             "Use increasing absolute divisor limits [low high].",
         ));
     }
-    if x.cols != fitted.columns {
+    if x.cols != columns {
         return Err(Error::new(
             "patworks:estimator:FeatureMismatch",
             "Supply a full scans-by-bands matrix matching the fitted width.",
@@ -506,7 +537,7 @@ pub fn report(fitted: &Fitted, x: &Mat, limits: [f64; 2]) -> Result<Report> {
     for i in (0..n).filter(|&i| invalid[i]) {
         clean.row_mut(i).fill(0.0);
     }
-    let (mut y, mut d) = normalize_rows(fitted, &clean)?;
+    let (mut y, mut d) = normalize(&clean)?;
     for i in (0..n).filter(|&i| invalid[i]) {
         d.raw[i] = f64::NAN;
         d.divisor[i] = f64::NAN;
@@ -576,7 +607,7 @@ pub fn report(fitted: &Fitted, x: &Mat, limits: [f64; 2]) -> Result<Report> {
         None => (None, None),
     };
     Ok(Report {
-        method: fitted.step.name(),
+        method,
         raw_divisor: d.raw,
         divisor: d.divisor,
         action: d.action,
@@ -587,6 +618,13 @@ pub fn report(fitted: &Fitted, x: &Mat, limits: [f64; 2]) -> Result<Report> {
         scaled_spread,
         y,
     })
+}
+
+/// The step a report is about: a preprocessing step, or VSN of
+/// [`crate::smoothers`].
+pub enum Reported<'a> {
+    Step(&'a Step),
+    Vsn(&'a Vsn),
 }
 
 /// The report of step `step` (0-based) of the chain `steps` fitted on the
@@ -612,6 +650,27 @@ pub fn report_for_steps(
             ),
         ));
     }
+    report_after(
+        &steps.steps[..step],
+        Reported::Step(&steps.steps[step]),
+        calibration,
+        calibration_axis,
+        x,
+        axis,
+        limits,
+    )
+}
+
+/// [`report_for_steps`] of `reported` behind the steps `before` it.
+pub fn report_after(
+    before: &[Step],
+    reported: Reported,
+    calibration: &Mat,
+    calibration_axis: Option<&[f64]>,
+    x: &Mat,
+    axis: Option<&[f64]>,
+    limits: [f64; 2],
+) -> Result<(Report, Option<Vec<f64>>, Vec<usize>)> {
     if x.cols != calibration.cols {
         return Err(Error::new(
             "patworks:estimator:FeatureMismatch",
@@ -624,7 +683,7 @@ pub fn report_for_steps(
             "The axis must have one value per variable.",
         ));
     }
-    let prefix = Preprocessing::new(steps.steps[..step].to_vec());
+    let prefix = Preprocessing::new(before.to_vec());
     let (prefix_fit, calibration_in) = prefix.fit_transform(calibration, calibration_axis)?;
     // PATworks bandMetadata, after transformThrough: a step fitted on its
     // own Axis (or on the axis of the calibration data) refuses scans whose
@@ -634,11 +693,11 @@ pub fn report_for_steps(
     // one: PATworks' Metadata then has no XAxis, and resolvePositionAxis
     // uses 1:p).
     let real = |a: &[f64]| !a.iter().enumerate().all(|(j, v)| *v == j as f64);
-    let fitted_axis = match &steps.steps[step] {
-        Step::BandNormalizer { axis: Some(a), .. } | Step::PeakNormalizer { axis: Some(a), .. } => {
-            Some(a.as_slice())
-        }
-        Step::BandNormalizer { units, .. } | Step::PeakNormalizer { units, .. }
+    let fitted_axis = match reported {
+        Reported::Step(
+            Step::BandNormalizer { axis: Some(a), .. } | Step::PeakNormalizer { axis: Some(a), .. },
+        ) => Some(a.as_slice()),
+        Reported::Step(Step::BandNormalizer { units, .. } | Step::PeakNormalizer { units, .. })
             if *units != super::PositionUnits::Index && calibration_axis.is_some_and(real) =>
         {
             prefix_fit.axis.as_deref()
@@ -654,8 +713,18 @@ pub fn report_for_steps(
             ));
         }
     }
-    let fitted = steps.steps[step].fit(&calibration_in, prefix_fit.axis.as_deref())?;
-    let input = prefix_fit.transform(x)?;
-    let report = report(&fitted, &input, limits)?;
+    let report = match reported {
+        Reported::Step(step) => {
+            let fitted = step.fit(&calibration_in, prefix_fit.axis.as_deref())?;
+            report(&fitted, &prefix_fit.transform(x)?, limits)?
+        }
+        Reported::Vsn(step) => {
+            let fitted = step.fit(&calibration_in)?;
+            let input = prefix_fit.transform(x)?;
+            report_of("VSN", input.cols, &input, limits, |x| {
+                Ok(normalize_by_vsn(&fitted, step.zero, x))
+            })?
+        }
+    };
     Ok((report, prefix_fit.axis.clone(), prefix_fit.kept.clone()))
 }

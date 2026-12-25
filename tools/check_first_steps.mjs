@@ -83,7 +83,7 @@ const FIRST = {
 const INSIDE = {
   msc: () => pw.msc(), emsc: () => pw.emsc(), "savgol (along the samples)": () => pw.savgol({ window: 5, polyOrder: 2, dimension: 1 }), standardScale: () => pw.standardScale(), paretoScale: () => pw.paretoScale(), meanCenter: () => pw.meanCenter(), minMaxScale: () => pw.minMaxScale(), vastScale: () => pw.vastScale(),
   poissonScale: () => pw.poissonScale(), blockScale: () => pw.blockScale(), pqn: () => pw.pqn(), 
-  eisc: () => pw.eisc(), oplec: () => pw.oplec(),
+  eisc: () => pw.eisc(), oplec: () => pw.oplec(), vsn: () => pw.vsn({ numCouples: 20, numIterations: 30 }),
   osc: () => pw.osc(), epo: () => pw.epo({ xExternal: external }), "glsw (grouped)": () => pw.glsw({ mode: "grouped" }), groupCenter: () => pw.groupCenterStep(), "groupCenter (centroid)": () => pw.groupCenterStep({ mode: "centroid" }),
   carsSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), spaSelector: () => pw.spaSelector({ numVariables: 6 }), pca: () => pw.pca({ numComponents: 4 }),
   featureUnion: () => pw.featureUnion([["spectra", pw.snv()], ["scores", pw.pca({ numComponents: 3 })]]),
