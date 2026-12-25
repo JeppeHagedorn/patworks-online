@@ -380,30 +380,42 @@ for (const [what, first, why, reason] of [
     check(`${what}: every visit says why this version's copy is not there, in both views`, said, ["why", "why", "why"]);
     check(`${what}: the copy there was stays`, (await t.copies()).map(([, tags]) => tags), [first.tag]);
     // The install fails while the page still starts, and nobody hears why: the page asks for the update itself. (Chromium
-    // looks again by itself once the page has its files, other browsers need not: so it is counted that the page asks.
-    // It does not while the browser's own look is under way, hence up to three tries.)
+    // looks again by itself once the page has its files, other browsers need not: so it is counted that the page asks. It
+    // rightly does not while an install is under way, and one that the browser's own look began could be, at any moment on a
+    // busy machine. So from the failed install until the page has asked, the server refuses sw.js: such a look installs nothing.)
     if (first === A) {
-      let asked = 0;
-      for (let k = 0; k < 3 && asked === 0; k++) {
-        t.hold("pkg/patworks_wasm_bg.wasm");
-        const before = t.site.failed;
-        const page = await t.open("", () => {
-          const { update } = ServiceWorkerRegistration.prototype;
-          globalThis.updatesAsked = 0;
-          ServiceWorkerRegistration.prototype.update = function () {
-            globalThis.updatesAsked++;
-            return update.call(this);
-          };
-        });
-        await t.update();
-        await until("the install failed", async () => t.site.failed > before && !(await t.state()).installing);
-        t.release("pkg/patworks_wasm_bg.wasm");
-        await t.started(page);
-        await t.says(page, new RegExp(`${EARLIER_COPY} could not be saved \\(${reason}\\)`), 15000);
-        asked = await page.evaluate(() => globalThis.updatesAsked);
-        await page.close();
-      }
-      check(`${what}: also when it failed before the page listened: the page looks for the update once`, asked, 1);
+      const before = t.site.failed;
+      const page = await t.open("", () => {
+        // The page's start waits for the engine, held here (held by the server for 4 s, it would come from the copy).
+        const { fetch } = globalThis;
+        const engine = new Promise((go) => (globalThis.giveEngine = go));
+        globalThis.fetch = async (...given) => {
+          const answer = await fetch(...given);
+          if (String(given[0]?.url ?? given[0]).endsWith("pkg/patworks_wasm_bg.wasm")) await engine;
+          return answer;
+        };
+        // The page's own look: counted, and begun once sw.js can be had again. (Where it joins one that was refused before, a second time.)
+        const { update } = ServiceWorkerRegistration.prototype;
+        const served = new Promise((go) => (globalThis.serveWorker = go));
+        globalThis.updatesAsked = 0;
+        ServiceWorkerRegistration.prototype.update = function () {
+          globalThis.updatesAsked++;
+          return served.then(() => update.call(this)).catch(() => update.call(this));
+        };
+      });
+      await t.update();
+      await until("the install failed", async () => t.site.failed > before && !(await t.state()).installing);
+      t.site.failing.add("sw.js");
+      await t.update(); // (one that had sw.js before that is over, or installs now)
+      await until("no install under way", async () => !(await t.state()).installing);
+      check(`${what}: also when it failed before the page listened: so far the page says nothing`, await page.textContent("#offline-status"), "");
+      await page.evaluate(() => globalThis.giveEngine());
+      await until("the page looks for the update", () => page.evaluate(() => globalThis.updatesAsked > 0), 30000).catch(() => {});
+      t.site.failing.delete("sw.js");
+      await page.evaluate(() => globalThis.serveWorker());
+      await t.says(page, new RegExp(`${EARLIER_COPY} could not be saved \\(${reason}\\)`), 15000);
+      check(`${what}: also when it failed before the page listened: the page looks for the update once`, await page.evaluate(() => globalThis.updatesAsked), 1);
+      await page.close();
     }
     t.site.failing.clear();
     await t.workers.send("Storage.overrideQuotaForOrigin", { origin: new URL(t.watch.url()).origin });
