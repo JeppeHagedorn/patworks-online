@@ -1182,6 +1182,31 @@ section("a reason stays as it was typed", async () => {
   await page.context().close();
 });
 
+section("a tap on Exclude beside Drag moves nothing", async () => {
+  for (const query of ["/", "/#stage=model"]) {
+    const page = await opened(query);
+    const tried = [];
+    for (const own of [false, true]) {
+      if (own) await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
+      if (own && query !== "/") (await page.evaluate(() => (location.hash = "stage=model")), await at(page, "model"));
+      for (const size of SIZES) {
+        await resized(page, size);
+        const place = () => page.evaluate(() => ["drag-mode", "chart-spectra"].map((id) => document.getElementById(id).getBoundingClientRect().y + scrollY).join());
+        const was = await place();
+        const seen = [];
+        for (const label of ["drag-exclude", "view-model", "view-raw", "drag-window"]) {
+          await page.tap(`label[for="${label}"]`);
+          await idle(page);
+          seen.push((await place()) === was);
+        }
+        tried.push(seen.every(Boolean));
+      }
+    }
+    check(`${query === "/" ? "one page" : "in stages"}: beer and spectra of one's own, 1024 x 768 and 768 x 1024`, tried, [true, true, true, true]);
+    await page.context().close();
+  }
+});
+
 section("a page made out of date by another tab", async () => {
   for (const stage of [null, "model"]) await outOfDate(stage);
 });
