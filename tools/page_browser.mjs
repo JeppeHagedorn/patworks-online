@@ -103,6 +103,28 @@ export async function launchBrowser() {
   return browser;
 }
 
+/**
+ * Before `page` is left by goto() or reload(), let it finish what it loads. Its first result is computed on the page, while its
+ * worker and the engine still load; to leave it then breaks those loads off, and WebKit reports each as an error of the page
+ * ("Fetch API cannot load … due to access control checks"). For the checks that want no page to log an error.
+ */
+export function leftLoaded(page) {
+  for (const how of ["goto", "reload"]) {
+    const leave = page[how].bind(page);
+    page[how] = async (...given) => {
+      if (page.url() !== "about:blank") await loadedAll(page);
+      return leave(...given);
+    };
+  }
+  return page;
+}
+
+/** All that `page` loads has come, its worker's files too. */
+export async function loadedAll(page) {
+  await page.waitForFunction(() => !document.querySelector('script[src="app.js"]') || globalThis.patworksPage?.engine().worker, null, { timeout: 60000 });
+  await page.waitForLoadState("networkidle");
+}
+
 export const types = {
   ".html": "text/html",
   ".js": "text/javascript",

@@ -26,7 +26,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { answers, launchBrowser, root, servePage, web } from "./page_browser.mjs";
+import { answers, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
 import { CHANGES, movedByResults, pressWhile, underHeader, WIDE_LETTERS } from "./presses.mjs";
@@ -78,7 +78,7 @@ const heldChecks = () => {
 /** A page with its first model on screen and its worker running, in a browser storage of its own; `html`: what index.html is changed to; `late`: see lateHeader; `held`: see heldChecks. */
 async function opened(query = "/", { width = 1024, height = 768, html = null, late = false, held = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, acceptDownloads: true, serviceWorkers: "block" });
-  const page = await context.newPage();
+  const page = leftLoaded(await context.newPage());
   if (late) await page.addInitScript(lateHeader);
   if (held) await page.addInitScript(heldChecks);
   page.on("pageerror", (error) => errors.push(error.message));
@@ -1407,6 +1407,7 @@ async function outOfDate(stage) {
     await page.tap("#bar-message");
     await page.waitForTimeout(100);
   }
+  await loadedAll(page); // (the page leaves itself here)
   await Promise.all([page.waitForEvent("load", { timeout: 30000 }), page.tap("#outdated-reload")]);
   await page.waitForFunction(() => globalThis.patworksPage?.numbers(), null, { timeout: 60000 });
   check(`${view}a tap on each is its click: the file is saved, and the page is loaded again`, [/\.json$/.test(download.suggestedFilename()), await page.isVisible("#outdated")], [true, false]);
