@@ -4600,7 +4600,8 @@ if a download fails or a worker is stopped at any point:
 - A copy is deleted only once a newer one is complete. There are at most two.
 - The worker of a new version takes over only with a complete copy of its
   own. Otherwise the earlier one stays, with its copy, and the next visit
-  tries again.
+  tries again; the line under *Open analysis…* says why the copy could not be
+  saved (a file that did not come, or no storage left).
 
 Up to protocol 17 the workers of two versions could delete each other's copy,
 which left none for a second or two, or the older copy, or one with files of
@@ -4609,6 +4610,12 @@ are now named `patworks-online:version:…`, and the old ones go once the new
 worker is active. During that one upgrade there can be a third copy for a
 moment, and until it is done a visit without a network still gets the old
 worker's copy.
+
+To take a version back, publish its other files again but keep this
+`web/sw.js` (only its file list and `PROTOCOL` go with the files): the `sw.js`
+of commit 563156d or earlier does not know the new caches, so a copy of about
+8 MB would stay in every browser until a worker of the new kind is published
+again.
 
 In Safari on the iPad, *Share → Add to Home Screen* installs it as an app
 with its own icon (`web/manifest.webmanifest`, icons drawn by
@@ -7770,16 +7777,19 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
-  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 2,400
+  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 4,000
   orders of refresh, install, activate, two pages, a version published in
-  between, failing answers, no network and workers stopped at any step, after the
+  between, a file renamed or gone, a version taken back, failing answers, no
+  storage left, no network and workers stopped at any step, after the
   worker of protocol 17 and after its own kind, and looks at the caches after
   each step. The worker of 17 and `sw.js` without any one of its rules fail
   there. No browser; it needs the repository's history.
 - `tools/check_offline_page.mjs` publishes new versions under an open page in
   Chromium, with files held back, slow or failing, two tabs, a reload in between and workers
   stopped while they save; it counts the complete copies all the time, and
-  after each order the page must start with the server gone. It also holds that a
+  after each order the page must start with the server gone. When a version
+  with a later protocol number cannot be saved (a file fails, no storage left),
+  the page and the Monitoring view must say why on every visit. It also holds that a
   page with unused engine extras does not keep the new worker waiting. With
   `--worker17` the new versions have the worker as it was, and several of these fail.
 - `tools/check_moved.mjs` holds `web/app.js` and its modules together: what

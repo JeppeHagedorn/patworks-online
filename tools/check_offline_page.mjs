@@ -40,6 +40,24 @@ if (as17) today.set("sw.js", sw17);
 const A = versionOf(before, "A", { stamped: false });
 const B = versionOf(today, "B");
 const C = versionOf(today, "C");
+/** A version with the next protocol number; `renamed`: [a listed file, its name from now on]. */
+function nextProtocol(tag, renamed) {
+  const files = new Map(today);
+  const edit = (path, from, to) => {
+    const text = files.get(path).toString();
+    if (text.split(from).length !== 2) throw new Error(`web/${path} no longer has ${from} once: change tools/check_offline_page.mjs with it.`);
+    files.set(path, Buffer.from(text.replace(from, to)));
+  };
+  const number = Number(/const PROTOCOL = (\d+);/.exec(today.get("sw.js"))[1]);
+  edit("sw.js", `const PROTOCOL = ${number};`, `const PROTOCOL = ${number + 1};`);
+  for (const path of ["app.js", "monitor.js"]) edit(path, `const OFFLINE_PROTOCOL = ${number};`, `const OFFLINE_PROTOCOL = ${number + 1};`);
+  if (renamed) {
+    edit("sw.js", `"${renamed[0]}"`, `"${renamed[1]}"`);
+    files.set(renamed[1], files.get(renamed[0]));
+    files.delete(renamed[0]);
+  }
+  return versionOf(files, tag);
+}
 
 let failures = 0;
 const check = (what, actual, wanted) => {
@@ -57,7 +75,7 @@ const browser = await launchBrowser();
 
 /** One order: a site with `first` published and open once, `run` it, then what is left. */
 async function order(what, first, run) {
-  const site = { version: first, held: new Map(), failing: new Set(), slow: 0, gone: false, cacheControl: "max-age=0" };
+  const site = { version: first, held: new Map(), failing: new Set(), failed: 0, slow: 0, gone: false, cacheControl: "max-age=0" };
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, "http://x").pathname;
     if (path === "/watch.html") return response.writeHead(200, { "content-type": "text/html" }).end("<!DOCTYPE html><title>watch</title>");
@@ -66,6 +84,7 @@ async function order(what, first, run) {
     if (site.slow) await sleep(site.slow * Math.random());
     if (site.held.has(file)) await new Promise((go) => site.held.get(file).push(go));
     if (site.gone) return request.socket.destroy();
+    if (site.failing.has(file)) site.failed++;
     const body = site.failing.has(file) ? null : site.version.files.get(file);
     if (!body) return response.writeHead(site.failing.has(file) ? 503 : 404).end();
     response.writeHead(200, { "content-type": types[extname(file)] ?? "text/plain", "cache-control": site.cacheControl }).end(body);
@@ -89,14 +108,18 @@ async function order(what, first, run) {
       site.held.delete(file);
       waiting.forEach((go) => go());
     },
-    open: async (path = "") => {
+    open: async (path = "", init = null) => {
       const page = await context.newPage();
+      if (init) await page.addInitScript(init);
       page.on("pageerror", (error) => errors.push(error.message));
       await page.goto(`${origin}/pw/${path}`);
       return page;
     },
     started: (page, ms = 60000) => page.waitForFunction(() => /\d/.test(document.getElementById("tile-rmsep")?.textContent ?? ""), null, { timeout: ms }),
-    says: (page, pattern, ms = 60000) => page.waitForFunction((source) => new RegExp(source).test(document.getElementById("offline-status").textContent), pattern.source, { timeout: ms }),
+    says: (page, pattern, ms = 60000) =>
+      page.waitForFunction((source) => new RegExp(source).test(document.getElementById("offline-status").textContent), pattern.source, { timeout: ms }).catch(async () => {
+        throw new Error(`not ${pattern} within ${ms / 1000} s, but ${JSON.stringify(await page.textContent("#offline-status"))}`);
+      }),
     /** The registration's workers and, of the active one, the version it says it is. */
     state: () =>
       watch.evaluate(async () => {
@@ -104,6 +127,7 @@ async function order(what, first, run) {
         return { installing: Boolean(r?.installing), waiting: Boolean(r?.waiting), active: r?.active?.state ?? null };
       }),
     update: () => watch.evaluate(async () => void (await navigator.serviceWorker.getRegistration("/pw/")).update().catch(() => {})),
+    workers,
     stopWorkers: () => workers.send("ServiceWorker.stopAllWorkers"),
     /**
      * No worker installs or waits. Rarely (1 of 12 here, under load) Chromium leaves an installed worker waiting although
@@ -311,6 +335,99 @@ await order("the workers are stopped while they save", B, async (t) => {
   await t.only("C");
   check("stopped while they save: after the next visit one copy, of the new version", await t.copies(), [[VERSION, "C"]]);
   check("stopped while they save: nothing half-way is left", await t.watch.evaluate(async () => (await caches.keys()).length), 1);
+});
+
+// A version with a later protocol number is never saved by the worker before it, so only its own knows why it could not be.
+const EARLIER_COPY = "^(The offline copy in this browser|The offline copy) is of an earlier version, from [^;]+; this version's";
+for (const [what, first, why, reason] of [
+  ["a later protocol, a file that fails", A, (t) => void t.site.failing.add("bench-core.js"), "bench-core\\.js: HTTP 503"],
+  [
+    "a later protocol, no storage left",
+    B,
+    async (t) => {
+      const origin = new URL(t.watch.url()).origin;
+      const { usage } = await t.workers.send("Storage.getUsageAndQuota", { origin });
+      await t.workers.send("Storage.overrideQuotaForOrigin", { origin, quotaSize: usage + 1500000 });
+    },
+    "no storage left for it: .+",
+  ],
+]) {
+  await order(what, first, async (t) => {
+    await why(t);
+    t.site.version = nextProtocol("D");
+    const said = [];
+    for (const path of ["", "", "monitor.html"]) {
+      const page = await t.open(path);
+      said.push(await t.says(page, new RegExp(`${EARLIER_COPY} could not be saved \\(${reason}\\)\\. Every visit with a network tries again\\.$`), 30000).then(() => "why", () => page.textContent("#offline-status")));
+      await page.close();
+    }
+    check(`${what}: every visit says why this version's copy is not there, in both views`, said, ["why", "why", "why"]);
+    check(`${what}: the copy there was stays`, (await t.copies()).map(([, tags]) => tags), [first.tag]);
+    // The install fails while the page still starts, and nobody hears why: the page asks for the update itself. (Chromium
+    // looks again by itself once the page has its files, other browsers need not: so it is counted that the page asks.
+    // It does not while the browser's own look is under way, hence up to three tries.)
+    if (first === A) {
+      let asked = 0;
+      for (let k = 0; k < 3 && asked === 0; k++) {
+        t.hold("pkg/patworks_wasm_bg.wasm");
+        const before = t.site.failed;
+        const page = await t.open("", () => {
+          const { update } = ServiceWorkerRegistration.prototype;
+          globalThis.updatesAsked = 0;
+          ServiceWorkerRegistration.prototype.update = function () {
+            globalThis.updatesAsked++;
+            return update.call(this);
+          };
+        });
+        await t.update();
+        await until("the install failed", async () => t.site.failed > before && !(await t.state()).installing);
+        t.release("pkg/patworks_wasm_bg.wasm");
+        await t.started(page);
+        await t.says(page, new RegExp(`${EARLIER_COPY} could not be saved \\(${reason}\\)`), 15000);
+        asked = await page.evaluate(() => globalThis.updatesAsked);
+        await page.close();
+      }
+      check(`${what}: also when it failed before the page listened: the page looks for the update once`, asked, 1);
+    }
+    t.site.failing.clear();
+    await t.workers.send("Storage.overrideQuotaForOrigin", { origin: new URL(t.watch.url()).origin });
+    const page = await t.open();
+    await t.only("D");
+    // (Not always "saved": a script that stalls for 4 s on a busy machine comes from the copy there was, and that page asks the worker before this one.)
+    await t.says(page, /^Offline copy /);
+    await offlineStart(t, `${what}, then the next visit`, "D");
+  });
+}
+
+await order("a later version without a file of the list, the old worker's refresh ends after it", B, async (t) => {
+  const worker = await t.holdWorker("bench.html");
+  await t.page.reload();
+  await worker.held();
+  await sleep(500); // (the rest of its download)
+  t.site.version = nextProtocol("D", ["bench-core.js", "bench-kernel.js"]);
+  await t.update();
+  await until("the new version saved", async () => (await t.copies()).some(([, tags]) => tags === "D"));
+  await worker.go();
+  await t.settled();
+  await sleep(500);
+  check("a later version without a file of the list: its copy is there, the old worker's not", await t.copies(), [[VERSION, "D"]]);
+  await offlineStart(t, "a later version without a file of the list", "D");
+});
+
+await order("a later version is saved, its worker still waits", B, async (t) => {
+  t.site.cacheControl = "no-store";
+  // (An answer that nobody reads keeps the old worker busy.)
+  await t.page.evaluate(() => void (globalThis.unread = fetch("pkg/patworks_extra_bg.wasm")));
+  await sleep(300);
+  t.site.version = nextProtocol("D");
+  await t.update();
+  await until("the new version saved", async () => (await t.copies()).some(([, tags]) => tags === "D"));
+  await until("its worker waits", async () => (await t.state()).waiting);
+  t.site.gone = true;
+  const page = await t.open();
+  await t.started(page);
+  await t.says(page, /./);
+  check("a later version is saved, its worker still waits: the page knows the copy as its own", [(await t.state()).waiting, /^Offline copy in this browser from /.test(await page.textContent("#offline-status"))], [true, true]);
 });
 
 // Three tries, since an installed worker rarely waits although nothing holds it (see settled()); with an answer that nobody reads it waits every time.

@@ -6742,14 +6742,25 @@ async function registerOffline() {
   const standalone = window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
   const where = standalone ? "this Home Screen app" : "this browser";
   let refreshAsked = false;
+  // A worker of an earlier version answers until this version's has saved a whole copy of its own: its status, and why this version's could not.
+  let earlier = null;
+  let refused = null;
+  const earlierCopy = () =>
+    `${earlier.at ? `The offline copy in ${where} is of an earlier version, from ${time(earlier.at)}` : `No offline copy in ${where} yet`}; this version's ${
+      refused ? `could not be saved (${refused})` : "is not saved yet"
+    }. Every visit with a network tries again.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
-    if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
+    if (data?.type === "install-failed") {
+      refused = data.message;
+      if (earlier) status.textContent = earlierCopy();
+    } else if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
     else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
       const extrasMissing = data.missing?.some((file) => file.startsWith("pkg/patworks_extra"));
-      // (A worker of an earlier version answers until this version's has saved a whole copy of its own.)
-      status.textContent = data.at && !(data.protocol >= OFFLINE_PROTOCOL)
-        ? `The offline copy in ${where} is of an earlier version, from ${time(data.at)}; this version's is saved on a visit with a network.`
+      // (`saved`: the protocol of the copy, which may be this version's while its worker still waits.)
+      earlier = (data.saved ?? data.protocol) >= OFFLINE_PROTOCOL ? null : data;
+      status.textContent = earlier && (data.at || refused)
+        ? earlierCopy()
         : data.missing?.length
         ? `The offline copy in ${where} is from an earlier version and lacks ${data.missing.length} files of this one: offline, ${
             extrasMissing
@@ -6768,6 +6779,8 @@ async function registerOffline() {
         refreshAsked = true;
         source?.postMessage({ type: "refresh" });
       }
+      // Its install may have failed before this page listened: tried again, it says why.
+      if (earlier && navigator.onLine) navigator.serviceWorker.getRegistration().then((r) => r && !r.installing && !r.waiting && r.update()).catch(() => {});
     }
   });
   // The new worker takes over once installed: ask it.

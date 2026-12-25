@@ -21,7 +21,9 @@
 // copy, since each deleted every cache but its own. Those workers cannot be
 // changed, but they know only the names that start with EARLIER: ours start
 // otherwise, theirs are never answered from, and go once a worker of this
-// kind is active (dropEarlier).
+// kind is active (dropEarlier). So to take a version back, publish its other
+// files again with this sw.js (its list and PROTOCOL as they were, or a new
+// number): the sw.js of protocol 17 would leave our copy beside its own.
 // tools/check_offline.mjs runs this file through the orders of all that;
 // tools/check_offline_page.mjs does so in a browser.
 
@@ -160,24 +162,22 @@ let refreshing = null;
  * of every file of web/ (`site`, tools/stamp_build.mjs; a page served straight
  * from the repository has none). A refresh that fetched files of two versions
  * (one is being published, a cache serves files of mixed age), or a version
- * with files this worker does not know, is refused; the copy there is stays.
+ * with other files than this worker lists, is refused; the copy there is stays.
  */
 async function checkBuild(bodies) {
   const manifest = bodies.get("pkg/build.json");
   if (!manifest) return;
   const { files, site } = JSON.parse(new TextDecoder().decode(manifest));
-  const engine = Object.entries(files).map(([name, sha256]) => [`pkg/${name}`, sha256]);
-  // (A file this worker does not list was not fetched, and fails below: that version's own worker saves it.)
-  const wanted = site ? [...engine, ...Object.entries(site), ["./", site["index.html"]]] : engine;
-  for (const [path, sha256] of wanted) {
+  const wanted = new Map(Object.entries(files).map(([name, sha256]) => [`pkg/${name}`, sha256]));
+  if (site) for (const [path, sha256] of [...Object.entries(site), ["./", site["index.html"]]]) wanted.set(path, sha256);
+  // (A file this worker does not list was not fetched, and one the version no longer has is not wanted: both fail below, and that version's own worker saves it.)
+  for (const path of new Set([...wanted.keys(), ...(site ? bodies.keys() : [])])) {
+    if (path === "pkg/build.json") continue;
     const bytes = bodies.get(path);
     const digest = bytes && Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-    if (digest !== sha256) throw new Error(`${path} is not from the build pkg/build.json describes (an update is under way; try again later)`);
+    if (digest !== wanted.get(path)) throw new Error(`${path} is not from the build pkg/build.json describes (an update is under way; try again later)`);
   }
 }
-
-/** Whether a copy is of the version this build.json describes (told by one that lists every file). */
-const isVersion = async (copy, manifest) => Boolean(JSON.parse(manifest).site) && (await (await copy.cache.match("pkg/build.json"))?.text()) === manifest;
 
 /** Store the files as a new copy, then mark it complete. `at`: when their version was the published one; `manifest`: its build.json. */
 async function store(responses, at, manifest) {
@@ -187,14 +187,17 @@ async function store(responses, at, manifest) {
   const newest = copy?.name.slice(PREFIX.length) ?? "";
   // The copy there is may be this version already, or a later one that another worker stored while this one was fetching.
   const later = at < newest && newest <= now;
-  if (copy && (later || (await isVersion(copy, manifest))) && !(await missingFiles(copy)).length) return newest;
+  const there = await (await copy?.cache.match("pkg/build.json"))?.text();
+  // (With every file's hash in its build.json, a copy is whole: checkBuild. A later version may have dropped files that this worker lists.)
+  const whole = Boolean(there && JSON.parse(there).site);
+  if (whole ? later || there === manifest : later && !(await missingFiles(copy)).length) return newest;
   // (Not after the newest one there is: the clock was set back.)
   const time = at > newest ? at : new Date(Date.parse(newest) + 1).toISOString();
   const name = PREFIX + time;
   const cache = await caches.open(name);
   try {
     for (const [path, response] of responses) await cache.put(path, response);
-    await cache.put(COMPLETE, new Response(time));
+    await cache.put(COMPLETE, new Response(time, { headers: { protocol: PROTOCOL } }));
     // Deleted meanwhile (by the browser, or the person), a cache still takes files, and is lost.
     if (!(await caches.match(COMPLETE, { cacheName: name }))) throw new Error("the browser removed the copy while it was saved");
   } catch (error) {
@@ -229,14 +232,24 @@ function refreshAll() {
   return refreshing;
 }
 
+/** Why a copy could not be saved, for the page's line about it. */
+const reason = (error) => (error.name === "QuotaExceededError" ? `no storage left for it: ${error.message}` : error.message);
+
+/** Tell the open pages why this worker is not installed: the one before it knows nothing of it. (Pages of other sites on this origin are left alone.) */
+async function tellPages(error) {
+  for (const page of await self.clients.matchAll({ includeUncontrolled: true })) if (page.url.startsWith(self.registration.scope)) page.postMessage({ type: "install-failed", message: reason(error) });
+}
+
 self.addEventListener("install", (event) => {
   // Without a copy of its own an update is not installed: the worker there is
   // stays, with its copy, and the next visit tries again. The first worker of
   // all has nothing to keep: it starts, and the page asks it for a copy again.
   event.waitUntil(
     refreshAll()
-      .catch((error) => {
-        if (self.registration.active) throw error;
+      .catch(async (error) => {
+        if (!self.registration.active) return;
+        await tellPages(error);
+        throw error;
       })
       .then(() => self.skipWaiting()),
   );
@@ -261,20 +274,24 @@ self.addEventListener("message", (event) => {
         .then(refreshAll)
         .then(
           (done) => reply({ type: "refreshed", ...done }),
-          (error) => reply({ type: "refresh-failed", message: error.message }),
+          (error) => reply({ type: "refresh-failed", message: reason(error) }),
         )
         .then(dropEarlier),
     );
   } else if (event.data?.type === "status") {
     event.waitUntil(
-      currentCopy().then(async (copy) =>
+      currentCopy().then(async (copy) => {
+        const mark = await copy?.cache.match(COMPLETE);
+        // The protocol of the worker that saved it: a later one than this, while that worker still waits to take over.
+        const saved = Number(mark?.headers.get("protocol") ?? PROTOCOL);
         reply({
           type: "status",
           protocol: PROTOCOL,
-          at: copy ? await (await copy.cache.match(COMPLETE)).text() : null,
-          missing: copy ? await missingFiles(copy) : [],
-        }),
-      ),
+          saved,
+          at: mark ? await mark.text() : null,
+          missing: copy && saved <= PROTOCOL ? await missingFiles(copy) : [],
+        });
+      }),
     );
   }
 });

@@ -39,7 +39,7 @@ export function siteOf(tag, { sw, protocol, more = [], stamp }) {
 class Answer {
   constructor(body = "", { status = 200, headers = {} } = {}) {
     this.body = Buffer.from(body);
-    Object.assign(this, { status, headers, ok: status >= 200 && status < 300 });
+    Object.assign(this, { status, headers: headers instanceof Map ? headers : new Map(Object.entries(headers)), ok: status >= 200 && status < 300 });
   }
   static error() {
     return new Answer("", { status: 0 });
@@ -61,9 +61,12 @@ class Ask {
 /**
  * One run. `versions`: the sites in the order they are published; `clock`:
  * the device's clock is set, a few days forward or back; `locks`: whether the
- * browser has them. Gives { faults: [what went wrong], steps }.
+ * browser has them; `slow`: the first worker is a slow one, so that much of
+ * what it began ends after the next version is there; `full`: how often a
+ * file finds no storage left; `stale`: how often the server still gives a
+ * file of the version before. Gives { faults: [what went wrong], steps }.
  */
-export async function runOrder({ versions, seed, clock = false, locks: hasLocks = true }) {
+export async function runOrder({ versions, seed, clock = false, locks: hasLocks = true, slow = false, full = 0, stale = 0 }) {
   // ---------------------------------------------------------------- draws
   let x = seed * 2654435761 + 1;
   const draw = () => {
@@ -103,15 +106,25 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
   };
   const cacheFor = (worker, files) => ({
     match: (request, { ignoreSearch = false } = {}) => step(worker, () => files.get(ignoreSearch ? urlOf(request).split("?")[0] : urlOf(request))),
-    put: (request, answer) => step(worker, () => void files.set(urlOf(request), answer)),
+    put: (request, answer) =>
+      step(worker, () => {
+        if (!quiet && full && draw() < full) throw Object.assign(new Error("Quota exceeded."), { name: "QuotaExceededError" });
+        files.set(urlOf(request), answer);
+      }),
   });
   const running = []; // every worker made
   const registration = { scope: BASE, active: null, waiting: null, installing: null };
   const answers = []; // what the pages hear
 
+  /** The pages as a worker sees them; one of another site on the same origin is among those it does not control. */
+  const openPages = (worker, uncontrolled) => [
+    ...pages.map((page) => ({ url: BASE, postMessage: (data) => ((worker.told = true), page.hear(data, worker)) })),
+    ...(uncontrolled ? [{ url: new URL("../other/", BASE).href, postMessage: () => faults.add("a page of another site got a message") }] : []),
+  ];
+
   /** A worker: the text it runs, and (while it runs) what it listens to. */
   function workerFrom(text) {
-    const worker = { text, on: null, busy: 0, run: 0, speed: one([1, 1, 5, 25]) }; // (one may be much slower than another)
+    const worker = { text, on: null, busy: 0, run: 0, speed: slow ? (running.length ? 25 : 1) : one([1, 1, 5, 25]) }; // (one may be much slower than another)
     worker.start = () => {
       worker.on = {};
       worker.run++;
@@ -119,7 +132,7 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
       const self = {
         registration,
         location: new URL("sw.js", BASE),
-        clients: { claim: async () => {}, matchAll: async () => [] },
+        clients: { claim: async () => {}, matchAll: async ({ includeUncontrolled = false } = {}) => openPages(worker, includeUncontrolled) },
         skipWaiting: async () => void (worker.eager = true),
         addEventListener: (type, listener) => (worker.on[type] = listener),
       };
@@ -128,7 +141,8 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
           const path = urlOf(request).slice(BASE.length).split("?")[0] || "index.html";
           if (!online) throw new TypeError("Load failed");
           if (!quiet && draw() < 0.02) return new Answer("", { status: 503 });
-          const file = published.files.get(path);
+          const from = !quiet && stale && published !== versions[0] && draw() < stale ? versions[versions.indexOf(published) - 1] : published;
+          const file = from.files.get(path);
           return file ? new Answer(file) : new Answer("", { status: 404 });
         });
       const store = {
@@ -194,7 +208,10 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
       if (registration.installing !== worker) return;
       registration.installing = null;
       worker.stopped = null;
-      if (error) return worker.stop();
+      if (error) {
+        if (error !== true && registration.active && pages.length && !worker.told) faults.add("a new version could not be saved, and no page is told why");
+        return worker.stop();
+      }
       registration.waiting?.stop();
       registration.waiting = worker;
     };
@@ -209,7 +226,7 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
     if (active && !active.busy) active.stop();
     waiting.send("activate", {}).then(() => pages.forEach((page) => page.ask()));
   };
-  /** A page of the version published now, as app.js does it: asks the active worker for its status, and one of its protocol or later to refresh, once. */
+  /** A page of the version published now, as app.js does it: asks the active worker for its status, and one of its protocol or later to refresh, once; for an earlier one it looks for the update. */
   const pages = [];
   function openPage() {
     const page = { protocol: published.protocol, asked: false };
@@ -219,7 +236,8 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
     };
     page.hear = (data, worker) => {
       answers.push(data.type);
-      if (data.type !== "status" || page.asked || !(data.protocol >= page.protocol) || !online) return;
+      if (data.type !== "status" || page.asked || !online) return;
+      if (!(data.protocol >= page.protocol)) return void ((data.saved ?? data.protocol) >= page.protocol || registration.waiting || lookForUpdate());
       page.asked = true;
       worker.send("message", { data: { type: "refresh" }, source: { postMessage: (d) => page.hear(d, worker) } });
     };
