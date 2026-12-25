@@ -567,19 +567,24 @@ else {
 // Each fold in turn is left out of the screen, which divides the others again.
 const count = new Set(foldIds).size;
 const where = count > 5 ? `on the ${count} folds on screen, joined to 5` : "on the folds on screen";
-const five = (batches) => ({ foldIds: batches.map((name) => [...new Set(batches)].indexOf(name) % 5) }); // whole batches in at most 5 folds: one of many at a time takes very long
+const five = ({ groups, classes }) => { // whole batches in at most 5 folds: one of many at a time takes very long. Those of one class follow each other, so that they go to different folds
+  const sorted = [...new Set(classes)].flatMap((kind) => [...new Set(groups)].filter((name) => classes[groups.indexOf(name)] === kind));
+  return { foldIds: groups.map((name) => sorted.indexOf(name) % 5) };
+};
 const labels = [];
 const outside = async (fold) => {
   const [train, test] = [false, true].map((out) => cal.ids.map((_, i) => i).filter((i) => (outer[i] === fold) === out));
-  const { bestEstimator } = await screen(spectra.take(train), whole ? five(spectra.take(train).groups) : {});
+  const { bestEstimator } = await screen(spectra.take(train), whole ? five(spectra.take(train)) : {});
   (await bestEstimator.predict(spectra.take(test))).labels.forEach((label, k) => (labels[test[k]] = label));
 };
 const unknown = lackingIn(outer);
-const units = whole ? cal.groups : cal.ids;
-const few = [...new Set(cal.classes)].filter((name) => [...new Set(outer)].some((fold) => new Set(units.filter((_, i) => cal.classes[i] === name && outer[i] !== fold)).size < 2)); // too few left without one of those folds
+const rests = [...new Set(outer)].map((fold) => outer.map((_, i) => i).filter((i) => outer[i] !== fold)); // what is left without each of those folds,
+const folded = rests.map((rest) => (whole ? five(cal.take(rest)).foldIds : rest)); // and the folds, or the samples, it is divided into
+const few = [...new Set(cal.classes)].filter((name) => rests.some((rest, k) => new Set(folded[k].filter((_, j) => cal.classes[rest[j]] === name)).size < 2)); // too few of a class left
 try {
   if (!lacking.length && unknown.length) print(`the screen as a whole could not be judged: ${unknown.join(", ")}: once the folds are joined, all spectra of such a class lie in one`);
-  else if (!lacking.length && few.length) print(`the screen as a whole could not be judged: ${few.join(", ")}: that takes at least three ${whole ? "batches" : "samples"} of a class, in different folds, as one fold is left out before the rest is divided again`);
+  else if (!lacking.length && few.length)
+    print(`the screen as a whole could not be judged: ${few.join(", ")}: one fold is left out before the rest is divided again, so it takes at least three ${whole ? "batches" : "samples"} of a class, in different folds also once many folds are joined to 5`);
   else if (!lacking.length) {
     for (const fold of new Set(outer)) await outside(fold);
     const again = count > 5 ? (await screen(spectra, { foldIds: outer })).models : screened.models;

@@ -401,7 +401,7 @@ const LONGEST_LINE = 280;
 const MARKED = ["regression", "classification", "selection", "model-selection"];
 const MOST_LINES = 25;
 /** The examples that take long with many whole batches left out one at a time, and what they say of it. --time finds another one: with 100 batches it may take 30 s without these words. */
-const SLOW_IN_BATCHES = ["HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "MCUVESelector", "screenPLS", "screenPLSDA"];
+const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "MCUVESelector", "screenPLS", "screenPLSDA"];
 const MANY_BATCHES = /^\/\/ Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first\.$/m;
 /** The search words of an entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
 const commaFaults = ({ name, fields }) => (/\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);
@@ -665,14 +665,15 @@ const ON_BEER = {
 /** What each example that judges classes says of a class that lies whole in one fold; `unit` is what it takes two of. */
 const UNSEEN = "all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two";
 const unseen = (names, unit) => ({
-  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch"].map((name) => [name, [`${names}: ${UNSEEN} ${unit} of a class`]])),
+  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [name, [`${names}: ${UNSEEN} ${unit} of a class`]])),
   screenPLSDA: [`no screen. ${names}: ${UNSEEN} ${unit} of a class`],
 });
 /** What an example must print on a study that leaves it little to show, so that it says so. */
 const ON_LITTLE = {
   "beer, one class of a single sample": { ...unseen("special", "samples"), SIMCA: [`special: ${UNSEEN} samples of a class`, "these folds cannot judge it"] },
-  "whole: each class one batch": unseen("class A, class B, class C", "batches"),
-  "whole: each of two classes one batch": { ...unseen("class A, class B", "batches"), DiscriminantAnalysis: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class", "20 right in the calibration, unknown in cross-validation"] },
+  // (here the question is whether a sample is of class A; the others are in two batches)
+  "whole: each class one batch": { ...unseen("class A, class B, class C", "batches"), detectionPerformance: [`no threshold. class A: ${UNSEEN} batches of a class`] },
+  "whole: each of two classes one batch": { ...unseen("class A, class B", "batches"), detectionPerformance: [`no threshold. class A, class B: ${UNSEEN} batches of a class`], DiscriminantAnalysis: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class", "20 right in the calibration, unknown in cross-validation"] },
   "24x3 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
   "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"], modelContributions: ["Q is 0: the model has as many components"] },
   "24x5 filter instrument": { ColumnTransformer: ["a derivative in the second half"] },
@@ -689,12 +690,18 @@ const ON_LITTLE = {
   "one sample of the others": { detectionPerformance: ["too few: 29 of the first class and 1 of the others"] },
   "two samples of the others": { detectionPerformance: ["0 false alarms in 1 among the samples that chose it"] },
   "two samples of the first class": { detectionPerformance: ["no threshold with so few finds one: 0 of 1 found"] },
+  "two samples of the first class in one fold": { detectionPerformance: [`no threshold. good: ${UNSEEN} samples of a class`] },
+  "two samples of the others in one fold": { detectionPerformance: [`no threshold. bad: ${UNSEEN} samples of a class`] },
   "classes that the spectra do not tell": { detectionPerformance: ["Youden's J, no threshold does better than never raising an alarm, so this score does not tell the two kinds apart: 0 of "] },
   "whole: 3 batches": { correctBias: ["samples of the second instrument with reference values: 7 from 3 batches; others that judge: 7 from 3 batches"], DynamicOrthogonalProjection: ["samples: 16 from 3 batches for the calibration, 7 from 3 batches new with reference values, 7 from 3 batches that judge"] },
   "whole: 2 batches": { plsInnerRelations: ["an unknown share: fewer than 3 batches"], PACLS: ["divided one by one to choose the number of shapes"] },
   "whole: 2 samples scanned 6 and 2 times": { correctBias: ["; slope and bias corrected unknown"], BiasCorrectedRegressor: ["only its bias can be corrected"] },
   "whole: a single scan first": { CanonicalCorrelationTransfer: ["one by one"], TransferOrthogonalProjection: ["one by one"], LoadingSpaceStandardization: ["one by one"] },
 };
+
+/** An example that cross-validates classes and is not asked above what it says of a class that a training set lacks. */
+const unseenFaults = ({ name, fields, code }) =>
+  /\bclasses\b/.test(fields.Needs) && /(?<![.\w$])folds(?![\w$:])/.test(bare(code)) ? ["whole: each class one batch", "whole: each of two classes one batch"].filter((study) => !ON_LITTLE[study][name]?.some((text) => text.includes(UNSEEN))).map((study) => `${name}: nothing holds what it says on "${study.slice(7)}"`) : [];
 
 const all = studies(pw);
 /** Beer without its references: for what says it needs none. */
@@ -716,8 +723,11 @@ const ODD = {
   detectionPerformance: {
     "one sample of the first class": rare((i) => i === 0),
     "one sample of the others": rare((i) => i !== 7),
-    "two samples of the first class": rare((i) => i === 0 || i === 5),
-    "two samples of the others": rare((i) => i !== 1 && i !== 6),
+    "two samples of the first class": rare((i) => i === 0 || i === 6),
+    "two samples of the others": rare((i) => i !== 1 && i !== 7),
+    // (the folds are every fifth sample)
+    "two samples of the first class in one fold": rare((i) => i === 0 || i === 5),
+    "two samples of the others in one fold": rare((i) => i !== 1 && i !== 6),
     // (every third sample: the score puts none of them above the others)
     "classes that the spectra do not tell": rare((i) => i % 3 === 0),
   },
@@ -902,6 +912,17 @@ async function joinedFaults(entry) {
       faults.push(`${entry.name}, ${name}: ${error.message}`);
       continue;
     }
+    if (entry.name === "nestedValidate") {
+      // Both of its numbers come from the joined folds, and it says that they are joined.
+      const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+      const split = { foldIds: foldIds.map((fold) => fold % 5) };
+      const [make, , rows] = seen.find((call) => call.name === "gridSearch").args;
+      const { result } = seen.find((call) => call.name === "nestedValidate");
+      const lowest = await pw.gridSearch(make, seen.find((call) => call.name === "gridSearch").args[1], rows, split);
+      const said = [`the ${new Set(foldIds).size} folds on screen are joined to 5`, `RMSECV ${lowest.bestScore.toFixed(4)} with `, `did not use: RMSECV ${result.score.toFixed(4)}`].filter((one) => !text.includes(one));
+      if (said.length || result.outerFolds.length !== 5) faults.push(`${entry.name}, ${name}: with the folds joined it prints not "${said.join('", "')}", and leaves out ${result.outerFolds.length} folds: ${text}`);
+      continue;
+    }
     const plain = (components) => pw.pipeline(pw.snv(), classes ? pw.plsda({ components }) : pw.pls({ components }));
     const onScreen = (await pw.crossValidate(plain(1), cal, folds)).foldIds;
     const split = { foldIds: onScreen.map((fold) => fold % 5) };
@@ -933,10 +954,20 @@ async function joinedFaults(entry) {
     if (error || !/special: once the folds are joined, all spectra of such a class lie in one/.test(text)) faults.push(`${entry.name}: it does not say that the joined folds leave a class out: ${error?.message ?? text}`);
     // In two folds after joining, one sample of the class is left when a fold is taken out: too few for the screen, which divides the rest again. Three are enough.
     if (entry.name === "screenPLSDA") {
-      for (const [size, says] of [[2, /special: that takes at least three samples of a class/], [3, /the screen as a whole, on samples it did not see: \d+ right/]]) {
+      for (const [size, says] of [[2, /special: .*takes at least three samples of a class, in different folds also once many folds are joined to 5/], [3, /the screen as a whole, on samples it did not see: \d+ right/]]) {
         const some = new pw.Dataset({ ...study, classes: study.classes.map((name, i) => (i >= first && i < first + size ? "special" : name)) });
         const done = await run(pw, entry.code, setting(pw, some, { folds: { method: "loo" } }));
         if (done.error || !says.test(done.text)) faults.push(`${entry.name}, ${size} samples of a class: it does not print ${says}: ${done.error?.message ?? done.text}`);
+      }
+      // Three batches of a class in three of the joined folds. Batches of one class each can always be divided again; where every batch holds several classes two of them can meet in one fold, and the example says so before the engine does.
+      const twelve = synthetic(pw, { rows: 36, cols: 24, classes: 2, batches: Array(12).fill(3), seed: 2 });
+      const inThree = (i) => [0, 1, 7].includes(Math.floor(i / 3));
+      for (const [kind, of, says] of [
+        ["whole batches", (i) => (inThree(i) ? "special" : `class ${"AB"[Math.floor(i / 3) % 2]}`), /the screen as a whole, on samples it did not see: \d+ right/],
+        ["one scan in each of three batches", (i) => (i % 3 === 0 ? "class A" : i % 3 === 2 && inThree(i) ? "special" : "class B"), /could not be judged: special: .*takes at least three batches of a class/],
+      ]) {
+        const done = await run(pw, entry.code, setting(pw, new pw.Dataset({ ...twelve, classes: twelve.classes.map((_, i) => of(i)) }), { folds: { method: "groups" }, whole: true }));
+        if (done.error || !says.test(done.text)) faults.push(`${entry.name}, a class of ${kind} out of 12: it does not print ${says}: ${done.error?.message ?? done.text}`);
       }
     }
   }
@@ -979,7 +1010,7 @@ const oneBatchEach = (classes) => {
 };
 /** Many batches of two scans, and the examples that repeat a whole search on parts of the samples. */
 const many = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, classes]) => [kind, synthetic(pw, { rows: 48, cols: 24, batches: Array(24).fill(2), classes, test: 4, seed: 2 })]));
-const SEARCHES = ["randomSearch", "screenPLS", "plsdaPathSearch", "screenPLSDA"];
+const SEARCHES = ["randomSearch", "screenPLS", "plsdaPathSearch", "screenPLSDA", "nestedValidate"];
 const MOST_FOLDS = 10;
 const instrument = { response: synthetic(pw, { cols: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 8, classes: 3, test: 4 }) };
 /** The study a written default is shown on: it must fit, and be quick. */
@@ -2749,7 +2780,7 @@ if (only === "--time") {
   // Many whole batches left out one at a time: what takes long then says so, whatever its time above.
   const [batches, whole] = [Array(100).fill(3), { folds: { method: "groups" }, whole: true }];
   const hundred = { response: synthetic(pw, { rows: 300, cols: 700, batches, repeats: true, test: 20, seed: 3 }), classes: synthetic(pw, { rows: 300, cols: 700, batches, classes: 3, test: 20, seed: 3 }) };
-  for (const entry of examples.filter(({ file, code }) => MARKED.includes(file) && /(?<![.\w$])folds(?![\w$:])/.test(bare(code)))) {
+  for (const entry of examples.filter(({ code }) => /(?<![.\w$])folds(?![\w$:])/.test(bare(code)))) {
     const { ms, error } = await run(pw, entry.code, setting(pw, hundred[/\bclasses\b/.test(entry.fields.Needs) ? "classes" : "response"], whole));
     const silent = ms > 30000 && !MANY_BATCHES.test(entry.code);
     if (error || silent) failures++;
@@ -2810,6 +2841,7 @@ const total = async (of, ...more) => {
 const behaviour = await total((entry) => behaviourFaults(entry, quick(entry)));
 check(`${behaviour.shown} written defaults and options that need another one: the default does what leaving it out does, another value does not (${Object.keys(NOT_SHOWN).length} cannot be shown)`, behaviour.faults);
 check(`${examples.length} examples use no study, file, network or folds of their own`, examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)));
+check("every example that judges classes on the folds on screen is tried where a training set lacks one", examples.flatMap(unseenFaults));
 check(`the advice fits the drawer: at most ${MOST_WORDS} words in "Use it when" and in "Not when"`, now.entries.flatMap(lengthFaults));
 check('the words of "Also called" stand apart, with commas', now.entries.flatMap(commaFaults));
 const notShown = [];
@@ -2969,8 +3001,18 @@ const planted = {
   ...Object.fromEntries(["screenPLS", "plsdaPathSearch", "screenPLSDA"].map((name) => [`joined folds without a word, and the numbers of the folds on screen (${name})`, async () => joinedFaults(await entryFrom(name, "new Set(foldIds).size;", "5;"))])),
   "a class that only the joined folds leave out, without a word": async () => joinedFaults(await entryFrom("plsdaPathSearch", "if (unknown.length)", "if (false)")),
   "a screen that two samples of a class are too few for, in the engine's words": async () => joinedFaults(await entryFrom("screenPLSDA", "!lacking.length && few.length", "false")),
+  "batches of a class that meet in one fold of the rest, counted as two": async () => joinedFaults(await entryFrom("screenPLSDA", "(whole ? five(cal.take(rest)).foldIds : rest)", "rest.map((i) => (whole ? cal.groups : cal.ids)[i])")),
+  "three batches of a class put into one fold of the rest": async () => joinedFaults(await entryFrom("screenPLSDA", "[...new Set(classes)].flatMap((kind) => [...new Set(groups)].filter((name) => classes[groups.indexOf(name)] === kind))", "[...new Set(groups)]")),
+  "three samples asked for that are there, without a word of the joined folds": async () => joinedFaults(await entryFrom("screenPLSDA", ", in different folds also once many folds are joined to 5", "")),
+  "a hundred folds judged one by one (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "count > 5 ? {", "false ? {")),
+  "joined folds without a word (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "if (count > 5) print", "if (false) print")),
+  "a search on the folds on screen beside one on the joined folds (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "await search(rows, outer)", "await search(rows, folds)")),
+  "one of many batches left out at a time inside nestedValidate": async () => onBatches("nestedValidate", "whole ? five(train.groups) : inner", "inner"),
   "a place of T² when only Q is above its limit": async () => explainedFaults(await entryFrom("modelContributions", 'if (alarm.includes("T²")) print', "print")),
-  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
+  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
+  "a score called useless where the folds are at fault": async () => onBatches("detectionPerformance", "else if (lacking.length) print", "else if (false) print"),
+  "a kind that lies whole in one fold of single samples": async () => (await studyFaults(await entryFrom("detectionPerformance", "else if (lacking.length) print", "else if (false) print"))).faults.filter((fault) => fault.includes("in one fold: it prints not")),
+  "an example of classes that nobody asks about one that is missing": async () => unseenFaults({ name: "another classifier", fields: { Needs: "classes" }, code: "await pw.crossValidate(template, cal, folds);" }),
   "LDA on a single class": async () => onBatches("DiscriminantAnalysis", ".size < 2);\nif (single)", ".size < 1);\nif (single)"),
   "a spectrum below both limits that is explained": async () => (await studyFaults(await entryFrom("modelContributions", "of [1, 2, 5, 10, 20, 50, 100]", "of [2]"))).faults,
   "scans called samples": async () => (await studyFaults(await entryFrom("IndexSelector", "${cal.rows} spectra", "${cal.rows} samples"))).faults,
