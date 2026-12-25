@@ -49,7 +49,7 @@ const EARLIER = "patworks-online:copy:";
 // for repeat scans (scans.js) and those that plan experiments (doe-design.js).
 // 17: more of patworks.js that loads on first use: challenges and spectral precision (validation-studies.js), runs of a process (process-runs.js).
 // 18: the page in stages (stages.css, stages.js).
-// 19: what the columns of a file are (columns-card.js).
+// 19: what the columns of a file are (columns-card.js), and what they say of the samples (samples-card.js).
 const PROTOCOL = 19;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
@@ -72,6 +72,7 @@ const ASSETS = [
   "batches.js",
   "batch-card.js",
   "columns-card.js",
+  "samples-card.js",
   "prep-card.js",
   "plot.js",
   "press.js",

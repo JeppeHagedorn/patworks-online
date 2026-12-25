@@ -848,6 +848,7 @@
   "batches.js",
   "batch-card.js",
   "columns-card.js",
+  "samples-card.js",
   "prep-card.js",
   "plot.js",
   "press.js",

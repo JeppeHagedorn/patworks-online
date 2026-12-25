@@ -14,13 +14,13 @@ import { NOT_ASSIGNED, RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, 
 import { runShownCode } from "./script-cell.js";
 
 // The categorical slots of the page's palette, in fixed order (light, dark).
-const PALETTE = {
+export const PALETTE = {
   light: ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"],
   dark: ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"],
 };
 
 // A second encoding of the class besides its colour: a marker shape, in fixed order.
-const SHAPES = ["circle", "square", "triangle", "diamond", "triangle-down", "hexagon"];
+export const SHAPES = ["circle", "square", "triangle", "diamond", "triangle-down", "hexagon"];
 
 /** A marker of `shape` at (x, y): filled with `fill` (null: hollow, stroked with `stroke`). */
 export function shapeMarker(ctx, shape, x, y, r, fill, stroke, width = 1.5) {
@@ -55,7 +55,7 @@ export function shapeMarker(ctx, shape, x, y, r, fill, stroke, width = 1.5) {
 }
 
 /** The same marker as a small inline SVG, for legends. */
-function shapeSvg(shape, colour, hollow = false) {
+export function shapeSvg(shape, colour, hollow = false) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("width", "12");

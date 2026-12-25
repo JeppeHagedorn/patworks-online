@@ -225,7 +225,7 @@ section("what it proposes and refuses", async () => {
   await page.selectOption('[data-column="Fat (%)"]', "reference");
   await page.selectOption('[data-column="Operator"]', "sample");
   check("... another column then opens", /^Opened gaps\.csv: 32 spectra of 40 points/.test(await proceed(page)) || (await status(page)));
-  check("the page says what the columns are used for", /\. "Fat \(%\)" holds the reference values; sample information: "Operator"; other reference values, kept and not used yet: "Moisture \(%\)"\. /.test(await status(page)) || (await status(page)));
+  check("the page says what the columns are used for", /\. "Fat \(%\)" holds the reference values; sample information: "Operator"; other reference values: "Moisture \(%\)"\. /.test(await status(page)) || (await status(page)));
   check("a fault of the file is no question about columns", await open(page, asCsv(WIDE.replace("\nM3,", "\nM2,"), "twice.csv"), CHOICE), 'twice.csv was not opened. DUPLICATE_ID: The id "M2" appears on line 3 and line 4.');
   check("a file whose columns are clear is not asked about, and has no list with one column", [/^Opened plain\.csv/.test(await open(page, asCsv(file({ "Moisture (%)": moisture }), "plain.csv"))), await page.isVisible("#columns-change")], [true, false]);
   await context.close();
@@ -239,7 +239,7 @@ section("the study, its code and its saved file", async () => {
   const narrow = await study(page);
   const said = await open(page, asCsv(WIDE, "wide.csv"), CHOICE);
   const wide = await study(page);
-  check("opened, with what the columns are used for", said.includes('"Moisture (%)" holds the reference values; "Operator" the batches; sample information: "Time" and "Temperature (°C)"; other reference values, kept and not used yet: "Protein (%)"; left out: "Remark".') || said);
+  check("opened, with what the columns are used for", said.includes('"Moisture (%)" holds the reference values; "Operator" the batches; sample information: "Time" and "Temperature (°C)"; other reference values: "Protein (%)"; left out: "Remark".') || said);
   check("the numbers of the file without the other columns", [wide.rmsecv, wide.rmsep], [narrow.rmsecv, narrow.rmsep]);
   check("a study of its own", wide.key, readKey(FILE, "Moisture (%)"));
   check("the code says so, and gives the same results", [(await page.textContent("#code")).includes('pw.datasets.fromCSV(files["wide.csv"], { group: "Operator", response: "Moisture (%)", samples: ["Time", "Temperature (°C)"] })'), /^Same results/.test(await runCode(page))], [true, true]);
@@ -329,6 +329,227 @@ section("studies from before the list", async () => {
   await proceed(tab);
   check("... it opens as it was, hidden", await study(tab).then(({ key, hidden, rmsep }) => [key, hidden, /\d/.test(rmsep)]), [keyOf(two), true, false]);
   await bare.close();
+});
+
+// ---------------------------------------------------------------- what the columns are used for
+/** Open the table of the samples; its headers, how it is sorted, and its lines as text. */
+const samples = async (page) => {
+  await page.waitForSelector("#samples-card:not([hidden])", { state: "attached" });
+  await page.evaluate(() => (document.getElementById("samples-card").open = true));
+  await page.waitForSelector("#table-samples tbody tr", { state: "attached" });
+  return page.evaluate(() => ({
+    headers: [...document.querySelectorAll("#table-samples thead button")].map((button) => button.textContent.replace(/ [▲▼]$/, "")),
+    sorted: [...document.querySelectorAll("#table-samples th")].map((cell) => cell.getAttribute("aria-sort")),
+    lines: [...document.querySelectorAll("#table-samples tbody tr")].map((line) => [...line.cells].map((cell) => cell.textContent)),
+    said: document.getElementById("samples-said").textContent,
+    count: document.querySelector("#samples-card .log-pages").hidden ? null : document.querySelector("#samples-card .log-pages .hint").textContent,
+    marked: [...document.querySelectorAll("#table-samples tr.selected")].map((line) => line.cells[0].textContent),
+  }));
+};
+/** Tap a header of that table; what it then holds. */
+const sortBy = async (page, name) => {
+  await page.evaluate((header) => [...document.querySelectorAll("#table-samples thead button")].find((button) => button.textContent.replace(/ [▲▼]$/, "") === header).click(), name);
+  return samples(page);
+};
+const cellsOf = (shown, header) => shown.lines.map((line) => line[shown.headers.indexOf(header)]);
+const colourBy = async (page, header) => {
+  await page.selectOption("#colour-by", header);
+  await idle(page);
+};
+/** Colour by: its choices with those that are off, the one in use, and what the page says of it. */
+const colours = (page) =>
+  page.evaluate(() => {
+    const text = (id) => (document.getElementById(id).hidden ? null : document.getElementById(id).textContent);
+    return {
+      choices: [...document.querySelectorAll("#colour-by option")].map((option) => (option.disabled ? `off: ${option.text}` : option.text)),
+      now: document.getElementById("colour-by").value,
+      legends: [text("colour-legend-spectra"), text("colour-legend-pca")],
+      ramp: !document.getElementById("ramp").parentElement.hidden,
+      labels: ["chart-spectra", "chart-scores"].map((id) => document.getElementById(id).getAttribute("aria-label")),
+      hint: document.getElementById("pca-hint").textContent.split(". ")[0],
+    };
+  });
+/** The colour in the middle of a point of the PCA scores, and what the page says of it under the mouse. */
+const pointOf = async (page, set, index) => {
+  await page.evaluate(async () => {
+    await globalThis.staged?.go("explore");
+    document.getElementById("chart-scores").scrollIntoView({ block: "center" });
+    await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50))); // (a stage draws its plots when it is shown)
+  });
+  const at = await page.evaluate(([part, i]) => globalThis.patworksPage.point("scores", part, i), [set, index]);
+  const colour = await page.evaluate(({ x, y }) => {
+    const canvas = document.getElementById("chart-scores");
+    const box = canvas.getBoundingClientRect();
+    const scale = canvas.width / box.width;
+    return `#${[...canvas.getContext("2d").getImageData(Math.round((x - box.left) * scale), Math.round((y - box.top) * scale), 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+  }, at);
+  await page.mouse.move(at.x, at.y);
+  const tip = await page.evaluate(() => (document.getElementById("tooltip").hidden ? "" : document.getElementById("tooltip").innerText));
+  await page.mouse.move(2, 2);
+  return { colour, tip };
+};
+/** A CSV file of the Export list, by its lines as { header: cell }. (What the page offers, taken before it is stored: Chromium stops a page that stores a tenth file.) */
+const exported = async (page, name) => {
+  const text = await page.evaluate(async (which) => {
+    const [make, press] = [URL.createObjectURL, HTMLAnchorElement.prototype.click];
+    let file = null;
+    URL.createObjectURL = (blob) => ((file = blob), make.call(URL, blob));
+    HTMLAnchorElement.prototype.click = () => {};
+    document.querySelector(`[data-export="${which}"]`).click();
+    [URL.createObjectURL, HTMLAnchorElement.prototype.click] = [make, press];
+    return file.text();
+  }, name);
+  const [header, ...lines] = text.trim().split("\n").map((line) => line.split(","));
+  return { text, header, lines: lines.map((cells) => Object.fromEntries(cells.map((cell, k) => [header[k], cell]))) };
+};
+const SITES = { "Site": (i) => (i === 5 ? "" : site(i)), "Lot": (i) => ["1.1", "1.10", "2.0"][Math.floor(i / 3) % 3], Code: (i) => `c${i}`, "=SUM(A1)": (i) => (i === 2 ? "=1+1" : `n${i % 2}`) };
+const MANY = file({ "Moisture (%)": moisture, "Protein (%)": protein, Operator: COLUMNS.Operator, Time: COLUMNS.Time, "Temperature (°C)": COLUMNS["Temperature (°C)"], ...SITES });
+const MANY_USES = { ...CHOICE, Remark: undefined, Site: "sample", Lot: "sample", Code: "sample", "=SUM(A1)": "sample" };
+delete MANY_USES.Remark;
+const PALETTE = ["#257de0", "#f47230", "#00b894"];
+
+section("the table Samples", async () => {
+  const context = await newContext({ viewport: { width: 768, height: 1024 } });
+  const page = await go(context);
+  check("beer has neither the table nor Colour by", [await page.isVisible("#samples-card"), await page.$("#colour-by")], [false, null]);
+  await open(page, asCsv(MANY, "many.csv"), MANY_USES);
+  const closed = await page.waitForSelector("#samples-card:not([hidden])", { state: "attached" }).then(() => page.evaluate(() => [document.getElementById("samples-card").open, document.querySelectorAll("#table-samples tr").length]));
+  check("it is closed, and made when it is opened", closed, [false, 0]);
+  const shown = await samples(page);
+  check("its columns: those of the file, with the set, the reference values and the batches", shown.headers, ["Sample", "Set", "Moisture (%)", "Batch (Operator)", "Protein (%)", "Time", "Temperature (°C)", "Site", "Lot", "Code", "=SUM(A1)"]);
+  check("every line as in the file, in its order", shown.lines, rows.map((_, i) => [`M${i + 1}`, test(i) ? "test" : "calibration", String(y[i]), COLUMNS.Operator(i), String(protein(i)), COLUMNS.Time(i), String(20 + (i % 5)), SITES.Site(i) || "–", SITES.Lot(i), `c${i}`, SITES["=SUM(A1)"](i)]));
+  check("nothing is sorted yet", new Set(shown.sorted).size, 1);
+  const up = await sortBy(page, "Moisture (%)");
+  const down = await sortBy(page, "Moisture (%)");
+  const order = rows.map((_, i) => i).sort((a, b) => y[a] - y[b] || a - b).map((i) => String(y[i]));
+  check("a tap sorts by the numbers, a second the other way round", [cellsOf(up, "Moisture (%)"), up.sorted[2], cellsOf(down, "Moisture (%)"), down.sorted[2]], [order, "ascending", order.slice().reverse(), "descending"]);
+  check("... text in natural order", cellsOf(await sortBy(page, "Sample"), "Sample"), rows.map((_, i) => `M${i + 1}`));
+  await sortBy(page, "Site");
+  check("... a sample without an entry comes last, both ways", [cellsOf(await samples(page), "Sample").at(-1), cellsOf(await sortBy(page, "Site"), "Sample").at(-1)], ["M6", "M6"]);
+  await page.tap("#table-samples tbody tr:nth-child(2) td:nth-child(2)");
+  const second = await samples(page);
+  check("a tap on a line selects its spectrum", [second.marked, (await page.textContent("#selection-text")).includes(`sample ${second.lines[1][0]} `) || (await page.textContent("#selection-text"))], [[second.lines[1][0]], true]);
+  await page.click("#selection-clear");
+  check("... cleared elsewhere, it is not marked here", (await samples(page)).marked, []);
+  await page.evaluate(() => ((document.getElementById("exclude-id").value = "M1"), document.getElementById("exclude-id-button").click()));
+  await page.waitForFunction(() => globalThis.patworksPage.state().excluded.length === 1);
+  await idle(page);
+  check("an excluded sample says so", (await samples(page)).lines.find(([id]) => id === "M1")[1], "calibration, excluded");
+  const places = await page.evaluate(async () => {
+    await globalThis.staged?.go("data");
+    const high = (selector) => Math.min(...[...document.querySelectorAll(selector)].map((element) => element.getBoundingClientRect().height));
+    return { wide: document.documentElement.scrollWidth <= innerWidth, headers: high("#table-samples thead button") >= 44, lines: high("#table-samples tbody button") >= 44 };
+  });
+  check("its headers and lines are 44 px high, and it scrolls in its card", places, { wide: true, headers: true, lines: true });
+
+  // Pages of 50.
+  const more = synthetic({ count: 120, axis: AXIS, seed: 7 });
+  const long = [["id", "role", "Moisture (%)", "Fat (%)", "Day", ...AXIS], ...more.rows.map((row, i) => [`S${i + 1}`, "calibration", more.y[i], i, (i * 7) % 120, ...row.map((v) => v.toFixed(5))])].map((line) => line.join(",")).join("\n");
+  await open(page, asCsv(long, "long.csv"), { "Moisture (%)": "reference", "Fat (%)": "other", Day: "sample" });
+  const [a, b, c] = [await samples(page), await (async () => { await page.click("#samples-card .log-pages button:nth-child(2)"); return samples(page); })(), await (async () => { await page.click("#samples-card .log-pages button:nth-child(2)"); return samples(page); })()];
+  check("120 samples: 50, 50 and 20 on a page", [a, b, c].map(({ count, lines }) => [count, lines.length, lines[0][0]]), [["1–50 of 120", 50, "S1"], ["51–100 of 120", 50, "S51"], ["101–120 of 120", 20, "S101"]]);
+  check("... the keyboard stays there when a button has no further page", await page.evaluate(() => document.activeElement.textContent), "Previous");
+  const days = await sortBy(page, "Day");
+  check("... sorted: from the first page, over all samples", [days.count, cellsOf(days, "Day").slice(0, 4)], ["1–50 of 120", ["0", "1", "2", "3"]]);
+  await click(page, "study-beer");
+  check("back to beer: both are gone", [await page.isVisible("#samples-card"), await page.isVisible("#colour-by")], [false, false]);
+  await context.close();
+});
+
+section("Colour by", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  await open(page, asCsv(MANY, "many.csv"), MANY_USES);
+  await page.waitForSelector("#colour-by", { state: "attached" });
+  const first = await colours(page);
+  check("the reference values first, then the columns; one with too many values is off and says why", first.choices, ["Moisture", "Protein (%)", "Operator", "Time", "Temperature (°C)", "Site", "Lot", "off: Code has 32 values; colours tell 8 apart", "=SUM(A1)"]);
+  check("... by the reference values, as before", [first.now, first.legends, first.ramp, first.labels[1]], ["", [null, null], true, "PCA score plot, coloured by Moisture"]);
+  await colourBy(page, "Site");
+  const text = await colours(page);
+  check("by a text: the legends, the hint and the spoken descriptions name the column", [text.legends, text.ramp, text.labels, text.hint], [["Site:AarhusOdenseVejleno entry", "Site:AarhusOdenseVejleno entryCalibration (filled)Test (hollow)"], false, ["Spectra of the calibration and test samples, coloured by Site", "PCA score plot, coloured by Site"], "Coloured by Site"]);
+  // (M1, M2, M3 are the first three calibration samples; M6, the fifth, has no entry.)
+  const seen = [];
+  for (const k of [0, 1, 2]) seen.push(await pointOf(page, "cal", k));
+  const [red, green, blue] = [1, 3, 5].map((at) => (colour) => parseInt(colour.slice(at, at + 2), 16));
+  const alike = (a, b) => [red, green, blue].every((part) => Math.abs(part(a) - part(b)) <= 3); // (a browser may round the colours of a canvas)
+  check("... a colour for each value, as the classes have", seen.map(({ colour }) => PALETTE.find((one) => alike(one, colour)) ?? colour), PALETTE);
+  check("... and what the mouse says of a point: the reference value and the column", seen[1].tip.replace(/\s+/g, " ").includes(`Moisture ${y[1].toFixed(2)} % Site Odense`) || seen[1].tip);
+  const none = await pointOf(page, "cal", 4);
+  check("... a sample without an entry is grey", [PALETTE.some((one) => alike(one, none.colour)), /Site\s+no entry/.test(none.tip)], [false, true]);
+  await colourBy(page, "Temperature (°C)");
+  const number = await colours(page);
+  check("by numbers: the ramp, from the least to the largest", [number.legends, number.ramp], [["Temperature (°C):2024", "Temperature (°C):2024"], false]);
+  await colourBy(page, "Time");
+  check("by times, as they are written", (await colours(page)).legends[0], "Time:2026-01-01 08:302026-01-28 08:30");
+  await colourBy(page, "Protein (%)");
+  check("by other reference values, while nothing is hidden", (await pointOf(page, "test", 0)).tip.includes(MARK));
+  check("the choice is not saved", /colou?r/i.test(await save(page)), false);
+  await colourBy(page, "Operator");
+  await again(page, { Operator: "sample" });
+  check("the file with other columns begins with the reference values", (await colours(page)).now, "");
+  await again(page, { "Moisture (%)": "out", "Protein (%)": "out", Operator: "classes" });
+  check("a classifier keeps the colours of its classes", [await page.isVisible("#colour-by"), await page.getAttribute("#chart-scores", "aria-label")], [false, "PCA score plot, coloured and shaped by true class"]);
+  const classed = await samples(page);
+  check("... and its table has the classes, and no reference values", [classed.headers.slice(0, 4), classed.lines[0][2]], [["Sample", "Set", "Operator", "Time"], "Bo"]);
+  await context.close();
+});
+
+section("batches from a column", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  await open(page, asCsv(MANY, "many.csv"), MANY_USES);
+  const choices = () => page.evaluate(() => [...document.getElementById("batch-source").options].map((option) => option.text));
+  check("the column is among the choices of batches", await choices(), ['Column "Operator"', "No batches", "Column of the file…", "Table of ids and batches…", "Pattern in the sample ids…", "Runs of rows…"]);
+  await page.selectOption("#batch-source", "samples");
+  await page.waitForSelector("#batch-given");
+  check("the columns that can be batches: sample information", await page.evaluate(() => [...document.getElementById("batch-given").options].map((option) => option.value)), ["Time", "Temperature (°C)", "Site", "Lot", "Code", "=SUM(A1)"]);
+  const wide = await page.evaluate(() => { const [list, panel] = ["batch-given", "batch-panel"].map((id) => document.getElementById(id)); list.add(new Option("a header of the file that is much longer than the panel, sixty in all", "x")); list.value = "x"; const inside = list.getBoundingClientRect().right <= panel.getBoundingClientRect().right; list.lastElementChild.remove(); return inside; });
+  check("... as wide as the panel at most", wide);
+  await page.selectOption("#batch-given", "Site");
+  check("one with a missing entry: which samples, and it cannot be used", [await page.textContent("#batch-preview"), await page.isDisabled("#batch-apply")], ["1 sample has no Site (M6); every sample needs a batch.", true]);
+  await page.selectOption("#batch-given", "Lot");
+  check("lots as they are written: 1.1 is not 1.10", (await page.textContent("#batch-preview")).startsWith('Column "Lot": 3 batches in the 32 samples, 9–12 each: 1.1 (12), 1.10 (11), 2.0 (9).') || (await page.textContent("#batch-preview")));
+  check("... 44 px high", await page.evaluate(() => ["batch-given", "batch-apply"].every((id) => document.getElementById(id).getBoundingClientRect().height >= 44)));
+  await page.click("#batch-apply");
+  await page.waitForFunction(() => document.getElementById("batch-source").value === "given");
+  await idle(page);
+  const waits = await samples(page);
+  check("refused at first, as it splits the batches of the file's own column: the table shows those of the model on screen", [await page.isVisible("#batch-refusal"), waits.headers[3], cellsOf(waits, "Batch (Operator)")], [true, "Batch (Operator)", rows.map((_, i) => COLUMNS.Operator(i))]);
+  await page.fill("#batch-reason", "lots of one supplier");
+  await page.click("#batch-anyway");
+  await idle(page);
+  check("used: the choice and the line under it name the column", [(await choices()).slice(0, 2), (await page.textContent("#batch-line")).includes('These batches come from the column "Lot", not from that read as the batches: they last as long as this page or a saved analysis.') || (await page.textContent("#batch-line"))], [['Column "Operator"', 'Column "Lot"'], true]);
+  check("... every sample has the batch of its line", await page.evaluate(() => Object.fromEntries(globalThis.patworksPage.batches().entries.map(({ batch, set, rows: count }) => [`${batch} ${set}`, count]).sort())), Object.fromEntries(["1.1", "1.10", "2.0"].flatMap((lot) => [[`${lot} cal`, rows.filter((_, i) => !test(i) && SITES.Lot(i) === lot).length], [`${lot} test`, rows.filter((_, i) => test(i) && SITES.Lot(i) === lot).length]]).sort()));
+  const table = await samples(page);
+  check("... also in the table, which keeps the column of the file", [table.headers.slice(3, 6), cellsOf(table, "Batch (Lot)"), cellsOf(table, "Operator")], [["Batch (Lot)", "Protein (%)", "Operator"], rows.map((_, i) => SITES.Lot(i)), rows.map((_, i) => COLUMNS.Operator(i))]);
+  check("... and in the CSV files", await exported(page, "predictions").then(({ header, lines }) => [header.slice(-9), lines.every((line) => line.batch === SITES.Lot(Number(line.id.slice(1)) - 1) && line.Operator === COLUMNS.Operator(Number(line.id.slice(1)) - 1))]), [["batch", "Protein (%)", "Operator", "Time", "Temperature (°C)", "Site", "Lot", "Code", "'=SUM(A1)"], true]);
+  check("the code gives the same results", /^Same results/.test(await runCode(page)) || (await page.textContent("#code-status")));
+  const saved = JSON.parse(await save(page));
+  check("the saved file says where they are from, in words that earlier pages know", [saved.requires, saved.batches.source, saved.batches.name, saved.batches.labels.M4], [["batches", "column-choice"], { kind: "column", column: "Lot" }, "Lot", "1.10"]);
+  check("... it opens again", [/all \d+ saved predictions match/.test(await openAnalysis(page, saved, "lots.json")) || (await status(page)), (await choices())[1]], [true, "From the saved analysis (Lot)"]);
+  await page.selectOption("#batch-source", "column");
+  await idle(page);
+  check("the column read as the batches is back", (await samples(page)).headers[3], "Batch (Operator)");
+  await context.close();
+});
+
+section("the columns in the CSV files", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  await open(page, asCsv(file({ "Moisture (%)": moisture, batch: COLUMNS.Operator }), "narrow.csv"));
+  const [narrow, points] = [await exported(page, "predictions"), await exported(page, "outliers")];
+  check("a file without such columns: the batch, as before", [narrow.header.at(-1), points.header.at(-1)], ["batch", "batch"]);
+  await open(page, asCsv(MANY, "many.csv"), MANY_USES);
+  const [wide, wider] = [await exported(page, "predictions"), await exported(page, "outliers")];
+  const added = ["Protein (%)", "Time", "Temperature (°C)", "Site", "Lot", "Code", "'=SUM(A1)"];
+  check("with them: the same columns first, with the same entries, then those of the file", [wide, wider].map(({ header, text }, k) => [header.slice(-7), text.split("\n").map((line) => line.split(",").slice(0, -7).join(",")).join("\n").trim() === [narrow, points][k].text.trim()]), [[added, true], [added, true]]);
+  const row = (id) => wide.lines.find((line) => line.id === id);
+  check("... every entry on the line of its sample, as the file has it", wide.lines.map((line) => added.map((name) => line[name])), wide.lines.map(({ id }) => { const i = Number(id.slice(1)) - 1; return [String(protein(i)), COLUMNS.Time(i), String(20 + (i % 5)), SITES.Site(i), SITES.Lot(i), `c${i}`, i === 2 ? "'=1+1" : `n${i % 2}`]; }));
+  check("... an empty cell for a missing entry, and no formula", [row("M6").Site, row("M3")["'=SUM(A1)"]], ["", "'=1+1"]);
+  // Names that the file of the page has too.
+  await open(page, asCsv(file({ "Moisture (%)": moisture, "Fat (%)": moisture, fold: site, q: (i) => i }), "names.csv"), { "Moisture (%)": "reference", "Fat (%)": "out", fold: "sample", q: "sample" });
+  check("a column called as one of the page's gets another name; without batches there is no batch", (await exported(page, "predictions")).header.slice(-3), ["q_beyond", "fold_1", "q_1"]);
+  await context.close();
 });
 
 // ---------------------------------------------------------------- hidden test results
@@ -444,6 +665,130 @@ section("hidden test results stay hidden", async () => {
   await split.close();
 });
 
+section("hidden test results in the table, the colours, the batches and the files", async () => {
+  // "Assay" is numbers whose test results are marked too: here sample information, in another tab the reference values.
+  const assay = (i) => (test(i) ? `765.4${10 + i}` : (i % 6) + 1);
+  const THIRD = file({ "Moisture (%)": moisture, "Protein (%)": protein, Assay: assay, Site: site, Remark: () => "x" });
+  const USES = { "Moisture (%)": "reference", "Protein (%)": "other", Assay: "sample", Site: "sample", Remark: "out" };
+  const ids = rows.map((_, i) => `M${i + 1}`);
+  const tested = ids.filter((_, i) => test(i));
+  /** Where a marked value is found: in all the page holds, a CSV file, the saved file. */
+  const found = async (page, mark) => {
+    const places = await page.evaluate((text) => ([document.documentElement.outerHTML, ...[...document.querySelectorAll("input, textarea, select")].map((field) => field.value)].join("\n").includes(text) ? ["page"] : []), mark);
+    for (const name of ["predictions", "outliers", "pca-scores"]) if ((await exported(page, name)).text.includes(mark)) places.push(name);
+    if ((await save(page)).includes(mark)) places.push("saved file");
+    return places;
+  };
+  const hiddenIn = (shown, header) => shown.lines.filter((line) => line[shown.headers.indexOf(header)] === "hidden (blind)").map(([id]) => id);
+  const context = await newContext();
+  const page = await go(context);
+  await open(page, asCsv(THIRD, "third.csv"), USES);
+  await samples(page);
+  await sortBy(page, "Protein (%)");
+  await colourBy(page, "Protein (%)");
+  check("not hidden: the test results are in the table and the files", [hiddenIn(await samples(page), "Protein (%)"), await found(page, MARK)], [[], ["page", "predictions", "outliers"]]);
+  const tip = (await pointOf(page, "test", 0)).tip;
+  await page.evaluate(() => (document.getElementById("samples-card").open = false));
+  await page.check("#blind");
+  await idle(page);
+  check("hidden while the table is closed: nothing of it is left in the page, nor of a tooltip", [tip.includes(MARK), await found(page, MARK)], [true, []]);
+  const hidden = await samples(page);
+  check("hidden: those of the other column and of the reference say so, sample information does not", ["Protein (%)", "Moisture (%)", "Assay", "Site"].map((name) => hiddenIn(hidden, name)), [tested, tested, [], []]);
+  check("... the table says why", /^Tap a header .* Test results of this file are hidden: /.test(hidden.said));
+  check("... sorted by them, they come last as in the file", cellsOf(hidden, "Sample").slice(-8), tested);
+  for (const name of ["Protein (%)", "Moisture (%)", "Moisture (%)"]) await sortBy(page, name).then((shown) => check(`... also by ${name}, ${shown.sorted.find((way) => way !== "none")}`, cellsOf(shown, "Sample").slice(-8), tested));
+  const off = await colours(page);
+  check("... they give no colour: the choice is off, and by the reference values again", [off.choices[1], off.now, off.labels[1]], ["off: Protein (%): hidden (blind)", "", "PCA score plot, coloured by Moisture"]);
+  check("... they are nowhere", await found(page, MARK), []);
+  check("... and their column is in no file", (await exported(page, "predictions")).header.slice(-2), ["Assay", "Site"]);
+  check("the code does not read the column", (await page.textContent("#code")).includes("Protein"), false);
+  await again(page, { "Moisture (%)": "out", Assay: "out", Site: "classes" });
+  const classed = await samples(page);
+  check("the classes of a hidden classifier are hidden in the table too", [classed.headers, hiddenIn(classed, "Site"), hiddenIn(classed, "Protein (%)")], [["Sample", "Set", "Protein (%)", "Site"], tested, tested]);
+  await again(page, { "Moisture (%)": "reference" });
+  check("... and beside reference values: no colour by them", [hiddenIn(await samples(page), "Site"), (await colours(page)).choices], [tested, ["Moisture", "off: Protein (%): hidden (blind)", "off: Site: hidden (blind)"]]);
+  await context.close();
+
+  // The same file with other columns, hidden in another tab.
+  const tabs = await newContext();
+  const [one, two] = [await go(tabs), await go(tabs)];
+  await open(one, asCsv(THIRD, "third.csv"), USES);
+  await samples(one);
+  await sortBy(one, "Assay");
+  await colourBy(one, "Assay");
+  await open(two, asCsv(THIRD, "third.csv"), { ...USES, "Moisture (%)": "other", Assay: "reference" });
+  check("another tab reads it with Assay: nothing is hidden", hiddenIn(await samples(one), "Assay"), []);
+  await one.evaluate(() => globalThis.staged?.go("splits"));
+  if (await one.isVisible("#batch-offer")) await one.click("#batch-offer");
+  await one.selectOption("#batch-source", "samples");
+  await one.waitForSelector("#batch-given");
+  await one.selectOption("#batch-given", "Assay");
+  const preview = await one.textContent("#batch-preview");
+  // Not under a finger.
+  const line = await one.evaluate(async () => {
+    await globalThis.staged?.go("data");
+    const button = document.querySelector("#table-samples tbody button");
+    button.scrollIntoView({ block: "center" });
+    const box = button.getBoundingClientRect();
+    return { x: box.x + 10, y: box.y + 10, id: button.textContent };
+  });
+  await one.mouse.move(line.x, line.y);
+  await one.mouse.down();
+  await two.check("#blind");
+  await idle(two);
+  await one.waitForTimeout(500);
+  const pressed = await one.evaluate(() => document.querySelector("#table-samples tbody button").textContent);
+  await one.mouse.up();
+  await one.waitForFunction(() => /are hidden/.test(document.getElementById("samples-said").textContent));
+  await idle(one);
+  const now = await samples(one);
+  check("hidden there: hidden here too, once nothing is pressed; the press did its work", [pressed, hiddenIn(now, "Assay"), hiddenIn(now, "Protein (%)"), hiddenIn(now, "Moisture (%)"), now.marked], [line.id, tested, tested, tested, [line.id]]);
+  check("... this study's own results stay shown, as they were", await study(one).then(({ hidden: own, rmsep }) => [own, /\d/.test(rmsep)]), [false, true]);
+  check("... the order of the table does not follow them", cellsOf(now, "Sample").slice(-8), tested);
+  const both = await colours(one);
+  check("... neither column gives colours", [both.choices.slice(1), both.now], [["off: Protein (%): hidden (blind)", "off: Assay: hidden (blind)", "Site"], ""]);
+  check("... nor are they in a file or in the page", [await found(one, "765.4"), await found(one, MARK)], [[], []]);
+  check("... a preview of batches from the column is gone, and it cannot be used", [/^Column "Assay": /.test(preview), (await one.textContent("#batch-preview")).startsWith("Choose a column."), await one.isDisabled("#batch-apply")], [true, true, true]);
+  await one.click("#batch-cancel");
+  await one.click("#batch-offer");
+  await one.selectOption("#batch-source", "samples");
+  await one.waitForSelector("#batch-given");
+  check("... nor is it among the columns for batches", await one.evaluate(() => [...document.getElementById("batch-given").options].map((option) => option.value)), ["Site"]);
+  await one.click("#batch-cancel");
+  await two.click("#reveal");
+  await idle(two);
+  await one.waitForFunction(() => !/are hidden/.test(document.getElementById("samples-said").textContent));
+  check("locked there: shown here again", hiddenIn(await samples(one), "Assay"), []);
+  await tabs.close();
+
+  // Hidden in storage without a word to this page (it slept): asked again with the next drawing.
+  const quiet = await newContext();
+  const tab = await go(quiet);
+  await open(tab, asCsv(THIRD, "third.csv"), USES);
+  await samples(tab);
+  const record = (key) => tab.evaluate((name) => localStorage.setItem(`patworks-online:${name}:logs:v4`, JSON.stringify({ v: 4, schema: 5, name: "third.csv", generation: 0, version: 1, resetAt: null, audit: true, blind: true, revealed: false, blindGen: 1, exposures: [], curation: [] })), key);
+  await record(readKey(keyOf(THIRD), "Assay"));
+  check("hidden in storage alone: the next tap asks", await sortBy(tab, "Assay").then((shown) => [hiddenIn(shown, "Assay"), cellsOf(shown, "Sample").slice(-8)]), [tested, tested]);
+  check("... and so does a file", (await exported(tab, "predictions")).header.slice(-2), ["q_beyond", "Site"]);
+  await quiet.close();
+
+  // A split chosen in the page: its test samples too.
+  const split = await newContext();
+  const chosen = await go(split);
+  await open(chosen, asCsv(THIRD, "third.csv"), USES);
+  await chosen.click("#split-toggle");
+  await chosen.waitForSelector("#split-preview");
+  if (await chosen.isVisible("#split-replace")) await chosen.check("#split-replace");
+  await chosen.click("#split-preview");
+  await applySplitCard(chosen, { blind: true });
+  const roles = await samples(chosen);
+  const its = roles.lines.filter((cells) => cells[1] === "test").map(([id]) => id);
+  const either = ids.filter((id) => its.includes(id) || tested.includes(id));
+  check("a hidden split: its test samples and those of the file", [its.length > 0, its.some((id) => !tested.includes(id)), hiddenIn(roles, "Protein (%)"), hiddenIn(roles, "Moisture (%)")], [true, true, either, either]);
+  check("... the marked results are nowhere", await found(chosen, MARK), []);
+  await split.close();
+});
+
 // ---------------------------------------------------------------- instrument files, gaps
 section("instrument files with a table, and gaps", async () => {
   const context = await newContext();
@@ -474,6 +819,17 @@ section("instrument files with a table, and gaps", async () => {
   const second = await study(page);
   check("Columns…: the gaps are not asked about again; another study of the same files", [second.key.split("~")[0], second.key === first.key, second.rmsecv === first.rmsecv, await page.evaluate(() => /filled/.test(document.getElementById("lede").textContent))], [first.key.split("~")[0], false, false, true]);
   check("... whose code gives the same results", /^Same results/.test(await runCode(page)) || (await page.textContent("#code-status")));
+  // Every entry stays with its spectrum: a table in another order, whose rows go by the names of the files; and a file without ids.
+  const back = rows.map((_, i) => i).reverse();
+  const titled = jdx.map((one, i) => ({ ...one, buffer: Buffer.from(one.buffer.toString().replace(`##TITLE=M${i + 1}`, `##TITLE=Grain ${i + 1}`).replace("?", "0.5")) }));
+  const byFile = { name: "back.csv", mimeType: "text/csv", buffer: Buffer.from(["File,role,Moisture (%),Protein (%),Site,Batch", ...back.map((i) => [`M${i + 1}`, test(i) ? "test" : "calibration", y[i], protein(i), site(i), `B${i % 5}`].join(","))].join("\n")) };
+  await open(page, [...titled, byFile], { "Moisture (%)": "reference", "Protein (%)": "other", Site: "sample", Batch: "batches" });
+  const matched = await samples(page);
+  check("a table in another order, by the names of the files: every line has its own entries", [matched.headers, matched.lines.map((cells) => cells.join()).sort()], [["Sample", "Set", "Moisture (%)", "Batch", "Protein (%)", "Site"], rows.map((_, i) => [`Grain ${i + 1}`, test(i) ? "test" : "calibration", y[i], `B${i % 5}`, protein(i), site(i)].join()).sort()]);
+  check("... also in the CSV files", (await exported(page, "predictions")).lines.every((line) => { const i = Number(line.id.slice(6)) - 1; return line["Protein (%)"] === String(protein(i)) && line.Site === site(i) && line.batch === `B${i % 5}`; }));
+  await open(page, asCsv(WIDE.split("\n").map((line) => line.slice(line.indexOf(",") + 1)).join("\n"), "no-ids.csv"), CHOICE);
+  const plain = await samples(page);
+  check("a file without ids", [cellsOf(plain, "Protein (%)"), cellsOf(plain, "Set")], [rows.map((_, i) => String(protein(i))), rows.map((_, i) => (test(i) ? "test" : "calibration"))]);
   check("a spectrum without a row in the table: the page's words", /^32 JCAMP-DX files and lab\.csv were not opened: 1 spectrum has no row in lab\.csv \(M32\)\./.test(await open(page, [...jdx, { name: "lab.csv", mimeType: "text/csv", buffer: Buffer.from(table.split("\n").slice(0, -1).join("\n")) }], { "Moisture (%)": "reference" })) || (await status(page)));
   await context.close();
 });
@@ -509,6 +865,7 @@ section("without the network", async () => {
     await idle(page);
     await context.setOffline(true);
     check("offline, the first file with several columns: the list is there", /^Opened wide\.csv/.test(await open(page, asCsv(WIDE, "wide.csv"), CHOICE)) || (await status(page)));
+    check("... and so are the table and Colour by", [(await samples(page)).lines.length, (await colours(page)).choices.length], [32, 5]);
     await context.close();
   }
   const context = await newContext();
@@ -519,6 +876,17 @@ section("without the network", async () => {
   check("the list cannot load: said, with what to do, and nothing changes", [/^wide\.csv was not opened: the list of its columns could not be loaded \(.*\)\. Reload the page while online, then open it again\. Nothing changed\.$/.test(said) || said, (await everything(page)) === before], [true, true]);
   check("... other files open", /^Opened plain\.csv/.test(await open(page, asCsv(file({ "Moisture (%)": moisture }), "plain.csv"))) || (await status(page)));
   await context.close();
+
+  const half = await newContext();
+  const other = await go(half);
+  await half.route("**/samples-card.js", (route) => route.abort());
+  check("the table cannot load: the file opens all the same", /^Opened wide\.csv/.test(await open(other, asCsv(WIDE, "wide.csv"), CHOICE)) || (await status(other)));
+  await other.waitForFunction(() => document.getElementById("samples-card").open);
+  check("... where the table would be it says so, with what to do", await other.evaluate(() => [/^The table of the samples and Colour by could not load \(.*\)\. Reload the page while online\.$/.test(document.getElementById("samples-said").textContent) || document.getElementById("samples-said").textContent, document.getElementById("samples-card").open, document.getElementById("samples-card").hidden]), [true, true, false]);
+  check("... the columns are in the CSV files, and can be batches", [(await exported(other, "predictions")).header.slice(-4), await other.evaluate(() => [...document.getElementById("batch-source").options].some((option) => option.value === "samples"))], [["batch", "Protein (%)", "Time", "Temperature (°C)"], true]);
+  await click(other, "study-beer");
+  check("... beer says nothing of it", await other.isVisible("#samples-card"), false);
+  await half.close();
 });
 
 check("there is a section of that name", sections.some(([name]) => name.includes(only)));

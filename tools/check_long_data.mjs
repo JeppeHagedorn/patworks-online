@@ -134,6 +134,10 @@ const SHORT = {
   },
   "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
   "columns-card.js": { children: "the parts of the list, as written there", "column.uses.map((use) => new Option(USES[use], use))": "at most six uses of a column" },
+  "samples-card.js": {
+    children: "the parts of an element: at most 50 lines, or a cell for each of at most 60 columns", parts: "at most eight values, and what the grey is", keys: "at most three",
+    options: "at most 60 columns", // (the list of the columns takes no more)
+  },
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
   "curation.js": {

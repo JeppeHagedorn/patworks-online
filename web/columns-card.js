@@ -10,9 +10,12 @@
 // SHA-256 (keyFor says when it does not). While one of these studies hides its
 // test set, all open hidden (app.js, switchStudy), and a column that holds what
 // is hidden cannot be made one that the page shows (guarded).
+//
+// What the page shows of the columns afterwards comes from here too (columnsOf).
 
-import { columnsToChoose, isMissing, nameAndUnit, sampleColumns } from "./csv.js";
+import { columnsToChoose, freeName, isMissing, nameAndUnit, sampleColumns } from "./csv.js";
 import { baseKeyOf, hexOf, sha256Sync } from "./log-entries.js";
+import { entryLabel, entryText, isMissing as isNone } from "./sample-table.js";
 
 /** More columns beside the spectra than this are refused, as before there was this list. */
 const MOST = 60;
@@ -144,16 +147,24 @@ function keyFor(file, columns, choice, options, hasRecord) {
  * as such before (`labels`: as classes); `unsure`, the columns of
  * numbers that it may be, where no note says it (a study from before the list).
  */
+const pairs = new Map();
+function pairOf(file, columns, base) {
+  if (!pairs.has(base)) {
+    const each = [null, ...columns.map(({ header }) => header)];
+    let pair = null;
+    for (const response of each) for (const classes of each) if (!pair && readKey(file, { response, classes }) === base) pair = { response, classes };
+    pairs.set(base, pair);
+  }
+  return pairs.get(base);
+}
 function guarded(file, columns, hiddenKeys) {
   const keys = hiddenKeys();
   const guard = { hidden: keys.length > 0, sure: new Set(), labels: new Set(), unsure: new Set() };
   if (!guard.hidden) return guard;
   const note = noteOf(file);
   for (const name of note?.references ?? []) guard.sure.add(name);
-  const each = [null, ...columns.map(({ header }) => header)];
   for (const base of new Set(keys.map(baseKeyOf))) {
-    let pair = base === file ? plainOf(file, columns) : null;
-    if (base !== file) for (const response of each) for (const classes of each) if (!pair && readKey(file, { response, classes }) === base) pair = { response, classes };
+    const pair = base === file ? plainOf(file, columns) : pairOf(file, columns, base);
     for (const name of [pair?.response, pair?.classes]) if (name) guard.sure.add(name);
     if (pair?.classes) guard.labels.add(pair.classes);
     for (const column of columns) if (!pair ? holdsNumbers(column) && column.use === "other" : !note && unexplained(column)) guard.unsure.add(column.header);
@@ -200,11 +211,12 @@ const choiceOf = (columns) => {
   return { response: all("reference")[0] ?? null, group: all("batches")[0] ?? null, classes: all("classes")[0] ?? null, samples: all("sample"), other: all("other"), leftOut: [...new Set(all("out"))] };
 };
 
+const noBatch = (header, without) => `${without.length} sample${without.length > 1 ? "s have" : " has"} no ${header} (${some(without)}); every sample needs a batch.`;
 /** Why the page cannot open the file with the uses on screen, or "". */
 function missing(columns, ids) {
   const batches = columns.find(({ now }) => now === "batches");
   const without = batches ? ids.filter((_, i) => isMissing(batches.cells[i])) : [];
-  if (without.length) return `${without.length} sample${without.length > 1 ? "s have" : " has"} no ${batches.header} (${some(without)}); every sample needs a batch.`;
+  if (without.length) return noBatch(batches.header, without);
   if (columns.some(({ now }) => now === "reference" || now === "classes")) return "";
   return columns.some(({ uses }) => uses.includes("reference")) ? "Choose which column holds the reference values." : "No column holds numbers alone, so none can hold the reference values. Choose the column of classes, if there is one.";
 }
@@ -338,7 +350,7 @@ export async function chooseColumns(host) {
           const { dataset, options } = readAs(columns, choice, host.read);
           const why = host.check(dataset);
           if (why) return tell(`${why.charAt(0).toUpperCase()}${why.slice(1)}`);
-          resolve(opened(host, columns, choice, options, dataset, guard));
+          resolve(opened({ ...host, ids }, columns, choice, options, dataset, guard));
         } catch (error) {
           if (!OF_COLUMNS.has(error?.code)) return resolve({ error });
           // (While results are hidden, not in the reader's words: they can hold an entry.)
@@ -368,7 +380,8 @@ function readAs(columns, choice, read) {
 }
 
 /** The answer for the page. */
-function opened({ name, key: file, hasRecord }, columns, choice, options, dataset, guard) {
+function opened(host, columns, choice, options, dataset, guard) {
+  const { name, key: file, hasRecord } = host;
   const { key, plain } = keyFor(file, columns, choice, options, hasRecord);
   const { response, group, classes, samples, other, leftOut } = choice;
   // Written into a saved file (`read`) when a page that asked only for the batches would read the file otherwise, or drop a column.
@@ -378,7 +391,7 @@ function opened({ name, key: file, hasRecord }, columns, choice, options, datase
     group !== null ? `${quoted(group)} the batches` : "",
     classes !== null ? `${quoted(classes)} the classes` : "",
     samples.length ? `sample information: ${headers(samples)}` : "",
-    other.length ? `other reference values, kept and not used yet: ${headers(other)}` : "",
+    other.length ? `other reference values: ${headers(other)}` : "",
     leftOut.length ? `left out: ${headers(leftOut)}` : "",
   ].filter(Boolean);
   return {
@@ -388,7 +401,7 @@ function opened({ name, key: file, hasRecord }, columns, choice, options, datase
     info: {
       ...(options.group !== undefined ? { readOptions: { group: options.group } } : {}), // (what a saved file says of the batches)
       options,
-      columns: { choice, kept, plain },
+      columns: { choice, kept, plain, ...columnsOf(host, columns, choice, options, dataset) },
       ...(key === file ? {} : { recordName: `${name} with ${asWords(choice)}` }),
     },
     keep: () => keepNote(file, { plain, references: [...new Set([response, classes, ...other, ...columns.filter((column) => column.now === "out" && unexplained(column)).map(({ header }) => header), ...(guard.hidden ? (noteOf(file)?.references ?? []) : [])].filter((header) => header !== null))] }),
@@ -396,6 +409,71 @@ function opened({ name, key: file, hasRecord }, columns, choice, options, datase
 }
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const asWords = ({ response, classes }) => listed([...(response !== null ? [`${quoted(response)} as the reference values`] : []), ...(classes !== null ? [`${quoted(classes)} as the classes`] : [])]);
+
+// ---------------------------------------------------------------- the columns in the page
+
+/**
+ * What the page asks of the columns of the study on screen, kept in
+ * study.info.columns beside the choice: functions, so that whether test results
+ * are hidden is read from storage each time (another tab may have hidden them
+ * since). Their entries are in this page's memory only: the choice alone is
+ * saved, and nothing of this is sent to a worker.
+ */
+function columnsOf(host, columns, choice, options, dataset) {
+  const { ids, samples, groups, classes } = dataset;
+  const at = new Map(ids.map((id, i) => [id, i]));
+  const tests = new Set(ids.filter((_, i) => dataset.roles[i] === "test"));
+  // Sample information, batches and classes are in the dataset. The other reference values are read here: from the row of the
+  // same id, or, where a spectrum has its row by the name of its file, by the reader.
+  const rowOf = new Map(host.ids.map((id, row) => [id.normalize("NFC"), row]));
+  const rows = ids.map((id) => rowOf.get(String(id).normalize("NFC")));
+  const byId = rowOf.size === host.ids.length && !rows.includes(undefined);
+  const others = !choice.other.length
+    ? []
+    : byId
+      ? sampleColumns(choice.other.map((name) => ({ name, cells: rows.map((row) => columns.find(({ header }) => header === name).cells[row]) })), null).samples
+      : host.read({ ...options, samples: choice.other, ignore: [...choice.samples, ...choice.leftOut] }).samples.columns;
+  const text = (values) => ({ type: "text", values });
+  // (Both lists stand in the order of the file.)
+  const entries = new Map([...choice.samples.map((name, k) => [name, ["sample", samples.columns[k]]]), ...choice.other.map((name, k) => [name, ["other", others[k]]])]);
+  if (choice.group !== null) entries.set(choice.group, ["batches", text(groups)]);
+  if (choice.classes !== null) entries.set(choice.classes, ["classes", text(classes)]);
+  const all = columns.filter(({ header }) => entries.has(header)).map(({ header }) => ({ header, role: entries.get(header)[0], column: entries.get(header)[1] }));
+
+  /** Every column of the file in use beside the reference values: { header, role, column, hidden }. `hidden`: it holds what is hidden of the rows for which isTest(id) is true. */
+  const list = () => {
+    const guard = guarded(host.key, columns, host.hiddenKeys);
+    const more = new Set(guard.hidden ? host.testIds() : []);
+    return {
+      hidden: guard.hidden,
+      isTest: (id) => tests.has(id) || more.has(id),
+      columns: all.map((one) => ({ ...one, hidden: guard.hidden && (one.role === "other" || one.role === "classes" || guard.sure.has(one.header) || guard.unsure.has(one.header)) })),
+    };
+  };
+  const row = (id) => at.get(id);
+  return {
+    list,
+    row,
+    /** The columns for a CSV file with a line per sample, after those it has: [[header, (id) => entry]]. `batches`: with the column of batches, for a study that uses others. */
+    inFiles(taken, batches) {
+      const names = new Set(taken);
+      return list().columns.filter(({ role, hidden }) => !hidden && role !== "classes" && (role !== "batches" || batches)).map(({ header, column }) => {
+        const name = freeName(header, names);
+        names.add(name);
+        return [name, (id) => entryText(column, row(id))];
+      });
+    },
+    /** The headers of the columns that can give the batches. */
+    forBatches: () => list().columns.filter(({ role, hidden }) => role === "sample" && !hidden).map(({ header }) => header),
+    /** The batches that such a column gives: { labels }, one per row, or { problem }. */
+    batches(header) {
+      const column = list().columns.find((one) => one.header === header && one.role === "sample" && !one.hidden)?.column;
+      if (!column) return { problem: "Choose a column. (While test results are hidden, a column that holds some cannot be used.)" };
+      const without = ids.filter((_, i) => isNone(column.values[i]));
+      return without.length ? { problem: noBatch(header, without) } : { labels: ids.map((_, i) => entryLabel(column, i)) };
+    },
+  };
+}
 
 // ---------------------------------------------------------------- saved files
 

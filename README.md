@@ -4973,8 +4973,23 @@ another can be made. With more than 60 columns the file is refused, as before
 there was this list. *Columns…*, beside the name of the study, shows the list
 again; another choice opens the file again. The generated code names the columns
 (`fromCSV(text, { response: "Moisture (%)", samples: ["Time"] })`), as few as
-make the reader read the file so. *Other reference values* are kept in the choice
-and are not used yet; the code never reads them.
+make the reader read the file so; it never reads *Other reference values*, which
+only the page shows.
+
+**What the columns are used for.** *Samples*, a closed table (in stage 1 Data),
+lists every sample with its set, reference value, batch and the columns of the
+file. A tap on a header sorts by it (numbers by value, times by the moment, text
+in natural order; samples without an entry come last), a second tap the other way
+round, a tap on a line selects its spectrum, and there are 50 lines on a page.
+*Colour by*, above the spectra, colours them and the PCA scores by a column
+instead of the reference values: numbers and times with the same ramp, from the
+least to the largest, a text of up to eight values with the colours and, in the
+scores, the shapes of the classes. A column of more values is listed with the
+reason that it cannot be chosen; a sample without an entry is grey. The other
+plots stay as they are, a PLS-DA model keeps the colours of its classes, and the
+choice is not saved. Sample information can also give the [batches](#in-the-page-batches),
+and the columns are in the [CSV files](#export). A file that leaves nothing to ask
+has none of this.
 
 **A study for each choice of reference values and classes.** The same file with
 Protein instead of Moisture as the reference is another study, with its own logs
@@ -4989,7 +5004,12 @@ hidden with every choice of columns, and the log of the study says so. A column
 that is the reference values or classes of a hidden study, that was given as
 *Other reference values*, or that is a column of numbers left out, cannot then be
 made batches or sample information, which the page shows; the list shows no numbers
-at all. What a column of text says of the results the page cannot know: put it
+at all. While any study of the file hides its test set (with other columns or a
+split chosen in the page, also in another tab), the table *Samples* says *hidden
+(blind)* for the reference value of every test sample and for its entry in such a
+column, and sorts these samples last, in the order of the file; such a column
+gives no colour and no batches, and is in no CSV file. Times, texts and sample
+information are shown. What a column of text says of the results the page cannot know: put it
 under *Classes*, or leave it out.
 
 ### Spectra with gaps
@@ -6153,6 +6173,9 @@ before, and one button, *Set batches…*.
 **Where the batches come from.** Besides a column of the file, the list under
 *Batches* takes them from
 
+- *Column of the file*: a column that was read as sample information (*Files with
+  several columns*). Every sample needs an entry; those without one are named.
+  Numbers are labels as they are written, so lots `1.1` and `1.10` are two.
 - *Table of ids and batches*: a CSV file with an id column (headed as in a
   reference table) and a batch column. Every calibration and test sample must
   be in it once; samples that are not are listed (up to 20), rows of the table
@@ -6268,7 +6291,7 @@ checked against those before. The Monitoring view fits a file with
 whole batches on its saved folds, says when a design splits batches (and refuses
 one without its reason); its charts give every row the same weight.
 
-**Files.** The predictions and the outlier statistics end in a column `batch`,
+**Files.** The predictions and the outlier statistics have a column `batch`,
 and *Export* offers *Batches*: a line per batch and set (columns under
 [Export](#export)).
 
@@ -7410,7 +7433,7 @@ The file (`"schema": "patworks.analysis"`):
 | `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`), or gaps were filled at opening (`gaps`), or the steps are those of a recipe (`recipe`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. A file of a later format than 4 gets a sentence of its own ("was saved by a newer version of this page (format 5). Open it with the page online, so that it updates"), here and in the Monitoring view. |
 | `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"filled-gaps"` spectra whose gaps were filled at opening (`gaps`), `"column-choice"` columns that the person chose (`read`), `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; `settings.model` is then `pls`, `pcr`, `plsda` or the step of the recipe's model, `simca` for one; a file with one and not the other is refused), `"classes"` PLS-DA or another classifier of a recipe, and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
-| `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
+| `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, also for one of the sample information chosen in the page, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
 | `gaps` | From version 4, with `filled-gaps` in `requires`: `filled` (`interpolate`), `count` (points filled), `spectra` (how many had one), `longest` (points in a row) and `ends` (points left out at both ends of the axis, `[0, 2]`). The gaps are filled again when the spectra are opened; a file with another `count`, `spectra` or `ends` is refused, as is one without `gaps` for spectra that were filled. |
 | `read` | From version 4, with `column-choice` in `requires`: what the columns of the file (or of its table) are, by their headers. `response`, `group` and `classes` (null for none), `samples`, `other` and `leftOut` (lists). Written when the reference values or classes had to be named, or a column is kept; not when only the batches were (`batches.readOptions`). It opens only where `response` and `classes` are the same; a file without it only on the study that the page opens without a choice. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `lvKept` (only as `true`: the number in `lv` came from the blind-mode log, not chosen by hand; older pages ignore it), `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
@@ -7458,10 +7481,10 @@ without a unit) and `<axis>` the axis and its unit (`wavelength_nm` for beer).
 
 | File | Columns |
 | --- | --- |
-| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. PLS-DA appends `true_class`, `predicted_class`, `correct` (1 or 0), leaves `predicted`, `residual`, `share` and T²/Q empty, and while blind leaves the test rows' `measured`, `true_class` and `correct` empty; the file name says `-plsda-3lv-`. For a study with batches the last column, after those of PLS-DA, is `batch`. (Outlier statistics, coefficients and Sample diagnostics are not offered for PLS-DA.) |
+| Predictions (also *Download every prediction* under the test table) | `id`, `role`, `source_row`, `fold` (empty unless cross-validated), `measured<unit>`, `predicted<unit>`, `prediction` (`cross-validation`, `new sample` for an excluded row, `external` for a test row), `residual<unit>` (predicted − measured), `share_of_test_sse`, `excluded`, `exclusion_reason`, `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`. The first nine are the columns this file always had. While blind, test `measured`, `residual` and `share` are empty. PLS-DA appends `true_class`, `predicted_class`, `correct` (1 or 0), leaves `predicted`, `residual`, `share` and T²/Q empty, and while blind leaves the test rows' `measured`, `true_class` and `correct` empty; the file name says `-plsda-3lv-`. For a study with batches the next column, after those of PLS-DA, is `batch`. For a file whose columns were chosen ([Files with several columns](#files-with-several-columns)) the last ones are its sample information and other reference values, as the file writes them (with a decimal point) and under its headers (`fold_1` where the page has a `fold`); not the columns that hold hidden test results. (Outlier statistics, coefficients and Sample diagnostics are not offered for PLS-DA.) |
 | Model statistics | `set` (`calibration`, `cross-validation`, and `test` unless blind), `n`, `reference_sd<unit>`, `rmse<unit>`, `bias<unit>`, `sep<unit>`, `r2`, `rpd_name` (`RPDC`, `RPDCV`, `RPDP`), `rpd_sd_over_rmse` (`Inf` for a zero error). Not for PLS-DA. |
 | Compare leaderboard (from *Model checks*) | `rank`, `preprocessing`, `preprocessing_token`, `model`, `components`, `rmsecv`, `rmsec`, `r2cv`, `bias_cv`, `reference_sd`, `rpdcv_sd_over_rmse`, `rule`, `status`, `message`, `unit`. |
-| Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. For a study with batches the last column is `batch`. |
+| Outlier statistics | `id`, `role`, `excluded`, `cohort` (`calibration` for a row of the model, `new` for test and excluded rows, as `fitted.diagnostics` says), `t2`, `t2_limit`, `t2_ratio`, `q`, `q_limit`, `q_ratio`, `dmodx`, `dmodx_limit`, `dmodx_ratio`, `beyond_limit` (T² or Q beyond its limit). The T² limit is the calibration-row one for the model's rows and the new-row one otherwise; Q's is Jackson–Mudholkar. For a study with batches the next column is `batch`, and the columns of the file follow as in the predictions. |
 | Batches (only for a study with batches) | `batch`, `set` (`calibration` or `test`; a batch in both has two lines), `rows` (in the model, or in the test set), `excluded_rows`, `folds` (the folds that hold its rows out, separated by spaces, numbered as in the predictions; empty for the test set), `split_across_folds` (1 or 0, calibration only), `shared_with_calibration` (1 or 0, test only), `error` (`RMSECV` or `RMSEP`), `rmse<unit>`, `bias<unit>` (predicted − measured), at the model's component count. Empty errors: a batch without a row in the model, and the test batches while blind. PLS-DA has `correct` (rows whose class is predicted right) in place of the last three. |
 | Sample diagnostics | `id`, `role`, `excluded`, `cohort` (as in Outlier statistics), `components` (those the diagnostics use: the model's stable ones), `leverage`, `studentized_residual`, `studentized_limit` (2), `studentized_beyond` (its absolute value above the limit), `cooks_distance`, `cooks_limit` (4/N), `cooks_beyond` (the three Cook columns are empty for test and excluded rows), `t2`, `t2_limit`, `t2_beyond`, `q`, `q_limit`, `q_beyond`, `dmodx`, `dmodx_limit`, `dmodx_beyond`, `triage` (PATworks' archetype: `inlier`, `good-leverage`, `spectral-residual`, `influential-assay-suspect`, `not-assessed`). The Sample diagnostics card's numbers (computed when the card is opened or the file is first asked for: tap *Sample diagnostics* again once they are ready). While blind, test `studentized_residual`, `studentized_beyond` and `triage` are empty (the references were not used). A row the preprocessing could not score is empty after `components`. |
 | Coefficients and VIP | `<axis>`, `source_column` (1-based column of the study's spectra), `coefficient` (applies to the preprocessed spectra), `vip` (over the model's components), `vip_above_1`, `intercept` (the same on every row). One row per variable that reaches the model. VIP is a PLS measure: for PCR both VIP columns are empty. |
@@ -8114,9 +8137,13 @@ node tools/check_glucose.mjs
   with `--view=stages`), that the study has the numbers of the same file without
   the other columns, its code, the key and the log of each choice, the studies
   of earlier versions, instrument files with a table and a gap, saved files (also
-  given to the page before the list), use without the network, and a list that
-  cannot load. The test results of a hidden set are marked, and looked for in the
-  page, its storage, the code and the saved file with every choice of columns.
+  given to the page before the list), use without the network, and a list or a
+  table that cannot load. Then what the columns are used for: every entry of the
+  table *Samples* on the line of its sample, its order and pages; the colours in
+  the plots and what the page says of them; batches from a column; the CSV files.
+  The test results of a hidden set are marked, and looked for in the
+  page, its storage, the code, the CSV files and the saved file with every choice of
+  columns, also when another tab hides them, and during a press.
   That the page takes a file for what the readers take it for, `check_samples.mjs`
   tests on 1500 tables drawn at random.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in

@@ -253,6 +253,9 @@ const extractColour = (set, index, theme) => {
   const value = extractOf(set, index);
   return Number.isFinite(value) ? rampColor(extractFraction(value), theme.dark) : theme.ink2;
 };
+// The spectra and the scores are coloured by the column chosen under Colour by, if there is one (samples-card.js); all else by the outcome.
+const plotColour = (set, index, theme) => samplesCard?.colour(set, index, theme) ?? extractColour(set, index, theme);
+const plotName = () => samplesCard?.by() ?? info().responseName;
 // Stored state is kept per study: beer keeps the keys it always had.
 const storeKey = (kind) => `patworks-online:${study.info.key}:${kind}`;
 const visibleSets = () => (state.showTest ? ["cal", "test"] : ["cal"]);
@@ -575,6 +578,7 @@ function updateSelection() {
     reasonFor = selectedKey;
   }
   diagnosticsCard?.selectionChanged();
+  samplesCard?.selected();
   const bar = $("selection-text").parentElement;
   bar.classList.toggle("active", Boolean(item));
   $("selection-clear").hidden = !item;
@@ -1467,7 +1471,7 @@ function batchLine(batch = result?.request?.batch, given = shownBatches()) {
   if (batch.kind === "batches" && !isClassifier(displayed().model)) parts.push(batch.whole ? "New batches are harder than new rows of known ones, so this error is usually the larger." : "");
   if (batch.shared) parts.push(`${capital(sharedNote(batch))}.`);
   for (const { batches, classes } of batch.missing) parts.push(`Without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")}, no training row is of class ${listed(classes.map((name) => `"${name}"`))}: that fold cannot predict it.`);
-  if (given?.byId) parts.push(`These batches come from ${given.saved ? "a saved analysis" : sourceWords(given)}, not from ${info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
+  if (given?.byId) parts.push(`These batches come from ${given.saved ? "a saved analysis" : sourceWords(given)}, not from ${given.source.kind === "column" && !given.saved ? "that read as the batches" : info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
   parts.push(...(given?.spelling ?? []));
   return parts.filter(Boolean).join(" ");
 }
@@ -1570,6 +1574,7 @@ function bindBatchControls() {
 
 // Where a person can take batches from, beside a column of the file (batch-card.js attachBatchPanel).
 const GIVEN_BATCHES = new Map([
+  ["samples", "Column of the file…"],
   ["table", "Table of ids and batches…"],
   ["pattern", "Pattern in the sample ids…"],
   ["runs", "Runs of rows…"],
@@ -1584,7 +1589,7 @@ function sourceWords({ source, name }) {
   if (kind === "pattern") return `the pattern ${pattern} in the sample ids`;
   if (kind === "table") return `the table ${file} (column "${name}")`;
   if (kind === "runs") return `runs of ${every ?? `${lengths.slice(0, 5).join(", ")}${lengths.length > 5 ? ", …" : ""}`} rows`;
-  return "a saved analysis";
+  return kind === "column" ? `the column "${source.column}"` : "a saved analysis";
 }
 
 /** The choices under Batches: the file's column, the batches given in its place, none, and the ways to give others. */
@@ -1593,7 +1598,7 @@ function syncBatchSource() {
   const batches = info().batches ?? null;
   const own = batches?.byId ? batches.read.batches : batches;
   const given = () => {
-    const words = clipped(batches.source.kind === "column" ? batches.name : sourceWords(batches).replace(/^the /, ""), 60);
+    const words = clipped(batches.saved && batches.source.kind === "column" ? batches.name : sourceWords(batches).replace(/^the /, ""), 60);
     return batches.saved ? `From the saved analysis (${words})` : capital(words);
   };
   const choices = [
@@ -1602,7 +1607,7 @@ function syncBatchSource() {
     // A file's own column is set aside and still counts; without one, the batches given are taken away.
     ...(own || (batches && state.batchSource === "none") ? [["none", "No batches"]] : []),
     ...(own ? [] : [["read", batches && state.batchSource === "none" ? "As in the file: none" : "No batches"]]),
-    ...[...GIVEN_BATCHES].filter(([kind]) => kind !== "runs" || !info().plan),
+    ...[...GIVEN_BATCHES].filter(([kind]) => (kind === "runs" ? !info().plan : kind !== "samples" || info().columns?.choice.samples.length)),
   ];
   if (JSON.stringify(choices) !== JSON.stringify([...select.options].map((option) => [option.value, option.text]))) select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
   select.value = GIVEN_BATCHES.has(batchPanelKind) ? batchPanelKind : !batches ? "read" : state.batchSource === "none" ? "none" : batches.byId ? "given" : "column";
@@ -1613,7 +1618,7 @@ async function openBatchPanel(kind) {
   const { key } = info();
   syncBatchControls();
   try {
-    batchPanel ??= (await import("./batch-card.js")).attachBatchPanel({ propose: proposedBatches, apply: applyBatches, suggest: () => suggestPattern(splitBase().dataset.ids), readTable: readBatchFile, close: cancelBatchPanel });
+    batchPanel ??= (await import("./batch-card.js")).attachBatchPanel({ propose: proposedBatches, apply: applyBatches, suggest: () => suggestPattern(splitBase().dataset.ids), readTable: readBatchFile, columns: () => info().columns.forBatches(), close: cancelBatchPanel });
   } catch (error) {
     if (batchPanelKind !== kind || info().key !== key) return;
     closeBatchPanel();
@@ -1677,6 +1682,12 @@ function proposedBatches(kind, given) {
       labels = batchesFromRuns(sourceRows, given);
       const lengths = given.trim().split(/[\s,;]+/).map(Number);
       source = { kind, ...(lengths.length === 1 ? { every: lengths[0] } : { lengths }) };
+    } else if (kind === "samples") {
+      const found = info().columns.batches(given);
+      if (found.problem) return found;
+      ({ labels } = found); // (in the order of the file, as `ids`)
+      name = given.slice(0, 200);
+      source = { kind: "column", column: given };
     } else {
       const { table, file, note } = given;
       const found = batchesFromTable(ids, table);
@@ -1713,7 +1724,7 @@ function proposedBatches(kind, given) {
   const first = all.sizes.slice(0, 6).map(([label, size]) => `${clipped(label, 40)} (${size})`).join(", ");
   return {
     next: { labels: byId, source, name },
-    text: `${kind === "table" ? `Column "${name}": ` : ""}${batchCount(all.count)} in the ${all.rows} ${nouns}, ${each}: ${first}${all.count > 6 ? ` and ${all.count - 6} more` : ""}.`,
+    text: `${kind === "table" || kind === "samples" ? `Column "${name}": ` : ""}${batchCount(all.count)} in the ${all.rows} ${nouns}, ${each}: ${first}${all.count > 6 ? ` and ${all.count - 6} more` : ""}.`,
     notes,
   };
 }
@@ -1821,6 +1832,24 @@ function batchCardData() {
   };
 }
 
+let samplesCard = null; // the table Samples and Colour by, once a study has columns (samples-card.js)
+let samplesLoading = null;
+function updateSamples() {
+  if (samplesCard) return samplesCard.update();
+  if (!info().columns) return;
+  $("samples-card").hidden = false;
+  samplesLoading ??= import("./samples-card.js")
+    .then(({ attachSamples }) => {
+      samplesCard = attachSamples({ info, state: () => state, rows: () => result && shownStudy().study, classMode, hidden: testHidden, isExcluded, select, redraw: update });
+      whenReleased(update);
+    })
+    .catch((error) => {
+      $("samples-said").textContent = `The table of the samples and Colour by could not load (${error?.message ?? error}). Reload the page while online.`;
+      whenReleased(() => ($("samples-card").open = true));
+    })
+    .finally(() => (samplesLoading = null));
+}
+
 let batchCard = null;
 let batchCardLoading = null;
 /** Bring the Batches card up to date; its module is loaded with the first study that has batches. */
@@ -1839,12 +1868,13 @@ function updateBatchCard() {
     .finally(() => (batchCardLoading = null));
 }
 
-/** The batch of every row of allRows() as a last column, in a study with batches. */
+/** The batch of every row of allRows() after its cells, in a study with batches; then what the file says of the sample (columns-card.js: nothing that is hidden). */
 function withBatches(header, rows) {
   const { batch } = displayed();
-  if (!batch) return [header, rows];
   const of = shownStudy().study;
-  return [[...header, "batch"], allRows().map(([set, i], k) => [...rows[k], csvCell(of[set].groups[i])])];
+  const first = batch ? [...header, "batch"] : header;
+  const columns = info().columns?.inFiles(first, shownBatches()?.byId) ?? [];
+  return [[...first, ...columns.map(([name]) => csvCell(name))], allRows().map(([set, i], k) => [...rows[k], ...(batch ? [csvCell(of[set].groups[i])] : []), ...columns.map(([, entry]) => csvCell(entry(idOf(set, i))))])];
 }
 
 /** One row per batch and set: its rows and folds, its error at the count in use, and what the split does to it. */
@@ -1898,7 +1928,9 @@ async function readWithBatches(read, file) {
     const chosen = await chooseColumns({
       ...file, read, check: unfit, now: file.again && { choice: info().columns?.choice },
       hasRecord: (key) => studyRecords.has(key) || Boolean(readRecord(key)),
-      hiddenKeys: () => [...hiddenReadings(file.key), file.key, activeSplit(file.key)?.key].filter((key) => key && recordHidden(key)),
+      hiddenKeys: () => hiddenKeysOf(file.key),
+      // The test rows of splits chosen in the page, beside those of the file.
+      testIds: () => [...study.test.ids, ...hiddenKeysOf(file.key).filter(isSplitKey).flatMap((key) => splitEntriesOf(key).flatMap((entry) => entry.split.testIds))],
     });
     if (file.again && (!chosen || chosen.cancelled || chosen.same)) return { why: "the columns are used as before. Nothing changed." };
     return chosen?.cancelled ? { why: "no columns were chosen. Nothing changed." } : (chosen ?? { error });
@@ -4339,8 +4371,8 @@ function update() {
     recipeViews?.show();
     return;
   }
-  $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by ${info().responseName}`);
-  $("chart-scores").setAttribute("aria-label", `PCA score plot, coloured by ${info().responseName}`);
+  $("chart-spectra").setAttribute("aria-label", `Spectra of the calibration${hasTest() ? " and test" : ""} ${info().nouns}, coloured by ${plotName()}`);
+  $("chart-scores").setAttribute("aria-label", `PCA score plot, coloured by ${plotName()}`);
 
   $("tile-lv").textContent = isRecipeModel(pls.model) ? (RECIPE_MODELS[pls.model].short ?? MODEL_NAMES[pls.model]) : String(lv);
   $("tile-lv-note").textContent = isRecipeModel(pls.model) ? recipeTileNote(shown) :
@@ -4448,7 +4480,7 @@ const curveTitle = (many) => `Choosing the ${many}`;
 const curveHint = (many, unit) => `Click a point to use that many ${many}.${unit ? ` Errors with ${{ batch: "every batch equal", row: "every row equal", mean: "the mean of the batches' errors" }[unit]}.` : ""}`;
 const predictedHint = (count, excluded) => `${capital(count)}. Each calibration ${info().noun} is predicted by a model that did not see it.${excluded ? ` Excluded ${info().nouns} (hollow, grey) are predicted as new samples.` : ""}`;
 const residualHint = (count, hidden) => `Predicted minus measured, ${count}; calibration ${info().nouns} from the models that did not see them.${hidden ? ` Test ${info().nouns} are hidden (blind).` : ` Tap a point to select that ${info().noun}.`}`;
-const pcaHint = (share, spectra) => `Coloured by ${classMode() ? `true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}` : info().responseName}. These two components hold ${share.toFixed(1)} % of the variance of the ${spectra}.`;
+const pcaHint = (share, spectra) => `Coloured by ${classMode() ? `true class${hasTest() && testHidden() ? " (test hidden: grey)" : ""}` : plotName()}. These two components hold ${share.toFixed(1)} % of the variance of the ${spectra}.`;
 const shareHint = (count, [first, second], share, bias) =>
   `${capital(count)}. ${first}${second ? ` and ${second}` : ""} carr${second ? "y" : "ies"} ` + `${(100 * share).toFixed(1)} % of the squared test error, while the mean residual (bias) is ${bias}. Tap a ${info().noun} to see its spectrum.`;
 const blindShareHint = () => `Blind: which test ${info().nouns} drive the error is hidden until you lock the model.`;
@@ -4524,6 +4556,7 @@ function finishUpdate() {
   modelChecks?.refresh();
   splitShown();
   updateBatchCard();
+  updateSamples();
   transferCard?.refresh();
   recipeCard?.refresh();
   stages?.refresh();
@@ -5003,7 +5036,7 @@ function drawSpectra(ctx, chart) {
     ctx.setLineDash(set === "test" ? [5, 3] : []);
     for (let i = 0; i < count; i++) {
       if (isExcluded(set, i)) continue;
-      ctx.strokeStyle = extractColour(set, i, theme);
+      ctx.strokeStyle = plotColour(set, i, theme);
       strokeSpectrum(ctx, chart, source, set, i);
     }
   }
@@ -5100,6 +5133,7 @@ function hoverSpectra(position, chart) {
   const gap = gapsOfSpectrum(best.set, best.index).some(([first, last]) => column >= first && column <= last);
   showTip(position, beerName(best.set, best.index), [
     [outcomeName(), extractText(best.set, best.index)],
+    ...(samplesCard?.tip(best) ?? []),
     state.view === "model" && result.features ? ["Feature", variableName(column)] : [capital(info().axisName), axisValue(source.axis[column])],
     [shownSignal(), !gap ? value.toFixed(4) : fillsGaps(templateFor(result.pls.numComponents)) ? "gap (filled by the model's first step)" : `gap (filled with ${value.toFixed(4)})`],
     ...excludedRows(best),
@@ -5384,10 +5418,11 @@ function drawScores(ctx, chart) {
   const points = scorePoints();
   // PLS-DA: by class, in colour and shape (classify.js).
   if (classMode()) return classView.drawClassPoints(ctx, chart, points);
-  drawCalibrationPoints(ctx, chart, points, 4.5, (i) => extractColour("cal", i, theme));
+  if (samplesCard?.drawPoints(ctx, chart, points)) return;
+  drawCalibrationPoints(ctx, chart, points, 4.5, (i) => plotColour("cal", i, theme));
   if (state.showTest) {
     const { x, y } = points.test;
-    for (let i = 0; i < x.length; i++) marker(ctx, "diamond", chart.sx(x[i]), chart.sy(y[i]), 4.5, extractColour("test", i, theme), theme.surface);
+    for (let i = 0; i < x.length; i++) marker(ctx, "diamond", chart.sx(x[i]), chart.sy(y[i]), 4.5, plotColour("test", i, theme), theme.surface);
   }
 }
 
@@ -5399,6 +5434,7 @@ function hoverScores(position, chart) {
   const q = best.set === "cal" ? result.pca.calQ : result.pca.testQ;
   showTip(position, beerName(best.set, best.index), [
     [outcomeName(), extractText(best.set, best.index)],
+    ...(samplesCard?.tip(best) ?? []),
     [`PC${state.pcX}`, points[best.set].x[best.index].toPrecision(4)],
     [`PC${state.pcY}`, points[best.set].y[best.index].toPrecision(4)],
     [`Hotelling T² (${result.pca.numComponents} PCs)`, t2[best.index].toFixed(2)],
@@ -6104,7 +6140,7 @@ function setStudyText() {
   $("tile-rmsep-note").textContent = nTest ? `${unitPrefix}${nTest} test ${i.nouns}` : "no test set";
   $("ramp-unit").textContent = i.unit;
   $("share-title").textContent = `Which test ${i.nouns} drive the error`;
-  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits${batches ? ", batch" : ""}, at full precision (as Export: Predictions).`;
+  $("csv-hint").textContent = `All ${n} ${i.nouns}: id, role, source row, fold, measured, predicted, residual, share of the squared test error, whether excluded and why, T² and Q with their limits${batches ? ", batch" : ""}${i.columns ? ", the columns of the file" : ""}, at full precision (as Export: Predictions).`;
   $("export-batches").hidden = !batches;
   for (const button of document.querySelectorAll(".beer-only")) button.hidden = !i.bundled;
   const full = $("preset-full");
@@ -6133,6 +6169,8 @@ function setStudyText() {
   $("show-test-label").hidden = !nTest;
   $("study-beer").hidden = i.bundled;
   $("columns-change").hidden = !i.chooseAgain;
+  if (!i.columns) $("samples-card").hidden = true;
+  samplesCard?.update();
   $("footer").firstElementChild.hidden = !i.bundled;
 }
 
@@ -7173,6 +7211,9 @@ function otherReadings(key) {
 }
 /** Those of them whose test set is hidden, or that of the split in use for them (then by its key). */
 const hiddenReadings = (key) => otherReadings(key).flatMap((other) => [other, activeSplit(other)?.key]).filter((other) => other && recordHidden(other));
+/** The studies of a file, with its own roles or a split, that hide their test set: from storage as it is now, whether or not a storage event has come. */
+const hiddenKeysOf = (file) =>
+  [file, ...otherReadings(file)].flatMap((key) => [key, activeSplit(key, { fresh: true })?.key]).concat(fileKeyOf(info().key) === file ? info().key : []).filter((key) => key && (readRecord(key, { fresh: true }), recordHidden(key)));
 /**
  * Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record; and
  * unless it was locked here, also while it is with other columns chosen: it opens hidden then (switchStudy).
