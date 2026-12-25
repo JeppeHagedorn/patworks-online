@@ -4704,9 +4704,19 @@ every method of the engine: type what you want to remove, find or test, or a
 name, or choose a stage. An entry says what a method is for, when to use it and
 when not, its options with their defaults, and how it was checked. *Put in
 Script* writes its example into the Script cell, where *Run* runs it; one of
-your own that was there is kept, as above. A method with a control on the page
-says so. What PATworks has and this page has not is found too, with its status.
-The drawer (`web/library.js`) loads with the first press, and works offline.
+your own that was there is kept, as above. What PATworks has and this page has
+not is found too, with its status. The drawer (`web/library.js`) loads with the
+first press, and works offline.
+
+A method with a control, a plot or a number on the page has *Show it on the page*:
+the drawer closes, and the place comes on screen (in stages with its stage; a closed
+panel is opened) and is outlined for two seconds. It changes no setting and starts
+nothing. The button is grey, with the reason, while the place cannot be there: the
+checks of PLS models with PLS-DA on screen, for example. Where something else comes
+first, the button leads to that and says so: to *Open recipe…* while no recipe is
+open, to *Set batches…* for spectra without batches. Three methods are on the
+Monitoring page; their button is a link to the card there. As with every link to that
+page, what is not saved here can be lost: save the analysis first.
 
 ## Your own spectra (CSV)
 

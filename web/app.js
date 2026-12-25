@@ -2292,7 +2292,7 @@ async function openLibrary(at, from) {
   try {
     // (A module that did not load is not asked for again under the same address.)
     library ??= await (libraryTries++ ? import(`./library.js?${libraryTries}`) : import("./library.js"));
-    await library.open({ screen: exampleScreen, putScript, bringUp, testHidden }, at, from);
+    await library.open({ screen: exampleScreen, putScript, bringUp, goTo: (stage, then) => stages.go(stage, then), testHidden }, at, from);
     if (status.textContent === lost) status.textContent = "";
   } catch {
     whenReleased(() => (status.textContent = lost));

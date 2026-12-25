@@ -12,6 +12,8 @@
 //     screen, and on built-in data with the reason where it cannot: every
 //     example on every kind of study, in Node, and some in the Script cell.
 //     The setup gives no reference value and no class of a test sample;
+//   - Show it on the page: every place, in what is on screen, or why it cannot
+//     be shown;
 //   - the Library's drawer, on an iPad and on a phone: its place, the search
 //     over an open keyboard, every entry, hidden results, files that do not
 //     come, no network; an example from it to the cell, run there. All of them
@@ -465,7 +467,7 @@ const drawerFaults = (page) =>
     if (innerWidth - right || width !== Math.min(440, innerWidth) || height !== innerHeight || left < 0) faults.push(`it stands at ${left} to ${right}, ${height} high`);
     if (document.documentElement.scrollWidth > innerWidth) faults.push("the page is wider than the window");
     for (const part of box.querySelectorAll(".body, .top, .foot, pre, .rows, dl")) if (part.scrollWidth > part.clientWidth + 1 && part.checkVisibility()) faults.push(`${part.className || part.localName} is ${part.scrollWidth} wide in ${part.clientWidth}`);
-    for (const part of box.querySelectorAll("button, summary, input")) {
+    for (const part of box.querySelectorAll("a, button, summary, input")) {
       const its = part.getBoundingClientRect();
       if (part.checkVisibility() && (its.height < 44 || its.width < 44)) faults.push(`${part.textContent || part.localName}: ${its.width} x ${its.height}`);
     }
@@ -584,6 +586,140 @@ section("the drawer", async () => {
   }
 });
 
+// ---------------------------------------------------------------- Show it on the page
+/** What is on screen when a place is asked for. */
+const PLACES = {
+  "beer": {},
+  "beer, PLS-DA": { query: "/?from=1100&to=1328&model=plsda&classes=cut:10.6,11.5" },
+  "beer, blind": { query: "/?from=1100&to=1328&blind=1", few: true },
+  "beer, LS-SVM of a recipe": { act: (page) => openRecipe(page, [pw.snv(), pw.lssvm()]), few: true },
+  "own spectra without batches": { file: () => made({ rows: 40, cols: 60 }), few: true },
+  "own spectra with batches": { file: () => made({ rows: 30, batches: 6, test: 5 }), few: true },
+};
+/** The entries of one place are led there alike: one for each, and PLS-DA, which can lead to its classes first. */
+const onePerPlace = () => everyEntry().filter(({ n, at }, k, all) => at && (n === "PLSDA" || all.findIndex((other) => other.at === at) === k));
+/** What stands in for a place that is not there yet: [its id, what is shown instead]. */
+const BEFORE = { "recipe-card": "recipe-open", "batch-controls": "batch-offer", "transfer-interpolate": "transfer-open", model: "class-source" };
+section("show it on the page", async () => {
+  for (const viewport of SIZES) {
+    for (const [name, { query = "/", file, act, few = false }] of Object.entries(PLACES)) {
+      if (few && viewport !== SIZES[1]) continue;
+      const context = await newContext({ viewport });
+      const page = await go(context, query);
+      if (file) await open(page, [{ name: "study.csv", buffer: Buffer.from(file()) }]);
+      await act?.(page);
+      const at = `${viewport.width}x${viewport.height}, ${name}`;
+      const wrong = [];
+      let [shown, grey] = [0, 0];
+      for (const entry of onePerPlace().filter(({ at: place }) => !place.startsWith("monitor.html"))) {
+        // Can the place be seen at all: in one page with every panel open? (Found without the code under test.)
+        const there = await page.evaluate((id) => {
+          const root = document.documentElement;
+          const [view, stage] = [root.dataset.view, root.dataset.stage];
+          const closed = [...document.querySelectorAll("details:not([open])")];
+          delete root.dataset.view;
+          delete root.dataset.stage;
+          for (const panel of closed) panel.open = true;
+          const place = document.getElementById(id);
+          const seen = Boolean(place?.checkVisibility()) && !place.querySelector(":scope > .no-view-why");
+          for (const panel of closed) panel.open = false;
+          if (view) Object.assign(root.dataset, { view, stage });
+          return seen;
+        }, entry.at);
+        const { button, off, said } = await page.evaluate(async (id) => {
+          await globalThis.patworksPage.openLibrary({ id });
+          const foot = document.querySelector("#library .foot");
+          return { button: foot.querySelector("button").textContent, off: foot.querySelector("button").disabled, said: foot.querySelector("p").textContent };
+        }, entry.n);
+        if (button !== "Show it on the page") wrong.push(`${entry.n}: ${button}`);
+        if (off) {
+          grey++;
+          if (there || !said) wrong.push(`${entry.n}: grey (${said}), and its place ${there ? "can" : "cannot"} be seen`);
+          await page.keyboard.press("Escape");
+          continue;
+        }
+        shown++;
+        const first = entry.n === "PLSDA" ? !(await page.locator("#model option[value=plsda]").count()) : !there && entry.at !== "split-card";
+        if (first !== Boolean(said)) wrong.push(`${entry.n}: is something else shown first? ${said}`);
+        await drawer(page).getByRole("button", { name: "Show it on the page" }).tap();
+        // (`room`: how far down a place that is longer than the window may begin.)
+        const see = (room = 40) =>
+          page.evaluate(([id, room]) => {
+            const boxes = [...document.querySelectorAll(".shown-place")];
+            const [box, element, focus] = [boxes[0], document.getElementById(id), document.activeElement];
+            const { top, bottom } = box?.getBoundingClientRect() ?? {};
+            if (!element) return { faults: ["nothing stands in for a place that is not there"] };
+            // (What stands over the page at its edges in stages: the header, or the list when the window is held upright, and the bar at the bottom.)
+            const [bar, list] = ["model-bar", "stage-nav"].map((part) => document.getElementById(part)).map((part) => (part?.checkVisibility() ? part.getBoundingClientRect() : null));
+            const upper = !list || document.querySelector(".masthead").contains(box) ? 0 : list.width > innerWidth / 2 ? list.bottom : list.top;
+            const lower = bar ? bar.top : innerHeight;
+            const faults = [];
+            if (boxes.length !== 1) faults.push(`${boxes.length} places are outlined`);
+            else {
+              if (!box.contains(element) && !element.labels?.[0]?.isSameNode(box)) faults.push("it is not what is outlined");
+              if (!box.checkVisibility()) faults.push("it is hidden");
+              if (top < upper || top > lower - 40 || (bottom > lower && top > upper + room)) faults.push(`it is out of sight: ${top} to ${bottom} between ${upper} and ${lower}`);
+              if (!box.contains(focus) && focus !== element) faults.push(`the keyboard is on ${focus.localName}#${focus.id}`);
+            }
+            if (focus.matches("input:not([type=file], [type=checkbox]), textarea")) faults.push("a tablet would open its keyboard");
+            if (document.getElementById("library").open) faults.push("the drawer is open");
+            if (document.documentElement.scrollWidth > innerWidth) faults.push("the page is wider than the window");
+            return { faults };
+          }, [first ? BEFORE[entry.at] : entry.at, room]);
+        await page.waitForFunction(() => document.querySelector(".shown-place"), null, { timeout: 5000 }).catch(() => {});
+        for (const fault of (await see()).faults) wrong.push(`${entry.n}: ${fault}`);
+        // Also with what its panel has loaded by then: it can have become longer than the window.
+        if (entry.at.startsWith("check-") || entry.at.endsWith("-panel") || entry.at.endsWith("-card")) {
+          await page.waitForTimeout(500);
+          for (const fault of (await see(viewport.height / 3)).faults) wrong.push(`${entry.n}, half a second later: ${fault}`);
+        }
+      }
+      check(`${at}: every place comes on screen, outlined and with the keyboard, or is grey with the reason (${shown} shown, ${grey} grey)`, wrong, []);
+      await context.close();
+    }
+  }
+
+  // The outline, its end, and Back in stages; an example beside it; the words of a grey button; the other page.
+  for (const viewport of [...SIZES, { width: 390, height: 844 }]) {
+    const at = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    const page = await go(context);
+    const all = everyEntry();
+    const from = await page.evaluate(() => [location.hash, scrollY]);
+    await openDrawer(page);
+    await toEntry(page, all.find(({ n }) => n === "permutationTest"));
+    check(`${at}: an entry with a place and an example has both, the place first and in blue`, [await page.$$eval("#library .foot button", (buttons) => buttons.map((one) => [one.textContent, one.className])), await drawerFaults(page)], [[["Show it on the page", "primary"], ["Put in Script", ""], ["Copy", ""]], []]);
+    await drawer(page).getByRole("button", { name: "Show it on the page" }).tap();
+    await page.waitForSelector(".shown-place");
+    await page.waitForTimeout(500); // (the panel fills, and what stands above the place with it)
+    const place = () => page.evaluate(() => [scrollY, document.getElementById("check-perm").getBoundingClientRect().top]);
+    const stood = [await page.locator(".shown-place").count(), ...(await place())];
+    await page.waitForFunction(() => !document.querySelector(".shown-place"), null, { timeout: 4000 });
+    check(`${at}: the outline goes by itself, and nothing moves with it`, [1, ...(await place())], stood);
+    if (await page.evaluate(() => document.documentElement.dataset.view === "stages")) {
+      await page.goBack();
+      await page.waitForFunction((hash) => location.hash === hash && document.documentElement.dataset.stage === hash.slice(7), from[0]);
+      check(`${at}: Back returns to the stage one came from`, await page.evaluate(() => [location.hash, scrollY]), from);
+    }
+    await openDrawer(page);
+    await toEntry(page, all.find(({ at: its }) => its === "class-report-cv"));
+    const grey = page.locator("#library .foot");
+    const where = (await page.evaluate(() => document.documentElement.dataset.view)) === "stages" ? " in stage 6 Model" : "";
+    check(`${at}: without classes the place of their report is grey, and says how it comes`, [await grey.locator("button").isDisabled(), await grey.locator("p").textContent()], [true, `This comes with a model of classes. Choose the classes under Classes${where}.`]);
+
+    // On the Monitoring page: a link, with what leaving costs; the card is on top there, outlined; and back.
+    await toEntry(page, all.find(({ at: its }) => its === "monitor.html#chart-card"));
+    const link = drawer(page).getByRole("link", { name: "Show it in Monitoring" });
+    check(`${at}: a place on the Monitoring page is a link, and says what leaving costs`, [(await link.boundingBox()).height >= 44, await grey.locator("p").textContent(), await drawerFaults(page)], [true, "What you have not saved here can be lost when you leave this page.", []]);
+    await link.tap();
+    await page.waitForFunction(() => document.getElementById("chart-card") && document.readyState === "complete");
+    await page.waitForFunction(() => Math.abs(document.getElementById("chart-card").getBoundingClientRect().top - 12) < 60, null, { timeout: 10000 }).catch(() => {});
+    const card = await page.evaluate(() => [Math.abs(document.getElementById("chart-card").getBoundingClientRect().top - 12) < 60, getComputedStyle(document.getElementById("chart-card")).animationName, innerWidth < 768 || document.documentElement.scrollWidth <= innerWidth]); // (that page is wider than a phone)
+    check(`${at}: ... to its card, on top of the window and outlined`, card, [true, "shown-place", true]);
+    await context.close();
+  }
+});
+
 /** What no text of an entry may have: a value that is not there, two full stops, an address of the page. */
 const ODD = /undefined|\[object|(?<!\.)\.\.(?!\.)|(?:html|js)#| ,|“”/;
 section("the entries", async () => {
@@ -600,12 +736,13 @@ section("the entries", async () => {
       if (all[0].n === n) await page.waitForFunction(() => !document.querySelector("#library .hint"));
       await page.evaluate(() => document.querySelectorAll("#library details").forEach((part) => (part.open = true)));
       const entry = all.find((one) => one.n === n);
-      const { text, buttons } = await page.evaluate(() => ({ text: document.querySelector("#library h2").parentElement.innerText, buttons: [...document.querySelectorAll("#library .foot button")].filter((one) => one.checkVisibility()).map((one) => one.textContent) }));
+      const { text, buttons } = await page.evaluate(() => ({ text: document.querySelector("#library h2").parentElement.innerText, buttons: [...document.querySelectorAll("#library .foot :is(a, button)")].filter((one) => one.checkVisibility()).map((one) => one.textContent) }));
       for (const fault of await drawerFaults(page)) wrong.push(`${n}: ${fault}`);
       const own = text.split("The script")[0];
       if (ODD.test(own)) wrong.push(`${n}: ${own.slice(Math.max(0, own.search(ODD) - 60), own.search(ODD) + 40)}`);
-      if (JSON.stringify(buttons) !== JSON.stringify(entry.c ? ["Put in Script", "Copy"] : [])) wrong.push(`${n}: its buttons are ${buttons}`);
-      if (Boolean(entry.at) !== text.includes("It has a control on the page.")) wrong.push(`${n}: whether it has a control on the page`);
+      const place = !entry.at ? [] : entry.at.startsWith("monitor.html") ? ["Show it in Monitoring"] : ["Show it on the page"];
+      if (JSON.stringify(buttons) !== JSON.stringify([...place, ...(entry.c ? ["Put in Script", "Copy"] : [])])) wrong.push(`${n}: its buttons are ${buttons}`);
+      if ((place[0] === "Show it on the page") !== / On the page: “[^“”\n]{3,80}”\./.test(text)) wrong.push(`${n}: what the page calls its place`);
       for (const part of [entry.p, entry.w, entry.x, ...(entry.o ?? []).map(({ n: name }) => name)]) if (part && !text.includes(part)) wrong.push(`${n}: ${part} is not there`);
       await page.evaluate(() => [...document.querySelectorAll("#library button")].find((one) => one.textContent === "Back to the list").click());
     }

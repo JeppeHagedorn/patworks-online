@@ -54,3 +54,8 @@
   .mon-card input[type="number"] { --digits: 5; }
 }
 @supports not (field-sizing: content) { .mon-card input[type="number"] { --digits: 10; } } /* (see style.css) */
+
+/* A card that a link of the Library leads to (monitor.html#blend-card): outlined for two seconds, as library.css does on the other page. */
+.mon-card { scroll-margin: 12px; }
+.mon-card:target { animation: shown-place 2s step-end; }
+@keyframes shown-place { from { outline: 3px solid var(--accent); outline-offset: 2px; } to { outline: 3px solid transparent; outline-offset: 2px; } }

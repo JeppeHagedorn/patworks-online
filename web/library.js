@@ -11,7 +11,7 @@
 
 import { OUTDATED } from "./curation.js";
 import { exampleSetup } from "./example-setup.js";
-import { outdated } from "./page-state.js";
+import { outdated, placeOf } from "./page-state.js";
 import { whenReleased } from "./press.js";
 
 /** The stages of docs/library, as the page names them. */
@@ -135,7 +135,9 @@ function titleOf(id) {
   if (id.startsWith("recipe-") && id !== "recipe-open") return "Recipe";
   const element = $(id);
   const title = element?.labels?.length ? element.labels[0] : element?.matches("button") ? element : element?.closest("section, details, fieldset, .card, .tile, .field")?.querySelector("h2, h3, summary, legend, .tile-label, label");
-  return title?.textContent.trim().replace(/, \d.*/, "");
+  // (Of a label that holds its control the words only; of a panel the title without what stands beside it.)
+  const words = title?.matches("label") ? [...title.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.data).join("") : (title?.querySelector(".checks-title") ?? title)?.textContent;
+  return words?.trim().replace(/, \d.*/, "");
 }
 /** The notes of docs/PORTING.md point to places by file and id: here in the words of the page. */
 const inWords = (note) =>
@@ -148,6 +150,76 @@ const inWords = (note) =>
     })
     .replace(/(“[^”]+”|the Monitoring page|the page)(?:(?:, | and )\1)+/g, "$1")
     .replace(/ \(the page\)/g, "");
+
+// ---------------------------------------------------------------- the place on the page
+
+/**
+ * Where on the page an entry leads, as { box, control, note, why }: the part to show, what in it gets the keyboard, a word
+ * about it, and why it cannot be shown now (then there is no box). In either view, whatever is on screen: that a stage or a
+ * closed panel hides it is no reason.
+ */
+function placeOnPage({ n, at }) {
+  let element = $(at);
+  let note = "";
+  const instead = (id, text) => ([element, note] = [$(id), text]);
+  if (at === "recipe-card" && element.hidden) instead("recipe-open", "Its card comes with a recipe: here you open one.");
+  else if (at === "batch-controls" && element.hidden) {
+    if ($("batch-offer").hidden) return { why: "The beer study has no batches. With spectra of your own you set them here." };
+    instead("batch-offer", "This study has no batches yet: here you set them.");
+  } else if (at === "transfer-interpolate" && element.closest("[hidden]")) instead("transfer-open", "The choice comes once the second instrument's spectra are open, if their axis is another one.");
+  else if (n === "PLSDA" && ![...element.options].some(({ value }) => value === "plsda")) instead("class-source", "First choose the classes here: PLS-DA then comes into the list of models.");
+  else if (at === "study-beer" && element.hidden) return { why: "The beer study is on screen. The button is there while another one is." };
+
+  const classes = $("app").classList.contains("class-mode");
+  if (classes && element.closest("[data-regression]")) return { why: "This is of PLS and PCR models, and a model of classes is on screen." };
+  if (!classes && element.closest("[data-classes]")) return { why: `This comes with a model of classes. Choose the classes under ${placeOf("Classes")}.` };
+  // (A card with nothing to show for the model of a recipe says why.)
+  const empty = element.closest(".no-view");
+  if (empty) return { why: (empty.querySelector(".no-view-why p") ?? empty.querySelector(".hint")).textContent };
+
+  // A file button is the label of its field; a plot, a tile or a control is shown with what says its name.
+  const file = element.matches("input[type=file]");
+  const box = file ? element.labels[0] : element.matches("button, section, details, fieldset") ? element : element.closest("label, fieldset, .tile, section");
+  // (Not a field to type in: a tablet would open its keyboard over it.)
+  const control = file || element.matches("button, select:enabled, input[type=checkbox]") ? element : box.matches("details") ? box.querySelector("summary") : box;
+  return { box, control, note };
+}
+
+/** Is an element shown in this stage? */
+function inStage(element, stage) {
+  const part = element.closest("[data-stages]");
+  return !part || (part.dataset.stages.split(" ").includes(stage) && inStage(part.parentElement, stage));
+}
+
+let unmark = () => {}; // takes the outline away
+/** Show the place of an entry, with its stage first if another one is on screen, and outline it for two seconds. */
+function showOnPage(host, entry) {
+  const { box, control } = placeOnPage(entry);
+  const root = document.documentElement.dataset;
+  const its = entry.s === "studies" ? "transfer" : entry.s;
+  if (box.id === "split-card" && box.hidden && root.view !== "stages") $("split-toggle").click();
+  const land = () => {
+    for (let part = box; part; part = part.parentElement.closest("details")) if (part.matches("details")) part.open = true;
+    if (!control.matches("button, input, select, summary")) control.tabIndex = -1;
+    unmark();
+    box.classList.add("shown-place");
+    const timer = setTimeout(() => unmark(), 2000);
+    unmark = () => {
+      clearTimeout(timer);
+      box.classList.remove("shown-place");
+    };
+    if (root.view === "stages") host.bringUp(box);
+    else {
+      const { top, bottom } = box.getBoundingClientRect();
+      if (top < 0 || bottom > innerHeight) box.scrollIntoView();
+    }
+    control.focus({ preventScroll: true });
+  };
+  if (root.view === "stages" && !inStage(box, root.stage) && inStage(box, its)) host.goTo(its, land);
+  else land();
+}
+
+// ---------------------------------------------------------------- the drawer's files
 
 let loading = null; // the style and the list
 let list = null; // { e, rest }
@@ -183,8 +255,8 @@ function loadStyle() {
  * Open the drawer: at an entry (`id`, its name in PATworks), at the methods of
  * a `stage`, or where it was. `host`, what the page does: screen(): what
  * exampleSetup asks of it, null without a model; putScript(text, said),
- * bringUp(id), testHidden(). Rejects when its files cannot be loaded. `from`:
- * the button that gets the keyboard back.
+ * bringUp(element or id), goTo(stage, then), testHidden(). Rejects when its
+ * files cannot be loaded. `from`: the button that gets the keyboard back.
  */
 export async function open(host, { stage, id } = {}, from = null) {
   loading ??= Promise.all([json(fetch("library-list.json")), loadStyle()]).catch((error) => {
@@ -299,8 +371,8 @@ function attach(host) {
     shown = name;
     const title = make("h2", { tabIndex: -1 }, byName.get(name).t);
     said.replaceChildren(title, make("p", {}, byName.get(name).p));
-    foot.replaceChildren();
-    foot.hidden = true;
+    foot.replaceChildren(...placeButton(byName.get(name)));
+    foot.hidden = !foot.childElementCount;
     listView.hidden = true;
     entryView.hidden = false;
     said.scrollTop = 0;
@@ -317,6 +389,35 @@ function attach(host) {
       }),
     );
   }
+  /** The line over the buttons of an entry: they stay where they are whatever it says. */
+  function statusLine() {
+    const line = make("p", { className: "code-status" });
+    line.setAttribute("role", "status");
+    return line;
+  }
+  /** What leads to the place of an entry on the page, with a word about it or the reason why it cannot be shown; nothing without a place. */
+  function placeButton(entry) {
+    if (!entry.at) return [];
+    const word = statusLine();
+    if (entry.at.startsWith("monitor.html")) {
+      word.textContent = "What you have not saved here can be lost when you leave this page.";
+      return [make("a", { className: "button primary", href: entry.at }, "Show it in Monitoring"), word];
+    }
+    const say = () => {
+      const { why = "", note = "" } = placeOnPage(entry);
+      show.disabled = Boolean(why);
+      word.textContent = why || note;
+      return !why;
+    };
+    const show = button("Show it on the page", () => {
+      if (!say()) return; // (another model came on screen since the entry was opened)
+      returnTo = null;
+      close();
+      showOnPage(host, entry);
+    }, { className: "primary" });
+    say();
+    return [show, word];
+  }
   function drawEntry(name) {
     const entry = byName.get(name);
     const more = details[name];
@@ -331,7 +432,7 @@ function attach(host) {
       ...(more.x ? part("Not when", make("p", {}, more.x)) : []),
       ...part(
         "Names",
-        make("p", {}, `${entry.here ? "Only here, not in PATworks." : `In PATworks: ${entry.n.replaceAll("+", ", ")}.`} ${entry.j ? `In a script: ${inScript(entry.j)}.` : "Not in a script: the page does it."}${entry.at ? " It has a control on the page." : ""}`),
+        make("p", {}, `${entry.here ? "Only here, not in PATworks." : `In PATworks: ${entry.n.replaceAll("+", ", ")}.`} ${entry.j ? `In a script: ${inScript(entry.j)}.` : "Not in a script: the page does it."}${entry.at ? ` ${entry.at.startsWith("monitor.html") ? "It is on the Monitoring page." : `On the page: “${titleOf(entry.at)}”.`}` : ""}`),
         more.miss ? make("p", {}, `Not here, or not as in PATworks: ${inWords(more.miss)}.`) : "",
       ),
       ...(more.w ? part("How it was checked", make("p", {}, checked(more))) : []),
@@ -342,8 +443,7 @@ function attach(host) {
       ...(more.see ? part("Compare with", make("div", { className: "see" }, ...more.see.map((other) => button(byName.get(other).t, () => showEntry(other))))) : []),
     );
     if (!code) return;
-    const word = make("p", { className: "code-status" });
-    word.setAttribute("role", "status");
+    const word = foot.querySelector("p") ?? statusLine();
     foot.append(
       button("Put in Script", () => {
         if (outdated) return void (word.textContent = `Not done: ${OUTDATED}`);
@@ -354,7 +454,7 @@ function attach(host) {
         // One page: the cell from its title on, as far as the window shows it; in stages its stage.
         if (document.documentElement.dataset.view !== "stages") $("script-title").closest("section").scrollIntoView();
         host.bringUp("script-run");
-      }, { className: "primary" }),
+      }, { className: entry.at ? "" : "primary" }),
       button("Copy", async () => {
         try {
           await navigator.clipboard.writeText(setup(name).code);
