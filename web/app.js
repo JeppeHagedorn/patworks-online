@@ -2282,7 +2282,31 @@ function dataCode(shown, excludedIds, own = recipeFillsGaps(shown.recipe)) {
   return { needs, source, calibration, design: designCode(shown) };
 }
 
-/** The analysis on screen as a script against the public API. */
+/** An example of the Library (its entry in the two built files) as a script on the study and the model on screen, or on built-in data: { code, own, why } of example-setup.js, which loads with the first. */
+async function exampleSetup(entry) {
+  const file = await import("./example-setup.js");
+  return file.exampleSetup(entry, result ? exampleScreen() : null);
+}
+/** What that file asks of the screen. */
+function exampleScreen() {
+  const shown = displayed();
+  const { ids, ranges } = shownCuration(shown);
+  const lv = result.pls.numComponents;
+  const template = templateFor(lv);
+  const unit = unitOf();
+  return {
+    shown, ids, ranges, lv, template, dataCode, cvCode, apiSteps,
+    chain: chainOf(shown),
+    fillsGaps: Boolean(info().gaps) && fillsGaps(template),
+    foldIds: includedValues(result.cv.foldIds),
+    modelName: MODEL_NAMES[shown.model ?? "pls"],
+    unit: unit && { name: unit, words: UNIT_LABELS[unit] },
+    hasTest: hasTest(),
+    classSource: classMode() ? classView.classSource : null,
+    cal: () => curatedDataset(shownStudy().dataset.window(shown.from, shown.to).role("calibration")),
+  };
+}
+
 /**
  * The analysis on screen as a script against the public API. With
  * `relative`, it imports "./patworks.js" (for the script cell, whose worker
@@ -6824,7 +6848,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 18;
+const OFFLINE_PROTOCOL = 19;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -8192,6 +8216,7 @@ async function start(saved) {
     bringUp,
     // Put a text of the page's own, such as an example, in the script cell.
     putScript,
+    exampleSetup,
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, busy: Boolean(engine.busy), drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),

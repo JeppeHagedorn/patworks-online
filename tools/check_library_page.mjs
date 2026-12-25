@@ -8,16 +8,23 @@
 //   - save(name, text) in a script gives a button and no file until it is
 //     pressed; a repaired set of spectra saved so opens in the page with the
 //     same numbers;
+//   - an example runs on the study, the model and the cross-validation on
+//     screen, and on built-in data with the reason where it cannot: every
+//     example on every kind of study, in Node, and some in the Script cell.
+//     The setup gives no reference value and no class of a test sample.
 //
-//   NODE_PATH=$(npm root -g) node tools/check_library_page.mjs [--browser=webkit] [--view=stages] [--only=<words of a section>]
+//   NODE_PATH=$(npm root -g) node tools/check_library_page.mjs [--browser=webkit] [--view=stages] [--only=<words of a section>] [--skip=<words>] [--screen=<words of a study of "every example">]
 //
 // Exits non-zero on any failure.
 
-import { readFileSync } from "node:fs";
-import { loadEngine } from "./library_engine.mjs";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadEngine, run as runExample, synthetic } from "./library_engine.mjs";
 import { launchBrowser, servePage } from "./page_browser.mjs";
+import { pageFixtures } from "./page_fixtures.mjs";
 import { onScreen } from "./page_stages.mjs";
-import { idle } from "./saved_analyses.mjs";
+import { applySplitCard, idle } from "./saved_analyses.mjs";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7) ?? "";
 let failures = 0;
@@ -30,6 +37,7 @@ const check = (what, actual, wanted = true) => {
 const pw = await loadEngine();
 const { origin, close } = await servePage();
 const browser = await launchBrowser();
+const skip = process.argv.find((arg) => arg.startsWith("--skip="))?.slice(7);
 const errors = [];
 const sections = [];
 const section = (name, run) => sections.push([name, run]);
@@ -46,6 +54,7 @@ const go = async (context, query = "/") => {
   return page;
 };
 const started = async (page) => {
+  await page.waitForLoadState("networkidle"); // (a page left while its worker still loads is an error of the page in WebKit)
   await page.waitForFunction(() => globalThis.patworksPage?.engine().worker && globalThis.patworksPage.engine().drawn > 0, null, { timeout: 60000 });
   await idle(page);
 };
@@ -244,9 +253,232 @@ section("the limits of save()", async () => {
   await context.close();
 });
 
+// ---------------------------------------------------------------- examples on what is on screen
+const LIBRARY = process.argv.find((arg) => arg.startsWith("--library="))?.slice(10) ?? fileURLToPath(new URL("../docs/library/", import.meta.url));
+const read = (name) => JSON.parse(readFileSync(join(LIBRARY, name), "utf8"));
+/** What the example of an entry must print on every study: the <!-- expect --> lines of its text. */
+const expected = new Map(readdirSync(LIBRARY).filter((file) => file.endsWith(".md")).flatMap((file) => readFileSync(join(LIBRARY, file), "utf8").split(/^## /m).slice(1)).map((text) => [text.split("\n", 1)[0].trim(), [...text.matchAll(/^<!-- expect: (.*) -->$/gm)].map(([, pattern]) => new RegExp(pattern))]));
+/** The entries with an example, each as the drawer has it: its parts of both files in one. */
+const entries = () => {
+  const { e: more } = read("library-data.json");
+  return read("library-list.json").e.map((entry) => ({ ...entry, ...more[entry.n] })).filter((entry) => entry.c);
+};
+const setup = (page, entry) => page.evaluate((e) => globalThis.patworksPage.exampleSetup(e), entry);
+/** The names of the setup that a script gives its example. */
+const MINE = { n: "Setup", t: "What an example is given", need: "nothing", m: "crossValidate" };
+/** Run a script of the page here: its two first lines of code are what Node has already done. */
+const inNode = async (code, files = {}) => {
+  const body = code.replace('const pw = await import("./patworks.js");\nawait pw.load();\n', "");
+  if (body === code) throw new Error("the script does not begin as the page's do");
+  const done = { error: null, text: "", saved: [] };
+  const lines = [];
+  const nothing = { line() {}, scatter() {} };
+  try {
+    // (The engine as its own argument, and `files` as the Script cell gives them.)
+    await new (Object.getPrototypeOf(async () => {}).constructor)("pw", "files", "print", "table", "plot", "save", `"use strict";\n${body}`)(engine, files, (...parts) => void lines.push(parts.join(" ")), () => {}, nothing, () => {});
+  } catch (error) {
+    done.error = error;
+  }
+  return { ...done, text: lines.join("\n") };
+};
+const beerFile = () => readFileSync(new URL("../web/data/beer.json", import.meta.url), "utf8");
+const engine = { ...pw, datasets: { ...pw.datasets, load: async () => pw.Dataset.fromStudy(JSON.parse(beerFile())) } };
+const made = (options) => pw.datasets.toCSV(synthetic(pw, options));
+const withoutReferences = (options) => {
+  const study = synthetic(pw, options);
+  return [["id", "role", "class", ...study.axis], ...study.ids.map((id, i) => [id, study.roles[i], study.classes[i], ...study.X.subarray(i * study.cols, (i + 1) * study.cols)])].map((row) => row.join(",")).join("\n");
+};
+const gaps = () => {
+  const study = synthetic(pw, { rows: 30, batches: 5, test: 4, falling: false });
+  const X = study.X.slice();
+  for (const at of [5, 90, 611]) X[at] = NaN;
+  return pw.datasets.toCSV(new pw.Dataset({ ...study, X }));
+};
+const open = async (page, files) => {
+  await page.setInputFiles("#spectra-open", files.map(({ name, buffer }) => ({ name, mimeType: "application/octet-stream", buffer })));
+  await page.waitForFunction(() => document.querySelector("#ask[open]") || document.getElementById("file-status").textContent.startsWith("Opened "), null, { timeout: 60000 });
+  if (await page.isVisible("#ask[open] #ask-yes")) await page.click("#ask-yes");
+  await page.waitForFunction(() => document.getElementById("file-status").textContent.startsWith("Opened "), null, { timeout: 60000 });
+  await idle(page);
+};
+const openRecipe = async (page, steps, { name = "recipe.json", study = pw.Dataset.fromStudy(JSON.parse(beerFile())), window = [1100, 1328] } = {}) => {
+  const recipe = pw.recipe({ study, window, template: pw.pipeline(...steps), validation: { method: "venetian", folds: 5, blockSize: 1 } });
+  delete recipe.study.sha256;
+  await page.setInputFiles("#recipe-open", { name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(recipe)) });
+  await page.waitForFunction((file) => document.getElementById("file-status").textContent.includes(file) && !document.body.dataset.busy, name, { timeout: 60000 });
+  await idle(page);
+};
+const exclude = async (page, id) => {
+  await page.evaluate(() => { for (const part of document.querySelectorAll("details")) part.open = true; });
+  await page.selectOption("#exclude-id", id);
+  await tap(page, "#exclude-id-button");
+  await idle(page);
+};
+
+/** What is on screen: how to get there, and the needs of which the setup must say that it lacks them. */
+const SCREENS = {
+  "beer as the page opens": { lacks: ["classes", "batches"] },
+  "beer, PCR, random folds, blind": { query: "/?from=1100&to=1328&model=pcr&cv=kfold&folds=4&lv=3&blind=1", lacks: ["classes", "batches"] },
+  "beer, leave-one-out, a window, two samples and a range excluded": {
+    query: "/?cv=loo&from=1100&to=1328",
+    act: async (page) => {
+      await exclude(page, "C7");
+      await exclude(page, "C12");
+      await page.fill("#range-from", "1200");
+      await page.fill("#range-to", "1220");
+      await tap(page, "#exclude-range-button");
+      await idle(page);
+    },
+    lacks: ["classes", "batches"],
+  },
+  "beer, PLS-DA with cut points, blind": { query: "/?from=1100&to=1328&model=plsda&classes=cut:10.6,11.5&blind=1", lacks: ["batches"], classes: true },
+  "beer, LS-SVM of a recipe": { act: (page) => openRecipe(page, [pw.snv(), pw.lssvm()]), lacks: ["classes", "batches"] },
+  "batches kept whole, with a test set": { file: () => made({ rows: 30, batches: 6, test: 5 }), whole: true, lacks: ["classes"] },
+  "classes of a file, with a test set": { file: () => made({ rows: 30, cols: 60, classes: 3, test: 9, falling: false }), lacks: ["batches", "no negative values"] },
+  "classes of a file without reference values": { file: () => withoutReferences({ rows: 30, classes: 3, test: 9, falling: false }), lacks: ["response", "batches", "no negative values"], classes: true },
+  "gaps, filled by the page": { file: gaps, whole: true, lacks: ["classes"] },
+  "gaps, filled by the recipe": { file: gaps, act: (page) => openRecipe(page, [pw.fittedImputerStep({ strategy: "mean" }), pw.snv(), pw.pls({ components: 3, scale: false })], { window: [1000, 1780] }), whole: true, lacks: ["classes"], filled: true },
+  "negative values, no test set": { file: () => made({ batches: 4, negative: true, seed: 7 }), whole: true, lacks: ["classes", "new spectra", "no negative values"] },
+  "a split made in the page, blind": { file: () => made({ rows: 40 }), act: async (page) => {
+      if (!(await page.isVisible("#split-card"))) await tap(page, "#split-toggle");
+      await tap(page, "#split-preview");
+      await applySplitCard(page, { blind: true });
+    }, lacks: ["classes", "batches"] },
+  "instrument files with a table": { file: () => pageFixtures().spc, whole: true, lacks: ["classes"] },
+  "few samples": { file: () => made({ rows: 6, cols: 12, test: 2 }), lacks: ["classes", "batches"] },
+};
+
+/** Put an entry's example in the Script cell and run it there. */
+const inCell = async (page, entry) => {
+  const { code, own: mine, why } = await setup(page, entry);
+  await put(page, code);
+  await tap(page, "#script-run");
+  await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent), null, { timeout: 60000 });
+  return { code, mine, why, status: await page.textContent("#script-status"), text: (await printed(page)).join("\n") };
+};
+/** One of each kind: model and folds on screen, batches, new spectra, classes, a file saved, data of its own, no negative values. */
+const IN_CELL = ["writeValidationReport", "exportModel", "removeCosmicRays", "PQN", "SIMCA", "GroupCenter", "challengeModel", "EPO", "SNIPBaseline", "kernelTwoSampleTest"];
+
+section("an example in the Script cell", async () => {
+  const all = entries();
+  const some = all.filter(({ n }) => IN_CELL.includes(n));
+  check("the entries tried are there", some.length === IN_CELL.length);
+  const context = await newContext({ viewport: SIZES[1] });
+  const page = await go(context, "/?from=1100&to=1328");
+
+  // The text of a script: what it is, what it runs on, and names of its own.
+  const { code } = await setup(page, { n: "Name", t: "A title", need: "response", m: "crossValidate", c: "const beer = 1, data = 2, test = 3, calibration = 4;\nprint(cal.rows, template.steps.length, folds.method, beer + data + test + calibration);\n" });
+  check("an example on the beer page reads as written", code, [
+    "// PATworks Library: A title (Name).",
+    "// Runs on the study and the model on screen.",
+    'const pw = await import("./patworks.js");',
+    "await pw.load();",
+    "const { cal, template, folds } = await (async () => {",
+    '  const data = (await pw.datasets.load("beer")).window(1100, 1328);',
+    '  const cal = data.role("calibration");',
+    "  const template = pw.pipeline(pw.snv(), pw.pls({ components: 5, scale: false })); // the model on screen",
+    '  const folds = { method: "venetian", folds: 5, blockSize: 1 }; // the cross-validation on screen',
+    "  return { cal, template, folds };",
+    "})();",
+    "",
+    "const beer = 1, data = 2, test = 3, calibration = 4;",
+    "print(cal.rows, template.steps.length, folds.method, beer + data + test + calibration);",
+    "",
+  ].join("\n").replace("components: 5", `components: ${await page.evaluate(() => globalThis.patworksPage.numbers().lv)}`));
+  await put(page, code);
+  await tap(page, "#script-run");
+  await page.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+  check("... and runs in the cell, whatever names it uses", await printed(page), ["40 2 venetian 10"]);
+
+  for (const entry of some) {
+    const ran = await inCell(page, entry);
+    check(`beer: ${entry.n} runs in the cell`, [/^Done/.test(ran.status), expected.get(entry.n).filter((pattern) => !pattern.test(ran.text)).map(String)], [true, []]);
+  }
+  // Built-in data, with the reason.
+  const classes = await inCell(page, { n: "x", t: "x", need: "classes", c: "print(cal.rows, [...new Set(cal.classes)].sort().join());" });
+  check("a study without classes: built-in data, and the script says why", [classes.mine, classes.why, classes.code.split("\n")[1], classes.text], [false, "The study on screen has no classes. The example runs on the built-in beer data in three classes of extract.", `// ${classes.why}`, "40 high,low,medium"]);
+  const batches = await inCell(page, { n: "x", t: "x", need: "batches, response", c: "print(cal.rows, new Set(cal.groups).size, whole, JSON.stringify(folds), fresh.rows);" });
+  check("a study without batches: beer with made-up ones, and it says so", [batches.mine, batches.why, batches.text], [false, "The study on screen has no two batches in use. The example runs on the built-in beer data with five made-up batches.", '40 5 true {"method":"groups"} 20']);
+
+  // A model that the example does not take.
+  const pcr = await context.newPage();
+  await pcr.goto(`${origin}/?from=1100&to=1328&model=pcr&lv=3`);
+  await started(pcr);
+  const takes = await inCell(pcr, { n: "x", t: "x", need: "response", m: ["pls1"], c: "print(template.steps.map((step) => step.op).join(), template.steps.at(-1).components);" });
+  check("PCR on screen for an example that takes PLS alone: PLS, with the reason in the script", [takes.text, /\n  \/\/ This method does not take the model on screen \(PCR\): it gets SNV and PLS with 3 components\.\n/.test(takes.code)], ["snv,pls1 3", true]);
+
+  // While the test set is hidden, or open: no reference value of a test sample is in what an example is given.
+  const blind = await context.newPage();
+  await blind.goto(`${origin}/?from=1100&to=1328&blind=1`);
+  await started(blind);
+  const told = JSON.parse(beerFile());
+  const beer = pw.Dataset.fromStudy(told);
+  const secret = beer.role("test").y;
+  const reached = await inCell(blind, { n: "x", t: "x", need: "new spectra", c: "print(typeof data, typeof testRows, JSON.stringify({ cal, fresh }, (key, value) => (key === 'X' ? undefined : ArrayBuffer.isView(value) ? Array.from(value) : value)));" });
+  const calY = new Set(beer.role("calibration").y);
+  check("blind: an example gets the test spectra without a trace of their reference values", [/^undefined undefined /.test(reached.text), JSON.parse(reached.text.slice(20)).fresh.y.every((v) => v === null), Array.from(secret).filter((v) => !calY.has(v) && new RegExp(`[:,\\[]${String(v).replace(".", "\\.")}[,\\]}]`).test(reached.text)).length, Array.from(secret).filter((v) => !calY.has(v)).length > 5], [true, true, 0, true]);
+  check("... and running it is in the log, as any script", await blind.evaluate(() => JSON.stringify(globalThis.patworksPage.state().exposures.at(-1)).includes("script")), true);
+  await context.close();
+
+  // Before the first model there is nothing on screen to run on.
+  const { exampleSetup } = await import("../web/example-setup.js");
+  const none = exampleSetup({ n: "x", t: "x\n*/ break", need: "nothing", c: "print(cal.rows);" }, null);
+  check("without a model on screen: built-in data, and a title stays on its line", [none.why, none.code.split("\n")[0], (await inNode(none.code)).text], ["No model is on screen. The example runs on the built-in beer data.", "// PATworks Library: x */ break (x).", "40"]);
+});
+
+section("every example", async () => {
+  const all = entries();
+  check("the library has examples", all.length > 100);
+  const one = process.argv.find((arg) => arg.startsWith("--screen="))?.slice(9) ?? "";
+  for (const [name, { query = "/", file, act, lacks, whole = false, classes = false, filled = false }] of Object.entries(SCREENS).filter(([name]) => name.includes(one))) {
+    const context = await newContext();
+    const page = await go(context, query);
+    const content = file?.();
+    const opened = typeof content === "string" ? [{ name: "study.csv", buffer: Buffer.from(content) }] : (content ?? []);
+    if (opened.length) await open(page, opened);
+    await act?.(page);
+    const files = Object.fromEntries(opened.map(({ name: of, buffer }) => [of, of.endsWith(".spc") ? new Uint8Array(buffer) : buffer.toString("utf8")]));
+
+    // The study, the model and the folds are those on screen.
+    const given = await setup(page, { ...MINE, c: "print(JSON.stringify({ ids: cal.ids, roles: [...new Set(cal.roles)], steps: template.steps.map((s) => s.op), whole }));\nconst cv = await pw.crossValidate(template, cal, folds);\nprint(cv.rmse);" });
+    const ran = await inNode(given.code, files);
+    if (!classes) {
+      const [shape, rmse] = ran.text.split("\n");
+      const shown = JSON.parse(shape ?? "null");
+      const rows = await page.evaluate(() => globalThis.patworksPage.numbers().units?.row.rmsecv ?? globalThis.patworksPage.numbers().rmsecv);
+      check(`${name}: runs on the study on screen`, [ran.error?.message ?? null, given.own, shown?.roles, shown?.whole], [null, true, ["calibration"], whole]);
+      // (A model that fills the gaps itself gets them filled: close to the number on screen, and the script says why.)
+      check(`${name}: ... with the RMSECV of single rows on screen`, [Math.abs(Number(rmse) - rows) < (filled ? 0.05 : 1e-9) * rows, given.code.includes("// (The gaps are filled in cal already")], [true, filled]);
+    }
+
+    // What is hidden stays out of reach.
+    const hidden = await inNode((await setup(page, { ...MINE, need: lacks.includes("new spectra") ? "nothing" : "new spectra", c: lacks.includes("new spectra") ? "print(typeof data, cal.rows);" : "print(typeof data, fresh.rows > 0, fresh.y.every(Number.isNaN), fresh.classes, fresh.className, fresh.samples ?? null, JSON.stringify(fresh.source));" })).code, files);
+    if (!lacks.includes("new spectra")) check(`${name}: an example reaches the test spectra, not what was measured on them`, [hidden.error?.message ?? null, hidden.text], [null, "undefined true true   " + " {}"]);
+
+    // Every example, as the drawer would put it.
+    const wrong = [];
+    let builtIn = 0;
+    for (const entry of all) {
+      const { code, own: mine, why } = await setup(page, entry);
+      const needs = (entry.need ?? "").split(", ");
+      const missing = needs.filter((need) => lacks.includes(need));
+      const uses = /\b(cal|template|folds|whole|fresh)\b/.test(entry.c);
+      if (mine === false) builtIn++;
+      if (uses && (mine === false) !== missing.length > 0) wrong.push(`${entry.n}: on the study on screen ${mine}, needs ${entry.need}`);
+      if (mine === false && !code.includes(`// ${why}`)) wrong.push(`${entry.n}: the reason is not in the script`);
+      if (!code.endsWith(`\n\n${entry.c.trimEnd()}\n`)) wrong.push(`${entry.n}: the example is not as it was written`);
+      const { error, text: printedText } = await inNode(code, files);
+      if (error) wrong.push(`${entry.n}: ${error.message}`);
+      else for (const pattern of expected.get(entry.n)) if (!pattern.test(printedText)) wrong.push(`${entry.n}: printed ${JSON.stringify(printedText.slice(0, 200))}, wanted ${pattern}`);
+    }
+    check(`${name}: all ${all.length} examples run, ${builtIn} of them on built-in data`, wrong, []);
+    await context.close();
+  }
+});
+
 // ---------------------------------------------------------------- run
 for (const [name, runs] of sections) {
-  if (!name.includes(only)) continue;
+  if (!name.includes(only) || (skip && name.includes(skip))) continue;
   console.log(`-- ${name}`);
   await runs();
 }

@@ -37,7 +37,7 @@ const BY_HAND = {
   setBatches: [["({ study, dataset: studyDataset } = undo);", "putStudy(undo.study);\n    putStudyDataset(undo.dataset);"]],
   fitSettings: [["({ study, dataset: studyDataset } = result.fittedOn);", "putStudy(result.fittedOn.study);\n        putStudyDataset(result.fittedOn.dataset);"]],
   changeTogether: [["({ holding, openedKey, keptCount } = before);", "putHolding(before.holding);\n    putOpenedKey(before.openedKey);\n    putKeptCount(before.keptCount);"]],
-  OFFLINE_PROTOCOL: [["= 14;", "= 18;"]], // (the offline copy has the new files)
+  OFFLINE_PROTOCOL: [["= 14;", "= 19;"]], // (the offline copy has the new files)
 };
 /** Words changed since the move, so that they are true in the one-page view and in stages: by declaration, [as they were, as they are]. The rest is compared as before. */
 const WORDS = {

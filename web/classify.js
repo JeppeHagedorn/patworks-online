@@ -623,6 +623,23 @@ export function attachClassView(host) {
     return host.pw.datasets.withClasses(dataset, (row) => names[def.cuts.filter((cut) => row.reference >= cut).length], { name: `${info().responseName} class` });
   }
 
+  /** The code that reads the study into `data` (`source`, of dataCode in app.js), with the classes on screen. */
+  function classSource(source) {
+    const { classes } = shown();
+    const def = parseClasses(classes);
+    if (def?.kind !== "cut") return [...source, `// Classes: ${oneLine(definitionText(classes))} (read with the data: data.classes).`];
+    return [
+      ...source.slice(0, -1),
+      // (A set of instrument files already has its "spectra": this name is free in every case.)
+      source[source.length - 1].replace(/^const data = /, "const unlabelled = "),
+      // Text from files (names, units) stays on its comment's line: oneLine.
+      `// Classes: ${oneLine(definitionText(classes))}; a value equal to a cut point goes to the class above it.`,
+      `const cuts = ${JSON.stringify(def.cuts)};`,
+      `const names = ${JSON.stringify(thresholdRanges(def.cuts).map((r) => r.name))};`,
+      `const data = pw.datasets.withClasses(unlabelled, (row) => names[cuts.filter((cut) => row.reference >= cut).length], { name: ${JSON.stringify(`${info().responseName} class`)} });`,
+    ];
+  }
+
   function code({ relative = false } = {}) {
     const req = shown();
     const k = lv();
@@ -632,21 +649,7 @@ export function attachClassView(host) {
     const chain = host.chainOf(req);
     const pre = chain.steps(ranges).map((s) => s.code);
     const model = (count) => chain.model(count).code;
-    const def = parseClasses(req.classes);
     const { needs, source, calibration, design } = host.dataCode(req, excludedIds);
-    const labelled =
-      def?.kind === "cut"
-        ? [
-            ...source.slice(0, -1),
-            // (A set of instrument files already has its "spectra": this name is free in every case.)
-            source[source.length - 1].replace(/^const data = /, "const unlabelled = "),
-            // Text from files (names, units) stays on its comment's line: oneLine.
-            `// Classes: ${oneLine(definitionText(req.classes))}; a value equal to a cut point goes to the class above it.`,
-            `const cuts = ${JSON.stringify(def.cuts)};`,
-            `const names = ${JSON.stringify(thresholdRanges(def.cuts).map((r) => r.name))};`,
-            `const data = pw.datasets.withClasses(unlabelled, (row) => names[cuts.filter((cut) => row.reference >= cut).length], { name: ${JSON.stringify(`${info().responseName} class`)} });`,
-          ]
-        : [...source, `// Classes: ${oneLine(definitionText(req.classes))} (read with the data: data.classes).`];
     const test = host.hasTest();
     const curated = excludedIds.length > 0;
     return [
@@ -654,7 +657,7 @@ export function attachClassView(host) {
       ...needs,
       `const pw = await import(${JSON.stringify(base)});`,
       `await pw.load();`,
-      ...labelled,
+      ...classSource(source),
       ...calibration,
       ...(test ? [`const test = data.role("test");`] : []),
       ``,
@@ -900,5 +903,5 @@ export function attachClassView(host) {
     };
   }
 
-  return { update, clear, agrees, colour, classText, className, definitionText, selectionDetail, updateTables, code, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
+  return { update, clear, agrees, colour, classText, className, definitionText, selectionDetail, updateTables, code, classSource, recipe, runCode, predictionsCsv, savedResults, compareSaved, inspect, classed, drawClassPoints, legend };
 }

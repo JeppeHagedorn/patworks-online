@@ -4688,6 +4688,12 @@ not in the cell, is not in a saved analysis.
 `tools/check_library_page.mjs` checks this by touch in both directions of an
 iPad's screen.
 
+An example of the Library (docs/library) can become a script on the study, the
+model and the cross-validation on screen, or on built-in data with the reason
+where the study lacks what it needs (`web/example-setup.js`). It gets the test
+spectra as new samples: no reference value or class goes with them. The page has
+no button for it yet.
+
 A script runs with the page's access, not in a sandbox: run only scripts you
 trust. In blind mode, running a script is logged, because a script can read
 the test references.
