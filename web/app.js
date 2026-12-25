@@ -7274,13 +7274,13 @@ function heldSplit(base, resumed = activeSplitStudy(base)) {
   if (base.info.split) return null;
   const own = resumed ?? base;
   const within = (ids, all) => ((all = new Set(all)), ids.every((id) => all.has(id)));
-  // (A split that waits, as the file's own test set is hidden there, is not in use.)
-  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key }) => hiddenNow(key)).map(({ entry }) => entry);
+  // (Not in use: one that waits, as the file's own test set is hidden there, or that does not fit the file.)
+  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key }) => hiddenNow(key)).map(({ entry }) => entry).filter(({ split }) => splitStudy(base, split));
   const { ids } = own.study.test;
   if (splits.every(({ split }) => within(split.testIds, ids)) || (ids.length && resolveBlind(own.info.key, readRecord(own.info.key), studyRecords.get(own.info.key)).blind)) return null;
   const entry = splits.find(({ split }) => splits.every((other) => within(other.split.testIds, split.testIds)));
-  const held = entry && !fileRecordHidden(base.info.key) && splitStudy(base, entry.split, entry);
-  return held || { why: "with other columns chosen, different test samples of this file are hidden, and these columns would show some of them. With those columns, lock and show the test results first. Nothing changed." };
+  if (entry && !fileRecordHidden(base.info.key)) return splitStudy(base, entry.split, entry);
+  return { why: "with other columns chosen, different test samples of this file are hidden, and these columns would show some of them. With those columns, lock and show the test results first. Nothing changed." };
 }
 /** Why a file read so cannot be opened, or "". */
 const splitClash = (dataset, key) => heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } })?.why ?? "";
