@@ -53,7 +53,9 @@ data from the public PATworks repository. Another runs the core of the page
 in Playwright's WebKit, one more what crosses on the page (a press and a
 result, a lock and a fit) and what a locked study opens with, and a last one
 the page in stages. Publishing waits
-for these three as well, but not for the glucose check. Each page suite has a time limit
+for these three as well, but not for the glucose check. A page suite that fails stops
+none of the others, here or in WebKit, so that one run shows all there is to
+mend. Each page suite has a time limit
 of its own, as now and then the browser stops answering; the job then fails and is run
 again by hand (*Re-run failed jobs*), never by itself. WebKit on a Linux runner is not Safari on an iPad,
 so a pass there does not replace trying the page on one. `tools/build.sh` maps machine paths
