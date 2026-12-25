@@ -1,7 +1,7 @@
 // The files of web/ that load with the first call of a function that needs
 // them (workbook.js, scans.js, doe-design.js, validation-studies.js,
-// process-runs.js): what patworks.js starts with, and patworks.js where such a
-// file is missing. Used by the checks of those
+// process-runs.js, model-export.js): what patworks.js starts with, and
+// patworks.js where such a file is missing. Used by the checks of those
 // functions.
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
