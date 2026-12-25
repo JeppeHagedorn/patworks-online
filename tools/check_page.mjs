@@ -3932,6 +3932,14 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   });
   check("upgrade: without a copy of its own the new worker is not installed; the old one stays, with its copy", [refused, (await askStatus())?.at === oldCopy], [["redundant", true, true], true]);
   // 3. Offline: the page and patworks.js say what is missing.
+  // (The browser looks for the update by itself too, on a busy machine as late as here, and the page would then name the file
+  // that failed. So the server refuses sw.js from now on, and a look already under way is waited for.)
+  served.set("sw.js", { status: 503 });
+  await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    await registration.update().catch(() => {});
+    while (registration.installing) await new Promise((resolve) => setTimeout(resolve, 50));
+  });
   await context.setOffline(true);
   await page.reload();
   await page.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
@@ -3940,6 +3948,7 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   check("upgrade: offline, a script needing the extras says they are not in the offline copy", /not available offline here/.test(await runScript(statistics)), true);
   // 4. The next online visit saves this version's copy; offline, the extras work.
   await context.setOffline(false);
+  served.delete("sw.js");
   served.delete("pkg/patworks_extra_bg.wasm");
   await page.reload();
   // This follows the registration until the new worker is active
