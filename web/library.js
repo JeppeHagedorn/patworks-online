@@ -239,7 +239,8 @@ function showOnPage(host, entry) {
   const { box, control } = placeOnPage(entry);
   const root = document.documentElement.dataset;
   const its = entry.s === "studies" ? "transfer" : entry.s;
-  if (box.id === "split-card" && box.hidden && root.view !== "stages") $("split-toggle").click();
+  const opens = box.id === "split-card" && box.hidden && root.view !== "stages"; // (it is filled a moment later, and longer then)
+  if (opens) $("split-toggle").click();
   const land = () => {
     for (let part = box; part; part = part.parentElement.closest("details")) if (part.matches("details")) part.open = true;
     if (!control.matches("button, input, select, summary")) control.tabIndex = -1;
@@ -253,7 +254,7 @@ function showOnPage(host, entry) {
     if (root.view === "stages") host.bringUp(box);
     else {
       const { top, bottom } = box.getBoundingClientRect();
-      if (top < 0 || bottom > innerHeight) box.scrollIntoView();
+      if (opens || top < 0 || bottom > innerHeight) box.scrollIntoView();
     }
     control.focus({ preventScroll: true });
   };
