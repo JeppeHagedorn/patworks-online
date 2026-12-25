@@ -9,7 +9,7 @@
 import * as wasm from "./pkg/patworks_wasm.js";
 import * as pw from "./patworks.js";
 import { canonicalStep, declared, planOf } from "./contract.js";
-import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, spectraGaps, onlyInTest, gapWords, gapsOfParts, withGaps, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, beforeCorrection, changedNumbers, newerFormat, undefinedLimits } from "./analysis.js";
+import { RECIPE_MODELS, capitalised, isClassifier, isRecipeModel, recipeCounts, recipeModelWords, oneLine, analyze, VAN_DER_VOET, prepareStudy, studyFromDataset, spectraGaps, onlyInTest, gapWords, gapsRecord, gapsDiffer, gapsOfParts, withGaps, nearestIndex, keptRanges, parsePreprocess, preprocessToken, isPreprocessToken, canonicalPreprocess, describePreprocess, preprocessCalls, isFirstGrammarToken, isFirstCardToken, preprocessAxisProblem, isModelKind, parseClasses, canonicalClasses, thresholdRanges, MAX_CUTS, compareClasses, classLabelsOf, beforeCorrection, changedNumbers, newerFormat, undefinedLimits } from "./analysis.js";
 import { attachPreprocessingCard, showPreprocessing } from "./prep-card.js";
 import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
@@ -2911,24 +2911,11 @@ function readSavedBatches(saved) {
 }
 
 /** The gaps filled when the spectra were opened, for a saved analysis (feature "filled-gaps") and a recipe; null for spectra without. */
-function savedGaps() {
-  const { gaps } = info();
-  return gaps ? { filled: "interpolate", count: gaps.count, spectra: gaps.spectra, longest: gaps.longest?.points ?? 0, ends: gaps.ends.slice() } : null;
-}
+const savedGaps = () => gapsRecord(info().gaps);
 /** Why a saved analysis does not go with the gaps filled here, or "". */
 function gapsFileProblem(saved, name) {
-  const { gaps } = saved;
-  const named = Array.isArray(saved.requires) && saved.requires.includes("filled-gaps");
-  const no = (why) => `${name} was not opened: ${why}. Nothing changed.`;
-  if ((gaps !== undefined) !== named) return no(named ? "it requires filled gaps and does not say which" : "it carries filled gaps but does not list them among what it requires");
-  const here = savedGaps();
-  if (!named && !here) return "";
-  const whole = (value) => Number.isSafeInteger(value) && value >= 0;
-  if (named && !(gaps && typeof gaps === "object" && typeof gaps.filled === "string" && whole(gaps.count) && whole(gaps.spectra) && Array.isArray(gaps.ends) && gaps.ends.length === 2 && gaps.ends.every(whole))) return no("what it says of its filled gaps is not in a form this page reads");
-  const words = (g) => (g ? `${plural(g.count, "point")} filled in ${plural(g.spectra, "spectrum", "spectra")}${g.ends[0] + g.ends[1] ? ` and ${plural(g.ends[0] + g.ends[1], "point")} left out at the ends` : ""}` : "no gaps filled");
-  if (named && gaps.filled !== "interpolate") return no(`its gaps were filled in a way this page does not have (${gaps.filled.slice(0, 40)})`);
-  const same = named && here && gaps.count === here.count && gaps.spectra === here.spectra && gaps.ends.every((n, k) => n === here.ends[k]);
-  return same ? "" : no(`it was saved with ${words(named ? gaps : null)}, and the page has ${words(here)} in ${info().name}`);
+  const why = gapsDiffer(saved, savedGaps(), info().name);
+  return why && `${name} was not opened: ${why}. Nothing changed.`;
 }
 
 /** Why a saved analysis does not go with the columns that are the reference values and classes here, or "" (columns-card.js). */

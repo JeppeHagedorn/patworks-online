@@ -803,8 +803,7 @@ Opening a saved analysis while the test set is hidden keeps it hidden.
 
 A file read with other columns (another column of reference values, say) is a
 study with logs of its own: its key is the file's with `~read-` and 16 hex
-digits, before any `~split-`. (The page has no such choice yet; the rule is
-there before it.) While the test set of a file is hidden with some columns, its own
+digits, before any `~split-`. While the test set of a file is hidden with some columns, its own
 or that of the split in use, the file opens hidden with any others too, unless it was locked
 with those, and the log says "opened with its test results hidden, as they are
 with other columns of the file". That line does not count as test results seen.
@@ -4322,7 +4321,8 @@ blind-mode or curation logs.
   lowest RMSECV of 1–10, venetian, contiguous, k-fold or leave-one-out
   cross-validation, or none; calibration rows only), or a file from *Save
   analysis* (versions 1 to 3, and version 4 when it needs no more than the
-  van der Voet rule, the later preprocessing steps and the steps of a recipe; a file that needs a
+  van der Voet rule, the later preprocessing steps, the steps of a recipe, columns
+  chosen in the page and gaps filled at opening; a file that needs a
   split chosen in the page, PLS-DA or another model of a recipe is refused, saying so):
   its settings (window, preprocessing, model and components, folds,
   excluded samples and variable ranges; excluded ids not in the study are
@@ -4334,7 +4334,10 @@ blind-mode or curation logs.
   chart's CSV. Where a step of a recipe reads the batch of every sample
   (`GroupCenter`), the calibration rows get the batches that the file holds,
   also those given in the page, and the sequence needs a column of batches of its
-  own. The sequence (a CSV, or instrument files with an optional
+  own. Spectra whose columns were chosen in the page are read with those columns, and the
+  view names them. (Opened here without an analysis, a file with several columns
+  that could be the reference values or the batches is sent to the workbench, which has the list.) The
+  sequence (a CSV, or instrument files with an optional
   reference table) is predicted on the calibration's window and axis (never
   resampled; axis units that differ are refused).
   - **Which predictions to trust** (`patworks.app.Predict`). Each new row is
@@ -4347,6 +4350,14 @@ blind-mode or curation logs.
     limits (log axes when every value is above 0), and a table of every row
     share one mark: tap a point or a row, or *Next flagged* (key F; Esc
     clears it), which goes round.
+  - **Gaps.** An analysis of spectra whose gaps were filled at opening gets
+    them filled here in the same way, or by its own first step where a recipe
+    has one; a file whose gaps are others than those saved is refused. New
+    spectra with gaps are then filled likewise: every row says how many
+    (*3 gaps filled*, and `gaps_filled` in both CSV files), the
+    text above names the longest gap and any range that no new spectrum has.
+    Only the calibration's window counts. A spectrum without any value there
+    is refused, as are gaps for every other model: it never learned from filled spectra.
   - With two or more references, RMSEP, bias, SEP, R², N, the references' SD
     and RPDP (that SD divided by RMSEP), from `regressionStatistics`.
   - *Download predictions and flags*: per row the prediction, reference,
@@ -4373,7 +4384,11 @@ blind-mode or curation logs.
     a study whose test set is blind, recognised by the same file (SHA-256),
     or because one of the new spectra equals, value for value at every axis
     point the two have in common (at least 5, so cropped and thinned copies
-    too), a spectrum of the calibration's study or of beer. *Keep the references hidden* does it
+    too; a gap on either side says nothing), a spectrum of the calibration's study or of beer. A file counts
+    as hidden when it is so with any choice of columns, and whichever column
+    is taken as the references here. An analysis that was saved blind keeps
+    the references of its study hidden unless this browser has a record of the study with
+    those very columns, shown. *Keep the references hidden* does it
     for any file. The references are then dropped inside the worker, for the
     whole sequence, so no residual, statistic, EWMA, CUSUM or code made from
     them exists in the page or its files (`references_hidden` is 1); T², Q,
@@ -4446,7 +4461,8 @@ chart alarms in row and time order), files with more columns, blind mode in one 
 workbench (no hidden value in the text, result, code or files; made blind
 before, after and during a run; cropped and thinned copies), stream against batch, the alarms at the expected checks, a
 saved analysis written by the workbench in the same run (of beer, of a
-CSV study, and of a recipe's steps, and crafted ones), Stop while the engine loads, files opened in
+CSV study, and of a recipe's steps, and crafted ones; those with columns chosen
+and with gaps in `check_columns_page` and `check_gaps_page`), Stop while the engine loads, files opened in
 quick succession, a failed engine load and recovery, HTML in every kind of
 text a file can carry (nothing runs, the text shows literally), the
 exports, every code panel run as text, offline after one visit, the iPad
@@ -4997,7 +5013,7 @@ and blind mode; other batches or sample information are the same study. Files th
 an earlier version opened, also with its question about the batches, find
 their logs again. A saved analysis says what was chosen (`read`) and opens only
 where the same columns are the reference values and classes; the refusal says which
-to choose. The Monitoring view does not take such a file yet.
+to choose. The [Monitoring view](#monitoring-view) reads the spectra with those columns.
 
 **Hidden test results stay hidden.** While the test set of a file is hidden, it is
 hidden with every choice of columns, and the log of the study says so. A column
@@ -5043,8 +5059,8 @@ not fill gaps, on the filled spectra. A split chosen in the page is chosen on
 the filled spectra whatever the model. Beer with 1,128 gaps, SNV and 4 LV:
 RMSECV 1.1780 and RMSEP 0.7556 filled; 1.6644 and 0.8075 with the mean of the
 training rows of each fold. A saved analysis says what was filled (`gaps`) and
-opens only where the same is filled again; the Monitoring view does not take
-it yet. A secondary instrument's file with gaps is still refused.
+opens only where the same is filled again; the [Monitoring view](#monitoring-view)
+fills them again, and then the gaps of new spectra too. A secondary instrument's file with gaps is still refused.
 
 ## Your own spectra (JCAMP-DX and SPC)
 
@@ -8127,7 +8143,9 @@ node tools/check_glucose.mjs
   the limits a model does not have; and spectra with gaps: the question, the
   words of each refusal, the plot, a split, batches, files of one spectrum, a
   saved analysis, and that every route that fits the model on screen gives its
-  numbers, for gaps filled at opening and for a recipe that fills them itself.
+  numbers, for gaps filled at opening and for a recipe that fills them itself, also
+  in the Monitoring view, with new spectra that have gaps and hidden test
+  spectra in copies with other gaps.
   At 1024 x 768 and 768 x 1024 the longest question, status line and line of the
   study fit the window and name the card they send to, in stages with its stage;
   and neither who fills the gaps nor a limit that a model does not have moves a
@@ -8143,7 +8161,10 @@ node tools/check_glucose.mjs
   the plots and what the page says of them; batches from a column; the CSV files.
   The test results of a hidden set are marked, and looked for in the
   page, its storage, the code, the CSV files and the saved file with every choice of
-  columns, also when another tab hides them, and during a press.
+  columns, also when another tab hides them, and during a press; and in the
+  Monitoring view, with each analysis of the file and each column as the
+  references, there also for an analysis saved blind in another browser. It
+  fits such an analysis with the saved numbers and refuses a file whose columns are not said right.
   That the page takes a file for what the readers take it for, `check_samples.mjs`
   tests on 1500 tables drawn at random.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in

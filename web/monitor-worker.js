@@ -11,11 +11,11 @@
 // and the only requests are for the app's own files.
 
 import * as pw from "./patworks.js";
-import { fileColumns, isOrderName, readOrderColumn } from "./csv.js";
-import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, NOISE_REMOVED, beforeCorrection, changedNumbers, newerFormat, plainWords } from "./analysis.js";
+import { columnsToChoose, fileColumns, isOrderName, readOrderColumn } from "./csv.js";
+import { RECIPE_MODELS, isRecipeModel, preprocessCalls, isPreprocessToken, canonicalPreprocess, describePreprocess, keptRanges, isModelKind, NOISE_REMOVED, beforeCorrection, changedNumbers, gapWords, gapsDiffer, gapsRecord, newerFormat, plainWords, spectraGaps } from "./analysis.js";
 import { greatest, least } from "./fit-core.js";
 import { leakedBatches } from "./batches.js";
-import { declared } from "./contract.js";
+import { declared, planOf } from "./contract.js";
 
 // TEST ONLY (tools/check_monitor_page.mjs, through the page's
 // __patworksTestOnlyMonitorWorker): a slow engine start, or one that fails.
@@ -134,12 +134,15 @@ const keyOf = (files) => files.map((f) => `${f.name}|${f.size}|${f.lastModified}
  * column of the references (null: none; undefined: see referenceOf).
  * `out.columns` holds every column of the file beside the spectra.
  *
- * `group`: the column of batches that a saved analysis names, where the
- * reader cannot tell it from the references.
+ * `reading`: the reading options of a saved analysis, for what the reader
+ * cannot tell of the columns: { group }, or all of them (readingOf). Its file
+ * must be the one it was made from: `those(digest)` throws for any other,
+ * before the file is read so. `side`: with what the columns beside the spectra
+ * are (columnsToChoose, without their entries), for the key of its study.
  */
-async function readFiles(files, { needTable = false, sequence = null, group = null } = {}) {
+async function readFiles(files, { needTable = false, sequence = null, reading = null, those = null, side = false } = {}) {
   if (!files?.length) throw fail("No files were picked.");
-  const key = keyOf(files) + (sequence ? `\ncolumns ${JSON.stringify([sequence.column, sequence.reference].map((c) => c ?? (c === null ? 0 : 1)))}` : "") + (group === null ? "" : `\ngroup ${JSON.stringify(group)}`);
+  const key = keyOf(files) + (sequence ? `\ncolumns ${JSON.stringify([sequence.column, sequence.reference].map((c) => c ?? (c === null ? 0 : 1)))}` : "") + (reading === null ? "" : `\nreading ${JSON.stringify(reading)}`) + (side ? "\nside" : "");
   if (cache.has(key)) return cache.get(key);
   const total = files.reduce((sum, f) => sum + f.size, 0);
   if (total > MAX_BYTES) throw fail(`The files are ${(total / 1e6).toFixed(0)} MB together; this view reads up to ${MAX_BYTES / 1e6} MB.`);
@@ -155,10 +158,11 @@ async function readFiles(files, { needTable = false, sequence = null, group = nu
     const { text, windows1252 } = decodeText(e.bytes);
     const notes = windows1252 ? [`${e.name} is not UTF-8; it was read as Windows-1252.`] : [];
     const digest = await sha256Hex(new TextEncoder().encode(text));
+    those?.(digest);
     let columns = null;
     let order = null;
     let reference = null;
-    let csvOptions = group === null ? null : { group };
+    let csvOptions = reading;
     if (sequence) {
       columns = fileColumns(text);
       const choosable = columns.filter((c) => c.use === "other");
@@ -207,6 +211,7 @@ async function readFiles(files, { needTable = false, sequence = null, group = nu
       notes,
       timed: false,
       what: e.name,
+      side: side ? sideOf(text, false) : null,
     };
   } else {
     const groups = { jcamp: [], spc: [], opus: [], mrspectra: [], sidecar: [], table: [], other: [] };
@@ -231,6 +236,11 @@ async function readFiles(files, { needTable = false, sequence = null, group = nu
     if (!SPECTRA_KINDS.some((kind) => groups[kind].length)) throw fail("Pick one CSV file of spectra, or instrument files (JCAMP-DX, SPC, OPUS or MRSpectra) with at most one reference table.");
     if (groups.table.length > 1) throw fail(`There are ${groups.table.length} tables; pick at most one reference table with the spectra.`);
     if (needTable && !groups.table.length) throw fail("A calibration needs reference values: pick the spectra together with one reference table (an id column and one column of reference values).");
+    // The SHA-256 of a sha256sum-style listing of every file, sorted by name, as the main page keys a set of files.
+    const listing = [];
+    for (const e of entries) listing.push(`${await sha256Hex(e.bytes)}  ${e.name}\n`);
+    const digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
+    those?.(digest);
     const files = Object.fromEntries(entries.map((e) => [e.name, attachmentOf(e.name, e.bytes)]));
     const plan = {
       jcamp: groups.jcamp,
@@ -238,27 +248,27 @@ async function readFiles(files, { needTable = false, sequence = null, group = nu
       opus: groups.opus,
       mrspectra: groups.mrspectra.map((name) => [name, sidecars.get(stemOf(name))]),
       table: groups.table[0] ?? null,
-      ...(group === null ? {} : { group }),
+      ...(reading === null ? {} : { options: reading }),
     };
     const reads = SPECTRA_KINDS.filter((kind) => plan[kind].length).map((kind) => READERS[kind](plan[kind], files));
     let dataset = reads.length > 1 ? pw.datasets.stack(reads) : reads[0];
-    if (plan.table) dataset = pw.datasets.withReferences(dataset, files[plan.table], { name: plan.table, ...(group === null ? {} : { group }) });
-    // The SHA-256 of a sha256sum-style listing of every file, sorted by name, as the main page keys a set of files.
-    const listing = [];
-    for (const e of entries) listing.push(`${await sha256Hex(e.bytes)}  ${e.name}\n`);
+    if (plan.table) dataset = pw.datasets.withReferences(dataset, files[plan.table], { name: plan.table, ...reading });
     const parts = SPECTRA_KINDS.filter((kind) => groups[kind].length).map((kind) => (groups[kind].length === 1 ? groups[kind][0] : `${groups[kind].length} ${FORMAT_NAMES[kind]} files`));
     out = {
       dataset,
       plan,
-      digest: await sha256Hex(new TextEncoder().encode(listing.join(""))),
+      digest,
       notes: [],
       timed: dataset.sourceRows.every((r) => Number.isFinite(stampOf(dataset, r))),
       what: [...parts, ...(plan.table ? [plan.table] : [])].join(" and "),
+      side: side && plan.table ? sideOf(files[plan.table], true) : null,
     };
   }
   cache.set(key, out);
   return out;
 }
+
+const sideOf = (text, table) => columnsToChoose(text, table).columns.map(({ cells, ...column }) => column);
 
 /**
  * The column of a sequence's CSV read as its references, or null: the one
@@ -363,6 +373,7 @@ function ordered(read, order, timeSource) {
 // blindStudies in monitor.js); set for every job.
 let hidden = new Set();
 let recorded = new Set(); // those with any record: the browser's record decides, not a saved analysis's own blind state
+let plainNotes = {}; // by file: whose study stands under its own key there, where the file does not say it (columns-card.js, noteOf)
 let blindSplits = new Set(); // files whose split in use is blind: their own calibration rows hold its test rows
 
 /** A summary of a read for the page: what it holds and how it can be ordered and timed. */
@@ -402,6 +413,7 @@ function summary(read, order) {
     digest: read.digest,
     studyKey: studyKeyOf(read),
     hidden: hidden.has(studyKeyOf(read)),
+    gaps: gapsOfNew(d) !== null,
     columns: read.columns ?? null,
     orderColumn: read.order ? { header: read.order.header, kind: read.order.kind, ordering: read.order.ordering } : null,
     referenceColumn: read.reference ?? null,
@@ -527,6 +539,43 @@ async function timeStudies(job, read, raw) {
     );
   }
   return studies;
+}
+
+// ---- spectra with gaps
+
+/** Gaps filled as the main page fills them at opening: along each spectrum, with a straight line; the nearest value at its ends. */
+async function filledAlong(dataset) {
+  const imputer = await pw.fittedImputer({ strategy: "interpolate" }).fit(dataset);
+  try {
+    return await imputer.transform(dataset);
+  } finally {
+    imputer.dispose();
+  }
+}
+
+/**
+ * The gaps (NaN) of new spectra on the model's window: { rows: how many points
+ * of each spectrum, count, spectra, longest: { points, from, to }, nowhere: the
+ * runs of points without a value in any of them, [from, to] each }; null without any.
+ */
+function gapsOfNew({ X, rows, cols, axis }) {
+  const each = new Array(rows).fill(0);
+  const missing = new Uint32Array(cols);
+  let longest = { points: 0 };
+  for (let i = 0; i < rows; i++) {
+    for (let j = 0, run = 0; j < cols; j++) {
+      run = Number.isNaN(X[i * cols + j]) ? run + 1 : 0;
+      if (!run) continue;
+      each[i]++;
+      missing[j]++;
+      if (run > longest.points) longest = { points: run, from: axis[j - run + 1], to: axis[j] };
+    }
+  }
+  const count = each.reduce((sum, n) => sum + n, 0);
+  if (!count) return null;
+  const nowhere = [];
+  for (let j = 0; j < cols; j++) if (missing[j] === rows) j > 0 && missing[j - 1] === rows ? (nowhere.at(-1)[1] = axis[j]) : nowhere.push([axis[j], axis[j]]);
+  return { rows: each, count, spectra: each.filter((n) => n > 0).length, longest, nowhere };
 }
 
 const sameAxis = (a, b) => a.length === b.length && Array.from(a).every((v, j) => v === b[j]);
@@ -658,12 +707,13 @@ function analysisSettings(saved, fileName) {
   if (newer) throw fail(newer);
   // Version 4 names the features it needs. The van der Voet rule needs nothing here (the file holds the count it
   // chose), nor do the later preprocessing steps, or those of a recipe: the fit has them all, and they are checked below. Batches: the
-  // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike.
+  // folds are the saved ones where they keep batches whole; the charts' residuals count every row alike. The columns
+  // chosen and the gaps filled when the spectra were opened: they are read and filled in the same way (fitOrCached).
   const requires = saved?.version === 4 && Array.isArray(saved.requires) ? saved.requires : [];
-  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe"].includes(name));
+  const lacking = requires.filter((name) => !["van-der-voet", "later-preprocessing", "batches", "recipe", "column-choice", "filled-gaps"].includes(name));
   const readable = [1, 2, 3].includes(saved?.version) || (requires.length > 0 && !lacking.length);
   if (saved?.schema !== "patworks.analysis" || !readable) {
-    const words = { split: "a calibration/test split chosen in the workbench", "column-choice": "the columns chosen when the spectra were opened", "filled-gaps": "its gaps filled", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
+    const words = { split: "a calibration/test split chosen in the workbench", classes: isRecipeModel(saved.settings?.model) ? `the classes of ${RECIPE_MODELS[saved.settings.model].name}` : "PLS-DA" };
     const why = lacking.length ? `: it needs ${lacking.slice(0, 5).map((name) => (Object.hasOwn(words, name) ? words[name] : String(name).slice(0, 60))).join(", ")}` : "";
     throw fail(`${fileName} is not a saved analysis of a version this view reads${why}.`);
   }
@@ -760,7 +810,7 @@ async function calibrate(spec) {
   // Looked for whatever is blind now, so that the page can hide the calibration when beer becomes blind later.
   if (!c.beerRows) {
     await loadBeer();
-    c.beerRows = c.studyKey === "beer" ? { test: false, any: false } : { test: sharesRow(beer.role("test"), c.cal), any: sharesRow(beer, c.cal) };
+    c.beerRows = c.studyKey === "beer" ? { test: false, any: false } : { test: sharesRow(beer.role("test"), c.calInFile), any: sharesRow(beer, c.calInFile) };
   }
   if (blindSplits.has("beer") ? c.beerRows.any : hidden.has("beer") && c.beerRows.test) {
     throw fail(`The test set of the bundled beer study is blind in the workbench, and some calibration rows of ${c.studyName} are its test spectra: nothing is fitted to their references. Lock the model there first.`, "BLIND");
@@ -788,22 +838,35 @@ function sharedPoints(a, b) {
 /**
  * Is any spectrum of `seq` one of `data`, value for value at every axis point
  * the two have in common (at least MIN_SHARED_POINTS)? A cropped, thinned or
- * reversed copy is found; one with a changed digit is not.
+ * reversed copy is found; one with a changed digit is not. Both as they are in
+ * their files: a gap says nothing, whether the other has a value there or not
+ * (a copy may have it filled).
  */
 function sharesRow(data, seq) {
   const points = sharedPoints(data.axis, seq.axis);
   if (points.length < MIN_SHARED_POINTS) return false;
   const [d0, s0] = points[0];
-  const first = new Map(); // rows by their first common value
+  const first = new Map(); // rows by their first common value (those with a gap there: under NaN)
   for (let i = 0; i < data.rows; i++) {
     const value = data.X[i * data.cols + d0];
     if (first.has(value)) first.get(value).push(i);
     else first.set(value, [i]);
   }
-  for (let i = 0; i < seq.rows; i++) {
-    for (const k of first.get(seq.X[i * seq.cols + s0]) ?? []) {
-      if (points.every(([d, s]) => data.X[k * data.cols + d] === seq.X[i * seq.cols + s])) return true;
+  const all = [...Array(data.rows).keys()];
+  const same = (k, i) => {
+    let both = 0;
+    for (const [d, s] of points) {
+      const a = data.X[k * data.cols + d];
+      const b = seq.X[i * seq.cols + s];
+      if (a === b) both++;
+      else if (!Number.isNaN(a) && !Number.isNaN(b)) return false;
     }
+    return both >= MIN_SHARED_POINTS;
+  };
+  for (let i = 0; i < seq.rows; i++) {
+    const value = seq.X[i * seq.cols + s0];
+    const rows = Number.isNaN(value) ? all : [...(first.get(value) ?? []), ...(first.get(NaN) ?? [])];
+    if (rows.some((k) => same(k, i))) return true;
   }
   return false;
 }
@@ -814,6 +877,41 @@ function changeSince(saved, { preprocess, recipe = null }) {
   return reason ? { reason, corrected: reason === NOISE_REMOVED } : {};
 }
 
+/** The columns of the main page's list (columns-card.js), for an analysis that says what they are or was saved blind. */
+async function columnList(name) {
+  try {
+    return await import("./columns-card.js");
+  } catch (error) {
+    throw fail(`What ${name} says of the columns of its spectra cannot be used: a part of this view could not be loaded (${error?.message ?? error}). Reload the view while online.`);
+  }
+}
+
+/**
+ * The reading options of what a saved analysis says of its columns (feature
+ * "column-choice"): the reference values and the batches by their headers, and
+ * nothing else is read. This view uses no classes and no sample information,
+ * and other reference values may be test results.
+ */
+const readingOf = ({ response, group, classes, samples, other, leftOut }) => {
+  const ignore = [...new Set([...(classes === null ? [] : [classes]), ...samples, ...other, ...leftOut])];
+  return { ...(response === null ? {} : { response }), ...(group === null ? {} : { group }), ...(ignore.length ? { ignore } : {}) };
+};
+
+/**
+ * The spectra of a saved analysis as the main page has them: gaps filled at
+ * opening ("filled-gaps") are filled again, and must be those of the file.
+ * { study (complete), inFile (with its gaps, on the same axis), gaps (null without) }.
+ */
+async function openedAsSaved(saved, study, fileName, what) {
+  const gaps = spectraGaps(study);
+  const why = gapsDiffer(saved, gapsRecord(gaps), what, "this view");
+  if (why) throw fail(`${fileName}: ${why}.`);
+  if (!gaps) return { study, inFile: study, gaps };
+  const { axis, cols } = study;
+  const inFile = gaps.ends[0] || gaps.ends[1] ? study.window(axis[gaps.ends[0]], axis[cols - 1 - gaps.ends[1]]) : study;
+  return { study: gaps.count ? await filledAlong(inFile) : inFile, inFile, gaps };
+}
+
 async function fitOrCached(spec) {
   const key = JSON.stringify({ ...spec, files: spec.files ? keyOf(spec.files) : null, analysis: spec.analysis ? keyOf([spec.analysis]) : null });
   if (calibrations.has(key)) return calibrations.get(key);
@@ -821,6 +919,7 @@ async function fitOrCached(spec) {
   let saved = null;
   let study;
   let read = null;
+  let columns = null; // columns-card.js, when it is needed
   if (spec.source === "analysis") {
     if (!spec.analysis) throw fail("Pick a saved analysis (a .json file from Save analysis in the main page).");
     if (spec.analysis.size > 20e6) throw fail(`${spec.analysis.name} is too large for a saved analysis.`);
@@ -830,6 +929,12 @@ async function fitOrCached(spec) {
       throw fail(`${spec.analysis.name} is not a saved analysis (not JSON).`);
     }
     settings = analysisSettings(saved, spec.analysis.name);
+    const { name } = spec.analysis;
+    const choice = Array.isArray(saved.requires) && saved.requires.includes("column-choice");
+    const blind = saved.blind?.blind === true && saved.blind?.revealed !== true;
+    if (choice || saved.read !== undefined) columns = await columnList(name);
+    const why = columns?.choiceProblem(saved, "this view");
+    if (why) throw fail(`${name}: ${why}.`);
     const b = await loadBeer();
     if (saved.study?.sha256 === b.source.sha256) {
       study = b;
@@ -837,8 +942,13 @@ async function fitOrCached(spec) {
       if (!spec.files?.length) {
         throw fail(`${spec.analysis.name} was made from ${saved.study?.name ?? "other spectra"}; pick ${Array.isArray(saved.study?.files) && saved.study.files.length > 1 ? `those ${saved.study.files.length} files` : "that file"} as well (the spectra stay on this device).`, "NEED_STUDY");
       }
-      read = await readFiles(spec.files, { needTable: false, group: settings.batches?.group ?? null });
-      if (read.digest !== saved.study?.sha256) throw fail(`The spectra picked are not the ones ${spec.analysis.name} was made from (${saved.study?.name ?? "?"}): their SHA-256 differs.`);
+      const those = (digest) => {
+        if (digest !== saved.study?.sha256) throw fail(`The spectra picked are not the ones ${name} was made from (${saved.study?.name ?? "?"}): their SHA-256 differs.`);
+      };
+      const group = settings.batches?.group ?? null;
+      if (blind) columns ??= await columnList(name);
+      read = await readFiles(spec.files, { reading: choice ? readingOf(saved.read) : group === null ? null : { group }, those, side: blind });
+      those(read.digest); // (what was read before is asked too)
       study = read.dataset;
     }
   } else {
@@ -862,7 +972,12 @@ async function fitOrCached(spec) {
   }
   const studyKey = study === beer ? "beer" : studyKeyOf(read);
   if (blindSplits.has(studyKey)) return { studyKey, studyName: saved?.study?.name ?? read?.what ?? "beer" }; // (refused by calibrate, before anything is fitted)
-  const data = windowed(study, settings.from, settings.to);
+  const opened = saved ? await openedAsSaved(saved, study, spec.analysis.name, read?.what ?? "beer") : { study, inFile: study, gaps: null };
+  // A recipe whose first step fills gaps gets them as they are in the file, as in the main page.
+  const takesGaps = settings.recipe !== undefined && planOf({ steps: [...settings.recipe.steps, settings.recipe.model] }, "fit").missing;
+  const fillsItself = Boolean(opened.gaps?.count) && takesGaps;
+  const inFile = windowed(opened.inFile, settings.from, settings.to);
+  const data = fillsItself ? inFile : windowed(opened.study, settings.from, settings.to);
   const all = data.role("calibration");
   // Unknown ids among the excluded are ignored and named, as the workbench does.
   const ignoredExclusions = settings.excluded.filter((id) => !all.ids.includes(id));
@@ -960,8 +1075,14 @@ async function fitOrCached(spec) {
       studyKey,
       studyName: saved?.study?.name ?? read?.what ?? "beer", // (no file read: beer)
       // Every row of the study (its test rows too) on the model's window: new spectra are looked up among them (see studiesOf).
-      studyData: data,
+      // As they are in the file: a gap filled here has another value in a copy (sharesRow).
+      studyData: inFile,
+      calInFile: inFile.select(cal.ids),
       savedBlind: saved ? saved.blind?.blind === true && saved.blind?.revealed !== true : false,
+      // Whether this browser has a record of the study that the analysis is of: with these columns, not with others (asked for each chart).
+      inRecords: () => recorded.has(read?.side ? columns.savedKey(saved, studyKey, read.side, (key) => recorded.has(key), plainNotes[studyKey] ?? null) : studyKey),
+      columns: saved?.read ? { response: saved.read.response, group: saved.read.group } : null,
+      gaps: opened.gaps && { ends: opened.gaps.ends, count: opened.gaps.count, by: fillsItself ? "model" : "line", from: opened.study.axis[0], to: opened.study.axis[opened.study.cols - 1], words: gapWords({ ...opened.gaps, nowhere: [] }, { rows: study.rows, unit: study.axisUnit })[fillsItself ? "own" : "filled"] },
       yMean,
       yMin: least(cal.y),
       yMax: greatest(cal.y),
@@ -970,6 +1091,7 @@ async function fitOrCached(spec) {
       axis: [cal.axis[0], cal.axis[cal.cols - 1]],
       stepsCode: calls,
       // (Some steps read batches only when they are fitted.)
+      takesGaps,
       batchStep: batchStep && declared(recipe.steps[reader]).rows.some(({ at }) => at !== "fit") ? batchStep : null,
       givenBatches,
       analysisName: spec.analysis?.name ?? null,
@@ -1011,6 +1133,8 @@ function calibrationOut(c) {
     responseName: c.cal.responseName,
     responseUnit: c.cal.responseUnit,
     studyName: c.studyName,
+    columns: c.columns,
+    gaps: c.gaps,
     analysisName: c.analysisName,
     savedVersion: c.savedVersion,
     plan: c.read?.plan ?? null,
@@ -1081,6 +1205,8 @@ function chartOf(chartOptions, reference, values) {
   }
 }
 
+const some = (ids) => `${ids.slice(0, 5).join(", ")}${ids.length > 5 ? ", …" : ""}`;
+
 /** What the API refuses is thrown on: with the steps of a recipe in words of the page. */
 const inWords = (recipe) => (error) => {
   throw recipe ? fail(plainWords(error)) : error;
@@ -1107,7 +1233,19 @@ async function controlChart(job) {
   const read = await sequenceOf(job.sequence, job);
   const { dataset, order: used } = ordered(read, job.order, "none");
   const placed = sequenceOrder(read, dataset, used);
-  const seq = windowed(placed.dataset, c.settings.from, c.settings.to);
+  // Spectra with gaps, for a calibration whose gaps were filled: filled in the same way, over the same points, before the window
+  // is cut; `asRead` has them still. A model whose first step fills them gets them so.
+  const inside = c.gaps ? placed.dataset.window(c.gaps.from, c.gaps.to) : placed.dataset;
+  const asRead = windowed(inside, c.settings.from, c.settings.to);
+  const gaps = gapsOfNew(asRead);
+  if (gaps && !c.takesGaps && !c.gaps?.count) {
+    throw fail(`${read.what} has ${gaps.count} point${gaps.count > 1 ? "s" : ""} without a value (gaps) in ${gaps.spectra} ${gaps.spectra > 1 ? "spectra" : "spectrum"} (${some(asRead.ids.filter((_, i) => gaps.rows[i]))}). They are filled only for a model whose calibration had its gaps filled in the main page.`, "NON_FINITE");
+  }
+  if (gaps) {
+    const empty = asRead.ids.filter((_, i) => gaps.rows[i] === asRead.cols);
+    if (empty.length) throw fail(`${some(empty)} ${empty.length > 1 ? "have no values in their spectra" : "has no value in its spectrum"} where the model needs them.`, "NON_FINITE");
+  }
+  const seq = gaps && !c.takesGaps ? windowed(await filledAlong(inside), c.settings.from, c.settings.to) : asRead;
   if (!sameAxis(seq.axis, c.cal.axis)) {
     throw fail(
       `The sequence's spectra are not on the calibration's axis: the model uses ${c.cal.cols} points from ${c.cal.axis[0]} to ${c.cal.axis[c.cal.cols - 1]}; the sequence's window has ${seq.cols} from ${seq.axis[0]} to ${seq.axis[seq.cols - 1]}. Spectra are never resampled.`,
@@ -1120,8 +1258,8 @@ async function controlChart(job) {
     throw fail(`The sequence's axis is in ${units[0]}; the calibration's in ${units[1]}.`, "AXIS_MISMATCH");
   }
   // Blind: the references leave this function only as "there are some"; nothing below is computed from them.
-  const studies = studiesOf(read, seq, c);
-  const hiddenBy = studies.some((key) => hidden.has(key) || (key === c.studyKey && c.savedBlind && !recorded.has(key))) ? "workbench" : job.blind ? "view" : null;
+  const studies = studiesOf(read, asRead, c);
+  const hiddenBy = studies.some((key) => hidden.has(key) || (key === c.studyKey && c.savedBlind && !c.inRecords())) ? "workbench" : job.blind ? "view" : null;
   const given = Array.from(seq.y).some(Number.isFinite);
   const blind = hiddenBy !== null && given;
   if (hiddenBy !== null && read.order && !read.order.ordering) refuseOrderColumn(read.order.header);
@@ -1168,6 +1306,7 @@ async function controlChart(job) {
     blind,
     hiddenBy: blind ? hiddenBy : null,
     studies,
+    gaps: gaps && { ...gaps, by: c.takesGaps ? "model" : "line" },
     mode,
     setPoint: mode === "process" ? job.setPoint : null,
     processSd: mode === "process" ? job.processSd : null,
@@ -1414,6 +1553,7 @@ self.onmessage = async ({ data }) => {
     hidden = new Set(data.blind?.hidden ?? []);
     recorded = new Set(data.blind?.recorded ?? []);
     blindSplits = new Set(data.blind?.splits ?? []);
+    plainNotes = data.blind?.plain ?? {};
     const out = await run(data.job, post);
     post({ type: "result", out });
   } catch (error) {

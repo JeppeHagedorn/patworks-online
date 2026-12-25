@@ -155,6 +155,26 @@ export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, uni
   };
 }
 
+/** What a saved analysis and a recipe say of the gaps filled at opening (`gaps`: spectraGaps()); null without. */
+export const gapsRecord = (gaps) => (gaps ? { filled: "interpolate", count: gaps.count, spectra: gaps.spectra, longest: gaps.longest?.points ?? 0, ends: gaps.ends.slice() } : null);
+/**
+ * Why a saved analysis does not go with the gaps filled `here` (gapsRecord())
+ * in the spectra called `where`, or "". `reader`: who reads it ("this page").
+ */
+export function gapsDiffer(saved, here, where, reader = "this page") {
+  const { gaps } = saved;
+  const named = Array.isArray(saved.requires) && saved.requires.includes("filled-gaps");
+  if ((gaps !== undefined) !== named) return named ? "it requires filled gaps and does not say which" : "it carries filled gaps but does not list them among what it requires";
+  if (!named && !here) return "";
+  const whole = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (named && !(gaps && typeof gaps === "object" && typeof gaps.filled === "string" && whole(gaps.count) && whole(gaps.spectra) && Array.isArray(gaps.ends) && gaps.ends.length === 2 && gaps.ends.every(whole))) return `what it says of its filled gaps is not in a form ${reader} reads`;
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const words = (g) => (g ? `${plural(g.count, "point")} filled in ${plural(g.spectra, "spectrum", "spectra")}${g.ends[0] + g.ends[1] ? ` and ${plural(g.ends[0] + g.ends[1], "point")} left out at the ends` : ""}` : "no gaps filled");
+  if (named && gaps.filled !== "interpolate") return `its gaps were filled in a way ${reader} does not have (${gaps.filled.slice(0, 40)})`;
+  const same = named && here && gaps.count === here.count && gaps.spectra === here.spectra && gaps.ends.every((n, k) => n === here.ends[k]);
+  return same ? "" : `it was saved with ${words(named ? gaps : null)}, and ${reader.replace("this page", "the page")} has ${words(here)} in ${where}`;
+}
+
 /** Spectra with their gaps back: a copy of `X` with NaN at the positions `cells`. */
 export function withGaps(X, cells) {
   const out = Float64Array.from(X);

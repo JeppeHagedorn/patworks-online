@@ -11,7 +11,8 @@
 //     chosen: a value of theirs is looked for in all that the page shows,
 //     stores, saves and writes;
 //   - saved files: they say what was chosen, open with those columns only,
-//     and an earlier page refuses them;
+//     and an earlier page refuses them; the Monitoring view reads the spectra
+//     with those columns, and hides there what the page hides;
 //   - without the network the list is there; where it cannot load, the page
 //     says so and changes nothing.
 //
@@ -787,6 +788,180 @@ section("hidden test results in the table, the colours, the batches and the file
   check("a hidden split: its test samples and those of the file", [its.length > 0, its.some((id) => !tested.includes(id)), hiddenIn(roles, "Protein (%)"), hiddenIn(roles, "Moisture (%)")], [true, true, either, either]);
   check("... the marked results are nowhere", await found(chosen, MARK), []);
   await split.close();
+});
+
+// ---------------------------------------------------------------- the Monitoring view
+const asJson = (value, name) => ({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)) });
+const monitor = async (context) => {
+  const view = await context.newPage();
+  view.on("pageerror", (error) => errors.push(error.message));
+  view.on("console", (message) => message.type() === "error" && !/ERR_|Failed to load/.test(message.text()) && errors.push(message.text()));
+  await view.goto(`${origin}/monitor.html`);
+  await view.waitForFunction(() => globalThis.patworksMonitor);
+  return view;
+};
+const rested = (view) => view.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 60000 });
+/** Its calibration from a saved analysis and the spectra: what it says of it, and its RMSECV (null: not fitted). */
+const calibratedBy = async (view, saved, name, spectra) => {
+  await view.selectOption("#cal-source", "analysis");
+  await rested(view);
+  await view.setInputFiles("#cal-files", spectra);
+  await rested(view);
+  await view.setInputFiles("#cal-analysis", asJson(saved, name));
+  await rested(view);
+  return { said: await view.textContent("#cal-text"), rmsecv: await view.evaluate(() => globalThis.patworksMonitor.calibration?.rmsecv ?? null) };
+};
+/** A sequence with this column as its references, charted: what the view says, and whether it kept them hidden. */
+const charted = async (view, spectra, reference) => {
+  await view.setInputFiles("#seq-files", spectra);
+  await rested(view);
+  if (reference) {
+    await view.selectOption("#seq-reference", { label: reference });
+    await rested(view);
+  }
+  await view.click("#chart-run");
+  await rested(view);
+  return view.evaluate(() => {
+    const r = globalThis.patworksMonitor.chart;
+    return { status: document.getElementById("chart-status").textContent, blind: r?.blind ?? null, by: r?.hiddenBy ?? null, references: r?.withReferences ?? null, gaps: r?.gaps ?? null, text: document.getElementById("chart-text").textContent };
+  });
+};
+/** The code of its panel, run there with these files: what it prints. */
+const codeOf = (view, files) =>
+  view.evaluate(async (list) => {
+    const printed = [];
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    await new AsyncFunction("files", "print", "plot", "table", document.getElementById("chart-code").textContent)(list, (...a) => printed.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+    return printed;
+  }, Object.fromEntries(files.map(({ name, buffer }) => [name, buffer.toString()])));
+/** All that the view shows and holds, and the files it writes. */
+const heldBy = async (view) => {
+  const files = await view.evaluate(async () => {
+    const [make, press] = [URL.createObjectURL, HTMLAnchorElement.prototype.click];
+    const blobs = [];
+    URL.createObjectURL = (blob) => (blobs.push(blob), make.call(URL, blob));
+    HTMLAnchorElement.prototype.click = () => {};
+    for (const id of ["predict-download", "predict-stats-download", "chart-download"]) document.getElementById(id).click();
+    [URL.createObjectURL, HTMLAnchorElement.prototype.click] = [make, press];
+    return Promise.all(blobs.map((blob) => blob.text()));
+  });
+  return `${await view.evaluate(() => document.documentElement.outerHTML + JSON.stringify([globalThis.patworksMonitor.chart, globalThis.patworksMonitor.calibration]))}${files.join("")}`;
+};
+
+section("in the Monitoring view", async () => {
+  const context = await newContext();
+  const page = await go(context);
+  await open(page, asCsv(WIDE, "wide.csv"), CHOICE);
+  const saved = JSON.parse(await save(page));
+  const wide = asCsv(WIDE, "wide.csv");
+  const view = await monitor(context);
+  const first = await calibratedBy(view, saved, "moisture.json", wide);
+  check("a saved analysis with columns chosen is a calibration: every saved prediction again", [/Reproduces moisture\.json/.test(first.said) || first.said, first.rmsecv === saved.results.rmsecv], [true, true]);
+  check("... and it says what the columns are", first.said.includes('Its columns as in the analysis: "Moisture (%)" holds the reference values, "Operator" the batches. ') || first.said);
+  const code = await view.textContent("#chart-code");
+  check("its code reads these columns and no other", code.includes('pw.datasets.fromCSV(files["wide.csv"], { name: "wide.csv", response: "Moisture (%)", group: "Operator", ignore: ["Time", "Temperature (°C)", "Protein (%)", "Remark"] })') || code);
+  // New spectra: a file with the same columns asks which holds the references.
+  await view.setInputFiles("#seq-files", wide);
+  await rested(view);
+  check("new spectra with several columns: which holds the references is asked", /^Not opened: AMBIGUOUS_REFERENCE: Several columns could hold the references \("Moisture \(%\)", "Protein \(%\)", /.test(await view.textContent("#seq-source")) || (await view.textContent("#seq-source")));
+  const run = await charted(view, wide, "Moisture (%)");
+  check("... chosen: charted against them, as nothing is hidden", [run.references, run.blind], [true, false]);
+  const printed = await codeOf(view, [wide]);
+  check("... the code gives the same", [printed[0], /^flagged \d+ of 32/.test(printed.find((line) => line.startsWith("flagged")))], [`RMSECV ${saved.results.rmsecv.toFixed(4)}`, true]);
+
+  check("(shown, the marked results are found in it: the checks below look for them)", [(await charted(view, wide, "Protein (%)")).blind, (await heldBy(view)).includes(MARK)], [false, true]);
+
+  // What the file says of its columns must be there, in its form; and the spectra those it was made from.
+  for (const [what, change, wanted] of [
+    ["that requires a choice and has none", (f) => delete f.read, "it requires a choice of columns and does not say which"],
+    ["that has one and does not require it", (f) => (f.requires = ["batches"]), "it carries a choice of columns but does not list it among what it requires"],
+    ["whose choice is in no form", (f) => (f.read.samples = "Time"), "what it says of its columns is not in a form this view reads"],
+  ]) {
+    const f = structuredClone(saved);
+    change(f);
+    check(`a file ${what} is refused`, (await calibratedBy(view, f, "changed.json", wide)).said, `Not fitted: changed.json: ${wanted}.`);
+  }
+  const other = asCsv(file({ "Fat (%)": moisture, Site: site }), "other.csv");
+  check("other spectra, without these columns: refused as other spectra", (await calibratedBy(view, saved, "moisture.json", other)).said, "Not fitted: The spectra picked are not the ones moisture.json was made from (wide.csv): their SHA-256 differs.");
+
+  // The same file with its other column of results: another analysis, whose results are hidden now.
+  await again(page, { "Protein (%)": "reference", "Moisture (%)": "other" });
+  const protein2 = JSON.parse(await save(page));
+  const second = await calibratedBy(view, protein2, "protein.json", wide);
+  check("the same file read with other columns: its own numbers", [/Reproduces protein\.json/.test(second.said), second.rmsecv === protein2.results.rmsecv, second.rmsecv === first.rmsecv], [true, true, false]);
+  await click(page, "blind");
+  check("(the page hides the results of these columns)", (await study(page)).hidden);
+  for (const [name, file2] of [["moisture.json", saved], ["protein.json", protein2]]) {
+    await calibratedBy(view, file2, name, wide);
+    for (const reference of ["Moisture (%)", "Protein (%)"]) {
+      const now = await charted(view, wide, reference);
+      check(`hidden there: ${name} with new spectra that are its own, ${reference} as the references: they stay hidden`, [now.blind, now.by, now.references], [true, "workbench", false]);
+      check("... no test result is in what the view shows, holds and writes", (await heldBy(view)).includes(MARK), false);
+    }
+    // An order column that may be the results is refused, and said without an entry.
+    await view.selectOption("#seq-column", { label: "Protein (%)" });
+    await rested(view);
+    check("... nor can they order the spectra", [/could be them/.test(await view.textContent("#seq-source")), (await heldBy(view)).includes(MARK)], [true, false]);
+  }
+  // The results of the test samples in a copy of the file, whose SHA-256 is another one: known by the spectra.
+  await calibratedBy(view, saved, "moisture.json", wide);
+  const copy = asCsv(WIDE.split("\n").filter((line, i) => i === 0 || line.includes(",test,")).join("\n"), "copy.csv");
+  check("a copy of the test spectra: hidden too, whatever column is chosen", (await charted(view, copy, "Protein (%)")).blind);
+  check("... no test result in the view", (await heldBy(view)).includes(MARK), false);
+  await context.close();
+});
+
+section("a saved analysis of hidden results, in the Monitoring view of another browser", async () => {
+  // Whether the results were shown here is asked of the study with these columns, not of the file.
+  const maker = await newContext();
+  const page = await go(maker);
+  await open(page, asCsv(WIDE, "wide.csv"), CHOICE);
+  await click(page, "blind");
+  const saved = JSON.parse(await save(page));
+  const PLAIN = file({ "Moisture (%)": moisture, Operator: COLUMNS.Operator, Time: COLUMNS.Time });
+  await open(page, asCsv(PLAIN, "plain.csv"), { Operator: "batches", Time: "sample" });
+  if (!(await study(page)).hidden) await click(page, "blind");
+  const single = JSON.parse(await save(page));
+  check("(the second has the file's own key, and says its columns)", [(await study(page)).key, single.requires.includes("column-choice")], [keyOf(PLAIN), true]);
+  await maker.close();
+  const record = (blind, revealed) => ({ v: 4, schema: 5, name: "wide.csv", generation: 0, version: 1, resetAt: null, audit: true, blind, revealed, blindGen: 1, exposures: [], curation: [] });
+  for (const [what, analysis, text, records, wanted] of [
+    ["no record: hidden", saved, WIDE, {}, true],
+    ["the results of the other column were shown here: hidden all the same", saved, WIDE, { [readKey(FILE, "Protein (%)")]: record(true, true) }, true],
+    ["the file's own key has a record, and nothing says of which column: hidden", saved, WIDE, { [FILE]: record(false, false) }, true],
+    ["the file's own key is that of the other column: hidden", saved, WIDE, { [FILE]: record(false, false), note: { plain: { response: "Protein (%)", classes: null }, references: ["Protein (%)"] } }, true],
+    ["the file's own key is that of this column: shown, as here", saved, WIDE, { [FILE]: record(false, false), note: { plain: { response: "Moisture (%)", classes: null }, references: ["Moisture (%)"] } }, false],
+    ["locked here with these columns: shown", saved, WIDE, { [readKey(FILE, "Moisture (%)")]: record(true, true) }, false],
+    ["locked here with these columns, hidden with others: hidden", saved, WIDE, { [readKey(FILE, "Moisture (%)")]: record(true, true), [readKey(FILE, "Protein (%)")]: record(true, false) }, true],
+    ["one column of numbers, no record: hidden", single, PLAIN, {}, true],
+    ["one column of numbers, locked here: shown", single, PLAIN, { [keyOf(PLAIN)]: record(true, true) }, false],
+    ["... also for a file of before, which says nothing of columns", { ...single, requires: ["batches"], read: undefined, batches: { ...single.batches, readOptions: undefined } }, file({ "Moisture (%)": moisture, batch: COLUMNS.Operator }), { [keyOf(file({ "Moisture (%)": moisture, batch: COLUMNS.Operator }))]: record(true, true) }, false],
+  ]) {
+    const context = await newContext();
+    const view = await monitor(context);
+    const { note, ...logs } = records;
+    await view.evaluate(([list, key, columns]) => {
+      for (const [name, value] of list) localStorage.setItem(`patworks-online:${name}:logs:v4`, JSON.stringify(value));
+      if (columns) localStorage.setItem(`patworks-online:${key}:columns:v1`, JSON.stringify(columns));
+    }, [Object.entries(logs), keyOf(text), note ?? null]);
+    const spectra = asCsv(text, analysis.study.name);
+    const old = analysis.read === undefined;
+    const fitted = await calibratedBy(view, old ? { ...analysis, study: { ...analysis.study, sha256: createHash("sha256").update(text).digest("hex") } } : analysis, "blind.json", spectra);
+    const now = await charted(view, spectra, old ? null : "Moisture (%)");
+    check(what, [fitted.rmsecv !== null || fitted.said, now.blind, now.references], [true, wanted, !wanted]);
+    if (wanted && text === WIDE) check("... and Protein (%) as the references too", [(await charted(view, spectra, "Protein (%)")).blind, (await heldBy(view)).includes(MARK)], [true, false]);
+    await context.close();
+  }
+  const broken = await newContext();
+  const view = await monitor(broken);
+  await broken.route("**/columns-card.js", (route) => route.abort());
+  const { said } = await calibratedBy(view, saved, "blind.json", asCsv(WIDE, "wide.csv"));
+  check("where the list of columns cannot load: said, with what to do", /^Not fitted: What blind\.json says of the columns of its spectra cannot be used: a part of this view could not be loaded \(.*\)\. Reload the view while online\.$/.test(said) || said);
+  await view.selectOption("#cal-source", "spectra");
+  await view.setInputFiles("#cal-files", asCsv(WIDE, "wide.csv"));
+  await rested(view);
+  check("spectra with several columns and no analysis: it says where the columns are chosen", await view.textContent("#cal-text"), "Not opened: AMBIGUOUS_RESPONSE: wide.csv: several columns could be the reference values or the batches. Open it in the workbench, say there what the columns are, press Save analysis, and use that file here (From: a saved analysis).");
+  await broken.close();
 });
 
 // ---------------------------------------------------------------- instrument files, gaps

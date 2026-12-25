@@ -97,7 +97,7 @@ const alike = (a, b) => a.response === b.response && a.classes === b.classes;
 const notes = new Map();
 const noteKey = (file) => `patworks-online:${file}:columns:v1`;
 const isHeader = (value) => value === null || typeof value === "string";
-function noteOf(file) {
+export function noteOf(file) {
   let note = null;
   try {
     note = JSON.parse(localStorage.getItem(noteKey(file)));
@@ -123,22 +123,34 @@ function keepNote(file, note) {
  * choice, or its only column of numbers (then the page asked for the batches),
  * or, where two columns could be either, what was chosen first. null: no one's yet.
  */
-function plainOf(file, columns) {
+function plainOf(file, columns, note = noteOf(file)) {
   const natural = resolved(columns, {});
   if (natural) return natural;
   const numbers = columns.filter((column) => isNumber(column) && column.use === "other");
   const classed = columns.filter((column) => column.use === "class");
   if (numbers.length === 1) return { response: numbers[0].header, classes: classed.length === 1 ? classed[0].header : null };
-  return noteOf(file)?.plain ?? null;
+  return note?.plain ?? null;
 }
 
 /** The key of the study `choice` makes, and whose the file's own key is then. */
-function keyFor(file, columns, choice, options, hasRecord) {
+function keyFor(file, columns, choice, options, hasRecord, note) {
   const own = readKey(file, choice);
-  let plain = plainOf(file, columns);
+  let plain = plainOf(file, columns, note);
   // The answer that the page took before it had this list (only the batches named) had the file's own key: its log is found again.
   if (!plain && Object.keys(options).every((name) => name === "group") && !hasRecord(own)) plain = { response: choice.response, classes: choice.classes };
   return { key: plain && alike(plain, choice) ? file : own, plain };
+}
+
+/**
+ * The key of the study that a saved analysis is of, among the records of this
+ * browser: for the worker of the Monitoring view, which reads no storage
+ * itself. `note`: what noteOf() finds there, or null.
+ */
+export function savedKey({ read, batches }, file, columns, hasRecord, note) {
+  const group = batches?.readOptions?.group;
+  const options = group === undefined ? {} : { group };
+  const choice = read ?? resolved(columns, options);
+  return choice ? keyFor(file, columns, choice, read ? { response: read.response } : options, hasRecord, note).key : file;
 }
 
 /**
@@ -477,6 +489,17 @@ function columnsOf(host, columns, choice, options, dataset) {
 
 // ---------------------------------------------------------------- saved files
 
+/** What is wrong with what a saved analysis says of its columns, or "". `reader`: who reads it. */
+export function choiceProblem({ read, requires }, reader = "this page") {
+  const named = Array.isArray(requires) && requires.includes("column-choice");
+  if ((read !== undefined) !== named) return named ? "it requires a choice of columns and does not say which" : "it carries a choice of columns but does not list it among what it requires";
+  if (!named) return "";
+  const text = (value) => typeof value === "string" && value.trim() !== "" && value.length <= 1000;
+  const list = (value) => Array.isArray(value) && value.length <= 1000 && value.every(text);
+  const form = read && typeof read === "object" && [read.response, read.group, read.classes].every((value) => value === null || text(value)) && (read.response !== null || read.classes !== null) && [read.samples, read.other, read.leftOut].every(list);
+  return form ? "" : `what it says of its columns is not in a form ${reader} reads`;
+}
+
 /**
  * Why a saved analysis was made with other columns than the study on screen,
  * or "". The SHA-256 is that of the file, so it does not tell one column of
@@ -484,20 +507,15 @@ function columnsOf(host, columns, choice, options, dataset) {
  */
 export function readingProblem(saved, name, info, dataset) {
   const { read } = saved;
-  const named = Array.isArray(saved.requires) && saved.requires.includes("column-choice");
-  const no = (why) => `${name} was not opened: ${why}. Nothing changed.`;
-  if ((read !== undefined) !== named) return no(named ? "it requires a choice of columns and does not say which" : "it carries a choice of columns but does not list it among what it requires");
+  const why = choiceProblem(saved);
+  if (why) return `${name} was not opened: ${why}. Nothing changed.`;
   const own = info.columns?.choice;
   const header = dataset.responseUnit ? `${dataset.responseName} (${dataset.responseUnit})` : dataset.responseName;
   const here = own ?? { response: header || null, classes: dataset.className ?? null };
   const again = `Choose it under ${place()}, then open the file again. Nothing changed.`;
   let theirs;
-  if (named) {
-    const text = (value) => typeof value === "string" && value.trim() !== "" && value.length <= 1000;
-    const list = (value) => Array.isArray(value) && value.length <= 1000 && value.every(text);
-    if (!read || typeof read !== "object" || ![read.response, read.group, read.classes].every((value) => value === null || text(value)) || (read.response === null && read.classes === null) || ![read.samples, read.other, read.leftOut].every(list)) return no("what it says of its columns is not in a form this page reads");
-    theirs = read;
-  } else {
+  if (read) theirs = read;
+  else {
     if (!/~read-[0-9a-f]{16}(~|$)/.test(info.key)) {
       const group = saved.batches?.readOptions?.group;
       if (typeof group !== "string" || (group !== here.response && group !== here.classes)) return "";

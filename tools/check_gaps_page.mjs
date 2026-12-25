@@ -1009,8 +1009,114 @@ section("saved analyses and the Monitoring view with gaps", async () => {
   const view = await watched(context);
   await view.goto(`${origin}/monitor.html`);
   await view.waitForFunction(() => globalThis.patworksMonitor);
-  const [text] = await calibrated(view, saved, "gaps.json", asFile(beerGaps, "beer-gaps.csv"));
-  check("the Monitoring view does not take a model of filled spectra yet, and says so", /gaps filled/.test(text) || text);
+  await inMonitoring(view, saved, own);
+  await context.close();
+});
+
+/** Lines of a CSV file of spectra: the header and those that `keep` says yes to. */
+const linesOf = (csv, keep) => `${csv.trim().split("\n").filter((line, i) => i === 0 || keep(line)).join("\n")}\n`;
+/** The Monitoring view with an analysis of filled spectra (`saved`), and with one of a recipe that fills them itself (`own`). */
+const inMonitoring = async (view, saved, own) => {
+  const rested = () => view.waitForFunction(() => !document.body.dataset.busy, null, { timeout: 60000 });
+  /** New spectra charted with the calibration there: the result, and what the view says. */
+  const chart = async (csv, name) => {
+    await view.setInputFiles("#seq-files", asFile(csv, name));
+    await rested();
+    await view.click("#chart-run");
+    await rested();
+    return view.evaluate(() => ({
+      ...(({ predictions, gaps, blind, studies, ids } = {}) => ({ predictions, gaps, blind, studies, ids }))(globalThis.patworksMonitor.chart ?? {}),
+      status: document.getElementById("chart-status").textContent,
+      text: document.getElementById("chart-text").textContent,
+      source: document.getElementById("seq-source").textContent,
+      headers: [...document.querySelectorAll("#predict-table th")].map((cell) => cell.textContent),
+      cells: [...document.querySelectorAll("#predict-table tbody tr")].map((row) => row.lastElementChild.textContent),
+    }));
+  };
+  const ran = (files) =>
+    view.evaluate(async (list) => {
+      const printed = [];
+      await new (Object.getPrototypeOf(async () => {}).constructor)("files", "print", "plot", "table", document.getElementById("chart-code").textContent)(list, (...a) => printed.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+      return printed;
+    }, files);
+  const NEW = linesOf(beerGaps, (line) => line.includes(",test,"));
+  const inRow = NEW.trim().split("\n").slice(1).map((line) => line.split(",").slice(3).filter((cell) => cell === "").length);
+  const count = inRow.reduce((a, b) => a + b, 0);
+
+  const [text, alarms] = await calibrated(view, saved, "gaps.json", asFile(beerGaps, "beer-gaps.csv"));
+  const rmsecv = () => view.evaluate(() => globalThis.patworksMonitor.calibration?.rmsecv ?? null);
+  check("the Monitoring view fills them again and gives the same numbers", [near([await rmsecv()], [FILLED[0]]), /Reproduces gaps\.json/.test(text), alarms], [true, true, []]);
+  check("... and says so", text.includes("As in the analysis: 1128 points without a value (gaps) in 60 spectra are filled with a straight line between the neighbouring values of the same spectrum. ") || text);
+  const filled = await chart(NEW, "new-gaps.csv");
+  check("new spectra with gaps are filled in the same way: the predictions of the page", [near(filled.predictions, saved.results.testPredictions), filled.gaps.rows], [true, inRow]);
+  check("... each marked, and all of them named", [filled.headers.at(-1), filled.cells, filled.text.includes(`${count} points without a value (gaps) in 20 of the 20 new spectra are filled with a straight line between the neighbouring values of the same spectrum, as in the calibration; the longest gap is 2 points (`)], ["Gaps", inRow.map((n) => `${n} gaps filled`), true]);
+  check("... told before they are charted", filled.source.includes("Some spectra have points without a value (gaps): a model whose calibration had its gaps filled takes them.") || filled.source);
+  const [download] = await Promise.all([view.waitForEvent("download"), view.click("#predict-download")]);
+  const csv = readFileSync(await download.path(), "utf8").trim().split("\n").map((line) => line.split(","));
+  check("... and in the file", [csv[0].at(-1), csv.slice(1).map((cells) => Number(cells.at(-1)))], ["gaps_filled", inRow]);
+  const printed = await ran({ "beer-gaps.csv": beerGaps, "new-gaps.csv": NEW });
+  check("... the code does the same", [printed[0], printed.find((line) => line.startsWith("RMSEP"))?.split(",")[0]], ["RMSECV 1.1780", "RMSEP 0.7556"]);
+  // The same without its gaps: nothing to say.
+  const complete = await chart(csvOf(beer.role("test"), "original extract (% Plato)"), "new.csv");
+  check("new spectra without gaps have no such column and no such words", [complete.gaps, complete.headers.at(-1), /gaps\) in \d+ of the/.test(complete.text), /Some spectra have points/.test(complete.source)], [null, "Q", false, false]);
+  // A long run, one that no new spectrum has, and one without any value.
+  const cut = (csv_, change) => csv_.trim().split("\n").map((line, i) => (i ? change(line.split(","), i) : line.split(",")).join(",")).join("\n");
+  const blank = (cells, from, to) => cells.map((cell, k) => (k >= from && k <= to ? "" : cell));
+  const plainNew = csvOf(beer.role("test"), "original extract (% Plato)");
+  const long = await chart(cut(plainNew, (cells) => blank(cells, 100, 110)), "long.csv");
+  check("a long run without a value in any new spectrum: both said", [/A straight line may hide a peak there\. No new spectrum has a value at \d+(\.\d+)? to \d+(\.\d+)?: the model gets filled values only there\. /.test(long.text) || long.text, long.gaps.longest.points, long.gaps.nowhere.length], [true, 11, 1]);
+  check("a spectrum without any value is refused by its name", (await chart(cut(plainNew, (cells, i) => (i === 3 ? blank(cells, 3, cells.length) : cells)), "empty.csv")).status, "NON_FINITE: T3 has no value in its spectrum where the model needs them.");
+
+  // Beer's test set hidden: its spectra are known in a copy with gaps, or with the gaps of the calibration filled.
+  await view.evaluate((record) => localStorage.setItem("patworks-online:beer:logs:v4", JSON.stringify(record)), { v: 4, schema: 5, name: "beer", generation: 0, version: 1, resetAt: null, audit: true, blind: true, revealed: false, blindGen: 1, exposures: [], curation: [] });
+  for (const [what, spectra] of [["with gaps", NEW], ["without its gaps", plainNew], ["with a gap at the first point", cut(plainNew, (cells) => blank(cells, 3, 3))]]) check(`hidden test spectra in a copy ${what} are known, and their references stay hidden`, await chart(spectra, `copy ${what}.csv`).then(({ blind, studies }) => [blind, studies.includes("beer")]), [true, true]);
+  await view.evaluate(() => localStorage.removeItem("patworks-online:beer:logs:v4"));
+
+  // Changed since: refused, in the words of the page.
+  for (const [what, more, wanted] of [
+    ["with another count", { gaps: { ...saved.gaps, count: 1127 } }, "it was saved with 1127 points filled in 60 spectra, and this view has 1128 points filled in 60 spectra in beer-gaps.csv"],
+    ["filled in another way", { gaps: { ...saved.gaps, filled: "spline" } }, "its gaps were filled in a way this view does not have (spline)"],
+    ["that has them and does not require them", { requires: ["batches"], batches: { name: "b", whole: false, labels: {}, reason: "r" } }, "it carries filled gaps but does not list them among what it requires"],
+  ]) check(`a file ${what} is refused there too`, (await calibrated(view, { ...saved, ...more }, `${what}.json`, asFile(beerGaps, "beer-gaps.csv")))[0], `Not fitted: ${what}.json: ${wanted}.`);
+
+  // A recipe that fills them itself gets them, and those of the new spectra.
+  const [ownText] = await calibrated(view, own, "own.json", asFile(beerGaps, "beer-gaps.csv"));
+  check("a recipe whose first step fills them gets them as they are in the file", [near([await rmsecv()], [OWN[0]]), /Reproduces own\.json/.test(ownText), /are left as in the file: the first step of this model fills the gaps itself/.test(ownText)], [true, true, true]);
+  const byModel = await chart(NEW, "new-gaps.csv");
+  check("... and those of new spectra", [near(byModel.predictions, own.results.testPredictions), byModel.gaps.rows, /filled by the first step of the model, with what it learned from the calibration/.test(byModel.text)], [true, inRow, true]);
+  check("... the code does the same", (await ran({ "beer-gaps.csv": beerGaps, "new-gaps.csv": NEW })).filter((line) => /^RMSE/.test(line)).map((line) => line.split(",")[0]), ["RMSECV 1.6644", "RMSEP 0.8075"]);
+
+  // A model of complete spectra: refused, by their names.
+  await view.selectOption("#cal-source", "beer");
+  check("for a model whose calibration had no gaps filled, new spectra with gaps are refused", (await chart(NEW, "new-gaps.csv")).status, `NON_FINITE: new-gaps.csv has ${count} points without a value (gaps) in 20 spectra (T1, T2, T3, T4, T5, …). They are filled only for a model whose calibration had its gaps filled in the main page.`);
+};
+
+section("points left out at the ends of the axis, in the Monitoring view", async () => {
+  const context = await newContext();
+  const page = await go(context, "/?pre=snv&lv=4");
+  const ends = csvOf(new pw.Dataset({ ...gapped, X: gapped.X.map((v, k) => (k % gapped.cols < 3 || k % gapped.cols >= gapped.cols - 2 ? NaN : v)) }), "original extract (% Plato)");
+  await asked(page, asFile(ends, "ends.csv"));
+  const saved = await save(page);
+  check("(the file says so)", saved.gaps.ends, [3, 2]);
+  const view = await watched(context);
+  await view.goto(`${origin}/monitor.html`);
+  await view.waitForFunction(() => globalThis.patworksMonitor);
+  const [text] = await calibrated(view, saved, "ends.json", asFile(ends, "ends.csv"));
+  check("the same points are left out", [/Reproduces ends\.json/.test(text), text.includes("The first 3 points and the last 2 points of the axis have no value in any spectrum and are left out.")], [true, true]);
+  for (const [what, csv] of [["without them", ends], ["that have them", beerGaps]]) {
+    await view.setInputFiles("#seq-files", asFile(linesOf(csv, (line) => line.includes(",test,")), "new.csv"));
+    await view.waitForFunction(() => !document.body.dataset.busy);
+    await view.click("#chart-run");
+    await view.waitForFunction(() => !document.body.dataset.busy);
+    const { predictions, gaps } = await view.evaluate(() => globalThis.patworksMonitor.chart ?? {});
+    check(`new spectra ${what}: the predictions of the page`, [near(predictions ?? [], saved.results.testPredictions), gaps?.nowhere], [true, []]);
+  }
+  const printed = await view.evaluate(async (files) => {
+    const lines = [];
+    await new (Object.getPrototypeOf(async () => {}).constructor)("files", "print", "plot", "table", document.getElementById("chart-code").textContent)(files, (...a) => lines.push(a.join(" ")), { line() {}, scatter() {} }, () => {});
+    return lines;
+  }, { "ends.csv": ends, "new.csv": linesOf(beerGaps, (line) => line.includes(",test,")) });
+  check("... and of the code", printed[0], `RMSECV ${saved.results.rmsecv.toFixed(4)}`);
   await context.close();
 });
 
