@@ -16,7 +16,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
 import { launchBrowser, root, types } from "./page_browser.mjs";
-import { filesOf, stampedBuild } from "./stamp_build.mjs";
+import { filesOf, stampedBuild, stampedWorker } from "./stamp_build.mjs";
 
 const COMMIT = "563156d";
 const as17 = process.argv.includes("--worker17");
@@ -32,6 +32,7 @@ function versionOf(files, tag, { stamped = true } = {}) {
     }),
   );
   if (stamped) marked.set("pkg/build.json", Buffer.from(stampedBuild(marked)));
+  if (stamped && !as17) marked.set("sw.js", Buffer.from(stampedWorker(marked.get("sw.js").toString())));
   return { tag, files: marked };
 }
 const before = new Map(git("ls-tree", "-r", "--name-only", `${COMMIT}:web`).toString().trim().split("\n").map((path) => [path, git("show", `${COMMIT}:web/${path}`)]));
@@ -282,6 +283,21 @@ await order("a file of the new version cannot be had", A, async (t) => {
   await t.only("B");
   await t.says(next, /^Offline copy /);
   await offlineStart(t, "a file cannot be had, then the next visit", "B");
+});
+
+await order("the server still gives some files of protocol 17, its build.json among them", A, async (t) => {
+  // (The engine is the same in both, so the hashes in that build.json hold.)
+  const D = nextProtocol("D");
+  t.site.version = { tag: "D", files: new Map([...D.files, ...["pkg/build.json", "log-views.js", "style.css"].map((path) => [path, A.files.get(path)])]) };
+  const page = await t.open();
+  await t.says(page, /could not be saved \(pkg\/build\.json lacks the hashes/).catch(() => {});
+  check("some files still of protocol 17: refused, with the reason; the copy there was stays", [/could not be saved \(pkg\/build\.json lacks the hashes/.test(await page.textContent("#offline-status")), await t.copies()], [true, [["copy", "A"]]]);
+  await offlineStart(t, "some files still of protocol 17", "A");
+  t.site.version = D;
+  const next = await t.open();
+  await t.only("D");
+  await t.says(next, /^Offline copy /);
+  await offlineStart(t, "some files still of protocol 17, then the next visit", "D");
 });
 
 await order("a slow download, two tabs, a reload in between", B, async (t) => {

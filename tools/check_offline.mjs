@@ -25,7 +25,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stampedBuild } from "./stamp_build.mjs";
+import { stampedBuild, stampedWorker } from "./stamp_build.mjs";
 import { EARLIER, runOrder, siteOf } from "./worker_orders.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -147,13 +147,14 @@ const RUNS = 400;
 const now = files.get("sw.js");
 const at17 = execFileSync("git", ["show", "563156d:web/sw.js"], { cwd: root, encoding: "utf8" });
 const old = (tag) => siteOf(tag, { sw: at17, protocol: 17 });
-const mine = (tag, { sw = now, protocol = 18, more = [], stamp = stampedBuild } = {}) => siteOf(tag, { sw, protocol, more, stamp });
+const mine = (tag, { sw = now, protocol = 18, more = [], stamp = stampedBuild } = {}) => siteOf(tag, { sw: stampedWorker(sw, Boolean(stamp)), protocol, more, stamp });
 /** The faults of `runs` orders, each once; those of the worker of 17 (which cannot be changed) only if asked for. */
 async function orders(versions, options = {}, { earlier = false, runs = RUNS } = {}) {
   const found = new Set();
   for (let seed = 1; seed <= runs; seed++) for (const fault of (await runOrder({ versions, seed, ...options })).faults) if (earlier || !fault.endsWith(EARLIER)) found.add(fault);
   return [...found].sort();
 }
+const MIXED = "the active worker answers from files of two versions";
 const more = { protocol: 19, more: ["stages.js"] };
 check(`${RUNS} orders, a version with the same files`, await orders([mine("A"), mine("B")]), []);
 check(`${RUNS} orders, two versions with more files each`, await orders([mine("A"), mine("B", more), mine("C", { protocol: 20, more: ["stages.js", "library.js"] })]), []);
@@ -162,6 +163,9 @@ const butClock = (found) => found.filter((fault) => fault !== "a copy replaced b
 check(`${RUNS} orders, the device's clock set forward and back`, butClock(await orders([mine("A"), mine("B", more)], { clock: true })), []);
 check(`${RUNS} orders, after the worker of protocol 17, the same files`, await orders([old("A"), mine("B", { protocol: 17 })]), []);
 check(`${RUNS} orders, after the worker of protocol 17, two versions with more files`, await orders([old("A"), mine("B", more), mine("C", more)]), []);
+check(`${RUNS} orders, after the worker of protocol 17, the server giving some files of that version`, await orders([old("A"), mine("B")], { stale: 0.3 }), []);
+// (web/ served as it is in the repository: only the engine's files are held together.)
+check(`${RUNS} orders, two versions whose files were not stamped`, (await orders([mine("A", { stamp: null }), mine("B", { stamp: null })])).filter((fault) => !fault.endsWith("files of two versions")), []);
 // One file fewer, and one under another name; the worker before is slow, or the server still gives some files of the version before.
 const had = { more: ["bench.js"] };
 const renamed = { protocol: 19, more: ["kernel.js"] };
@@ -184,13 +188,13 @@ const swWithout = (from, to = "") => {
 };
 const both = (spoilt) => [mine("A", spoilt), mine("B", spoilt)];
 const NONE = "no complete copy that the active worker uses";
-const MIXED = "the active worker answers from files of two versions";
 await caught("two workers of protocol 17 delete each other's copy, and mix versions", [old("A"), old("B")], [NONE + EARLIER, MIXED + EARLIER]);
 await caught("copies under the names the worker of 17 deletes", [old("A"), mine("B", swWithout('const PREFIX = "patworks-online:version:"', 'const PREFIX = "patworks-online:copy:"'))], [NONE + EARLIER]);
 await caught("a copy deleted because it is not one's own", both(swWithout("  await tidy();\n  return time;", "  for (const other of await copies()) if (other !== name) await caches.delete(other);\n  return time;")), [NONE], { locks: false });
 await caught("two workers that store at once", both(swWithout('navigator.locks.request("patworks-online:offline-copy", run)', "run()")), [NONE]);
 await caught("an update installed without a copy of its own", [old("A"), mine("B", swWithout("        await tellPages(error);\n        throw error;\n"))], ["offline, no answer for a file"]);
-await caught("no hashes published with the files", [mine("A"), mine("B", { stamp: null })], [MIXED]);
+await caught("no hashes published with the files", both({ stamp: null }), [MIXED]);
+await caught("a build.json without hashes, taken by a worker published with them", [old("A"), mine("B", swWithout("if (STAMPED && !site) throw", "if (false) throw"))], [MIXED], { stale: 0.3 });
 await caught("a slow refresh of the version before, stored last", both(swWithout("const later = at < newest && newest <= now;", "const later = false;")), ["a copy replaced by one of an earlier version"]);
 await caught(
   "a later version's copy judged by the list of the worker before",

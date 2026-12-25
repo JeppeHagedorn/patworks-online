@@ -4596,7 +4596,10 @@ if a download fails or a worker is stopped at any point:
   own lists only the engine's files, so for a page served straight from it only
   those are held together). Files of two versions are refused, and the copy
   there is stays. If you publish `web/` in another way, run
-  `node tools/stamp_build.mjs` first.
+  `node tools/stamp_build.mjs` first. It also marks `web/sw.js` as published
+  with these hashes (`STAMPED`), and a worker marked so refuses a `build.json`
+  without them: one of protocol 17 or before, still in a cache of the server
+  beside files of the new version. A worker without the mark takes it.
 - A copy is deleted only once a newer one is complete. There are at most two.
 - The worker of a new version takes over only with a complete copy of its
   own. Otherwise the earlier one stays, with its copy, and the next visit
@@ -4612,7 +4615,8 @@ moment, and until it is done a visit without a network still gets the old
 worker's copy.
 
 To take a version back, publish its other files again but keep this
-`web/sw.js` (only its file list and `PROTOCOL` go with the files): the `sw.js`
+`web/sw.js` (only its file list and `PROTOCOL` go with the files), and run
+`node tools/stamp_build.mjs` as for any version: the `sw.js`
 of commit 563156d or earlier does not know the new caches, so a copy of about
 8 MB would stay in every browser until a worker of the new kind is published
 again.
@@ -7777,9 +7781,10 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
-  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 4,000
+  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 4,800
   orders of refresh, install, activate, two pages, a version published in
-  between, a file renamed or gone, a version taken back, failing answers, no
+  between, a file renamed or gone, a version taken back, a server that still
+  gives some files of the version before, failing answers, no
   storage left, no network and workers stopped at any step, after the
   worker of protocol 17 and after its own kind, and looks at the caches after
   each step. The worker of 17 and `sw.js` without any one of its rules fail

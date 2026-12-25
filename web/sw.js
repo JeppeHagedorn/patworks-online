@@ -154,6 +154,9 @@ async function dropEarlier() {
   if (await currentCopy()) for (const name of await caches.keys()) if (name.startsWith(EARLIER)) await caches.delete(name);
 }
 
+/** Whether this file was published with the hashes of every file of web/ (tools/stamp_build.mjs, which writes them, makes this true). */
+const STAMPED = false;
+
 let refreshing = null;
 
 /**
@@ -163,11 +166,14 @@ let refreshing = null;
  * from the repository has none). A refresh that fetched files of two versions
  * (one is being published, a cache serves files of mixed age), or a version
  * with other files than this worker lists, is refused; the copy there is stays.
+ * So is a build.json without `site`, if this worker was published with one: it
+ * is of a version up to protocol 17, and the other files may be of either.
  */
 async function checkBuild(bodies) {
   const manifest = bodies.get("pkg/build.json");
   if (!manifest) return;
   const { files, site } = JSON.parse(new TextDecoder().decode(manifest));
+  if (STAMPED && !site) throw new Error("pkg/build.json lacks the hashes this version was published with (an update is under way; try again later)");
   const wanted = new Map(Object.entries(files).map(([name, sha256]) => [`pkg/${name}`, sha256]));
   if (site) for (const [path, sha256] of [...Object.entries(site), ["./", site["index.html"]]]) wanted.set(path, sha256);
   // (A file this worker does not list was not fetched, and one the version no longer has is not wanted: both fail below, and that version's own worker saves it.)
