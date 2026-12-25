@@ -1041,13 +1041,14 @@ section("the cell and its output", async () => {
   // The header in stages is in no stage and at no width higher than in the page as it was before the Library had a button in it, in the same letters.
   if (browserName !== "chromium") return;
   const before = await servePage({ commit: "8cadb75f7613a891721e3c4efe83aac633669aa7" });
-  const WIDE = [320, 360, 375, 390, 402, 430, 440, 460, 480, 507, 540, 570, 600, 650, 700, 744, 768, 780, 800, 810, 820, 834, 850, 880, 1024, 1112, 1133, 1180];
-  /** At each width { stage: its height }, and what of the buttons is too small or outside. */
-  const headers = async (address) => {
+  const WIDE = [320, 360, 375, 390, 402, 430, 440, 460, 480, 507, 540, 570, 600, 650, 700, 744, 768, 780, 800, 810, 820, 834, 850, 880, 920, 950, 980, 1000, 1024, 1050, 1080, 1112, 1133, 1180];
+  /** At each width { stage: its height }, and what of the buttons is too small or outside; `another`: with the button that a study of one's own brings. */
+  const headers = async (address, another) => {
     const context = await newContext();
     const on = await context.newPage();
     await on.goto(`${address}/#stage=data`);
     await started(on);
+    if (another) await on.evaluate(() => (document.getElementById("study-beer").hidden = false));
     const all = [];
     for (const width of WIDE) {
       await on.setViewportSize({ width, height: 900 });
@@ -1062,10 +1063,12 @@ section("the cell and its output", async () => {
     await context.close();
     return all;
   };
-  const [was, is] = [await headers(before.origin), await headers(origin)];
+  for (const another of [false, true]) {
+    const [was, is] = [await headers(before.origin, another), await headers(origin, another)];
+    const higher = WIDE.flatMap((width, k) => Object.entries(is[k]).filter(([stage, [height, wrong]]) => !(height <= was[k][stage][0]) || wrong.length).map(([stage, [height, wrong]]) => [width, stage, was[k][stage][0], height, wrong]));
+    check(`the header is in no stage higher than without the Library's button, from 320 to 1180 px, and its buttons are 44 px${another ? '; also with "Back to beer" in it' : ""}`, higher, []);
+  }
   before.close();
-  const higher = WIDE.flatMap((width, k) => Object.entries(is[k]).filter(([stage, [height, wrong]]) => !(height <= was[k][stage][0]) || wrong.length).map(([stage, [height, wrong]]) => [width, stage, was[k][stage][0], height, wrong]));
-  check("the header is in no stage higher than without the Library's button, from 320 to 1180 px, and its buttons are 44 px", higher, []);
 });
 
 section("hidden results, texts and the network", async () => {
