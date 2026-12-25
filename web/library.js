@@ -78,10 +78,15 @@ export function searchOf({ e, rest }) {
   const scoreOf = (one, word, loose) => Math.max(...one.parts.map(([weight, its]) => weight * match(its, word, loose)));
   /** Is a row of what else PATworks has called so? One word at least is of its name, the others of its name or its kind; its note does not count. */
   const isCalled = ({ parts: [[, name]], kind }, words, loose) => words.some((word) => match(name, word, loose)) && words.every((word) => match(name, word, loose) || match(kind, word, loose));
-  /** Is a method here called exactly so, but for the words of its kind ("CLS regression")? */
-  const isNamed = ({ names }, words) => {
+  /** Is a method here called exactly so, but for the words of its kind ("CLS regression"), and none of what else PATworks has ("plot design space")? */
+  const isHere = (words) => {
     const own = words.filter((word) => !others.some(({ kind }) => match(kind, word, false)));
-    return own.length > 0 && names.includes(own.join(" "));
+    if (!own.length) return false;
+    if (!entries.some(({ names }) => names.includes(own.join(" ")))) return false;
+    // (All of its name is typed, or all that is typed is of its name.)
+    const pieces = ({ item }) => (item.n.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? []).map((piece) => piece.toLowerCase());
+    const whole = (its) => own.every((word) => its.includes(word)) && its.every((piece) => words.includes(piece));
+    return !others.some((one) => whole(pieces(one)) || words.every((word) => match(one.parts[0][1], word, false)));
   };
   const among = (all, words, loose) =>
     all
@@ -115,7 +120,7 @@ export function searchOf({ e, rest }) {
     if (!words.length) return { found: e, more: rest, loose: false, close: [], elsewhere: false };
     const tried = (loose) => {
       const [found, more] = [entries, others].map((all) => among(all, words, loose));
-      return { found: found.map(({ item }) => item), more: more.map(({ item }) => item), loose, elsewhere: !found.length && more.some(({ called }) => called) && !entries.some((one) => isNamed(one, words)) };
+      return { found: found.map(({ item }) => item), more: more.map(({ item }) => item), loose, elsewhere: !found.length && more.some(({ called }) => called) && !isHere(words) };
     };
     let all = tried(false);
     if (!all.found.length && !all.more.length) all = tried(true);
