@@ -454,8 +454,8 @@ const twoBands = (() => {
   return `${["id", "role", "made-up content (%)", ...axis].join(",")}\n${rows.map(([u, v], i) => [`B${i + 1}`, i % 4 === 3 ? "test" : "calibration", 3 * u + v, ...axis.map((_, k) => u * a[k] + v * b[k])].join(",")).join("\n")}\n`;
 })();
 const NO_Q = "No Q limit: this model leaves no residual variation.";
-/** The card that a message sends to, in the view of these checks. */
-const CURATION = inStages ? "Curation in stage 1 Data" : "Curation";
+/** Where a range is excluded, before anything is: the Curation card is not on screen then. */
+const BY = "(Drag: Exclude in Spectra, or Exclude by id or range)";
 
 section("limits that a model does not have", async () => {
   for (const viewport of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
@@ -594,14 +594,16 @@ section("gaps, without a page", async () => {
     ["one", of({ count: 1, spectra: 1, longest: { points: 1, from: 5, to: 5 } }), `1 point without a value (a gap) in 1 of 60 spectra. ${LINE.replace("They", "It")}`],
     ["10 points in a row", of({ longest: { points: 10, from: 1, to: 10 } }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 10 points (1 to 10 nm). ${LINE}`],
     ["11 points in a row", of({ longest: { points: 11, from: 1, to: 11 } }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 11 points (1 to 11 nm). ${LINE} A straight line may hide a peak there.`],
-    ["a range missing everywhere", of({ nowhere: [[1200, 1258]] }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE} 1200 to 1258 nm has no value in any spectrum; exclude that range under Curation if the model should not use it.`],
+    ["a range missing everywhere", of({ nowhere: [[1200, 1258]] }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE} 1200 to 1258 nm has no value in any spectrum; exclude that range ${BY} if the model should not use it.`],
     ["ends", of({ ends: [1, 3] }), `312 points without a value (gaps) in 14 of 60 spectra; the longest gap is 6 points (1200 to 1210 nm). ${LINE} The first point and the last 3 points of the axis have no value in any spectrum and are left out.`],
     ["ends only", of({ ends: [0, 2], count: 0, spectra: 0, longest: null }), "no value at the last 2 points of the axis in any spectrum. They can be left out, like a smaller window."],
   ]) check(`the question: ${what}`, gapWords(gaps, { rows: 60, unit: "nm" }).question, wanted);
-  const both = gapWords(of({ nowhere: [[1200, 1258]] }), { rows: 60, unit: "nm", untaught: [[1300, 1300], [1310, 1320]] });
-  const NAMED = " 1200 to 1258 nm has no value in any spectrum; exclude that range under Curation if the model should not use it. 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum; exclude those ranges under Curation if the model should not use them.";
-  check("ranges that only test spectra have are named, in the question and in both lines of what became of the gaps", [both.question, both.filled, both.own.replaceAll(" (with a model of the controls, not a recipe)", "")].map((said) => said.endsWith(NAMED)), [true, true, true]);
-  check("... and with a recipe that fills them itself, that only the controls can exclude a range", [both.question, both.filled, both.own].map((said) => said.split("under Curation (with a model of the controls, not a recipe) if").length - 1), [0, 0, 2]);
+  const ranges = [of({ nowhere: [[1200, 1258]] }), { rows: 60, unit: "nm", untaught: [[1300, 1300], [1310, 1320]] }];
+  const [both, withRecipe] = [gapWords(...ranges), gapWords(ranges[0], { ...ranges[1], recipe: true })];
+  const NAMED = ` 1200 to 1258 nm has no value in any spectrum; exclude that range ${BY} if the model should not use it. 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum; exclude those ranges ${BY} if the model should not use them.`;
+  const ONLY = "; with a model of the controls, not a recipe)";
+  check("ranges that only test spectra have are named, in the question and in both lines of what became of the gaps", [both.question, both.filled, both.own].map((said) => said.endsWith(NAMED)), [true, true, true]);
+  check("... and with a recipe in use, whether it fills them itself or not, that only the controls can exclude a range", [withRecipe.filled, withRecipe.own].map((said) => [said.split(ONLY).length - 1, said.replaceAll(ONLY, ")").endsWith(NAMED)]), [[2, true], [2, true]]);
 });
 
 section("beer with gaps", async () => {
@@ -836,7 +838,7 @@ section("the texts where they stand", async () => {
       if (line[1] === "calibration") for (const c of [24, 26, 28, 30, 32]) line[3 + c] = "";
     }
   });
-  const LONG = `exclude those ranges under ${CURATION} if the model should not use them.`;
+  const LONG = `exclude those ranges ${BY} if the model should not use them.`;
   const file = "made-up-spectra-of-the-second-instrument-2026-12-24.csv";
   for (const size of [{ width: 1024, height: 768 }, { width: 768, height: 1024 }]) {
     const of = `${size.width}x${size.height}`;
@@ -849,7 +851,7 @@ section("the texts where they stand", async () => {
       const text = document.getElementById("ask-text");
       return { said: text.textContent, inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight, middle: Math.abs(box.left + box.right - innerWidth) <= 1, whole: text.scrollWidth <= text.clientWidth, buttons: buttons.every((one) => one.bottom <= box.bottom && one.height >= 44) };
     });
-    check(`${of}: the longest question names the card, stands in the middle of the window, whole, with both buttons (as high as a finger needs in stages)`, { ...question, said: question.said.split(LONG).length - 1, buttons: question.buttons || !inStages }, { said: 2, inside: true, middle: true, whole: true, buttons: true });
+    check(`${of}: the longest question names the controls, stands in the middle of the window, whole, with both buttons (as high as a finger needs in stages)`, { ...question, said: question.said.split(LONG).length - 1, buttons: question.buttons || !inStages }, { said: 2, inside: true, middle: true, whole: true, buttons: true });
     await page.click("#ask-yes");
     await page.waitForFunction((name) => document.getElementById("file-status").textContent.startsWith(`Opened ${name}`) && !document.body.dataset.busy, file, { timeout: 60000 });
     await idle(page);
@@ -860,7 +862,7 @@ section("the texts where they stand", async () => {
       const on = close.getBoundingClientRect();
       return { said: text.textContent, wide: text.scrollWidth <= text.clientWidth, shown: "message" in document.documentElement.dataset, over: box.top > innerHeight / 3 && box.bottom <= bar.getBoundingClientRect().top, all: text.scrollHeight <= text.clientHeight || getComputedStyle(text).overflowY === "auto", close: close.contains(document.elementFromPoint(on.x + 22, on.y + 22)) && on.height >= 44 };
     });
-    check(`${of}: the status line names the card too, and fits the window${inStages ? ": over the page and above the bar, with its Close" : ""}`, { ...line, said: line.said.split(LONG).length - 1 }, { said: 2, wide: true, ...(inStages ? { shown: true, over: true, all: true, close: true } : {}) });
+    check(`${of}: the status line names them too, and fits the window${inStages ? ": over the page and above the bar, with its Close" : ""}`, { ...line, said: line.said.split(LONG).length - 1 }, { said: 2, wide: true, ...(inStages ? { shown: true, over: true, all: true, close: true } : {}) });
     if (inStages) await page.click("#status-close");
     await onScreen(page, "#lede");
     check(`${of}: ... as does the line of the study${inStages ? ", at the end of Data" : ""}`, [await page.evaluate((long) => { const line = document.getElementById("lede"); return [line.textContent.split(long).length - 1, line.checkVisibility() && line.scrollWidth <= line.clientWidth, Boolean(line.closest("#stage-about"))]; }, LONG), await wide()], [[2, true, inStages], true]);
@@ -887,6 +889,12 @@ section("the texts where they stand", async () => {
     await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
     const opened = await during(() => page.setInputFiles("#recipe-open", asFile(JSON.stringify(own), "mean.json")), () => /^Opened mean\.json/.test(document.getElementById("file-status").textContent));
     const left = await during(() => page.evaluate(() => document.getElementById("recipe-leave").click()), () => globalThis.patworksPage.state().recipe === null && !document.body.dataset.busy);
+    // A recipe that does not, but takes no exclusions: the line says so.
+    const other = { ...own, steps: pw.recipe({ study: beer, window: [1110, 1470], template: pw.pipeline(pw.snv(), pw.snv(), pw.pls({ components: 4, scale: false })), validation: { method: "venetian", folds: 5, blockSize: 1 } }).steps };
+    const only = await during(() => page.setInputFiles("#recipe-open", asFile(JSON.stringify(other), "other.json")), () => /^Opened other\.json/.test(document.getElementById("file-status").textContent));
+    const said = (await page.textContent("#lede")).split("; with a model of the controls, not a recipe)").length - 1;
+    const back = await during(() => page.evaluate(() => document.getElementById("recipe-leave").click()), () => globalThis.patworksPage.state().recipe === null && !document.body.dataset.busy);
+    check(`${of}: a recipe that leaves them filled: the line of the study says that a range is excluded only with the controls, and nothing under it moves`, [only, said, back], [[true, true, 0], 2, [true, true, 0]]);
     check(`${of}: a recipe that fills the gaps itself, opened and left: the line of the study changes with the result, and nothing under it moves`, [opened, left], [[true, true, 0], [true, true, 0]]);
     // A result without a Q limit, and one with it.
     await openCsv(page, twoBands, "two bands.csv");
@@ -935,14 +943,32 @@ section("what is no gap, and gaps at the ends", async () => {
 
   // A range in the middle without a value anywhere, long enough to hide a peak, with ends.
   const hole = await asked(page, asFile(holed((lines) => { for (const line of lines.slice(1)) for (const c of [39, ...Array.from({ length: 11 }, (_, k) => 24 + k)]) line[3 + c] = ""; }), "hole.csv"));
-  check("a long range without a value anywhere is filled, and named", ["the longest gap is 11 points (1340 to 1440)", "A straight line may hide a peak there.", `1340 to 1440 has no value in any spectrum; exclude that range under ${CURATION} if the model should not use it.`, "The last point of the axis has no value in any spectrum and is left out."].map((text) => hole.question.includes(text)), [true, true, true, true]);
+  check("a long range without a value anywhere is filled, and named", ["the longest gap is 11 points (1340 to 1440)", "A straight line may hide a peak there.", `1340 to 1440 has no value in any spectrum; exclude that range ${BY} if the model should not use it.`, "The last point of the axis has no value in any spectrum and is left out."].map((text) => hole.question.includes(text)), [true, true, true, true]);
   check("... and Run it here fills it and leaves the end out", [/^Same results/.test(await ranCode(page)), /\.window\(1100, 1480\)/.test(await page.textContent("#code"))], [true, true]);
 
   // A point that no calibration spectrum has, and a test spectrum has: in the middle, and at the end.
   const untaught = await asked(page, asFile(holed((lines) => { for (const line of lines.slice(1)) if (line[1] === "calibration") for (const c of [30, 39]) line[3 + c] = ""; }), "untaught.csv"));
-  const UNTAUGHT = `1400, 1490 have no value in any calibration spectrum; exclude those ranges under ${CURATION} if the model should not use them.`;
+  const UNTAUGHT = `1400, 1490 have no value in any calibration spectrum; exclude those ranges ${BY} if the model should not use them.`;
   check("points that only test spectra have are named, in the question, the status line and the line of the study", [untaught.question, untaught.status, await page.textContent("#lede")].map((said) => said.includes(UNTAUGHT)), [true, true, true]);
   check("... and stay in the spectra", / 32 spectra of 40 points/.test(untaught.status));
+  await onScreen(page, "#lede");
+  const inView = await page.evaluate(() => ['label[for="drag-exclude"]', "#curation-form-panel summary", "#curation"].map((one) => document.querySelector(one).checkVisibility()));
+  const left = () => page.evaluate(() => globalThis.patworksPage.state().excludedRanges);
+  await page.evaluate(() => { for (const id of ["range-from", "range-to"]) document.getElementById(id).value = "1400"; document.getElementById("exclude-range-button").click(); });
+  await page.waitForFunction(() => globalThis.patworksPage.state().excludedRanges.length === 1, null, { timeout: 30000 });
+  await idle(page);
+  const typed = await left();
+  await page.evaluate(() => document.getElementById("drag-exclude").click());
+  await onScreen(page, "#chart-spectra");
+  await page.evaluate(() => document.getElementById("chart-spectra").scrollIntoView({ block: "center" }));
+  const plot = await page.evaluate(() => { const { x, y, width, height } = document.getElementById("chart-spectra").getBoundingClientRect(); return { x, y: y + height / 2, width }; });
+  await page.mouse.move(plot.x + 0.95 * plot.width, plot.y);
+  await page.mouse.down();
+  await page.mouse.move(plot.x + plot.width - 2, plot.y, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(() => globalThis.patworksPage.state().excludedRanges.length === 2, null, { timeout: 30000 });
+  await idle(page);
+  check("... the two controls named are on screen with those words, the Curation card is not, and each leaves a range out", [inView, typed, (await left()).map(([, to]) => to)], [[true, true, false], [[1400, 1400]], [1400, 1490]]);
 
   // JCAMP-DX files, where a missing value is a question mark, with a table of reference values.
   const lines = table.trim().split("\n").map((line) => line.split(","));

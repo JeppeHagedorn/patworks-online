@@ -1248,8 +1248,9 @@ function reserveRoom(batch) {
   }
   // Texts that have a room of their own: the longest of several.
   for (const of of [asked, shown]) if (of && !isRecipeModel(of.model)) for (const [id, hints] of Object.entries(longestHints(of))) hinted.push([$(id).parentElement, hints]);
-  // (The line of the study, over all of the page: who fills its gaps can change with the model.)
-  if ([asked, shown].some((of) => of && recipeFillsGaps(of.recipe))) hinted.push([$("lede").parentElement, [ledeText(true), ledeText(false)]]);
+  // (The line of the study, over all of the page: who fills its gaps, and whether a range can be excluded, change with the recipe.)
+  const recipes = info().gaps ? [asked, shown].flatMap((of) => of?.recipe ?? []) : [];
+  if (recipes.length) hinted.push([$("lede").parentElement, [...recipes, null].map(ledeText)]);
   // Each text lies under the notes on its own, so that the room is that of the tallest at every width.
   const fresh = roomsOf !== info().key;
   roomsOf = info().key;
@@ -2233,7 +2234,7 @@ function gapSource(source, own) {
   const { axis } = study;
   const opened = `${read}${gaps.ends[0] || gaps.ends[1] ? `.window(${axis[0]}, ${axis[axis.length - 1]})` : ""}`;
   const itself = own && !info().split;
-  const said = `// ${oneLine(gapsText(itself, "Curation"))}`;
+  const said = `// ${oneLine(gapsText(displayed().recipe, itself))}`;
   if (itself) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   if (!gaps.count) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   return [...source.slice(0, -1), `const opened = ${opened};`, said, `const complete = await (await pw.fittedImputer({ strategy: "interpolate" }).fit(opened)).transform(opened);`, `const data = complete.window(${window});`];
@@ -4302,7 +4303,7 @@ function update() {
   const shown = displayed();
   if (!result) return;
   if (textsWithBatches !== Boolean(shown.batch)) setStudyText();
-  if (ledeOwnGaps !== recipeFillsGaps(shown.recipe)) showLede();
+  if (ledeRecipe !== shown.recipe) showLede();
   const { cv, pls, pca, timings } = result;
   const lv = pls.numComponents;
   const t = (key) => timings[key].toFixed(1);
@@ -6059,20 +6060,19 @@ function beerInfo(dataset) {
   };
 }
 
-let ledeOwnGaps = false; // whether the line of the study says that the model on screen fills the gaps itself
-/** The line of the study under the title (update() writes it again when who fills the gaps has changed). */
+let ledeRecipe = null; // the recipe (null: the controls) that the line of the study was written for: it may fill the gaps itself, and takes no exclusions
+/** The line of the study under the title (update() writes it again when a recipe is in use, or another, or none again). */
 function showLede() {
-  ledeOwnGaps = recipeFillsGaps(displayed().recipe);
+  ledeRecipe = displayed().recipe;
   if (info().bundled) $("lede").innerHTML = ledeHtml;
-  else $("lede").textContent = ledeText(ledeOwnGaps);
+  else $("lede").textContent = ledeText(ledeRecipe);
 }
-/** `own`: whether the model fills the gaps itself. */
-function ledeText(own) {
+function ledeText(recipe) {
   const i = info();
   const nTest = study.test.y.length;
   return (
     `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(own)}` : ""} Computed in your browser; nothing is uploaded.`
+    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(recipe)}` : ""} Computed in your browser; nothing is uploaded.`
   );
 }
 let textsWithBatches = false;
@@ -6259,10 +6259,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   return fitted;
 }
 
-/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that on screen fills them itself). `curation`: how they name that card. */
-function gapsText(own = recipeFillsGaps(displayed().recipe), curation = placeOf("Curation")) {
+/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that of `recipe` fills them itself). */
+function gapsText(recipe = displayed().recipe, own = recipeFillsGaps(recipe)) {
   const { gaps, axisUnit: unit } = info();
-  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), curation })[own ? "own" : "filled"];
+  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), recipe })[own ? "own" : "filled"];
 }
 
 /**
@@ -6277,7 +6277,7 @@ async function withoutGaps(dataset, who) {
   const [first, last] = [gaps.ends[0], dataset.cols - gaps.ends[1]];
   if (last - first < 10) return { why: `its spectra have ${last - first} points with a value; the page needs at least 10.` };
   const untaught = onlyInTest({ roles: dataset.roles, cols: last - first, axis: dataset.axis.slice(first, last) }, gaps.cells);
-  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught, curation: placeOf("Curation") }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
+  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
   try {
     const inside = last - first < dataset.cols ? dataset.window(dataset.axis[first], dataset.axis[last - 1]) : dataset;
     if (!gaps.count) return { dataset: inside, gaps };
