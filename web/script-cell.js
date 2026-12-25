@@ -14,6 +14,14 @@ function insertText(textarea, text) {
   if (!document.execCommand?.("insertText", false, text)) textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, "end");
 }
 
+const TYPES = { csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json", html: "text/html", svg: "image/svg+xml", md: "text/markdown" };
+/** A name that a device takes for a file, and that shows as it is (no folder, no control character or change of direction). */
+const fileName = (name) => {
+  const plain = name.replace(/[\p{C}\u2028\u2029]/gu, "").replace(/[\\/:*?"<>|]/g, "_").replace(/^[\s.]+|[\s.]+$/g, "");
+  const [, stem, ending = ""] = /^(.*?)(\.\w{1,8})?$/u.exec(plain);
+  return stem ? [...stem].slice(0, 80).join("") + ending : "script.txt";
+};
+
 function formatCell(value) {
   if (typeof value === "number") return String(value); // full precision
   if (value === null || value === undefined) return "";
@@ -155,14 +163,15 @@ function renderPlot(kind, spec, charts) {
  * (elements; kept has a span and the button "Put my script back"), worker (URL
  * of script-worker.js), onChange(text), onSelect(id) -> error text or null,
  * beforeRun(), keepAs() -> the name under which the kept scripts of the study
- * on screen are stored in this tab.
+ * on screen are stored in this tab, download(name, text, type).
  */
-export function attachScriptCell({ textarea, run, stop, status, output, kept, worker: workerUrl, onChange, onSelect, beforeRun, keepAs, files = () => ({}) }) {
+export function attachScriptCell({ textarea, run, stop, status, output, kept, worker: workerUrl, onChange, onSelect, beforeRun, keepAs, download, files = () => ({}) }) {
   let worker = null;
   let workerReady = false;
   let started = 0;
   let entries = 0;
   let charts = [];
+  let offered = new Map(); // the files of the last run, by the name the script gave
 
   const setStatus = (text, kind = "") => {
     status.textContent = text;
@@ -178,6 +187,23 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     }
     entries++;
     if (entries <= MAX_ENTRIES) output.append(node);
+  };
+
+  /** A file that the script gives: a button that saves it. (Beside the count of outputs; the worker limits these.) */
+  const offer = ({ name, text, bytes }) => {
+    let button = offered.get(name)?.button;
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.addEventListener("click", () => {
+        const file = fileName(name);
+        download(file, offered.get(name).text, TYPES[/\.(\w+)$/.exec(file)?.[1].toLowerCase()] ?? "text/plain");
+        if (!worker) setStatus(`${file} offered. On an iPad, Safari asks before saving it (by default to Downloads in Files).`);
+      });
+      output.append(button);
+    }
+    button.textContent = `Save ${fileName(name)} (${bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${(bytes / 1e6).toFixed(1)} MB`})`;
+    offered.set(name, { button, text });
   };
 
   const print = (text, level = "log") => {
@@ -217,6 +243,9 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       case "plot":
         append(renderPlot(data.kind === "line" ? "line" : "scatter", data.spec ?? {}, charts));
         break;
+      case "save":
+        offer(data);
+        break;
       case "select": {
         const problem = onSelect?.(data.id);
         if (problem) print(`select: ${problem}`, "warn");
@@ -240,6 +269,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     output.replaceChildren();
     entries = 0;
     charts = [];
+    offered = new Map();
     workerReady = false;
     // beforeRun may refuse the run by returning a reason.
     const refused = beforeRun?.();
@@ -374,6 +404,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       output.replaceChildren();
       entries = 0;
       charts = [];
+      offered = new Map();
       setStatus(note);
     },
     /** Redraw the script's plots, e.g. after a change of colour scheme. */

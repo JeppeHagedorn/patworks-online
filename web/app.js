@@ -8135,6 +8135,7 @@ async function start(saved) {
       onChange: (text) => setScript(text),
       onSelect: selectById,
       keepAs: () => storeKey("own-scripts"),
+      download,
       files: () => Object.fromEntries(attachedFiles),
       beforeRun: () => {
         // A script can read the test references, and this page may not log it.

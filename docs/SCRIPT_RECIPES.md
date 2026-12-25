@@ -2132,6 +2132,9 @@ const mean = fix.dataset.average({ by: "SampleID" });
 print(`averaged: ${mean.ids.map((id, i) => `${id} (${mean.column("NumReplicates").text(i)} scans)`).join(", ")}`);
 const unrepaired = scans.average({ by: "SampleID" });
 print(`at 700 cm-1, over the ray-free mean: averaged without repair ${Math.round(unrepaired.X[60] - clean)} counts, after repair ${Math.round(mean.X[60] - clean)} counts`);
+
+// 4. As a file: a button in the output saves it, and Open spectra… reads it once it has reference values
+save("average.csv", pw.datasets.toCSV(mean));
 ```
 
 ## The noise of a Raman detector

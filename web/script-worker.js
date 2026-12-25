@@ -10,6 +10,9 @@
 //   table(rows, columns?)                       an array of objects as a table
 //   plot.scatter({ x, y, labels?, xLabel?, yLabel?, title? })
 //   plot.line({ x, ys: [[...], ...], names?, xLabel?, yLabel?, title? })
+//   save(name, text)                            a button in the output that saves the
+//                                               text as a file (nothing is saved
+//                                               without a press)
 //   select(id)                                  select a beer on the page, e.g. "T2"
 //   files                                       attached files, name -> text,
 //                                               or bytes (Uint8Array) for SPC,
@@ -88,6 +91,26 @@ const cell = {
   files: Object.freeze({}),
 };
 const NAMES = Object.keys(cell);
+
+/**
+ * A file for the person to save: the page shows a button. The same name again
+ * takes the place of the first. (A name of the worker, not of `cell`: a
+ * script that declares a `save` of its own, as older ones may, still runs.)
+ */
+const MAX_SAVED = 50e6; // bytes, all files of a run together
+const saved = new Map(); // bytes by name
+let saves = 0;
+self.save = (name, content) => {
+  if (typeof content !== "string") throw new TypeError("save(name, text) takes text, such as pw.datasets.toCSV(dataset) or JSON.stringify(value) gives.");
+  const file = safeString(name);
+  const bytes = new Blob([content]).size;
+  let others = 0;
+  for (const [other, size] of saved) if (other !== file) others += size;
+  const refused = ++saves > MAX_OUTPUTS ? `only the first ${MAX_OUTPUTS} files of a run are.` : others + bytes > MAX_SAVED ? `scripts can give at most ${MAX_SAVED / 1e6} MB of files.` : "";
+  if (refused) return say("warn")(`${file} is not kept: ${refused}${saved.has(file) ? " The one saved before under this name stays." : ""}`);
+  saved.set(file, bytes);
+  post({ type: "save", name: file, text: content, bytes });
+};
 const AsyncFunction = (async () => {}).constructor;
 
 // Line numbers in a stack trace include the lines the Function constructor

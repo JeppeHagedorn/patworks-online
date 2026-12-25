@@ -4662,6 +4662,11 @@ script, and nothing carries over between runs. Inside a script:
   editor, numbers at full precision;
 - `plot.scatter({ x, y, labels, xLabel, yLabel, title })` and
   `plot.line({ x, ys: [[...], ...], names, xLabel, yLabel, title })` draw;
+- `save("repaired.csv", pw.datasets.toCSV(dataset))` shows a button *Save
+  repaired.csv (1.2 MB)*: the file is saved when it is pressed, never by the
+  script. It takes text only, at most 50 MB for all files of a run; the same
+  name again replaces the file, and the next run removes the buttons. A CSV
+  file saved so opens in the page as a new study, with the same numbers;
 - `select("T2")` selects a beer on the page;
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
