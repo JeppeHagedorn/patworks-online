@@ -446,8 +446,8 @@ Safari. Known cases in which a result moves the buttons, not a complete list:
   number of entries in it gets longer (10 after 9), and the 201st entry adds a
   row with *Earlier entries* and *Later entries*;
 - a message comes or goes: this browser's storage is full, a fit failed, or a
-  longer line about the offline copy (it could not be updated, or it is from an
-  earlier version and lacks files);
+  longer line about the offline copy (it could not be updated, or it is of an
+  earlier version);
 - with *Calibration and test* open, a split applied or the file's roles restored
   where a model had been locked: the card then says at its foot which model it
   opened with, one to four lines more (the rest of the card, the banner of a
@@ -4625,13 +4625,47 @@ After one visit online, the page also works offline: a service worker
 online, every request goes to the server as usual, so a new version shows up
 on the next load. The copy answers when the network fails, when the server
 answers with an error, or when an app file stalls for more than 4 s; a page
-load that started from the copy takes all its files from it. After each
-online visit the whole copy is fetched again into a new cache and marked
-complete only when every file is stored; offline, only the newest complete
-copy is used, so it is always one build. The line under *Open analysis…*
-says whether there is a copy and when it was saved. Only this app's caches
+load that started from the copy takes all its files from it. On each
+online visit every file is asked for again; those of another version than
+the copy's go to a new cache, marked complete only when every file is stored.
+Offline, only the newest complete copy is used. The line under *Open analysis…*
+says whether there is a copy and when it was saved, or that it is still of an
+earlier version. Only this app's caches
 are touched, never those of other sites on the same origin, and attached
 files, saved analyses and anything else you open are never put in the copy.
+
+While a new version arrives there is a complete copy at every moment, also
+if a download fails or a worker is stopped at any point:
+
+- A copy is of one version. `pkg/build.json` as published lists the SHA-256 of
+  every file (`tools/stamp_build.mjs`, run by the workflow; the repository's
+  own lists only the engine's files, so for a page served straight from it only
+  those are held together). Files of two versions are refused, and the copy
+  there is stays. If you publish `web/` in another way, run
+  `node tools/stamp_build.mjs` first. It also marks `web/sw.js` as published
+  with these hashes (`STAMPED`), and a worker marked so refuses a `build.json`
+  without them: one of protocol 17 or before, still in a cache of the server
+  beside files of the new version. A worker without the mark takes it.
+- A copy is deleted only once a newer one is complete. There are at most two.
+- The worker of a new version takes over only with a complete copy of its
+  own. Otherwise the earlier one stays, with its copy, and the next visit
+  tries again; the line under *Open analysis…* says why the copy could not be
+  saved (a file that did not come, or no storage left).
+
+Up to protocol 17 the workers of two versions could delete each other's copy,
+which left none for a second or two, or the older copy, or one with files of
+both. Those workers know only caches named `patworks-online:copy:…`; the copies
+are now named `patworks-online:version:…`, and the old ones go once the new
+worker is active. During that one upgrade there can be a third copy for a
+moment, and until it is done a visit without a network still gets the old
+worker's copy.
+
+To take a version back, publish its other files again but keep this
+`web/sw.js` (only its file list and `PROTOCOL` go with the files), and run
+`node tools/stamp_build.mjs` as for any version: the `sw.js`
+of commit 563156d or earlier does not know the new caches, so a copy of about
+8 MB would stay in every browser until a worker of the new kind is published
+again.
 
 In Safari on the iPad, *Share → Add to Home Screen* installs it as an app
 with its own icon (`web/manifest.webmanifest`, icons drawn by
@@ -7506,6 +7540,7 @@ node tools/check_batches.mjs
 node tools/check_batches_page.mjs   # needs Playwright and its Chromium
 NODE_PATH=$(npm root -g) node tools/check_recipe_page.mjs
 node tools/check_offline.mjs
+NODE_PATH=$(npm root -g) node tools/check_offline_page.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs
 NODE_PATH=$(npm root -g) node tools/check_page_core.mjs --view=stages
 NODE_PATH=$(npm root -g) node tools/check_page_turns.mjs
@@ -7794,7 +7829,25 @@ node tools/check_glucose.mjs
   and style sheets name, and to the list recorded for its `PROTOCOL` in
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
-  together while the page runs cannot be found in the text; such a file is still caught by being in `web/`. No browser.
+  together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
+  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 5,200
+  orders of refresh, install, activate, two pages, a version published in
+  between, a file renamed or gone, a version taken back, a server that still
+  gives some files of the version before, failing answers, no
+  storage left, no network and workers stopped at any step, after the
+  worker of protocol 17 and after its own kind, and looks at the caches after
+  each step. The worker of 17 and `sw.js` without any one of its rules fail
+  there. No browser; it needs the repository's history.
+- `tools/check_offline_page.mjs` publishes new versions under an open page in
+  Chromium, with files held back, slow, failing or still of the version before,
+  two tabs, a reload in between, a version taken back and workers
+  stopped while they save; it counts the complete copies all the time, and
+  after each order the page must start with the server gone. When a version
+  with a later protocol number cannot be saved (a file fails, no storage left),
+  the page and the Monitoring view must say why on every visit; an open page of
+  a version taken back must not promise a copy of it. It also holds that a
+  page with unused engine extras does not keep the new worker waiting. With
+  `--worker17` the new versions have the worker as it was, and several of these fail.
 - `tools/check_moved.mjs` holds `web/app.js` and its modules together: what
   `app.js` hands to a module is what it takes and never a variable that is set
   again, no file sets a variable it imports, and every name imported is

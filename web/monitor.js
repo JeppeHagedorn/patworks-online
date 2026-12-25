@@ -2259,11 +2259,24 @@ async function registerOffline() {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
   const time = (iso) => new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
   let refreshAsked = false;
+  // (As in app.js registerOffline.)
+  let earlier = null;
+  let refused = null;
+  const earlierCopy = () =>
+    `${earlier.at ? `The offline copy is of an earlier version, from ${time(earlier.at)}` : "No offline copy yet"}; this version's ${
+      refused ? `could not be saved (${refused})` : "is not saved"
+    }. Every visit with a network tries to save the version published then.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
-    if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in this browser, ${time(data.at)}.`;
+    if (data?.type === "install-failed") {
+      refused = data.message;
+      if (earlier) status.textContent = earlierCopy();
+    } else if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in this browser, ${time(data.at)}.`;
     else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
-      status.textContent = data.missing?.length
+      earlier = (data.saved ?? data.protocol) >= OFFLINE_PROTOCOL ? null : data;
+      status.textContent = earlier && (data.at || refused)
+        ? earlierCopy()
+        : data.missing?.length
         ? `The offline copy is from an earlier version and lacks ${data.missing.length} files of this one; it is updated with a network.`
         : data.at
           ? `Offline copy in this browser from ${time(data.at)}.`
@@ -2275,6 +2288,7 @@ async function registerOffline() {
         refreshAsked = true;
         source?.postMessage({ type: "refresh" });
       }
+      if (earlier && navigator.onLine) navigator.serviceWorker.getRegistration().then((r) => r && !r.installing && !r.waiting && r.update()).catch(() => {});
     }
   });
   navigator.serviceWorker.addEventListener("controllerchange", () => navigator.serviceWorker.controller?.postMessage({ type: "status" }));

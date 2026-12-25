@@ -1,13 +1,34 @@
 // Offline copy of PATworks Online. Network first: online, requests go to the
 // network as usual; when the network fails, errs or stalls, the offline copy
-// answers. A copy is one coherent build: each refresh is written to a new
-// cache, and marked complete only after every file is stored; offline, only
-// the newest complete copy is used, and a page load that started from the
-// copy takes all its files from it. Only this app's caches are touched
-// (other sites on the same origin keep theirs), and nothing but the app's
-// own files is stored: imported data and analyses never are.
+// answers. A copy is one version: every file is held to the hashes published
+// with it (checkBuild), each refresh is written to a new cache, and marked
+// complete only after every file is stored; offline, only the newest complete
+// copy is used, and a page load that started from the copy takes all its
+// files from it. Only this app's caches are touched (other sites on the same
+// origin keep theirs), and nothing but the app's own files is stored:
+// imported data and analyses never are.
+//
+// There is a complete copy at every moment from the first one on, whatever
+// runs beside what and wherever a worker is stopped, because:
+//   1. a copy is deleted only once a newer one is complete (tidy), and the
+//      newest complete one is what every worker from here on answers from. So
+//      a later sw.js may change neither PREFIX, COMPLETE nor that rule;
+//   2. an update is installed only with a complete copy of its own version;
+//      until then the worker before it stays, with its copy ("install");
+//   3. one worker at a time stores (alone), so there are never more than two
+//      complete copies; one stopped half-way is cleared away by the next.
+// Up to protocol 17 the workers of two versions could delete each other's
+// copy, since each deleted every cache but its own. Those workers cannot be
+// changed, but they know only the names that start with EARLIER: ours start
+// otherwise, theirs are never answered from, and go once a worker of this
+// kind is active (dropEarlier). So to take a version back, publish its other
+// files again with this sw.js (its list and PROTOCOL as they were, or a new
+// number): the sw.js of protocol 17 would leave our copy beside its own.
+// tools/check_offline.mjs runs this file through the orders of all that;
+// tools/check_offline_page.mjs does so in a browser.
 
-const PREFIX = "patworks-online:copy:";
+const PREFIX = "patworks-online:version:";
+const EARLIER = "patworks-online:copy:";
 // A page asks only a worker of its own protocol or later to refresh: an older
 // worker, still active during an upgrade, would save a copy without the files
 // added since. So PROTOCOL goes up whenever ASSETS changes, and
@@ -105,73 +126,142 @@ const ASSETS = [
 ];
 const ASSET_URLS = new Set(ASSETS.map((path) => new URL(path, self.registration.scope).href));
 
+/** Our copies, complete or not, the newest first (a name ends in the time at which its version was the published one). */
+const copies = async () => (await caches.keys()).filter((name) => name.startsWith(PREFIX)).sort().reverse();
+
 /** The newest complete copy, or null. */
 async function currentCopy() {
-  const names = (await caches.keys()).filter((name) => name.startsWith(PREFIX)).sort().reverse();
-  for (const name of names) {
-    const cache = await caches.open(name);
-    if (await cache.match(COMPLETE)) return { name, cache };
+  for (let looked = null; ; ) {
+    const names = await copies();
+    for (const name of names) {
+      const cache = await caches.open(name);
+      if (await cache.match(COMPLETE)) return { name, cache };
+    }
+    // One listed may have been deleted before it was looked at: then a newer one is complete, and in the next list.
+    if (names.join() === looked) return null;
+    looked = names.join();
   }
-  return null;
 }
+
+/** Delete every copy but the newest complete one (see 1. at the top). Called alone, where the browser has locks: nobody is storing one then. */
+async function tidy() {
+  const copy = await currentCopy();
+  for (const name of await copies()) if (navigator.locks ? name !== copy?.name : name < copy?.name) await caches.delete(name);
+}
+
+/** `run` while no other worker or tab is in it; a worker that is stopped frees it. (Without locks, before Safari 15.4, the order of the names still keeps the newest complete copy.) */
+const alone = (run) => (navigator.locks ? navigator.locks.request("patworks-online:offline-copy", run) : run());
+
+/** Once a worker of this kind is active and has a copy, those of the workers up to protocol 17 serve nobody. */
+async function dropEarlier() {
+  if (await currentCopy()) for (const name of await caches.keys()) if (name.startsWith(EARLIER)) await caches.delete(name);
+}
+
+/** Whether this file was published with the hashes of every file of web/ (tools/stamp_build.mjs, which writes them, makes this true). */
+const STAMPED = false;
 
 let refreshing = null;
 
 /**
- * The engine's files must all come from one build (the start module and the
- * extras module are loaded separately and must match): pkg/build.json, written
- * by tools/build.sh, lists the SHA-256 of each. A refresh that fetched files
- * of two builds (a deploy in progress, a cache serving files of mixed age) is
- * refused, and the previous copy is kept.
+ * Every file must come from one version: pkg/build.json lists the SHA-256 of
+ * each engine file (`files`, tools/build.sh) and, where the page is published,
+ * of every file of web/ (`site`, tools/stamp_build.mjs; a page served straight
+ * from the repository has none). A refresh that fetched files of two versions
+ * (one is being published, a cache serves files of mixed age), or a version
+ * with other files than this worker lists, is refused; the copy there is stays.
+ * So is a build.json without `site`, if this worker was published with one: it
+ * is of a version up to protocol 17, and the other files may be of either.
  */
 async function checkBuild(bodies) {
-  const body = (path) => bodies.find(([p]) => p === path)?.[2];
-  const manifest = body("pkg/build.json");
+  const manifest = bodies.get("pkg/build.json");
   if (!manifest) return;
-  const { files } = JSON.parse(new TextDecoder().decode(manifest));
-  for (const [name, sha256] of Object.entries(files)) {
-    const bytes = body(`pkg/${name}`);
+  const { files, site } = JSON.parse(new TextDecoder().decode(manifest));
+  if (STAMPED && !site) throw new Error("pkg/build.json lacks the hashes this version was published with (an update is under way; try again later)");
+  const wanted = new Map(Object.entries(files).map(([name, sha256]) => [`pkg/${name}`, sha256]));
+  if (site) for (const [path, sha256] of [...Object.entries(site), ["./", site["index.html"]]]) wanted.set(path, sha256);
+  // (A file this worker does not list was not fetched, and one the version no longer has is not wanted: both fail below, and that version's own worker saves it.)
+  for (const path of new Set([...wanted.keys(), ...(site ? bodies.keys() : [])])) {
+    if (path === "pkg/build.json") continue;
+    const bytes = bodies.get(path);
     const digest = bytes && Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
-    if (digest !== sha256) throw new Error(`pkg/${name} is not from the build pkg/build.json describes (an update is under way; try again later)`);
+    if (digest !== wanted.get(path)) throw new Error(`${path} is not from the build pkg/build.json describes (an update is under way; try again later)`);
   }
 }
 
-/** Fetch every file in full, store them in a new cache, then mark it complete. */
+/** Store the files as a new copy, then mark it complete. `at`: when their version was the published one; `manifest`: its build.json. */
+async function store(responses, at, manifest) {
+  await tidy(); // (what a stopped worker left; so there is one copy at most beside the new one)
+  const copy = await currentCopy();
+  const now = new Date().toISOString(); // (after it: a copy completed meanwhile, without locks, is not one of the future)
+  const newest = copy?.name.slice(PREFIX.length) ?? "";
+  // The copy there is may be this version already, or a later one that another worker stored while this one was fetching.
+  const later = at < newest && newest <= now;
+  const there = await (await copy?.cache.match("pkg/build.json"))?.text();
+  // (With every file's hash in its build.json, a copy is whole: checkBuild. A later version may have dropped files that this worker lists.)
+  const whole = Boolean(there && JSON.parse(there).site);
+  if (whole ? later || there === manifest : later && !(await missingFiles(copy)).length) return newest;
+  // (Not after the newest one there is: the clock was set back.)
+  const time = at > newest ? at : new Date(Date.parse(newest) + 1).toISOString();
+  const name = PREFIX + time;
+  const cache = await caches.open(name);
+  try {
+    for (const [path, response] of responses) await cache.put(path, response);
+    await cache.put(COMPLETE, new Response(time, { headers: { protocol: PROTOCOL } }));
+    // Deleted meanwhile (by the browser, or the person), a cache still takes files, and is lost.
+    if (!(await caches.match(COMPLETE, { cacheName: name }))) throw new Error("the browser removed the copy while it was saved");
+  } catch (error) {
+    await caches.delete(name);
+    throw error;
+  }
+  await tidy();
+  return time;
+}
+
+/** Fetch every file in full, hold them to their hashes, then store them. */
 function refreshAll() {
   refreshing ??= (async () => {
-    const bodies = await Promise.all(
+    const bodies = new Map();
+    let at;
+    const responses = await Promise.all(
       ASSETS.map(async (path) => {
         const response = await fetch(new Request(path, { cache: "no-cache" }));
         if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+        if (path === "pkg/build.json") at = new Date().toISOString();
         // The whole body before anything is stored.
         const body = await response.arrayBuffer();
-        return [path, new Response(body, { status: 200, headers: response.headers }), body];
+        bodies.set(path, body);
+        return [path, new Response(body, { status: 200, headers: response.headers })];
       }),
     );
     await checkBuild(bodies);
-    const name = `${PREFIX}${new Date().toISOString()}`;
-    const cache = await caches.open(name);
-    try {
-      for (const [path, response] of bodies) await cache.put(path, response);
-      await cache.put(COMPLETE, new Response(new Date().toISOString()));
-    } catch (error) {
-      await caches.delete(name);
-      throw error;
-    }
-    // Keep only this copy (and other sites' caches, which are not ours).
-    for (const other of await caches.keys()) {
-      if (other.startsWith(PREFIX) && other !== name) await caches.delete(other);
-    }
-    return { count: bodies.length, at: name.slice(PREFIX.length) };
+    return { count: responses.length, at: await alone(() => store(responses, at, new TextDecoder().decode(bodies.get("pkg/build.json")))) };
   })().finally(() => {
     refreshing = null;
   });
   return refreshing;
 }
 
+/** Why a copy could not be saved, for the page's line about it. */
+const reason = (error) => (error.name === "QuotaExceededError" ? `no storage left for it: ${error.message}` : error.message);
+
+/** Tell the open pages why this worker is not installed: the one before it knows nothing of it. (Pages of other sites on this origin are left alone.) */
+async function tellPages(error) {
+  for (const page of await self.clients.matchAll({ includeUncontrolled: true })) if (page.url.startsWith(self.registration.scope)) page.postMessage({ type: "install-failed", message: reason(error) });
+}
+
 self.addEventListener("install", (event) => {
-  // A failed first copy must not stop the page from working online.
-  event.waitUntil(refreshAll().catch(() => {}).then(() => self.skipWaiting()));
+  // Without a copy of its own an update is not installed: the worker there is
+  // stays, with its copy, and the next visit tries again. The first worker of
+  // all has nothing to keep: it starts, and the page asks it for a copy again.
+  event.waitUntil(
+    refreshAll()
+      .catch(async (error) => {
+        if (!self.registration.active) return;
+        await tellPages(error);
+        throw error;
+      })
+      .then(() => self.skipWaiting()),
+  );
 });
 
 /** The files of this version that a copy lacks (a copy saved by an older worker). */
@@ -182,62 +272,58 @@ async function missingFiles(copy) {
 }
 
 self.addEventListener("activate", (event) => {
-  // A copy saved by an older version (or none, if the install's refresh
-  // failed) is refreshed now; the pages are told.
-  event.waitUntil(
-    self.clients.claim().then(async () => {
-      const copy = await currentCopy();
-      if (copy && !(await missingFiles(copy)).length) return;
-      const message = await refreshAll().then(
-        (done) => ({ type: "refreshed", ...done }),
-        (error) => ({ type: "refresh-failed", message: error.message }),
-      );
-      for (const client of await self.clients.matchAll()) client.postMessage(message);
-    }),
-  );
+  event.waitUntil(self.clients.claim().then(dropEarlier));
 });
 
 self.addEventListener("message", (event) => {
   const reply = (message) => event.source?.postMessage(message);
   if (event.data?.type === "refresh") {
     event.waitUntil(
-      refreshAll().then(
-        (done) => reply({ type: "refreshed", ...done }),
-        (error) => reply({ type: "refresh-failed", message: error.message }),
-      ),
+      dropEarlier()
+        .then(refreshAll)
+        .then(
+          (done) => reply({ type: "refreshed", ...done }),
+          (error) => reply({ type: "refresh-failed", message: reason(error) }),
+        )
+        .then(dropEarlier),
     );
   } else if (event.data?.type === "status") {
     event.waitUntil(
-      currentCopy().then(async (copy) =>
+      currentCopy().then(async (copy) => {
+        const mark = await copy?.cache.match(COMPLETE);
+        // The protocol of the worker that saved it: a later one than this, while that worker still waits to take over.
+        const saved = Number(mark?.headers.get("protocol") ?? PROTOCOL);
         reply({
           type: "status",
           protocol: PROTOCOL,
-          at: copy ? await (await copy.cache.match(COMPLETE)).text() : null,
-          missing: copy ? await missingFiles(copy) : [],
-        }),
-      ),
+          saved,
+          at: mark ? await mark.text() : null,
+          missing: copy && saved <= PROTOCOL ? await missingFiles(copy) : [],
+        });
+      }),
     );
   }
 });
 
-// Page loads (clients) that started from the copy take every file from it, so
-// a flaky network cannot mix builds within one page.
-const fromCopy = new Set();
+// Pages and workers (clients) that started from a copy take every file from
+// that one, so neither a flaky network nor a newer copy mixes versions within
+// one page (while this worker runs; one started again does not know them).
+const fromCopy = new Map();
 
-async function fromCache(request) {
-  const copy = await currentCopy();
+/** The answer from a copy, or null; a page or worker it starts belongs to that copy. */
+async function fromCache(event, copy) {
   if (!copy) return null;
-  const hit = await copy.cache.match(request, { ignoreSearch: true });
-  if (hit) return hit;
-  if (request.mode === "navigate") return copy.cache.match("index.html");
-  return null;
+  const { request } = event;
+  const hit = (await copy.cache.match(request, { ignoreSearch: true })) ?? (request.mode === "navigate" ? await copy.cache.match("index.html") : null);
+  if (hit && event.resultingClientId) fromCopy.set(event.resultingClientId, copy);
+  return hit;
 }
 
 async function networkFirst(event) {
   const { request } = event;
   const appFile = ASSET_URLS.has(request.url.split("?")[0]) || request.mode === "navigate";
   if (fromCopy.has(event.clientId)) {
-    const cached = await fromCache(request);
+    const cached = await fromCache(event, fromCopy.get(event.clientId));
     if (cached) return cached;
   }
   const network = fetch(request);
@@ -248,19 +334,13 @@ async function networkFirst(event) {
     clearTimeout(stalled);
     if (answer !== "stalled" && (answer.ok || !appFile)) return answer;
     // An error page or a stalled request: the copy, if there is one.
-    const cached = await fromCache(request);
-    if (cached) {
-      if (request.mode === "navigate" && event.resultingClientId) fromCopy.add(event.resultingClientId);
-      return cached;
-    }
+    const cached = await fromCache(event, await currentCopy());
+    if (cached) return cached;
     return answer === "stalled" ? network : answer;
   } catch {
     clearTimeout(stalled);
-    const cached = await fromCache(request);
-    if (cached) {
-      if (request.mode === "navigate" && event.resultingClientId) fromCopy.add(event.resultingClientId);
-      return cached;
-    }
+    const cached = await fromCache(event, await currentCopy());
+    if (cached) return cached;
     return Response.error();
   }
 }

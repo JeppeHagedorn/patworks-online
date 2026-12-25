@@ -35,7 +35,7 @@ export async function launchBrowser() {
   return browser;
 }
 
-const types = {
+export const types = {
   ".html": "text/html",
   ".js": "text/javascript",
   ".css": "text/css",
