@@ -1304,12 +1304,14 @@ function designCode(shown = displayed()) {
 function batchSource(source) {
   const batches = shownBatches();
   if (!batches?.byId) return source;
-  const labels = labelMap(shownStudy().dataset);
+  const { ids, groups } = shownStudy().dataset;
+  const hides = hiddenBatches();
+  const labels = saidBatches(ids, groups, hides).map((label, i) => [ids[i], label]);
   return [
     ...source.slice(0, -1),
     source[source.length - 1].replace(/^const data = /, "const asRead = "),
-    oneLine(`// The batch of every sample, as set in the page: ${sourceWords(batches)}.`),
-    `const batchOf = new Map(${JSON.stringify([...labels])});`,
+    oneLine(`// The batch of every sample, as set in the page: ${sourceWords(batches)}.${hides ? " Those of the test samples are hidden (blind), so test errors by batch differ from the page's." : ""}`),
+    `const batchOf = new Map(${JSON.stringify(labels)});`,
     `const data = new pw.Dataset({ ...asRead, groups: asRead.ids.map((id) => batchOf.get(id)), groupName: ${JSON.stringify(batches.name)} });`,
   ];
 }
@@ -1472,7 +1474,7 @@ function batchLine(batch = result?.request?.batch, given = shownBatches()) {
   if (batch.shared) parts.push(`${capital(sharedNote(batch))}.`);
   for (const { batches, classes } of batch.missing) parts.push(`Without ${batches.length === 1 ? "batch" : "batches"} ${idList(batches, "batches")}, no training row is of class ${listed(classes.map((name) => `"${name}"`))}: that fold cannot predict it.`);
   if (given?.byId) parts.push(`These batches come from ${given.saved ? "a saved analysis" : sourceWords(given)}, not from ${given.source.kind === "column" && !given.saved ? "that read as the batches" : info().files ? "a column of the files" : "a column of the file"}: they last as long as this page or a saved analysis.`);
-  parts.push(...(given?.spelling ?? []));
+  if (!hiddenBatches()) parts.push(...(given?.spelling ?? []));
   return parts.filter(Boolean).join(" ");
 }
 
@@ -1776,6 +1778,27 @@ async function useBatches(next) {
 // ------------------------------------------------------------ the split map and the errors by batch
 
 /**
+ * The batches in use can be a column that holds test results hidden with other columns of the file (chosen in another tab, or
+ * before): (id) => whether that sample's batch is not to be said, or null. Asked anew each time.
+ */
+function hiddenBatches() {
+  const column = shownBatches()?.source.column;
+  const file = fileKeyOf(info().key);
+  if (!column) return null;
+  const { columns } = info();
+  if (columns) {
+    const now = columns.list();
+    return now.columns.some((one) => one.hidden && one.header === column) ? now.isTest : null;
+  }
+  const note = columnsCard ? columnsCard.noteOf(file) : readJson(`patworks-online:${file}:columns:v1`);
+  if (![note?.references].flat().includes(column) || !hiddenKeysOf(file).length) return null;
+  const ids = new Set(testIdsOf(file));
+  return (id) => ids.has(id);
+}
+/** The batches (`groups`) of the samples `ids` as the page may say them. */
+const saidBatches = (ids, groups, hides = hiddenBatches()) => (hides ? groups.map((label, i) => (hides(ids[i]) ? "hidden (blind)" : label)) : groups);
+
+/**
  * The batches of the model on screen, one entry per batch and set
  * (batches.js batchTable), with its error { rmse, bias } at the count in use
  * (NaN for the test set while it is blind) or, for PLS-DA, `correct`, the
@@ -1787,7 +1810,7 @@ function batchEntries() {
   const classes = classMode();
   const minus = (predicted, y) => Array.from(y, (value, i) => predicted[i] - value);
   const errors = classes ? {} : { cal: minus(result.cv.outOfFold[k], result.y), ...(testHidden() ? {} : { test: minus(result.pls.predicted[k], result.yTest) }) };
-  return batchTable({ calibration: cal.groups, foldIds: result.cv.foldIds, test: test.groups ?? [] }).map((entry) => ({
+  return batchTable({ calibration: cal.groups, foldIds: result.cv.foldIds, test: saidBatches(test.ids, test.groups ?? []) }).map((entry) => ({
     ...entry,
     ...(errors[entry.set] ? errorsOf(errors[entry.set], entry.index) : { rmse: NaN, bias: NaN }),
     correct: classes && !(entry.set === "test" && testHidden()) ? entry.index.filter((i) => classView.agrees(entry.set, i)).length : null,
@@ -1873,8 +1896,9 @@ function withBatches(header, rows) {
   const { batch } = displayed();
   const of = shownStudy().study;
   const first = batch ? [...header, "batch"] : header;
+  const said = batch && Object.fromEntries(["cal", "test"].map((set) => [set, saidBatches(of[set].ids, of[set].groups ?? [])]));
   const columns = info().columns?.inFiles(first, shownBatches()?.byId) ?? [];
-  return [[...first, ...columns.map(([name]) => csvCell(name))], allRows().map(([set, i], k) => [...rows[k], ...(batch ? [csvCell(of[set].groups[i])] : []), ...columns.map(([, entry]) => csvCell(entry(idOf(set, i))))])];
+  return [[...first, ...columns.map(([name]) => csvCell(name))], allRows().map(([set, i], k) => [...rows[k], ...(batch ? [csvCell(said[set][i])] : []), ...columns.map(([, entry]) => csvCell(entry(idOf(set, i))))])];
 }
 
 /** One row per batch and set: its rows and folds, its error at the count in use, and what the split does to it. */
@@ -1905,6 +1929,7 @@ function askColumn(text, columns, no) {
   });
 }
 
+let columnsCard = null; // columns-card.js, once it was needed
 /**
  * A file whose columns the reader cannot tell apart (or, with `file.again`,
  * the study on screen, from "Columns…"): the person says what they are
@@ -1924,13 +1949,12 @@ async function readWithBatches(read, file) {
     if (!/^AMBIGUOUS_(GROUP|RESPONSE)$/.test(error.code) || error.details?.counter) return { error };
   }
   try {
-    const { chooseColumns } = await import("./columns-card.js");
-    const chosen = await chooseColumns({
+    columnsCard = await import("./columns-card.js");
+    const chosen = await columnsCard.chooseColumns({
       ...file, read, check: unfit, now: file.again && { choice: info().columns?.choice },
       hasRecord: (key) => studyRecords.has(key) || Boolean(readRecord(key)),
       hiddenKeys: () => hiddenKeysOf(file.key),
-      // The test rows of splits chosen in the page, beside those of the file.
-      testIds: () => [...study.test.ids, ...hiddenKeysOf(file.key).filter(isSplitKey).flatMap((key) => splitEntriesOf(key).flatMap((entry) => entry.split.testIds))],
+      testIds: () => testIdsOf(file.key),
     });
     if (file.again && (!chosen || chosen.cancelled || chosen.same)) return { why: "the columns are used as before. Nothing changed." };
     return chosen?.cancelled ? { why: "no columns were chosen. Nothing changed." } : (chosen ?? { error });
@@ -3034,6 +3058,10 @@ function download(name, text, type) {
 function saveAnalysis() {
   if (!result) {
     $("file-status").textContent = "Still computing; try again in a moment.";
+    return;
+  }
+  if (hiddenBatches()) {
+    $("file-status").textContent = `Not saved: a saved analysis names the batch of every sample, and "${shownBatches().source.column}", the column in use as the batches, holds test results that are hidden with other columns of this file. Show them there, or use other batches here, first.`;
     return;
   }
   const now = new Date();
@@ -5882,6 +5910,8 @@ function bindControls() {
     for (const [key, cached] of recordCache) {
       if (event.key === null || [recordKey(key), legacyKey(key, "exposures"), legacyKey(key, "logs:v3"), asideKey(key)].includes(event.key)) cached.trusted = false;
     }
+    // (Hidden with other columns: the batches here can hold it. samples-card.js follows for a study with columns chosen.)
+    if (info().batches && !info().columns && event.key?.startsWith(`patworks-online:${fileKeyOf(info().key)}~read-`)) whenReleased(() => result && update());
     if (event.key !== null && ![recordKey(info().key), legacyKey(info().key, "exposures"), legacyKey(info().key, "logs:v3"), asideKey(info().key)].includes(event.key)) return;
     if (storageWaits) return;
     storageWaits = true;
@@ -6192,7 +6222,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   // (Another study writes to the whole page at once: not while a control is pressed.)
   while (openings.size || isPressed()) await (openings.size ? Promise.allSettled(openings) : released());
   // A file whose split was chosen in this page opens with that split (the latest of its split entries).
-  const resumed = activeSplitStudy({ study: next, dataset, info: nextInfo });
+  // (So does one whose split hides its test set with other columns chosen: with that split.)
+  const whole = { study: next, dataset, info: nextInfo };
+  const ownSplit = activeSplitStudy(whole);
+  const held = heldSplit(whole, ownSplit);
+  const resumed = held?.study ? held : ownSplit;
   if (resumed) ({ study: next, dataset, info: nextInfo } = resumed);
   rememberStudy();
   // (A split resumed once the file's roles are unblinded has its own record, so its own design. So have roles that were locked here: they open with their own model.)
@@ -6255,6 +6289,14 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   if (hides) {
     state.exposures = [...state.exposures, signEntry({ at: new Date().toISOString(), seq: nextSeq(state.exposures, stored?.exposures), how: HIDDEN_HOW, model: info().name.slice(0, 300), key: `hidden:${hiddenElsewhere}`.slice(0, 300) })];
     oweBlind(info().key); // (stored below, with the entry)
+  }
+  if (held?.study) {
+    // The split is in use here too from now on: its log says so (stored below, too).
+    const { split } = info();
+    const at = new Date().toISOString();
+    const entry = signEntry({ at, seq: familyNextSeq(split.baseKey), action: "split applied", reason: "hidden with other columns of the file", testSeen: split.testSeen || familySeen(), split: cleanSplit(split), previewed: split.previewed });
+    if (entry?.mac) state.curationLog = mergeCurationLogs(state.curationLog, [entry]);
+    Object.assign(split, { appliedAt: at, testSeen: split.testSeen || familySeen(), held: true });
   }
   // A study with batches has its own design (a split of the file on screen keeps the one in use).
   if (sameDesign) carryReason(reason);
@@ -6410,6 +6452,11 @@ async function openSpectra(file, sink = null, again = null) {
   }
   if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   await released();
+  const clash = splitClash(dataset, answer.key ?? key);
+  if (clash) {
+    status.textContent = `${file.name} was not opened: ${clash}`;
+    return;
+  }
   answer.keep?.();
   attachedFiles.set(file.name, text);
   attachNotes = note ? [note] : [];
@@ -6436,7 +6483,7 @@ async function openSpectra(file, sink = null, again = null) {
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
-    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.${answer.said ?? ""}${gaps ? ` ${gapsText()}` : ""}${dataset.classProblem ? ` ${dataset.classProblem}` : ""}${openedBatches()}${openedText()}${batchLikeResponse(dataset)} It stays on this device.${note ? ` ${note}` : ""}`;
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.${answer.said ?? ""}${gaps ? ` ${gapsText()}` : ""}${dataset.classProblem ? ` ${dataset.classProblem}` : ""}${openedSplit()}${openedBatches()}${openedText()}${batchLikeResponse(dataset)} It stays on this device.${note ? ` ${note}` : ""}`;
 }
 
 // Instrument files the page opens with a reference table, by extension;
@@ -6806,6 +6853,8 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
   }
   await released();
+  const clash = splitClash(dataset, answer.key ?? key);
+  if (clash) return refuseSet(clash);
   answer.keep?.();
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
@@ -6855,7 +6904,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     `${axisNames.length > 1 ? ` The files call the axis ${listed(axisNames.map((name) => `"${name}"`))}; it is called "${dataset.axisName}" here.` : ""}` +
     `${blocks.length ? ` OPUS block read: ${listed(blocks.map((block) => `"${block}"`))} (PATworks' automatic choice).` : ""}` +
     `${dropped.length ? ` ${dropped.length} point${dropped.length > 1 ? "s" : ""} not finite in some MRSpectra spectrum ${dropped.length > 1 ? "were" : "was"} left out, as PATworks does.` : ""}` +
-    `${openedBatches()}${openedText()}${batchLikeResponse(dataset)}` +
+    `${openedSplit()}${openedBatches()}${openedText()}${batchLikeResponse(dataset)}` +
     ` They stay on this device.${notes.length ? ` ${notes.join(" ")}` : ""}`;
 }
 
@@ -7198,9 +7247,34 @@ function otherReadings(key) {
 }
 /** Those of them whose test set is hidden, or that of the split in use for them (then by its key). */
 const hiddenReadings = (key) => otherReadings(key).flatMap((other) => [other, activeSplit(other)?.key]).filter((other) => other && recordHidden(other));
-/** The studies of a file, with its own roles or a split, that hide their test set: from storage as it is now, whether or not a storage event has come. */
+/** recordHidden, from storage as it is now. */
+const hiddenNow = (key) => (readRecord(key, { fresh: true }), recordHidden(key));
+/** The studies of a file, with its own roles or a split, that hide their test set. */
 const hiddenKeysOf = (file) =>
-  [file, ...otherReadings(file)].flatMap((key) => [key, activeSplit(key, { fresh: true })?.key]).concat(fileKeyOf(info().key) === file ? info().key : []).filter((key) => key && (readRecord(key, { fresh: true }), recordHidden(key)));
+  [file, ...otherReadings(file)].flatMap((key) => [key, activeSplit(key, { fresh: true })?.key]).concat(fileKeyOf(info().key) === file ? info().key : []).filter((key) => key && hiddenNow(key));
+/** The test samples of the file on screen: its own, those of the split in use and of every hidden one. */
+const testIdsOf = (file) => [...splitBase().study.test.ids, ...study.test.ids, ...hiddenKeysOf(file).filter(isSplitKey).flatMap((key) => splitEntriesOf(key).flatMap((entry) => entry.split.testIds))];
+/**
+ * A file (`base`; `resumed`: with its own split) while a split of it hides its test set with other columns chosen: the study with
+ * that split. null: it opens as it is, as it hides those samples too, or has a blind state of its own (so it showed them before).
+ * { why }: no one split hides all that is hidden.
+ */
+function heldSplit(base, resumed = activeSplitStudy(base)) {
+  if (base.info.split) return null;
+  const own = resumed ?? base;
+  const within = (ids, all) => ((all = new Set(all)), ids.every((id) => all.has(id)));
+  // (A split that waits, as the file's own test set is hidden there, is not in use.)
+  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key }) => hiddenNow(key)).map(({ entry }) => entry);
+  const { ids } = own.study.test;
+  if (splits.every(({ split }) => within(split.testIds, ids)) || (ids.length && resolveBlind(own.info.key, readRecord(own.info.key), studyRecords.get(own.info.key)).blind)) return null;
+  const entry = splits.find(({ split }) => splits.every((other) => within(other.split.testIds, split.testIds)));
+  const held = entry && !fileRecordHidden(base.info.key) && splitStudy(base, entry.split, entry);
+  return held || { why: "with other columns chosen, different test samples of this file are hidden, and these columns would show some of them. With those columns, lock and show the test results first. Nothing changed." };
+}
+/** Why a file read so cannot be opened, or "". */
+const splitClash = (dataset, key) => heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } })?.why ?? "";
+const openedSplit = () => (info().split?.held ? " A split chosen in this page for this file hides its test results with other columns, so it is in use here too." : "");
+const SPLIT_HELD = "the same split hides its test results with other columns of this file, and other test samples would show them here. With those columns, lock and show the test results first. Nothing changed.";
 /**
  * Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record; and
  * unless it was locked here, also while it is with other columns chosen: it opens hidden then (switchStudy).
@@ -7434,6 +7508,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   }
   // The file's own test set is blind: a split would show the references of its test rows (as calibration rows at once). Refused until they are locked and shown, or blind mode is off, which the file's own log records.
   if (fileTest.length && recordHidden(base.info.key)) return splitRefusal(FILE_BLIND);
+  if (hasTest() && testHidden() && heldSplit(base, target)) return splitRefusal(`Not applied: ${SPLIT_HELD}`);
   if (!splitInUseHere()) return splitRefusal(`Not applied: ${SPLIT_STALE}`); // (asked again in the lock)
   const calibration = new Set(target.study.cal.ids);
   const carried = state.excluded.filter((entry) => calibration.has(entry.id));
@@ -7544,6 +7619,7 @@ async function restoreFileRoles({ reason = "", confirmSeen = false, said = null 
   const waits = splitWaits(!result && computing);
   if (waits) return splitRefusal(`Not restored: ${waits}; try again in a moment. Nothing changed.`);
   if (!splitInUseHere()) return splitRefusal(`Not restored: ${SPLIT_STALE}`);
+  if (heldSplit(from.split.base, null)) return splitRefusal(`Not restored: ${SPLIT_HELD}`);
   // Leaving a split is always a change after one: logged as seen only when results were seen.
   const seen = familySeen();
   if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);

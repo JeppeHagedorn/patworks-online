@@ -662,7 +662,7 @@ section("hidden test results stay hidden", async () => {
   })(), [["split", "column-choice"], "Moisture (%)", true]);
   check("... whose record says both", (await tab.evaluate((key) => JSON.parse(localStorage.getItem(`patworks-online:${key}:logs:v4`)).name, chosen.key)).startsWith('wide.csv with "Moisture (%)" as the reference values, split chosen in the page'));
   await again(tab, { "Protein (%)": "reference" });
-  check("... another reference then opens hidden", await study(tab).then(({ key, hidden, rmsep }) => [key, hidden, /\d/.test(rmsep)]), [readKey(FILE, "Protein (%)"), true, false]);
+  check("... another reference then opens hidden, with that split", await study(tab).then(({ key, hidden, rmsep }) => [key, hidden, /\d/.test(rmsep)]), [`${readKey(FILE, "Protein (%)")}~split-${chosen.key.slice(-16)}`, true, false]);
   await split.close();
 });
 
@@ -788,6 +788,197 @@ section("hidden test results in the table, the colours, the batches and the file
   check("a hidden split: its test samples and those of the file", [its.length > 0, its.some((id) => !tested.includes(id)), hiddenIn(roles, "Protein (%)"), hiddenIn(roles, "Moisture (%)")], [true, true, either, either]);
   check("... the marked results are nowhere", await found(chosen, MARK), []);
   await split.close();
+});
+
+/** Choose a split of the study on screen under Calibration and test; the ids of its test samples. */
+const splitIt = async (page, { blind = true, method = null } = {}) => {
+  await page.evaluate(() => globalThis.staged?.go("splits"));
+  if (!(await page.isVisible("#split-preview"))) await page.click("#split-toggle");
+  await page.waitForSelector("#split-preview");
+  if (method) await page.selectOption("#split-method", method);
+  if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+  await page.click("#split-preview");
+  await applySplitCard(page, { blind });
+  return page.evaluate(() => globalThis.patworksPage.split().split.testIds);
+};
+/** Press Restore the file's roles; what the card then says. */
+const restoreIt = async (page) => {
+  await page.evaluate(() => globalThis.staged?.go("splits"));
+  if (!(await page.isVisible("#split-restore"))) await page.click("#split-toggle");
+  await page.waitForSelector("#split-restore");
+  if (await page.isVisible("#split-confirm")) await page.check("#split-confirm");
+  await page.click("#split-restore");
+  await page.waitForTimeout(100);
+  await idle(page);
+  return page.textContent("#split-status");
+};
+/** All that the page holds, says and writes: its document and fields, storage but for what others left there, the CSV files and the saved file. */
+const allOf = async (page) => {
+  const parts = [await page.evaluate(() => [document.documentElement.outerHTML, ...[...document.querySelectorAll("input, textarea, select")].map((field) => field.value), JSON.stringify(Object.entries(localStorage))].join("\n"))];
+  for (const name of ["predictions", "outliers", "pca-scores"]) parts.push((await exported(page, name)).text);
+  parts.push(await page.evaluate(() => (document.getElementById("export-batches").hidden ? "" : "batches")).then(async (there) => (there ? (await exported(page, "batches")).text : "")));
+  await page.evaluate(() => (document.getElementById("file-status").textContent = ""));
+  const offered = page.waitForEvent("download", { timeout: 4000 }).then(async (one) => readFileSync(await one.path(), "utf8"), () => "");
+  await page.click("#analysis-save");
+  if (/^Not saved/.test(await status(page))) return parts.join("\n");
+  parts.push(await offered);
+  return parts.join("\n");
+};
+
+section("a split chosen in the page, hidden with other columns", async () => {
+  // Every value of the two columns is told from all other numbers of the page, whichever samples a split takes.
+  const wet = (i) => `${y[i].toFixed(1)}${1000 + i}`;
+  const fat = (i) => `${(20 - y[i] / 2).toFixed(1)}${5000 + i}`;
+  for (const roles of [false, true]) {
+    const text = file({ Moisture: wet, Protein: fat, Site: site });
+    const content = roles ? text : text.split("\n").map((line) => line.replace(/^([^,]*),[^,]*/, "$1")).join("\n");
+    const what = roles ? "a file with roles" : "a file without roles";
+    const context = await newContext();
+    const page = await go(context);
+    await open(page, asCsv(content, "own.csv"), { Moisture: "reference", Protein: "other", Site: "sample" });
+    const ids = await splitIt(page);
+    const digest = (await study(page)).key.slice(-16);
+    const seen = async () => {
+      await samples(page);
+      const all = await allOf(page);
+      return ids.map((id) => Number(id.slice(1)) - 1).filter((i) => all.includes(wet(i)) || all.includes(fat(i))).map((i) => `M${i + 1}`);
+    };
+    check(`${what}: its split is hidden`, [(await study(page)).hidden, await seen()], [true, []]);
+    // Another column of classes beside the same reference; another reference; and the file picked again.
+    const said = await again(page, { Site: "classes" });
+    const classed = await study(page);
+    check("... with other classes: the same split, hidden, and none of its results anywhere", [classed.key, classed.hidden, classed.log, await seen()], [`${readKey(keyOf(content), "Moisture", "Site")}~split-${digest}`, true, ["opened with its test results hidden, as they are with other columns of the file"], []]);
+    check("... the page says so", said.includes("A split chosen in this page for this file hides its test results with other columns, so it is in use here too.") || said);
+    check("... and so does its log", await page.evaluate(() => globalThis.patworksPage.state().curationLog.map(({ action, reason }) => [action, reason])), [["split applied", "hidden with other columns of the file"]]);
+    check("... stored under its own key", await page.evaluate((key) => JSON.parse(localStorage.getItem(`patworks-online:${key}:logs:v4`)).curation.length, classed.key), 1);
+    await page.reload();
+    await idle(page);
+    await open(page, asCsv(content, "own.csv"), { Moisture: "other", Protein: "reference", Site: "out" });
+    const other = await study(page);
+    check("... with the other reference, after a reload: the same", [other.key, other.hidden, await seen()], [`${readKey(keyOf(content), "Protein")}~split-${digest}`, true, []]);
+    // It cannot be changed here while it is hidden there.
+    const refused = await restoreIt(page);
+    check("... the file's roles cannot be restored while they would show it", [/^Not restored: the same split hides its test results with other columns of this file/.test(refused) || refused, (await study(page)).key], [true, other.key]);
+    // Another choice of test samples would show them too.
+    await page.evaluate(() => globalThis.staged?.go("splits"));
+    if (!(await page.isVisible("#split-preview"))) await page.click("#split-toggle");
+    await page.waitForSelector("#split-preview");
+    await page.selectOption("#split-method", "kennard-stone");
+    if (await page.isVisible("#split-replace")) await page.check("#split-replace");
+    await page.click("#split-preview");
+    await page.waitForFunction(() => !document.getElementById("split-apply").hidden, null, { timeout: 30000 });
+    if (await page.isVisible("#split-confirm")) await page.check("#split-confirm");
+    await page.click("#split-apply");
+    await page.waitForFunction(() => /Not applied/.test(document.getElementById("split-status").textContent));
+    check("... nor another split applied", [/Not applied: the same split hides/.test(await page.textContent("#split-status")) || (await page.textContent("#split-status")), (await study(page)).key], [true, other.key]);
+    // Locked here: shown here, and only here.
+    await click(page, "reveal");
+    check("... locked with one reference, the other stays hidden", [(await study(page)).hidden, await again(page, { Moisture: "reference", Protein: "other" }).then(() => study(page)).then(({ key, hidden }) => [key, hidden]), await seen()], [false, [`${readKey(keyOf(content), "Moisture")}~split-${digest}`, true], []]);
+    if (roles) {
+      // Two sets of test samples, hidden with two choices of columns: a third choice hides them both, or does not open.
+      const third = await newContext();
+      const tab = await go(third);
+      await open(tab, asCsv(content, "own.csv"), { Moisture: "reference", Protein: "other", Site: "sample" });
+      await tab.check("#blind");
+      await idle(tab);
+      await again(tab, { Moisture: "other", Protein: "reference" });
+      await click(tab, "reveal");
+      await splitIt(tab);
+      const both = await study(tab);
+      const no = await again(tab, { Site: "classes" });
+      check("different test samples hidden with two choices of columns: a third is refused, and why", [/^own\.csv was not opened: with other columns chosen, different test samples of this file are hidden, and these columns would show some of them\. .* Nothing changed\.$/.test(no) || no, (await study(tab)).key], [true, both.key]);
+      await again(tab, { Moisture: "reference", Protein: "other" });
+      check("... the two open as they were", await study(tab).then(({ key, hidden }) => [key, hidden]), [readKey(keyOf(content), "Moisture"), true]);
+      await third.close();
+    } else {
+      // Locked with every choice of columns that it was hidden with: the roles are free again.
+      await click(page, "reveal");
+      await again(page, { Site: "classes" });
+      await click(page, "reveal");
+      await restoreIt(page);
+      check("... all locked: the roles can be restored", (await study(page)).key, readKey(keyOf(content), "Moisture", "Site"));
+    }
+    await context.close();
+  }
+  // Shown, a split says nothing about the file with other columns.
+  const open_ = await newContext();
+  const page = await go(open_);
+  await open(page, asCsv(WIDE, "wide.csv"), { ...CHOICE, Operator: "sample" });
+  await splitIt(page, { blind: false });
+  await again(page, { "Protein (%)": "reference" });
+  check("a split that is not hidden stays with its columns", await study(page).then(({ key, hidden }) => [key, hidden]), [readKey(FILE, "Protein (%)"), false]);
+  await open_.close();
+});
+
+section("batches whose column holds hidden results", async () => {
+  // "Lot" is numbers: the batches here, the reference values of a hidden study in another tab, or before in this one.
+  const lot = (i) => (test(i) ? `765.4${10 + (i % 3)}` : (i % 6) + 1);
+  const tab = async (context) => {
+    const page = await go(context);
+    page.setDefaultTimeout(30000);
+    return page;
+  };
+  const cards = async (page) => {
+    await page.evaluate(() => (document.getElementById("batch-table-panel").open = true));
+    await idle(page);
+  };
+  const LOTS = file({ "Moisture (%)": moisture, Assay: lot, Site: site });
+  const PLAIN = file({ "Moisture (%)": moisture, Lot: lot });
+  for (const [content, name, column, here, there] of [
+    [LOTS, "lots.csv", "Assay", { "Moisture (%)": "reference", Assay: "batches" }, { "Moisture (%)": "other", Assay: "reference" }],
+    [PLAIN, "plain.csv", "Lot", undefined, { "Moisture (%)": "other", Lot: "reference" }],
+  ]) {
+    const context = await newContext();
+    const [one, two] = [await tab(context), await tab(context)];
+    await open(one, asCsv(content, name), here);
+    await cards(one);
+    const before = await study(one);
+    check(`${name}: "${column}" is the batches here, and nothing is hidden`, (await allOf(one)).includes("765.4"));
+    await open(two, asCsv(content, name), here);
+    await again(two, there);
+    await two.check("#blind");
+    await idle(two);
+    await one.waitForFunction(() => !document.documentElement.outerHTML.includes("765.4") && !document.body.dataset.busy, null, { timeout: 15000 }).catch(() => {});
+    check("... the reference values of a hidden study in another tab: gone from the page, its files and its saved file", (await allOf(one)).includes("765.4"), false);
+    const predictions = await exported(one, "predictions");
+    check("... the CSV files say so of the test samples, and keep the batches of the others", [predictions.lines.every((line) => line.batch === (line.role === "test" ? "hidden (blind)" : String(lot(Number(line.id.slice(1)) - 1)))), (await exported(one, "batches")).lines.filter((line) => /test/i.test(line.set ?? Object.values(line).join())).length], [true, 1]);
+    check("... a saved analysis, which needs every batch, is refused, and why", /^Not saved: .*"(Assay|Lot)", the column in use as the batches, holds test results that are hidden with other columns of this file\./.test(await status(one).then(async () => (await one.click("#analysis-save"), status(one)))) || (await status(one)));
+    check("... the model is what it was", await study(one).then(({ rmsecv, rmsep }) => [rmsecv, rmsep]), [before.rmsecv, before.rmsep]);
+    await two.click("#reveal");
+    await idle(two);
+    await one.waitForFunction(() => document.documentElement.outerHTML.includes("765.4"), null, { timeout: 15000 }).catch(() => {});
+    check("... shown there: shown here again, and it can be saved", [(await allOf(one)).includes("765.4"), JSON.parse(await save(one)).batches.labels.M4], [true, String(lot(3))]);
+    await context.close();
+  }
+  // In one tab, the file picked again without a question; and the labels in the code, when they were given in the page.
+  const context = await newContext();
+  const page = await tab(context);
+  await open(page, asCsv(PLAIN, "plain.csv"));
+  await again(page, { "Moisture (%)": "other", Lot: "reference" });
+  await page.check("#blind");
+  await idle(page);
+  await open(page, asCsv(PLAIN, "plain.csv"));
+  await cards(page);
+  check("hidden before in this tab: the file opens as ever, hidden, and its test batches are not said", [(await study(page)).key, (await study(page)).hidden, (await allOf(page)).includes("765.4")], [keyOf(PLAIN), true, false]);
+  await context.close();
+  const given = await newContext();
+  const [three, four] = [await tab(given), await tab(given)];
+  await open(three, asCsv(LOTS, "lots.csv"), { "Moisture (%)": "reference", Assay: "sample" });
+  await three.evaluate(() => globalThis.staged?.go("splits"));
+  if (await three.isVisible("#batch-offer")) await three.click("#batch-offer");
+  await three.selectOption("#batch-source", "samples");
+  await three.waitForSelector("#batch-given");
+  await three.selectOption("#batch-given", "Assay");
+  await three.click("#batch-apply");
+  await three.waitForFunction(() => document.getElementById("batch-source").value === "given");
+  await idle(three);
+  check("given in the page from that column: the code has the batch of every sample", (await three.textContent("#code")).includes("765.4"));
+  await open(four, asCsv(LOTS, "lots.csv"), { "Moisture (%)": "other", Assay: "reference" });
+  await four.check("#blind");
+  await idle(four);
+  await three.waitForFunction(() => !document.getElementById("code").textContent.includes("765.4"), null, { timeout: 15000 }).catch(() => {});
+  check("... once hidden, without those of the test samples, and it says so", [(await allOf(three)).includes("765.4"), (await three.textContent("#code")).includes("Those of the test samples are hidden (blind), so test errors by batch differ from the page's.")], [false, true]);
+  await given.close();
 });
 
 // ---------------------------------------------------------------- the Monitoring view

@@ -807,6 +807,12 @@ digits, before any `~split-`. While the test set of a file is hidden with some c
 or that of the split in use, the file opens hidden with any others too, unless it was locked
 with those, and the log says "opened with its test results hidden, as they are
 with other columns of the file". That line does not count as test results seen.
+A split that hides its test set with some columns holds with any others too: the
+file opens with that split, and its curation log says "split applied" with the
+reason "hidden with other columns of the file". Until it is locked with every
+choice of columns that it is hidden with, the split cannot be given up for test
+samples that would show it. Where two choices of columns hide different test
+samples, the file does not open with a third, and the page says what to do.
 A lock shows the results of the columns on screen only. A script run meanwhile
 is logged for all of them, as it can read the whole file, and the Monitoring
 view keeps the references of such a file hidden.
@@ -5024,8 +5030,12 @@ at all. While any study of the file hides its test set (with other columns or a
 split chosen in the page, also in another tab), the table *Samples* says *hidden
 (blind)* for the reference value of every test sample and for its entry in such a
 column, and sorts these samples last, in the order of the file; such a column
-gives no colour and no batches, and is in no CSV file. Times, texts and sample
-information are shown. What a column of text says of the results the page cannot know: put it
+gives no colour and no batches, and is in no CSV file. Batches already in use here
+whose column another study of the file then hides stay in the model: the page, the
+code and the CSV files say *hidden (blind)* for those of the test samples, and
+*Save analysis*, whose file names the batch of every sample, waits until they are
+shown there or others are in use. Times, texts and sample information are shown.
+What a column of text says of the results the page cannot know: put it
 under *Classes*, or leave it out.
 
 ### Spectra with gaps
