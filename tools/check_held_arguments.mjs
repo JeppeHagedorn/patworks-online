@@ -238,6 +238,23 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("mccvOutlierMap()", (fresh) => [1, scans(fresh), { numResamples: 20 }], (fresh) => fresh.mccvOutlierMap);
   await first("detectionPerformance()", () => [source.y.map((_, i) => i % 2), Float64Array.from(source.y, (v, i) => v + 2 * (i % 2)), { cohort: source.y.map(() => "calibration") }], (fresh) => fresh.detectionPerformance);
   await first("spectralDistance()", (fresh) => [scans(fresh), scans(fresh), { method: "mahalanobis", calibration: scans(fresh), regularization: 0.1 }], (fresh) => fresh.spectralDistance);
+  // (change() leaves a fitted pipeline as it is; what a caller can change in one, and in the spectra of its fit, is changed here.)
+  let fitOn;
+  const exported = (fresh) => fresh.pipeline(fresh.snv(), fresh.pls({ components: 2 })).fit((fitOn = scans(fresh)));
+  const refit = (args) => {
+    const [model] = args;
+    for (const list of [model.axis, model.coef, model.xMean, model.calibration.X, fitOn.X, fitOn.axis]) list.fill(7);
+    Object.assign(model, { axisUnit: "changed", steps: [], imputation: null });
+    change(args);
+  };
+  for (const [what, more] of [["", () => ({})], [" with calibration", (fresh) => ({ calibration: scans(fresh), confidence: 0.9 })]]) {
+    await first(`exportModel()${what}, its pipeline disposed after the call`, async (fresh) => [await exported(fresh), { filename: "a.py", ...more(fresh) }], (fresh) => fresh.exportModel, (args) => {
+      const [model] = args;
+      refit(args);
+      model.dispose();
+    });
+    await first(`exportBundle()${what}`, async (fresh) => [await exported(fresh), scans(fresh).take(every(4, 1)), { modelID: "a", ...more(fresh) }], (fresh) => fresh.exportBundle, refit);
+  }
   // (change() leaves a Date as it is: the clocks are set on here.)
   const day = (hour) => new Date(Date.UTC(2026, 0, 31, hour));
   const later = (args) => {

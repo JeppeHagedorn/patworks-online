@@ -3080,6 +3080,11 @@ function withExtrasModel(fitted, use) {
 
 class FittedPipeline {
   constructor(steps, model, dataset, prepared) {
+    if (steps instanceof FittedPipeline) {
+      // A copy of one, with its engine handles (exportCopy).
+      Object.assign(this, stable({ ...steps }));
+      return;
+    }
     const last = steps[steps.length - 1];
     // Components of the model: null for mlr(), which has none.
     const components = last.components ?? null;
@@ -3385,8 +3390,14 @@ class FittedPipeline {
 
   /** Release the engine's copy of the model. */
   dispose() {
-    freeModel(this.model);
-    this.preprocessor?.free();
+    const { model, preprocessor } = this;
+    const free = () => {
+      freeModel(model);
+      preprocessor?.free();
+    };
+    const waiting = model && exportsWaiting.get(this);
+    if (waiting) waiting.free = free;
+    else free();
     this.model = null;
     this.preprocessor = null;
     exportRows.delete(this);
@@ -22346,124 +22357,10 @@ Object.assign(datasets, {
 
 // ============================================================ model export (wave 9)
 //
-// Port (first cut) of patworks.io.exportModel and patworks.io.exportBundle:
-// a fitted pls(), pcr() or mlr() pipeline as standalone Python source, with
-// a manifest, check rows and verify.py. The source is generated in the
-// extras module (patworks_core::export_model) from the fitted numbers alone:
-// no name, unit or label of the data reaches it. Nothing is written or
-// sent: both functions return texts.
+// exportModel and exportBundle are in model-export.js, which loads with the
+// first call; what a fit and its dispose() do for them is here.
 
-/** PATworks' names of the steps that can be exported, by op in lower case. */
-const EXPORT_CLASSES = Object.fromEntries(
-  [
-    ...["SNV", "MSC", "SavGol", "NorrisWilliamsDerivative", "MeanFilter", "MeanCenter", "StandardScaler", "ParetoScaler", "VastScaler", "BlockScaler", "GroupCenter", "FittedImputer", "IndexSelector", "RangeSelector"].map((name) => [name.toLowerCase(), `patworks.preprocessing.${name}`]),
-    ["pls1", "patworks.regression.PLS"],
-    ["pcr", "patworks.regression.PCR"],
-    ["mlr", "patworks.regression.MLR"],
-  ],
-);
-
-const EXPORT_CODES = {
-  UnsupportedExport: "UNSUPPORTED_EXPORT",
-  UnfittedExport: "NOT_FITTED",
-  InvalidExportState: "EXPORT_FAILED",
-  TrainingDataExport: "TRAINING_DATA_EXPORT",
-  ExportExtension: "INVALID_OPTION",
-  ExportName: "INVALID_OPTION",
-  ExportTolerance: "INVALID_OPTION",
-  ExportProbes: "INVALID_PROBES",
-  ExportCalibration: "NOT_CALIBRATION",
-  ExportCalibrationMissing: "NOT_CALIBRATION",
-  NonconvergedEM: "NONCONVERGED_EM",
-  ExportDomain: "UNSUPPORTED_MODEL",
-  ExportLimit: "UNSUPPORTED_MODEL",
-  NoExportSchema: "INVALID_OPTION",
-  InfluenceCalibrationOnly: "NOT_CALIBRATION",
-};
-
-function exportFail(name, message, details = {}) {
-  const id = name.includes(":") ? name : `patworks:io:${name}`;
-  return new PatworksError(EXPORT_CODES[id.split(":").pop()] ?? "EXPORT_FAILED", `${message} (${id})`, { id, ...details });
-}
-
-/** An engine error of the export, typed by the id at its end. */
-function exportError(error) {
-  if (error instanceof PatworksError) return error;
-  const found = /^([\s\S]*) \((patworks:\w+:\w+)\)$/.exec(error?.message ?? "");
-  return found ? exportFail(found[2], found[1]) : new PatworksError("EXPORT_FAILED", error?.message ?? String(error));
-}
-
-const PYTHON_RESERVED = "False None True and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield".split(" ");
-
-/** writeModel's rules for the file name: a .py module name. */
-function exportFilename(filename) {
-  if (typeof filename !== "string") throw new PatworksError("INVALID_OPTION", `filename must be text such as "beer_model.py"; got ${shown(filename)}.`);
-  if (/\.java$/.test(filename)) throw exportFail("UnsupportedExport", "Java source is not ported: choose a .py file.");
-  if (!filename.endsWith(".py")) throw exportFail("ExportExtension", "Choose a .py file.");
-  const name = filename.slice(0, -3);
-  if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || PYTHON_RESERVED.includes(name) || ["math", "numbers"].includes(name.toLowerCase())) {
-    throw exportFail("ExportName", "Choose a Python module name such as beer_model.py.");
-  }
-  return filename;
-}
-
-const EXPORT_OPTIONS = ["language", "calibration", "confidence", "limitMethod", "allowTrainingData", "allowNonconvergedEM"];
-
-function exportOptions(what, options, more) {
-  onlyOptions(what, options, [...EXPORT_OPTIONS, ...more], ["allowTrainingData", "allowNonconvergedEM"]);
-  const { language = "python", confidence = 0.95, limitMethod = "parametric", allowTrainingData = false, allowNonconvergedEM = false, calibration } = options;
-  if (typeof language === "string" && language.toLowerCase() === "java") throw exportFail("UnsupportedExport", "Java source is not ported: language is \"python\".");
-  if (typeof language !== "string" || language.toLowerCase() !== "python") throw new PatworksError("INVALID_OPTION", `language must be "python"; got ${shown(language)}.`);
-  checkConfidence(confidence);
-  if (limitMethod !== "parametric" && limitMethod !== "percentile") throw new PatworksError("INVALID_OPTION", `limitMethod must be "parametric" or "percentile"; got ${shown(limitMethod)}.`);
-  // (a default that is written out asks for nothing, as in PATworks)
-  if (calibration === undefined && (confidence !== 0.95 || limitMethod !== "parametric")) throw exportFail("ExportCalibration", "Supply calibration with confidence or limitMethod.");
-  if (calibration !== undefined && !(calibration instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "calibration must be a dataset: the rows the model was fitted on, unprocessed and in fit order.");
-  return { limits: { confidence, percentile: limitMethod === "percentile" }, allowTrainingData, allowNonconvergedEM, calibration };
-}
-
-/** PATworks' class names of a fitted pipeline's steps, for the manifest. */
-function exportStepNames(steps) {
-  return steps.map(({ op }) => {
-    const name = String(op).split(".").pop();
-    return EXPORT_CLASSES[name.toLowerCase()] ?? (/Selector$/i.test(name) ? `patworks.featureSelection.${name}` : `patworks.preprocessing.${name}`);
-  });
-}
-
-/**
- * exportPlan, requireDisclosure and exportEMCheck: the numbers of the fitted
- * preprocessing, or the refusal. Read when the export is called.
- */
-function exportStages(fitted, what, { allowTrainingData, allowNonconvergedEM }) {
-  if (fitted instanceof Pipeline || (fitted && typeof fitted === "object" && Array.isArray(fitted.steps) && typeof fitted.fit === "function" && typeof fitted.predict !== "function")) {
-    throw exportFail("UnfittedExport", "Fit the model before exporting it.");
-  }
-  if (!(fitted instanceof FittedPipeline)) {
-    const last = Array.isArray(fitted?.steps) ? fitted.steps[fitted.steps.length - 1] : null;
-    if (last?.op === "LSSVM" && last.kernel !== "linear" && !allowTrainingData) {
-      throw exportFail(
-        "TrainingDataExport",
-        `This ${last.kernel} export would contain all standardized training spectra (individual training rows). Check that the recipients may see the calibration data, then pass allowTrainingData: true. (LS-SVM export itself is not ported.)`,
-      );
-    }
-    const name = !fitted || typeof fitted !== "object" ? shown(fitted) : typeof last?.op === "string" ? `a ${last.op} pipeline` : fitted.constructor?.name ?? "this object";
-    throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr() or mlr() pipeline; ${name} cannot be exported.`);
-  }
-  if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
-  const [stopped] = allowNonconvergedEM ? [] : emWarnings(fitted, "export");
-  if (stopped) {
-    throw exportFail(
-      "NonconvergedEM",
-      `${stopped.replace(/ \(patworks:missing:NotConverged\)$/, "")} Export refused: the generated code would deploy this model unchanged. Refit with another way to fill the gaps, or pass allowNonconvergedEM: true to export it anyway (report.em records the stopped imputation).`,
-    );
-  }
-  if (!fitted.preprocessor) return new Float64Array(0);
-  try {
-    return fitted.preprocessor.portable();
-  } catch (error) {
-    throw exportError(error);
-  }
-}
+const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }));
 
 /**
  * The dataset each live FittedPipeline was fitted on, for the export's check
@@ -22487,344 +22384,75 @@ function rowsMark(X) {
   return `${X.length} ${sum} ${squares} ${gaps}`;
 }
 
-/** The rows of the fit, unprocessed and as model input, when the caller gives none. */
-function exportFitRows(fitted) {
+/** The fitted pipelines with exports that began before their file was here: how many, and what dispose() leaves to free until the last has ended. */
+const exportsWaiting = new WeakMap();
+
+/**
+ * `fitted` as it is now, for an export whose file is on its way: [a copy with
+ * the same engine handles, release()]. The handles stay until release(),
+ * which is called when the export has ended, whatever dispose() does to
+ * `fitted` meanwhile.
+ */
+function exportCopy(fitted) {
+  const copy = new FittedPipeline(fitted);
   const own = exportRows.get(fitted);
-  if (own.dataset.X !== own.X || rowsMark(own.X) !== own.mark) {
-    throw exportFail("ExportCalibration", "The spectra this pipeline was fitted on were changed after the fit, so the export cannot be checked on them. Fit the pipeline again, on a copy if the spectra are edited in place.");
+  if (own) {
+    const dataset = stable(own.dataset);
+    exportRows.set(copy, { dataset, X: dataset.X, mark: own.mark });
   }
-  // The exported program of a model fitted with missingX: "em" takes no gaps: it is checked on the completed rows.
-  if (fitted.imputation?.numMissing) return completedRows(fitted);
-  return { raw: Float64Array.from(own.X), X: modelInput(fitted, own.dataset, "The export", { missing: true }), rows: own.dataset.rows };
-}
-
-/** The calibration rows of a bare model fitted with missingX: "em", their gaps imputed; it has no step, so they are its input too. */
-const completedRows = ({ calibration }) => ({ raw: calibration.X, X: calibration.X, rows: calibration.rows });
-
-/** Whether NaN stands in `dataset` exactly where the fit of a bare model with missingX: "em" imputed. */
-function sameGaps(fitted, dataset) {
-  const entries = fitted.imputation?.missingEntries ?? [];
-  if (!entries.length || dataset.rows !== fitted.calibration.rows) return false;
-  const gaps = new Set(entries.map(({ row, column }) => row * dataset.cols + column));
-  return dataset.X.every((v, i) => Number.isNaN(v) === gaps.has(i));
-}
-
-/** The calibration rows, unprocessed and as model input (exportDomain's checks of the raw rows). */
-function exportCalibration(fitted, calibration) {
-  if (fitted.modelType === "mlr") throw exportFail("ExportDomain", "Domain checks require terminal PLS or PCR.");
-  if (!sameAxis(calibration.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "The calibration rows are not on the model's axis.");
-  let gaps = false;
-  for (const v of calibration.X) {
-    if (v === Infinity || v === -Infinity) throw exportFail("ExportCalibration", "The calibration rows must not contain Inf.");
-    if (Number.isNaN(v)) gaps = true;
-  }
-  if (gaps && !startsWithImputer(fitted)) {
-    if (!sameGaps(fitted, calibration)) {
-      throw exportFail(
-        "ExportCalibrationMissing",
-        'The calibration rows contain NaN. Keep NaN only for a pipeline that starts with fittedImputerStep(), or for a pls() with missingX: "em" and no step before it at exactly the entries its fit imputed (fitted.imputation.missingEntries).',
-      );
-    }
-    // The rows as the fit completed them; the observed values must be those of the fit.
-    const own = completedRows(fitted);
-    const raw = calibration.X.map((v, i) => (Number.isNaN(v) ? own.X[i] : v));
-    return { raw, X: raw, rows: calibration.rows };
-  }
-  return { raw: Float64Array.from(calibration.X), X: modelInput(fitted, calibration, "The export", { missing: true }), rows: calibration.rows };
-}
-
-/** exportEMCheck's report: how the imputation of missingX: "em" went, one entry per model that has it. */
-const exportEm = (fitted) =>
-  emStages(fitted).map(({ row }) => ({
-    location: row.location,
-    model: row.model,
-    missingX: "em",
-    converged: row.converged,
-    terminationReason: row.terminationReason,
-    numIterations: row.numIterations,
-    maxIterations: row.maxIterations,
-    lastRelativeChange: row.lastRelativeChange,
-    tolerance: row.tolerance,
-    numMissing: row.numMissing,
-  }));
-
-function exportReport(program, fitted, filename) {
-  const domain = JSON.parse(program.domain);
-  return {
-    file: filename,
-    language: "Python",
-    operation: "predict",
-    numFeaturesIn: fitted.axis.length,
-    numOutputs: 1,
-    sourceVersion: engine.version(),
-    svm: null,
-    domain: domain && Object.fromEntries(Object.entries(domain).map(([key, value]) => [key[0].toLowerCase() + key.slice(1), value])),
-    requiredMetadata: [],
-    alignment: "positional",
-    em: exportEm(fitted),
+  const waiting = exportsWaiting.get(fitted) ?? { exports: 0, free: () => {} };
+  waiting.exports++;
+  exportsWaiting.set(fitted, waiting);
+  const release = () => {
+    if (--waiting.exports) return;
+    exportsWaiting.delete(fitted);
+    waiting.free();
   };
-}
-
-/** How closely (absolute and relative) the exported arithmetic has to follow the engine on the calibration rows, whatever tolerance verify.py is given. */
-const EXPORT_TOLERANCE = 1e-10;
-
-/**
- * Build the program in the extras module, check that it computes what the
- * engine computes on the calibration rows (the whole program, from the
- * unprocessed rows: those given, or those of the fit), give it to `use`, and
- * free it.
- */
-function withExportProgram(fitted, stages, calibration, own, limits, probes, use) {
-  return withExtrasModel(fitted, (model) => {
-    let program;
-    try {
-      program = model.exportProgram(stages, fitted.axis.length);
-      if (calibration) model.exportDomain(program, calibration.X, calibration.rows, limits.confidence, limits.percentile, probes.X, probes.rows);
-      model.exportCheck(program, own.X, own.raw, own.rows, EXPORT_TOLERANCE, EXPORT_TOLERANCE);
-      return use(program);
-    } catch (error) {
-      throw exportError(error);
-    } finally {
-      program?.free();
-    }
-  });
+  return [copy, release];
 }
 
 /**
- * patworks.io.exportModel (first cut): a fitted pls(), pcr() or mlr()
- * pipeline as one standalone Python 3 module, returned as text. Options:
- * filename (default "Calibration.py": a Python module name, checked),
- * language "python", calibration (the rows of the fit, unprocessed and in
- * fit order: adds assess() with T², Q and leverage limits; pls() and pcr()
- * only), confidence of those limits (default 0.95), limitMethod,
- * allowTrainingData, allowNonconvergedEM. Returns { source, report }.
- *
- * limitMethod "parametric" (the default) gives assess() the T² and Q limits
- * of fitted.diagnostics() for a new spectrum (F prediction limit and
- * Jackson-Mudholkar), so both flag the same spectra; "percentile" takes them
- * from the calibration rows' own distances. The leverage limit is a
- * percentile with either. A parametric limit that is undefined (no residual
- * variation left, or a pcr() without intercept) is refused
- * (UNSUPPORTED_MODEL, patworks:io:ExportLimit). report.domain names each
- * limit and its rule.
- *
- * Steps that can be exported: snv, msc, savgol, norrisWilliams, meanFilter,
- * meanCenter, standardScale, paretoScale, vastScaler, blockScaler, a
- * groupCenterStep of mode "centroid", every variable selector, and a mean,
- * median or constant fittedImputerStep first. Any other step is refused by
- * name (UNSUPPORTED_EXPORT); none is skipped. So is a model whose exported
- * arithmetic does not give the engine's predictions of the calibration rows
- * within 1e-10 + 1e-10 relative, or in which rounding alone could move a
- * prediction further: MLR on variables that are collinear after SNV or MSC,
- * a scaler on a variable that is constant to rounding (the derivative where
- * every spectrum is flat), a small signal on a very large baseline. The whole
- * program is run for this on the unprocessed rows of the fit, which must not
- * have been edited since; with calibration, assess() too.
- *
- * A pls() fitted with missingX: "em" is exported as the model it is: its code
- * refuses NaN. When the imputation stopped at its limit the export is refused
- * (NONCONVERGED_EM) unless allowNonconvergedEM is true; report.em says how it
- * went. Its `calibration` rows keep their NaN exactly where the fit imputed.
- *
- * The source holds every fitted parameter as plain numbers. These can
- * reveal the mean and spread of the calibration spectra: share it only with
- * recipients allowed to see them.
+ * Whether `fitted` is disposed before exportBundle() would have read the model
+ * with its file here. It reads the model after it has predicted the probes: 2
+ * microtasks after the call, or 8 where three infinite rows are tried first (a
+ * pipeline that starts with an imputer). A dispose() within those is refused
+ * by every bundle, a later one by none, however long the file takes;
+ * tools/check_export.mjs compares the first call with a later one.
  */
+async function disposedAtOnce(fitted) {
+  for (let i = startsWithImputer(fitted) ? 8 : 2; i; i--) await null;
+  return !fitted.model;
+}
+
+/**
+ * As viaPart, with the fitted pipeline held too, and without the extras
+ * module: an export refuses what it does not take before it loads that.
+ */
+async function viaExportPart(name, ...args) {
+  if (exportPart.now) return exportPart.now[name](...args);
+  const [fitted] = args;
+  const copies = args.map((value) => stable(value));
+  if (!(fitted instanceof FittedPipeline)) return (await exportPart.get())[name](...copies); // (which refuses it)
+  const [held, release] = exportCopy(fitted);
+  copies[0] = held;
+  try {
+    const [functions, disposed] = await Promise.all([exportPart.get(), disposedAtOnce(fitted)]);
+    const made = functions[name](...copies);
+    // (what an export reads before its first wait it has read by now)
+    if (disposed) held.model = held.preprocessor = null;
+    return await made;
+  } finally {
+    release();
+  }
+}
+
+/** A fitted pls(), pcr() or mlr() pipeline as one standalone Python 3 module: (fitted, { filename, calibration, confidence, limitMethod, ... }) => { source, report }. See model-export.js. */
 export async function exportModel(fitted, options = {}) {
-  const what = "exportModel()";
-  options = stable(options); // read again after an await
-  const { limits, calibration, ...allowed } = exportOptions(what, options, ["filename"]);
-  const filename = exportFilename(options.filename ?? "Calibration.py");
-  const stages = exportStages(fitted, what, allowed);
-  const rows = calibration ? exportCalibration(fitted, calibration) : null;
-  return withExportProgram(fitted, stages, rows, rows ?? exportFitRows(fitted), limits, { X: new Float64Array(0), rows: 0 }, (program) => ({
-    source: program.python(),
-    report: exportReport(program, fitted, filename),
-  }));
+  return viaExportPart("exportModel", fitted, options);
 }
 
-/** A number as text that Python reads back to the same double ("Infinity" and "NaN" included). */
-const exactText = (v) => (Object.is(v, -0) ? "-0.0" : String(v));
-
-/** One check file: four header lines (no labels: the model is positional), then the rows. */
-function exportCase(rows) {
-  return `${["FeatureNames", "XAxis", "XAxisUnits", "FeatureUnits", ...rows.map((row) => Array.from(row, exactText).join("\t"))].join("\n")}\n`;
-}
-
-const EXPORT_DOMAIN_COLUMNS = ["T2", "Q", "Leverage", "T2Limit", "QLimit", "LeverageLimit", "T2Flag", "QFlag", "LeverageFlag", "OutsideDomain"];
-
-/** Where the T² and Q limits of assess come from, for the receiver (exportBundle's limitNote). */
-const EXPORT_LIMIT_NOTES = {
-  parametric:
-    "The T2 limit is the F prediction limit and the Q limit the Jackson-Mudholkar limit that PATworks Online applies to new samples (limitMethod \"parametric\"). The leverage limit is a calibration percentile. The limits do not guarantee future coverage.",
-  percentile: "The limits are calibration percentiles (limitMethod \"percentile\"), not the parametric limits that PATworks Online shows. Calibration percentiles give no guarantee of future coverage.",
-};
-
-/** exportBundle's instructions(): fixed text and numbers only. */
-function exportReadme(manifest) {
-  const inputs = manifest.MissingInputs ? "inputs (finite, or NaN for a missing channel, which the fitted imputer fills)" : "finite inputs";
-  const note = manifest.Domain
-    ? `Call Calibration.assess with the same raw input for the output and domain flags. Review high T2 or leverage for extrapolation and high Q for an unusual residual. Q uses the final estimator input after preprocessing and selection. ${EXPORT_LIMIT_NOTES[manifest.Domain.LimitMethod]} Accepted TSV rows append the diagnostic columns named in manifest.json.`
-    : "This export has no domain limits. Export with calibration to enable assess on latent models.";
-  return `${[
-    "# PATworks calibration",
-    "",
-    "Check the ModelID, steps, fitted axis and tolerances in manifest.json.",
-    "Only run source from a trusted sender. The folder contains the supplied probes and their outputs, computed by PATworks Online (WebAssembly).",
-    "",
-    "## Verify on the receiving computer",
-    "",
-    "Open a terminal here. With Python 3.8 or later run `python -I -B verify.py`.",
-    "A failed check exits with an error. Read the file, row and output number before using the model.",
-    "The reference test compares each output with WebAssembly using abs(error) <= AbsTol + RelTol * abs(expected).",
-    "The check program contains the tolerances. Editing manifest.json cannot relax them.",
-    "",
-    "## Use the model",
-    "",
-    `Call Calibration.predict with ${manifest.NumFeaturesIn} ${inputs} for ${manifest.NumOutputs} output.`,
-    "See verify.py for a complete calling example. Preserve the fitted channel units.",
-    "This positional model cannot check channel identity. Verify order and units upstream against Axis and AxisUnit in manifest.json.",
-    note,
-    "A successful check establishes agreement on these rows. Validate performance with independent samples.",
-    "",
-    "The first four TSV lines hold the header, empty for a positional model.",
-    "Each remaining line contains the input columns followed by expected outputs for accepted cases.",
-    "For deliberate rejections, manifest.json records the expected error and the file contains only inputs.",
-  ].join("\n")}\n`;
-}
-
-/**
- * patworks.io.exportBundle (first cut): the source of exportModel() with a
- * manifest, `probes` (unprocessed rows on the model's axis: a dataset,
- * { X, rows, cols } or an array of rows) and their predictions here, and a
- * verify.py that checks them on the receiving computer. Options of
- * exportModel() except filename, and modelID (text, default "unassigned"),
- * absTol and relTol (default 1e-10 each: how closely Python has to match).
- * Returns { files, manifest, report }: files maps each file name to its
- * text (Calibration.py, verify.py, manifest.json, README.md, reference.tsv,
- * and nonfinite.tsv when the pipeline starts with an imputer).
- *
- * The probe rows and their predictions travel with the source: use
- * synthetic or approved rows. NaN is accepted in them only when the pipeline
- * starts with an imputer; infinite values never. Row names, dates, groups
- * and reference values of a probe dataset are not included.
- */
+/** The source of exportModel() with a manifest, probe rows and their predictions, and a verify.py that checks them: (fitted, probes, options) => { files, manifest, report }. See model-export.js. */
 export async function exportBundle(fitted, probes, options = {}) {
-  const what = "exportBundle()";
-  [probes, options] = stable([probes, options]); // read again after an await
-  const { limits, calibration, ...allowed } = exportOptions(what, options, ["metadata", "modelID", "absTol", "relTol"]);
-  const { modelID = "unassigned", absTol = 1e-10, relTol = 1e-10, metadata } = options;
-  if (typeof modelID !== "string" || modelID === "" || /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(modelID)) {
-    throw new PatworksError("INVALID_OPTION", `modelID must be nonempty text; got ${shown(modelID)}.`);
-  }
-  for (const [name, value] of Object.entries({ absTol, relTol })) {
-    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new PatworksError("INVALID_OPTION", `${name} must be a finite number of at least 0; got ${shown(value)}.`);
-  }
-  const stages = exportStages(fitted, what, allowed);
-  if (metadata !== undefined && (metadata === null || typeof metadata !== "object" || Object.keys(metadata).length)) {
-    throw exportFail("NoExportSchema", "This model uses positional inputs, so an export cannot check metadata.");
-  }
-  const gaps = startsWithImputer(fitted);
-  const p = fitted.axis.length;
-  if (probes instanceof Dataset && !sameAxis(probes.axis, fitted.axis)) throw new PatworksError("AXIS_MISMATCH", "The probes are not on the model's axis.");
-  const input = probes instanceof Dataset ? { X: Float64Array.from(probes.X), rows: probes.rows, cols: probes.cols } : matrixInput(probes, "probes");
-  if (input.rows < 1 || input.cols !== p) throw new PatworksError("SHAPE_MISMATCH", `probes must be at least one row of ${p} values; got ${input.rows} x ${input.cols}.`);
-  if (input.X.some((v) => typeof v !== "number" || v === Infinity || v === -Infinity || (!gaps && Number.isNaN(v)))) {
-    throw exportFail("ExportProbes", "Probes must be finite. NaN marks a missing channel only after a leading fittedImputerStep().");
-  }
-  const asDataset = (X, rows) =>
-    new Dataset({
-      name: "probes",
-      axis: fitted.axis.slice(),
-      axisUnit: fitted.axisUnit,
-      X,
-      y: new Float64Array(rows),
-      ids: Array.from({ length: rows }, (_, i) => `probe ${i + 1}`),
-      // GroupCenter of mode "centroid" uses no group of a new row.
-      groups: null,
-    });
-  // The calibration rows and the probes as the model sees them, before the first wait.
-  const rows = calibration ? exportCalibration(fitted, calibration) : null;
-  const own = rows ?? exportFitRows(fitted);
-  const probeSet = asDataset(input.X, input.rows);
-  const probeInput = rows ? { X: modelInput(fitted, probeSet, what, { missing: true }), rows: input.rows } : null;
-  const steps = exportStepNames(fitted.steps);
-  const axis = Array.from(fitted.axis);
-  const axisUnit = fitted.axisUnit ?? null;
-  const row = (X, i) => X.subarray(i * p, (i + 1) * p);
-  const first = row(input.X, 0);
-  let infinite = null;
-  if (gaps) {
-    // NaN marks a missing channel, Inf never does: the engine has to refuse
-    // such a row first, then every generated operation must.
-    infinite = [Float64Array.from(first), Float64Array.from(first), new Float64Array(p).fill(NaN)];
-    infinite[0][0] = Infinity;
-    infinite[1][p - 1] = -Infinity;
-    infinite[2][0] = Infinity;
-    for (const bad of infinite) {
-      const accepted = await fitted.predict(asDataset(bad, 1)).then(() => true, () => false);
-      if (accepted) throw exportFail("ExportProbes", "The fitted model accepted an infinite input value.");
-    }
-  }
-  const { values } = await fitted.predict(probeSet);
-  if (values.some((v) => !Number.isFinite(v))) throw exportFail("ExportProbes", "Verification requires one finite result per row and output.");
-  return withExportProgram(fitted, stages, rows, own, limits, probeInput, (program) => {
-    // What verify.py will do, run here with the exported arithmetic before anything is returned.
-    const refuse = (i, what, got, expected) => {
-      throw exportFail("ExportProbes", `The exported arithmetic gives ${got} for ${what} probe row ${i} (0-based) and the engine ${expected}: not within absTol and relTol. Nothing was exported.`);
-    };
-    const near = (got, expected) => Math.abs(got - expected) <= absTol + relTol * Math.abs(expected);
-    const assessed = rows ? program.assess(input.X) : null;
-    const own = assessed ? values.map((_, i) => assessed[4 * i]) : program.run(input.X);
-    values.forEach((expected, i) => {
-      if (!near(own[i], expected)) refuse(i, "the prediction of", own[i], expected);
-      if (!assessed) return;
-      const wanted = program.reference.subarray(10 * i, 10 * i + 10);
-      for (let k = 0; k < 3; k++) {
-        const got = assessed[4 * i + 1 + k];
-        if (!near(got, wanted[k])) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} of`, got, wanted[k]);
-        if (Number(got > wanted[3 + k]) !== wanted[6 + k]) refuse(i, `the ${EXPORT_DOMAIN_COLUMNS[k]} flag of`, Number(got > wanted[3 + k]), wanted[6 + k]);
-      }
-    });
-    const report = exportReport(program, fitted, "Calibration.py");
-    const domain = JSON.parse(program.domain);
-    const reference = program.reference;
-    const expected = Array.from(values, (v, i) => [v, ...(domain ? reference.subarray(i * 10, (i + 1) * 10) : [])]);
-    const files = {
-      "Calibration.py": program.python(),
-      "verify.py": program.verifier(input.rows, absTol, relTol),
-      "reference.tsv": exportCase(expected.map((out, i) => [...row(input.X, i), ...out])),
-    };
-    const checks = [{ File: "reference.tsv", Rows: input.rows, Rejection: "" }];
-    if (gaps) {
-      files["nonfinite.tsv"] = exportCase(infinite);
-      checks.push({ File: "nonfinite.tsv", Rows: 3, Rejection: "Nonfinite input or intermediate result" });
-    }
-    const manifest = {
-      Operation: "predict",
-      NumFeaturesIn: p,
-      NumOutputs: 1,
-      SourceVersion: engine.version(),
-      SVM: null,
-      Domain: domain,
-      RequiredMetadata: [],
-      Alignment: "positional",
-      FormatVersion: domain ? 2 : 1,
-      MissingInputs: gaps,
-      EM: report.em.map((entry) => Object.fromEntries(Object.entries(entry).map(([key, value]) => [key[0].toUpperCase() + key.slice(1), value]))),
-      ...(domain ? { VerificationColumns: EXPORT_DOMAIN_COLUMNS.slice() } : {}),
-      ModelID: modelID,
-      Engine: { Name: "PATworks Online", Version: engine.version(), SourceId: engine.sourceId() },
-      AbsTol: absTol,
-      RelTol: relTol,
-      Steps: steps,
-      Axis: axis,
-      AxisUnit: axisUnit,
-      Checks: checks,
-    };
-    files["manifest.json"] = `${JSON.stringify(manifest, null, 2)}\n`;
-    files["README.md"] = exportReadme(manifest);
-    return { files, manifest, report };
-  });
+  return viaExportPart("exportBundle", fitted, probes, options);
 }
 // ============================================================ end of model export (wave 9)

@@ -50,7 +50,8 @@ const EARLIER = "patworks-online:copy:";
 // 17: more of patworks.js that loads on first use: challenges and spectral precision (validation-studies.js), runs of a process (process-runs.js).
 // 18: the page in stages (stages.css, stages.js).
 // 19: what the columns of a file are (columns-card.js), and what they say of the samples (samples-card.js).
-// 20: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js).
+// 20: the Library (library.js, library.css, its two files built from docs/library, and example-setup.js),
+// and the export of a model as Python, out of patworks.js (model-export.js).
 const PROTOCOL = 20;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
@@ -93,6 +94,7 @@ const ASSETS = [
   "doe-design.js",
   "validation-studies.js",
   "process-runs.js",
+  "model-export.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",

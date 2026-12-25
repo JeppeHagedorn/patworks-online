@@ -690,7 +690,7 @@ const longScan = reference.beads.long.X.flat();
   check(`the original solver on counts, in six settings: right to 0.001 of the height beside pcg (${ends.right}), or refused, also in a cross-validation (${ends.refused})`, !far.length && ends.right === 2, far.join("\n         "));
 
   // The error of the last round is not that of the answer: two spectra on counts that pass and are off by more than 0.001 beside pcg (an independent solve in more digits confirms pcg). So no document may name a limit.
-  const documents = Object.fromEntries(["README.md", "docs/PORTING.md", "docs/library/preprocessing.md", "docs/library/library-data.json", "docs/SCRIPT_RECIPES.md"].map((name) => [name, readFileSync(new URL("../" + name, import.meta.url), "utf8").replace(/\\"/g, '"').replace(/\s+/g, " ")]));
+  const documents = Object.fromEntries(["README.md", "docs/PORTING.md", "docs/library/preprocessing.md", "web/library-data.json", "docs/SCRIPT_RECIPES.md"].map((name) => [name, readFileSync(new URL("../" + name, import.meta.url), "utf8").replace(/\\"/g, '"').replace(/\s+/g, " ")]));
   const slope = Array.from({ length: 2000 }, (_, j) => Math.round(1e4 * (0.6 * Math.exp(-(((j - 600) / 5) ** 2)) + 0.42 * Math.exp(-(((j - 1300) / 8) ** 2)) - 0.5 - (0.5 * j) / 2000)));
   const bumps = Array.from({ length: 1000 }, (_, j) => {
     const noise = Math.sqrt(-2 * Math.log(1 - uniform(36000 + j + 100))) * Math.cos(2 * Math.PI * uniform(36000 + j + 50000));
@@ -702,7 +702,7 @@ const longScan = reference.beads.long.X.flat();
     const [quick, right] = [await run("original"), await run("pcg")];
     passes.push(quick.reduce((most, v, j) => Math.max(most, Math.abs(v - right[j])), 0) / Math.max(...row.map(Math.abs)));
   }
-  const limits = [["README.md", "can add several times that"], ["docs/PORTING.md", "an answer that passes can still be off by more"], ["docs/library/preprocessing.md", "at times by several times that, also without a warning"], ["docs/library/library-data.json", "at times by several times that, also without a warning"]].filter(([name, words]) => !documents[name].includes(words) || /no spectrum that passed|stops with an error beyond that|off by more than about 0\.001/.test(documents[name])).map(([name]) => name);
+  const limits = [["README.md", "can add several times that"], ["docs/PORTING.md", "an answer that passes can still be off by more"], ["docs/library/preprocessing.md", "at times by several times that, also without a warning"], ["web/library-data.json", "at times by several times that, also without a warning"]].filter(([name, words]) => !documents[name].includes(words) || /no spectrum that passed|stops with an error beyond that|off by more than about 0\.001/.test(documents[name])).map(([name]) => name);
   check(`original lets answers pass that are off by ${passes.map((v) => v.toPrecision(2)).join(" and ")} of the height, and no document names a limit`, passes.every((v) => v > 1e-3 && v < 0.02) && !limits.length, limits.join(", "));
 
   const tall = [925800, 1022912, 1133832, 1252320, 1080612, 989613];
@@ -730,7 +730,7 @@ const longScan = reference.beads.long.X.flat();
     const got = await top(high.map((v) => v / height), lambdas ? { lambdas } : {});
     if (!lambdas || Math.abs(got.peak - wanted.peak) > 5e-3 || got.warnings) wrong.push(`${who}: peak ${got.peak} for ${wanted.peak}; ${message}`);
   }
-  for (const name of ["README.md", "docs/library/preprocessing.md", "docs/library/library-data.json"]) if (!/divide the spectra by their height, with `?lambdas`? of (about )?\[?0\.04, 0\.4/.test(documents[name])) wrong.push(name);
+  for (const name of ["README.md", "docs/library/preprocessing.md", "web/library-data.json"]) if (!/divide the spectra by their height, with `?lambdas`? of (about )?\[?0\.04, 0\.4/.test(documents[name])) wrong.push(name);
   check(`counts divided by their height as each message says: the highest peak is ${wanted.peak.toFixed(3)} of the height with pcg on the counts, and the same to 0.005 after the division (${flattened.peak.toFixed(3)} with the defaults, and ${flattened.warnings} warnings)`, !wrong.length && flattened.peak < 0.2 * wanted.peak && !flattened.warnings, wrong.join("\n         "));
 
   const few = (row, height) => pw.fitStep(pw.beads({ solver: "pcg", cutoff: 0.45, lambdas: [0.04, 0.4, 0.32].map((v) => v * height) }), scans([row])).then((step) => step.transform(scans([row]))).then(() => "", (error) => error.message);

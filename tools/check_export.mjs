@@ -18,7 +18,9 @@
 //    the disclosure guard, that no text or row of the data reaches the
 //    source, that probes change neither source nor limits, that a model or
 //    bundle whose arithmetic would differ from the engine's is refused, and
-//    that a damaged bundle fails.
+//    that a damaged bundle fails;
+// 4. the file of the two functions (web/model-export.js): it loads with the
+//    first call, which holds what it was given, and LOAD_FAILED without it.
 //
 //   node tools/check_export.mjs
 //
@@ -31,6 +33,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
+import { atStart, saidBy, without } from "./later_parts.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 await pw.load({ module: readFileSync(root + "web/pkg/patworks_wasm_bg.wasm") });
@@ -746,6 +749,86 @@ console.log("The calls");
   const out = call(bundle.files["Calibration.py"], [["predict_many", `[${Array.from({ length: 20 }, (_, i) => list(test.X.subarray(i * test.cols, (i + 1) * test.cols))).join(",")}]`]]);
   const rmsep = Math.sqrt(out[0].value.reduce((s, [v], i) => s + (v - test.y[i]) ** 2, 0) / 20);
   check(`RMSEP in Python is 0.7921665930 (${rmsep.toFixed(10)})`, rmsep.toFixed(10) === "0.7921665930");
+}
+
+console.log("The file of the exports");
+check("web/model-export.js is not among the files that patworks.js starts with", atStart().has("fit-core.js") && !atStart().has("model-export.js"), [...atStart()].join(", "));
+{
+  // A patworks.js of its own each time: its first export is the one that loads the file.
+  let instances = 0;
+  const first = async () => {
+    const fresh = await import(`../web/patworks.js?export=${instances++}`);
+    const cal = fresh.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"))).role("calibration");
+    return { fresh, cal, fitted: await fresh.pipeline(fresh.snv(), fresh.pls({ components: 4 })).fit(cal) };
+  };
+  const text = (promise) => promise.then(JSON.stringify, (error) => `${error.code}: ${error.message}`);
+  const { fresh, cal, fitted } = await first();
+  const wanted = await text(fresh.exportModel(fitted));
+  check("the first call exports", wanted.includes("def predict("), wanted.slice(0, 200));
+  check("... the source of any later one", (await text(fresh.exportModel(fitted))) === wanted);
+  const probes = cal.take([0, 1]);
+  const bundled = await text(fresh.exportBundle(fitted, probes));
+  /** The first call of a new patworks.js, with `after` done to what it was given before it goes on. */
+  const held = async (call, after) => {
+    const its = await first();
+    its.probes = its.cal.take([0, 1]);
+    const promises = [call(its)].flat().map(text);
+    after(its);
+    return { its, said: await Promise.all(promises) };
+  };
+  const model = (its) => its.fresh.exportModel(its.fitted);
+  const bundle = (its) => its.fresh.exportBundle(its.fitted, its.probes);
+  const spectra = (its) => its.cal.X.fill(1);
+  check("spectra of the fit changed after the first call do not reach it", (await held(model, spectra)).said[0] === wanted);
+  check("... nor a bundle", (await held(bundle, spectra)).said[0] === bundled);
+  check("probes changed after the first call do not reach it", (await held(bundle, (its) => its.probes.X.fill(1))).said[0] === bundled);
+  check("spectra changed before it are refused", /^NOT_CALIBRATION: The spectra this pipeline was fitted on were changed after the fit/.test((await held((its) => (spectra(its), model(its)), () => {})).said[0]));
+  const { its, said } = await held((its) => [model(its), model(its)], (its) => its.fitted.dispose());
+  check("a pipeline disposed after the first call is exported, twice too", said.every((words) => words === wanted), said.map((words) => words.slice(0, 100)).join(" | "));
+  check("... and is disposed", (await text(its.fitted.predict(its.cal))).startsWith("STALE_HANDLE") && (await text(model(its))) === "STALE_HANDLE: This fitted pipeline was disposed.");
+  // A bundle predicts its probes first and needs the model after that: disposed in the turn of the call it is refused, by the first call and by later ones.
+  const later = text(fresh.exportBundle(fitted, probes));
+  fitted.dispose();
+  const words = [(await held(bundle, (its) => its.fitted.dispose())).said[0], await later];
+  check("a bundle of a pipeline disposed meanwhile is refused, by the first call as by a later one", words.every((w) => w === "STALE_HANDLE: This fitted pipeline was disposed."), words.map((w) => w.slice(0, 100)).join(" | "));
+  // Disposed later than that it is made, whether its file was here at the call or still on its way: as many microtasks after the call, the same answer.
+  const imputing = async () => {
+    const its = await first();
+    return { ...its, fitted: await its.fresh.pipeline(its.fresh.fittedImputerStep(), its.fresh.pls({ components: 2 })).fit(its.cal) };
+  };
+  for (const [name, make] of [["SNV + PLS", first], ["a pipeline that starts with an imputer", imputing]]) {
+    const answers = { first: [], later: [] };
+    const whole = [];
+    for (const [when, before] of [["first", () => {}], ["later", (its) => its.fresh.exportModel(its.fitted)]]) {
+      const waits = [...Array.from({ length: 11 }, (_, turns) => async () => { for (let i = 0; i < turns; i++) await null; }), (its) => its.fitted.predict(its.cal), () => new Promise((go) => setTimeout(go, 0))];
+      for (const wait of waits) {
+        const its = await make();
+        await before(its);
+        const said = text(its.fresh.exportBundle(its.fitted, its.cal.take([0, 1])));
+        await wait(its);
+        const { model } = its.fitted;
+        its.fitted.dispose();
+        const word = await said;
+        answers[when].push(word === "STALE_HANDLE: This fitted pipeline was disposed." ? "refused" : word.includes("def predict(") ? "made" : word);
+        if (word.includes("def predict(")) whole.push(word);
+        if (model.__wbg_ptr !== 0) answers[when].push("the engine's model was not freed");
+      }
+    }
+    check(`a bundle whose pipeline is disposed after a wait: the first call answers as a later one (${name})`, answers.first.join() === answers.later.join(), `first ${answers.first.join()}; later ${answers.later.join()}`);
+    check("... made, the same each time, once the script waited for a timer", answers.first.at(-1) === "made" && answers.first[0] === "refused" && new Set(whole).size === 1, answers.first.join());
+  }
+
+  const lost = await without("model-export.js", async (away) => {
+    const rows = away.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"))).role("calibration");
+    const model = await away.pipeline(away.snv(), away.pls({ components: 2 })).fit(rows);
+    const refused = [await saidBy(away.exportModel(model)), await saidBy(away.exportBundle(model, rows.take([0])))];
+    const waiting = saidBy(away.exportModel(model));
+    const predicts = await saidBy(model.predict(rows));
+    model.dispose();
+    return { refused: [...refused, await waiting], predicts };
+  });
+  check("where it does not load that is LOAD_FAILED, for both functions", lost.refused.every((w) => w.startsWith("LOAD_FAILED: The functions that export a model did not load; is the device offline?")), lost.refused.join(" | "));
+  check("... and the fitted pipeline does not need it", lost.predicts === "done", lost.predicts);
 }
 
 console.log(`\n${failures ? `${failures} of ${count} checks FAILED` : `All ${count} export checks passed.`}`);

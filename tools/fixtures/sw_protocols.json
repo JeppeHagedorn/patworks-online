@@ -941,6 +941,7 @@
   "doe-design.js",
   "validation-studies.js",
   "process-runs.js",
+  "model-export.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",
