@@ -658,11 +658,36 @@
     "filled-gaps"
    ],
    "testSet": "blind"
+  },
+  {
+   "file": "v4-chosen-columns.json",
+   "writtenBy": "67cc4a90b4894182ecc23b95e0e190ee640c60b0",
+   "sha256": "b7698cc0fe2e81d26fa7e37e402ec317d780afd245a80404c5eb31a1d3983e95",
+   "study": "made-up-columns.csv",
+   "version": 4,
+   "requires": [
+    "batches",
+    "column-choice"
+   ],
+   "testSet": "shown"
+  },
+  {
+   "file": "v4-chosen-columns-blind.json",
+   "writtenBy": "67cc4a90b4894182ecc23b95e0e190ee640c60b0",
+   "sha256": "43c7bf4c9bfabc7fc439ff5ad2ed94f823301b273dd9f4bb749dc0ee0808a276",
+   "study": "made-up-columns.csv",
+   "version": 4,
+   "requires": [
+    "batches",
+    "column-choice"
+   ],
+   "testSet": "blind"
   }
  ],
  "studies": {
   "made-up.csv": "8a5ff60692a71a01ccfce349ba13734f11d7d96c59690fa0c68e1d0f2bb848fa",
   "made-up-batches.csv": "a1483cf0f6841e283207b5bb987f821dad8d0a88d89cea8e407b01a753f7bae3",
-  "made-up-gaps.csv": "2b31da55644da2d37f268fc97655e4450c70b35b34cce8c87141bd426f81f49a"
+  "made-up-gaps.csv": "2b31da55644da2d37f268fc97655e4450c70b35b34cce8c87141bd426f81f49a",
+  "made-up-columns.csv": "a2bb253eec3d592a40f4e90b051558bec028bd18bc9769178d7f8bd4f1d97c0d"
  }
 }

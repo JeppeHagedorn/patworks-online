@@ -1,0 +1,212 @@
+{
+ "schema": "patworks.analysis",
+ "version": 4,
+ "requires": [
+  "batches",
+  "column-choice"
+ ],
+ "savedAt": "2026-12-25T09:05:41.646Z",
+ "app": {
+  "api": 1,
+  "engine": "0.1.0",
+  "build": "42ce60f23ff0"
+ },
+ "study": {
+  "name": "made-up-columns.csv",
+  "sha256": "a2bb253eec3d592a40f4e90b051558bec028bd18bc9769178d7f8bd4f1d97c0d"
+ },
+ "batches": {
+  "source": {
+   "kind": "column",
+   "column": "run"
+  },
+  "readOptions": {
+   "group": "run"
+  },
+  "name": "run",
+  "labels": {
+   "M1": "R1",
+   "M2": "R1",
+   "M3": "R1",
+   "M4": "R1",
+   "M5": "R2",
+   "M6": "R2",
+   "M7": "R2",
+   "M8": "R2",
+   "M9": "R3",
+   "M10": "R3",
+   "M11": "R3",
+   "M12": "R3",
+   "M13": "R4",
+   "M14": "R4",
+   "M15": "R4",
+   "M16": "R4",
+   "M17": "R5",
+   "M18": "R5",
+   "M19": "R5",
+   "M20": "R5",
+   "M21": "R6",
+   "M22": "R6",
+   "M23": "R6",
+   "M24": "R6",
+   "M25": "R7",
+   "M26": "R7",
+   "M27": "R7",
+   "M28": "R7",
+   "M29": "R8",
+   "M30": "R8",
+   "M31": "R8",
+   "M32": "R8"
+  },
+  "whole": true,
+  "unit": "batch",
+  "reason": null,
+  "scores": {
+   "rmsecv": {
+    "batch": 0.07192975435006337,
+    "row": 0.07192975435006338,
+    "mean": 0.07075152973108313
+   }
+  }
+ },
+ "read": {
+  "response": "made-up content (%)",
+  "group": "run",
+  "classes": null,
+  "samples": [
+   "Temperature (°C)",
+   "Time"
+  ],
+  "other": [
+   "made-up other (%)"
+  ],
+  "leftOut": [
+   "lot"
+  ]
+ },
+ "settings": {
+  "preprocess": "snv",
+  "model": "pls",
+  "from": 1100,
+  "to": 1490,
+  "cvMethod": "loo",
+  "folds": 5,
+  "seed": 7201,
+  "lv": 3,
+  "numComponents": 3,
+  "pcX": 1,
+  "pcY": 2,
+  "view": "raw",
+  "showTest": true,
+  "excluded": [],
+  "excludedRanges": []
+ },
+ "selected": null,
+ "script": "// PATworks: SNV, PLS1, 1100–1490, one batch at a time cross-validation.\n// Needs made-up-columns.csv attached (Attach files…; Open spectra… attaches it).\nconst pw = await import(\"./patworks.js\");\nawait pw.load();\nconst data = pw.datasets.fromCSV(files[\"made-up-columns.csv\"], { group: \"run\", response: \"made-up content (%)\", samples: [\"Temperature (°C)\", \"Time\"] }).window(1100, 1490);\nconst cal = data.role(\"calibration\");\nconst test = data.role(\"test\");\n\n// 4 latent variables: the lowest RMSECV (every batch equal) of 1-10 on the calibration folds, now fixed.\n// Whole batches: run, one at a time.\nconst template = pw.pipeline(pw.snv(), pw.pls({ components: 4, scale: false }));\nconst cv = await pw.crossValidate(template, cal, { method: \"groups\" });\nconst byBatch = await pw.evaluate(cal, cv.predictions, { by: \"group\" }); // .rmseByGroup: equalGroup (every batch equal), pooled (every row equal), meanGroup (mean of batch errors)\nconst fitted = await template.fit(cal);\nconst evaluation = await pw.evaluate(test, await fitted.predict(test), { by: \"group\" });\nfitted.dispose();\n\nconsole.log({ rmsecv: byBatch.rmseByGroup, rmsep: evaluation.rmseByGroup });\nconsole.log({ rmsecv: cv.rmse, rmsep: evaluation.rmse, bias: evaluation.bias, r2: evaluation.r2 });\nconsole.table(evaluation.rows);\n({ cv, byBatch, evaluation });",
+ "blind": {
+  "blind": false,
+  "revealed": false,
+  "audit": false,
+  "exposures": []
+ },
+ "curation": {
+  "log": []
+ },
+ "results": {
+  "rmsecv": 0.07192975435006338,
+  "foldIds": [
+   0,
+   0,
+   0,
+   0,
+   1,
+   1,
+   1,
+   1,
+   2,
+   2,
+   2,
+   2,
+   3,
+   3,
+   3,
+   3,
+   4,
+   4,
+   4,
+   4,
+   5,
+   5,
+   5,
+   5
+  ],
+  "outOfFoldPredictions": [
+   6.6160794705210595,
+   7.9792924967042875,
+   6.451736070872841,
+   10.84935722440156,
+   6.478983474402433,
+   11.808721565952581,
+   12.526199915777031,
+   8.176904327881905,
+   12.06367123705851,
+   8.55499799189145,
+   6.024534539556283,
+   14.1231529899594,
+   12.606395573528983,
+   12.648348294576618,
+   9.643274934635395,
+   6.672887958651014,
+   14.084352492926854,
+   7.041063944515886,
+   7.217280827581947,
+   11.119759230388574,
+   12.683065961573238,
+   12.622554221227862,
+   6.922220999513396,
+   8.40476456664682
+  ],
+  "testPredictions": [
+   8.961151875218976,
+   8.307844054356481,
+   9.313928861207566,
+   6.24882524404084,
+   10.062104839079169,
+   6.9066643009549935,
+   9.213740579673539,
+   6.908789391983406
+  ],
+  "statistics": {
+   "calibration": {
+    "n": 24,
+    "rmse": 0.05862904008654365,
+    "bias": -1.4432899320127035e-15,
+    "sep": 0.05989002391894409,
+    "r2": 0.9995357650713753,
+    "referenceSD": 2.7796209730147003,
+    "rpd": 47.41031012808054
+   },
+   "crossValidation": {
+    "n": 24,
+    "rmse": 0.07192975435006338,
+    "bias": -0.0016833203855861993,
+    "sep": 0.07345668461610212,
+    "r2": 0.9993012378053672,
+    "referenceSD": 2.7796209730147003,
+    "rpd": 38.643548808564105
+   },
+   "test": {
+    "n": 8,
+    "rmse": 0.05470401427032121,
+    "bias": 0.005381143314371339,
+    "sep": 0.058197422367246315,
+    "r2": 0.9983393059408219,
+    "referenceSD": 1.4350609743143319,
+    "rpd": 26.23319318437845
+   }
+  },
+  "rmsep": 0.05470401427032121,
+  "biasTest": 0.005381143314371339,
+  "r2Test": 0.9983393059408219
+ }
+}

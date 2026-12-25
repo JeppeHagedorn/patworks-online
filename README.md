@@ -8120,7 +8120,7 @@ node tools/check_glucose.mjs
   That the page takes a file for what the readers take it for, `check_samples.mjs`
   tests on 1500 tables drawn at random.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
-  `tools/fixtures/saved` (62 files of versions 1 to 4, blind and not, each
+  `tools/fixtures/saved` (64 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds
   every saved number again within 1e-9. A page that cannot open one of them
   is at fault, not the file: the files are never rewritten or removed (their
