@@ -104,7 +104,7 @@ else {
 - Stage: model
 - Purpose: PLS that gives less weight to samples with large residuals.
 - Use it when: A few reference values may be wrong, such as swapped samples or typing errors, and you cannot trace them all. Samples whose residual is large against the others count less, round by round. Its weights are a list of samples to look at: details.trainingWeights of the fitted pipeline.
-- Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. With many components a wrong value hides in the same way. Much of the spectrum is noise: on the whole beer spectra it loses to PLS even with wrong references, while at 1100 to 1328 nm it helps much. With right references it can be worse too, because hard but good samples lose weight. Judge both on references you trust.
+- Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. Many components hide a wrong value too. Much of the spectrum is noise: on whole beer spectra with 4 of 40 references wrong it mostly loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves. With right references it can lose too, as hard samples lose weight. Judge both on references you trust.
 - Also called: robust, wrong references, outlier, irls, m-estimator, reweighted
 - Needs: response
 - Compare with: PLS, StudentizedResiduals, mccvOutlierMap
@@ -123,12 +123,13 @@ else {
 <!-- expect: \d components?, references as they are: PLS \d+\.\d{4}, Huber PLS \d+\.\d{4}; with the wrong ones: PLS \d+\.\d{4}, Huber PLS \d+\.\d{4} -->
 <!-- expect: weight below 0\.5: \d+ of the \d+ spectr(a|um) with a wrong reference, \d+ of the \d+ others -->
 ```js
-// After SNV: every tenth reference value is made wrong on purpose. The errors are always counted against the true values.
+// After SNV: every eleventh reference value is made wrong on purpose. The errors are always counted against the true values.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this method is slow
 const spectra = pw.preprocess(cal, [pw.snv(), pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % every === 0) })]);
 const unit = whole ? cal.groups : cal.ids; // whole batches where they are kept whole
 const units = [...new Set(unit)];
-const wrong = units.filter((_, i) => i % 10 === Math.min(3, units.length - 1));
+const wrong = units.filter((_, i) => i % 11 === Math.min(3, units.length - 1)); // 11, so that they do not all lie in one of 5 or 10 folds
 const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
 const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
 const spoilt = new pw.Dataset({ ...spectra, y: cal.y.map((v, i) => v + 3 * sd * [0, 1, -1][wrong.includes(unit[i]) ? 1 + (wrong.indexOf(unit[i]) % 2) : 0]) });
@@ -177,6 +178,7 @@ print(`weight below 0.5: ${low(true)} of the ${bad} spectr${bad > 1 ? "a" : "um"
 <!-- expect: rbf, 10 times as wide: RMSECV \d+\.\d{4} with \d; bent \d+\.\d{4} with \d -->
 ```js
 // After SNV: PLS against two kernels, on your references and on references bent on purpose. Each line shows the best of its tries, so each is a little too good.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this method is slow
 const spectra = pw.preprocess(cal, [pw.snv(), pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % every === 0) })]);
 const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
@@ -319,6 +321,7 @@ for (const localization of [3, 1, 0.3]) print(`localization ${localization}: RMS
 <!-- expect: rbf 10 times as wide, scale false: gamma 100 \d+\.\d{4}, 10000 \d+\.\d{4}, 1000000 \d+\.\d{4} -->
 ```js
 // After SNV: does a curved kernel beat the linear one, and both of them PLS? RMSECV for three values of gamma; the lowest of so many tries is a little too good.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this method is slow
 const spectra = pw.preprocess(cal, [pw.snv(), pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % every === 0) })]);
 const validated = (model) => pw.crossValidate(pw.pipeline(model), spectra, folds);
@@ -362,6 +365,7 @@ for (const [name, options] of Object.entries(kernels)) {
 ```js
 // Two instruments made from your own spectra: the first half of the axis, and the second half in units 1000 times as large.
 // Change blocks to your own two datasets; their ids say which rows are the same sample.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const half = Math.ceil(cal.cols / 2);
 const block = (inside, factor) => new pw.Dataset({ ...cal, X: cal.X.filter((_, k) => inside(k % cal.cols)).map((v) => factor * v), axis: cal.axis.filter((_, j) => inside(j)) });
 const blocks = { first: block((j) => j < half, 1), second: block((j) => j >= half, 1000) };
@@ -419,6 +423,7 @@ for (const [name, names, scaling] of [["first block alone", ["first"], "none"], 
 <!-- expect: (weighted: RMSECV \d+\.\d{4}; weights with all samples: raw \d\.\d\d, |too few samples in a training set) -->
 ```js
 // Three PLS models that differ only in the preprocessing: each alone, and combined.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const model = pw.pls({ components: Math.max(1, Math.min(4, cal.cols - 1, Math.floor((cal.rows - largest) / 2) - 1)) }); // the weights are found on a part of a training set
@@ -569,13 +574,13 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 
 <!-- expect: a foreign band is put at [\d.]+ -->
 <!-- expect: a band of 1 % of the height of the spectrum: T² \d+\.\d\d \(limit \d+\.\d\d\)(, Q \S+ \(limit \S+\))?: (no alarm, nothing to explain|.* above the limit) -->
-<!-- expect: its largest share of T² is at \S+ -->
+<!-- expect: its largest share of T² is at \S+|\d+ % of Q lies within the band, its largest share at \S+ -->
 ```js
 // A foreign band grows on one of your calibration spectra until a limit is passed. Does its place come out?
 // Change odd to the spectrum that raised your alarm, and the lines that make the band can go.
 const fitted = await template.fit(cal);
 const own = await fitted.modelContributions(cal);
-const { rows, limits } = await fitted.diagnostics(cal); // 95 % limits for new samples
+const { rows, limits } = await fitted.diagnostics(cal); // 95 % limits. That of Q is taken from the calibration spectra: new ones, also ordinary ones, pass it more often than 1 time in 20
 const inside = rows.map((_, i) => i).filter((i) => rows[i].t2 < limits.t2).sort((a, b) => rows[a].q - rows[b].q);
 const sample = inside[Math.floor(inside.length / 2)]; // an ordinary spectrum: half of them have a lower Q
 const row = cal.X.subarray(sample * cal.cols, (sample + 1) * cal.cols);
@@ -585,11 +590,11 @@ const width = Math.abs(cal.axis.at(-1) - cal.axis[0]) / 60;
 const band = row.map((_, j) => height * Math.exp(-(((cal.axis[j] - centre) / width) ** 2) / 2));
 const hasQ = Number.isFinite(limits.q);
 print(`a foreign band is put at ${+centre.toFixed(1)}${hasQ ? "" : ". Q is 0: the model has as many components as the spectra have directions, and nothing is left to split"}`);
-let [found, odd] = [null, null];
+let [found, odd, alarm] = [null, null, []];
 for (const share of [1, 2, 5, 10, 20, 50, 100]) {
   odd = new pw.Dataset({ ...cal.take([sample]), X: row.map((v, j) => v + (share / 100) * band[j]) });
   const [{ t2, q }] = (await fitted.diagnostics(odd)).rows;
-  const alarm = [t2 > limits.t2 && "T²", hasQ && q > limits.q && "Q"].filter(Boolean);
+  alarm = [t2 > limits.t2 && "T²", hasQ && q > limits.q && "Q"].filter(Boolean);
   const values = `T² ${t2.toFixed(2)} (limit ${limits.t2.toFixed(2)})${hasQ ? `, Q ${q.toPrecision(3)} (limit ${limits.q.toPrecision(3)})` : ""}`;
   print(`a band of ${share} % of the height of the spectrum: ${values}: ${alarm.length ? `${alarm.join(" and ")} above the limit` : "no alarm, nothing to explain"}`);
   found = await fitted.modelContributions(odd);
@@ -597,8 +602,8 @@ for (const share of [1, 2, 5, 10, 20, 50, 100]) {
 }
 const [q, t2] = [found.qContributions[0], found.t2Contributions[0]].map((part) => Array.from(part));
 const at = (part) => +found.axis[part.indexOf(Math.max(...part))].toFixed(1);
-print(`its largest share of T² is at ${at(t2)}`);
-if (hasQ) {
+if (alarm.includes("T²")) print(`its largest share of T² is at ${at(t2)}`);
+if (alarm.includes("Q")) {
   const usual = q.map((_, j) => own.qContributions.reduce((sum, part) => sum + part[j], 0) / cal.rows); // of the calibration spectra
   const near = q.reduce((sum, v, j) => sum + (Math.abs(found.axis[j] - centre) <= 2 * width ? v : 0), 0);
   print(`${((100 * near) / found.qResiduals[0]).toFixed(0)} % of Q lies within the band, its largest share at ${at(q)}`);

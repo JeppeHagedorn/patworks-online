@@ -21,10 +21,11 @@
 | priors | How common each class is: "empirical" as in the calibration, "uniform" all the same, or one number for each class in the order of the alphabet | | the shares you expect in routine, such as [0.9, 0.1]; "uniform" when you do not know them |
 
 <!-- expect: \d+ spectra; the largest class for all of them: \d+ right -->
-<!-- expect: \d components?: PLS-DA \d+ right, LDA on PCA scores \d+, QDA on PCA scores \d+ -->
-<!-- expect: LDA on whole spectra \(\d+ of \d+ channels\): \d+ right in the calibration, \d+ in cross-validation -->
+<!-- expect: \d components?: PLS-DA \d+ right, LDA on PCA scores \d+, QDA on PCA scores \d+|cannot be judged on these folds: one of the training sets holds a single class -->
+<!-- expect: LDA on whole spectra \(\d+ of \d+ channels\): \d+ right in the calibration, (\d+|unknown) in cross-validation -->
 ```js
 // After SNV: LDA and QDA on PCA scores beside PLS-DA, in cross-validation. The highest of so many tries is a little too good.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const spectra = pw.preprocess(cal, [pw.snv()]);
 const right = ({ labels }) => labels.filter((label, i) => label === cal.classes[i]).length;
 const validated = (...steps) => pw.crossValidate(pw.pipeline(...steps), spectra, folds);
@@ -32,7 +33,11 @@ const { foldIds } = await validated(pw.plsda({ components: 1 }));
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 print(`${cal.rows} spectra; the largest class for all of them: ${Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length))} right`);
-for (const k of new Set([2, 4, 6].map((k) => Math.min(k, most)))) {
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
+const single = foldIds.some((fold) => new Set(cal.classes.filter((_, i) => foldIds[i] !== fold)).size < 2);
+if (single) print("LDA and QDA cannot be judged on these folds: one of the training sets holds a single class");
+else for (const k of new Set([2, 4, 6].map((k) => Math.min(k, most)))) {
   const scores = pw.pca({ numComponents: k, solver: "auto" }); // "auto": the same scores, much sooner on large studies
   const models = [[pw.plsda({ components: k })], [scores, pw.discriminantAnalysis()], [scores, pw.discriminantAnalysis({ type: "quadratic" })]];
   const [pls, lda, qda] = await Promise.all(models.map(async (steps) => right((await validated(...steps)).predictions)));
@@ -42,7 +47,7 @@ const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 cha
 const channels = Array.from({ length: Math.ceil(cal.cols / every) }, (_, k) => k * every);
 const direct = [pw.selectFeatures({ features: channels }), pw.discriminantAnalysis()];
 const known = right(await (await pw.pipeline(...direct).fit(spectra)).predict(spectra));
-print(`LDA on whole spectra (${channels.length} of ${cal.cols} channels): ${known} right in the calibration, ${right((await validated(...direct)).predictions)} in cross-validation`);
+print(`LDA on whole spectra (${channels.length} of ${cal.cols} channels): ${known} right in the calibration, ${single ? "unknown" : right((await validated(...direct)).predictions)} in cross-validation`);
 ```
 
 ## KNN classification
@@ -71,6 +76,7 @@ print(`LDA on whole spectra (${channels.length} of ${cal.cols} channels): ${know
 ```js
 // After SNV: the class of the nearest spectra, on whole spectra and on PCA scores, in cross-validation.
 // All of these are tries, so the highest number is a little too good.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const spectra = pw.preprocess(cal, [pw.snv()]);
 const validated = (...steps) => pw.crossValidate(pw.pipeline(...steps), spectra, folds);
 const right = async (...steps) => (await validated(...steps)).predictions.labels.filter((label, i) => label === cal.classes[i]).length;
@@ -80,6 +86,8 @@ const most = Math.max(1, Math.min(4, cal.cols - 1, training - 1));
 const pls = await Promise.all(Array.from({ length: most }, (_, k) => right(pw.plsda({ components: k + 1 }))));
 const common = Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length));
 print(`${cal.rows} spectra; the largest class for all of them: ${common} right; PLS-DA: ${Math.max(...pls)} at best with 1 to ${most} component${most > 1 ? "s" : ""}`);
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
 for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training)))) {
   const onScores = await right(pw.pca({ numComponents: most, solver: "auto" }), pw.knn({ neighbors, distance: "mahalanobis" }));
   print(`${neighbors} nearest: ${await right(pw.knn({ neighbors }))} right on whole spectra, ${onScores} on ${most} PCA score${most > 1 ? "s" : ""}`);
@@ -123,6 +131,9 @@ for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training))))
 <!-- expect: cross-validated: \d+ of \d+ in the right class only, \d+ in none or several|these folds cannot judge it: .*at least three training rows -->
 ```js
 // How many samples does exactly the right class accept, when they were not in the class models?
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 })), cal, folds);
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
 const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.simca({ components: 2 })), cal, folds).catch(({ message }) => print(`these folds cannot judge it: ${message}`));
 const given = cv?.predictions.labels ?? [], right = given.filter((label, i) => label === cal.classes[i]).length, none = given.filter((label) => label === null).length;
 if (cv) print(`cross-validated: ${right} of ${cal.rows} in the right class only, ${none} in none or several`);

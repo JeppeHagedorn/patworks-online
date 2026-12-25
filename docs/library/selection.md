@@ -513,6 +513,7 @@ if (whole) print("The inner folds divide the samples one by one, not in whole ba
 <!-- expect: mean above 1 SD \(\d+ with all samples\): \d+\.\d{4} at best of \d+, with \d+ components?|a fold leaves 2 samples -->
 ```js
 // After SNV: RMSECV of PLS on all wavelengths, and on the stable ones, which every training fold chooses for itself.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const spectra = pw.preprocess(cal, [pw.snv()]);
 const validated = (...steps) => pw.crossValidate(pw.pipeline(...steps), spectra, folds);
 const { foldIds } = await validated(pw.pls({ components: 1 }));
