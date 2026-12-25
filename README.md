@@ -2547,29 +2547,36 @@ and error identifiers. They run in the extras module (crate module
 - **BEADS.** `pw.beads({ solver: "original" | "pcg", cutoff: 0.006,
   filterOrder: 1 | 2, asymmetry: 6, lambdas: [0.4, 4, 3.2], maxIterations: 30,
   padding, output: "corrected" | "denoised" })`: baseline, sharp peaks and
-  noise in one fit (Ning, Selesnick and Duval 2014), always all
-  `maxIterations` rounds. `details` gives `baseline`, `signal` (the peaks) and
-  `residual`: by how much the equations of the last round are missed (not how
-  far the answer is off: 8·10⁻⁶ was seen with an error of 5 % of the height).
-  The `lambdas` are in the units of the spectra. Too large, and the peaks
-  shrink: a peak of 1 comes out as 0.84 with the defaults and as 0.95 with
-  weights ten times smaller. Too small, as the defaults are on counts, and
-  background stays, most at both ends: `pw.fitStep` then warns and names
-  weights that fit. `"original"` solves one banded system a round. Its digits
-  run out with a low cutoff, with order 2 or on large counts, so the error of
-  its answer is found after the last round, by solving once more for what the
-  equations miss: over 10⁻⁴ of the highest value of the spectrum is a warning
-  of `pw.fitStep`, over 5·10⁻⁴ an error (`BEADSConvergence`), also in a
-  pipeline. That finds the error of the last round only; beside `"pcg"` in 548
-  settings, no spectrum that passed was off by more than 10⁻³. On large counts
-  it helps to divide the spectra by their height: of 31 glucose spectra (0.9
-  to 2.8 million counts, the defaults) 25 were refused, and none after the
-  division, all right to 3·10⁻¹⁰. `"pcg"` solves the same equations by
-  conjugate gradients: right to 10⁻⁹ (to 10⁻⁷ of the height on large counts)
-  or refused, in 2 to 4 times the time, and more with order 2. With weights to
-  match it holds to about 1,000,000 counts. At that height a few spectra of 6
-  and of 15 variables were refused already, at 3,000,000 many of any width;
-  the error says to divide the spectra by their height.
+  noise in one fit (Ning, Selesnick and Duval 2014), always all `maxIterations`
+  rounds. `details` gives `baseline`, `signal` (the peaks) and `residual`: by
+  how much the equations of the last round are missed (not how far the answer
+  is off: 8·10⁻⁶ was seen with an error of 5 % of the height). The `lambdas`
+  are in the units of the spectra. Too large, and the peaks shrink: a peak of 1
+  comes out as 0.84 with the defaults and as 0.95 with weights ten times
+  smaller. Too small, as the defaults are on counts, and background stays, most
+  at both ends: `pw.fitStep` then warns and names weights that fit. No warning
+  says that weights are too large, as the defaults are, ten times, once the
+  spectra are divided by their height. `"original"` solves one banded system a
+  round. Its digits run out with a low cutoff, with order 2 or on large counts,
+  so the error of its answer is found after the last round, by solving once
+  more for what the equations miss: over 10⁻⁴ of the highest value of the
+  spectrum is a warning of `pw.fitStep`, over 5·10⁻⁴ an error
+  (`BEADSConvergence`), also in a pipeline. That finds the error of the last
+  round only, and the rounds before it can add several times that: of 9,163
+  constructed spectra of 300 to 100,000 counts that passed, 36 were off by more
+  than 10⁻³ beside `"pcg"`, by up to 7·10⁻³ and a few without a warning, nearly
+  all with order 2 or a low cutoff. One without noise was off by 1.5·10⁻². On
+  large counts it helps to divide the spectra by their height, with `lambdas`
+  of about [0.04, 0.4, 0.32]: of 31 glucose spectra (0.9 to 2.8 million counts)
+  25 were refused with the defaults and all with these weights times their
+  height; none after the division with [0.04, 0.4, 0.32], all right to 3·10⁻⁸.
+  With the defaults the division flattens their peaks. `"pcg"` solves the same
+  equations by conjugate gradients: right to 10⁻⁹ (to 10⁻⁷ of the height on
+  large counts) or refused, in 2 to 4 times the time, and more with order 2.
+  With weights to match it holds to about 1,000,000 counts. At that height a
+  few spectra of 6 and of 15 variables were refused already, at 3,000,000 many
+  of any width; the error says to divide the spectra by their height, and names
+  the weights that then fit.
 - **VSN.** `pw.vsn({ numParameters: 2, residualTolerance: "auto", numCouples:
   "auto", numIterations: "auto", seed: 2300, zeroScale: "error" | "zero" })`:
   variable sorting for normalisation (Rabatel et al. 2020), an SNV on the
@@ -9419,20 +9426,20 @@ identifiers. Indices and fold numbers are 0-based.
   axis (`backgroundAxis`, not an option of PATworks), which must be that of the
   spectra. The warning of a `lambda` of 10¹¹ or more is new.
 - **BEADS** with `solver: "original"` stops with `BEADSConvergence` where its
-  matrix has no factor or its answer is off by more than 5·10⁻⁴ of the highest
-  value of the spectrum (order 2 at the default cutoff, and large counts with
-  a low cutoff: 300,000 counts at 0.003 were off by 5 %). PATworks' solver
-  works the same way and has no such check. Without a factor it goes on with a
-  general solver; MATLAB then warns of a singular matrix, and what it returns
-  was not run here. `"pcg"` starts from the factor of `"original"` where there
-  is one, so it needs 2 to 3 steps a round instead of 16 to 18; its limits are
-  PATworks' (5·10⁻¹⁴, and 10⁻⁹ when the answer is put back). On counts of
-  about 10,000 and more, with weights to match, 16 digits do not allow that
-  last limit: a NumPy copy of PATworks' rule gives up. Here the error of the
-  answer itself is then found, by solving for what is left, and must be at
-  most 10⁻⁷ of the height; the answer agrees with the dense reference on
-  counts of 11,000 to 10⁻⁷ of the height, that of `"original"` only to 10⁻³.
-  New: `residual` in `details`, and the warnings.
+  matrix has no factor or its last round is off by more than 5·10⁻⁴ of the
+  highest value of the spectrum (order 2 at the default cutoff, and large
+  counts with a low cutoff: 300,000 counts at 0.003 were off by 5 %). PATworks'
+  solver works the same way and has no such check. Without a factor it goes on
+  with a general solver; MATLAB then warns of a singular matrix, and what it
+  returns was not run here. `"pcg"` starts from the factor of `"original"`
+  where there is one, so it needs 2 to 3 steps a round instead of 16 to 18; its
+  limits are PATworks' (5·10⁻¹⁴, and 10⁻⁹ when the answer is put back). On
+  counts of about 10,000 and more, with weights to match, 16 digits do not
+  allow that last limit: a NumPy copy of PATworks' rule gives up. Here the
+  error of the answer itself is then found, by solving for what is left, and
+  must be at most 10⁻⁷ of the height; the answer agrees with the dense
+  reference on counts of 11,000 to 10⁻⁷ of the height, that of `"original"`
+  only to 10⁻³. New: `residual` in `details`, and the warnings.
 - **VSN** draws its couples and variables from the port's own generator
   (`mt19937`, seed 0 as in MATLAB); PATworks uses `mrg32k3a` with substreams.
   The method is the same, but a seed gives other weights than in PATworks.

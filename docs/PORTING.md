@@ -69,7 +69,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `VectorNormalizer` | ported | medium | easy |  |
 | `WhittakerFilter` | ported | medium | easy | with selectLambda |
 | `BackgroundFit` | ported | medium | moderate | `pw.backgroundFit`, a step of any pipeline. The background is given as rows, or as a dataset with the axis of the spectra; a background inside the baseline gets amount 0 and a warning |
-| `BEADS` | ported | low | moderate | `pw.beads`, a step of any pipeline, with both solvers. `"original"` stops with an error where its answer is off by more than about 0.001 of the height; the lambdas are in the units of the data, and `pw.fitStep` warns when they are too small for them |
+| `BEADS` | ported | low | moderate | `pw.beads`, a step of any pipeline, with both solvers. `"original"` stops with an error where its last round is off by more than 0.0005 of the height; on counts, at order 2 or a low cutoff, an answer that passes can still be off by more (0.015 was seen), and `"pcg"` is the solver for these; the lambdas are in the units of the data, and `pw.fitStep` warns when they are too small for them |
 | `BlockScaler` | ported | medium | easy | pw.blockScale; inverseTransform on `pw.fitSteps([step])` |
 | `CenteredVectorNormalizer` | ported | low | easy | pw.centeredVectorNormalize |
 | `ConstantBaseline` | ported | low | easy | index positions 0-based; pw.constantBaseline |

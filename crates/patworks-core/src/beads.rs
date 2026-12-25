@@ -53,9 +53,10 @@ pub struct Beads {
 
 /// The error of the `original` solver's answer, of the highest value of the
 /// spectrum, from which it warns, and from which it refuses. The error is that
-/// of the last round; what the rounds before it left can add to it. Beside
-/// `pcg`, no spectrum that passes was off by more than 0.001 in 548 settings
-/// (60 to 3,000 variables, heights of 1 to 1e8, cutoffs of 0.001 to 0.05).
+/// of the last round; what the rounds before it left can add several times that.
+/// So this is no bound on the answer: beside `pcg`, 36 of 9,163 constructed
+/// spectra of 300 to 100,000 counts that pass were off by more than 0.001, by
+/// 0.007 at most, nearly all at order 2 or a low cutoff.
 pub const DOUBTFUL: f64 = 1e-4;
 const WRONG: f64 = 5e-4;
 /// The error that `pcg` allows its answer, of the highest value of the signal,
@@ -113,7 +114,7 @@ fn cannot_hold(error: Option<f64>) -> Error {
         _ => "finds no answer here".to_string(),
     };
     no_solution(&format!(
-        "The original solver of BEADS {found}: it runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: \"pcg\". On large counts it also helps to divide the spectra by their height."
+        "The original solver of BEADS {found}: it runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: \"pcg\". On large counts it also helps to divide the spectra by their height, with lambdas of about [0.04, 0.4, 0.32]: they are in the units of the spectra."
     ))
 }
 
@@ -187,7 +188,7 @@ impl Beads {
         }
         let part = |share: f64| short(4.0 * LEAST_WEIGHT * height * share, false);
         Some(format!(
-            "The spectra are about {} high and the first weight is {}. BEADS will keep part of the background in the corrected spectra. Try lambdas: [{}, {}, {}]{}, or normalise the spectra before this step.",
+            "The spectra are about {} high and the first weight is {}. BEADS will keep part of the background in the corrected spectra. Try lambdas: [{}, {}, {}]{}, or normalise the spectra before this step, with lambdas of about 0.04, 0.4 and 0.32 times their new height.",
             short(height, true),
             self.lambdas[0],
             part(1.0),
@@ -378,7 +379,7 @@ impl FittedBeads {
                         })
                     });
                     let (x, left) = found.ok_or_else(|| {
-                        no_solution("BEADS could not verify the signal solve. Divide the spectra by their height, or take a higher cutoff: both are easier to solve.")
+                        no_solution("BEADS could not verify the signal solve. Divide the spectra by their height, with lambdas of about [0.04, 0.4, 0.32] (they are in the units of the spectra), or take a higher cutoff: both are easier to solve.")
                     })?;
                     residual = left;
                     x

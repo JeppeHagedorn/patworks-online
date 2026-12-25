@@ -281,7 +281,10 @@ fn background_fit_says_what_is_wrong() {
             (error.id, error.row.is_some()),
             ("patworks:preprocessing:SingularSystem", true)
         );
-        assert!(error.message.contains("raise asymmetry or lower lambda") && error.message.contains("(0-based)"));
+        assert!(
+            error.message.contains("raise asymmetry or lower lambda")
+                && error.message.contains("(0-based)")
+        );
     }
     // One round is never enough here.
     let o = json!({ "background": [1, 2, 1, 2, 1, 3], "maxIterations": 1 });
@@ -498,12 +501,13 @@ fn beads_on_counts_matches_numpy() {
     }
 }
 
-/// `original` gives an answer that is right to 0.001 of the height, or none:
-/// beside `pcg`, which NumPy confirms on counts (above). The settings are those
-/// where the equations were met to between 8e-6 and 2e-3 and the corrected
-/// spectra were off by 1 to 9 % of the height, and others around them.
+/// In these settings `original` gives an answer that is right to 0.001 of the
+/// height beside `pcg`, which NumPy confirms on counts (above), or none. (Not in
+/// all settings: see tools/check_raman.mjs.) They are those where the equations
+/// were met to between 8e-6 and 2e-3 and the corrected spectra were off by 1 to
+/// 9 % of the height, and others around them.
 #[test]
-fn beads_original_is_right_or_refuses() {
+fn beads_original_refuses_where_it_was_wrong() {
     // Noise from sines without a common period.
     let noise = |i: usize| ((i * i) as f64 * 0.7).sin() + (i as f64 * 1.9).sin();
     let mut refused = 0;
@@ -584,7 +588,7 @@ fn beads_original_does_not_blame_the_cutoff_alone() {
         .unwrap_err();
     assert!(
         error.message.contains("% of the highest value")
-            && error.message.contains("runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: \"pcg\". On large counts it also helps to divide the spectra by their height."),
+            && error.message.contains("runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: \"pcg\". On large counts it also helps to divide the spectra by their height, with lambdas of about [0.04, 0.4, 0.32]: they are in the units of the spectra."),
         "{error}"
     );
 }
@@ -605,7 +609,7 @@ fn beads_original_says_when_it_fails() {
     assert!(
         warnings[0].starts_with("The original solver of BEADS is off by about ")
             && warnings[0].contains(
-                " of the highest value in 1 of 1 spectra; the first is row 0 (0-based). Use solver: \"pcg\"."
+                " of the highest value in the last round, in 1 of 1 spectra, and the rounds before it can add several times that; the first is row 0 (0-based). Use solver: \"pcg\"."
             ),
         "{warnings:?}"
     );
@@ -650,7 +654,7 @@ fn beads_warns_of_weights_too_small() {
     assert!(said(1.0, json!({})).is_empty());
     let warnings = said(5000.0, json!({}));
     assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0], "The spectra are about 10,000 high and the first weight is 0.4. BEADS will keep part of the background in the corrected spectra. Try lambdas: [400, 4000, 3200] with solver: \"pcg\", or normalise the spectra before this step.");
+    assert_eq!(warnings[0], "The spectra are about 10,000 high and the first weight is 0.4. BEADS will keep part of the background in the corrected spectra. Try lambdas: [400, 4000, 3200] with solver: \"pcg\", or normalise the spectra before this step, with lambdas of about 0.04, 0.4 and 0.32 times their new height.");
     assert!(said(5000.0, json!({ "lambdas": [400, 4000, 3200] })).is_empty());
 }
 

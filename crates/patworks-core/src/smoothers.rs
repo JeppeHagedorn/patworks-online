@@ -3457,7 +3457,7 @@ impl FittedSmoother {
                 }
                 if let Some(first) = doubtful.first() {
                     warnings.push(format!(
-                        "The original solver of BEADS is off by about {worst:.0e} of the highest value in {} of {n} spectra; the first is row {first} (0-based). Use solver: \"pcg\".",
+                        "The original solver of BEADS is off by about {worst:.0e} of the highest value in the last round, in {} of {n} spectra, and the rounds before it can add several times that; the first is row {first} (0-based). Use solver: \"pcg\".",
                         doubtful.len()
                     ));
                 }

@@ -426,7 +426,7 @@ plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], nam
 - Stage: preprocess
 - Purpose: Splits each spectrum into a smooth baseline, sharp peaks and noise in one fit.
 - Use it when: Separate peaks stand on a drifting baseline, as in chromatograms and many Raman spectra, and you want the noise gone too. "corrected" takes out the baseline only; "denoised" returns the peaks alone. Set the weights (lambdas) first: about 0.04, 0.4 and 0.32 times the height of the spectra. Then raise or lower the cutoff until the baseline follows the drift and not the peaks.
-- Not when: The bands are broad and overlap, as in NIR: they go with the baseline. The weights are in the units of the spectra. Too large and the peaks shrink; too small and background stays, most at both ends. On counts the defaults are far too small, and only fitStep warns of it. It is slow, and AsLS or SNIPBaseline often do as well.
+- Not when: The bands are broad and overlap, as in NIR: they go with the baseline. The weights are in the units of the spectra. Too large and the peaks shrink; too small and background stays, most at both ends. On counts the defaults are far too small, and only fitStep warns of it. On spectra divided by their height they are ten times too large, and nothing warns of that. It is slow, and AsLS or SNIPBaseline often do as well.
 - Also called: baseline estimation and denoising with sparsity, chromatogram, chromatography, raman, drift, denoise, ning, selesnick
 - Needs: nothing
 - Compare with: AsLS, SNIPBaseline, WaveletDenoiser, IModPolyBaseline
@@ -438,7 +438,7 @@ plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], nam
 | cutoff | How fast the baseline may change; lower is smoother | cycles per variable | 0.006 |
 | asymmetry | How much more a peak below 0 costs than one above | | 6 |
 | output | "corrected" is the spectrum minus its baseline, "denoised" the peaks alone | | "corrected" |
-| solver | "pcg" is right or stops with an error; "original" is quicker, may be off by up to about 0.001 of the height, and stops with an error beyond that, as on large counts, unless the spectra are divided by their height | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
+| solver | "pcg" is right or stops with an error; "original" is quicker, but on counts, at a low cutoff or with filterOrder 2 it stops with an error or is off: usually by less than 0.001 of the height, at times by several times that, also without a warning. It helps to divide the spectra by their height, with lambdas of 0.04, 0.4 and 0.32 | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
 | filterOrder | 1, or 2 for a sharper division between baseline and peaks | | 1 |
 | padding | Variables mirrored onto each end, to soften the ends | points | leave out |
 | maxIterations | Rounds; there is no early stop | | 30 |

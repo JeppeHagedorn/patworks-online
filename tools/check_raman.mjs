@@ -31,8 +31,10 @@
 //    (pcg 1e-9; original 1e-6 at the default cutoff and 1e-9 at 0.045), the
 //    same common checks as 5, the warning of weights too small for the
 //    spectra, and the end of the original solver: a warning, then an error; on
-//    counts it is right to 0.001 of the height beside pcg, or refuses, alone
-//    and in a cross-validation.
+//    counts, in settings where it was wrong before, it refuses, alone and in a
+//    cross-validation; two spectra that pass and are off by more than 0.001,
+//    so no document names a limit; the advice to divide counts by their
+//    height, followed to the letter with the weights that every message names.
 // 7. vsn: PATworks' constructed cases, whose answer no draw changes (1e-14
 //    and 1e-12, for four seeds), its grid of candidates, the NumPy reference
 //    with the same generator (couples and shares to the last digit, spectra
@@ -651,7 +653,7 @@ const longScan = reference.beads.long.X.flat();
   check("the padding: ceil(0.5 / cutoff), at most one less than the variables", (await pad({}, twelve)) === 84 && (await pad({ cutoff: 0.001 }, twelve)) === 199 && (await pad({ padding: 3 }, twelve)) === 3 && (await pad({ padding: 0 }, twelve)) === 0);
   const counts = scans(twelve.ids.map((_, i) => Array.from(rowOf(twelve, i), (v) => v * 8000)));
   const said = (await pw.fitStep(pw.beads(), counts)).warnings;
-  const numbers = /^The spectra are about ([\d,]+) high and the first weight is 0\.4\. BEADS will keep part of the background in the corrected spectra\. Try lambdas: \[(\d+), (\d+), (\d+)\] with solver: "pcg", or normalise the spectra before this step\.$/.exec(said[0] ?? "")?.slice(1).map((v) => Number(v.replace(",", "")));
+  const numbers = /^The spectra are about ([\d,]+) high and the first weight is 0\.4\. BEADS will keep part of the background in the corrected spectra\. Try lambdas: \[(\d+), (\d+), (\d+)\] with solver: "pcg", or normalise the spectra before this step, with lambdas of about 0\.04, 0\.4 and 0\.32 times their new height\.$/.exec(said[0] ?? "")?.slice(1).map((v) => Number(v.replace(",", "")));
   check(`weights of 0.4 on counts: ${said}`, said.length === 1 && [1, 10, 8].every((k, i) => Math.abs(numbers[i + 1] / (0.04 * k * numbers[0]) - 1) < 0.02));
   check("... and none with those weights, nor on spectra of height 1", !(await pw.fitStep(pw.beads({ lambdas: numbers.slice(1) }), counts)).warnings.length && !(await pw.fitStep(pw.beads(), twelve)).warnings.length);
   const { counts: large } = reference.beads;
@@ -663,7 +665,7 @@ const longScan = reference.beads.long.X.flat();
   v.done();
   const low = await pw.fitStep(pw.beads({ cutoff: 0.001, lambdas: small }), scans([long.X]));
   await low.transform(scans([long.X]));
-  check(`the original solver at cutoff 0.001: ${low.warnings}`, low.warnings.length === 1 && /^The original solver of BEADS is off by about \de-\d of the highest value in 1 of 1 spectra; the first is row s0\. Use solver: "pcg"\.$/.test(low.warnings[0]));
+  check(`the original solver at cutoff 0.001: ${low.warnings}`, low.warnings.length === 1 && /^The original solver of BEADS is off by about \de-\d of the highest value in the last round, in 1 of 1 spectra, and the rounds before it can add several times that; the first is row s0\. Use solver: "pcg"\.$/.test(low.warnings[0]));
 
   // Counts, with the default weights. The first four passed while only the residual of the equations was looked at, off by 0.5 to 3 % of the height.
   const far = [];
@@ -685,12 +687,55 @@ const longScan = reference.beads.long.X.flat();
     if (right.error || off > 1e-3 || Boolean(got.error) !== Boolean(inFolds.error) || (got.error && !(refused(got) && refused(inFolds))) || (must && !got.error)) far.push(`height ${height}, cutoff ${cutoff}, order ${filterOrder}: off by ${off}, ${got.error?.message ?? "no error"} / ${inFolds.error?.message ?? "no error in the folds"}`);
     ends[got.error ? "refused" : "right"]++;
   }
-  check(`the original solver on counts: right to 0.001 of the height beside pcg (${ends.right}), or refused, also in a cross-validation (${ends.refused})`, !far.length && ends.right === 2, far.join("\n         "));
+  check(`the original solver on counts, in six settings: right to 0.001 of the height beside pcg (${ends.right}), or refused, also in a cross-validation (${ends.refused})`, !far.length && ends.right === 2, far.join("\n         "));
+
+  // The error of the last round is not that of the answer: two spectra on counts that pass and are off by more than 0.001 beside pcg (an independent solve in more digits confirms pcg). So no document may name a limit.
+  const documents = Object.fromEntries(["README.md", "docs/PORTING.md", "docs/library/preprocessing.md", "docs/library/library-data.json", "docs/SCRIPT_RECIPES.md"].map((name) => [name, readFileSync(new URL("../" + name, import.meta.url), "utf8").replace(/\\"/g, '"').replace(/\s+/g, " ")]));
+  const slope = Array.from({ length: 2000 }, (_, j) => Math.round(1e4 * (0.6 * Math.exp(-(((j - 600) / 5) ** 2)) + 0.42 * Math.exp(-(((j - 1300) / 8) ** 2)) - 0.5 - (0.5 * j) / 2000)));
+  const bumps = Array.from({ length: 1000 }, (_, j) => {
+    const noise = Math.sqrt(-2 * Math.log(1 - uniform(36000 + j + 100))) * Math.cos(2 * Math.PI * uniform(36000 + j + 50000));
+    return Math.round(1e5 * ((0.5 + uniform(37)) * Math.exp(-(((j - 300) / 5) ** 2)) + 0.7 * Math.exp(-(((j - 650) / 8) ** 2)) + 0.6 + 0.5 * Math.sin((Math.PI * j) / 1000) + 0.01 * noise));
+  });
+  const passes = [];
+  for (const [row, options] of [[slope, { cutoff: 0.05, filterOrder: 2, asymmetry: 50 }], [bumps, { cutoff: 0.02, filterOrder: 2 }]]) {
+    const run = async (solver) => (await (await pw.fitStep(pw.beads({ ...options, solver }), scans([row]))).transform(scans([row]))).X;
+    const [quick, right] = [await run("original"), await run("pcg")];
+    passes.push(quick.reduce((most, v, j) => Math.max(most, Math.abs(v - right[j])), 0) / Math.max(...row.map(Math.abs)));
+  }
+  const limits = [["README.md", "can add several times that"], ["docs/PORTING.md", "an answer that passes can still be off by more"], ["docs/library/preprocessing.md", "at times by several times that, also without a warning"], ["docs/library/library-data.json", "at times by several times that, also without a warning"]].filter(([name, words]) => !documents[name].includes(words) || /no spectrum that passed|stops with an error beyond that|off by more than about 0\.001/.test(documents[name])).map(([name]) => name);
+  check(`original lets answers pass that are off by ${passes.map((v) => v.toPrecision(2)).join(" and ")} of the height, and no document names a limit`, passes.every((v) => v > 1e-3 && v < 0.02) && !limits.length, limits.join(", "));
+
   const tall = [925800, 1022912, 1133832, 1252320, 1080612, 989613];
+  // The advice to divide counts by their height, followed to the letter: with the weights that the message names the peaks are those that pcg finds on the counts, to 0.005 of the height (BEADS rounds its penalties off at a fixed 0.001, which is more of a spectrum of height 1). With the defaults, or the weights of the counts, nothing is left of them, and nothing warns.
+  const high = bumps.map((v) => v * 10);
+  const height = Math.max(...high);
+  const fit = [0.04, 0.4, 0.32].map((v) => v * height);
+  const top = async (row, options) => {
+    const step = await pw.fitStep(pw.beads({ ...options, output: "denoised" }), scans([row]));
+    const out = (await step.transform(scans([row]))).X;
+    return { peak: Math.max(...out) / Math.max(...row), warnings: step.warnings.length };
+  };
+  const refusalOf = async (row, options) => top(row, options).then(() => "", (error) => error.message);
+  const named = (message, before) => message.slice(message.indexOf(before)).match(/0\.04, 0\.4(?:,| and) 0\.32/)?.[0].split(/,| and /).map(Number);
+  const messages = [
+    ["original", await refusalOf(high, { lambdas: fit }), "divide the spectra by their height"],
+    ["pcg", await refusalOf(tall, { solver: "pcg", cutoff: 0.45, lambdas: [4e4, 4e5, 3.2e5] }), "Divide the spectra by their height"],
+    ["fitStep", (await pw.fitStep(pw.beads(), scans([high]))).warnings[0] ?? "", "normalise the spectra before this step"],
+  ];
+  const wanted = await top(high, { solver: "pcg", lambdas: fit });
+  const flattened = await top(high.map((v) => v / height), {});
+  const wrong = [];
+  for (const [who, message, before] of messages) {
+    const lambdas = message.includes(before) ? named(message, before) : undefined;
+    const got = await top(high.map((v) => v / height), lambdas ? { lambdas } : {});
+    if (!lambdas || Math.abs(got.peak - wanted.peak) > 5e-3 || got.warnings) wrong.push(`${who}: peak ${got.peak} for ${wanted.peak}; ${message}`);
+  }
+  for (const name of ["README.md", "docs/library/preprocessing.md", "docs/library/library-data.json"]) if (!/divide the spectra by their height, with `?lambdas`? of (about )?\[?0\.04, 0\.4/.test(documents[name])) wrong.push(name);
+  check(`counts divided by their height as each message says: the highest peak is ${wanted.peak.toFixed(3)} of the height with pcg on the counts, and the same to 0.005 after the division (${flattened.peak.toFixed(3)} with the defaults, and ${flattened.warnings} warnings)`, !wrong.length && flattened.peak < 0.2 * wanted.peak && !flattened.warnings, wrong.join("\n         "));
+
   const few = (row, height) => pw.fitStep(pw.beads({ solver: "pcg", cutoff: 0.45, lambdas: [0.04, 0.4, 0.32].map((v) => v * height) }), scans([row])).then((step) => step.transform(scans([row]))).then(() => "", (error) => error.message);
   const [refusal, divided] = [await few(tall, 1e6), await few(tall.map((v) => v / 1e6), 1)];
-  const text = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
-  check("pcg refuses 6 variables near 1,000,000 counts, not divided by the height as it advises, and README.md says so", refusal.includes("Divide the spectra by their height") && !divided && text.includes("At that height a few spectra of 6 and of 15 variables were refused already"), `${refusal} | ${divided}`);
+  check("pcg refuses 6 variables near 1,000,000 counts, not divided by the height as it advises, and README.md says so", refusal.includes("Divide the spectra by their height") && !divided && documents["README.md"].includes("At that height a few spectra of 6 and of 15 variables were refused already"), `${refusal} | ${divided}`);
 }
 
 console.log("\nVSN\n");
@@ -829,7 +874,7 @@ for (const [what, run, code, id, words] of [
   ["asymmetry 2", () => pw.fitStep(pw.backgroundFit({ background: spiky[0], asymmetry: 2 }), pair), "INVALID_OPTION", "InvalidOption", "Asymmetry must be from 0 to 1; got 2."],
   ["backgroundFit on a gap", () => pw.fitStep(pw.backgroundFit({ background: [1, 2, 1, 3] }), gapped), "NON_FINITE", null, "a1, a2"],
   ["a background after a cut of the axis", () => pw.pipeline(pw.selectRange({ start: 1, end: 100 }), pw.backgroundFit({ background: spiky[0] }), pw.pls({ components: 1 })).fit(scans(spiky, { y: [1, 2] })), "INVALID_STEP", null, "The step before it changed the number of variables"],
-  ["the original solver of BEADS at order 2", async () => (await pw.fitStep(pw.beads({ filterOrder: 2 }), scans([longScan]))).transform(scans([longScan])), "TRANSFORM_FAILED", "BEADSConvergence", 'it runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: "pcg". On large counts it also helps to divide the spectra by their height. (row s0)'],
+  ["the original solver of BEADS at order 2", async () => (await pw.fitStep(pw.beads({ filterOrder: 2 }), scans([longScan]))).transform(scans([longScan])), "TRANSFORM_FAILED", "BEADSConvergence", 'it runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: "pcg". On large counts it also helps to divide the spectra by their height, with lambdas of about [0.04, 0.4, 0.32]: they are in the units of the spectra. (row s0)'],
   ["... in a pipeline", () => pw.pipeline(pw.beads({ filterOrder: 2 }), pw.pls({ components: 1 })).fit(scans([longScan, longScan.map((v) => 2 * v)], { y: [1, 2] })), "INVALID_STEP", null, 'Use solver: "pcg".'],
   ["BEADS on 4 variables", () => pw.fitStep(pw.beads(), scans([[1, 2, 3, 4]])), "FIT_FAILED", "TooFewFeatures", "BEADS needs at least 5 variables; there are 4."],
   ["a padding of two numbers", () => pw.fitStep(pw.beads({ padding: [1, 2] }), pair), "INVALID_OPTION", "InvalidPadding", "one whole number"],

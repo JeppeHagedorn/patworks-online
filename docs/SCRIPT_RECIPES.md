@@ -2188,7 +2188,7 @@ plot.line({ x: Array.from(axis), ys: [Array.from(X.subarray(0, p)), Array.from(c
 
 ## BEADS: the weights are in the units of the data
 
-`pw.beads` divides a spectrum into a smooth baseline, sharp peaks and noise. Its three weights (`lambdas`) are compared with the spectra themselves. The defaults suit peaks of a height of about 10; on a peak of 1 they take a part of it, and on counts they are far too small and background stays. About 0.04, 0.4 and 0.32 times the height of the spectra is a good start. `pw.fitStep(...).warnings` says when the first weight is too small; a pipeline does not. With `filterOrder: 2`, a very low `cutoff` or counts, take `solver: "pcg"`.
+`pw.beads` divides a spectrum into a smooth baseline, sharp peaks and noise. Its three weights (`lambdas`) are compared with the spectra themselves. The defaults suit peaks of a height of about 10; on a peak of 1 they take a part of it, and on counts they are far too small and background stays. About 0.04, 0.4 and 0.32 times the height of the spectra is a good start. `pw.fitStep(...).warnings` says when the first weight is too small; a pipeline does not. Nothing says when the weights are too large: if you divide the spectra by their height, take `[0.04, 0.4, 0.32]` too, not the defaults or the weights of the counts. With `filterOrder: 2`, a very low `cutoff` or counts, take `solver: "pcg"`.
 
 <!-- expect: weights 0\.4, 4, 3\.2: peak top 0\.842 of 1 -->
 <!-- expect: weights 0\.04, 0\.4, 0\.32: peak top 0\.950 of 1 -->
