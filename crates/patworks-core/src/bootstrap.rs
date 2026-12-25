@@ -32,13 +32,14 @@
 //! to refitting "to round-off"; this port refits every replicate.
 
 use crate::error::{Error, Result};
+use crate::layout::State;
 use crate::matrix::Mat;
 use crate::mt19937::Mt19937;
 use crate::pca::{Pca, Solver};
 use crate::pipeline::{FittedPreprocessing, Preprocessing};
 use crate::pls::Pls;
 use crate::specfun::{beta_inc_inv, gamma_inc, norm_ppf};
-use crate::supervised_pipeline::{Chain, ChainItem, FittedChain};
+use crate::supervised_pipeline::{Chain, ChainItem, FittedChain, Leading};
 use crate::svd::svd_econ;
 
 // ------------------------------------------------------------------ options
@@ -512,8 +513,9 @@ impl FittedModel {
 }
 
 /// Data shared by every fit: the spectra after the leading row-wise steps
-/// (fitted once: they learn nothing from other rows) and the rest of the
-/// chain, fitted on each replicate's rows.
+/// (fitted once: they learn nothing from other rows; of a chain, `state` has
+/// the columns there) and the rest of the chain, fitted on each replicate's
+/// rows.
 struct Context<'a> {
     template: &'a Template,
     x: Mat,
@@ -521,6 +523,7 @@ struct Context<'a> {
     /// fitBootstrapModel's rank cut is taken on the raw replicate.
     raw_cols: usize,
     axis: Option<Vec<f64>>,
+    state: State,
     rest: Rest,
 }
 
@@ -553,8 +556,7 @@ impl Context<'_> {
                 let g: Option<Vec<usize>> = groups
                     .as_ref()
                     .map(|g| rows.iter().map(|&r| g[r]).collect());
-                let (f, z) =
-                    chain.fit_transform_grouped(&x, &y, self.axis.as_deref(), g.as_deref())?;
+                let (f, z) = chain.fit_from(&x, Some(&y), g.as_deref(), self.state.clone())?;
                 (FittedRest::Chain(f), z)
             }
         };
@@ -1582,7 +1584,8 @@ pub fn run_latent_bootstrap(
 /// [`run_latent_bootstrap`] with the template's preprocessing given as a
 /// [`Chain`] (orthogonal filters, smoothers, band features, composites and
 /// plain steps; no selectors and no PCA),
-/// refitted in every replicate as PATworks refits the whole pipeline
+/// refitted in every replicate as PATworks refits the whole pipeline (leading
+/// steps that treat every row by itself are applied once: the same numbers)
 /// (`fitBootstrapModel`): each filter with the replicate's responses (PLS)
 /// and `groups`, one code per row of `x`, drawn with the rows (GLSW
 /// `Mode="grouped"` without `XExternal`). `template.preprocessing` must be
@@ -1720,14 +1723,25 @@ fn run_bootstrap(
         None
     };
 
-    // Leading row-wise steps once, the rest per fit (a chain: all of it per fit).
+    // Leading row-wise steps once, the rest per fit. Of a chain: only when
+    // they fit the spectra and the queries, else all of it per fit, whose
+    // error then says what failed.
     let split = if chain.is_some() {
         0
     } else {
         template.preprocessing.rowwise_prefix()
     };
+    let hoisted = chain.and_then(|(chain, _)| {
+        let mut leading = Leading::for_one();
+        let (x, state, rest) = leading.apply(chain, x, axis).ok()?;
+        let query = match &options.query_x {
+            Some(q) => Some(leading.apply_to(q, axis).filter(|q| q.cols == x.cols)?),
+            None => None,
+        };
+        Some((x, state, rest, query))
+    });
     let prefix = Preprocessing::new(template.preprocessing.steps[..split].to_vec());
-    let rest = match chain {
+    let mut rest = match chain {
         Some((chain, groups)) => Rest::Chain {
             chain: chain.clone(),
             groups: groups.map(<[usize]>::to_vec),
@@ -1736,8 +1750,8 @@ fn run_bootstrap(
             template.preprocessing.steps[split..].to_vec(),
         )),
     };
-    let (prefix_fit, x_prefixed) = prefix.fit_transform(x, axis)?;
-    let query_prefixed = match &options.query_x {
+    let (prefix_fit, mut x_prefixed) = prefix.fit_transform(x, axis)?;
+    let mut query_prefixed = match &options.query_x {
         Some(q) => {
             if q.cols != x.cols {
                 return Err(Error::new(
@@ -1752,11 +1766,20 @@ fn run_bootstrap(
         }
         None => None,
     };
+    let mut state = State::input(x_prefixed.cols, prefix_fit.axis.as_deref());
+    if let (Some((x, after, chain, query)), Rest::Chain { chain: whole, .. }) = (hoisted, &mut rest)
+    {
+        (x_prefixed, state, *whole) = (x, after, chain);
+        if query.is_some() {
+            query_prefixed = query;
+        }
+    }
     let context = Context {
         template,
         x: x_prefixed,
         raw_cols: x.cols,
         axis: prefix_fit.axis.clone(),
+        state,
         rest,
     };
 
@@ -2483,7 +2506,7 @@ mod tests {
         let steps = Preprocessing::from_json(&snv).unwrap();
         let template = Template { kind: Kind::Pls, preprocessing: steps.clone(), components: 1, scale: false };
         let mut query = x.select_rows(&[0, 1, 2]);
-        let context = Context { template: &template, x, raw_cols: p, axis: None, rest: Rest::Plain(steps) };
+        let context = Context { template: &template, x, raw_cols: p, axis: None, state: State::input(p, None), rest: Rest::Plain(steps) };
         let all: Vec<usize> = (0..n).collect();
         let (full, _) = context.fit(&all, Some(&y), 1, 1).unwrap();
         let summary = |query: &Mat| oob_and_jackknife_plus(&[], &y, &full, Some(query), 0.95);

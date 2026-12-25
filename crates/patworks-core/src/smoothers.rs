@@ -3101,6 +3101,17 @@ fn eisc_correct(state: &State, order: usize, x: &Mat) -> Result<(Mat, Vec<(f64, 
     Ok((z, parameters))
 }
 
+thread_local! {
+    static ROWS_SMOOTHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many spectra have gone through a step of this module so far (in this
+/// thread): what the checks count to see that a leading step is applied once
+/// per validation, not once per fold.
+pub fn rows_smoothed() -> usize {
+    ROWS_SMOOTHED.get()
+}
+
 impl FittedSmoother {
     fn check(&self, x: &Mat) -> Result<()> {
         require_finite(x)?;
@@ -3165,6 +3176,7 @@ impl FittedSmoother {
     /// (OPLEC's non-positive path lengths).
     pub fn transform_with_warnings(&self, x: &Mat) -> Result<(Mat, Vec<String>)> {
         self.check(x)?;
+        ROWS_SMOOTHED.set(ROWS_SMOOTHED.get().wrapping_add(x.rows));
         let mut warnings = Vec::new();
         let (n, p) = (x.rows, x.cols);
         let z = match &self.state {

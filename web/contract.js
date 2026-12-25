@@ -46,7 +46,7 @@
  * strongest of its branches' steps: it learns when one of them does.
  *
  * Only a step with learns "none" and without mixesRows may run once before
- * the folds of a cross-validation.
+ * the folds of a cross-validation (leadingSteps).
  */
 const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", rows: [], missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false };
 
@@ -282,6 +282,21 @@ const isCompound = (s) => s.item === "pca" || s.item === "composite";
 const shownName = (s) => (s.item === "pca" ? "pca()" : s.op === "ColumnTransformer" ? "columnTransformer()" : s.op === "FeatureUnion" ? "featureUnion()" : s.op);
 const onlyPlain = (s) => (isSmoother(s) ? s.op : s.as);
 const bare = (s) => s.as.replace(/^patworks\.(preprocessing|featureSelection)\./, "");
+
+/**
+ * How many of the first `steps` the routes that refit apply once to all rows
+ * instead of in every fold: those that treat every spectrum by itself and
+ * learn nothing from the others. Plain steps and smoothers only: a composite
+ * or a filter judges the rows it is fitted on. The variables stay as they
+ * are, or are cut by a plain selector where no later step holds spectra on
+ * the variables of the data. As the engine's own loops (SplitChain).
+ */
+export function leadingSteps(steps) {
+  const facts = steps.map(declared);
+  const held = facts.map((s) => s.nuisance.length > 0).lastIndexOf(true);
+  const learns = facts.findIndex((s, k) => s.learns !== "none" || s.mixesRows || !(s.output === "same" ? !isChained(s) || isSmoother(s) : s.output === "subset" && !isChained(s) && k > held));
+  return learns < 0 ? facts.length : learns;
+}
 
 // ------------------------------------------------------------------ models
 

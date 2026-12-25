@@ -13,10 +13,11 @@
 //! receives (after the steps before it) together with their responses, and
 //! keeps the variables it selects. In a cross-validation
 //! ([`cross_validate_chain`]) the leading row-wise steps are applied once to
-//! all rows, as in [`crate::pipeline`], and everything from the first step
-//! that learns from the data onwards (so every selector) is refitted on each
-//! training fold and only applied to its held-out rows: a selection never
-//! sees the rows it is scored on.
+//! all rows, as in [`crate::pipeline`] (baselines and smoothers that treat
+//! every spectrum by itself too: [`SplitChain`]), and everything from the
+//! first step that learns from the data onwards (so every selector) is
+//! refitted on each training fold and only applied to its held-out rows: a
+//! selection never sees the rows it is scored on.
 //!
 //! Departure: a selector that keeps no variable is an error
 //! (`patworks:featureSelection:NoFeaturesSelected`) when it is fitted;
@@ -40,7 +41,7 @@ use crate::json::Value;
 use crate::layout::{Layout, State};
 use crate::matrix::Mat;
 use crate::orthogonal::{filter_name, Filter, FittedFilter};
-use crate::pipeline::{remap_row, FittedPreprocessing, Preprocessing};
+use crate::pipeline::{check_axis, remap_row, FittedPreprocessing, Preprocessing};
 use crate::preprocess::Step;
 use crate::variable_selection::{
     validate_number, CarsSelector, McuveSelector, SpaSelector, Validator, SEED_RULES,
@@ -913,6 +914,24 @@ impl ChainItem {
         }
     }
 
+    /// This leading step (one of [`Chain::leading`]) applied to `input`, on
+    /// its own: what it gives and the columns after it. As inside
+    /// [`Chain::fit_from`], refusals included.
+    pub(crate) fn apply_once(&self, input: &Mat, state: &State) -> Result<(Mat, State)> {
+        match self {
+            ChainItem::Steps(p) => {
+                state.check_positions(&p.steps)?;
+                let (fitted, out) = p.fit_transform(input, state.layout.axis.as_deref())?;
+                Ok((out, state.after_steps(&fitted)))
+            }
+            // (It learns no response: is_rowwise.)
+            ChainItem::Smoother(s) => {
+                fit_smoother(s, input, None, state).map(|(_, out, after)| (out, after))
+            }
+            _ => unreachable!("Chain::leading gives plain steps and smoothers"),
+        }
+    }
+
     /// Whether the item itself reads the responses (a composite: see
     /// [`Chain::uses_responses`]).
     fn uses_responses(&self) -> bool {
@@ -936,7 +955,88 @@ impl ChainItem {
     }
 }
 
+/// A smoother fitted on `input`, its output there, and the columns after it.
+fn fit_smoother(
+    s: &crate::smoothers::Smoother,
+    input: &Mat,
+    y: Option<&[f64]>,
+    state: &State,
+) -> Result<(crate::smoothers::FittedSmoother, Mat, State)> {
+    state.check_background(s)?;
+    let fitted = s
+        .fit(input, y, state.layout.axis.as_deref())
+        .map_err(|e| state.background_was_cut(e))?;
+    let out = fitted.transform(input)?;
+    smoother_output_finite(&fitted, &out)?;
+    let after = match fitted.kept() {
+        // SIMCADerivative "crop": later filters' nuisance matrices are cut to
+        // the kept variables, as after a selector.
+        Some(positions) if positions.len() != input.cols => state.selected(&positions),
+        Some(_) => state.clone(),
+        None => state.computed(fitted.feature_names()),
+    };
+    Ok((fitted, out, after))
+}
+
 impl Chain {
+    /// The leading steps, one by one, that treat every spectrum by itself and
+    /// learn nothing from the others: what may be applied once to all rows
+    /// before a refit on some of them. Plain steps, and the smoothers that
+    /// keep the variables (SIMCADerivative and SpectralBandFeatures change
+    /// them and stay where they are).
+    pub(crate) fn leading(&self) -> Vec<ChainItem> {
+        use crate::smoothers::Smoother;
+        let mut out = Vec::new();
+        for item in &self.items {
+            match item {
+                ChainItem::Steps(p) => {
+                    let split = p.rowwise_prefix();
+                    out.extend(
+                        p.steps[..split]
+                            .iter()
+                            .map(|s| ChainItem::Steps(Preprocessing::new(vec![s.clone()]))),
+                    );
+                    if split < p.steps.len() {
+                        break;
+                    }
+                }
+                ChainItem::Smoother(s)
+                    if s.is_rowwise()
+                        && !matches!(
+                            s,
+                            Smoother::SimcaDerivative { .. }
+                                | Smoother::SpectralBandFeatures { .. }
+                        ) =>
+                {
+                    out.push(item.clone())
+                }
+                _ => break,
+            }
+        }
+        out
+    }
+
+    /// The chain without its first `count` steps ([`Chain::leading`]'s).
+    pub(crate) fn without_leading(&self, mut count: usize) -> Chain {
+        let mut items = Vec::new();
+        for item in &self.items {
+            match item {
+                ChainItem::Steps(p) => {
+                    let gone = count.min(p.steps.len());
+                    count -= gone;
+                    if gone < p.steps.len() {
+                        items.push(ChainItem::Steps(Preprocessing::new(
+                            p.steps[gone..].to_vec(),
+                        )));
+                    }
+                }
+                _ if count > 0 => count -= 1,
+                _ => items.push(item.clone()),
+            }
+        }
+        Chain { items }
+    }
+
     /// A JSON array of step objects. Steps that compute features (PCA,
     /// SpectralBandFeatures and the composites) leave outputs without a
     /// wavelength: a caller reads [`FittedChain::layout`], whose
@@ -1212,22 +1312,8 @@ impl Chain {
                     current = Some(out);
                 }
                 ChainItem::Smoother(s) => {
-                    state.check_background(s)?;
-                    let fitted = s
-                        .fit(input, y, state.layout.axis.as_deref())
-                        .map_err(|e| state.background_was_cut(e))?;
-                    let out = fitted.transform(input)?;
-                    smoother_output_finite(&fitted, &out)?;
-                    match fitted.kept() {
-                        // SIMCADerivative "crop": later filters' nuisance
-                        // matrices are cut to the kept variables, as after a
-                        // selector.
-                        Some(positions) if positions.len() != input.cols => {
-                            state = state.selected(&positions);
-                        }
-                        Some(_) => {}
-                        None => state = state.computed(fitted.feature_names()),
-                    }
+                    let (fitted, out, after) = fit_smoother(s, input, y, &state)?;
+                    state = after;
                     items.push(FittedItem::Smoother(fitted));
                     current = Some(out);
                 }
@@ -1460,9 +1546,99 @@ impl FittedChain {
     }
 }
 
+/// Leading row-by-row steps ([`Chain::leading`]) applied so far, one output
+/// per step: a chain that begins as the one before it reuses the longest
+/// common beginning.
+#[derive(Default)]
+pub(crate) struct Leading {
+    steps: Vec<ChainItem>,
+    outputs: Vec<(Mat, State)>,
+    /// For one chain alone: only the last output is kept.
+    once: bool,
+}
+
+impl Leading {
+    pub fn for_one() -> Leading {
+        Leading {
+            once: true,
+            ..Leading::default()
+        }
+    }
+
+    /// `other` after the steps applied last, or `None` when one fails there.
+    pub fn apply_to(&self, other: &Mat, axis: Option<&[f64]>) -> Option<Mat> {
+        let mut state = State::input(other.cols, axis);
+        let mut out: Option<Mat> = None;
+        for step in &self.steps {
+            let applied = step
+                .apply_once(out.as_ref().unwrap_or(other), &state)
+                .ok()?;
+            (out, state) = (Some(applied.0), applied.1);
+        }
+        Some(out.unwrap_or_else(|| other.clone()))
+    }
+
+    /// `x` after the leading steps of `chain`, the columns there, and the
+    /// rest of the chain.
+    ///
+    /// A plain step before any smoother that fails on a row is an error, as
+    /// it always was here. From the first smoother on, the first step that
+    /// fails and all after it stay in the rest: the refit that holds the row
+    /// then fails, and says so.
+    pub fn apply(
+        &mut self,
+        chain: &Chain,
+        x: &Mat,
+        axis: Option<&[f64]>,
+    ) -> Result<(Mat, State, Chain)> {
+        let leading = chain.leading();
+        let common = self
+            .steps
+            .iter()
+            .zip(&leading)
+            .take_while(|(a, b)| a == b)
+            .count();
+        self.steps.truncate(common);
+        self.outputs.truncate(common);
+        for step in &leading[common..] {
+            let start;
+            let (input, state) = match self.outputs.last() {
+                Some((m, s)) => (m, s),
+                None => {
+                    start = State::input(x.cols, axis);
+                    (x, &start)
+                }
+            };
+            match step.apply_once(input, state) {
+                Ok(output) => {
+                    self.steps.push(step.clone());
+                    if let (true, Some(before)) = (self.once, self.outputs.last_mut()) {
+                        before.0 = Mat::zeros(0, 0);
+                    }
+                    self.outputs.push(output);
+                }
+                Err(e) => {
+                    let plain = |s: &ChainItem| matches!(s, ChainItem::Steps(_));
+                    if plain(step) && self.steps.iter().all(plain) {
+                        return Err(e);
+                    }
+                    break;
+                }
+            }
+        }
+        let rest = chain.without_leading(self.steps.len());
+        let last = match self.once {
+            true => self.outputs.pop(),
+            false => self.outputs.last().cloned(),
+        };
+        let (x, state) = last.unwrap_or_else(|| (x.clone(), State::input(x.cols, axis)));
+        Ok((x, state, rest))
+    }
+}
+
 /// A chain to refit on many subsets of the same rows. Its leading row-by-row
-/// steps learn nothing from other rows: they are applied once to all rows,
-/// which gives the numbers of a refit on every subset.
+/// steps learn nothing from other rows: they are applied once to all rows
+/// ([`Leading`]), which gives the numbers of a refit on every subset.
 pub(crate) struct SplitChain {
     /// All rows after the leading steps.
     pub x: Mat,
@@ -1473,22 +1649,10 @@ pub(crate) struct SplitChain {
 
 impl SplitChain {
     pub fn new(chain: &Chain, x: &Mat, axis: Option<&[f64]>) -> Result<SplitChain> {
-        let mut rest = chain.clone();
-        let mut prefix = Preprocessing::default();
-        if let Some(ChainItem::Steps(first)) = rest.items.first_mut() {
-            let split = first.rowwise_prefix();
-            prefix = Preprocessing::new(first.steps[..split].to_vec());
-            first.steps.drain(..split);
-            if first.steps.is_empty() {
-                rest.items.remove(0);
-            }
-        }
-        let (fitted, prefixed) = prefix.fit_transform(x, axis)?;
-        Ok(SplitChain {
-            x: prefixed,
-            rest,
-            state: State::input(x.cols, axis).after_steps(&fitted),
-        })
+        // (The axis is checked whether or not a step reads it.)
+        check_axis(x, axis)?;
+        let (x, state, rest) = Leading::for_one().apply(chain, x, axis)?;
+        Ok(SplitChain { x, rest, state })
     }
 
     /// The rest fitted on the rows `rows`, and these rows after it. `y` and

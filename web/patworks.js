@@ -29,7 +29,7 @@ import { freeName, nameAndUnit, readSpectraCsv, readReferenceTable, readTime } f
 import { ORDERS, amountOf, entriesTogether, entryLabel, entryText, isMissing, joined, orderOf, sampleTable, stackTables, withColumns, withoutColumns } from "./sample-table.js";
 import { readJcamp, LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { readSpc, viewOf, LIMITS as SPC_LIMITS } from "./spc.js";
-import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, planOf, stepName, walkSteps } from "./contract.js";
+import { PIPELINE_MODELS, REGRESSION_MODELS, branchesOf, canonicalStep, declared, leadingSteps, planOf, stepName, walkSteps } from "./contract.js";
 import * as core from "./fit-core.js"; // the fit, its folds and its predictions, shared with the page's worker
 
 export const API_VERSION = 1;
@@ -3652,6 +3652,132 @@ function* foldDesign(foldIds) {
   }
 }
 
+// ---- leading row-wise steps, once
+// A step that treats every spectrum by itself gives a row the same digits in
+// every fold. So what refits applies the leading ones (leadingSteps in
+// contract.js) once to all its rows and refits the rest. When a leading step
+// fails on a row they all stay in the folds, and a fold that fails without them
+// runs again with them: what fails, and in which words, is as without this.
+
+/** What runs now and asks for the same rows again and again (searching): { dataset }, the outermost first. */
+const searches = [];
+/** The leading steps applied last during a search: { key, ids, axis, X, after }, the rows as they were then and `after` them, null when a step fails. One at a time, as it holds the spectra twice. */
+let applied = null;
+
+/** `run`, a search or a permutation test over rows of `dataset`: spectra after leading steps are kept until it ends. */
+async function searching(dataset, run) {
+  const search = { dataset };
+  if (dataset instanceof Dataset) searches.push(search);
+  try {
+    return await run();
+  } finally {
+    const at = searches.indexOf(search);
+    if (at >= 0) searches.splice(at, 1);
+    if (!searches.length) applied = null;
+  }
+}
+
+/** Whether two Float64Arrays hold the same bits. */
+function sameBits(a, b) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  const [p, q] = [a, b].map((v) => new Uint32Array(v.buffer, v.byteOffset, 2 * v.length));
+  return p.every((v, i) => v === q[i]);
+}
+
+/** Where the rows of `part` stand in `whole`: by id, with the same spectra to the bit and the same axis; else null. */
+function rowsWithin(whole, part) {
+  if (!sameBits(whole.axis, part.axis)) return null;
+  const { cols } = part;
+  const at = new Map(whole.ids.map((id, i) => [id, i]));
+  const rows = part.ids.map((id) => at.get(id) ?? -1);
+  if (whole.X === part.X && rows.every((row, i) => row === i)) return rows;
+  return rows.every((row, i) => row >= 0 && sameBits(whole.X.subarray(row * cols, (row + 1) * cols), part.X.subarray(i * cols, (i + 1) * cols))) ? rows : null;
+}
+
+/** Leading steps as text, by which their result is found again. */
+const leadKey = (steps) => engineSteps(steps.slice(0, leadingSteps(steps)));
+
+/** `steps` applied to every row of `dataset`, or null when one fails: { X, axis }. */
+function afterLeading(steps, dataset) {
+  try {
+    const { X, axis, handle } = fitPreprocessing(steps, dataset, "none");
+    handle.free();
+    return X.every(Number.isFinite) ? { X, axis: Float64Array.from(axis) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The rows of `dataset` after the leading row-wise ones of `steps`, and the
+ * steps that are left: { steps, dataset }, or null when there is none or one
+ * of them fails. During a search they are applied to all rows of the
+ * outermost one that has these rows, and found again for the next candidate,
+ * shuffle or outer fold.
+ */
+function leadingApplied(steps, dataset) {
+  const count = leadingSteps(steps);
+  if (!count) return null;
+  const key = leadKey(steps);
+  let from = [...searches.map((search) => search.dataset), dataset];
+  if (applied?.key === key && rowsWithin(applied, dataset)) from = applied.after ? [applied] : applied.ids.length > dataset.rows ? [dataset] : [];
+  for (const whole of from) {
+    const rows = rowsWithin(whole, dataset);
+    if (!rows) continue;
+    let known = whole;
+    if (known !== applied) {
+      known = { key, ids: whole.ids, axis: whole.axis, X: whole.X, after: afterLeading(steps.slice(0, count), whole) };
+      // (Copies: a search function of the caller's may change the spectra it is given.)
+      if (searches.length) applied = known = { ...known, ids: whole.ids.slice(), axis: whole.axis.slice(), X: whole.X.slice() };
+    }
+    if (!known.after) continue;
+    const { X, axis } = known.after;
+    const p = axis.length;
+    let own = X;
+    if (rows.length !== known.ids.length || rows.some((row, i) => row !== i)) {
+      own = new Float64Array(rows.length * p);
+      rows.forEach((row, i) => own.set(X.subarray(row * p, (row + 1) * p), i * p));
+    }
+    return { steps: steps.slice(count), dataset: new Dataset({ ...dataset, X: own, axis }) };
+  }
+  return null;
+}
+
+/** run(steps, dataset), without the leading row-wise steps where they can be applied first. */
+function withLeadingApplied(steps, dataset, run) {
+  const first = leadingApplied(steps, dataset);
+  if (first) {
+    try {
+      return run(first.steps, first.dataset);
+    } catch {
+      // Said by the run with all steps.
+    }
+  }
+  return run(steps, dataset);
+}
+
+/** leadingApplied for a template: { template, dataset }, or null. Of an ensemble the steps that all members begin with. A template with a fit() of its own says how it goes on without them (withSteps), or keeps them. */
+function templateAfterLeading(template, dataset) {
+  if (template instanceof EnsembleTemplate) {
+    if (template.members.some((m) => Object.hasOwn(m, "fit"))) return null;
+    const lists = template.members.map((m) => m.steps.slice(0, -1));
+    let count = lists.map(leadingSteps).reduce((a, b) => Math.min(a, b));
+    while (count && new Set(lists.map((list) => engineSteps(list.slice(0, count)))).size > 1) count--;
+    const first = count ? leadingApplied(lists[0].slice(0, count), dataset) : null;
+    if (!first) return null;
+    const members = template.members.map((m) => templateOf(m.steps.slice(count), m.steps[m.steps.length - 1]));
+    return { template: new EnsembleTemplate(Object.freeze(members), template.options), dataset: first.dataset };
+  }
+  const last = template.steps[template.steps.length - 1];
+  const own = Object.hasOwn(template, "fit");
+  if (own && !template.withSteps) return null;
+  const first = leadingApplied(template.steps.slice(0, -1), dataset);
+  if (!first) return null;
+  const steps = [...first.steps, last];
+  return { template: own ? template.withSteps(steps) : templateOf(steps, last), dataset: first.dataset };
+}
+
 /**
  * One fold of refitFolds, prepared once: fit(count) gives a model whose
  * predict() takes the held-out rows. A template is fitted whole. For
@@ -3707,7 +3833,8 @@ function prepareFold(template, trainSet, testSet, labelPath) {
  * The one loop that refits in JavaScript: `template` fitted on the training
  * rows of every fold of `design` ({ trainIndices, testIndices } each), its
  * held-out rows predicted, and onFold(predictions, testIndices, k) called.
- * dataset.take alone cuts rows, so what a row carries stays with it.
+ * dataset.take alone cuts rows, so what a row carries stays with it. The
+ * leading row-wise steps are applied once (templateAfterLeading).
  *
  * onError(error, stage, k) gets what fails in the "fit" or the "predict"
  * stage: it throws what the route says of it (the default: the error as it
@@ -3726,15 +3853,13 @@ function prepareFold(template, trainSet, testSet, labelPath) {
  * and the warnings of its predictions.
  */
 async function refitFolds(template, dataset, design, onFold, onError = rethrow, labelPath = null, em = null) {
-  let k = -1;
-  for (const { trainIndices, testIndices } of design) {
-    k++;
+  const refit = async (from, k, { trainIndices, testIndices }, onFold, onError) => {
     let fold;
     try {
-      fold = prepareFold(template, dataset.take(trainIndices), dataset.take(testIndices), labelPath);
+      fold = prepareFold(from.template, from.dataset.take(trainIndices), from.dataset.take(testIndices), labelPath);
     } catch (error) {
       onError(error, "fit", k);
-      continue;
+      return;
     }
     try {
       for (const count of labelPath ? labelPath.counts(k) : [undefined]) {
@@ -3743,7 +3868,7 @@ async function refitFolds(template, dataset, design, onFold, onError = rethrow, 
         try {
           labelPath?.tooMany(fold, k, count);
           fitted = await fold.fit(count);
-          em?.add(fitted.model, k);
+          em?.add(fitted.model, k, template.steps?.length);
           predictions = await fitted.predict();
           em?.predicted(predictions.warnings, k);
         } catch (error) {
@@ -3757,6 +3882,19 @@ async function refitFolds(template, dataset, design, onFold, onError = rethrow, 
     } finally {
       fold.dispose();
     }
+  };
+  const first = templateAfterLeading(template, dataset);
+  let k = -1;
+  for (const split of design) {
+    k++;
+    let held = first && [];
+    try {
+      if (first) await refit(first, k, split, (...given) => held.push(given), rethrow);
+    } catch {
+      held = null; // What failed is said by the fold with all steps.
+    }
+    if (held) for (const given of held) await onFold(...given);
+    else await refit({ template, dataset }, k, split, onFold, onError);
   }
 }
 const rethrow = (error) => {
@@ -3897,8 +4035,10 @@ export function crossValidate(...args) {
     const components = last.components ?? 1;
     let out;
     try {
-      const chained = plan.loop === "engine-chain";
-      out = core.crossValidateRegression(chained ? chainCrossValidation(dataset, steps) : engine.crossValidateModel, chained ? null : engineSteps(steps), last, dataset, foldIds);
+      const run = (steps, dataset) => core.crossValidateRegression(chainCrossValidation(dataset, steps), null, last, dataset, foldIds);
+      // (The engine applies leading row-wise steps once per call: only calls that repeat share them here.)
+      if (plan.loop !== "engine-chain") out = core.crossValidateRegression(engine.crossValidateModel, engineSteps(steps), last, dataset, foldIds);
+      else out = searches.length ? withLeadingApplied(steps, dataset, run) : run(steps, dataset);
     } catch (error) {
       const message = error?.message ?? String(error);
       if (STEP_ERROR.test(message)) throw preprocessError(error, dataset);
@@ -9464,8 +9604,9 @@ const GRID_SEARCH_OPTIONS = [...SPLIT_KEYS, "scoring", "direction", "aggregation
  * dataset's groups for selectors with a groupField. As crossValidate.
  */
 function chainPredictions(template, dataset, plan, y) {
-  const last = template.steps[template.steps.length - 1];
-  const steps = template.steps.slice(0, -1);
+  return withLeadingApplied(template.steps.slice(0, -1), dataset, (steps, rows) => chainPredictionsOf(steps, template.steps[template.steps.length - 1], rows, plan, y));
+}
+function chainPredictionsOf(steps, last, dataset, plan, y) {
   const components = last.components ?? 1;
   const out = chainCrossValidation(dataset, steps)(
     null, MODELS[last.op].engine, dataset.X, y, dataset.rows, dataset.cols, Float64Array.from(dataset.axis), plan.foldIds, components, last.fitIntercept ?? true, last.scale,
@@ -9562,6 +9703,12 @@ function searchGrid(route, args) {
         outcomes[k].error = asPatworksError(error, "FACTORY_FAILED");
       }
     }
+    // Candidates that begin with the same row-wise steps follow each other: those steps then run once for all of them.
+    for (const list of [chained, refitted]) {
+      const keys = new Map(list.map((k) => [k, templates[k].steps ? leadKey(templates[k].steps.slice(0, -1)) : ""]));
+      const order = [...new Set(keys.values())];
+      list.sort((a, b) => order.indexOf(keys.get(a)) - order.indexOf(keys.get(b)) || a - b);
+    }
     const warnings = leakWarnings(dataset, plan, templates);
     let numCrossValidations = 0;
     if (built.length) {
@@ -9599,7 +9746,6 @@ function searchGrid(route, args) {
         const em = emLog(plan.numFolds);
         const predictions = await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan), em);
         if (!o.allowNonconvergedEM) em.requireConvergence();
-        warnings.push(...em.warnings.map((text) => `Candidate ${k}: ${text}`));
         Object.assign(outcomes[k], { predictions, em });
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "CV_FAILED");
@@ -9607,6 +9753,7 @@ function searchGrid(route, args) {
       numCrossValidations += 1;
       await report(onProgress, { stage: "cross-validation", done: total - refitted.length + j + 1, total });
     }
+    outcomes.forEach(({ em }, k) => em && warnings.push(...em.warnings.map((text) => `Candidate ${k}: ${text}`)));
 
     const scores = new Float64Array(total).fill(NaN);
     const results = [];
@@ -9677,7 +9824,7 @@ function searchGrid(route, args) {
       warnings,
     };
   };
-  return viaCopies(run, this, args);
+  return viaCopies((...given) => searching(given[2], () => run(...given)), this, args);
 }
 
 const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", "innerSeed", "scoring", "aggregation", "weights", "sampleWeights", "onProgress"];
@@ -9720,6 +9867,9 @@ const NESTED_OPTIONS = [...SPLIT_KEYS, "inner", "innerSplits", "numInnerFolds", 
  */
 export async function nestedValidate(search, dataset, options = {}) {
   [dataset, options] = stable([dataset, options]); // read again after an await
+  return searching(dataset, () => nestedFolds(search, dataset, options));
+}
+async function nestedFolds(search, dataset, options) {
   const o = oneWeightsOption(workflowOptions("nestedValidate", options, NESTED_OPTIONS));
   if (typeof search !== "function") {
     throw new PatworksError("INVALID_OPTION", "nestedValidate needs a search: (train, inner, context) => pw.gridSearch(factory, grid, train, inner).");
@@ -9890,7 +10040,8 @@ const PERMUTATION_OPTIONS = ["numPermutations", "direction", "seed", "exchangeab
  * on every training fold of every shuffle, as crossValidate does. Its
  * cross-validation's warnings (grouped data split row-wise) are returned.
  * A template ending with a wave-7 regressor, or a predictionEnsemble(), is
- * refitted on every fold of every shuffle (preprocessing included).
+ * refitted on every fold of every shuffle (preprocessing included). Leading
+ * row-wise steps are applied once in all of these.
  */
 export function permutationTest(...args) {
   const run = async (workflow, dataset, options = {}) => {
@@ -10069,7 +10220,7 @@ export function permutationTest(...args) {
       runner?.free();
     }
   };
-  return viaCopies(run, this, args);
+  return viaCopies((...given) => searching(given[1], () => run(...given)), this, args);
 }
 
 /**
@@ -11576,7 +11727,7 @@ export function plsPathSearch(...args) {
       atUpperComponentLimit: chosen.components === Math.max(...components),
     };
   };
-  return viaCopies(run, this, args);
+  return viaCopies((...given) => searching(given[2], () => run(...given)), this, args);
 }
 
 // ------------------------------------------------------------ split conformal
@@ -13098,7 +13249,7 @@ export function plsdaPathSearch(...args) {
       bestEstimator,
     };
   };
-  return viaCopies(run, this, args);
+  return viaCopies((...given) => searching(given[2], () => run(...given)), this, args);
 }
 
 const METRIC_OPTIONS = ["weights", "classOrder"];
@@ -18231,7 +18382,7 @@ async function refitCrossValidate(template, dataset, options, how) {
 /**
  * permutationTest's statistic for a template of this section: the
  * cross-validated score with the options in `o.cv`, every fold refitted on
- * the shuffled responses (no preprocessing is shared between shuffles).
+ * the shuffled responses (leading row-wise steps are shared, see searching).
  */
 function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   const cv = workflowOptions("permutationTest's cv", o.cv, [...SPLIT_KEYS, "scoring", "aggregation", "weights"]);
@@ -18970,17 +19121,18 @@ const EM_MODELS = { pls1: "patworks.regression.PLS", plsda: "patworks.classifica
  * The imputing models of a fitted pipeline (PATworks' emConvergenceReport; one
  * at most, its last step): `row` for a report, and warning(place), a list with
  * PATworks' warning when the imputation stopped at its limit in the fit `place`
- * names. [] for any other fitted model.
+ * names. [] for any other fitted model. `count`: how many steps the pipeline
+ * has, for one fitted after its leading steps (refitFolds).
  */
-function emStages(fitted, model = fitted.model) {
+function emStages(fitted, model = fitted.model, count = fitted.steps?.length) {
   const handle = fitted.imputation && gappedModels.get(model);
   if (!handle) return [];
   const { steps, imputation } = fitted;
   const last = { ...MISSING_FIT, ...steps[steps.length - 1] };
-  const location = steps.length > 1 ? `Pipeline step ${steps.length}` : "";
+  const location = count > 1 ? `Pipeline step ${count}` : "";
   const { converged, terminationReason, numIterations, lastRelativeChange, numMissing, maxAbsImputed, maxAbsObserved } = imputation;
   const row = {
-    stage: steps.length,
+    stage: count,
     location,
     model: EM_MODELS[last.op],
     numComponents: last.components,
@@ -19007,8 +19159,8 @@ function emLog(numFolds) {
   const warnings = [];
   return {
     warnings,
-    add(fitted, k) {
-      for (const { row, warning } of emStages(fitted ?? {})) {
+    add(fitted, k, count) {
+      for (const { row, warning } of emStages(fitted ?? {}, undefined, count)) {
         emConvergence.push({ fold: k, ...row });
         emConverged[k] &&= row.converged;
         warnings.push(...warning(`cross-validation fold ${k + 1} of ${numFolds}`));
