@@ -1,34 +1,8 @@
 {
  "note": "Entries of docs/library/ without their advice, options and example. Whoever writes one takes its line out of missing; the last one deletes this file. first is the list as it began, wave 11, with the two methods that were ported while it was written, and does not change: missing never holds another name.",
  "missing": {
-  "data": [
-   "Curation",
-   "SpectralData",
-   "load+loadStudy",
-   "subtractReference",
-   "XAxisInterpolator",
-   "readJCAMP",
-   "readSPC",
-   "FeatureSchema",
-   "importSpectra",
-   "readMRSpectra",
-   "readOPUS",
-   "readTable",
-   "fromCSV",
-   "withReferences",
-   "withClasses",
-   "stack"
-  ],
-  "diagnostics": [
-   "PCA",
-   "spectralDistance",
-   "DModX",
-   "HotellingT2",
-   "QResiduals",
-   "scoreEllipse",
-   "latentDiagnostics",
-   "kernelTwoSampleTest"
-  ],
+  "data": [],
+  "diagnostics": [],
   "model-selection": [
    "crossValidate",
    "makeSplits",
@@ -93,31 +67,7 @@
    "KNN classification",
    "PLSDA"
   ],
-  "validation": [
-   "bootstrapPCA",
-   "bootstrapPLS",
-   "imputedCrossValidate",
-   "nestedValidate",
-   "assessSpectralPrecision",
-   "challengeModel",
-   "compareChallenges",
-   "propagateSpectralUncertainty",
-   "writeValidationReport",
-   "accuracy",
-   "classificationReport",
-   "detectionPerformance",
-   "evaluate+rmse",
-   "matthewsCorrelation",
-   "pairedClassifierComparison",
-   "pairedModelComparison",
-   "randomizationTest",
-   "regressionStatistics",
-   "rpd",
-   "summarizeWorkflow",
-   "fitNetAnalyteSignal",
-   "recipe",
-   "openRecipe"
-  ],
+  "validation": [],
   "monitoring": [
   ],
   "studies": [
