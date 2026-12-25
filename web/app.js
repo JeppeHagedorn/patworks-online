@@ -7853,6 +7853,7 @@ function attachDiagnostics() {
 
 let stages = null;
 let stagesLoading = null;
+let used = {}; // what the line about a file says, and the stages whose cards were used in one page since
 /** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
 function bringUp(target) {
   const element = typeof target === "string" ? $(target) : target;
@@ -7862,6 +7863,12 @@ function bringUp(target) {
 /** The page in stages, for an address that names one: its part of the page is loaded with the first. The view chosen with a button is the one the page opens in next time (boot.js). */
 function bindStages() {
   const view = document.documentElement.dataset;
+  // (Before what is pressed can write another line. Here, as stages.js is not loaded in one page.)
+  addEventListener("click", ({ target }) => {
+    const said = $("file-status").textContent;
+    if (used.said !== said) used = { said, stages: new Set() };
+    if (view.view !== "stages") target.closest("[data-stages]")?.dataset.stages.split(" ").forEach((id) => used.stages.add(id));
+  }, true);
   for (const name of ["stages", "page"]) {
     $(`view-${name}`).addEventListener("click", () => {
       try {
@@ -7869,15 +7876,15 @@ function bindStages() {
       } catch {
         // Storage is full or refused: the choice lasts for this visit.
       }
-      if (name === "stages") load(); // (the address may name one already, if it could not load before)
+      if (name === "stages") load(true); // (the address may name one already, if it could not load before)
     });
   }
   const named = () => location.hash.startsWith("#stage=");
-  const load = () => {
+  const load = (late) => {
     if (stages || stagesLoading || !(named() || view.view === "stages")) return;
     stagesLoading = import("./stages.js")
       .then(({ attachStages }) => {
-        stages = attachStages(stagesHost());
+        stages = attachStages(stagesHost(), late);
         onBusy(stages.refresh);
       })
       .catch((error) => {
@@ -7890,9 +7897,9 @@ function bindStages() {
   };
   addEventListener("popstate", () => {
     followAddress();
-    load();
+    load(true);
   });
-  addEventListener("hashchange", load);
+  addEventListener("hashchange", () => load(true));
   load();
 }
 let lockSeen = []; // the log, and the lock in it (a log can have thousands of entries)
@@ -7948,6 +7955,7 @@ function stagesHost() {
   return {
     classes: () => Boolean(result) && classMode(),
     facts: stageFacts,
+    used: () => (used.said === $("file-status").textContent ? used.stages : []),
     /** Open or close the Calibration and test card; whether it was not so already. */
     showSplit: (open) => {
       const changes = $("split-card").hidden === open;

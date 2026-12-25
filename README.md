@@ -118,7 +118,9 @@ page* goes back. Nothing is fitted again and nothing is lost by it.
   page it does not, whichever view it was written in.
 - What became of a file or a press is said over the page, just above the bar, until the
   next stage or its Close (×). If it names a stage it stays until that one has been on
-  screen, also when the way there leads through others.
+  screen, also when the way there leads through others. Using its card in one page
+  counts as that, and *See the proposal* puts it away, as it would lie over *Apply this
+  split*.
 
 A new card needs the names of its stages in `data-stages` in `index.html`;
 `tools/check_stages.mjs` fails without them. Which view a page opens in for the

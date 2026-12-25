@@ -355,7 +355,10 @@ export function attachSplitCard(host) {
   }
 
   $("split-preview").addEventListener("click", preview);
-  $("split-see").addEventListener("click", () => host.bringUp($("split-proposal")));
+  $("split-see").addEventListener("click", () => {
+    delete document.documentElement.dataset.message; // (in stages: the line that sent the person here would lie over Apply)
+    host.bringUp($("split-proposal"));
+  });
   $("split-apply").addEventListener("click", () => {
     if (!proposal) return;
     const { def, file } = proposal;

@@ -1101,6 +1101,87 @@ section("a message, and the red words of a split", async () => {
   await page.context().close();
 });
 
+section("a message from one page whose advice was followed, or that sends nowhere", async () => {
+  const said = (page) => page.evaluate(() => ("message" in document.documentElement.dataset ? document.getElementById("file-status").textContent : null));
+  const to = async (page, view, stage) => {
+    await page.tap(`#view-${view}`);
+    await at(page, stage);
+    await page.waitForFunction(() => Boolean(document.getElementById("stage-title"))); // (loaded with the first)
+    await page.waitForTimeout(200);
+  };
+  const lines = readFileSync(join(root, "tools/fixtures/saved/made-up.csv"), "utf8").trim().split("\n").map((line) => line.split(","));
+  for (const line of lines.slice(1)) line[18] = "";
+  const gaps = lines.map((line) => line.join(",")).join("\n");
+  for (const size of SIZES) {
+    for (const seen of [false, true]) {
+      const page = await opened("/?lv=4", size);
+      const name = `${size.width} x ${size.height}, ${seen ? "back from" : "before the first visit to"} the stages`;
+      if (seen) for (const [view, stage] of [["stages", "data"], ["page", null]]) await to(page, view, stage);
+      const offer = async (file) => {
+        await page.setInputFiles("#analysis-open", { name: file, mimeType: "application/json", buffer: readFileSync(join(root, "tools/fixtures/saved/v4-split-blind.json")) });
+        await page.waitForFunction((which) => document.getElementById("file-status").textContent.startsWith(which) && document.getElementById("split-apply")?.hidden === false, file, { timeout: 30000 });
+      };
+      // The split it offers is put to use in one page.
+      await offer("a.json");
+      await page.check("#split-replace");
+      await applySplitCard(page, { blind: true });
+      const [shown, kept] = await page.evaluate(() => [document.getElementById("file-status").textContent, Boolean(globalThis.patworksPage.split().split)]);
+      await to(page, "stages", "data");
+      check(`${name}: a split applied in one page, as the message there asked for: it does not come over the stages`, [/now offers that split/.test(shown), kept, await said(page)], [true, true, null]);
+      await to(page, "page", null);
+      // Gaps, filled long ago.
+      await page.setInputFiles("#spectra-open", { name: "hole.csv", mimeType: "text/csv", buffer: Buffer.from(gaps) });
+      await page.click("#ask-yes");
+      await page.waitForFunction(() => /^Opened hole/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 60000 });
+      await to(page, "stages", "data");
+      check("... nor what was said of the gaps of a file", [/has no value in any spectrum; exclude that range/.test(await page.textContent("#file-status")), await said(page)], [true, null]);
+      await page.context().close();
+    }
+    // The first visit to the stages, with the advice still to follow. (Blind, so that no warning stands before the button.)
+    const page = await opened("/?lv=4&blind=1", size);
+    await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
+    await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent) && document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+    await to(page, "stages", "data");
+    const offered = await said(page);
+    await page.evaluate(() => (location.hash = "stage=splits"));
+    await at(page, "splits");
+    const there = await said(page);
+    await page.tap("#split-see");
+    await page.waitForTimeout(200);
+    const free = await page.evaluate(() => {
+      const [button, plot] = ["split-apply", "split-plot"].map((id) => document.getElementById(id).getBoundingClientRect());
+      return [[button.x + 20, button.y + 4], [button.x + 20, button.bottom - 4], [plot.x + 5, plot.y + 5], [plot.x + 5, plot.bottom - 5]].map(([x, y]) => document.elementFromPoint(x, y)?.id);
+    });
+    check(`${size.width} x ${size.height}: not followed yet, it comes with the first visit and is there in Splits; See the proposal shows the picture and the button that it speaks of, both whole and under nothing`, [/Calibration and test in stage 3 Splits now offers/.test(offered), there === offered, free], [true, true, ["split-apply", "split-apply", "split-plot", "split-plot"]]);
+    await page.context().close();
+  }
+});
+
+section("a reason stays as it was typed", async () => {
+  const REASON = "odd one, see under Batches 7";
+  const page = await opened("/?lv=4");
+  await page.evaluate((reason) => {
+    document.getElementById("exclude-id").value = "C3";
+    document.getElementById("exclude-id-reason").value = reason;
+    document.getElementById("exclude-id-button").click();
+  }, REASON);
+  await page.waitForFunction(() => document.querySelector("#curation-list .curation-reason"), null, { timeout: 30000 });
+  await idle(page);
+  await page.click("#curation-list .row-id");
+  const typed = () => page.evaluate((reason) => ["curation-list", "selection-text", "curation-log"].map((id) => document.getElementById(id).textContent.includes(`“${reason}”`)), REASON);
+  const before = await typed();
+  await page.tap("#view-stages");
+  await at(page, "data");
+  await page.waitForFunction(() => Boolean(document.getElementById("stage-title")));
+  const inStages = await typed();
+  const other = REASON.replace("Batches", "Batches in stage 3 Splits");
+  await page.evaluate((text) => (document.querySelector("#curation-list .curation-reason").firstChild.data = `“${text}”`), other);
+  await page.tap("#view-page");
+  await at(page, null);
+  check("words like those of a place, in the list of exclusions, the selection and the log: the same in the other view, and in one page again", [before, inStages, await page.textContent("#curation-list .curation-reason")], [[true, true, true], [true, true, true], `“${other}”`]);
+  await page.context().close();
+});
+
 section("a page made out of date by another tab", async () => {
   for (const stage of [null, "model"]) await outOfDate(stage);
 });
