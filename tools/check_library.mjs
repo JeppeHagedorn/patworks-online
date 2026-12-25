@@ -387,6 +387,7 @@ function wordFaults({ name, code, fields, file }) {
   if (/(?<![.\w$])data(?![\w$])(?!\s*:)|\?\s*data\b/.test(text)) faults.push("it uses `data`, the study with its test rows; use cal, or fresh for the test spectra");
   if (/\brole\s*\(/.test(text)) faults.push("it asks for the rows of a role; use cal, or fresh for the test spectra");
   for (const word of ["files", "import", "fetch"]) if (new RegExp(`(?<![.\\w$])${word}\\b`).test(text)) faults.push(`it uses \`${word}\`: an example needs no file and no network`);
+  if (/(?<!folds )on screen/.test(code)) faults.push("it speaks of the model on screen: it can get another one, or built-in data, and the lines before it say which; say the model");
   // Whole batches left out are always fair; any other design must be the one on screen.
   const whole = /method: "groups"/.test(code) && !/method: "(?!groups")/.test(code);
   if (new RegExp(`\\bpw\\.(?:${FOLDED})\\(`).test(text) && !/(?<![.\w$])folds(?![\w$:])/.test(text) && !whole && fields.Stage !== "splits") faults.push("it cross-validates with folds of its own, which can split a batch; use `folds`, the design on screen");
@@ -618,7 +619,7 @@ const ON_BEER = {
   nestedValidate: ["best of 32 settings: RMSECV 0.7078 with derivative, components 6", "on samples it did not use: RMSECV 0.7540"],
   imputedCrossValidate: ["nothing missing: RMSECV 1.1864; the samples without a gap 1.3273", "filled with interpolate: RMSECV 1.6670; the samples without a gap 1.6758", "without that stretch in any sample: RMSECV 2.3648"],
   challengeModel: ["shift: downwards passes to -0.2, fails at -0.4; upwards passes to 0.2, fails at 0.4; at 0.8: 20 of 20 predictions too far off, 18 of them without an alarm; undisturbed, 4 of 20 raise one"],
-  compareChallenges: ["RMSEP as measured: without preprocessing 0.8114, as on screen 0.9272", "without preprocessing is disqualified"],
+  compareChallenges: ["RMSEP as measured: without preprocessing 0.8114, with it 0.9272", "without preprocessing is disqualified"],
   propagateSpectralUncertainty: ["predictions scatter by 0.3634: noise 0.0126, shift 0.3276, baseline 0.1609, gain 0.0000; RMSECV 1.1864"],
   pairedModelComparison: ["with a derivative: RMSECV 0.9310 instead of 1.1864; difference -0.2554, between -0.4344 and -0.1461"],
   pairedClassifierComparison: ["only PLS-DA right: 5; only k-NN right: 6; both 14, none 15 of 40 samples"],
@@ -2979,6 +2980,7 @@ const planted = {
   "built files that are older than a source": async () => staleFaults(await build({ ...sources, studies: sources.studies.replace("MCR-ALS", "MCR") }, ctx), committed),
   "too many words for the drawer": async () => (await building("removeCosmicRays", "- Not when: ", `- Not when: ${"One more word. ".repeat(20)}`)).entries.flatMap(lengthFaults),
   "a line of code too long for the drawer": async () => wordFaults(await entryFrom("estimateDetectorNoise", 'const about = { name: "made up", axis', `const about = { name: "${"made up ".repeat(30)}", axis`)),
+  "an example that takes its model for the one on screen": async () => wordFaults(await entryFrom("permutationTest", "// The model (template)", "// The model on screen")),
   "a window of three points whatever the study": async () => wordFaults(await entryFrom("ColumnTransformer", "2 * Math.max(1, Math.round(cal.cols / 40)) + 1", "3")),
   "a loop that carries nothing": async () => wordFaults(await entryFrom("AddNoise", '[name, copies] of [["no copies", 0], ["3 copies of each", 3]]', '[name, copies, steps] of [["no copies", 0, []], ["3 copies of each", 3, []]]')),
   "copies among the spectra that judge": async () => onBatches("Augmenter", /const best = .*/, "const best = ({ rmsecv }) => Math.min(...rmsecv).toFixed(4);"),

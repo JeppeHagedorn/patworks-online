@@ -222,7 +222,7 @@ print("off by: the largest error, in % of the range of the data");
 <!-- expect: \d+ lines of Python for spectra of \d+ points -->
 <!-- expect: T2 [\d.]+ \(F-prediction\), Q [\d.e+-]+ \(Jackson-Mudholkar\), leverage [\d.]+ \(calibration-percentile\)|No limits -->
 ```js
-// The model on screen as a Python file, with the limits that this page uses for new spectra.
+// The model (template) as a Python file, with the limits that this page uses for new spectra.
 const fitted = await template.fit(cal);
 const write = (calibration) => pw.exportModel(fitted, { calibration, filename: "my_model.py" });
 const { source, report } = await write(cal).catch((error) => {

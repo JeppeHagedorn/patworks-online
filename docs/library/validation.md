@@ -296,16 +296,16 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 | returnPermutations | Keeps the shuffles used | | false | false |
 
 <!-- expect: observed RMSECV \d+\.\d{4}, p = [01]\.\d{3} \(99 shuffles of (single samples|whole batches), smallest possible 0\.010\) -->
-<!-- expect: Every shuffle keeps the settings of the model on screen -->
+<!-- expect: Every shuffle keeps the settings of the model -->
 ```js
-// The model on screen against 99 shuffles of the reference values.
+// The model (template) against 99 shuffles of the reference values.
 // Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const sizes = [...new Set(cal.groups)].map((batch) => cal.groups.filter((other) => other === batch).length);
 const batches = sizes.length >= 7 && new Set(sizes).size === 1; // as the page, whatever the folds are: at least 7 batches, all of one size
 const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: batches });
 print(`observed RMSECV ${test.observedStatistic.toFixed(4)}, p = ${test.pValue.toFixed(3)} (99 shuffles of ${batches ? "whole batches" : "single samples"}, smallest possible 0.010)`);
 if (sizes.length > 1 && !batches) print("Samples were shuffled one by one: whole batches need at least 7 of them, all of one size. Samples of a batch resemble each other, so p comes out too low.");
-print("Every shuffle keeps the settings of the model on screen. If you picked its number of components from the RMSECV curve, p comes out too low; choosing it again in every shuffle is the honest test.");
+print("Every shuffle keeps the settings of the model. If you picked its number of components from the RMSECV curve, p comes out too low; choosing it again in every shuffle is the honest test.");
 ```
 
 ## assessSpectralPrecision
@@ -445,10 +445,10 @@ for (const [disturbance, most] of Object.entries(largest)) {
 | --- | --- | --- | --- | --- |
 | names | Names of the two models, for the table and the decision | | ["A", "B"] | your names |
 
-<!-- expect: RMSEP as measured: without preprocessing \d+\.\d{4}, as on screen \d+\.\d{4} -->
-<!-- expect: largest change with a gain of 2 %: without preprocessing \d+\.\d{4}, as on screen \d+\.\d{4} -->
+<!-- expect: RMSEP as measured: without preprocessing \d+\.\d{4}, with it \d+\.\d{4} -->
+<!-- expect: largest change with a gain of 2 %: without preprocessing \d+\.\d{4}, with it \d+\.\d{4} -->
 ```js
-// The model on screen, and the same without its preprocessing. Every second sample (or batch) makes the models; the others are measured with a gain, as from another path length.
+// The model (template), and the same without its preprocessing. Every second sample (or batch) makes the models; the others are measured with a gain, as from another path length.
 const divide = (unit) => [0, 1].map((k) => cal.take(cal.ids.map((_, i) => i).filter((i) => [...new Set(unit)].indexOf(unit[i]) % 2 === k)));
 const batches = whole ? divide(cal.groups) : [];
 const least = (Number(template.steps.at(-1).components) || 1) + 1; // samples that the model takes
@@ -456,10 +456,10 @@ const enough = whole && batches[0].rows >= least && batches[1].rows > 0;
 if (whole && !enough) print("too few batches: the samples are divided one by one, which makes both errors look too good");
 const [half, others] = enough ? batches : divide(cal.ids);
 const steps = half.rows < least ? [...template.steps.slice(0, -1), pw.pls({ components: half.rows - 1 })] : template.steps;
-if (half.rows < least) print(`${half.rows} samples make the models: PLS with ${half.rows - 1} component${half.rows > 2 ? "s" : ""} instead of the model on screen`);
+if (half.rows < least) print(`${half.rows} samples make the models: PLS with ${half.rows - 1} component${half.rows > 2 ? "s" : ""} instead of the model above`);
 const { rmse } = await pw.crossValidate(template, cal, folds);
 const challenge = async (chain) => pw.challengeModel(await pw.pipeline(...chain).fit(half), others, "gain", [-0.05, -0.02, -0.01, 0.01, 0.02, 0.05], { limit: rmse / 2, mandatoryRange: [-0.02, 0.02] });
-const names = ["without preprocessing", "as on screen"];
+const names = ["without preprocessing", "with it"];
 const both = [await challenge(steps.slice(-1)), await challenge(steps)];
 const { procedures, decision } = await pw.compareChallenges(...both, { names });
 print(`RMSEP as measured: ${procedures.map(({ procedure, nominalRMSEP }) => `${procedure} ${nominalRMSEP.toFixed(4)}`).join(", ")}`);
@@ -495,7 +495,7 @@ print(decision);
 
 <!-- expect: predictions scatter by \d+\.\d{4}: noise \d+\.\d{4}, shift \d+\.\d{4}, baseline \d+\.\d{4}, gain \d+\.\d{4}; RMSECV \d+\.\d{4} -->
 ```js
-// What do errors of an instrument do to the model on screen? The sizes are made up: put those of your own instrument here.
+// What do errors of an instrument do to the model (template)? The sizes are made up: put those of your own instrument here.
 const middle = cal.X.reduce((sum, v) => sum + v, 0) / cal.X.length;
 const spread = Math.sqrt(cal.X.reduce((sum, v) => sum + (v - middle) ** 2, 0) / cal.X.length); // SD of all readings
 const errors = { noiseSD: 0.0005 * spread, shiftSD: 0.1 * Math.abs(cal.axis[1] - cal.axis[0]), baselineOffsetSD: 0.01 * spread, baselineSlopeSD: 0.01 * spread, multiplicativeSD: 0.01 };
@@ -527,10 +527,10 @@ print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}
 
 <!-- expect: saved: summary\.csv, .*paired-predictions\.csv.*, comparison\.html -->
 ```js
-// The model on screen against the same without its preprocessing, as files.
+// The model (template) against the same without its preprocessing, as files.
 const [first, second] = [await pw.crossValidate(template, cal, folds), await pw.crossValidate(pw.pipeline(template.steps.at(-1)), cal, folds)];
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" };
-const comparison = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["on screen", "without preprocessing"], numBootstraps: 2000 });
+const comparison = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["with preprocessing", "without preprocessing"], numBootstraps: 2000 });
 const written = await pw.writePairedModelReport(comparison, { title: `${cal.name}: with and without preprocessing` });
 const parts = written["files"]; // the page, comparison.html, and the tables
 for (const [name, text] of Object.entries(parts)) save(name, text);
@@ -667,7 +667,7 @@ else {
 
 <!-- expect: detection limit \d+\.\d{3} to \d+\.\d{3}, quantification limit up to \d+\.\d{3} -->
 ```js
-// Limits of the model on screen, with the cross-validated error as the error of the references.
+// Limits of the model (template), with the cross-validated error as the error of the references.
 const fitted = await template.fit(cal);
 const cv = await pw.crossValidate(template, cal, folds);
 const limit = await pw.limitOfDetection(fitted, cal, { cvPredictions: cv.predictions });
@@ -755,14 +755,14 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 <!-- expect: without preprocessing: RMSECV \d+\.\d{4} instead of \d+\.\d{4}; difference -?\d+\.\d{4}, between -?\d+\.\d{4} and -?\d+\.\d{4} -->
 <!-- expect: with a derivative: RMSECV \d+\.\d{4} instead of \d+\.\d{4}; difference -?\d+\.\d{4}, between -?\d+\.\d{4} and -?\d+\.\d{4} -->
 ```js
-// The model on screen against two others, on the same folds: without its preprocessing, and with a derivative before the model.
+// The model (template) against two others, on the same folds: without its preprocessing, and with a derivative before the model.
 const first = await pw.crossValidate(template, cal, folds);
 const [before, model] = [template.steps.slice(0, -1), template.steps.at(-1)];
 const derivative = pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 60)) + 1, polyOrder: 2, derivative: 1 }); // the window follows the number of channels
 const unit = whole ? { batches: cal.groups, bootstrapUnit: "batch" } : { specimenIds: cal.ids, bootstrapUnit: "specimen" }; // batches kept whole are drawn whole
 for (const [name, steps] of [["without preprocessing", [model]], ["with a derivative", [...before, derivative, model]]]) {
   const second = await pw.crossValidate(pw.pipeline(...steps), cal, folds);
-  const { summary, intervals } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["on screen", name], numBootstraps: 2000 });
+  const { summary, intervals } = await pw.pairedModelComparison(cal, first, second, { ...unit, modelNames: ["the model", name], numBootstraps: 2000 });
   const { estimate, lower, upper } = intervals.find(({ metric }) => metric === "DeltaRMSE");
   print(`${name}: RMSECV ${summary[0].rmseB.toFixed(4)} instead of ${summary[0].rmseA.toFixed(4)}; difference ${estimate.toFixed(4)}, between ${lower.toFixed(4)} and ${upper.toFixed(4)}`);
 }
@@ -835,7 +835,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 <!-- expect: fit alone: RMSEC \d+\.\d{4}; .*MissingValidationCohort -->
 <!-- expect: with the cross-validation: RMSEC \d+\.\d{4}, RMSECV \d+\.\d{4}; (warnings: |no warning) -->
 ```js
-// The record of the model on screen, without and with its cross-validation.
+// The record of the model (template), without and with its cross-validation.
 const fitted = await template.fit(cal);
 const crossValidation = await pw.crossValidate(template, cal, folds);
 const names = ({ warnings }) => (warnings.length ? `warnings: ${warnings.map(({ code }) => code.split(":").at(-1)).join(", ")}` : "no warning");

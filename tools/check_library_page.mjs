@@ -416,7 +416,18 @@ section("an example in the Script cell", async () => {
   await pcr.goto(`${origin}/?from=1100&to=1328&model=pcr&lv=3`);
   await started(pcr);
   const takes = await inCell(pcr, { n: "x", t: "x", need: "response", m: ["pls1"], c: "print(template.steps.map((step) => step.op).join(), template.steps.at(-1).components);" });
-  check("PCR on screen for an example that takes PLS alone: PLS, with the reason in the script", [takes.text, /\n  \/\/ This method does not take the model on screen \(PCR\): it gets SNV and PLS with 3 components\.\n/.test(takes.code)], ["snv,pls1 3", true]);
+  check("PCR on screen for an example that takes PLS alone: PLS, with the reason in the script", [takes.text, takes.why, takes.code.split("\n")[1], /the model on screen$/m.test(takes.code)], ["snv,pls1 3", "This method does not take the model on screen (PCR): it gets SNV and PLS with 3 components.", "// Runs on the study on screen, but not with its model. This method does not take the model on screen (PCR): it gets SNV and PLS with 3 components.", false]);
+  // The permutation test with PLS-DA on screen: neither the head of the script, nor the example, nor the entry says that it is of that model.
+  const permutation = all.find(({ n }) => n === "permutationTest");
+  const NOT = /^The example needs a model that predicts a number \(on screen: PLS-DA\): it gets SNV and PLS with \d components?\.$/;
+  const other = await setup(classed, permutation);
+  await openDrawer(classed);
+  await toEntry(classed, permutation);
+  const note = await classed.locator("#library .note").allTextContents();
+  await classed.keyboard.press("Escape");
+  check("PLS-DA on screen for an example that takes models of numbers: the second line of the script and the entry say that it gets another", [NOT.test(other.why), other.own, other.code.split("\n")[1] === `// Runs on the study on screen, but not with its model. ${other.why}`, note.includes(other.why), /model on screen/.test(permutation.c)], [true, true, true, true, false]);
+  const same = await setup(page, permutation);
+  check("... and with a model that it takes they say nothing of it", [same.why, same.code.split("\n")[1]], ["", "// Runs on the study and the model on screen."]);
 
   // While the test set is hidden, or open: no reference value of a test sample is in what an example is given.
   const blind = await context.newPage();

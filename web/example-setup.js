@@ -35,37 +35,39 @@ export function whyNot(need, page) {
   return lacks ? `The study on screen ${NEEDS[lacks][1]}.` : "";
 }
 
-/** The model on screen for an example that takes these models (`takes`: ops, or a route of contract.js). */
+/** The model of an example that takes these models (`takes`: ops, or a route of contract.js), as { line, not }: the one on screen, or what it gets instead and why (`not`, a sentence). */
 function modelFor(takes, page) {
   const { template, shown, lv, foldIds, chain, ranges, apiSteps } = page;
   const classifies = isClassifier(shown.model);
   const taken = !classifies && (Array.isArray(takes) ? takes.includes(template.steps.at(-1).op) : planOf(template, takes, { got: "", what: "", k: 0 }).refusal === null);
   const code = (steps) => steps.map((step) => step.code).join(", ");
-  if (taken) return [`const template = pw.pipeline(${code([...chain.steps(ranges), chain.model(lv)])}); // the model on screen`];
+  if (taken) return { line: `const template = pw.pipeline(${code([...chain.steps(ranges), chain.model(lv)])}); // the model on screen`, not: "" };
   const sizes = new Map();
   for (const fold of foldIds) sizes.set(fold, (sizes.get(fold) ?? 0) + 1);
   const count = Math.max(1, Math.min(4, isRecipeModel(shown.model) ? 4 : lv, foldIds.length - Math.max(...sizes.values()) - 1, page.cal().cols - 1));
-  return [
-    `// ${classifies ? "The example needs a model that predicts a number" : "This method does not take the model on screen"} (${classifies ? "on screen: " : ""}${page.modelName}): it gets SNV and PLS with ${count} component${count === 1 ? "" : "s"}.`,
-    `const template = pw.pipeline(${code(apiSteps("snv", ranges))}, pw.pls({ components: ${count}, scale: false }));`,
-  ];
+  return {
+    line: `const template = pw.pipeline(${code(apiSteps("snv", ranges))}, pw.pls({ components: ${count}, scale: false })); // not the model on screen: see above`,
+    not: `${classifies ? "The example needs a model that predicts a number" : "This method does not take the model on screen"} (${classifies ? "on screen: " : ""}${page.modelName}): it gets SNV and PLS with ${count} component${count === 1 ? "" : "s"}.`,
+  };
 }
 
-/** The setup on the study on screen, as lines: what it needs attached, and what it reads. */
+/** The setup on the study on screen, as lines: what it needs attached, and what it reads. `not`: why the model on screen is not in it. */
 function onScreen(entry, names, page) {
   const { shown, ids, ranges, unit } = page;
   const has = (name) => names.includes(name);
   // (Complete spectra, also when the model on screen fills the gaps itself: an example uses cal for more than that model.)
   const { needs, source, calibration, design } = page.dataCode(shown, ids, false);
   const whole = Boolean(shown.batch?.whole);
+  const model = has("template") ? modelFor(entry.m, page) : { line: "", not: "" };
   return {
     needs,
+    not: model.not,
     lines: [
       ...(page.classSource?.(source) ?? source),
       ...calibration.map((line) => line.replace(", and predicted below as new samples", "")),
       ...(ranges ? ["// (The excluded regions are still in cal: the model on screen leaves them out itself.)"] : []),
-      ...(has("template") && page.fillsGaps ? ["// (The gaps are filled in cal already; the model on screen fills them itself, in every fold.)"] : []),
-      ...(has("template") ? modelFor(entry.m, page) : []),
+      ...(has("template") && page.fillsGaps && !model.not ? ["// (The gaps are filled in cal already; the model on screen fills them itself, in every fold.)"] : []),
+      ...(model.line ? [model.line] : []),
       ...(has("folds") ? [...design, ...(unit && unit.name !== "row" ? [`// Errors here give every row the same weight; the page shows: ${unit.words}.`] : []), `const folds = ${page.cvCode(shown)}; // the cross-validation on screen`] : []),
       ...(has("whole") ? [`const whole = ${whole}; // ${whole ? "batches are kept whole, as on screen" : "no batches are kept whole"}`] : []),
       ...(has("fresh") ? FRESH : []),
@@ -112,24 +114,25 @@ function builtIn(entry, names) {
  * parts of the built files in one (n, t, need, c, m). `page`: what app.js says
  * of the screen (exampleScreen), or null without a model. `own`: whether it
  * runs on the study on screen (null: the example makes all its data itself);
- * `why`: why it does not, and on what it does. Without an example: "" for
- * the script, and why the study does not fit the method.
+ * `why`: why it does not, and on what it does; or, on that study, why it does
+ * not have the model on screen. Without an example: "" for the script, and why
+ * the study does not fit the method.
  */
 export function exampleSetup(entry, page) {
   if (!entry.c) return { own: null, why: page ? whyNot(entry.need, page) : "", code: "" }; // (its control is on the page)
   const names = NAMES.filter((name) => uses(entry.c, name));
   const used = names.length > 0;
   const why = used ? whyNot(entry.need, page) : "";
-  const { needs, lines, words } = !used ? { needs: [], lines: [] } : why ? builtIn(entry, names) : onScreen(entry, names, page);
+  const { needs, lines, words, not = "" } = !used ? { needs: [], lines: [] } : why ? builtIn(entry, names) : onScreen(entry, names, page);
   const given = [...new Set(["cal", ...names])].join(", ");
   const own = used ? !why : null;
-  const said = why && `${why} The example runs on ${words}.`;
+  const said = why ? `${why} The example runs on ${words}.` : not;
   return {
     own,
     why: said,
     code: [
       `// PATworks Library: ${oneLine(entry.t)} (${oneLine(entry.n)}).`,
-      `// ${said || (own ? `Runs on the study${names.includes("template") ? " and the model" : ""} on screen.` : "Uses nothing of the study on screen.")}`,
+      `// ${why ? said : !own ? "Uses nothing of the study on screen." : not ? `Runs on the study on screen, but not with its model. ${not}` : `Runs on the study${names.includes("template") ? " and the model" : ""} on screen.`}`,
       ...needs,
       `const pw = await import("./patworks.js");`,
       `await pw.load();`,

@@ -4690,7 +4690,10 @@ iPad's screen.
 
 An example of the Library (docs/library) can become a script on the study, the
 model and the cross-validation on screen, or on built-in data with the reason
-where the study lacks what it needs (`web/example-setup.js`). It gets the test
+where the study lacks what it needs (`web/example-setup.js`). Where the method
+does not take the model on screen (PLS-DA for an example that predicts a number),
+the example gets SNV and PLS, and the second line of the script and the entry say
+so. It gets the test
 spectra as new samples: no reference value or class goes with them.
 
 A script runs with the page's access, not in a sandbox: run only scripts you
