@@ -1703,7 +1703,7 @@ section("calibration and test rows", async () => {
   await page.waitForFunction(() => /is offered below/.test(document.getElementById("split-status")?.textContent));
   if (await page.isVisible("#split-replace")) await page.check("#split-replace");
   await applySplitCard(page, { blind: false });
-  check("... shown and applied: its rows, with its settings and numbers, and no more offer", [await numbers(page), await page.isVisible("#recipe-split")], [was, false]);
+  check("... shown and applied: its rows, with its settings and numbers, and no more offer; nothing is left to open", [await numbers(page), await page.isVisible("#recipe-split"), says(await text(page, "split-status"), /^Split applied: (?!.* Now open )/)], [was, false, true]);
   await context.close();
 });
 

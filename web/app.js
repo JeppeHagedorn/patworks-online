@@ -7452,7 +7452,7 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
     leaveOpenedText();
     const message = () =>
       `Split applied: ${words}${seen ? "; logged as changed after test results were seen" : again ? "; logged as chosen again after an earlier split" : ""}.` +
-      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning)."}${openedText()}`;
+      `${testHidden() ? " The test set is blind until you lock a model." : ""}${left ? "" : " Leaving the previous split could not be stored in its log (see the warning)."}${openedText()}${file && file === unopened ? `${OPEN_AGAIN}${file} again: the model saved in it is not on screen yet.` : ""}`;
     await switchStudy(next.study, next.dataset, next.info, { keep: true, onSwitched: () => said?.(message()) });
     return { ok: true, message: message() };
   } finally {
@@ -7520,7 +7520,12 @@ function splitFileProblem(saved, name) {
     }
     return "";
   }
-  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) return "";
+  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) {
+    if (unopened) $("split-status").textContent = $("split-status").textContent.split(OPEN_AGAIN)[0]; // (done)
+    unopened = "";
+    return "";
+  }
+  unopened = name;
   offeredSplits.add(splitDigest(fileSplit.testIds));
   offerFileSplit(fileSplit, name);
   return (
@@ -7529,6 +7534,8 @@ function splitFileProblem(saved, name) {
   );
 }
 
+let unopened = ""; // the saved analysis whose split was offered last: it is to be opened again once that is in use (a recipe is not)
+const OPEN_AGAIN = " Now open ";
 let splitCard = null;
 let splitCardLoading = null;
 /** The card's module loads when the card is first opened (or a file offers its split). */
@@ -7854,7 +7861,9 @@ function attachDiagnostics() {
 
 let stages = null;
 let stagesLoading = null;
-let used = {}; // what the line about a file says, and the stages whose cards were used in one page since
+let whenSaid = {}; // whatOf() when the line about a file was written
+/** What the cards have that this line can ask to change, by stage: the split in use, and how much the copied entries take. */
+const whatOf = () => ({ splits: study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
 /** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
 function bringUp(target) {
   const element = typeof target === "string" ? $(target) : target;
@@ -7864,12 +7873,8 @@ function bringUp(target) {
 /** The page in stages, for an address that names one: its part of the page is loaded with the first. The view chosen with a button is the one the page opens in next time (boot.js). */
 function bindStages() {
   const view = document.documentElement.dataset;
-  // (Before what is pressed can write another line. Here, as stages.js is not loaded in one page.)
-  addEventListener("click", ({ target }) => {
-    const said = $("file-status").textContent;
-    if (used.said !== said) used = { said, stages: new Set() };
-    if (view.view !== "stages") target.closest("[data-stages]")?.dataset.stages.split(" ").forEach((id) => used.stages.add(id));
-  }, true);
+  // (Here, as stages.js is not loaded in one page.)
+  new MutationObserver(() => (whenSaid = whatOf())).observe($("file-status"), { childList: true, characterData: true, subtree: true });
   for (const name of ["stages", "page"]) {
     $(`view-${name}`).addEventListener("click", () => {
       try {
@@ -7956,7 +7961,7 @@ function stagesHost() {
   return {
     classes: () => Boolean(result) && classMode(),
     facts: stageFacts,
-    used: () => (used.said === $("file-status").textContent ? used.stages : []),
+    followed: () => Object.entries(whatOf()).flatMap(([stage, what]) => (what === whenSaid[stage] ? [] : stage)),
     /** Open or close the Calibration and test card; whether it was not so already. */
     showSplit: (open) => {
       const changes = $("split-card").hidden === open;

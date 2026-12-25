@@ -224,6 +224,7 @@ export function attachSplitCard(host) {
     if (s.key !== studyKey) {
       studyKey = s.key;
       proposal = null;
+      setStatus(""); // (it was of the study before)
       defaults(s);
     }
     if (proposal && proposal.stamp !== (proposal.file ? s.key : stampOf(s))) {

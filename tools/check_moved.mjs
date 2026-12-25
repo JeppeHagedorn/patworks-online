@@ -160,7 +160,13 @@ const SINCE = {
   classHost: "hands over keepRoom",
   // The page in stages:
   spectraHint: "takes what is pressed beside Drag, so that the longest text has its room; names the stage that has the list to restore from",
-  used: "new: the stages whose cards were used in one page since the last message",
+  whenSaid: "new: whatOf when the last message about a file was written",
+  whatOf: "new: what such a message can ask to change",
+  // A split offered by a saved analysis, which is still to be opened once it is applied:
+  unopened: "new: that analysis",
+  OPEN_AGAIN: "new: how the words that say so begin",
+  applySplit: "says so at the end",
+  splitFileProblem: "takes those words away when it is opened",
   bindStages: "new: loads stages.js for an address that names a stage, and remembers the view chosen",
   lockSeen: "new: the lock in the log, read once",
   lockedModel: "new: which model was locked last",

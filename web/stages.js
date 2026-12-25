@@ -100,8 +100,8 @@ const make = (tag, props = {}, ...children) => {
 /**
  * Show the page in stages, as the address says from now on.
  * `host`, what the page does: classes(): is a classifier on screen; showSplit(open): open or close the Calibration and test
- * card, and whether it was not so already; entered(stage): it is on screen now; facts(): for stageStatus and the bar; used():
- * the stages whose cards were used in one page since the message on screen came. `late`: loaded from one page, not with the page.
+ * card, and whether it was not so already; entered(stage): it is on screen now; facts(): for stageStatus and the bar; followed():
+ * the stages where what the message on screen can ask for was done since it was written. `late`: loaded from one page, not with the page.
  */
 export function attachStages(host, late) {
   const root = document.documentElement;
@@ -230,11 +230,11 @@ export function attachStages(host, late) {
     root.dataset.view = "stages";
     root.dataset.stage = next;
     if (first || other) {
-      const used = host.used(); // (before its words change)
+      const followed = host.followed(); // (before its words change)
       reword();
       if (saidInPage) sends = named();
       saidInPage = false;
-      for (const id of used) sends.delete(id); // (what it asks for was done there, as on its stage)
+      for (const id of followed) sends.delete(id); // (done in one page)
     }
     // The message was for the stage it was said in. It stays when it sends to this one, or to one not yet on screen, or has only just come.
     if (sends.size) root.dataset.message = ""; // (also after a visit to one page)

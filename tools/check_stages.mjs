@@ -1137,6 +1137,50 @@ section("a message from one page whose advice was followed, or that sends nowher
       check("... nor what was said of the gaps of a file", [/has no value in any spectrum; exclude that range/.test(await page.textContent("#file-status")), await said(page)], [true, null]);
       await page.context().close();
     }
+    // Not followed: it was, but that was taken back and the same said again; or another control of the same stage was used.
+    {
+      const page = await opened("/?lv=4", size);
+      const offer = async () => {
+        await page.evaluate(() => (globalThis.before = document.getElementById("file-status").firstChild));
+        await page.setInputFiles("#analysis-open", { name: "a.json", mimeType: "application/json", buffer: readFileSync(join(root, "tools/fixtures/saved/v4-split-blind.json")) });
+        await page.waitForFunction(() => document.getElementById("file-status").firstChild !== globalThis.before && /now offers that split/.test(document.getElementById("file-status").textContent) && document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+        await idle(page);
+      };
+      await offer();
+      await page.check("#split-replace");
+      await applySplitCard(page, { blind: true });
+      await page.check("#split-confirm");
+      await page.tap("#split-restore");
+      await page.waitForFunction(() => !globalThis.patworksPage.split().split, null, { timeout: 30000 });
+      await idle(page);
+      await offer();
+      await to(page, "stages", "data");
+      const again = await said(page);
+      await to(page, "page", null);
+      await page.tap("#cv-folds");
+      await to(page, "stages", "data");
+      check(`${size.width} x ${size.height}: a split applied and taken back before the same was said again is not what it asks for, nor is a tap in the field of the folds: it comes over the stages`, [again, await said(page)].map((text) => /in stage 3 Splits now offers that split/.test(text)), [true, true]);
+      // The other card that such a message sends to. (Its words as openAnalysisNow() has them.)
+      await to(page, "page", null);
+      await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v2.json"));
+      await page.waitForFunction(() => /^(?!a\.json).+/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy && !document.getElementById("remove-copied").hidden, null, { timeout: 30000 });
+      const seen = [];
+      for (const remove of [false, true]) {
+        await page.evaluate(() => (document.getElementById("file-status").textContent = "b.json was not opened. Remove copied entries (under Curation) to make room, or open it and accept. Nothing changed."));
+        if (remove) {
+          await page.click("#remove-copied");
+          await page.click("#ask-yes");
+          await page.waitForFunction(() => document.getElementById("remove-copied").hidden, null, { timeout: 30000 });
+        }
+        await page.evaluate(() => (location.hash = "stage=explore"));
+        await at(page, "explore");
+        await page.waitForTimeout(200);
+        seen.push(Boolean(await said(page)));
+        await to(page, "page", null);
+      }
+      check("... and one that says to remove copied entries comes until they are removed", seen, [true, false]);
+      await page.context().close();
+    }
     // The first visit to the stages, with the advice still to follow. (Blind, so that no warning stands before the button.)
     const page = await opened("/?lv=4&blind=1", size);
     await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-split-blind.json"));
@@ -1153,6 +1197,26 @@ section("a message from one page whose advice was followed, or that sends nowher
       return [[button.x + 20, button.y + 4], [button.x + 20, button.bottom - 4], [plot.x + 5, plot.y + 5], [plot.x + 5, plot.bottom - 5]].map(([x, y]) => document.elementFromPoint(x, y)?.id);
     });
     check(`${size.width} x ${size.height}: not followed yet, it comes with the first visit and is there in Splits; See the proposal shows the picture and the button that it speaks of, both whole and under nothing`, [/Calibration and test in stage 3 Splits now offers/.test(offered), there === offered, free], [true, true, ["split-apply", "split-apply", "split-plot", "split-plot"]]);
+    await page.context().close();
+  }
+  // That message was the only one to say that the file is still to be opened.
+  for (const size of SIZES) {
+    const page = await opened("/?lv=4#stage=data", size);
+    const file = join(root, "tools/fixtures/saved/v4-split-blind.json");
+    const status = () => page.textContent("#split-status");
+    await page.setInputFiles("#analysis-open", file);
+    await page.waitForFunction(() => /now offers that split/.test(document.getElementById("file-status").textContent) && document.getElementById("split-apply")?.hidden === false, null, { timeout: 30000 });
+    await page.evaluate(() => (location.hash = "stage=splits"));
+    await at(page, "splits");
+    await page.check("#split-replace");
+    await page.tap("#split-see");
+    await applySplitCard(page, { blind: true });
+    const applied = [await said(page), await status(), await page.isVisible("#split-status")];
+    await page.setInputFiles("#analysis-open", file);
+    await page.waitForFunction(() => /^Opened v4-split-blind/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 });
+    check(`${size.width} x ${size.height}: See the proposal, then applied: the card says that the file is still to be opened, until it is`, [applied[0], / Now open v4-split-blind\.json again: the model saved in it is not on screen yet\.$/.test(applied[1]), applied[2], /^Split applied: .*lock a model\.$/.test(await status())], [null, true, true, true]);
+    await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
+    check("... and nothing of the split of another study", await status(), "");
     await page.context().close();
   }
 });
