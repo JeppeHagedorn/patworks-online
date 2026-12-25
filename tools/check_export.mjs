@@ -786,11 +786,37 @@ check("web/model-export.js is not among the files that patworks.js starts with",
   const { its, said } = await held((its) => [model(its), model(its)], (its) => its.fitted.dispose());
   check("a pipeline disposed after the first call is exported, twice too", said.every((words) => words === wanted), said.map((words) => words.slice(0, 100)).join(" | "));
   check("... and is disposed", (await text(its.fitted.predict(its.cal))).startsWith("STALE_HANDLE") && (await text(model(its))) === "STALE_HANDLE: This fitted pipeline was disposed.");
-  // A bundle predicts its probes first and needs the model after that: refused by every call, the first and later ones.
+  // A bundle predicts its probes first and needs the model after that: disposed in the turn of the call it is refused, by the first call and by later ones.
   const later = text(fresh.exportBundle(fitted, probes));
   fitted.dispose();
   const words = [(await held(bundle, (its) => its.fitted.dispose())).said[0], await later];
   check("a bundle of a pipeline disposed meanwhile is refused, by the first call as by a later one", words.every((w) => w === "STALE_HANDLE: This fitted pipeline was disposed."), words.map((w) => w.slice(0, 100)).join(" | "));
+  // Disposed later than that it is made, whether its file was here at the call or still on its way: as many microtasks after the call, the same answer.
+  const imputing = async () => {
+    const its = await first();
+    return { ...its, fitted: await its.fresh.pipeline(its.fresh.fittedImputerStep(), its.fresh.pls({ components: 2 })).fit(its.cal) };
+  };
+  for (const [name, make] of [["SNV + PLS", first], ["a pipeline that starts with an imputer", imputing]]) {
+    const answers = { first: [], later: [] };
+    const whole = [];
+    for (const [when, before] of [["first", () => {}], ["later", (its) => its.fresh.exportModel(its.fitted)]]) {
+      const waits = [...Array.from({ length: 11 }, (_, turns) => async () => { for (let i = 0; i < turns; i++) await null; }), (its) => its.fitted.predict(its.cal), () => new Promise((go) => setTimeout(go, 0))];
+      for (const wait of waits) {
+        const its = await make();
+        await before(its);
+        const said = text(its.fresh.exportBundle(its.fitted, its.cal.take([0, 1])));
+        await wait(its);
+        const { model } = its.fitted;
+        its.fitted.dispose();
+        const word = await said;
+        answers[when].push(word === "STALE_HANDLE: This fitted pipeline was disposed." ? "refused" : word.includes("def predict(") ? "made" : word);
+        if (word.includes("def predict(")) whole.push(word);
+        if (model.__wbg_ptr !== 0) answers[when].push("the engine's model was not freed");
+      }
+    }
+    check(`a bundle whose pipeline is disposed after a wait: the first call answers as a later one (${name})`, answers.first.join() === answers.later.join(), `first ${answers.first.join()}; later ${answers.later.join()}`);
+    check("... made, the same each time, once the script waited for a timer", answers.first.at(-1) === "made" && answers.first[0] === "refused" && new Set(whole).size === 1, answers.first.join());
+  }
 
   const lost = await without("model-export.js", async (away) => {
     const rows = away.datasets.fromJSON(JSON.parse(readFileSync(root + "web/data/beer.json", "utf8"))).role("calibration");

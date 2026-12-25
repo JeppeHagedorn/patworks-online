@@ -22384,14 +22384,14 @@ function rowsMark(X) {
   return `${X.length} ${sum} ${squares} ${gaps}`;
 }
 
-/** The fitted pipelines with exports whose file is on its way: how many, and what dispose() leaves to free until they have read the model. */
+/** The fitted pipelines with exports that began before their file was here: how many, and what dispose() leaves to free until the last has ended. */
 const exportsWaiting = new WeakMap();
 
 /**
  * `fitted` as it is now, for an export whose file is on its way: [a copy with
- * the same engine handles, read()]. Call read() when the export has read what
- * it reads before its first wait; what dispose() did to `fitted` holds for the
- * copy from then on, as for an export that began at once.
+ * the same engine handles, release()]. The handles stay until release(),
+ * which is called when the export has ended, whatever dispose() does to
+ * `fitted` meanwhile.
  */
 function exportCopy(fitted) {
   const copy = new FittedPipeline(fitted);
@@ -22403,28 +22403,46 @@ function exportCopy(fitted) {
   const waiting = exportsWaiting.get(fitted) ?? { exports: 0, free: () => {} };
   waiting.exports++;
   exportsWaiting.set(fitted, waiting);
-  const read = () => {
-    for (const handle of ["model", "preprocessor"]) Object.defineProperty(copy, handle, { get: () => fitted[handle] });
+  const release = () => {
     if (--waiting.exports) return;
     exportsWaiting.delete(fitted);
     waiting.free();
   };
-  return [copy, read];
+  return [copy, release];
+}
+
+/**
+ * Whether `fitted` is disposed before exportBundle() would have read the model
+ * with its file here. It reads the model after it has predicted the probes: 2
+ * microtasks after the call, or 8 where three infinite rows are tried first (a
+ * pipeline that starts with an imputer). A dispose() within those is refused
+ * by every bundle, a later one by none, however long the file takes;
+ * tools/check_export.mjs compares the first call with a later one.
+ */
+async function disposedAtOnce(fitted) {
+  for (let i = startsWithImputer(fitted) ? 8 : 2; i; i--) await null;
+  return !fitted.model;
 }
 
 /**
  * As viaPart, with the fitted pipeline held too, and without the extras
  * module: an export refuses what it does not take before it loads that.
  */
-async function viaExportPart(name, fitted, ...given) {
-  if (exportPart.now) return exportPart.now[name](fitted, ...given);
-  const copies = given.map((value) => stable(value));
-  const [held, read] = fitted instanceof FittedPipeline ? exportCopy(fitted) : [stable(fitted), () => {}];
+async function viaExportPart(name, ...args) {
+  if (exportPart.now) return exportPart.now[name](...args);
+  const [fitted] = args;
+  const copies = args.map((value) => stable(value));
+  if (!(fitted instanceof FittedPipeline)) return (await exportPart.get())[name](...copies); // (which refuses it)
+  const [held, release] = exportCopy(fitted);
+  copies[0] = held;
   try {
-    const functions = await exportPart.get();
-    return functions[name](held, ...copies); // (not awaited here: read() follows its first wait)
+    const [functions, disposed] = await Promise.all([exportPart.get(), disposedAtOnce(fitted)]);
+    const made = functions[name](...copies);
+    // (what an export reads before its first wait it has read by now)
+    if (disposed) held.model = held.preprocessor = null;
+    return await made;
   } finally {
-    read();
+    release();
   }
 }
 

@@ -7587,7 +7587,10 @@ expected results and a verifier (PATworks b882c28's `patworks.io.exportModel`
 and `exportBundle`). Both return text; nothing is written or uploaded. The
 source needs Python 3.8 or later and only its standard library. The two are in
 `web/model-export.js`, which loads with the first call; that call works on the
-model and the data as they were when it was made.
+model and the data as they were when it was made. Dispose of a pipeline only
+once `exportBundle` has answered, or at least not in the turn of the call: the
+bundle predicts the probes before it reads the model, so it is then refused
+(`STALE_HANDLE`), by the first call as by a later one.
 
 ```js
 const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
