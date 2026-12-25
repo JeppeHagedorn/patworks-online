@@ -7665,9 +7665,8 @@ node tools/check_glucose.mjs
   runs each example on every study it fits, on the page's designs of
   cross-validation, with few and with unequal batches kept whole, and with
   every model; watches that what it calls is given the folds and the batches
-  on screen; and plants faults that it must find. Entries without their advice are in
-  `tools/fixtures/library_missing.json`, which only shrinks. The page does
-  not show the Library yet.
+  on screen; and plants faults that it must find, an entry without its advice
+  among them. The page does not show the Library yet.
 - `tools/check_io.mjs` reads the JCAMP-DX and SPC fixtures in
   `tools/fixtures/io` (written by `python3 -I tools/make_io_fixtures.py` from
   the format specifications, independently of the readers) and compares

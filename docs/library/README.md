@@ -1,6 +1,6 @@
 # How an entry of the Library is written
 
-Each method of the engine has one entry in this folder: 211 when it began. A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
+Each method of the engine has one entry in this folder, 211 in all when the last was written (wave 11). A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
     node tools/build_library.mjs                build library-list.json and library-data.json
     node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
@@ -11,7 +11,7 @@ The two built files are committed. After any change here, and after any change o
 
 ## The files
 
-One file per family; the order of the entries is the order of the list. `options.md` holds the text of options that mean the same everywhere (`seed`, `onProgress`); an entry's own row wins. The default an entry shows is the engine's own; the `Default` column of `options.md` counts only where the engine prints none. A method that is new in the engine brings its entry with it, written in full. `tools/fixtures/library_missing.json` names the entries whose advice is not written yet. It only shrinks: take the line out when the entry is written.
+One file per family; the order of the entries is the order of the list. `options.md` holds the text of options that mean the same everywhere (`seed`, `onProgress`); an entry's own row wins. The default an entry shows is the engine's own; the `Default` column of `options.md` counts only where the engine prints none. The commit that ports a method, or adds an option, brings the entry or the line with it, written in full. An entry without its advice is refused, and so is one without an example where the page has no control for the method.
 
 ## An entry
 
@@ -27,7 +27,7 @@ One file per family; the order of the entries is the order of the list. `options
     - Compare with: AsLS, ArPLS, TopHatBaseline
     - Evidence: smoothers_patworks.json#cases[snip_keeps_peaks_flat_baseline]
 
-The heading is the name in PATworks (`docs/PORTING.md`). An entry that is not written yet has only Title, Stage, Purpose, Also called, Needs, and On the page where it has a control.
+The heading is the name in PATworks (`docs/PORTING.md`). Title, Stage, Purpose, Use it when, Not when, Also called and Needs are always there; the other fields where they apply.
 
 | Field | What to write |
 | --- | --- |

@@ -4,9 +4,9 @@
 //   - the two built files are what tools/build_library.mjs builds now. The
 //     build refuses a method without an entry or with two, an entry of
 //     something that is not here, an option the engine does not take or that
-//     nobody describes, evidence that leads nowhere, a place the page has not;
-//   - an entry without its advice stands in tools/fixtures/
-//     library_missing.json, and nothing else does; that list only shrinks;
+//     nobody describes, evidence that leads nowhere, a place the page has not,
+//     an entry without its advice, or without an example where the page has no
+//     control for it;
 //   - defaults: what the engine prints, or a person wrote where it prints
 //     none, is the value in PATworks' source (tools/fixtures/
 //     library_defaults.json); and one that was written is shown by behaviour:
@@ -41,7 +41,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
-import { BUILT, MISSING, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
+import { BUILT, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
 import { CALLS, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -59,7 +59,6 @@ const { pw } = ctx;
 const sources = readSources();
 const now = await build(sources, ctx);
 const upstream = JSON.parse(read("tools/fixtures/library_defaults.json")).functions;
-const listing = JSON.parse(read(MISSING));
 
 /** The entries with an example, each with its options as they were built. */
 const withExample = (built) => {
@@ -69,17 +68,6 @@ const withExample = (built) => {
 
 // ---------------------------------------------------------- the built files
 
-/** What is wrong with the list of entries that are not written: `known` is what library_missing.json holds. */
-function missingFaults({ entries }, { first, missing }) {
-  const begun = new Set(Object.values(first).flat());
-  const listed = Object.entries(missing).flatMap(([file, names]) => names.map((name) => `${file}: ${name}`));
-  const open = entries.filter((entry) => !entry.written).map(({ file, name }) => `${file}: ${name}`);
-  return [
-    ...open.filter((name) => !listed.includes(name)).map((name) => `${name} has no advice ("Use it when", "Not when", its options, an example) and is not in the list of missing entries`),
-    ...listed.filter((name) => !open.includes(name)).map((name) => `${name} is written, or gone: take it off the list`),
-    ...Object.values(missing).flat().filter((name) => !begun.has(name)).map((name) => `${name} was not in the first list: a method that comes later brings its entry with it`),
-  ];
-}
 const staleFaults = (built, committed) => ["list", "data"].filter((file) => built[file] !== committed[file]).map((file) => `${BUILT[file]} is not what its sources give: run node tools/build_library.mjs`);
 
 // ----------------------------------------------------------------- defaults
@@ -415,8 +403,8 @@ const MOST_LINES = 25;
 /** The examples that take long with many whole batches left out one at a time, and what they say of it. --time finds another one: with 100 batches it may take 30 s without these words. */
 const SLOW_IN_BATCHES = ["HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "MCUVESelector", "screenPLS", "screenPLSDA"];
 const MANY_BATCHES = /^\/\/ Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first\.$/m;
-/** The search words of a written entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
-const commaFaults = ({ name, written, fields }) => (written && /\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);
+/** The search words of an entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
+const commaFaults = ({ name, fields }) => (/\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);
 const lengthFaults = ({ name, fields }) =>
   ["Use it when", "Not when"].map((field) => [field, (fields[field] ?? "").split(/\s+/).length]).filter(([, words]) => words > MOST_WORDS).map(([field, words]) => `${name}: "${field}" has ${words} words, more than ${MOST_WORDS}`);
 
@@ -2773,7 +2761,7 @@ if (only) {
   const mine = now.faults.filter((fault) => fault.includes(`, ${only}: `));
   if (mine.length) console.log(mine.join("\n"));
   const entry = examples.find(({ name }) => name === only);
-  if (!entry) console.log(`${only}: ${now.entries.some(({ name }) => name === only) ? "no example yet" : "no such entry"}`);
+  if (!entry) console.log(`${only}: ${now.entries.some(({ name }) => name === only) ? "no example: the page has a control for it" : "no such entry"}`);
   else {
     for (const fault of wordFaults(entry)) console.log(`FAIL ${fault}`);
     const { faults } = await studyFaults(entry, console.log);
@@ -2785,7 +2773,7 @@ if (only) {
   process.exit(failures || mine.length || !entry ? 1 : 0);
 }
 
-check(`the sources give a whole Library (${now.entries.length} entries, ${now.entries.filter((e) => e.written).length} written)`, now.faults);
+check(`the sources give a whole Library (${now.entries.length} entries, each with its advice)`, now.faults);
 const committed = Object.fromEntries(["list", "data"].map((file) => {
   try {
     return [file, read(BUILT[file])];
@@ -2794,7 +2782,6 @@ const committed = Object.fromEntries(["list", "data"].map((file) => {
   }
 }));
 check("the built files are those of the sources, the engine and docs/PORTING.md, byte for byte", staleFaults(now, committed));
-check(`the ${Object.values(listing.missing).flat().length} entries that are not written yet are those of the list, which only shrinks`, missingFaults(now, listing));
 
 const source = sourceFaults(now);
 check(`${source.same} defaults are those of PATworks' source (${Object.keys(DIFFERS).length} are known to differ)`, source.faults);
@@ -2863,7 +2850,7 @@ const beer = setting(pw, all.beer);
 const deaf = (f) => (template, cal, { numResamples, sampleFraction, groups, thresholdZ, seed } = {}) => f(template, cal, { numResamples, sampleFraction, groups, thresholdZ, seed });
 /** The faults of an example with a change, on the page's designs and with whole batches of every size. */
 const onBatches = async (...change) => (await designFaults(await entryFrom(...change), inBatches)).faults;
-/** An example of a search inside a cross-validation, for which no entry is written yet. */
+/** The shortest example of a search inside a cross-validation. */
 const nested = (inner) => ({ name: "a nested search", fields: { Stage: "validate" }, code: `await pw.nestedValidate((train, inner) => pw.gridSearch(({ components }) => pw.pipeline(pw.snv(), pw.pls({ components })), { components: [1, 2] }, train, ${inner}), cal, folds);` });
 const nestedFaults = async (inner) => {
   const given = setting(pw, inBatches.response, { folds: { method: "groups" }, whole: true });
@@ -3003,8 +2990,9 @@ const planted = {
   ...Object.fromEntries(["detectionPerformance", "pairedClassifierComparison"].map((name) => [`more components than a training set of 2 samples (${name})`, async () => onBatches(name, ", cal.rows - largest - 1));", "));")])),
   "steps of a shift that are too wide": async () => (await studyFaults(await entryFrom("challengeModel", "-0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1,", "0,"))).faults.filter((fault) => /on beer:/.test(fault)),
   "an option the function's refusal does not name, left out of the table": async () => (await building("imputedCrossValidate", /\| imputer \|.*\n/, "")).faults,
-  "an entry that loses its advice": async () => missingFaults({ entries: now.entries.map((entry) => (entry.name === "MCR" ? { ...entry, written: false } : entry)) }, listing),
-  "a longer list of missing entries": async () => missingFaults({ entries: now.entries.map((entry) => (entry.name === "MCR" ? { ...entry, written: false } : entry)) }, { ...listing, missing: { ...listing.missing, studies: [...(listing.missing.studies ?? []), "MCR"] } }),
+  "an entry without its advice": async () => (await building("MCR", /- Use it when: .*\n- Not when: .*\n/, "")).faults.filter((fault) => /MCR: "(?:Use it when|Not when)" is missing/.test(fault)),
+  "an entry with a control on the page and without its advice": async () => (await building("PCA", /- Not when: .*\n/, "")).faults.filter((fault) => /PCA: "Not when" is missing/.test(fault)),
+  "a new method with a title only": async () => (await building("MCR", /- Use it when: [^]*/, "- Also called: curve resolution\n- Needs: response\n")).faults.filter((fault) => /MCR: .*needs an example/.test(fault)),
 };
 for (const [what, find] of Object.entries(planted)) {
   const found = await find();
