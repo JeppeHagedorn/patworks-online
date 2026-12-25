@@ -438,7 +438,7 @@ plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], nam
 | cutoff | How fast the baseline may change; lower is smoother | cycles per variable | 0.006 |
 | asymmetry | How much more a peak below 0 costs than one above | | 6 |
 | output | "corrected" is the spectrum minus its baseline, "denoised" the peaks alone | | "corrected" |
-| solver | "pcg" is right or stops with an error; "original" is quicker, but on counts, at a low cutoff or with filterOrder 2 it stops with an error or is off: usually by less than 0.001 of the height, at times by several times that, also without a warning. It helps to divide the spectra by their height, with lambdas of 0.04, 0.4 and 0.32 | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
+| solver | "pcg" is right or stops with an error; "original" is quicker, but on counts, at a low cutoff or with filterOrder 2 it stops with an error or is off: usually by less than 0.001 of the height, at times by several times that, also without a warning. On large counts it helps to divide the spectra by their height, with lambdas of 0.04, 0.4 and 0.32 | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
 | filterOrder | 1, or 2 for a sharper division between baseline and peaks | | 1 |
 | padding | Variables mirrored onto each end, to soften the ends | points | leave out |
 | maxIterations | Rounds; there is no early stop | | 30 |
