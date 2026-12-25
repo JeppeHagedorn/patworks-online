@@ -35,4 +35,7 @@ const names = ["patworks_extra.js", "patworks_extra_bg.wasm", "patworks_wasm.js"
 const files = Object.fromEntries(names.map((n) => [n, createHash("sha256").update(readFileSync("web/pkg/" + n)).digest("hex")]));
 writeFileSync("web/pkg/build.json", JSON.stringify({ files }, null, 1) + "\n");
 '
+# This build.json names the engine's files only: a mark left by
+# tools/stamp_build.mjs would make the service worker refuse it.
+sed 's/^const STAMPED = true;$/const STAMPED = false;/' web/sw.js > web/sw.js.new && cat web/sw.js.new > web/sw.js && rm web/sw.js.new
 ls -l web/pkg
