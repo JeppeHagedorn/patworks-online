@@ -31,6 +31,9 @@ const STYLE = `
 #samples-card th { padding: 0 14px 0 0; }
 #samples-card th button { min-height: 44px; min-width: 44px; height: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: inherit; }
 #samples-card td { padding: 0 14px 0 0; height: 44px; max-width: 22em; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--grid); }
+#samples-card :is(th, td):first-child { position: sticky; left: 0; background: var(--surface); }
+.legend-room { display: grid; align-items: start; }
+.legend-room > * { grid-area: 1 / 1; min-width: 0; }
 #samples-card td button.row-id { height: 44px; min-width: 44px; max-width: 14em; padding: 0; border: 0; background: none; color: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 #samples-card :is(th, td).words { text-align: left; }`;
 
@@ -138,40 +141,64 @@ export function attachSamples(host) {
   const sets = $("chart-scores").closest("section").querySelector(".legend[data-regression]"); // (which marker is which set: not so with shapes for values)
   document.head.append(element("style", { text: STYLE }));
   for (const node of [label, ...legends]) node.hidden = true; // (until update(), which waits for the end of a press)
-  ramp.before(label, legends[0]);
-  $("class-legend-pca").before(legends[1]);
+  // Each legend stands in a room as high as the highest that a choice can give, so that a choice moves nothing.
+  const rooms = [ramp, sets].map((own, k) => {
+    const room = element("div", { class: "legend-room", "data-regression": "" });
+    own.before(room);
+    room.append(own, legends[k]);
+    return room;
+  });
+  rooms[0].before(label);
+  let roomFor = "";
   select.addEventListener("change", () => {
     chosen = select.value;
     host.redraw();
   });
 
   /** What filled, hollow and grey mean where the shapes are of the values. */
-  const marks = (theme) => {
+  const marks = (theme, all = false) => {
     const { cal, test } = host.rows();
     const key = (hollow, colour, text) => element("span", {}, [shapeSvg("circle", colour, hollow), text]);
-    const keys = [key(false, theme.ink, "Calibration (filled)"), ...(test.ids.length ? [key(true, theme.ink, "Test (hollow)")] : []), ...(cal.ids.some((_, i) => host.isExcluded("cal", i)) ? [key(true, theme.ink2, "Excluded (grey, hollow)")] : [])];
-    const all = document.createDocumentFragment();
-    all.append(...keys);
-    return all;
+    const keys = [key(false, theme.ink, "Calibration (filled)"), ...(test.ids.length ? [key(true, theme.ink, "Test (hollow)")] : []), ...(all || cal.ids.some((_, i) => host.isExcluded("cal", i)) ? [key(true, theme.ink2, "Excluded (grey, hollow)")] : [])];
+    const some = document.createDocumentFragment();
+    some.append(...keys);
+    return some;
   };
+  /** The legend of one choice under Colour by, for the spectra (k = 0) or the scores. `all`: with every mark that it can have. */
+  function legendParts({ column, scale, header }, k, theme, all) {
+    const key = (...parts) => element("span", {}, parts);
+    const end = (row) => key(clipped(entryText(column, row), 40));
+    const strip = element("i", { class: "ramp" });
+    strip.style.background = rampGradient(theme.dark);
+    const parts = scale.kinds?.map((kind, j) => key(shapeSvg(k ? SHAPES[j % SHAPES.length] : "square", PALETTE[theme.dark ? "dark" : "light"][j]), clipped(kind, 40))) ?? [end(scale.from), strip, end(scale.to)];
+    if (scale.missing) parts.push(key(shapeSvg("circle", theme.ink2), NONE));
+    parts.unshift(key(`${clipped(header, 40)}:`));
+    if (k && scale.kinds) parts.push(marks(theme, all));
+    if (k && !scale.kinds) for (const mark of sets.children) parts.push(mark.cloneNode(true));
+    return parts;
+  }
+  /** Room for every choice: their legends, not to be seen. (None of a column that is hidden.) */
+  function keepRoom(theme) {
+    const choices = host.rows() ? (now()?.columns ?? []).filter((one) => !one.hidden && !scaleOf(one.column).none) : [];
+    const all = choices.map((one) => ({ ...one, scale: scaleOf(one.column) }));
+    const want = JSON.stringify([all.map(({ header, scale }) => [header, scale.kinds ?? [scale.from, scale.to]]), host.rows()?.test.ids.length]);
+    if (want === roomFor) return;
+    roomFor = want;
+    rooms.forEach((room, k) => {
+      room.querySelectorAll("[aria-hidden]").forEach((one) => one.remove());
+      for (const one of all) room.append(element("div", { class: "legend", "aria-hidden": "true", style: "visibility: hidden" }, legendParts(one, k, theme, true)));
+    });
+  }
   function drawLegends() {
     const by = active();
-    ramp.hidden = Boolean(by);
-    sets.hidden = Boolean(by?.scale.kinds);
     const theme = readTheme(document.documentElement);
-    const key = (...parts) => element("span", {}, parts);
+    for (const own of [ramp, sets]) own.style.visibility = by ? "hidden" : "";
     legends.forEach((legend, k) => {
       legend.hidden = !by;
-      if (!by) return legend.replaceChildren(); // (what it said can be hidden now)
-      const { column, scale, header } = by;
-      const end = (row) => key(clipped(entryText(column, row), 40));
-      const strip = element("i", { class: "ramp" });
-      strip.style.background = rampGradient(theme.dark);
-      const parts = scale.kinds?.map((kind, j) => key(shapeSvg(k ? SHAPES[j % SHAPES.length] : "square", PALETTE[theme.dark ? "dark" : "light"][j]), clipped(kind, 40))) ?? [end(scale.from), strip, end(scale.to)];
-      if (scale.missing) parts.push(key(shapeSvg("circle", theme.ink2), NONE));
-      if (k && scale.kinds) parts.push(marks(theme));
-      legend.replaceChildren(key(`${clipped(header, 40)}:`), ...parts);
+      const parts = by ? legendParts(by, k, theme) : [];
+      legend.replaceChildren(...parts); // (what it said can be hidden now)
     });
+    keepRoom(theme);
   }
   function drawChoices(said) {
     label.hidden = !said?.columns.length;

@@ -1857,6 +1857,7 @@ function batchCardData() {
 
 let samplesCard = null; // the table Samples and Colour by, once a study has columns (samples-card.js)
 let samplesLoading = null;
+let samplesMissed = false; // the card was opened to say that it could not load: once, not after every fit
 function updateSamples() {
   if (samplesCard) return samplesCard.update();
   if (!info().columns) return;
@@ -1868,7 +1869,8 @@ function updateSamples() {
     })
     .catch((error) => {
       $("samples-said").textContent = `The table of the samples and Colour by could not load (${error?.message ?? error}). Reload the page while online.`;
-      whenReleased(() => ($("samples-card").open = true));
+      if (!samplesMissed) whenReleased(() => ($("samples-card").open = true));
+      samplesMissed = true;
     })
     .finally(() => (samplesLoading = null));
 }
@@ -5989,9 +5991,18 @@ function bindControls() {
     event.target.value = "";
     if (list.length) openSpectraFiles(list);
   });
-  $("columns-change").addEventListener("click", () => {
+  let choosing = false;
+  $("columns-change").addEventListener("click", async () => {
     if (outdated) $("file-status").textContent = `Not changed: ${OUTDATED}`;
-    else info().chooseAgain();
+    if (outdated || choosing) return;
+    choosing = true;
+    $("file-status").textContent = "Reading the columns…";
+    await new Promise((done) => setTimeout(done, 30)); // (the words are drawn first)
+    try {
+      await info().chooseAgain?.();
+    } finally {
+      choosing = false;
+    }
   });
   $("study-beer").addEventListener("click", async () => {
     if (outdated) {

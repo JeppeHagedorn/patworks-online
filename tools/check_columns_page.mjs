@@ -360,12 +360,16 @@ const colourBy = async (page, header) => {
 /** Colour by: its choices with those that are off, the one in use, and what the page says of it. */
 const colours = (page) =>
   page.evaluate(() => {
-    const text = (id) => (document.getElementById(id).hidden ? null : document.getElementById(id).textContent);
+    const text = (id) => {
+      const legend = document.getElementById(id).cloneNode(true);
+      legend.querySelectorAll("[hidden]").forEach((mark) => mark.remove());
+      return legend.hidden ? null : legend.textContent;
+    };
     return {
       choices: [...document.querySelectorAll("#colour-by option")].map((option) => (option.disabled ? `off: ${option.text}` : option.text)),
       now: document.getElementById("colour-by").value,
       legends: [text("colour-legend-spectra"), text("colour-legend-pca")],
-      ramp: !document.getElementById("ramp").parentElement.hidden,
+      ramp: getComputedStyle(document.getElementById("ramp")).visibility === "visible",
       labels: ["chart-spectra", "chart-scores"].map((id) => document.getElementById(id).getAttribute("aria-label")),
       hint: document.getElementById("pca-hint").textContent.split(". ")[0],
     };
@@ -479,7 +483,7 @@ section("Colour by", async () => {
   check("... a sample without an entry is grey", [PALETTE.some((one) => alike(one, none.colour)), /Site\s+no entry/.test(none.tip)], [false, true]);
   await colourBy(page, "Temperature (°C)");
   const number = await colours(page);
-  check("by numbers: the ramp, from the least to the largest", [number.legends, number.ramp], [["Temperature (°C):2024", "Temperature (°C):2024"], false]);
+  check("by numbers: the ramp, from the least to the largest", [number.legends, number.ramp], [["Temperature (°C):2024", "Temperature (°C):2024CalibrationTest"], false]);
   await colourBy(page, "Time");
   check("by times, as they are written", (await colours(page)).legends[0], "Time:2026-01-01 08:302026-01-28 08:30");
   await colourBy(page, "Protein (%)");
@@ -1042,6 +1046,64 @@ section("batches whose column holds hidden results", async () => {
   await given.close();
 });
 
+section("a tap at a time, and nothing moves", async () => {
+  // The first tap on Columns… while the list loads; a second one opens no second list.
+  const slow = await newContext();
+  const page = await go(slow);
+  await slow.route("**/columns-card.js", async (route) => {
+    await new Promise((done) => setTimeout(done, 800));
+    await route.continue();
+  });
+  await open(page, asCsv(file({ "Moisture (%)": moisture, Batch: site }), "clear.csv"));
+  await page.evaluate(() => globalThis.staged?.go("data"));
+  await page.tap("#columns-change");
+  await page.waitForTimeout(150);
+  const waiting = await status(page);
+  await page.tap("#columns-change");
+  await page.waitForSelector("#columns-dialog[open]");
+  await page.waitForTimeout(1000);
+  check("Columns… tapped twice while its list loads: it says that it reads, and there is one list", [waiting, await page.evaluate(() => document.querySelectorAll("#columns-dialog").length)], ["Reading the columns…", 1]);
+  await page.click("#columns-cancel");
+  check("... cancelled, it opens again", [await settled(page), await page.tap("#columns-change").then(() => page.waitForSelector("#columns-dialog[open]")).then(Boolean)], ["clear.csv: the columns are used as before. Nothing changed.", true]);
+  await slow.close();
+
+  // Colour by: no choice moves the plots or the list, also where the browser does not hold the place itself (Safari).
+  for (const [width, height] of [[1024, 768], [768, 1024]]) {
+    const context = await newContext({ viewport: { width, height } });
+    const tab = await go(context);
+    await tab.addStyleTag({ content: "* { overflow-anchor: none !important; }" });
+    await open(tab, asCsv(MANY, "many.csv"), MANY_USES);
+    await tab.waitForSelector("#colour-by", { state: "attached" });
+    for (const stage of inStages ? ["data", "explore"] : ["data"]) {
+      const places = [];
+      for (const choice of ["", "Operator", "Temperature (°C)", "Site", "Time", ""]) {
+        await tab.evaluate((where) => globalThis.staged?.go(where), stage);
+        await colourBy(tab, choice);
+        places.push(await tab.evaluate(async () => {
+          await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 30)));
+          return ["colour-by", "chart-spectra", "chart-scores"].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top + scrollY));
+        }));
+      }
+      check(`${width}x${height}, ${inStages ? `stage ${stage}` : "one page"}: Colour by moves neither the plots nor itself`, places, Array(places.length).fill(places[0]));
+    }
+    // The table moved sideways: whose line it is stays in view.
+    await samples(tab);
+    const moved = await tab.evaluate(async () => {
+      await globalThis.staged?.go("data");
+      const box = document.querySelector("#samples-card .table-scroll");
+      box.style.maxWidth = "500px"; // (as with more columns, or on a narrower screen)
+      box.scrollLeft = 300;
+      await new Promise((done) => requestAnimationFrame(done));
+      const left = box.getBoundingClientRect().left;
+      const cells = [box.querySelector("th"), box.querySelector("tbody td")];
+      const over = cells.map((cell) => { cell.scrollIntoView({ block: "center", inline: "nearest" }); const at = cell.getBoundingClientRect(); return cell.contains(document.elementFromPoint(at.left + 5, at.top + at.height / 2)); });
+      return { scrolled: box.scrollLeft > 100, lefts: cells.map((cell) => Math.round(cell.getBoundingClientRect().left - left)), over };
+    });
+    check("... the column Sample stays in place when the table is moved sideways", moved, { scrolled: true, lefts: [0, 0], over: [true, true] });
+    await context.close();
+  }
+});
+
 // ---------------------------------------------------------------- the Monitoring view
 const asJson = (value, name) => ({ name, mimeType: "application/json", buffer: Buffer.from(JSON.stringify(value)) });
 const monitor = async (context) => {
@@ -1324,6 +1386,14 @@ section("without the network", async () => {
   await other.waitForFunction(() => document.getElementById("samples-card").open);
   check("... where the table would be it says so, with what to do", await other.evaluate(() => [/^The table of the samples and Colour by could not load \(.*\)\. Reload the page while online\.$/.test(document.getElementById("samples-said").textContent) || document.getElementById("samples-said").textContent, document.getElementById("samples-card").open, document.getElementById("samples-card").hidden]), [true, true, false]);
   check("... the columns are in the CSV files, and can be batches", [(await exported(other, "predictions")).header.slice(-4), await other.evaluate(() => [...document.getElementById("batch-source").options].some((option) => option.value === "samples"))], [["batch", "Protein (%)", "Time", "Temperature (°C)"], true]);
+  // Closed by the person, it stays closed: it is not opened again after a later fit.
+  await other.evaluate(() => (document.getElementById("samples-card").open = false));
+  for (const folds of ["4", "5"]) {
+    await other.evaluate((value) => { const field = document.getElementById("cv-folds"); field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); field.dispatchEvent(new Event("change", { bubbles: true })); }, folds);
+    await idle(other);
+    await other.waitForTimeout(300);
+  }
+  check("... once: closed, it stays closed after the next fits", await other.evaluate(() => [globalThis.patworksPage.engine().drawn > 2, document.getElementById("samples-card").open]), [true, false]);
   await click(other, "study-beer");
   check("... beer says nothing of it", await other.isVisible("#samples-card"), false);
   await half.close();
