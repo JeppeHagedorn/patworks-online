@@ -794,7 +794,9 @@ section("gaps in the plot of the spectra", async () => {
     const raw = await redraw();
     check(`${size}: the line breaks at three points, at two with a value alone between them (a dot), and at the first point`, [...["ml9ml26", "ml19maml16", "ml38"].map((path) => raw.includes(path)), raw.filter((path) => path === "ml39").length >= 29], [true, true, true, true]);
     const tip = async (index, column) => {
-      await onScreen(page, "#chart-spectra"); // (a recipe opened goes to a stage of its own)
+      // (A recipe opened goes to a stage of its own, and in stages what became of a file is said over the page.)
+      await onScreen(page, "#chart-spectra");
+      await page.evaluate(() => { if ("message" in document.documentElement.dataset) document.getElementById("status-close").click(); document.getElementById("chart-spectra").scrollIntoView({ block: "center" }); });
       const place = await page.evaluate(([i, c]) => { const { axis, cal } = globalThis.patworksPage.spectra(); return globalThis.patworksPage.at("spectra", axis[c]).x + "|" + cal[i * axis.length + c]; }, [index, column]);
       const [x, value] = place.split("|").map(Number);
       const box = await page.locator("#chart-spectra").boundingBox();
