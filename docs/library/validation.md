@@ -121,21 +121,27 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 | maxMemoryMB | Refuses a run that needs more memory; at most 3072 | MB | 512 | 512 |
 
 <!-- expect: as measured: (\d+ of \d+ coefficients clear of zero one by one, \d+ all together|too few samples) -->
-<!-- expect: values of other samples: (\d+ of \d+ coefficients clear of zero one by one, \d+ all together|too few samples) -->
+<!-- expect: values of other samples: (\d+ of \d+ coefficients clear of zero one by one, \d+ all together|too few samples|\d batch(es)? (is|are) too few to deal out) -->
 ```js
-// Which coefficients come back with other samples of the same kind? Then the same with every reference value given to another sample, where none should.
+// Which coefficients come back with other samples of the same kind? Then the same with the reference values dealt out at random, where none should.
 const few = (count, most) => Array.from({ length: count }, (_, i) => i).filter((i) => i % Math.ceil(count / most) === 0);
 const [samples, channels] = [few(cal.rows, 200), few(cal.cols, 1000)]; // of a large set a part, or the refits take many minutes
 const some = await (await pw.fitSteps([pw.selectFeatures({ features: channels })], cal)).transform(cal.take(samples));
 if (some.X.length < cal.X.length) print(`a part of the data: ${some.rows} of ${cal.rows} samples, ${some.cols} of ${cal.cols} wavelengths; with all samples the intervals are narrower`);
+const unit = whole ? some.groups : some.ids; // the scans of a batch that is kept whole get their values together
+const units = [...new Set(unit)];
 let state = 1;
-const place = Array.from(some.y, () => (state = (state * 48271) % 2147483647));
-const order = Array.from(some.y.keys()).sort((a, b) => place[a] - place[b]);
-const dealt = new pw.Dataset({ ...some, y: some.y.map((_, i) => some.y[order[i]]) });
+const place = units.map(() => (state = (state * 48271) % 2147483647));
+const order = Array.from(units.keys()).sort((a, b) => place[a] - place[b]);
+const from = (k) => order[whole ? (order.indexOf(k) + 1) % order.length : k]; // a few batches in a random circle, each with the values of the next, so that none keeps its own
+const lists = units.map((_, k) => Array.from(some.y).filter((_, i) => unit[i] === units[from(k)]));
+const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
+const dealt = new pw.Dataset({ ...some, y: Float64Array.from(unit, (name) => next(lists[units.indexOf(name)])) });
 const least = 2 * (template.steps.at(-1).components ?? 1) + 2; // samples that a bootstrap of so many components takes
 const fits = [];
 for (const [name, rows] of [["as measured", some], ["values of other samples", dealt]]) {
   if (rows.rows < least) print(`${name}: too few samples, ${rows.rows}; with this number of components it takes ${least}`);
+  else if (rows === dealt && whole && units.length < 5) print(`${name}: ${units.length} batch${units.length > 1 ? "es are" : " is"} too few to deal out`);
   else {
     const { regressionCoefficients: b, oobPrediction } = await pw.bootstrapPLS(template, rows, { numBootstraps: 300, resample: whole ? "groups" : "samples", groups: whole, quantities: ["reg"] }); // whole batches when they are kept whole
     const clear = (from, to) => b.original.values.filter((_, j) => from.values[j] > 0 || to.values[j] < 0).length;
@@ -573,7 +579,7 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 | noCall | true for each row that gets no answer; these are counted apart | | none | leave out |
 | originalRows | Your own numbers of the rows, for the list of rows | | none | leave out |
 
-<!-- expect: (Youden's J, threshold -?\d+\.\d{3}: \d+ of \d+ found, \d+ false alarms? in \d+ among the samples that chose it|too few: ) -->
+<!-- expect: (Youden's J, (?:threshold -?\d+\.\d{3}|no threshold does better than never raising an alarm[^:]*): \d+ of \d+ found, \d+ false alarms? in \d+ among the samples that chose it|too few: ) -->
 <!-- expect: (the others: \d+ of [1-9]\d* found, \d+ false alarms? in [1-9]\d*|too few: ) -->
 ```js
 // Is a sample of the first class? The score is the cross-validated prediction of a PLS model for 1 (yes) and 0 (no). Half of the samples of each kind choose the threshold.
@@ -590,13 +596,17 @@ if (!both(cohort)) print(`too few: ${isPositive.filter(Boolean).length} of the f
 else {
   if (!byBatch && new Set(cal.groups).size > 1) print(`divided one by one${whole ? ", as whole batches leave a half without one of the two kinds" : ""}: samples of a batch are in both halves, so the others look too good`);
   const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
-  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: Math.min(3, cal.cols - 1) })), yesNo, folds);
+  const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), yesNo, folds);
+  const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+  const components = Math.max(1, Math.min(3, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), yesNo, folds);
   for (const maxFalsePositiveRate of [undefined, 0.05]) {
     const { threshold, summary } = await pw.detectionPerformance(isPositive, cv.predictions.values, { cohort, maxFalsePositiveRate });
     const [chose, others] = ["calibration", "others"].map((part) => summary.find((row) => row.cohort === part));
     const line = ({ tp, fp, positives, negatives }) => `${tp} of ${positives} found, ${fp} false alarm${fp === 1 ? "" : "s"} in ${negatives}`;
     const rule = maxFalsePositiveRate ? `at most 5 % false alarms, here ${Math.floor(chose.negatives / 20)} of ${chose.negatives}` : "Youden's J";
-    print(`${rule}, ${Number.isFinite(threshold) ? `threshold ${threshold.toFixed(3)}` : "no threshold does that and finds one"}: ${line(chose)} among the samples that chose it`);
+    const none = maxFalsePositiveRate ? "no threshold with so few finds one" : "no threshold does better than never raising an alarm, so this score does not tell the two kinds apart";
+    print(`${rule}, ${Number.isFinite(threshold) ? `threshold ${threshold.toFixed(3)}` : none}: ${line(chose)} among the samples that chose it`);
     print(`  the others: ${line(others)}`);
   }
 }
@@ -689,7 +699,9 @@ print(`detection limit ${limit.lodMin.toFixed(3)} to ${limit.lodMax.toFixed(3)},
 // PLS-DA against the nearest neighbours, on the same folds. Batches kept whole count once each, if all their samples are of one class.
 const batchOf = (group) => cal.classes.filter((_, i) => cal.groups[i] === group);
 const byBatch = whole && cal.groups.every((group) => new Set(batchOf(group)).size === 1);
-const components = Math.min(3, cal.cols - 1);
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 })), cal, folds);
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const components = Math.max(1, Math.min(3, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 const [first, second] = [await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components })), cal, folds), await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cal, folds)];
 const { summary } = await pw.pairedClassifierComparison(first, second, { dataset: cal, modelNames: ["PLS-DA", "k-NN"], ...(byBatch && { specimenIds: cal.groups }) });
 const { onlyACorrect, onlyBCorrect, bothCorrect, bothWrong, units, pValueMidP, accuracyA, accuracyB, balancedAccuracyA, balancedAccuracyB } = summary;
