@@ -281,7 +281,7 @@ fn background_fit_says_what_is_wrong() {
             (error.id, error.row.is_some()),
             ("patworks:preprocessing:SingularSystem", true)
         );
-        assert!(error.message.contains("raise asymmetry") && error.message.contains("(0-based)"));
+        assert!(error.message.contains("raise asymmetry or lower lambda") && error.message.contains("(0-based)"));
     }
     // One round is never enough here.
     let o = json!({ "background": [1, 2, 1, 2, 1, 3], "maxIterations": 1 });
@@ -291,6 +291,51 @@ fn background_fit_says_what_is_wrong() {
         warnings[0].contains("in 2 of 2 spectra; the first is row 0 (0-based)"),
         "{warnings:?}"
     );
+}
+
+/// A very stiff Whittaker curve is a straight line, which the polynomial of
+/// order 1 gives with all its digits: what is lost is of the size that the
+/// warning says.
+#[test]
+fn background_fit_tells_what_a_stiff_curve_loses() {
+    let p = 100;
+    let glass = wave(p, |x| (-((x + 0.2) / 0.3).powi(2)).exp());
+    let x = Mat::new(
+        1,
+        p,
+        (0..p)
+            .map(|j| {
+                let t = -1.0 + 2.0 * j as f64 / (p - 1) as f64;
+                let noise = 0.01 * ((j * j) as f64 * 0.7).sin();
+                (-((t - 0.3) / 0.03).powi(2)).exp() + glass[j] + 0.2 + 0.1 * t + noise
+            })
+            .collect(),
+    )
+    .unwrap();
+    let run = |o: Value| {
+        let fitted = step("BackgroundFit", &o).fit(&x, None, None).unwrap();
+        (fitted.transform(&x).unwrap(), fitted.warnings)
+    };
+    let (line, _) = run(json!({ "background": glass, "order": 1 }));
+    for (lambda, said, least) in [(1e14, "1e-2", 1e-4), (1e13, "1e-3", 1e-5), (1e10, "", 0.0)] {
+        let (z, warnings) =
+            run(json!({ "background": glass, "baseline": "whittaker", "lambda": lambda }));
+        let off = z
+            .data
+            .iter()
+            .zip(&line.data)
+            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        if said.is_empty() {
+            assert!(warnings.is_empty(), "{warnings:?}");
+            continue;
+        }
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains(&format!("off by about {said} of their height")),
+            "{warnings:?}"
+        );
+        assert!(off > least && off < 1000.0 * least, "{lambda}: {off}");
+    }
 }
 
 /// In a chain the background must fit the columns that arrive.
@@ -453,7 +498,98 @@ fn beads_on_counts_matches_numpy() {
     }
 }
 
-/// The equations are checked after the last round: a warning, then an error.
+/// `original` gives an answer that is right to 0.001 of the height, or none:
+/// beside `pcg`, which NumPy confirms on counts (above). The settings are those
+/// where the equations were met to between 8e-6 and 2e-3 and the corrected
+/// spectra were off by 1 to 9 % of the height, and others around them.
+#[test]
+fn beads_original_is_right_or_refuses() {
+    // Noise from sines without a common period.
+    let noise = |i: usize| ((i * i) as f64 * 0.7).sin() + (i as f64 * 1.9).sin();
+    let mut refused = 0;
+    for (height, p, cutoff, order, must) in [
+        (3e5, 3000, 0.003, 1, true),
+        (1e3, 1000, 0.02, 2, true),
+        (1e4, 1000, 0.003, 1, true),
+        (1e4, 1000, 0.02, 2, true),
+        (1e2, 400, 0.001, 1, false),
+        (1e4, 1000, 0.006, 1, false),
+        (1e2, 1000, 0.006, 1, false),
+        (1.0, 1000, 0.006, 1, false),
+        (1.0, 400, 0.003, 1, false),
+    ] {
+        let peak = |i: usize, at: f64, w: f64| (-((i as f64 - at * p as f64) / w).powi(2)).exp();
+        let row: Vec<f64> = (0..p)
+            .map(|i| {
+                let drift = 0.6 + 0.5 * (std::f64::consts::PI * i as f64 / p as f64).sin();
+                let v = height * (peak(i, 0.3, 5.0) + 0.7 * peak(i, 0.65, 8.0) + drift)
+                    + height * 0.007 * noise(i);
+                if height >= 1000.0 {
+                    v.round()
+                } else {
+                    v
+                }
+            })
+            .collect();
+        let x = Mat::new(1, p, row).unwrap();
+        let run = |solver: &str| {
+            let o = json!({ "solver": solver, "cutoff": cutoff, "filterOrder": order });
+            step("BEADS", &o)
+                .fit(&x, None, None)
+                .unwrap()
+                .transform_with_warnings(&x)
+        };
+        let what = format!("height {height}, {p} variables, cutoff {cutoff}, order {order}");
+        let right = run("pcg").unwrap().0;
+        match run("original") {
+            Ok((z, _)) => {
+                close(&what, &z.data, &right.data, 0.0, 1e-3 * height);
+                assert!(!must, "{what}");
+            }
+            Err(error) => {
+                assert_eq!(error.id, "patworks:preprocessing:BEADSConvergence");
+                assert!(error.message.contains("large counts"), "{error}");
+                refused += 1;
+            }
+        }
+        // The rule holds for the height of the spectrum, whatever its unit.
+        assert!(must || height > 1.0 || run("original").is_ok(), "{what}");
+    }
+    assert!((4..=6).contains(&refused), "{refused}");
+}
+
+/// 1,000,000 counts at the default cutoff: the height is named as a cause.
+#[test]
+fn beads_original_does_not_blame_the_cutoff_alone() {
+    let p = 1000;
+    let x = Mat::new(
+        1,
+        p,
+        (0..p)
+            .map(|i| {
+                let i = i as f64;
+                (1e6 * ((-((i - 300.0) / 5.0).powi(2)).exp()
+                    + 0.6
+                    + 0.5 * (i / 318.0).sin()
+                    + 0.01 * (i * i * 0.7).sin()))
+                .round()
+            })
+            .collect(),
+    )
+    .unwrap();
+    let error = step("BEADS", &json!({ "lambdas": [40000, 400000, 320000] }))
+        .fit(&x, None, None)
+        .unwrap()
+        .transform(&x)
+        .unwrap_err();
+    assert!(
+        error.message.contains("% of the highest value")
+            && error.message.contains("runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: \"pcg\". On large counts it also helps to divide the spectra by their height."),
+        "{error}"
+    );
+}
+
+/// The answer is checked after the last round: a warning, then an error.
 #[test]
 fn beads_original_says_when_it_fails() {
     let x = mat(&json!([load("raman_reference.json")["beads"]["long"]["X"]]));
@@ -467,8 +603,10 @@ fn beads_original_says_when_it_fails() {
     let (_, warnings) = run(json!({ "cutoff": 0.001, "lambdas": small })).unwrap();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(
-        warnings[0]
-            .contains("in 1 of 1 spectra; the first is row 0 (0-based). Use solver: \"pcg\"."),
+        warnings[0].starts_with("The original solver of BEADS is off by about ")
+            && warnings[0].contains(
+                " of the highest value in 1 of 1 spectra; the first is row 0 (0-based). Use solver: \"pcg\"."
+            ),
         "{warnings:?}"
     );
     let error = run(json!({ "cutoff": 0.006, "filterOrder": 2, "lambdas": small })).unwrap_err();

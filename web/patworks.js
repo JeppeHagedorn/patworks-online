@@ -5661,9 +5661,10 @@ export const backgroundFit = (options) => {
  * a smoother baseline), filterOrder = 1 | 2, asymmetry = 6, lambdas = [0.4, 4,
  * 3.2], maxIterations = 30, padding = ceil(0.5 / cutoff), output:
  * "corrected" | "denoised" }. The lambdas are in the units of the spectra:
- * about 0.04, 0.4 and 0.32 times their height. "pcg" where "original" cannot
- * hold the cutoff or order 2 (BEADSConvergence). pw.fitStep(...).details()
- * gives { baseline, signal, residual }.
+ * about 0.04, 0.4 and 0.32 times their height. "pcg" on counts, at a low
+ * cutoff or at order 2, where "original" runs out of digits
+ * (BEADSConvergence). pw.fitStep(...).details() gives { baseline, signal,
+ * residual }.
  */
 export const beads = (options) => smootherStep("BEADS", options);
 
@@ -5788,7 +5789,7 @@ class FittedStep {
    * error), { scale, background, baseline, iterations } of BackgroundFit
    * (decompose; `scale` holds each spectrum's amounts), { baseline, signal,
    * residual } of BEADS (decompose; how far its equations are from being met,
-   * relative), { amplitude, scaledSpread, divisor, flat } of VSN (diagnostics;
+   * relative, not the error of the answer), { amplitude, scaledSpread, divisor, flat } of VSN (diagnostics;
    * the divisor is the product of the first two). Matrices are arrays of rows; `ids` names the rows.
    */
   async details(dataset) {

@@ -24,11 +24,15 @@
 // 5. backgroundFit: PATworks' five cases (1e-6 and 2 %, PATworks'), the NumPy
 //    reference on noisy spectra (1e-9), in folds against each fold fitted by
 //    hand, a falling axis, one spectrum at a time, a reopened recipe,
-//    warnings and refusals.
+//    warnings and refusals; what a very stiff Whittaker curve loses against
+//    the straight line that it then is, and what an asymmetry of 0 does on
+//    noisy spectra, both as the documents say.
 // 6. beads: PATworks' dense case (1e-9) and its scene, the NumPy reference
 //    (pcg 1e-9; original 1e-6 at the default cutoff and 1e-9 at 0.045), the
 //    same common checks as 5, the warning of weights too small for the
-//    spectra, and the end of the original solver: a warning, then an error.
+//    spectra, and the end of the original solver: a warning, then an error; on
+//    counts it is right to 0.001 of the height beside pcg, or refuses, alone
+//    and in a cross-validation.
 // 7. vsn: PATworks' constructed cases, whose answer no draw changes (1e-14
 //    and 1e-12, for four seeds), its grid of candidates, the NumPy reference
 //    with the same generator (couples and shares to the last digit, spectra
@@ -584,6 +588,26 @@ async function anyPipeline(name, make, data, { mirror = true } = {}) {
   for (const baseline of ["polynomial", "whittaker"]) check(`only background and ${baseline} baseline: exactly 0`, (await (await pw.fitStep(pw.backgroundFit({ background: background[0], baseline }), flat)).transform(flat)).X.every((v) => v === 0));
   const { notes } = pw.openRecipe(JSON.stringify(pw.recipe({ study: data, window: [data.axis[0], data.axis.at(-1)], template: pw.pipeline(pw.backgroundFit({ background }), pw.pls({ components: 1 })) })));
   check("a recipe says that it holds the backgrounds", notes.some((note) => note.includes("(BackgroundFit) uses 2 spectra stored in the recipe")), notes.join(" | "));
+
+  // What the documents say of the two settings that rounding decides.
+  const said = (option) => new RegExp(`^\\| ${option}[^|]*\\| ([^|]*) \\|`, "m").exec(readFileSync(root + "docs/library/preprocessing.md", "utf8").split("## BackgroundFit")[1])[1];
+  const q = 100;
+  const t = Array.from({ length: q }, (_, j) => -1 + (2 * j) / (q - 1));
+  const glass = t.map((v) => Math.exp(-(((v + 0.2) / 0.3) ** 2)));
+  const noisy = scans([0.5, 1, 2].map((a, i) => t.map((v, j) => Math.exp(-(((v - 0.3) / 0.03) ** 2)) + a * glass[j] + 0.2 + 0.1 * v + 0.01 * Math.sin((i + 1) * j * j * 0.7))));
+  const fit = async (options, data = noisy) => {
+    const fitted = await pw.fitStep(pw.backgroundFit({ background: glass, ...options }), data);
+    return { X: (await fitted.transform(data)).X, warnings: fitted.warnings };
+  };
+  const most = (a, b) => a.reduce((top, v, k) => Math.max(top, Math.abs(v - b[k])), 0);
+  const thrice = scans(Array.from({ length: 3 }, (_, i) => Array.from(rowOf(noisy, i), (v) => 3 * v)));
+  const moved = async (asymmetry) => most((await fit({ asymmetry }, thrice)).X.map((v) => v / 3), (await fit({ asymmetry })).X);
+  const [atNone, atLittle] = [await moved(0), await moved(0.001)];
+  check(`noisy spectra and the same times 3: ${atNone.toExponential(0)} apart with asymmetry 0, ${atLittle.toExponential(0)} with 0.001, and the Library says what 0 is for`, atNone > 1e-3 && atLittle < 1e-10 && said("asymmetry").includes("Exactly 0 or 1 is for spectra without noise only"), said("asymmetry"));
+  const straight = await fit({ order: 1 });
+  const stiff = await Promise.all([1e10, 1e12, 1e13].map((lambda) => fit({ baseline: "whittaker", lambda })));
+  const lost = [1, 2].map((k) => most(stiff[k].X, straight.X));
+  check(`a Whittaker curve so stiff that it is a line: off by ${lost.map((v) => v.toExponential(0))} at lambda 1e12 and 1e13, a warning says 1e-4 and 1e-3, none at 1e10, and the Library tells of it`, lost[0] > 1e-6 && lost[0] < 1e-3 && lost[1] > 1e-5 && lost[1] < 1e-2 && !stiff[0].warnings.length && [1, 2].every((k) => stiff[k].warnings[0]?.includes(`off by about ${["1e-4", "1e-3"][k - 1]} of their height`)) && said("lambda").includes("From 1e11 on it costs digits"), JSON.stringify([lost, stiff.map((v) => v.warnings)]));
 }
 
 console.log("\nBEADS\n");
@@ -639,7 +663,34 @@ const longScan = reference.beads.long.X.flat();
   v.done();
   const low = await pw.fitStep(pw.beads({ cutoff: 0.001, lambdas: small }), scans([long.X]));
   await low.transform(scans([long.X]));
-  check(`the original solver at cutoff 0.001: ${low.warnings}`, low.warnings.length === 1 && /misses its own equations by up to \de-\d in 1 of 1 spectra; the first is row s0\. Use solver: "pcg"\.$/.test(low.warnings[0]));
+  check(`the original solver at cutoff 0.001: ${low.warnings}`, low.warnings.length === 1 && /^The original solver of BEADS is off by about \de-\d of the highest value in 1 of 1 spectra; the first is row s0\. Use solver: "pcg"\.$/.test(low.warnings[0]));
+
+  // Counts, with the default weights. The first four passed while only the residual of the equations was looked at, off by 0.5 to 3 % of the height.
+  const far = [];
+  const ends = { right: 0, refused: 0 };
+  const uniform = (k) => ((Math.sin(k * 12.9898) * 43758.5453) % 1 + 1) % 1;
+  for (const [height, p, cutoff, filterOrder, must] of [[3e5, 3000, 0.003, 1, true], [1e3, 1000, 0.02, 2, true], [1e4, 1000, 0.003, 1, true], [1e4, 1000, 0.02, 2, true], [1e4, 1000, 0.006, 1, false], [1, 1000, 0.006, 1, false]]) {
+    const amounts = Array.from({ length: 8 }, (_, i) => uniform(i + 1));
+    const data = study(amounts.map((c, i) => Array.from({ length: p }, (_, j) => {
+      const noise = Math.sqrt(-2 * Math.log(1 - uniform(i * p + j + 100))) * Math.cos(2 * Math.PI * uniform(i * p + j + 50000));
+      const v = height * ((0.5 + c) * Math.exp(-(((j - 0.3 * p) / 5) ** 2)) + 0.7 * Math.exp(-(((j - 0.65 * p) / 8) ** 2)) + 0.6 + 0.5 * Math.sin((Math.PI * j) / p) + 0.01 * noise);
+      return height >= 1000 ? Math.round(v) : v;
+    })));
+    const end = async (solver, run) => run(pw.beads({ solver, cutoff, filterOrder })).then((value) => ({ value }), (error) => ({ error }));
+    const alone = async (step) => (await (await pw.fitStep(step, data)).transform(data)).X;
+    const folds = async (step) => (await pw.crossValidate(pw.pipeline(step, pw.meanCenter(), pw.pls({ components: 1 })), data, { folds: 4 })).rmse;
+    const [right, got, inFolds] = [await end("pcg", alone), await end("original", alone), await end("original", folds)];
+    const refused = (o) => o.error?.message.includes("BEADSConvergence") || o.error?.details?.id === "patworks:preprocessing:BEADSConvergence";
+    const off = got.value ? got.value.reduce((most, v, k) => Math.max(most, Math.abs(v - right.value[k])), 0) / height : 0;
+    if (right.error || off > 1e-3 || Boolean(got.error) !== Boolean(inFolds.error) || (got.error && !(refused(got) && refused(inFolds))) || (must && !got.error)) far.push(`height ${height}, cutoff ${cutoff}, order ${filterOrder}: off by ${off}, ${got.error?.message ?? "no error"} / ${inFolds.error?.message ?? "no error in the folds"}`);
+    ends[got.error ? "refused" : "right"]++;
+  }
+  check(`the original solver on counts: right to 0.001 of the height beside pcg (${ends.right}), or refused, also in a cross-validation (${ends.refused})`, !far.length && ends.right === 2, far.join("\n         "));
+  const tall = [925800, 1022912, 1133832, 1252320, 1080612, 989613];
+  const few = (row, height) => pw.fitStep(pw.beads({ solver: "pcg", cutoff: 0.45, lambdas: [0.04, 0.4, 0.32].map((v) => v * height) }), scans([row])).then((step) => step.transform(scans([row]))).then(() => "", (error) => error.message);
+  const [refusal, divided] = [await few(tall, 1e6), await few(tall.map((v) => v / 1e6), 1)];
+  const text = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+  check("pcg refuses 6 variables near 1,000,000 counts, not divided by the height as it advises, and README.md says so", refusal.includes("Divide the spectra by their height") && !divided && text.includes("At that height a few spectra of 6 and of 15 variables were refused already"), `${refusal} | ${divided}`);
 }
 
 console.log("\nVSN\n");
@@ -778,7 +829,7 @@ for (const [what, run, code, id, words] of [
   ["asymmetry 2", () => pw.fitStep(pw.backgroundFit({ background: spiky[0], asymmetry: 2 }), pair), "INVALID_OPTION", "InvalidOption", "Asymmetry must be from 0 to 1; got 2."],
   ["backgroundFit on a gap", () => pw.fitStep(pw.backgroundFit({ background: [1, 2, 1, 3] }), gapped), "NON_FINITE", null, "a1, a2"],
   ["a background after a cut of the axis", () => pw.pipeline(pw.selectRange({ start: 1, end: 100 }), pw.backgroundFit({ background: spiky[0] }), pw.pls({ components: 1 })).fit(scans(spiky, { y: [1, 2] })), "INVALID_STEP", null, "The step before it changed the number of variables"],
-  ["the original solver of BEADS at order 2", async () => (await pw.fitStep(pw.beads({ filterOrder: 2 }), scans([longScan]))).transform(scans([longScan])), "TRANSFORM_FAILED", "BEADSConvergence", 'The original solver cannot hold this cutoff and filter order. Use solver: "pcg". (row s0)'],
+  ["the original solver of BEADS at order 2", async () => (await pw.fitStep(pw.beads({ filterOrder: 2 }), scans([longScan]))).transform(scans([longScan])), "TRANSFORM_FAILED", "BEADSConvergence", 'it runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: "pcg". On large counts it also helps to divide the spectra by their height. (row s0)'],
   ["... in a pipeline", () => pw.pipeline(pw.beads({ filterOrder: 2 }), pw.pls({ components: 1 })).fit(scans([longScan, longScan.map((v) => 2 * v)], { y: [1, 2] })), "INVALID_STEP", null, 'Use solver: "pcg".'],
   ["BEADS on 4 variables", () => pw.fitStep(pw.beads(), scans([[1, 2, 3, 4]])), "FIT_FAILED", "TooFewFeatures", "BEADS needs at least 5 variables; there are 4."],
   ["a padding of two numbers", () => pw.fitStep(pw.beads({ padding: [1, 2] }), pair), "INVALID_OPTION", "InvalidPadding", "one whole number"],

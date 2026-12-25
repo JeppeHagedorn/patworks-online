@@ -11,10 +11,12 @@
 //! Two solvers for the same equations, as in PATworks:
 //!
 //! - `original`: `x = A Q^-1 (...)` with the banded `Q = B'B + A'MA`. The
-//!   condition of `A` enters twice, so a low cutoff or order 2 costs digits.
-//!   PATworks returns what is left; here the equations themselves are checked
-//!   after the last round, with a warning from [`DOUBTFUL`] and an error from
-//!   [`WRONG`].
+//!   condition of `A` enters twice, so large counts, a low cutoff and order 2
+//!   cost digits. PATworks returns what is left; here the error of the answer
+//!   is found after the last round, by solving once more for what the equations
+//!   miss, with a warning from [`DOUBTFUL`] and an error from [`WRONG`]. (How far
+//!   the equations are missed does not tell: 8e-6 was seen with a spectrum that
+//!   was off by 5 % of its height.)
 //! - `pcg`: conjugate gradients on `x` itself, to a residual of 5e-14, checked
 //!   at 1e-9 (on large counts the error of the answer is found instead, as the
 //!   digits do not allow such a residual). The matrix that helps them along is `A Q^-1 A'` where `Q` has a
@@ -49,10 +51,13 @@ pub struct Beads {
     pub denoised: bool,
 }
 
-/// Relative residual of the `original` solver from which it warns, and from
-/// which it refuses.
+/// The error of the `original` solver's answer, of the highest value of the
+/// spectrum, from which it warns, and from which it refuses. The error is that
+/// of the last round; what the rounds before it left can add to it. Beside
+/// `pcg`, no spectrum that passes was off by more than 0.001 in 548 settings
+/// (60 to 3,000 variables, heights of 1 to 1e8, cutoffs of 0.001 to 0.05).
 pub const DOUBTFUL: f64 = 1e-4;
-const WRONG: f64 = 1e-2;
+const WRONG: f64 = 5e-4;
 /// The error that `pcg` allows its answer, of the highest value of the signal,
 /// where the residual cannot be judged.
 const ANSWER: f64 = 1e-7;
@@ -64,8 +69,12 @@ const LEAST_WEIGHT: f64 = 0.01;
 pub struct Split {
     pub baseline: Vec<f64>,
     pub signal: Vec<f64>,
-    /// Of the equations of the last round, relative to their right-hand side.
+    /// Of the equations of the last round, relative to their right-hand side:
+    /// it does not tell how far the answer is off.
     pub residual: f64,
+    /// How far the answer of `original` is off, of the highest value of the
+    /// spectrum; `None` for `pcg`, which answers to 1e-7 or not at all.
+    pub error: Option<f64>,
 }
 
 /// The filter matrices for spectra of one width.
@@ -86,6 +95,26 @@ pub struct FittedBeads {
 
 fn no_solution(message: &str) -> Error {
     Error::new("patworks:preprocessing:BEADSConvergence", message)
+}
+
+/// The largest absolute value.
+fn top(v: &[f64]) -> f64 {
+    v.iter().fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// What `original` says where it has too few digits: `error` is that of its
+/// answer, of the highest value of the spectrum, if there is an answer.
+fn cannot_hold(error: Option<f64>) -> Error {
+    let found = match error {
+        Some(part) if part < 1.0 => format!(
+            "would be off by about {} % of the highest value of the spectrum",
+            short(100.0 * part, false)
+        ),
+        _ => "finds no answer here".to_string(),
+    };
+    no_solution(&format!(
+        "The original solver of BEADS {found}: it runs out of digits on large counts, at a low cutoff and with filter order 2. Use solver: \"pcg\". On large counts it also helps to divide the spectra by their height."
+    ))
 }
 
 impl Beads {
@@ -322,6 +351,7 @@ impl FittedBeads {
         let mut q = Band::zeros(n, 2 + 2 * d);
         let mut t = vec![0.0; n * (2 * (2 + d) + 1)];
         let mut residual = 0.0;
+        let mut last = None;
         for _ in 0..o.max_iterations {
             self.penalty(&x, &mut m);
             let system = self.system(&m, &mut t, &mut q);
@@ -329,16 +359,13 @@ impl FittedBeads {
                 (Solver::Original, Some(factor)) => {
                     let mut z = inner.clone();
                     factor.solve(&mut z);
+                    last = Some(factor);
                     toeplitz(&self.a, &z)
                 }
-                (Solver::Original, None) => return Err(self.cannot_hold()),
+                (Solver::Original, None) => return Err(cannot_hold(None)),
                 (Solver::Pcg, system) => {
                     let near = system.and_then(|factor| {
-                        self.gradients(&right, &m, |v| {
-                            let mut z = toeplitz(&self.a, v);
-                            factor.solve(&mut z);
-                            toeplitz(&self.a, &z)
-                        })
+                        self.gradients(&right, &m, |v| self.through(&factor, v))
                     });
                     let found = near.or_else(|| {
                         let mut plus = m.clone();
@@ -358,12 +385,6 @@ impl FittedBeads {
                 }
             };
         }
-        if o.solver == Solver::Original {
-            residual = self.residual(&right, &m, &x);
-            if residual.is_nan() || residual > WRONG {
-                return Err(self.cannot_hold());
-            }
-        }
         let rest: Vec<f64> = y.iter().zip(&x).map(|(y, x)| y - x).collect();
         let inside = self.unfilter(rest.clone());
         let low: Vec<f64> = match o.solver {
@@ -373,25 +394,49 @@ impl FittedBeads {
             }
             Solver::Pcg => toeplitz(&self.c, &inside),
         };
+        let mut error = None;
+        if let Some(factor) = &last {
+            residual = self.residual(&right, &m, &x);
+            let missed = self.missed(&right, &m, &x);
+            let off = self.conjugate(&missed, &m, |v| self.through(factor, v), 1e-3);
+            let part = off.map_or(f64::NAN, |off| {
+                // The baseline that goes with the better signal, by the way that keeps more digits.
+                let better: Vec<f64> = rest.iter().zip(&off).map(|(r, o)| r - o).collect();
+                let better = toeplitz(&self.c, &self.unfilter(better));
+                let moved: Vec<f64> = low.iter().zip(&better).map(|(a, b)| a - b).collect();
+                // (The penalties are rounded off at 1e-6: below that a height says nothing.)
+                top(&off).max(top(&moved)) / top(&y).max(1e-6)
+            });
+            if part.is_nan() || part > WRONG {
+                return Err(cannot_hold(Some(part)));
+            }
+            error = Some(part);
+        }
         let keep = self.padding..self.padding + self.p;
         Ok(Split {
             baseline: low[keep.clone()].to_vec(),
             signal: x[keep].to_vec(),
             residual,
+            error,
         })
     }
 
-    fn cannot_hold(&self) -> Error {
-        no_solution(
-            "The original solver cannot hold this cutoff and filter order. Use solver: \"pcg\".",
-        )
+    /// `A Q^-1 A' v` with the factor of `Q`: nearly the inverse of `M + H'H`.
+    fn through(&self, factor: &Factor, v: &[f64]) -> Vec<f64> {
+        let mut z = toeplitz(&self.a, v);
+        factor.solve(&mut z);
+        toeplitz(&self.a, &z)
+    }
+
+    /// `right - (M + H'H) x`.
+    fn missed(&self, right: &[f64], m: &Band, x: &[f64]) -> Vec<f64> {
+        let (mx, hx) = (m.times(x), self.high_twice(x));
+        (0..x.len()).map(|i| right[i] - (mx[i] + hx[i])).collect()
     }
 
     /// `|right - (M + H'H) x| / |right|`; 0 when both are 0.
     fn residual(&self, right: &[f64], m: &Band, x: &[f64]) -> f64 {
-        let (mx, hx) = (m.times(x), self.high_twice(x));
-        let left: Vec<f64> = (0..x.len()).map(|i| right[i] - (mx[i] + hx[i])).collect();
-        match norm(&left) {
+        match norm(&self.missed(right, m, x)) {
             0.0 => 0.0,
             size => size / norm(right),
         }
@@ -403,23 +448,22 @@ impl FittedBeads {
     /// match, numbers of 16 digits cannot meet that: `M` holds 1e6 and more, and
     /// the last digit of `x` counts. There the error of the answer itself is
     /// found, by solving for what is left, and taken off, until it is at most
-    /// [`ANSWER`] of the highest value.
+    /// [`ANSWER`] of the highest value. That holds to about 1,000,000 counts;
+    /// there a few spectra of 6 and of 15 variables find no answer already, at
+    /// 3,000,000 many of any width.
     fn gradients(
         &self,
         right: &[f64],
         m: &Band,
         help: impl Fn(&[f64]) -> Vec<f64>,
     ) -> Option<(Vec<f64>, f64)> {
-        let mut x = self.conjugate(right, m, &help)?;
+        let mut x = self.conjugate(right, m, &help, 5e-14)?;
         let mut left = self.residual(right, m, &x);
         if left <= 1e-9 {
             return Some((x, left));
         }
-        let top = |v: &[f64]| v.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         for _ in 0..5 {
-            let (mx, hx) = (m.times(&x), self.high_twice(&x));
-            let rest: Vec<f64> = (0..x.len()).map(|i| right[i] - (mx[i] + hx[i])).collect();
-            let off = self.conjugate(&rest, m, &help)?;
+            let off = self.conjugate(&self.missed(right, m, &x), m, &help, 5e-14)?;
             x.iter_mut().zip(&off).for_each(|(x, o)| *x += o);
             if top(&off) <= ANSWER * top(&x) {
                 left = self.residual(right, m, &x);
@@ -429,11 +473,13 @@ impl FittedBeads {
         None
     }
 
+    /// `(M + H'H) x = right`, until `part` of `right` is left.
     fn conjugate(
         &self,
         right: &[f64],
         m: &Band,
         help: impl Fn(&[f64]) -> Vec<f64>,
+        part: f64,
     ) -> Option<Vec<f64>> {
         let n = right.len();
         let mut x = vec![0.0; n];
@@ -463,7 +509,7 @@ impl FittedBeads {
                 .zip(&direction)
                 .for_each(|(x, d)| *x += step * d);
             rest.iter_mut().zip(&u).for_each(|(r, u)| *r -= step * u);
-            if norm(&rest) <= 5e-14 * size {
+            if norm(&rest) <= part * size {
                 return Some(x);
             }
             previous = rz;

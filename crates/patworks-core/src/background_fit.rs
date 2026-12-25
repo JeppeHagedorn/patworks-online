@@ -20,6 +20,10 @@
 //! background and baseline to rounding, within PATworks' own deadband of
 //! `1e-10 max|y|`, leaves exactly 0, so that no SNV after it blows up the
 //! rounding.
+//!
+//! One thing is left as in PATworks: with an asymmetry of exactly 0 or 1 the
+//! points on one side of the fit have no weight. On noisy spectra the few that
+//! keep theirs are met exactly, and rounding decides on which side they lie.
 
 use crate::banded::{Method, Penalty, WhittakerFactor};
 use crate::error::{Error, Result};
@@ -93,6 +97,15 @@ pub struct Split {
 const NOTHING_LEFT: f64 = 1e-14;
 /// Below this share (not squared) the amount means little: a warning.
 const LITTLE_LEFT: f64 = 1e-3;
+
+/// What a stiff Whittaker curve loses to rounding, of the height of the
+/// spectrum, for each unit of lambda: against solutions in 40 digits 1.1e-8 at
+/// lambda 1e8, 9e-7 at 1e10, 1.3e-4 at 1e12 and 2e-2 at 1e14, much the same for
+/// 100 to 3,000 variables. (There some noisy spectra give no factor at all.) PATworks solves the same kind of system in the same
+/// 16 digits.
+const ROUNDING: f64 = 1e-16;
+/// The lambda from which the loss is told: 1e-5 of the height.
+const DIGITS_LOST: f64 = 1e11;
 
 fn size_error(message: String) -> Error {
     Error::new("patworks:preprocessing:BackgroundSize", message)
@@ -250,7 +263,14 @@ impl BackgroundFit {
             ),
             used: (0..self.background.len()).collect(),
         };
-        let warnings = fitted.compare_with_baseline()?;
+        let mut warnings = fitted.compare_with_baseline()?;
+        if self.baseline == Baseline::Whittaker && self.lambda >= DIGITS_LOST {
+            warnings.push(format!(
+                "BackgroundFit: lambda {:e} is so stiff that the corrected spectra are off by about {:.0e} of their height. Where a polynomial can follow the baseline, baseline: \"polynomial\" keeps the digits.",
+                self.lambda,
+                ROUNDING * self.lambda
+            ));
+        }
         Ok((fitted, warnings))
     }
 }
@@ -279,7 +299,7 @@ impl FittedBackground {
                 factor.factor(&self.penalty, weights).map_err(|e| {
                     Error::new(
                         e.id,
-                        "BackgroundFit: the weighted Whittaker system is not positive definite; raise asymmetry.",
+                        "BackgroundFit: the weighted Whittaker system is not positive definite; raise asymmetry or lower lambda.",
                     )
                 })?;
                 Curve::Whittaker {

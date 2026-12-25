@@ -790,13 +790,22 @@ const timed = [
   ["WaveletDenoiser", () => pw.waveletDenoiser()],
   ["SIMCADerivative", () => pw.simcaDerivative()],
   ["BackgroundFit", (data) => pw.backgroundFit({ background: data.select([data.ids[9]]) })],
-  ["BEADS", () => pw.beads()],
+  // (Glucose has up to 2.8 million counts: there the original solver refuses, and is right once they are divided by their height.)
+  ["BEADS, heights of 1", () => pw.beads(), (data) => {
+    const X = Float64Array.from(data.X);
+    for (let i = 0; i < data.rows; i++) {
+      const row = X.subarray(i * data.cols, (i + 1) * data.cols);
+      const height = row.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+      row.forEach((v, j) => (row[j] = v / height));
+    }
+    return new pw.Dataset({ ...data, X });
+  }],
   ["VSN", () => pw.vsn()],
   ["EISC", () => pw.eisc()],
   ["OPLEC", () => pw.oplec()],
 ];
 const beerTimes = [];
-for (const [label, make] of timed) beerTimes.push(await time(label, make(cal), cal));
+for (const [label, make, scaled = (data) => data] of timed) beerTimes.push(await time(label, make(cal), scaled(cal)));
 console.log(`  beer calibration (40 x 926): ${beerTimes.join(", ")}`);
 if (existsSync(root + "local-data/glucose.json")) {
   const meta = JSON.parse(readFileSync(root + "local-data/glucose.json", "utf8"));
@@ -816,7 +825,7 @@ if (existsSync(root + "local-data/glucose.json")) {
     sourceRows: Array.from({ length: meta.rows }, (_, i) => i),
   });
   const times = [];
-  for (const [label, make] of timed) times.push(await time(label, make(glucose), glucose));
+  for (const [label, make, scaled = (data) => data] of timed) times.push(await time(label, make(glucose), scaled(glucose)));
   console.log(`  glucose (${meta.rows} x ${meta.cols}): ${times.join(", ")}`);
 } else console.log("  glucose: local-data/ not present, skipped");
 

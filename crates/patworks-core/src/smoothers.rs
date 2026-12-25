@@ -3442,9 +3442,9 @@ impl FittedSmoother {
                 let mut doubtful = Vec::new();
                 for i in 0..n {
                     let split = f.split(x.row(i)).map_err(|e| about_row(e, i))?;
-                    if split.residual > DOUBTFUL {
+                    if let Some(off) = split.error.filter(|off| *off > DOUBTFUL) {
                         doubtful.push(i);
-                        worst = worst.max(split.residual);
+                        worst = worst.max(off);
                     }
                     let row = z.row_mut(i);
                     if denoised {
@@ -3457,7 +3457,7 @@ impl FittedSmoother {
                 }
                 if let Some(first) = doubtful.first() {
                     warnings.push(format!(
-                        "The original solver of BEADS misses its own equations by up to {worst:.0e} in {} of {n} spectra; the first is row {first} (0-based). Use solver: \"pcg\".",
+                        "The original solver of BEADS is off by about {worst:.0e} of the highest value in {} of {n} spectra; the first is row {first} (0-based). Use solver: \"pcg\".",
                         doubtful.len()
                     ));
                 }

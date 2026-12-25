@@ -393,8 +393,8 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 | backgroundAxis | The axis it was measured on; it must be that of the spectra. A dataset brings its own | axis units | leave out |
 | baseline | The smooth curve beside it: "polynomial", "whittaker" (a stiff curve) or "none" | | "polynomial" |
 | order (only with baseline: "polynomial") | Degree of the polynomial, up to 15 | | 1 to 3 |
-| lambda (only with baseline: "whittaker") | Stiffness of the curve; it counts points, as in AsLS | | 1e6 |
-| asymmetry | Weight of the points above the fit; the peaks lie there | | 0.01 |
+| lambda (only with baseline: "whittaker") | Stiffness of the curve; it counts points, as in AsLS. From 1e11 on it costs digits, and a warning says how many | | 1e6 |
+| asymmetry | Weight of the points above the fit; the peaks lie there. Exactly 0 or 1 is for spectra without noise only: with noise, rounding decides the result | | 0.01 |
 | nonNegativeScale | Keeps every amount at 0 or above | | true |
 | removeBaseline | false takes out the background only and leaves the baseline | | true |
 | maxIterations | Most rounds for one spectrum; a warning says when they were not enough | | 50 |
@@ -438,7 +438,7 @@ plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], nam
 | cutoff | How fast the baseline may change; lower is smoother | cycles per variable | 0.006 |
 | asymmetry | How much more a peak below 0 costs than one above | | 6 |
 | output | "corrected" is the spectrum minus its baseline, "denoised" the peaks alone | | "corrected" |
-| solver | "pcg" is right or stops with an error; "original" is quicker, and stops with an error where it is not | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
+| solver | "pcg" is right or stops with an error; "original" is quicker, may be off by up to about 0.001 of the height, and stops with an error beyond that, as on large counts, unless the spectra are divided by their height | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
 | filterOrder | 1, or 2 for a sharper division between baseline and peaks | | 1 |
 | padding | Variables mirrored onto each end, to soften the ends | points | leave out |
 | maxIterations | Rounds; there is no early stop | | 30 |
