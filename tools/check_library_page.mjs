@@ -938,6 +938,8 @@ section("the cell and its output", async () => {
     await page.keyboard.type("//x");
     await ended(page);
     check(`${at}: back in the text while the script runs: the end of the run does not move it away`, await page.evaluate((from) => [document.activeElement.id, scrollY - from], low), ["script", 0]);
+    // (The script again: "//x" stands where the tap came, and may have spoiled it. An error is one line, and the page can end too soon after it to come up.)
+    await page.fill("#script", "for (let i = 0; i < 40; i++) print(i);");
     await runLow();
     await page.locator("#script-run").tap();
     await ended(page);
