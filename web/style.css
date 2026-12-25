@@ -306,12 +306,16 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* 16 px: Safari on iPad zooms into any text field set smaller. */
 #script { width: 100%; min-height: 280px; resize: vertical; font: 16px/1.45 var(--mono); color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 6px; padding: 10px 12px; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.script-card .card-tools :is(button, .button) { height: 44px; }
+/* As high as its 18 rows only where what a script says and prints under it is still in the window with Run on top. */
+#script { height: clamp(280px, 100svh - 360px, 440px); }
 #script-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 #script-kept[hidden] { display: none; }
 #script-kept span { flex: 0 1 auto; }
 #script-kept button { height: 44px; }
 .script-output { display: flex; flex-direction: column; gap: 8px; }
 .script-output:empty { display: none; }
+.script-output.before { opacity: 0.6; } /* (of another script than the one in the cell) */
 .script-output pre { margin: 0; padding: 6px 10px; background: var(--page); border-radius: 6px; font: 13px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .script-output pre.warn { border-left: 3px solid var(--series-2); }
 .script-output pre.error { border-left: 3px solid var(--critical); color: var(--critical); }
@@ -590,4 +594,14 @@ label.button[for="recipe-open"] { height: 44px; }
 :root:not([data-view="stages"]) .masthead-side { position: relative; }
 :root:not([data-view="stages"]) #open-library { position: absolute; right: 0; bottom: 0; }
 :root:not([data-view="stages"]) .monitor-link { padding-right: 76px; }
+/* (Upright, its row of the header has less room between and in the buttons, so that the Library makes it no line higher.) */
+@media (max-width: 900px) {
+  [data-view="stages"] .masthead { column-gap: 12px; }
+  [data-view="stages"] .file-actions { gap: 4px; }
+  [data-view="stages"] .file-actions :is(button, .button) { padding-inline: 7px; font-size: 13px; }
+}
+@media (max-width: 450px) {
+  [data-view="stages"] .file-actions { gap: 3px; }
+  [data-view="stages"] .file-actions :is(button, .button) { padding-inline: 6px; }
+}
 button[aria-busy="true"] { opacity: 0.5; }

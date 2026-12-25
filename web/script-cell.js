@@ -8,10 +8,10 @@ import { afterPress, whenReleased } from "./press.js";
 
 const MAX_ENTRIES = 200;
 
-/** Insert text at the cursor and keep the browser's undo history if it can. */
+/** Insert text at the cursor and keep the browser's undo history if it can: only where it has the keyboard, or another field would get the text. */
 function insertText(textarea, text) {
   textarea.focus();
-  if (!document.execCommand?.("insertText", false, text)) textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, "end");
+  if (document.activeElement !== textarea || !document.execCommand?.("insertText", false, text)) textarea.setRangeText(text, textarea.selectionStart, textarea.selectionEnd, "end");
 }
 
 const TYPES = { csv: "text/csv", tsv: "text/tab-separated-values", json: "application/json", html: "text/html", svg: "image/svg+xml", md: "text/markdown" };
@@ -172,6 +172,10 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
   let entries = 0;
   let charts = [];
   let offered = new Map(); // the files of the last run, by the name the script gave
+  let ran = null; // the script that gave the output, or gives it now
+  let other = false; // another one stands in the cell since: put there, not typed
+  let word = ""; // what was said of it
+  let pressed = false; // it was started with the button
 
   const setStatus = (text, kind = "") => {
     status.textContent = text;
@@ -213,12 +217,43 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     append(pre);
   };
 
+  /** What a run said and the first of what it gave come up from behind the edge of the window, the bar of the stages or a tablet's keyboard; not when one has scrolled away from Run. */
+  const bringIntoSight = () => {
+    const { offsetTop = 0, height = innerHeight } = globalThis.visualViewport ?? {};
+    const lower = Math.min(document.getElementById("model-bar")?.getBoundingClientRect().top || Infinity, offsetTop + height);
+    const line = status.getBoundingClientRect();
+    const first = output.firstElementChild?.getBoundingClientRect();
+    const end = first ? Math.min(first.bottom, first.top + 72) : line.bottom;
+    const { top } = run.getBoundingClientRect();
+    if (end > lower && top >= 0 && top < lower) scrollBy(0, Math.min(end - lower + 8, line.top - 120));
+  };
+
   const finish = (text, kind) => {
     worker?.terminate();
     worker = null;
     run.disabled = false;
     stop.disabled = true;
+    if (other) return setStatus(`${word} The other script: ${text}`.trim());
     setStatus(text, kind);
+    if (pressed) bringIntoSight();
+  };
+
+  /** Another text was put in the cell. What the script before gave stays, for it can have taken minutes, but greyed and with a word, until the next run. */
+  const place = (text, said) => {
+    const was = other;
+    other = (Boolean(worker) || output.childElementCount > 0) && text !== ran;
+    word = said;
+    output.classList.toggle("before", other);
+    if (worker) setStatus(other ? `${said} Another script still runs: wait for it, or press Stop.`.trim() : "Running…");
+    else if (other || was || said) setStatus(`${said}${other ? " What stands below is from another script." : ""}`.trim());
+  };
+  const emptied = () => {
+    output.replaceChildren();
+    output.classList.remove("before");
+    entries = 0;
+    charts = [];
+    offered = new Map();
+    other = false;
   };
 
   const onMessage = ({ data }) => {
@@ -264,12 +299,11 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     }
   };
 
-  const start = () => {
+  const start = (byButton) => {
     if (worker) return;
-    output.replaceChildren();
-    entries = 0;
-    charts = [];
-    offered = new Map();
+    emptied();
+    ran = textarea.value;
+    pressed = byButton;
     workerReady = false;
     // beforeRun may refuse the run by returning a reason.
     const refused = beforeRun?.();
@@ -301,7 +335,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     run.disabled = true;
     stop.disabled = false;
     setStatus("Running…");
-    worker.postMessage({ type: "run", code: textarea.value, files: files() });
+    worker.postMessage({ type: "run", code: ran, files: files() });
   };
 
   // Scripts of the person's own that the page took out of the cell for a text it writes itself (its settings as code, an
@@ -348,8 +382,8 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       : `${ofPage(textarea.value) ? "Your own script is not in the cell: put it back before you save the analysis if it belongs in it." : "Another script of your own is kept."}${count > 1 ? ` (${count} are kept.)` : ""}`;
     back.style.visibility = count ? "" : "hidden";
   };
-  /** Take the text of the cell out for another, which `write` puts there: a script of the person's own is kept first. `first`: the others come back before it. */
-  const exchange = (text, write, first = false) => {
+  /** Take the text of the cell out for another, which `write` puts there: a script of the person's own is kept first. `first`: the others come back before it. `said`: of the new one. */
+  const exchange = (text, write, { first = false, said = "" } = {}) => {
     const now = textarea.value;
     if (now !== text && !ofPage(now)) {
       own = own.filter((script) => script !== now);
@@ -361,13 +395,14 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     follow(text);
     keep();
     showKept();
+    place(text, said);
   };
   back.addEventListener("click", () => {
-    if (own.length) exchange(own.at(-1), cell.replace, true);
+    if (own.length) exchange(own.at(-1), cell.replace, { first: true });
     if (!own.length) run.focus({ preventScroll: true });
   });
 
-  run.addEventListener("click", start);
+  run.addEventListener("click", () => start(true));
   stop.addEventListener("click", () => {
     if (worker) finish(`Stopped after ${((performance.now() - started) / 1000).toFixed(1)} s; the script's worker was ended.`, "fail");
   });
@@ -387,7 +422,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
       insertText(textarea, "  ");
     } else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
       event.preventDefault();
-      start();
+      start(false); // (one is writing: the text stays where it is)
     }
     textarea.dataset.escaped = event.key === "Escape" ? "1" : "";
   });
@@ -401,10 +436,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
         run.disabled = false;
         stop.disabled = true;
       }
-      output.replaceChildren();
-      entries = 0;
-      charts = [];
-      offered = new Map();
+      emptied();
       setStatus(note);
     },
     /** Redraw the script's plots, e.g. after a change of colour scheme. */
@@ -431,8 +463,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     /** Put a text of the page's own in the cell, and say so (`said`). */
     put(text, said) {
       pages.add(text);
-      exchange(text, cell.replace);
-      if (!worker) setStatus(said);
+      exchange(text, cell.replace, { said });
     },
     /** Replace the whole script, keeping undo where the browser allows. The keyboard goes back to where it was, and that of a tablet stays away. */
     replace(text) {

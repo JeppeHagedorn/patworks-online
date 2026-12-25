@@ -193,6 +193,7 @@ function placeOnPage({ n, at }) {
     instead("batch-offer", "This study has no batches yet: here you set them.");
   } else if (at === "transfer-interpolate" && element.closest("[hidden]")) instead("transfer-open", "The choice comes once the second instrument's spectra are open, if their axis is another one.");
   else if (n === "PLSDA" && ![...element.options].some(({ value }) => value === "plsda")) instead("class-source", "First choose the classes here: PLS-DA then comes into the list of models.");
+  else if (n === "VIPSelector") note = "Slide along the curve to read the VIP of a PLS model. All values are in the export “Coefficients and VIP”.";
   else if (at === "study-beer" && element.hidden) return { why: "The beer study is on screen. The button is there while another one is." };
 
   const classes = $("app").classList.contains("class-mode");
@@ -482,10 +483,16 @@ function attach(host) {
         const { code: now } = setup(name); // (a fit may have ended since the entry was opened)
         returnTo = null;
         close();
-        host.putScript(now, "The example is in the Script cell. Press Run to run it.");
-        // Run on top, so that what it says and prints under the cell is in sight when it is pressed.
-        host.bringUp("script-run");
-        $("script-run").scrollIntoView();
+        // The cell first, in stages with its stage: the browser's undo knows only what was written into a field on screen.
+        const { view, stage } = document.documentElement.dataset;
+        const land = () => {
+          host.putScript(now, "The example is in the Script cell. Press Run to run it.");
+          // Run on top, so that what it says and prints under the cell is in sight when it is pressed.
+          host.bringUp("script-run");
+          $("script-run").scrollIntoView();
+        };
+        if (view === "stages" && stage !== "code") host.goTo("code", land);
+        else land();
       }, { className: entry.at ? "" : "primary" }),
       button("Copy", async () => {
         try {
@@ -509,6 +516,9 @@ function attach(host) {
     dialog.style.cssText = "";
     returnTo?.focus({ preventScroll: true }); // (not every browser gives a button the keyboard when it is pressed)
   });
+
+  // Back, as a swipe from the edge, brings another stage on screen: the drawer goes with the one it was opened over.
+  for (const change of ["popstate", "hashchange"]) addEventListener(change, () => whenReleased(close));
 
   // The keyboard of a tablet lies over the page, and only visualViewport knows: the drawer ends above it, so that the last
   // result can be scrolled to. (With the page enlarged by two fingers it stays as it is.)

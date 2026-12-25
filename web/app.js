@@ -2282,7 +2282,7 @@ function dataCode(shown, excludedIds, own = recipeFillsGaps(shown.recipe)) {
   return { needs, source, calibration, design: designCode(shown) };
 }
 
-let library = null;
+let library = null; // the module, or its load
 let libraryTries = 0;
 /** Open the Library (library.js, loaded with the first press): at an entry (`id`), at the methods of a `stage`, or where it was. `from`: the button pressed. */
 async function openLibrary(at, from) {
@@ -2290,9 +2290,12 @@ async function openLibrary(at, from) {
   const lost = "The Library could not be loaded. Check the connection and press Library again.";
   from?.setAttribute("aria-busy", "true");
   try {
-    // (A module that did not load is not asked for again under the same address.)
-    library ??= await (libraryTries++ ? import(`./library.js?${libraryTries}`) : import("./library.js"));
-    await library.open({ screen: exampleScreen, putScript, bringUp, goTo: (stage, then) => stages.go(stage, then), testHidden }, at, from);
+    // (A module that did not load is not asked for again under the same address. A second press meanwhile waits for the same one: another copy is a second drawer.)
+    library ??= (libraryTries++ ? import(`./library.js?${libraryTries}`) : import("./library.js")).catch((error) => {
+      library = null;
+      throw error;
+    });
+    await (await library).open({ screen: exampleScreen, putScript, bringUp, goTo: (stage, then) => stages.go(stage, then), testHidden }, at, from);
     if (status.textContent === lost) status.textContent = "";
   } catch {
     whenReleased(() => (status.textContent = lost));

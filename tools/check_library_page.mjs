@@ -14,6 +14,8 @@
 //     The setup gives no reference value and no class of a test sample;
 //   - Show it on the page: every place, in what is on screen, or why it cannot
 //     be shown;
+//   - after Run what a script says and gives is in sight, also in a low
+//     window; what another script gave is not taken for the example's;
 //   - the Library's drawer, on an iPad and on a phone: its place, the search
 //     over an open keyboard, every entry, hidden results, files that do not
 //     come, no network; an example from it to the cell, run there. All of them
@@ -658,7 +660,8 @@ section("show it on the page", async () => {
         }
         shown++;
         const first = entry.n === "PLSDA" ? !(await page.locator("#model option[value=plsda]").count()) : !there && entry.at !== "split-card";
-        if (first !== Boolean(said)) wrong.push(`${entry.n}: is something else shown first? ${said}`);
+        // (The plot of the coefficients does not name the VIP, which it shows under a finger.)
+        if ((first || entry.n === "VIPSelector") !== Boolean(said)) wrong.push(`${entry.n}: is something else shown first? ${said}`);
         await drawer(page).getByRole("button", { name: "Show it on the page" }).tap();
         // (`room`: how far down a place that is longer than the window may begin.)
         const see = (room = 40) =>
@@ -696,6 +699,23 @@ section("show it on the page", async () => {
       await context.close();
     }
   }
+
+  // The place of VIP: a plot that does not name it, and what the words over the button promise.
+  const vip = await newContext();
+  const plot = await go(vip);
+  await plot.evaluate(() => globalThis.patworksPage.openLibrary({ id: "VIPSelector" }));
+  const word = await plot.locator("#library .foot p").textContent();
+  await drawer(plot).getByRole("button", { name: "Show it on the page" }).tap();
+  await plot.waitForSelector(".shown-place");
+  await onScreen(plot, "#chart-coef");
+  const curve = await plot.locator("#chart-coef").boundingBox();
+  const [x, y] = [curve.x + curve.width / 2, curve.y + curve.height / 2];
+  if (browserName === "chromium") {
+    const finger = await vip.newCDPSession(plot);
+    for (const [type, dx] of [["touchStart", 0], ["touchMove", 15], ["touchMove", 30], ["touchMove", 45]]) await finger.send("Input.dispatchTouchEvent", { type, touchPoints: [{ x: x + dx, y }] });
+  } else await plot.mouse.move(x, y);
+  check("VIP: a word says where it is in the plot of the coefficients, a finger that slides along the curve shows it, and the export has that name", [word, await plot.evaluate(() => [...document.querySelectorAll("#tooltip .tip-row")].some((row) => row.checkVisibility() && /VIP/.test(row.textContent) && /\d+\.\d\d/.test(row.textContent))), await plot.locator("[data-export=coefficients]").textContent()], ["Slide along the curve to read the VIP of a PLS model. All values are in the export “Coefficients and VIP”.", true, "Coefficients and VIP"]);
+  await vip.close();
 
   // The outline, its end, and Back in stages; an example beside it; the words of a grey button; the other page.
   for (const viewport of [...SIZES, { width: 390, height: 844 }]) {
@@ -834,6 +854,140 @@ section("the entries", async () => {
   await context.close();
 });
 
+const SCRIPT_SAID = "The example is in the Script cell. Press Run to run it.";
+const ended = (page) => page.waitForFunction(() => /(Done|Stopped)/.test(document.getElementById("script-status").textContent) && !document.getElementById("script-run").disabled, null, { timeout: 30000 });
+const status = (page) => page.textContent("#script-status");
+section("the cell and its output", async () => {
+  const all = everyEntry();
+  // Windows as low as Safari leaves them on an iPad, and phones: after Run its words and the first of the output are in sight, on an iPad with Run.
+  for (const viewport of [{ width: 1024, height: 690 }, { width: 1080, height: 728 }, { width: 768, height: 954 }, { width: 390, height: 844 }, { width: 390, height: 664 }]) {
+    const at = `${viewport.width}x${viewport.height}`;
+    const context = await newContext({ viewport });
+    const page = await go(context);
+    await page.evaluate(() => {
+      const cell = document.getElementById("script");
+      cell.value = "print('mine')";
+      cell.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await openDrawer(page);
+    await toEntry(page, all.find(({ n }) => n === "SNIPBaseline"));
+    await drawer(page).getByRole("button", { name: "Put in Script" }).tap();
+    await page.waitForFunction(() => document.activeElement.id === "script-run");
+    await tap(page, "#script-run");
+    await ended(page);
+    // (What is on top at that point: nothing that stands over the page.)
+    const seen = await page.evaluate(() => ["script-status", "script-output", "script-run"].map((id) => {
+      const part = document.getElementById(id);
+      const { left, top, height } = part.getBoundingClientRect();
+      return part.contains(document.elementFromPoint(left + 5, top + Math.min(height / 2, 12)));
+    }));
+    check(`${at}: after Run what it says and the first of what it gives are in sight${viewport.width > 700 ? ", and so is Run" : ""}`, viewport.width > 700 ? seen : seen.slice(0, 2), viewport.width > 700 ? [true, true, true] : [true, true]);
+    check(`${at}: the buttons of the Script card are 44 px`, await page.$$eval(".script-card .card-tools :is(button, .button)", (all) => all.map((one) => one.offsetHeight).filter((height) => height < 44)), []);
+    // Scrolled away meanwhile, or started from the keyboard while writing: it stays where it is.
+    await page.fill("#script", "await new Promise((done) => setTimeout(done, 600));\nfor (let i = 0; i < 40; i++) print(i);");
+    await tap(page, "#script-run");
+    await page.evaluate(() => scrollTo(0, 0));
+    const place = await page.evaluate(() => [scrollY, document.getElementById("script-run").getBoundingClientRect().top > innerHeight]);
+    await ended(page);
+    if (place[1]) check(`${at}: one who has scrolled away stays there`, await page.evaluate(() => scrollY), place[0]);
+    await page.focus("#script");
+    const y = await page.evaluate(() => scrollY);
+    await page.keyboard.press("Control+Enter");
+    await page.waitForTimeout(100);
+    await ended(page);
+    check(`${at}: run from the keyboard, the text one writes in stays where it is`, await page.evaluate(() => scrollY), y);
+    await context.close();
+  }
+
+  // The output of one script under another.
+  const context = await newContext();
+  const page = await go(context);
+  if (await page.isVisible("#open-code")) await tap(page, "#open-code");
+  const greyed = () => page.$eval("#script-output", (output) => [output.innerText, output.classList.contains("before") && Number(getComputedStyle(output).opacity) < 1]);
+  await page.fill("#script", "print('mine done')");
+  await tap(page, "#script-run");
+  await ended(page);
+  check("the output of the script in the cell is not greyed", await greyed(), ["mine done", false]);
+  await put(page, "print('example')");
+  check("an example over it: the output is greyed, and said to be from another script", [await status(page), await greyed()], [`${SCRIPT_SAID} What stands below is from another script.`, ["mine done", true]]);
+  await back(page);
+  check("... and its own again when that one is back", [await status(page), await greyed()], ["", ["mine done", false]]);
+  await put(page, "print('example')");
+  await tap(page, "#script-run");
+  await ended(page);
+  check("... and gone with the next run", [/^Done in/.test(await status(page)), await greyed()], [true, ["example", false]]);
+  await page.fill("#script", "await new Promise((done) => setTimeout(done, 1500));\nprint('mine done')");
+  await tap(page, "#script-run");
+  await page.waitForFunction(() => document.getElementById("script-status").textContent === "Running…");
+  await put(page, "print('example 2')");
+  check("an example while a script runs: it says so", [await status(page), await page.isDisabled("#script-run"), await page.isDisabled("#script-stop")], [`${SCRIPT_SAID} Another script still runs: wait for it, or press Stop.`, true, false]);
+  await ended(page);
+  check("... and what that one gives is not taken for the example's", [(await status(page)).replace(/[\d.]+ ms/, "x ms"), await greyed(), await script(page)], [`${SCRIPT_SAID} The other script: Done in x ms.`, ["mine done", true], "print('example 2')"]);
+  await context.close();
+
+  // From another stage, with the caret in a field of it: the script goes into the cell alone, and the browser's undo brings the old one back.
+  for (const stage of ["data", "splits", "model"]) {
+    const stages = await newContext();
+    const on = await go(stages, `/#stage=${stage}`);
+    const old = await script(on);
+    await on.evaluate(() => {
+      for (const part of document.querySelectorAll("details")) part.open = true;
+      const field = [...document.querySelectorAll("input:is([type=text], [type=number], :not([type]))")].find((one) => one.checkVisibility() && !one.disabled && !one.readOnly);
+      field.dataset.caret = "";
+      field.focus();
+    });
+    const field = on.locator("[data-caret]");
+    const before = await field.inputValue();
+    await on.evaluate(() => globalThis.patworksPage.putScript("print('direct')", ""));
+    check(`stage ${stage}: a script put while the cell is hidden goes into no field that has the keyboard`, [await field.inputValue(), await script(on)], [before, "print('direct')"]);
+    await on.evaluate((text) => globalThis.patworksPage.putScript(text, ""), old);
+    await openDrawer(on);
+    await toEntry(on, all.find(({ n }) => n === "SNIPBaseline"));
+    await drawer(on).getByRole("button", { name: "Put in Script" }).tap();
+    await on.waitForFunction(() => document.activeElement.id === "script-run");
+    const example = await script(on);
+    await on.evaluate(() => (document.getElementById("script").focus(), document.execCommand("undo")));
+    check(`stage ${stage}: Put in Script goes to the cell first, so that the browser's undo gives the old text`, [await on.evaluate(() => document.documentElement.dataset.stage), example.startsWith("// PATworks Library: SNIP"), await script(on) === old], ["code", true, true]);
+    await stages.close();
+  }
+
+  // Back, as a swipe from the edge, with the drawer open.
+  for (const viewport of [SIZES[1], { width: 390, height: 844 }]) {
+    const at = `${viewport.width}x${viewport.height}`;
+    const stages = await newContext({ viewport });
+    const on = await go(stages, "/#stage=data");
+    await on.evaluate(() => (location.hash = "stage=model"));
+    await on.waitForFunction(() => document.documentElement.dataset.stage === "model");
+    await openDrawer(on);
+    await on.goBack();
+    await on.waitForFunction(() => document.documentElement.dataset.stage === "data");
+    check(`${at}: Back with the drawer open closes it with the stage it was opened over`, await on.isVisible("#library"), false);
+    await on.keyboard.press("Escape");
+    await openDrawer(on);
+    check(`${at}: ... and it opens again`, await on.isVisible("#library"));
+    await stages.close();
+  }
+
+  // The header in stages is in no stage and at no width higher than before the Library had a button in it. (With the fonts of this machine.)
+  if (browserName !== "chromium") return;
+  const HIGHEST = { 320: [88, 188, 138], 375: [88, 188, 138], 390: [88, 188, 138], 402: [88, 188, 138], 430: [88, 138, 88], 440: [88, 138, 88], 507: [63, 138, 88], 600: [63, 138, 63], 744: [63, 88, 63], 768: [63, 88, 63], 810: [63, 88, 63], 820: [63, 88, 63], 834: [63, 63, 63], 1024: [63, 63, 63], 1180: [63, 63, 63] }; // (any stage, Data, Preprocess)
+  const stages = await newContext();
+  const on = await go(stages, "/#stage=data");
+  const higher = [];
+  for (const [width, [any, data, preprocess]] of Object.entries(HIGHEST)) {
+    await on.setViewportSize({ width: Number(width), height: 900 });
+    await on.waitForTimeout(50);
+    const heights = await on.evaluate(() => [...document.querySelectorAll("#stage-nav li:not([hidden]) a, #open-code")].map((link) => {
+      document.documentElement.dataset.stage = link.hash.slice(7);
+      const { left, right } = document.getElementById("open-library").getBoundingClientRect();
+      return [link.hash.slice(7), document.querySelector(".masthead").offsetHeight, left >= 0 && right <= innerWidth, [...document.querySelectorAll(".file-actions > :is(a, button, label)")].filter((one) => one.checkVisibility() && Math.min(one.offsetWidth, one.offsetHeight) < 44).length];
+    }));
+    for (const [stage, height, inside, small] of heights) if (height > ({ data, preprocess }[stage] ?? any) || !inside || small) higher.push([width, stage, height, inside, small]);
+  }
+  check("the header is in no stage higher than without the Library's button, from 320 to 1180 px, and its buttons are 44 px", higher, []);
+  await stages.close();
+});
+
 section("hidden results, texts and the network", async () => {
   const all = everyEntry();
   // While the test results are hidden nothing in the drawer or in the scripts is a reference value of a test sample.
@@ -920,6 +1074,27 @@ section("hidden results, texts and the network", async () => {
   await waiting.waitForSelector("#library[open]");
   check("a list that comes late opens nothing while a finger is down", during, 0);
   await slow.close();
+
+  // Two presses while the drawer is on its way: one copy of it, one drawer.
+  const twice = await newContext();
+  const pressed = await go(twice);
+  const copies = [];
+  await twice.route("**/library.js*", async (route) => {
+    copies.push(new URL(route.request().url()).search);
+    await new Promise((resolve) => setTimeout(resolve, copies.length > 1 ? 1500 : 700));
+    await route.continue();
+  });
+  await tap(pressed, "#open-library");
+  await pressed.waitForTimeout(300);
+  await tap(pressed, "#open-library");
+  await pressed.waitForSelector("#library[open]");
+  await look(pressed, "snip");
+  await drawer(pressed).getByRole("button", { name: "Close" }).first().tap();
+  await pressed.waitForTimeout(2000);
+  const closed = await pressed.locator("dialog[open]").count();
+  if (!closed) await openDrawer(pressed);
+  check("two presses while it loads: it is loaded once, stays closed once closed, and is the same drawer after", [copies, closed, await pressed.locator("[id=library]").count(), await pressed.locator("#library input").first().inputValue()], [[""], 0, 1, "snip"]);
+  await twice.close();
 
   // Without a network, once the page is stored. (Playwright's WebKit stores no page.)
   if (browserName !== "chromium") return;
