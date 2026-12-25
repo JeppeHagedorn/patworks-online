@@ -29,7 +29,7 @@ import { join } from "node:path";
 import { answers, launchBrowser, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
-import { CHANGES, movedByResults, pressWhile, underHeader } from "./presses.mjs";
+import { CHANGES, movedByResults, pressWhile, underHeader, WIDE_LETTERS } from "./presses.mjs";
 import { STAGES as LISTED, emptyStages, listName, spokenStatus, stageOf, stageStatus } from "../web/stages.js";
 
 const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice(7);
@@ -675,6 +675,27 @@ section("in every stage: widths, heights, dialogs", async () => {
     }
   }
   check("7 widths, 11 stages: nothing scrolls sideways, all that can be pressed is 44 px high, the edges cover nothing", [wrong.length, wrong.slice(0, 12)], [0, []]);
+  // The names in the list, also those of the groups, at every width an iPad gives the page and in wider letters: by the text itself, whatever box it is in.
+  const cut = [];
+  for (const wider of [false, true]) {
+    const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
+    for (const stage of ["data", "model", "validate"]) { // (one of each group that has more than one)
+      await page.evaluate((id) => (location.hash = `stage=${id}`), stage);
+      await at(page, stage);
+      for (const width of [320, 360, 375, 390, 430, 507, 600, 601, 639, 678, 694, 744, 768, 820, 834, 900, 901, 1024]) {
+        await page.setViewportSize({ width, height: 900 });
+        cut.push(...(await page.evaluate(() => [...document.querySelectorAll("#stage-nav a")].filter((link) => link.checkVisibility()).flatMap((link) => {
+          const range = document.createRange();
+          range.selectNodeContents((link.querySelector("b") ?? link).firstChild);
+          const [text, box, mark] = [range, link, link.querySelector(".stage-mark")].map((one) => one.getBoundingClientRect());
+          const beside = mark.width && mark.top < text.bottom && innerWidth > 600 ? mark.left : box.right; // (in half a window the mark is in the corner, over the name)
+          return text.width > 10 && text.left >= box.left && text.right <= beside && text.top >= box.top && text.bottom <= box.bottom && box.left >= 0 && box.right <= innerWidth ? [] : [`${range} at ${innerWidth}`];
+        }))).map((words) => (wider ? `${words}, wide letters` : words)));
+      }
+    }
+    await style?.evaluate((node) => node.remove());
+  }
+  check("18 widths, also with wider letters: each name in the list of stages is in its place, and not under its mark", cut, []);
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await page.evaluate(() => (location.hash = "stage=data"));
@@ -694,7 +715,7 @@ section("in every stage: widths, heights, dialogs", async () => {
 });
 
 section("something happens in another stage", async () => {
-  const page = await openedAt("data");
+  const page = await openedAt("data", { late: true }); // (a new size, then a press at once: a slow machine measures the header in between)
   const said = () => page.evaluate(() => {
     const [line, close, bar] = ["file-status", "status-close", "model-bar"].map((id) => document.getElementById(id).getBoundingClientRect());
     const over = document.elementFromPoint(line.x + 20, line.y + line.height / 2)?.id;
@@ -715,7 +736,8 @@ section("something happens in another stage", async () => {
     await page.waitForFunction(() => /none\.json/.test(document.getElementById("file-status").textContent) && "message" in document.documentElement.dataset, null, { timeout: 20000 });
     const now = await said();
     check(`${size.width} x ${size.height}: a file refused is said just above the bar, with a Close; nothing moved, and the stage stays`, [/^none\.json was not opened/.test(now[0]), ...now.slice(1), (await places()) === before, (await where(page))[1]], [true, "file-status", 8, 44, 44, true, true, "data"]);
-    // The end of the page comes out from under it, so that it covers nothing for good.
+    // The end of the page comes out from under it, so that it covers nothing for good. (The page is longer by its height from the next frame on.)
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--said") === `${document.getElementById("file-status").offsetHeight + 8}px`, null, { timeout: 10000 });
     await page.evaluate(() => scrollTo(0, 1e6));
     await page.waitForTimeout(100);
     check("... and the last lines of the page can be scrolled above it", await page.evaluate(() => document.getElementById("footer").getBoundingClientRect().bottom <= document.getElementById("file-status").getBoundingClientRect().top), true);
@@ -1249,11 +1271,23 @@ section("a reason stays as it was typed", async () => {
 section("a tap on Exclude beside Drag moves nothing", async () => {
   for (const query of ["/", "/#stage=model"]) {
     const page = await opened(query);
+    // In no font: the choice made is no wider than the others.
+    const wide = await page.evaluate(() => [...document.querySelectorAll(".segmented")].flatMap((row) => {
+      const widths = () => [...row.querySelectorAll("label")].map((label) => label.getBoundingClientRect().width).join();
+      const boxes = [...row.querySelectorAll("input")];
+      const was = boxes.find((box) => box.checked);
+      const seen = boxes.map((box) => ((box.checked = true), widths()));
+      if (was) was.checked = true;
+      return new Set(seen).size === 1 ? [] : [row.textContent.trim().replace(/\s+/g, " ")];
+    }));
+    check(`${query === "/" ? "one page" : "in stages"}: a row of choices is as wide whichever is chosen`, wide, []);
     const tried = [];
+    const moved = [];
     for (const own of [false, true]) {
       if (own) await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
       if (own && query !== "/") (await page.evaluate(() => (location.hash = "stage=model")), await at(page, "model"));
-      for (const size of SIZES) {
+      // (Upright and on its side; beer also as wide as the other iPads and half a window.)
+      for (const size of [...SIZES, ...(own ? [] : [507, 639, 694, 744, 820, 834, 1180, 1194, 1366].map((width) => ({ width, height: width > 1000 ? 768 : 1024 })))]) {
         await page.setViewportSize(size);
         const place = () => page.evaluate(() => ["drag-mode", "chart-spectra"].map((id) => document.getElementById(id).getBoundingClientRect().y + scrollY).join());
         const was = await place();
@@ -1263,10 +1297,12 @@ section("a tap on Exclude beside Drag moves nothing", async () => {
           await idle(page);
           seen.push((await place()) === was);
         }
-        tried.push(seen.every(Boolean));
+        if (SIZES.includes(size)) tried.push(seen.every(Boolean));
+        else if (!seen.every(Boolean)) moved.push(size.width);
       }
     }
     check(`${query === "/" ? "one page" : "in stages"}: beer and spectra of one's own, 1024 x 768 and 768 x 1024`, tried, [true, true, true, true]);
+    check("... beer at nine other widths", moved, []);
     await page.context().close();
   }
 });

@@ -128,9 +128,12 @@
 #stage-nav h2, #stage-nav .stage-group:not(.listed) { display: none; }
 #stage-nav :is(.stage-groups, ul) { display: flex; gap: 6px; }
 #stage-nav .stage-groups { gap: 0; }
-#stage-nav li { flex: 1 1 0; min-width: 0; }
+/* Each is at least as wide as the longest word of its name, in any font (what it says of the stage does not count): stages that do not fit in one row take two. */
+#stage-nav ul { flex-wrap: wrap; }
+#stage-nav li { flex: 1 1 0; min-width: min-content; }
+#stage-nav .stage-says { width: 0; min-width: 100%; }
 #stage-nav ul a { border-color: var(--border); background: var(--surface); padding: 2px 6px; }
-#stage-nav .stage-groups a { flex: 1 1 0; align-items: center; padding: 2px; border-color: var(--axis); border-radius: 0; background: var(--surface); font-size: 14px; }
+#stage-nav .stage-groups a { flex: 1 1 0; min-width: min-content; align-items: center; padding: 2px; border-color: var(--axis); border-radius: 0; background: var(--surface); font-size: 14px; }
 #stage-nav .stage-groups a + a { border-left: 0; }
 #stage-nav .stage-groups a.listed { background: var(--wash); color: var(--accent); font-weight: 600; }
 #stage-head { padding-top: 10px; }
@@ -145,7 +148,7 @@
 #stage-nav .stage-says { display: none; }
 #stage-nav b { padding-right: 0; }
 #stage-nav .stage-mark { top: 2px; right: 3px; }
-#stage-nav li { flex: 1 1 auto; }
+#stage-nav li { flex: 1 1 auto; width: min-content; }
 #stage-nav ul a { padding: 2px clamp(2px, 1vw, 6px); }
 [data-view="stages"] .checks-card .inline { max-width: 100%; }
 [data-view="stages"] .checks-card .inline select { min-width: 0; }
