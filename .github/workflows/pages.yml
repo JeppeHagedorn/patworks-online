@@ -317,18 +317,18 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: Start, beer numbers, save and open, blind mode, layout at 768 and 1024 px
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: node tools/check_page_core.mjs --browser=webkit
       - name: Saved analyses written by earlier pages
         if: ${{ !cancelled() }}
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: node tools/check_saved_analyses.mjs --browser=webkit
 
   # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
   webkit-turns:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
         with:
@@ -345,11 +345,11 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: Presses, locks, splits and files that cross
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: node tools/check_page_turns.mjs --browser=webkit
       - name: Locked studies opened again
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 12
         run: node tools/check_page_reopen.mjs --browser=webkit
       # wave 10: recipes opened in the page
       - name: Recipes opened with the page's controls
@@ -365,7 +365,7 @@ jobs:
   webkit-stages:
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -380,11 +380,11 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: The page in stages, and what a result may not move
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: node tools/check_stages.mjs --browser=webkit
       - name: The core of the page, in stages
         if: ${{ !cancelled() }}
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: node tools/check_page_core.mjs --browser=webkit --view=stages
       - name: The longest texts about gaps, in stages
         if: ${{ !cancelled() }}

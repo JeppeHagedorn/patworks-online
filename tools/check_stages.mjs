@@ -1277,6 +1277,12 @@ section("a suite whose browser stops answering ends", async () => {
   const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
   const runs = steps.map((step) => ({ limit: Number(/^ +timeout-minutes: (\d+)/m.exec(step)?.[1] ?? 0), of: [...step.matchAll(/node tools\/(check_\w+\.mjs)/g)].map(([, file]) => file).filter((file) => suites.includes(file)) })).filter(({ of }) => of.length);
   check(`the workflow runs all ${suites.length} page suites, one to a step, each with a limit`, [suites.filter((file) => !runs.some(({ of }) => of.includes(file))), runs.filter(({ limit, of }) => !limit || of.length > 1).map(({ of }) => of.join())], [[], []]);
+  // In WebKit, where they are slowest: twice what each took at most in eight runs of 24 December 2026, in seconds; and a job has the time of all its steps.
+  const TOOK = { "check_page_core.mjs --browser=webkit": 429, "check_saved_analyses.mjs --browser=webkit": 189, "check_page_turns.mjs --browser=webkit": 495, "check_page_reopen.mjs --browser=webkit": 316, "check_recipe_page.mjs --browser=webkit": 421, "check_gaps_page.mjs --browser=webkit": 88 };
+  const minutes = (text, indent) => Number(new RegExp(`^ {${indent}}timeout-minutes: (\\d+)`, "m").exec(text)?.[1] ?? 0);
+  const jobs = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").split(/^ {2}(?=[\w-]+:$)/m).filter((job) => job.startsWith("webkit"));
+  const inWebKit = jobs.flatMap((job) => job.split(/^ {6}- /m).slice(1)).map((step) => [/node tools\/(.*)$/m.exec(step)?.[1], 60 * minutes(step, 8)]).filter(([run]) => run);
+  check("... in WebKit twice what it took at most, and the job as long as all of its steps", [Object.entries(TOOK).filter(([run, took]) => !(new Map(inWebKit).get(run) >= 2 * took)), jobs.map((job) => minutes(job, 4) >= job.split(/^ {6}- /m).slice(1).reduce((sum, step) => sum + minutes(step, 8), 0))], [[], [true, true, true]]);
   // Everywhere: a new size that is never answered is a failure, not a wait without end.
   check("a new size that the browser never answers fails, and says so", await answers(new Promise(() => {}), 50).then(() => "came", (error) => error.message), "The browser stopped answering (0.05 s for a new size of the window). Run the suite again.");
 });
