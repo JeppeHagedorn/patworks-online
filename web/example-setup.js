@@ -65,7 +65,7 @@ function onScreen(entry, names, page) {
     lines: [
       ...(page.classSource?.(source) ?? source),
       ...calibration.map((line) => line.replace(", and predicted below as new samples", "")),
-      ...(ranges ? ["// (The excluded regions are still in cal: the model on screen leaves them out itself.)"] : []),
+      ...(ranges ? [`// (The excluded regions are still in cal: the model${model.not ? "" : " on screen"} leaves them out itself.)`] : []),
       ...(has("template") && page.fillsGaps && !model.not ? ["// (The gaps are filled in cal already; the model on screen fills them itself, in every fold.)"] : []),
       ...(model.line ? [model.line] : []),
       ...(has("folds") ? [...design, ...(unit && unit.name !== "row" ? [`// Errors here give every row the same weight; the page shows: ${unit.words}.`] : []), `const folds = ${page.cvCode(shown)}; // the cross-validation on screen`] : []),

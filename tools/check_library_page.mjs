@@ -419,6 +419,14 @@ section("an example in the Script cell", async () => {
   await started(pcr);
   const takes = await inCell(pcr, { n: "x", t: "x", need: "response", m: ["pls1"], c: "print(template.steps.map((step) => step.op).join(), template.steps.at(-1).components);" });
   check("PCR on screen for an example that takes PLS alone: PLS, with the reason in the script", [takes.text, takes.why, takes.code.split("\n")[1], /the model on screen$/m.test(takes.code)], ["snv,pls1 3", "This method does not take the model on screen (PCR): it gets SNV and PLS with 3 components.", "// Runs on the study on screen, but not with its model. This method does not take the model on screen (PCR): it gets SNV and PLS with 3 components.", false]);
+  // With a range excluded: the setup speaks of the model on screen only where the example has it.
+  await pcr.evaluate(() => { for (const part of document.querySelectorAll("details")) part.open = true; });
+  await pcr.fill("#range-from", "1200");
+  await pcr.fill("#range-to", "1220");
+  await tap(pcr, "#exclude-range-button");
+  await idle(pcr);
+  const leaves = async (m) => (await setup(pcr, { n: "x", t: "x", need: "response", m, c: "print(template.steps.length);" })).code.split("\n").filter((line) => /^ .*(excluded regions|on screen)/.test(line)).map((line) => line.trim().replace(/^const template = .*; /, ""));
+  check("a range is excluded: the script says that the model leaves it out, of the one it has", [await leaves(["pcr"]), await leaves(["pls1"])], [["// (The excluded regions are still in cal: the model on screen leaves them out itself.)", "// the model on screen"], ["// (The excluded regions are still in cal: the model leaves them out itself.)", "// not the model on screen: see above"]]);
   // The permutation test with PLS-DA on screen: neither the head of the script, nor the example, nor the entry says that it is of that model.
   const permutation = all.find(({ n }) => n === "permutationTest");
   const NOT = /^The example needs a model that predicts a number \(on screen: PLS-DA\): it gets SNV and PLS with \d components?\.$/;
