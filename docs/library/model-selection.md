@@ -76,7 +76,7 @@
 - Needs: response, new spectra
 - Compare with: selectAssayBatch, selectSamples
 - Evidence: selection_workflows_patworks.json#nextReferenceSample[reproducesPairedDistanceProducts]; selection_workflows_reference.json#nextReferenceSample
-- Time: 6 s
+- Time: 8 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -87,12 +87,11 @@
 <!-- expect: \d+ with a reference: RMSEP \d+\.\d{4}; \d+ more at random \d+\.\d{4}, chosen one by one \d+\.\d{4}|too few samples to try it out -->
 <!-- expect: of the \d+ new samples? analyse \S.* first -->
 ```js
-// After SNV. Tried out on your calibration: a few samples have a reference, others get one. A third is kept aside to judge and chooses nothing. Means of 12 random divisions.
-const samples = pw.preprocess(whole ? cal.average({ by: cal.groupName }) : cal, [pw.snv()]); // a batch kept whole counts as one sample: its mean
-let state = 1;
-const shuffled = (list) => list.map((v) => [(state = (state * 48271) % 2147483647), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+// Which of the new samples goes to the laboratory?
+// Change the preprocessing to your own.
+const steps = [pw.snv()];
+const samples = pw.preprocess(whole ? cal.average({ by: cal.groupName }) : cal, steps); // a batch kept whole counts as one sample: its mean
 const start = Math.min(6, Math.floor(samples.rows / 4));
-const more = Math.min(8, Math.floor(samples.rows / 5));
 const components = Math.max(1, Math.min(3, samples.cols - 1, start - 2)); // fixed beforehand
 const pls = pw.pipeline(pw.pls({ components }));
 const scores = async (model, part) => {
@@ -103,6 +102,13 @@ const next = async (known, others) => {
   const model = await pls.fit(known);
   return pw.nextReferenceSample(await scores(model, known), known.y, await scores(model, others), await model.predict(others));
 };
+const others = pw.preprocess(whole ? fresh.average({ by: fresh.groupName }) : fresh, steps);
+print(`of the ${others.rows} new sample${others.rows > 1 ? "s" : ""} analyse ${others.ids[(await next(samples, others)).rows[0]]} first`);
+// From here on only a trial on your calibration, which you can leave out: a few samples have a reference, others get one.
+// A third is kept aside to judge and chooses nothing. Means of 12 random divisions.
+let state = 1;
+const shuffled = (list) => list.map((v) => [(state = (state * 48271) % 2147483647), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
+const more = Math.min(8, Math.floor(samples.rows / 5));
 if (samples.rows < 12) print("too few samples to try it out");
 else {
   const sums = [0, 0, 0];
@@ -120,8 +126,6 @@ else {
   const [none, random, chosen] = sums.map((v) => v.toFixed(4));
   print(`${start} with a reference: RMSEP ${none}; ${more} more at random ${random}, chosen one by one ${chosen} (${components} component${components > 1 ? "s" : ""})`);
 }
-const others = pw.preprocess(whole ? fresh.average({ by: fresh.groupName }) : fresh, [pw.snv()]);
-print(`of the ${others.rows} new sample${others.rows > 1 ? "s" : ""} analyse ${others.ids[(await next(samples, others)).rows[0]]} first`);
 ```
 
 ## parameterGrid
@@ -153,6 +157,8 @@ const plain = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 
 const { bestScore, bestParameters } = await pw.gridSearch(model, settings, cal, folds);
 const alone = `${Math.min(...plain.rmsecv).toFixed(4)} with ${plain.bestComponents} component${plain.bestComponents > 1 ? "s" : ""}`;
 print(`SNV and PLS alone: RMSECV ${alone}; the best of the ${settings.length}: ${bestScore.toFixed(4)} with ${JSON.stringify(bestParameters)}`);
+const atEnd = [windows.length > 1 && (bestParameters.window === windows.at(-1) || (bestParameters.window === windows[0] && windows[0] > 3)) && "window", most === 6 && bestParameters.components === most && "number of components"].filter(Boolean);
+if (atEnd.length) print(`Its ${atEnd.join(" and its ")} stand${atEnd.length > 1 ? "" : "s"} at an end of the list: make the list longer before you trust the winner.`);
 print("Each is the lowest of its tries, so a little too good, the more tries the more.");
 ```
 
@@ -196,8 +202,10 @@ const { foldIds } = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 const components = Array.from({ length: most }, (_, k) => k + 1);
+// Change the next lines to your own recipes.
 const slope = (derivative) => pw.savgol({ window: 2 * Math.max(1, Math.round(cal.cols / 40)) + 1, polyOrder: 2, derivative }); // the window follows the number of channels
 const recipes = { "no preprocessing": [], SNV: [pw.snv()], "first derivative": [slope(1)], "second derivative": [slope(2)], "first derivative, SNV": [slope(1), pw.snv()] };
+// From here on nothing needs a change.
 const search = (rows, split) => pw.plsdaPathSearch(Object.values(recipes), components, rows, { ...split, ...(whole && { groups: true }) });
 const right = (labels) => labels.filter((label, i) => label === cal.classes[i]).length;
 const common = Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length));
@@ -205,18 +213,21 @@ print(`${cal.rows} spectra; the largest class for all of them: ${common} right`)
 const { results, bestPredictions } = await search(cal, folds);
 Object.keys(recipes).forEach((name, k) => {
   const [best] = results.filter(({ candidate, status }) => candidate === k && status === "passed").sort((a, b) => b.selectionScore - a.selectionScore || a.components - b.components);
-  print(`${name}: balanced accuracy ${best.selectionScore.toFixed(2)} at best, with ${best.components} component${best.components > 1 ? "s" : ""}`);
+  if (!best) print(`${name}: no model could be fitted in every fold`);
+  else print(`${name}: balanced accuracy ${best.selectionScore.toFixed(2)} at best, with ${best.components} component${best.components > 1 ? "s" : ""}`);
 });
 print(`the best of these ${results.length} tries: ${right(bestPredictions.labels)} right, and the same samples chose it`);
 // Each fold in turn is left out of the search, which divides the others again.
+const outer = foldIds.map((fold) => fold % 5); // the folds on screen, joined to at most 5
+const five = (batches) => ({ foldIds: batches.map((name) => [...new Set(batches)].indexOf(name) % 5) }); // whole batches in at most 5 folds: one of many at a time takes very long
 const labels = [];
 const outside = async (fold) => {
-  const [train, test] = [false, true].map((out) => cal.ids.map((_, i) => i).filter((i) => (foldIds[i] === fold) === out));
-  const { bestEstimator } = await search(cal.take(train), whole ? { method: "groups" } : { method: "venetian", folds: Math.min(4, train.length) });
+  const [train, test] = [false, true].map((out) => cal.ids.map((_, i) => i).filter((i) => (outer[i] === fold) === out));
+  const { bestEstimator } = await search(cal.take(train), whole ? five(cal.take(train).groups) : { method: "venetian", folds: Math.min(4, train.length) });
   (await bestEstimator.predict(cal.take(test))).labels.forEach((label, k) => (labels[test[k]] = label));
 };
 try {
-  for (const fold of new Set(foldIds)) await outside(fold);
+  for (const fold of new Set(outer)) await outside(fold);
   print(`the search as a whole, on samples it did not see: ${right(labels)} right, balanced accuracy ${pw.classificationScore(cal.classes, labels, { metric: "balancedAccuracy" }).value.toFixed(2)}`);
 } catch (error) {
   print(`the search as a whole could not be judged: ${error.message}`);
@@ -263,9 +274,11 @@ const spectra = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from(cal
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), spectra, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(6, spectra.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+// Change the next lines to your own settings.
 const windows = [...new Set([0.02, 0.05, 0.1, 0.2].map((part) => 2 * Math.max(1, Math.round((part * spectra.cols) / 2)) + 1))]; // odd numbers of points, as parts of the axis
 const settings = pw.parameterGrid({ scatter: ["none", "SNV"], window: windows, derivative: [0, 1, 2], components: Array.from({ length: most }, (_, k) => k + 1) });
 const model = ({ scatter, window, derivative, components }) => pw.pipeline(...(scatter === "SNV" ? [pw.snv()] : []), pw.savgol({ window, polyOrder: 2, derivative }), pw.pls({ components }));
+// From here on nothing needs a change.
 const numCandidates = Math.min(20, settings.length);
 const foldsOf = ({ seed, ...split }) => (seed === undefined ? split : { ...split, splitSeed: seed }); // here seed is that of the draw, splitSeed that of the folds
 const plain = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: most })), spectra, folds);
@@ -275,9 +288,18 @@ for (const seed of [2300, 1, 2]) {
   print(`${numCandidates} of ${settings.length} combinations, seed ${seed}: ${bestScore.toFixed(4)} with ${JSON.stringify(bestParameters)}`);
 }
 const samples = whole ? spectra : new pw.Dataset({ ...spectra, groups: null }); // nested validation splits no batch that it knows of
-const search = (train, inner) => pw.randomSearch(model, settings, train, { ...foldsOf(inner), numCandidates });
+const winners = [];
+const search = async (train, inner) => {
+  const found = await pw.randomSearch(model, settings, train, { ...foldsOf(whole ? five(train.groups) : inner), numCandidates });
+  winners.push(JSON.stringify(found.bestParameters));
+  return found;
+};
+const outer = foldIds.map((fold) => fold % 5); // the folds on screen, joined to at most 5
+const five = (batches) => ({ foldIds: batches.map((name) => [...new Set(batches)].indexOf(name) % 5) }); // whole batches in at most 5 folds: one of many at a time takes very long
 try {
-  print(`the search as a whole, on samples it did not see: ${(await pw.nestedValidate(search, samples, folds)).score.toFixed(4)} with seed 2300`);
+  const { score } = await pw.nestedValidate(search, samples, { foldIds: outer });
+  print(`the search as a whole, on samples it did not see: ${score.toFixed(4)} with seed 2300`);
+  if (new Set(winners).size === 1) print("Every part of the samples chose the same settings, so the two numbers agree. Where the parts choose differently, the second is higher as a rule.");
 } catch (error) {
   print(`the search as a whole could not be judged: ${error.message}`);
 }
@@ -320,7 +342,7 @@ const with_ = ({ lambda, components }) => `lambda ${short(lambda)} and ${compone
 print(`SNV and PLS alone: RMSECV ${Math.min(...plain.rmsecv).toFixed(4)} at best; smoothed first, the best of 20: ${bestScore.toFixed(4)} with ${with_(bestParameters)}`);
 const passed = results.filter(({ status }) => status === "passed").sort((a, b) => a.score - b.score);
 for (const { score, parameters } of passed.slice(1, 4)) print(`then ${score.toFixed(4)} with ${with_(parameters)}`);
-print("The lowest of 20 tries is a little too good; look for more draws around the best ones.");
+print("The lowest of 20 tries is a little too good; look for more draws around the best ones, and go further where the best stands at an end.");
 ```
 
 ## screeningPlan
@@ -409,6 +431,7 @@ const spectra = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from(cal
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), spectra, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(6, spectra.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+// Change the next lines to your own stages; null leaves a stage out.
 const components = Array.from({ length: most }, (_, k) => k + 1);
 const windows = [...new Set([0.02, 0.05, 0.1].map((part) => 2 * Math.max(1, Math.round((part * spectra.cols) / 2)) + 1))]; // odd numbers of points, as parts of the axis
 const stages = {
@@ -416,6 +439,7 @@ const stages = {
   scatter: [null, pw.snv(), pw.msc()],
   scaling: [null, pw.standardScale()],
 };
+// From here on nothing needs a change.
 const foldsOf = ({ seed, ...split }) => (seed === undefined ? split : { ...split, splitSeed: seed }); // here seed is that of the draw, splitSeed that of the folds
 const screen = (rows, split) => pw.screenPLS(stages, components, rows, { ...foldsOf(split), ...(whole && { groups: true }) });
 const plain = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: most })), spectra, folds);
@@ -427,8 +451,10 @@ print(`${models.length} models; chosen: ${show(ranked.find(({ rank }) => rank ==
 print("The five lowest:");
 for (const model of ranked.slice(0, 5)) print(show(model));
 const samples = whole ? spectra : new pw.Dataset({ ...spectra, groups: null }); // nested validation splits no batch that it knows of
+const outer = foldIds.map((fold) => fold % 5); // the folds on screen, joined to at most 5
+const five = (batches) => ({ foldIds: batches.map((name) => [...new Set(batches)].indexOf(name) % 5) }); // whole batches in at most 5 folds: one of many at a time takes very long
 try {
-  print(`the screen as a whole, on samples it did not see: ${(await pw.nestedValidate(screen, samples, folds)).score.toFixed(4)}`);
+  print(`the screen as a whole, on samples it did not see: ${(await pw.nestedValidate((train, inner) => screen(train, whole ? five(train.groups) : inner), samples, { foldIds: outer })).score.toFixed(4)}`);
 } catch (error) {
   print(`the screen as a whole could not be judged: ${error.message}`);
 }
@@ -471,8 +497,8 @@ try {
 | weights | A weight for each row, used in the errors only | | none | leave out |
 
 <!-- expect: \d+ spectra; the largest class for all of them: \d+ right; SNV and PLS-DA alone: \d+ at best -->
-<!-- expect: \d+ models; chosen: \S.*, \d components?: \d+ right, balanced error \d\.\d\d -->
-<!-- expect: the screen as a whole, on samples it did not see: \d+ right|the screen as a whole could not be judged: \S -->
+<!-- expect: \d+ models; chosen: \S.*, \d components?: \d+ right, balanced error \d\.\d\d|no screen: all spectra of \S -->
+<!-- expect: the screen as a whole, on samples it did not see: \d+ right|the screen as a whole could not be judged: \S|no screen: -->
 ```js
 // 42 recipes with 1 to 6 components, on the same folds; then the whole screen on samples it did not see.
 const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this fits many models
@@ -480,6 +506,7 @@ const spectra = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from(cal
 const { foldIds } = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 })), spectra, folds);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(6, spectra.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+// Change the next lines to your own stages; null leaves a stage out.
 const components = Array.from({ length: most }, (_, k) => k + 1);
 const windows = [...new Set([0.02, 0.05, 0.1].map((part) => 2 * Math.max(1, Math.round((part * spectra.cols) / 2)) + 1))]; // odd numbers of points, as parts of the axis
 const stages = {
@@ -487,28 +514,38 @@ const stages = {
   scatter: [null, pw.snv(), pw.msc()],
   scaling: [null, pw.standardScale()],
 };
+// From here on nothing needs a change.
 const foldsOf = ({ seed, ...split }) => (seed === undefined ? split : { ...split, splitSeed: seed }); // here seed is that of the draw, splitSeed that of the folds
 const screen = (rows, split) => pw.screenPLSDA(stages, components, rows, { ...foldsOf(split), ...(whole && { groups: true }) });
 const right = (labels) => labels.filter((label, i) => label === cal.classes[i]).length;
 const common = Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length));
 const alone = await Promise.all(components.map(async (k) => right((await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components: k })), spectra, folds)).predictions.labels)));
 print(`${cal.rows} spectra; the largest class for all of them: ${common} right; SNV and PLS-DA alone: ${Math.max(...alone)} at best`);
-const { models } = await screen(spectra, folds);
-const ranked = models.filter(({ rank }) => rank !== null).sort((a, b) => a.balancedErrorCV - b.balancedErrorCV);
-const show = ({ recipe, numComponents, accuracyCV, balancedErrorCV }) => `${recipe}, ${numComponents} component${numComponents > 1 ? "s" : ""}: ${Math.round(accuracyCV * cal.rows)} right, balanced error ${balancedErrorCV.toFixed(2)}`;
-print(`${models.length} models; chosen: ${show(ranked.find(({ rank }) => rank === 1))}`);
-print("The five lowest:");
-for (const model of ranked.slice(0, 5)) print(show(model));
+const show = ({ recipe, numComponents, accuracyCV, balancedErrorCV }) => {
+  const right = `${Math.round(accuracyCV * cal.rows)} right, balanced error ${balancedErrorCV.toFixed(2)}`;
+  return `${recipe}, ${numComponents} component${numComponents > 1 ? "s" : ""}: ${right}`;
+};
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2);
+if (lacking.length) print(`no screen: all spectra of ${lacking.join(" and of ")} lie in one fold, so one training set lacks the class. It takes more samples or batches of it, or other folds.`);
+else {
+  const { models } = await screen(spectra, folds);
+  const ranked = models.filter(({ rank }) => rank !== null).sort((a, b) => a.balancedErrorCV - b.balancedErrorCV);
+  print(`${models.length} models; chosen: ${show(ranked.find(({ rank }) => rank === 1))}`);
+  print("The five lowest:");
+  for (const model of ranked.slice(0, 5)) print(show(model));
+}
 // Each fold in turn is left out of the screen, which divides the others again.
+const outer = foldIds.map((fold) => fold % 5); // the folds on screen, joined to at most 5
+const five = (batches) => ({ foldIds: batches.map((name) => [...new Set(batches)].indexOf(name) % 5) }); // whole batches in at most 5 folds: one of many at a time takes very long
 const labels = [];
 const outside = async (fold) => {
-  const [train, test] = [false, true].map((out) => cal.ids.map((_, i) => i).filter((i) => (foldIds[i] === fold) === out));
-  const { bestEstimator } = await screen(spectra.take(train), whole ? { method: "groups" } : {});
+  const [train, test] = [false, true].map((out) => cal.ids.map((_, i) => i).filter((i) => (outer[i] === fold) === out));
+  const { bestEstimator } = await screen(spectra.take(train), whole ? five(spectra.take(train).groups) : {});
   (await bestEstimator.predict(spectra.take(test))).labels.forEach((label, k) => (labels[test[k]] = label));
 };
 try {
-  for (const fold of new Set(foldIds)) await outside(fold);
-  print(`the screen as a whole, on samples it did not see: ${right(labels)} right`);
+  if (!lacking.length) for (const fold of new Set(outer)) await outside(fold);
+  if (!lacking.length) print(`the screen as a whole, on samples it did not see: ${right(labels)} right`);
 } catch (error) {
   print(`the screen as a whole could not be judged: ${error.message}`);
 }
@@ -535,8 +572,15 @@ try {
 <!-- expect: \d+ with a reference: RMSEP \d+\.\d{4}; \d+ more at random \d+\.\d{4}, by Kennard-Stone \d+\.\d{4}, as a batch \d+\.\d{4}|too few samples to try it out -->
 <!-- expect: of the \d+ new samples? analyse \S -->
 ```js
-// After SNV. Tried out on your calibration: a few samples have a reference, others get one. A third is kept aside to judge and chooses nothing. Means of 12 random divisions.
-const samples = pw.preprocess(whole ? cal.average({ by: cal.groupName }) : cal, [pw.snv()]); // a batch kept whole counts as one sample: its mean
+// Which of the new samples goes to the laboratory?
+// Change the preprocessing to your own.
+const steps = [pw.snv()];
+const samples = pw.preprocess(whole ? cal.average({ by: cal.groupName }) : cal, steps); // a batch kept whole counts as one sample: its mean
+const others = pw.preprocess(whole ? fresh.average({ by: fresh.groupName }) : fresh, steps);
+const { ids } = await pw.selectAssayBatch(samples, others, others.ids, { batchSize: Math.min(4, others.rows) });
+print(`of the ${others.rows} new sample${others.rows > 1 ? "s" : ""} analyse ${ids.join(", ")}`);
+// From here on only a trial on your calibration, which you can leave out: a few samples have a reference, others get one.
+// A third is kept aside to judge and chooses nothing. Means of 12 random divisions.
 let state = 1;
 const shuffled = (list) => list.map((v) => [(state = (state * 48271) % 2147483647), v]).sort((a, b) => a[0] - b[0]).map(([, v]) => v);
 const start = Math.min(6, Math.floor(samples.rows / 4));
@@ -560,9 +604,6 @@ else {
   const [none, random, even, batch] = sums.map((v) => v.toFixed(4));
   print(`${start} with a reference: RMSEP ${none}; ${batchSize} more at random ${random}, by Kennard-Stone ${even}, as a batch ${batch} (${components} component${components > 1 ? "s" : ""})`);
 }
-const others = pw.preprocess(whole ? fresh.average({ by: fresh.groupName }) : fresh, [pw.snv()]);
-const { ids } = await pw.selectAssayBatch(samples, others, others.ids, { batchSize: Math.min(4, others.rows) });
-print(`of the ${others.rows} new sample${others.rows > 1 ? "s" : ""} analyse ${ids.join(", ")}`);
 ```
 
 ## stepGrid
@@ -594,9 +635,13 @@ const { results } = await pw.plsPathSearch(recipes, Array.from({ length: most },
 const best = recipes.map((_, k) => results.filter(({ candidate, status }) => candidate === k && status === "passed").sort((a, b) => a.score - b.score)[0]);
 const show = ({ score, components }) => `${score.toFixed(4)} with ${components} component${components > 1 ? "s" : ""}`;
 print(`SNV alone: RMSECV ${show(best[0])}`);
-for (const row of best.slice(1).filter(Boolean).sort((a, b) => a.score - b.score).slice(0, 5)) {
+const ranked = best.slice(1).filter(Boolean).sort((a, b) => a.score - b.score);
+for (const row of ranked.slice(0, 5)) {
   const [, { window, polyOrder, derivative }] = recipes[row.candidate];
   print(`then window ${window}, polynomial order ${polyOrder}, derivative ${derivative}: ${show(row)}`);
 }
+const chosen = recipes[ranked[0].candidate][1].window;
+const atEnd = [windows.length > 1 && (chosen === windows.at(-1) || (chosen === windows[0] && windows[0] > 3)) && "window", most === 6 && ranked[0].components === most && "number of components"].filter(Boolean);
+if (atEnd.length) print(`Its ${atEnd.join(" and its ")} stand${atEnd.length > 1 ? "" : "s"} at an end of the list: make the list longer before you trust the winner.`);
 print(`The best of ${results.length} tries is a little too good.`);
 ```

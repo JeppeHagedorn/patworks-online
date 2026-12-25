@@ -359,7 +359,7 @@ export function bare(code) {
 
 const FOLDED = "crossValidate|imputedCrossValidate|permutationTest|gridSearch|randomSearch|nestedValidate|plsPathSearch|plsdaPathSearch|screenPLS|screenPLSDA|intervalPLSSearch|multiIntervalPLSSearch";
 /** What an example may not say. */
-function wordFaults({ code, fields }) {
+function wordFaults({ code, fields, file }) {
   const text = bare(code);
   const faults = [];
   // (`data:` in an object and `.data` are a field of a matrix, not the study)
@@ -373,12 +373,17 @@ function wordFaults({ code, fields }) {
   if (new RegExp(`\\bpw\\.(?:${FOLDED})\\(`).test(text) && /\bwindow: \d+\s*[,}]/.test(text)) faults.push("it judges a window of a fixed number of points; take the window from cal.cols");
   const unused = [...code.matchAll(/for \(const \[([\w, ]+)\] of (\[\[.*\]\])\) \{/g)].filter(([, , rows]) => rows.split(/\], \[(?=")/).every((row) => /, \[\]\]*$/.test(row)));
   if (unused.length) faults.push(`its loop carries an empty list in every row: ${unused[0][1].split(", ").at(-1)}`);
+  const lines = code.split("\n").filter((line) => !/^\s*\/\//.test(line)).length;
+  if (MARKED.includes(file) && lines > MOST_LINES && !/^\s*\/\/ Change /m.test(code)) faults.push(`${lines} lines, and no comment that begins with "Change" above those a person adapts`);
   for (const line of code.split("\n")) if (line.length > LONGEST_LINE) faults.push(`a line of ${line.length} characters, more than ${LONGEST_LINE}: ${line.slice(0, 60)}...`);
   return faults;
 }
 /** What the drawer (440 px) holds without a long scroll: words of "Use it when" or "Not when", characters of a line of code. */
 const MOST_WORDS = 90;
 const LONGEST_LINE = 280;
+/** In these files a longer example marks the lines a person adapts. */
+const MARKED = ["regression", "classification", "selection", "model-selection"];
+const MOST_LINES = 25;
 /** The search words of a written entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
 const commaFaults = ({ name, written, fields }) => (written && /\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);
 const lengthFaults = ({ name, fields }) =>
@@ -418,6 +423,17 @@ async function callFaults(entry, given, done) {
   const { cal, folds, whole } = given;
   const same = (a, b) => a === b || (a?.length > 0 && a.length === b?.length && typeof a !== "string" && Array.from(a).every((v, i) => v === b[i]));
   const alone = [];
+  // The folds on screen as the first cross-validation of all samples made them. Several of them joined to one fold split no batch either.
+  const onScreen = done.seen.find(({ name, args, result }) => name === "crossValidate" && args.find((arg) => arg instanceof pw.Dataset)?.rows === cal.rows && result?.foldIds)?.result.foldIds;
+  const joins = (foldIds) => {
+    const place = new Map();
+    return Boolean(onScreen && foldIds?.length === onScreen.length) && Array.from(foldIds).every((fold, i) => (place.has(onScreen[i]) || place.set(onScreen[i], fold)) && place.get(onScreen[i]) === fold);
+  };
+  // Scans of one sample have one reference value, also when the references are changed or dealt out on purpose. (Made-up spectra have an axis of their own.)
+  const steady = ({ y, groups }) => y && groups.every((name, i) => y[i] === y[groups.indexOf(name)]);
+  if (whole && steady(cal)) {
+    for (const { name, args } of done.seen) for (const rows of args.filter((arg) => arg instanceof pw.Dataset && arg.groups && arg.rows === cal.rows && arg.cols === cal.cols)) if (!steady(rows)) faults.add(`pw.${name}() is given references that differ between the scans of one batch, which are one sample`);
+  }
   // Copies made from the spectra may train a model. What it is judged by are the spectra as measured.
   for (const { name, args, result } of done.seen) {
     const rows = args.find((arg) => arg instanceof pw.Dataset);
@@ -437,10 +453,12 @@ async function callFaults(entry, given, done) {
       const design = (name === "permutationTest" ? options.cv : options) ?? {};
       if (rows && rows.rows !== cal.rows) {
         if (whole && !design.foldIds && !design.splits && design.method !== "groups") faults.add(`pw.${name}() inside another cross-validation is given folds that can split a batch`);
+        const parts = whole && (design.foldIds ? new Set(design.foldIds).size : design.method === "groups" ? rows.groupNames().length : 0);
+        if (SEARCHES.includes(entry.name) && parts > MOST_FOLDS) faults.add(`pw.${name}() on a part of the study leaves out one batch at a time, ${parts} times for each model; divide the batches into about 5 folds`);
         if (whole && design.foldIds && rows.rows < cal.rows && !/one by one/.test(done.text) && new Set(rows.groups.map((group, i) => `${group}|${design.foldIds[i]}`)).size > new Set(rows.groups).size) faults.add(`pw.${name}() on a part of the study is given folds that split a batch`);
       } else if (design.method !== "groups") {
         const other = SPLIT.some((key) => (design[key] !== undefined || folds[key] !== undefined) && !same(design[key], folds[key])) || (folds.seed !== undefined && (design.splitSeed ?? design.seed) !== folds.seed);
-        if (other) faults.add(`pw.${name}() is given folds of its own, which can split a batch; give it \`folds\`, the design on screen`);
+        if (other && !joins(design.foldIds)) faults.add(`pw.${name}() is given folds of its own, which can split a batch; give it \`folds\`, the design on screen`);
       }
       if (name !== "permutationTest") continue;
     }
@@ -568,7 +586,7 @@ const ON_BEER = {
   FeatureUnion: ["derivative alone: RMSECV 0.5163"],
   Augmenter: ["copies kept with their original: RMSECV 1.1415"],
   MLR: ["4: 1.1864, 0.4234, 0.5409", "6 wavelengths: chosen in every fold 3.5956, once with all samples 2.1977; their SD 2.4383"],
-  HuberPLS: ["4 of 40 samples given a wrong reference", "4 components, references as they are: PLS 1.1864, Huber PLS 1.3446; with the wrong ones: PLS 1.7628, Huber PLS 1.8744", "weight below 0.5: 2 of the 4 wrong samples, 1 of the 36 others"],
+  HuberPLS: ["4 of 40 samples given a wrong reference", "4 components, references as they are: PLS 1.1864, Huber PLS 1.3446; with the wrong ones: PLS 1.7628, Huber PLS 1.8744", "weight below 0.5: 2 of the 4 spectra with a wrong reference, 1 of the 36 others"],
   KernelPLS: ["PLS: RMSECV 1.0892 with 7 components; references bent on purpose 1.9229", "rbf, automatic width: RMSECV 1.2753", "rbf, 10 times as wide: RMSECV 0.6744 with 6; bent 1.1538"],
   "KNN regression": ["PLS: RMSECV 1.0892", "3 nearest: RMSECV 2.0394; predictions from 9.22 to 14.17", "references from 4.23 to 18.76"],
   LocallyWeightedPLS: ["references bent on purpose 1.9229", "localization 3: RMSECV 1.1091 with 4", "localization 0.3: RMSECV 1.2537 with 4; bent 1.5138"],
@@ -576,34 +594,36 @@ const ON_BEER = {
   MultiBlockRegressor: ["second block alone: RMSECV 1.2914 and 1.2269", 'both, "unit-variance": RMSECV 1.4152 and 1.2231'],
   PredictionEnsemble: ["derivative: RMSECV 0.8328", "mean: RMSECV 1.0630", "weighted: RMSECV 0.9110; weights with all samples: raw 0.16, SNV 0.15, derivative 0.69"],
   SPORT: ["derivative alone: RMSECV 0.8328 with 4 components, 0.5163 at best of 6", "SNV 1 + derivative 3: RMSECV 0.5639"],
-  modelContributions: ["put at 1016", "48 % of it lies within the band, its largest share at 2192", "compared with the usual share at each wavelength, the largest is at 1014"],
+  modelContributions: ["put at 1016", "a band of 1 % of the height of the spectrum: T² 2.38 (limit 11.70), Q 0.0832 (limit 0.0970): no alarm", "a band of 2 % of the height of the spectrum: T² 2.05 (limit 11.70), Q 0.129 (limit 0.0970): Q above the limit", "43 % of Q lies within the band, its largest share at 2250", "compared with the usual share at each wavelength, the largest is at 1014"],
   DiscriminantAnalysis: ["40 spectra; the largest class for all of them: 14 right", "4 components: PLS-DA 18 right, LDA on PCA scores 26, QDA on PCA scores 24", "LDA on whole spectra (926 of 926 channels): 40 right in the calibration, 24 in cross-validation"],
   "KNN classification": ["PLS-DA: 19 at best with 1 to 4 components", "1 nearest: 17 right on whole spectra, 25 on 4 PCA scores", "9 nearest: 14 right on whole spectra, 22 on 4 PCA scores"],
-  IndexSelector: ["1 channel, at 1326: MLR 0.4424", "4 channels, at 630, 1094, 1556, 2020: MLR 2.5308", "all 926: PLS 1.3141 at best, with 9 components"],
+  IndexSelector: ["40 spectra, reference values with an SD of 2.4383", "1 channel, at 1326: MLR 0.4424", "4 channels, at 630, 1094, 1556, 2020: MLR 2.5308", "all 926: PLS 1.3141 at best, with 9 components"],
   intervalSteps: ["all 400 to 2250: 1.1864 with SNV, 1.3557 without", "1144 to 1328: 0.1805 with SNV, 0.2110 without", "1330 to 1514: 0.9606 with SNV, 0.3040 without", "the lowest of 20 numbers"],
   plsSelectionWorkflow: ["vip: kept 93 of 926; stability 0.86, with references dealt out at random 0.60", "sr: kept 93 of 926; stability 0.69, with references dealt out at random 0.44"],
-  selectionStability: ["4 wavelengths: stability 0.37; its part of the spectrum 0.92", "chosen most often of 6: 2220 (82 %), 1322 (74 %)", "6, references dealt out at random: stability 0.20; its part of the spectrum 0.82"],
-  SRSelector: ["ratio above 1: 11 of 926", "4 components: all 926 wavelengths 1.1864, the 93 with the highest ratio 0.8150"],
+  selectionStability: ["1 wavelength: stability 0.19; its part of the spectrum 1.00; with references dealt out at random 0.12 and 0.67", "4 wavelengths: stability 0.37; its part of the spectrum 0.92", "chosen most often of 6: 2220 (82 %), 1322 (74 %)", "6 wavelengths: stability 0.33; its part of the spectrum 0.73; with references dealt out at random 0.20 and 0.82"],
+  SRSelector: ["ratio above 1: 11 of 926", "PLS on all 926 wavelengths: 1.0892 at best of 10", "4 components: all 926 wavelengths 1.1864, the 93 with the highest ratio 0.8150"],
   CovSelSelector: ["the first 8, chosen with all samples: 440, 532, 1322, 2220", "4: 0.4234, 1.1864", "PLS at best 1.0892, with 7 components"],
-  FoldPLSSelector: ["4 components: all 1.1864; 93 chosen in every fold 0.7148, once with all samples 0.7707", "references dealt out at random: chosen in every fold 3.5479, once with all samples 2.5341; their SD 2.4383"],
-  IntervalPLSSelector: ["5 components: all 1.1034, intervals chosen in every fold 0.2099", "with all samples it keeps 1144 to 1514"],
-  MCUVESelector: ["all 926 wavelengths: 1.1864 at best, with 4 components", "mean above 1 SD (655 with all samples): 1.1581 at best", "the 93 most stable: 0.3099 at best"],
-  RecursivePLSSelector: ["1.3014 at best, with 3 components", "2 rounds: keeps 323 with all samples", "4 rounds: keeps 53 with all samples; chosen in every fold 0.6220 at best", "8 rounds: keeps 3 with all samples; chosen in every fold 0.8260 at best"],
+  FoldPLSSelector: ["PLS on all 926 wavelengths: 1.0892 at best of 10", "4 components: all 1.1864; 93 chosen in every fold 0.7148, once with all samples 0.7707", "references dealt out at random: chosen in every fold 3.5479, once with all samples 2.5341; their SD 2.4383"],
+  IntervalPLSSelector: ["PLS on all 926 wavelengths: 1.0892 at best of 10", "5 components: all 1.1034, intervals chosen in every fold 0.2099", "with all samples it keeps 1144 to 1514"],
+  MCUVESelector: ["all 926 wavelengths: 1.0892 at best of 10, with 7 components", "mean above 1 SD (655 with all samples): 1.1581 at best", "the 93 most stable: 0.3099 at best"],
+  RecursivePLSSelector: ["1.0892 at best of 10, with 7 components", "3 components in each round, 2 rounds: keeps 323 with all samples", "3 components in each round, 4 rounds: keeps 53 with all samples; chosen in every fold 0.6220 at best", "6 components in each round, 8 rounds: keeps 14 with all samples; chosen in every fold 0.8104 at best"],
   SPASelector: ["SNV, 4 wavelengths: SPA 2.4855, CovSel 0.4234; PLS on all 1.1864", "smoothed, then SNV, 6 wavelengths: SPA 0.4381, CovSel 0.3705; PLS on all 0.3750"],
   nextReferenceSample: ["6 with a reference: RMSEP 2.3889; 8 more at random 2.0483, chosen one by one 1.4583 (3 components)", "of the 20 new samples analyse T2 first"],
-  parameterGrid: ["54 combinations, 48 after the filter", "SNV and PLS alone: RMSECV 1.0921 with 6 components; the best of the 48: 0.2497"],
+  parameterGrid: ["54 combinations, 48 after the filter", "SNV and PLS alone: RMSECV 1.0921 with 6 components; the best of the 48: 0.2497", "Its window and its number of components stand at an end of the list"],
   plsdaPathSearch: ["the largest class for all of them: 14 right", "no preprocessing: balanced accuracy 0.45 at best", "the best of these 30 tries: 24 right", "the search as a whole, on samples it did not see: 22 right, balanced accuracy 0.55"],
-  randomSearch: ["SNV and PLS alone: RMSECV 1.0921 at best", "seed 2300: 0.4682", "seed 1: 0.2499", "seed 2: 0.2943", "the search as a whole, on samples it did not see: 0.4682"],
+  randomSearch: ["SNV and PLS alone: RMSECV 1.0921 at best", "seed 2300: 0.4682", "seed 1: 0.2499", "seed 2: 0.2943", "the search as a whole, on samples it did not see: 0.4682", "Every part of the samples chose the same settings"],
   sampleParameters: ["SNV and PLS alone: RMSECV 1.0921 at best; smoothed first, the best of 20: 0.2961 with lambda 1e+3 and 6 components"],
   screeningPlan: ["18 recipes in all, 17 without autoscaling alone", "SavGol(W=47,P=2,D=1) -> SNV -> AutoScale", "102 models to compare"],
   screenPLS: ["SNV and PLS alone: RMSECV 1.0921 at best", "252 models; chosen: SavGol(W=93,P=2,D=1) -> SNV -> AutoScale, 5 components: RMSECV 0.1964, 1.74 times RMSEC", "the screen as a whole, on samples it did not see: 0.2193"],
   screenPLSDA: ["the largest class for all of them: 14 right; SNV and PLS-DA alone: 19 at best", "252 models; chosen: AutoScale, 1 component: 29 right, balanced error 0.28", "the screen as a whole, on samples it did not see: 26 right"],
   selectAssayBatch: ["6 with a reference: RMSEP 2.3889; 8 more at random 2.0483, by Kennard-Stone 1.4330, as a batch 1.3668 (3 components)"],
-  stepGrid: ["18 combinations, 12 steps", "SNV alone: RMSECV 1.0921 with 6 components", "then window 93, polynomial order 2, derivative 0: 0.2497 with 6 components"],
-  plsInnerRelations: ["component 3: r 0.99, a curve explains 0 % of the rest; references bent on purpose: r 0.93, a curve explains 72 % of the rest"],
+  stepGrid: ["18 combinations, 12 steps", "SNV alone: RMSECV 1.0921 with 6 components", "then window 93, polynomial order 2, derivative 0: 0.2497 with 6 components", "Its window and its number of components stand at an end of the list"],
+  plsInnerRelations: ["component 3: r 0.99, a curve explains 0 % of the rest; references bent on purpose: r 0.93, a curve explains 72 % of the rest", "by chance a curve explains about 3 % of the rest, with 40 samples"],
 };
 /** What an example must print on a study that leaves it little to show, so that it says so. */
 const ON_LITTLE = {
+  "beer, one class of a single sample": { screenPLSDA: ["no screen: all spectra of special lie in one fold"], SIMCA: ["these folds cannot judge it"] },
+  "whole: each class one batch": { screenPLSDA: ["no screen: all spectra of class A and of class B and of class C lie in one fold"] },
   "24x3 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
   "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"], modelContributions: ["Q is 0: the model has as many components"] },
   "24x5 filter instrument": { ColumnTransformer: ["a derivative in the second half"] },
@@ -611,10 +631,10 @@ const ON_LITTLE = {
   "6x40, 3 test": { correctBias: ["what chance alone explains: unknown, fewer than 3"], BiasCorrectedRegressor: ["of 2 new values nobody can tell which one is wrong"] },
   "24x6 filter instrument": { SpectralRegistration: ["shifts found where there are none"] },
   "24x5 uneven axis": { SpectralRegistration: ["5 channels are too few"] },
-  "whole: 4 samples scanned 6 times": { OSC: ["is unknown in the samples of the fit and unknown in the others"], correctBias: ["with reference values: 1; others that judge: 1", "explains: unknown, fewer than 3"] },
-  "whole: 7 samples scanned 4 times": { correctBias: ["with reference values: 2; others that judge: 2", "explains: unknown, fewer than 3"], DynamicOrthogonalProjection: ["batches: 3 for the calibration, 2 new with reference values, 2 that judge"] },
+  "whole: 4 samples scanned 6 times": { OSC: ["is unknown in the samples of the fit and unknown in the others"], correctBias: ["with reference values: 1; others that judge: 1", "explains: unknown, fewer than 3"], MLR: ["4 batches are too few to deal out"], selectionStability: ["at random unknown, too few batches"] },
+  "whole: 7 samples scanned 4 times": { plsInnerRelations: ["by chance a curve explains about 20 % of the rest, with 7 batches"], HuberPLS: ["1 of 7 batches given a wrong reference", "of the 4 spectra with a wrong reference"], correctBias: ["with reference values: 2; others that judge: 2", "explains: unknown, fewer than 3"], DynamicOrthogonalProjection: ["batches: 3 for the calibration, 2 new with reference values, 2 that judge"] },
   "whole: 3 batches": { correctBias: ["samples of the second instrument with reference values: 7 from 3 batches; others that judge: 7 from 3 batches"], DynamicOrthogonalProjection: ["samples: 16 from 3 batches for the calibration, 7 from 3 batches new with reference values, 7 from 3 batches that judge"] },
-  "whole: 2 batches": { PACLS: ["divided one by one to choose the number of shapes"] },
+  "whole: 2 batches": { plsInnerRelations: ["an unknown share: fewer than 3 batches"], PACLS: ["divided one by one to choose the number of shapes"] },
   "whole: 2 samples scanned 6 and 2 times": { correctBias: ["; slope and bias corrected unknown"], BiasCorrectedRegressor: ["only its bias can be corrected"] },
   "whole: a single scan first": { CanonicalCorrelationTransfer: ["one by one"], TransferOrthogonalProjection: ["one by one"], LoadingSpaceStandardization: ["one by one"] },
 };
@@ -631,6 +651,8 @@ all["24x5 uneven axis"] = new pw.Dataset({ ...synthetic(pw, { cols: 5, test: 4, 
 all["6x40, 3 test"] = synthetic(pw, { rows: 6, test: 3 });
 /** A batch column in which every sample has the same batch. */
 all["24x40 a single batch"] = synthetic(pw, { batches: 1, test: 4 });
+/** Classes without references: one class is a single sample, which only one fold can show. */
+all["beer, one class of a single sample"] = ((study) => new pw.Dataset({ ...study, y: new Float64Array(study.rows).fill(NaN), classes: study.classes.map((name, i) => (i === study.roles.indexOf("calibration") ? "special" : name)) }))(all["beer classes"]);
 /** The model on screen with that many components, or as many as the channels allow. */
 const upTo = (study, components) => ({ model: pw.pls({ components: Math.min(components, study.cols - 1) }) });
 /** Every study an entry fits, as [name, study]: one for an entry that uses none of the study. */
@@ -685,12 +707,13 @@ async function designFaults(entry, inBatches) {
   for (const [name, sizes] of Object.entries(kind === "classes" ? FEW : { ...FEW, ...REPEATS })) {
     const study = few[kind][name];
     const { foldIds } = await pw.makeSplits(study.role("calibration"), { method: "group", groups: true, numFolds: 2, seed: 7201 });
-    // (SIMCA wants three rows of each class in every training set: with these batches no design that keeps them whole gives it that)
-    if (kind === "classes" && SMALL.includes(name)) continue;
     // (without one of two samples a single content is left, which CARS and others refuse; only what divides the batches itself has another way)
     if (name === TWO && !ALONE.includes(entry.name)) continue;
     cases.push([`one batch at a time, ${name} (${sizes})`, study, { method: "groups" }, true], [`2 folds of whole batches, ${name} (${sizes})`, study, { foldIds }, true], [`venetian, ${name} (${sizes})`, study, { method: "venetian", folds: 5, blockSize: 1 }, false]);
   }
+  if (kind === "classes") cases.push(["one batch at a time, each class one batch (10,10,10)", oneBatchEach, { method: "groups" }, true]);
+  // (a search that is repeated on parts of the samples: with many batches it may not leave out one at a time there)
+  if (SEARCHES.includes(entry.name)) cases.push(["one batch at a time, many batches (24 x 2)", many[kind], { method: "groups" }, true]);
   for (const [name, study, folds, whole] of uses ? cases : cases.slice(0, 1)) {
     // The model on screen has no more components than the page allows: the rows of the smallest training set.
     const cal = study.role("calibration");
@@ -784,7 +807,6 @@ async function chosenFaults(entry) {
 const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 60, classes: 3, batches: 5, test: 4 }) };
 /** Batches kept whole as they come: their sizes. (With this seed CARS keeps a single wavelength in some folds.) */
 const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1], "one pair for the model": [20, 2, 2, 1], "a single scan first": [1, 5, 5], "3 pairs": [2, 2, 2] };
-const SMALL = ["a large and a small batch", "a batch of two scans", "four single scans", "one pair for the model", "a single scan first", "3 pairs"];
 /** Examples that divide the batches into parts themselves, and so must say what they do with a single one. */
 const ALONE = ["BiasCorrectedRegressor", "correctBias", "DomainInvariantPLS", "DynamicOrthogonalProjection", "PACLS", "SBC", "CanonicalCorrelationTransfer", "LoadingSpaceStandardization", "TransferOrthogonalProjection"];
 /** Batches that are one sample each, scanned several times: every scan has the same reference value. */
@@ -794,6 +816,12 @@ const REPEATS = { [TWO]: [6, 2], "4 samples scanned 6 times": [6, 6, 6, 6], "7 s
 const LARGER = { "four single scans": 4, "one pair for the model": 4 };
 const few = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, classes]) => [kind, Object.fromEntries(Object.entries(FEW).map(([name, sizes]) => [name, synthetic(pw, { rows: sizes.reduce((a, b) => a + b), batches: sizes, classes, test: 4, seed: 2 })]))]));
 for (const [name, sizes] of Object.entries(REPEATS)) few.response[name] = synthetic(pw, { rows: sizes.reduce((a, b) => a + b), batches: sizes, test: 4, seed: 2, repeats: true });
+/** Each class is a batch of its own, which is left out whole. */
+const oneBatchEach = ((study) => new pw.Dataset({ ...study, classes: study.groups.map((name) => `class ${"ABC"[(Number(name.split(" ")[1]) - 1) % 3]}`) }))(synthetic(pw, { rows: 30, batches: [10, 10, 10], classes: 3, test: 4, seed: 2 }));
+/** Many batches of two scans, and the examples that repeat a whole search on parts of the samples. */
+const many = Object.fromEntries([["response", 0], ["classes", 3]].map(([kind, classes]) => [kind, synthetic(pw, { rows: 48, cols: 24, batches: Array(24).fill(2), classes, test: 4, seed: 2 })]));
+const SEARCHES = ["randomSearch", "screenPLS", "plsdaPathSearch", "screenPLSDA"];
+const MOST_FOLDS = 10;
 const instrument = { response: synthetic(pw, { cols: 8, test: 4 }), classes: synthetic(pw, { rows: 30, cols: 8, classes: 3, test: 4 }) };
 /** The study a written default is shown on: it must fit, and be quick. */
 const quick = (entry) => [all["beer 1100-1328 nm"], ...Object.values(all)].map((study) => setting(pw, study, /\bclasses\b/.test(entry.fields.Needs) ? {} : { model: pw.pls({ components: 3 }) })).find((given) => fits(entry, given));
@@ -1408,7 +1436,15 @@ const SAYS = {
       return rmsecv[1] > rmsecv[0] && Math.min(...rmsecv) < 0.6 * rmsecv[0];
     },
   },
-  HuberPLS: {
+  HuberPLS: [{
+    says: /on the whole beer spectra it loses to PLS even with wrong references, while at 1100 to 1328 nm it helps much/,
+    was: ["it loses to PLS even with wrong references, while", "it beats PLS with wrong references, and"],
+    shown: async () => {
+      const pairs = async (study) => [...(await printed("HuberPLS", study)).matchAll(/with the wrong ones: PLS (\S+), Huber PLS (\S+)/g)].map(([, pls, huber]) => huber / pls);
+      return (await pairs("beer")).every((ratio) => ratio > 1) && (await pairs("beer 1100-1328 nm")).every((ratio) => ratio < 0.7);
+    },
+  },
+  {
     says: /a sample far from the others pulls the model towards it, keeps a small residual and its full weight/,
     was: ["keeps a small residual and its full weight", "and loses its weight"],
     shown: async () => {
@@ -1419,7 +1455,7 @@ const SAYS = {
       const [before, now] = [await pw.crossValidate(model, cal, folds), await pw.crossValidate(model, odd, folds)];
       return (await model.fit(odd)).details.trainingWeights[13] === 1 && now.rmse > 10 * before.rmse;
     },
-  },
+  }],
   KernelPLS: {
     says: /far from it the rbf kernel falls back to one constant value/,
     was: ["falls back to one constant value", "goes on in a straight line"],
@@ -1430,7 +1466,22 @@ const SAYS = {
       return Math.max(...values) - Math.min(...values) < 1e-9;
     },
   },
-  "KNN regression": {
+  "KNN regression": [{
+    says: /Scans of one sample count one by one: average them first/,
+    was: ["count one by one: average them first", "count as one: do not average them"],
+    shown: async () => {
+      // 12 samples scanned three times: the 3 nearest scans are nearly always those of one sample.
+      const spectra = pw.preprocess(synthetic(pw, { rows: 36, batches: Array(12).fill(3), repeats: true, seed: 3 }), [pw.snv()]);
+      let [several, asked] = [0, 0];
+      for (const batch of spectra.groupNames()) {
+        const [others, own] = [false, true].map((held) => spectra.take(spectra.ids.map((_, i) => i).filter((i) => (spectra.groups[i] === batch) === held)));
+        const index = Array.from((await (await pw.pipeline(pw.knnRegression({ neighbors: 3 })).fit(others)).neighbors(own)).index).flat();
+        for (let i = 0; i < own.rows; i++, asked++) if (new Set(index.slice(3 * i, 3 * i + 3).map((j) => others.groups[j])).size > 1) several++;
+      }
+      return asked === 36 && several < 4;
+    },
+  },
+  {
     says: /"cosine" ignores their size, and after SNV gives the same neighbours/,
     was: ["and after SNV gives the same neighbours", "and after SNV gives other neighbours"],
     shown: async () => {
@@ -1438,7 +1489,7 @@ const SAYS = {
       const near = async (distance) => (await (await pw.pipeline(pw.snv(), pw.knnRegression({ neighbors: 3, distance })).fit(cal)).neighbors(cal)).index;
       return JSON.stringify(await near("cosine")) === JSON.stringify(await near("euclidean"));
     },
-  },
+  }],
   LSSVM: [
     {
       says: /they leave out one scan, not a sample or batch, so repeats make them too good/,
@@ -1501,7 +1552,27 @@ const SAYS = {
       return Math.abs(rows[20].studentizedResidual) < 1 && errors[20] === Math.max(...errors);
     },
   },
-  plsInnerRelations: {
+  modelContributions: {
+    says: /A sample below both limits has nothing to explain; that is no proof that nothing foreign is there/,
+    was: ["that is no proof that nothing foreign is there", "nothing foreign is there"],
+    shown: async () => /a band of 1 % .*: no alarm, nothing to explain\n.*a band of 2 % .*: Q above the limit/.test(await printed("modelContributions")),
+  },
+  plsInnerRelations: [{
+    says: /late components can look tight because they follow noise/,
+    was: ["can look tight", "look tight"],
+    shown: async () => {
+      // The correlation of t and u in components 5 to 12: high where much of the spectrum is noise, low on a good range.
+      const late = async (study) => {
+        const { cal, template } = setting(pw, all[study], { model: pw.pls({ components: 12 }) });
+        const { xScores, yScores } = await (await template.fit(cal)).plsInnerRelations(cal);
+        const centred = (rows, k) => rows.map((row) => row[k] - rows.reduce((sum, other) => sum + other[k], 0) / rows.length);
+        const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+        return [4, 5, 6, 7, 8, 9, 10, 11].map((k) => [centred(xScores, k), centred(yScores, k)]).map(([a, b]) => dot(a, b) / Math.sqrt(dot(a, a) * dot(b, b)));
+      };
+      return Math.min(...(await late("beer"))) > 0.8 && Math.max(...(await late("beer 1100-1328 nm"))) < 0.75;
+    },
+  },
+  {
     says: /In the calibration the slope is 1 by construction/,
     was: ["the slope is 1 by construction", "a slope of 1 shows a good model"],
     shown: async () => {
@@ -1513,8 +1584,37 @@ const SAYS = {
       };
       return [0, 1, 2, 3].every((k) => Math.abs(slope(k) - 1) < 1e-8);
     },
+  }],
+  LocallyWeightedPLS: {
+    says: /Scans of one sample count one by one: average them first, or take as many times more/,
+    was: ["count one by one: average them first", "count as one: do not average them"],
+    shown: async () => {
+      // Every sample scanned three times: 24 neighbours then do what 8 do without the scans, and 8 do not.
+      const [cal, test] = ["calibration", "test"].map((role) => pw.preprocess(all["beer 1100-1328 nm"].role(role), [pw.snv()]));
+      const scans = [0, 1, 2].flatMap(() => cal.ids.map((_, i) => i));
+      const thrice = new pw.Dataset({ X: Float64Array.from(scans.flatMap((i) => Array.from(cal.X.subarray(i * cal.cols, (i + 1) * cal.cols)))), axis: cal.axis, y: Float64Array.from(scans, (i) => cal.y[i]), ids: scans.map((i, k) => `${cal.ids[i]} scan ${k}`) });
+      const values = async (rows, numNeighbors) => (await (await pw.pipeline(pw.locallyWeightedPls({ components: 2, numNeighbors })).fit(rows)).predict(test)).values;
+      const [once, more, same] = [await values(cal, 8), await values(thrice, 24), await values(thrice, 8)];
+      const apart = (other) => Math.max(...once.map((v, i) => Math.abs(v - other[i])));
+      return apart(more) < 0.1 && apart(same) > 0.5;
+    },
   },
   DiscriminantAnalysis: [
+    {
+      says: /the shares you expect in routine, such as \[0\.9, 0\.1\]; "uniform" when you do not know them/,
+      was: ['the shares you expect in routine, such as [0.9, 0.1]; "uniform" when you do not know them', '"uniform", when the calibration does not have the classes as often as routine has'],
+      shown: async () => {
+        // Two classes that overlap: half and half in the calibration, nine to one in routine.
+        const draw = (rows, share, seed) => {
+          const names = Array.from({ length: rows }, (_, i) => (i < rows * share ? "A" : "B"));
+          return new pw.Dataset({ ...rowsAs(noisyRows(rows, 3, (i, j) => (j === 0 && names[i] === "B" ? 0.012 : 0), seed)), classes: names, className: "class" });
+        };
+        const [half, routine] = [draw(200, 0.5, 11), draw(4000, 0.9, 12)];
+        const right = async (priors) => rightIn(await (await pw.pipeline(pw.discriminantAnalysis({ priors })).fit(half)).predict(routine), routine) / routine.rows;
+        const [empirical, uniform, shares] = [await right("empirical"), await right("uniform"), await right([0.9, 0.1])];
+        return empirical === uniform && shares > uniform + 0.1;
+      },
+    },
     {
       says: /with more wavelengths than samples it names every calibration sample correctly, even when the class names are dealt out at random, and only cross-validation shows it/,
       was: ["even when the class names are dealt out at random, and only cross-validation shows it", "which shows that the classes differ"],
@@ -1542,6 +1642,18 @@ const SAYS = {
     },
   ],
   "KNN classification": [
+    {
+      says: /Scans of one sample vote one by one: average them first/,
+      was: ["vote one by one: average them first", "have one vote together"],
+      shown: async () => {
+        // Four scans of one sample outvote the three nearer samples of the other class.
+        const rows = [[0.1, 0], [0.2, 0], [0.3, 0], [0.5, 0], [0.5, 0.001], [0.5, 0.002], [0.5, 0.003], [9, 9]];
+        const named = (names) => new pw.Dataset({ ...rowsAs(rows.map((row) => [...row, 0])), classes: names, className: "class" });
+        const known = named(["A", "A", "A", "B", "B", "B", "B", "B"]);
+        const { labels } = await (await pw.pipeline(pw.knn({ neighbors: 7 })).fit(known)).predict(rowsAs([[0, 0, 0]]));
+        return labels[0] === "B";
+      },
+    },
     {
       says: /"cosine" ignores their size, and after SNV gives the same neighbours/,
       was: ["and after SNV gives the same neighbours", "and after SNV gives other neighbours"],
@@ -1589,17 +1701,36 @@ const SAYS = {
       },
     },
   ],
-  RangeSelector: {
-    says: /This is often worth more than any automatic selection/,
-    was: ["often worth more than any", "never worth as much as an"],
-    shown: async () => {
-      const cut = Math.min(...(await errorsOf(snvOf("beer 1100-1328 nm"), [pw.pls({ components: 9 })])));
-      const spectra = snvOf("beer");
-      const ways = [pw.foldPLSSelector({ topK: 93, supportModel: pw.pls({ components: 4 }) }), pw.intervalPLSSelector({ width: 93 }), pw.mcuveSelector({ topK: 93, numComponents: 4 }), pw.recursivePLSSelector({ numComponents: 3, maxIterations: 4 })];
-      for (const way of ways) if (Math.min(...(await errorsOf(spectra, [way, pw.pls({ components: 5 })]))) < cut) return false;
-      return true;
+  RangeSelector: [
+    {
+      says: /This can be worth as much as an automatic selection/,
+      was: ["can be worth as much as an", "is often worth more than any"],
+      shown: async () => {
+        // The interval selector as its entry says to start it: forward, a tenth of the points, as many components as PLS needs, which is 7 on beer.
+        // The range is the one published for these spectra. It was found by interval PLS on them, so this shows what a right range is worth, not that one is known.
+        const [cut, whole] = [snvOf("beer 1100-1328 nm"), snvOf("beer")];
+        const sums = [0, 0];
+        const seven = [1, 2, 3, 4, 5, 6, 7];
+        for (const folds of [{ method: "venetian", folds: 5 }, { method: "venetian", folds: 10 }, ...[1, 2, 3, 4].map((seed) => ({ method: "kfold", folds: 5, seed }))]) {
+          const lowest = async (rows, ...steps) => Math.min(...(await pw.crossValidate(pw.pipeline(...steps), rows, folds)).rmsecv);
+          sums[0] += await lowest(cut, pw.pls({ components: 9 }));
+          sums[1] += await lowest(whole, pw.intervalPLSSelector({ strategy: "forward", width: 93, components: seven }), pw.pls({ components: 7 }));
+        }
+        return sums[0] < 1.05 * sums[1];
+      },
     },
-  },
+    {
+      says: /The page cuts before the first step, so a derivative is less exact at the ends of the range; to cut after it, put selectRange behind it in a script/,
+      was: ["The page cuts before the first step", "The page cuts after the last step"],
+      shown: async () => {
+        const slope = pw.savgol({ window: 21, polyOrder: 2, derivative: 1 });
+        const [first, last] = [await after(all["beer 1100-1328 nm"].role("calibration"), slope), await after(all.beer.role("calibration"), slope, pw.selectRange({ start: 1100, end: 1328 }))];
+        const off = Array.from({ length: first.cols }, (_, j) => Math.max(...first.ids.map((_, i) => Math.abs(first.X[i * first.cols + j] - last.X[i * first.cols + j]))));
+        const inside = off.slice(10, -10);
+        return first.cols === last.cols && Math.max(...inside) < 1e-9 * largest(last) && Math.max(...off) > 0.05 * largest(last) && read("web/app.js").includes("curatedDataset(shownStudy().dataset.window(shown.from, shown.to))");
+      },
+    },
+  ],
   intervalPLSSearch: {
     says: /the lowest of ten or twenty is too good, because the same samples chose it/,
     was: ["is too good, because the same samples chose it", "is the error of new samples"],
@@ -1617,13 +1748,18 @@ const SAYS = {
     },
   },
   VIPSelector: {
-    says: /The mean of the squared VIP is 1, .*with reference values dealt out at random hundreds of wavelengths lie above 1 too/s,
-    was: ["hundreds of wavelengths lie above 1 too", "no wavelength lies above 1"],
+    says: /The mean of the squared VIP is 1, .*with reference values dealt out at random often a fifth of the wavelengths or more lies above 1 too/s,
+    was: ["often a fifth of the wavelengths or more lies above 1 too", "no wavelength lies above 1"],
     shown: async () => {
-      const spectra = snvOf("beer");
-      for (let seed = 1; seed <= 3; seed++) {
-        const { scores } = await (await pw.pipeline(pw.pls({ components: 4 })).fit(new pw.Dataset({ ...spectra, y: Float64Array.from(dealtOut(spectra.y, seed)) }))).vip();
-        if (scores.filter((v) => v > 1).length < 190 || Math.abs(scores.reduce((sum, v) => sum + v * v, 0) / scores.length - 1) > 1e-9) return false;
+      for (const study of ["beer", "beer 1100-1328 nm", "24x40 batches, falling axis"]) {
+        const spectra = snvOf(study);
+        let share = 0;
+        for (let seed = 1; seed <= 20; seed++) {
+          const { scores } = await (await pw.pipeline(pw.pls({ components: 4 })).fit(new pw.Dataset({ ...spectra, y: Float64Array.from(dealtOut(spectra.y, 7919 * seed)) }))).vip();
+          if (Math.abs(scores.reduce((sum, v) => sum + v * v, 0) / scores.length - 1) > 1e-9) return false;
+          share += scores.filter((v) => v > 1).length / scores.length / 20;
+        }
+        if (share < 0.2) return false;
       }
       return true;
     },
@@ -1671,11 +1807,11 @@ const SAYS = {
     },
   ],
   RecursivePLSSelector: {
-    says: /of the 926 wavelengths of the beer spectra 2 rounds keep 323 and 8 rounds 3/,
-    was: ["2 rounds keep 323 and 8 rounds 3", "2 rounds keep 3 and 8 rounds 323"],
+    says: /of the 926 wavelengths of the beer spectra 2 rounds with 3 components keep 323 and 8 rounds 3; with 7 components they keep 337 and 17/,
+    was: ["2 rounds with 3 components keep 323 and 8 rounds 3; with 7 components they keep 337 and 17", "2 rounds keep 323 and 8 rounds 3"],
     shown: async () => {
-      const kept = async (maxIterations) => (await pw.pipeline(pw.recursivePLSSelector({ numComponents: 3, maxIterations }), pw.pls({ components: 1 })).fit(snvOf("beer"))).keptColumns.length;
-      return (await kept(2)) === 323 && (await kept(8)) === 3;
+      const kept = async (numComponents, maxIterations) => (await pw.pipeline(pw.recursivePLSSelector({ numComponents, maxIterations }), pw.pls({ components: 1 })).fit(snvOf("beer"))).keptColumns.length;
+      return (await kept(3, 2)) === 323 && (await kept(3, 8)) === 3 && (await kept(7, 2)) === 337 && (await kept(7, 8)) === 17;
     },
   },
   SPASelector: {
@@ -1689,8 +1825,16 @@ const SAYS = {
   },
   selectionStability: [
     {
-      says: /neighbours take each other's place from run to run, while the band stays/,
-      was: ["while the band stays", "and so does the band"],
+      says: /for six wavelengths on beer the parts are more stable with dealt-out references than with the real ones/,
+      was: ["the parts are more stable with dealt-out references than with the real ones", "the parts are less stable with dealt-out references"],
+      shown: async () => {
+        const [, own, dealt] = /6 wavelengths: .*its part of the spectrum (\S+); with references dealt out at random \S+ and (\S+)/.exec(await printed("selectionStability")) ?? [];
+        return Number(dealt) > Number(own);
+      },
+    },
+    {
+      says: /neighbours take each other's place from run to run, while the band can stay/,
+      was: ["while the band can stay", "and so does the band"],
       shown: async () => {
         const spectra = snvOf("beer");
         const choose = async (part) => Array.from((await pw.pipeline(pw.covSelSelector({ topK: 4 }), pw.pls({ components: 1 })).fit(part)).keptColumns);
@@ -2109,6 +2253,22 @@ const planted = {
   "four levels of 3 channels": async () => (await studyFaults(await entryFrom("FeatureModeScaler", "Math.min(4, cal.cols)", "4"))).faults,
   "an SNV of a single channel": async () => (await studyFaults(await entryFrom("ColumnTransformer", '["bands", "passthrough"', '["bands", pw.snv()'))).faults.filter((fault) => fault.includes("24x3")),
   "a gain that misses what the detector was made with": async () => (await studyFaults(await entryFrom("estimateDetectorNoise", "scale: 1, seed: 10", "scale: 1, seed: 1"))).faults,
+  "the chance of a curve counted by scans": async () => onBatches("plsInnerRelations", "whole ? cal.groups : cal.ids).size", "cal.ids).size"),
+  ...Object.fromEntries(["MLR", "FoldPLSSelector", "plsSelectionWorkflow", "selectionStability"].map((name) => [`references dealt out scan by scan (${name})`, async () => onBatches(name, "whole ? cal.groups : cal.ids; // the scans", "cal.ids; // the scans")])),
+  "references of 4 batches dealt out": async () => onBatches("MLR", "units.length < 5", "units.length < 2"),
+  "one of many batches left out at a time inside a search": async () => onBatches("screenPLS", "whole ? five(train.groups) : inner", "inner"),
+  "one of many batches left out at a time inside a search for classes": async () => onBatches("plsdaPathSearch", "whole ? five(cal.take(train).groups)", 'whole ? { method: "groups" }'),
+  "folds that are not those on screen joined": async () => onBatches("randomSearch", "foldIds.map((fold) => fold % 5)", "foldIds.map((_, i) => (i >> 1) % 5)"),
+  "a class that one training set lacks": async () => (await studyFaults(await entryFrom("screenPLSDA", ".size < 2);", ".size < 1);"))).faults,
+  "a class of too few samples for SIMCA": async () => (await studyFaults(await entryFrom("SIMCA", /\.catch\(.*?\)\);/, ";"))).faults,
+  ...Object.fromEntries(["RecursivePLSSelector", "MCUVESelector", "SRSelector", "FoldPLSSelector", "IntervalPLSSelector"].map((name) => [`plain PLS held at 3 components (${name})`, async () => (await studyFaults(await entryFrom(name, "Math.min(10, ", "Math.min(3, "))).faults])),
+  "a winner at the end of its list without a word (parameterGrid)": async () => (await studyFaults(await entryFrom("parameterGrid", "if (atEnd.length)", "if (!atEnd.length)"))).faults,
+  "a winner at the end of its list without a word (stepGrid)": async () => (await studyFaults(await entryFrom("stepGrid", "if (atEnd.length)", "if (!atEnd.length)"))).faults,
+  "the same number twice without a word": async () => (await studyFaults(await entryFrom("randomSearch", "new Set(winners).size === 1", "false"))).faults,
+  "a spectrum below both limits that is explained": async () => (await studyFaults(await entryFrom("modelContributions", "of [1, 2, 5, 10, 20, 50, 100]", "of [2]"))).faults,
+  "scans called samples": async () => (await studyFaults(await entryFrom("IndexSelector", "${cal.rows} spectra", "${cal.rows} samples"))).faults,
+  "scans called samples (HuberPLS)": async () => onBatches("HuberPLS", 'spectr${bad > 1 ? "a" : "um"} with a wrong reference', 'wrong sample${bad > 1 ? "s" : ""}'),
+  "a long example that does not mark what to change": async () => wordFaults(await entryFrom("screenPLS", /^\/\/ Change .*\n/m, "")),
   ...Object.fromEntries(SAID.map((one, k) => [`${one.name} saying what it said before (${k + 1})`, async () => saidFaults((entry) => blockOf(spoilt(one.name, ...one.was), entry), [one])])),
   "an entry that loses its advice": async () => missingFaults({ entries: now.entries.map((entry) => (entry.name === "MCR" ? { ...entry, written: false } : entry)) }, listing),
   "a longer list of missing entries": async () => missingFaults({ entries: now.entries.map((entry) => (entry.name === "MCR" ? { ...entry, written: false } : entry)) }, { ...listing, missing: { ...listing.missing, studies: [...(listing.missing.studies ?? []), "MCR"] } }),

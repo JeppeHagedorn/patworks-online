@@ -18,7 +18,7 @@
 | features | What to keep: column numbers from 0 (-1 is the last), yes or no for each column, or, with axis, values of the axis | | the wavelengths, with axis |
 | axis | The axis of the spectra. features are then its values, and the nearest point to each is kept | | cal.axis |
 
-<!-- expect: \d+ samples, reference values with an SD of \d+\.\d{4} -->
+<!-- expect: \d+ spectra, reference values with an SD of \d+\.\d{4} -->
 <!-- expect: 1 channel, at [\d.]+: MLR \d+\.\d{4} -->
 <!-- expect: all \d+: PLS \d+\.\d{4} at best, with \d+ components? -->
 ```js
@@ -29,7 +29,7 @@ const { foldIds } = await validated(pw.pls({ components: 1 }));
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(10, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
-print(`${cal.rows} samples, reference values with an SD of ${Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1)).toFixed(4)}`);
+print(`${cal.rows} spectra, reference values with an SD of ${Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1)).toFixed(4)}`);
 for (const count of [1, 2, 4, 6, 8, 10].filter((k) => k <= most)) {
   const features = Array.from({ length: count }, (_, k) => cal.axis[Math.floor(((k + 0.5) * cal.cols) / count)]);
   const { rmse } = await validated(pw.selectFeatures({ features, axis: Array.from(cal.axis) }), pw.mlr());
@@ -44,7 +44,7 @@ print(`all ${cal.cols}: PLS ${Math.min(...full.rmsecv).toFixed(4)} at best, with
 - Title: Keep wavelength ranges
 - Stage: select
 - Purpose: Keeps one or more ranges of the axis.
-- Use it when: You know which part of the spectrum to trust: leave out what is noisy, saturated, or beyond the detector or the fibre, and what cannot say anything of your analyte. This is often worth more than any automatic selection. Cut noisy ends before SNV, which uses every point of a spectrum; cut after a derivative, so that its ends lie outside the range.
+- Use it when: You know which part of the spectrum to trust: leave out what is noisy, saturated, or beyond the detector or the fibre, and what cannot say anything of your analyte. This can be worth as much as an automatic selection. Cut noisy ends before SNV, which uses every point of a spectrum. The page cuts before the first step, so a derivative is less exact at the ends of the range; to cut after it, put selectRange behind it in a script.
 - Not when: You try many ranges and keep the one with the lowest RMSECV: that number is then too good. Let every fold choose with interval selection, or judge with samples that took no part. A range from the literature holds for its own samples; look at your spectra first.
 - Also called: window, cut, crop, region, trim, interval, wavelengths
 - Needs: nothing
@@ -137,24 +137,30 @@ print(`the lowest of ${2 * windows.length} numbers is too good to report: the sa
 | threshold | Keeps what lies above it; "vip" takes 1 when topK is left out too, "sr" and "coefficient" need it or topK | | none | leave out |
 | topK | Keeps this many, the highest; in place of threshold | wavelengths | none | a tenth of the wavelengths, to compare methods |
 
-<!-- expect: vip: kept \d+ of \d+; stability -?\d+\.\d\d, with references dealt out at random -?\d+\.\d\d -->
-<!-- expect: sr: kept \d+ of \d+; stability -?\d+\.\d\d, with references dealt out at random -?\d+\.\d\d -->
+<!-- expect: vip: kept \d+ of \d+; stability -?\d+\.\d\d, with references dealt out at random (-?\d+\.\d\d|unknown, too few batches) -->
+<!-- expect: sr: kept \d+ of \d+; stability -?\d+\.\d\d, with references dealt out at random (-?\d+\.\d\d|unknown, too few batches) -->
 ```js
-// Would the same wavelengths come out with other samples? 50 times three quarters of them. Stability: 1 the same each time, 0 as by chance.
+// Would the same wavelengths come out with other samples? 50 times three quarters of them. Stability: 1 the same each time, 0 as if drawn by lot. Only the gap to references dealt out at random counts.
 const spectra = pw.preprocess(cal, [pw.snv()]);
-const samples = whole ? new Set(cal.groups).size : cal.rows;
-const numComponents = Math.max(1, Math.min(4, cal.cols - 1, Math.floor(samples / 2) - 1));
-const topK = Math.max(1, Math.round(cal.cols / 10));
 const stability = async (selector, y) => (await pw.selectionStability(selector, new pw.Dataset({ ...spectra, y }), { groups: whole })).chanceAdjustedStability;
+const unit = whole ? cal.groups : cal.ids; // the scans of a batch that is kept whole get their values together
+const units = [...new Set(unit)];
 let state = 1;
-const deal = () => Float64Array.from(cal.ids.map((_, i) => [(state = (state * 48271) % 2147483647), cal.y[i]]).sort((a, b) => a[0] - b[0]), ([, y]) => y);
-const dealt = Array.from({ length: 3 }, deal);
+const deal = () => {
+  const drawn = units.map((name) => [(state = (state * 48271) % 2147483647), Array.from(cal.y).filter((_, i) => unit[i] === name)]);
+  const lists = drawn.sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
+  return Float64Array.from(unit, (name) => next(lists[units.indexOf(name)]));
+};
+const dealt = units.length < 5 ? [] : Array.from({ length: 3 }, deal); // fewer than 5 batches are too few to deal out
+const numComponents = Math.max(1, Math.min(4, cal.cols - 1, Math.floor(units.length / 2) - 1));
+const topK = Math.max(1, Math.round(cal.cols / 10));
 for (const method of ["vip", "sr", "coefficient"]) {
   const selector = pw.plsSelectionWorkflow({ method, numComponents, topK });
   const { selectedIndices } = await selector(spectra);
   let chance = 0;
   for (const y of dealt) chance += (await stability(selector, y)) / dealt.length;
-  print(`${method}: kept ${selectedIndices.length} of ${cal.cols}; stability ${(await stability(selector, cal.y)).toFixed(2)}, with references dealt out at random ${chance.toFixed(2)}`);
+  print(`${method}: kept ${selectedIndices.length} of ${cal.cols}; stability ${(await stability(selector, cal.y)).toFixed(2)}, with references dealt out at random ${dealt.length ? chance.toFixed(2) : "unknown, too few batches"}`);
 }
 ```
 
@@ -163,13 +169,13 @@ for (const method of ["vip", "sr", "coefficient"]) {
 - Title: Is the selection stable?
 - Stage: select
 - Purpose: Repeats a variable selection on resampled data and counts what stays.
-- Use it when: You have selected wavelengths and want to build on them: filters for an instrument, or a story about bands. It repeats the choice on parts of your samples. Give bandGroups as well: neighbours take each other's place from run to run, while the band stays.
-- Not when: You want to know whether the model predicts well: a stable choice can be useless, and an unstable one can predict well. That takes cross-validation with the choice in every fold. Several scans of a sample make everything look stable, unless you give groups. The threshold is no test: with references dealt out at random some wavelengths can come back often too.
+- Use it when: You have selected wavelengths and want to build on them: filters for an instrument, or a story about bands. It repeats the choice on parts of your samples. Give bandGroups as well: neighbours take each other's place from run to run, while the band can stay. Always run it on references dealt out at random too, as the example does: only the gap between the two says something.
+- Not when: You want to know whether the model predicts well: a stable choice can be useless, and an unstable one can predict well. That takes cross-validation with the choice in every fold. Several scans of a sample make everything look stable, unless you give groups. The threshold is no test: with references dealt out at random some wavelengths come back often too, and parts of the spectrum still more often: for six wavelengths on beer the parts are more stable with dealt-out references than with the real ones.
 - Also called: reproducible wavelengths, nogueira, jaccard, resampling, stability selection
 - Needs: response
 - Compare with: plsSelectionWorkflow, CovSelSelector, CARSSelector
 - Evidence: selection_workflows_patworks.json#selectionStability[explicitResamplesHaveAnalyticalFrequenciesAndJaccard]; selection_workflows_reference.json#selectionStability
-- Time: 30 s
+- Time: 11 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -185,31 +191,43 @@ for (const method of ["vip", "sr", "coefficient"]) {
 | metadata | Notes on the study that your function gets as well | | none | leave out |
 | sampleMetadata | Notes on each row; your function gets those of the rows drawn | | none | leave out |
 
-<!-- expect: 1 wavelengths?: stability -?\d+\.\d\d; its part of the spectrum -?\d+\.\d\d -->
+<!-- expect: 1 wavelengths?: stability -?\d+\.\d\d; its part of the spectrum -?\d+\.\d\d; with references dealt out at random (-?\d+\.\d\d and -?\d+\.\d\d|unknown, too few batches) -->
 <!-- expect: chosen most often of \d+: -->
 ```js
-// CovSel, repeated 50 times on three quarters of the samples. Stability: 1 the same each time, 0 as by chance.
-const spectra = pw.preprocess(cal, [pw.snv()]);
-const samples = whole ? new Set(cal.groups).size : cal.rows;
-const parts = Math.min(10, cal.cols);
-const bandGroups = Array.from({ length: cal.cols }, (_, j) => Math.floor((j * parts) / cal.cols)); // equal parts of the spectrum
-const most = Math.max(1, Math.min(6, cal.cols - 1, Math.floor(samples / 2) - 1));
+// CovSel, repeated 50 times on three quarters of the samples. Stability: 1 the same each time, 0 as if drawn by lot.
+// References dealt out at random have nothing to do with the spectra, so only the gap to them counts. The mean of 5 deals.
+const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this is repeated often
+const spectra = pw.preprocess(cal, [pw.snv(), pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % every === 0) })]);
+const parts = Math.min(10, spectra.cols);
+const bandGroups = Array.from({ length: spectra.cols }, (_, j) => Math.floor((j * parts) / spectra.cols)); // equal parts of the spectrum
+const unit = whole ? cal.groups : cal.ids; // the scans of a batch that is kept whole get their values together
+const units = [...new Set(unit)];
+let state = 1;
+const deal = () => {
+  const drawn = units.map((name) => [(state = (state * 48271) % 2147483647), Array.from(cal.y).filter((_, i) => unit[i] === name)]);
+  const lists = drawn.sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
+  return Float64Array.from(unit, (name) => next(lists[units.indexOf(name)]));
+};
+const most = Math.max(1, Math.min(6, spectra.cols - 1, Math.floor(units.length / 2) - 1));
+// Change choose to your own selection: a function that gives the numbers of the columns it keeps.
 const choose = (topK) => async (part) => Array.from((await pw.pipeline(pw.covSelSelector({ topK }), pw.pls({ components: 1 })).fit(part)).keptColumns);
 const repeated = (topK, y) => pw.selectionStability(choose(topK), new pw.Dataset({ ...spectra, y }), { groups: whole, bandGroups });
-const told = ({ chanceAdjustedStability: one, bandChanceAdjustedStability: band }) => [one, band].map((v) => (Number.isFinite(v) ? v.toFixed(2) : "unknown (all or none kept)")).join("; its part of the spectrum ");
-for (const topK of new Set([1, 2, 4, 6].map((k) => Math.min(k, most)))) print(`${topK} wavelength${topK > 1 ? "s" : ""}: stability ${told(await repeated(topK, cal.y))}`);
-const { selectionFrequency } = await repeated(most, cal.y);
-const often = Array.from(selectionFrequency, (share, j) => ({ share, j })).sort((a, b) => b.share - a.share).slice(0, 6).filter(({ share }) => share > 0);
-print(`chosen most often of ${most}: ${often.map(({ share, j }) => `${+cal.axis[j].toFixed(1)} (${Math.round(100 * share)} %)`).join(", ")}`);
-// References dealt out at random have nothing to do with the spectra: what comes back then says nothing. The mean of 5 deals.
-let state = 1;
-const deal = () => Float64Array.from(cal.ids.map((_, i) => [(state = (state * 48271) % 2147483647), cal.y[i]]).sort((a, b) => a[0] - b[0]), ([, y]) => y);
-const sum = { chanceAdjustedStability: 0, bandChanceAdjustedStability: 0 };
-for (let k = 0; k < 5; k++) {
-  const result = await repeated(most, deal());
-  for (const name in sum) sum[name] += result[name] / 5;
+const told = (v) => (Number.isFinite(v) ? v.toFixed(2) : "unknown (all or none kept)");
+const dealt = units.length < 5 ? [] : Array.from({ length: 5 }, deal); // fewer than 5 batches are too few to deal out
+let own;
+for (const topK of new Set([1, 2, 4, 6].map((k) => Math.min(k, most)))) {
+  own = await repeated(topK, cal.y);
+  const chance = [0, 0];
+  for (const y of dealt) {
+    const { chanceAdjustedStability: one, bandChanceAdjustedStability: band } = await repeated(topK, y);
+    [one, band].forEach((v, k) => (chance[k] += v / dealt.length));
+  }
+  const random = dealt.length ? chance.map(told).join(" and ") : "unknown, too few batches";
+  print(`${topK} wavelength${topK > 1 ? "s" : ""}: stability ${told(own.chanceAdjustedStability)}; its part of the spectrum ${told(own.bandChanceAdjustedStability)}; with references dealt out at random ${random}`);
 }
-print(`${most}, references dealt out at random: stability ${told(sum)}`);
+const often = Array.from(own.selectionFrequency, (share, j) => ({ share, j })).sort((a, b) => b.share - a.share).slice(0, 6).filter(({ share }) => share > 0);
+print(`chosen most often of ${most}: ${often.map(({ share, j }) => `${+spectra.axis[j].toFixed(1)} (${Math.round(100 * share)} %)`).join(", ")}`);
 ```
 
 ## SRSelector
@@ -231,6 +249,7 @@ print(`${most}, references dealt out at random: stability ${told(sum)}`);
 
 <!-- expect: ratio above 1: \d+ of \d+ -->
 <!-- expect: crossValidate: .*FoldPLSSelector -->
+<!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best of \d+ numbers of components -->
 <!-- expect: \d components?: all \d+ wavelengths \d+\.\d{4}, the \d+ with the highest ratio \d+\.\d{4} -->
 ```js
 // After SNV: the selectivity ratio of a PLS model at each wavelength, and PLS on the highest, chosen again in every fold.
@@ -248,7 +267,9 @@ print(`ratio above 1: ${keptColumns.length} of ${cal.cols}`);
 await validated(kept, pw.pls({ components: 1 })).catch(({ message }) => print(`crossValidate: ${message}`));
 const topK = Math.max(most, Math.round(cal.cols / 10));
 const highest = pw.foldPLSSelector({ method: "sr", topK, supportModel: pw.pls({ components: most }) });
-const [all, few] = await Promise.all([[], [highest]].map(async (steps) => (await validated(...steps, pw.pls({ components: most }))).rmsecv));
+const roomy = Math.max(1, Math.min(10, cal.cols - 1, cal.rows - largest - 1)); // plain PLS may take more components
+const [all, few] = await Promise.all([[[], roomy], [[highest], most]].map(async ([steps, components]) => (await validated(...steps, pw.pls({ components }))).rmsecv));
+print(`PLS on all ${cal.cols} wavelengths: ${Math.min(...all).toFixed(4)} at best of ${all.length} numbers of components`);
 for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${cal.cols} wavelengths ${all[k - 1].toFixed(4)}, the ${topK} with the highest ratio ${few[k - 1].toFixed(4)}`);
 ```
 
@@ -258,7 +279,7 @@ for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${
 - Stage: select
 - Purpose: Ranks wavelengths by their share in the PLS model.
 - Use it when: You want to see which wavelengths a PLS model leans on. The mean of the squared VIP is 1, so above 1 means more than the average wavelength. Compare it with the bands you know: a model that leans on noise or on a solvent band deserves a second look.
-- Not when: You take 1 for a test: with reference values dealt out at random hundreds of wavelengths lie above 1 too. The VIP changes with the preprocessing and the number of components. If you remove the wavelengths below 1 and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. A high VIP is no proof that the analyte absorbs there.
+- Not when: You take 1 for a test: with reference values dealt out at random often a fifth of the wavelengths or more lies above 1 too. The VIP changes with the preprocessing and the number of components. If you remove the wavelengths below 1 and cross-validate afterwards, the error is too good; FoldPLSSelector chooses again in every fold. A high VIP is no proof that the analyte absorbs there.
 - Also called: variable importance in projection, important wavelengths, vip scores
 - Needs: response
 - On the page: chart-coef
@@ -367,8 +388,9 @@ print(`PLS at best ${Math.min(...all.rmsecv).toFixed(4)}, with ${all.bestCompone
 | topK | Keeps this many, the highest; in place of threshold | wavelengths | none | leave out |
 | supportModel | The PLS model behind the ranking | | | pw.pls({ components: as many as your PLS model needs }) |
 
+<!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best of \d+ numbers of components -->
 <!-- expect: \d components?: all \d+\.\d{4}; \d+ chosen in every fold \d+\.\d{4}, once with all samples \d+\.\d{4} -->
-<!-- expect: references dealt out at random: chosen in every fold \d+\.\d{4}, once with all samples \d+\.\d{4}; their SD \d+\.\d{4} -->
+<!-- expect: references dealt out at random: chosen in every fold \d+\.\d{4}, once with all samples \d+\.\d{4}; their SD \d+\.\d{4}|dealt out at random: \d batches are too few -->
 ```js
 // After SNV: RMSECV of PLS on all wavelengths, on those with the highest VIP in every fold, and on those chosen once (too good as a rule).
 const spectra = pw.preprocess(cal, [pw.snv()]);
@@ -378,22 +400,36 @@ const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => othe
 const most = Math.max(1, Math.min(4, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 const pls = pw.pls({ components: most });
 const topK = Math.max(most, Math.round(cal.cols / 10));
+// Change the method, how many are kept, or the model behind the ranking here.
 const choose = pw.foldPLSSelector({ topK, supportModel: pls });
 const both = async (rows) => {
   const once = pw.selectFeatures({ features: Array.from((await pw.pipeline(choose, pls).fit(rows)).keptColumns) });
   return [(await validated(rows, choose, pls)).rmsecv, (await validated(rows, once, pls)).rmsecv];
 };
-const all = (await validated(spectra, pls)).rmsecv;
+const roomy = Math.max(1, Math.min(10, cal.cols - 1, cal.rows - largest - 1)); // plain PLS may take more components
+const all = (await validated(spectra, pw.pls({ components: roomy }))).rmsecv;
 const [inside, once] = await both(spectra);
 for (let k = 1; k <= most; k++) print(`${k} component${k > 1 ? "s" : ""}: all ${all[k - 1].toFixed(4)}; ${topK} chosen in every fold ${inside[k - 1].toFixed(4)}, once with all samples ${once[k - 1].toFixed(4)}`);
+print(`PLS on all ${cal.cols} wavelengths: ${Math.min(...all).toFixed(4)} at best of ${all.length} numbers of components`);
 // References dealt out at random have nothing to do with the spectra: an honest error is not below their SD. The mean of 10 deals.
+const unit = whole ? cal.groups : cal.ids; // the scans of a batch that is kept whole get their values together
+const units = [...new Set(unit)];
+const training = [...new Set(foldIds)].map((fold) => new Set(unit.filter((_, i) => foldIds[i] !== fold)).size); // samples or batches to learn from
 let state = 1;
-const deal = () => cal.ids.map((_, i) => [(state = (state * 48271) % 2147483647), cal.y[i]]).sort((a, b) => a[0] - b[0]).map(([, y]) => y);
+const deal = () => {
+  const drawn = units.map((name) => [(state = (state * 48271) % 2147483647), Array.from(cal.y).filter((_, i) => unit[i] === name)]);
+  const lists = drawn.sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
+  return Float64Array.from(unit, (name) => next(lists[units.indexOf(name)]));
+};
 const sums = [0, 0];
-for (let k = 0; k < 10; k++) (await both(new pw.Dataset({ ...spectra, y: Float64Array.from(deal()) }))).forEach((errors, j) => (sums[j] += errors[most - 1] / 10));
-const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
-const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
-print(`references dealt out at random: chosen in every fold ${sums[0].toFixed(4)}, once with all samples ${sums[1].toFixed(4)}; their SD ${sd.toFixed(4)}`);
+if (units.length < 5 || Math.min(...training) < 2) print(`references dealt out at random: ${units.length} batches are too few to deal out`);
+else {
+  for (let k = 0; k < 10; k++) (await both(new pw.Dataset({ ...spectra, y: deal() }))).forEach((errors, j) => (sums[j] += errors[most - 1] / 10));
+  const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
+  const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
+  print(`references dealt out at random: chosen in every fold ${sums[0].toFixed(4)}, once with all samples ${sums[1].toFixed(4)}; their SD ${sd.toFixed(4)}`);
+}
 ```
 
 ## IntervalPLSSelector
@@ -420,6 +456,7 @@ print(`references dealt out at random: chosen in every fold ${sums[0].toFixed(4)
 | numFolds | Folds of the inner cross-validation, taken in turn along the rows | folds | 5 |
 | modelOptions | { scale: true } divides each wavelength by its SD in the inner models | | leave out |
 
+<!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best of \d+ numbers of components|a fold leaves 2 samples, too few to divide again -->
 <!-- expect: \d components?: all \d+\.\d{4}, intervals chosen in every fold \d+\.\d{4}|a fold leaves 2 samples, too few to divide again -->
 <!-- expect: with all samples it keeps [\d.]+ to [\d.]+|a fold leaves 2 samples -->
 ```js
@@ -436,7 +473,9 @@ const choose = pw.intervalPLSSelector({ width, components: Array.from({ length: 
 const chosen = (components) => validated(choose, pw.pls({ components })).catch((error) => (components > 1 ? chosen(components - 1) : Promise.reject(error))); // fewer where the interval is that narrow
 if (training < 3) print("a fold leaves 2 samples, too few to divide again");
 else {
-  const [all, inside] = [await validated(pw.pls({ components: most })), await chosen(most)];
+  const roomy = Math.min(10, cal.cols - 1, training - 1); // plain PLS may take more components
+  const [all, inside] = [await validated(pw.pls({ components: roomy })), await chosen(most)];
+  print(`PLS on all ${cal.cols} wavelengths: ${Math.min(...all.rmsecv).toFixed(4)} at best of ${all.rmsecv.length} numbers of components`);
   inside.rmsecv.forEach((rmsecv, k) => print(`${k + 1} component${k ? "s" : ""}: all ${all.rmsecv[k].toFixed(4)}, intervals chosen in every fold ${rmsecv.toFixed(4)}`));
   const kept = Array.from((await pw.pipeline(choose, pw.pls({ components: 1 })).fit(spectra)).keptColumns);
   const ranges = kept.reduce((list, j, k) => (k && kept[k - 1] === j - 1 ? list.at(-1).splice(1, 1, j) : list.push([j, j]), list), []);
@@ -470,8 +509,8 @@ if (whole) print("The inner folds divide the samples one by one, not in whole ba
 | groupField | Name of the batch column, or of another column of the samples: draws whole batches. Every training set, also inside a cross-validation, must hold at least 2, better many more | | | the batch column |
 | returnSamples | Keeps the samples drawn for each model | | | false |
 
-<!-- expect: all \d+ wavelengths: \d+\.\d{4} at best, with \d components?|a fold leaves 2 samples, too few to draw from -->
-<!-- expect: mean above 1 SD \(\d+ with all samples\): \d+\.\d{4} at best, with \d components?|a fold leaves 2 samples -->
+<!-- expect: all \d+ wavelengths: \d+\.\d{4} at best of \d+, with \d+ components?|a fold leaves 2 samples, too few to draw from -->
+<!-- expect: mean above 1 SD \(\d+ with all samples\): \d+\.\d{4} at best of \d+, with \d+ components?|a fold leaves 2 samples -->
 ```js
 // After SNV: RMSECV of PLS on all wavelengths, and on the stable ones, which every training fold chooses for itself.
 const spectra = pw.preprocess(cal, [pw.snv()]);
@@ -482,15 +521,16 @@ const most = Math.max(1, Math.min(4, cal.cols - 1, Math.floor(Math.min(...traini
 const settings = { numComponents: most, groupField: whole && training.every((rows) => new Set(rows.map((i) => cal.groups[i])).size > 1) ? cal.groupName : "" }; // draws whole batches when they are kept whole
 if (settings.groupField) await validated(pw.mcuveSelector(settings), pw.pls({ components: 1 })).catch(() => (settings.groupField = "")); // refused where they are too few or too small
 const topK = Math.max(most, Math.round(cal.cols / 10));
+const limit = Math.max(1, Math.min(10, cal.cols - 1, Math.min(...training.map((rows) => rows.length)) - 1)); // plain PLS may take more components
 const lowest = async (steps, components = most) => {
   const result = await validated(...steps, pw.pls({ components })).catch((error) => (components > 1 ? null : Promise.reject(error)));
   if (!result) return lowest(steps, components - 1); // a fold keeps fewer wavelengths than components
-  return `${Math.min(...result.rmsecv).toFixed(4)} at best, with ${result.bestComponents} component${result.bestComponents > 1 ? "s" : ""}`;
+  return `${Math.min(...result.rmsecv).toFixed(4)} at best of ${components}, with ${result.bestComponents} component${result.bestComponents > 1 ? "s" : ""}`;
 };
 const count = async (choose) => (await pw.pipeline(choose, pw.pls({ components: 1 })).fit(spectra)).keptColumns.length;
 if (training.some((rows) => rows.length < 3)) print("a fold leaves 2 samples, too few to draw from");
 else {
-  print(`all ${cal.cols} wavelengths: ${await lowest([])}`);
+  print(`all ${cal.cols} wavelengths: ${await lowest([], limit)}`);
   const above = pw.mcuveSelector(settings);
   print(`mean above 1 SD (${await count(above)} with all samples): ${await lowest([above])}`);
   print(`the ${topK} most stable: ${await lowest([pw.mcuveSelector({ ...settings, topK })])}`);
@@ -504,7 +544,7 @@ if (whole && !settings.groupField) print("MC-UVE drew samples one by one: the ba
 - Stage: select
 - Purpose: Repeats PLS with its own coefficients as weights until few wavelengths remain.
 - Use it when: You want few wavelengths without fixing how many: each round multiplies every wavelength by its coefficient, so strong ones grow and weak ones fade. It needs no random draws, so it gives the same answer each time. Then compare several numbers of rounds with PLS on all wavelengths.
-- Not when: You rely on the start values: the result depends strongly on the number of components and of rounds, and of the 926 wavelengths of the beer spectra 2 rounds keep 323 and 8 rounds 3. Look at how many it keeps. Trying many settings and taking the lowest RMSECV is a choice that needs samples of its own to judge.
+- Not when: You rely on the start values: the result depends strongly on the number of components and of rounds, and of the 926 wavelengths of the beer spectra 2 rounds with 3 components keep 323 and 8 rounds 3; with 7 components they keep 337 and 17. Look at how many it keeps. Trying many settings and taking the lowest RMSECV is a choice that needs samples of its own to judge.
 - Also called: rpls, rinnan, recursive weighted
 - Needs: response
 - Compare with: CARSSelector, CovSelSelector, FoldPLSSelector
@@ -518,24 +558,28 @@ if (whole && !settings.groupField) print("MC-UVE drew samples one by one: the ba
 | threshold | Keeps the wavelengths whose weight at the end is at least this share of the largest | | 0.01 |
 | tolerance | Stops early when no weight changes more than this | | 1e-8 |
 
-<!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best, with \d components? -->
-<!-- expect: 2 rounds: keeps \d+ with all samples; chosen in every fold \d+\.\d{4} -->
+<!-- expect: PLS on all \d+ wavelengths: \d+\.\d{4} at best of \d+, with \d+ components? -->
+<!-- expect: \d components? in each round, 2 rounds: keeps \d+ with all samples; chosen in every fold \d+\.\d{4} -->
 ```js
 // After SNV: how many wavelengths rPLS keeps, and the RMSECV of PLS on those that every training fold keeps for itself.
+// All of these are tries, so the lowest error is a little too good.
 const spectra = pw.preprocess(cal, [pw.snv()]);
 const validated = (...steps) => pw.crossValidate(pw.pipeline(...steps), spectra, folds);
 const { foldIds } = await validated(pw.pls({ components: 1 }));
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
-const most = Math.max(1, Math.min(3, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
-const all = await validated(pw.pls({ components: most }));
-print(`PLS on all ${cal.cols} wavelengths: ${Math.min(...all.rmsecv).toFixed(4)} at best, with ${all.bestComponents} component${all.bestComponents > 1 ? "s" : ""}`);
-for (const maxIterations of [2, 4, 8, 12]) {
-  const choose = pw.recursivePLSSelector({ numComponents: most, maxIterations });
-  let components = most;
-  const chosen = () => validated(choose, pw.pls({ components })).catch((error) => (components-- > 1 ? chosen() : Promise.reject(error))); // fewer components where a fold keeps fewer wavelengths
-  const { rmsecv, bestComponents } = await chosen();
-  const { keptColumns } = await pw.pipeline(choose, pw.pls({ components: 1 })).fit(spectra);
-  print(`${maxIterations} rounds: keeps ${keptColumns.length} with all samples; chosen in every fold ${Math.min(...rmsecv).toFixed(4)} at best, with ${bestComponents} of ${components} component${components > 1 ? "s" : ""}`);
+const limit = Math.max(1, Math.min(10, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const all = await validated(pw.pls({ components: limit }));
+print(`PLS on all ${cal.cols} wavelengths: ${Math.min(...all.rmsecv).toFixed(4)} at best of ${limit}, with ${all.bestComponents} component${all.bestComponents > 1 ? "s" : ""}`);
+for (const numComponents of new Set([3, 6].map((k) => Math.min(k, limit)))) {
+  for (const maxIterations of [2, 4, 8]) {
+    const choose = pw.recursivePLSSelector({ numComponents, maxIterations });
+    let components = numComponents;
+    const chosen = () => validated(choose, pw.pls({ components })).catch((error) => (components-- > 1 ? chosen() : Promise.reject(error))); // fewer components where a fold keeps fewer wavelengths
+    const { rmsecv, bestComponents } = await chosen();
+    const { keptColumns } = await pw.pipeline(choose, pw.pls({ components: 1 })).fit(spectra);
+    const error = `${Math.min(...rmsecv).toFixed(4)} at best of ${components}, with ${bestComponents} component${bestComponents > 1 ? "s" : ""}`;
+    print(`${numComponents} component${numComponents > 1 ? "s" : ""} in each round, ${maxIterations} rounds: keeps ${keptColumns.length} with all samples; chosen in every fold ${error}`);
+  }
 }
 ```
 

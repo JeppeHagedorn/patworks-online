@@ -18,10 +18,10 @@
 | type | "linear": one covariance for all classes (LDA). "quadratic": one for each (QDA) | | "linear" |
 | pooling (only with type: "quadratic") | From 0 to 1: from each class's own covariance to the common one, which is LDA | | 0.5, when a class has few samples |
 | regularization | From 0 to 1: from the covariance as it is to the same spread in all directions. Where 0 cannot be calculated, the least that can is taken | | 0; more when classes are small |
-| priors | How common each class is: "empirical" as in the calibration, "uniform" all the same, or one number for each class in the order of the alphabet | | "uniform", when the calibration does not have the classes as often as routine has |
+| priors | How common each class is: "empirical" as in the calibration, "uniform" all the same, or one number for each class in the order of the alphabet | | the shares you expect in routine, such as [0.9, 0.1]; "uniform" when you do not know them |
 
 <!-- expect: \d+ spectra; the largest class for all of them: \d+ right -->
-<!-- expect: 2 components: PLS-DA \d+ right, LDA on PCA scores \d+, QDA on PCA scores \d+ -->
+<!-- expect: \d components?: PLS-DA \d+ right, LDA on PCA scores \d+, QDA on PCA scores \d+ -->
 <!-- expect: LDA on whole spectra \(\d+ of \d+ channels\): \d+ right in the calibration, \d+ in cross-validation -->
 ```js
 // After SNV: LDA and QDA on PCA scores beside PLS-DA, in cross-validation. The highest of so many tries is a little too good.
@@ -36,7 +36,7 @@ for (const k of new Set([2, 4, 6].map((k) => Math.min(k, most)))) {
   const scores = pw.pca({ numComponents: k, solver: "auto" }); // "auto": the same scores, much sooner on large studies
   const models = [[pw.plsda({ components: k })], [scores, pw.discriminantAnalysis()], [scores, pw.discriminantAnalysis({ type: "quadratic" })]];
   const [pls, lda, qda] = await Promise.all(models.map(async (steps) => right((await validated(...steps)).predictions)));
-  print(`${k} components: PLS-DA ${pls} right, LDA on PCA scores ${lda}, QDA on PCA scores ${qda}`);
+  print(`${k} component${k > 1 ? "s" : ""}: PLS-DA ${pls} right, LDA on PCA scores ${lda}, QDA on PCA scores ${qda}`);
 }
 const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this takes minutes otherwise
 const channels = Array.from({ length: Math.ceil(cal.cols / every) }, (_, k) => k * every);
@@ -60,7 +60,7 @@ print(`LDA on whole spectra (${channels.length} of ${cal.cols} channels): ${know
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
-| neighbors | How many of the nearest samples vote. If classes have the same number of votes, the nearest sample decides | samples | 3, then 1 and 5 |
+| neighbors | How many of the nearest spectra vote. If classes have the same number of votes, the nearest decides. Scans of one sample vote one by one: average them first, or take as many times more | spectra | 3, then 1 and 5 |
 | distance | "euclidean" compares the spectra point by point; "cosine" ignores their size, and after SNV gives the same neighbours; "mahalanobis" counts every direction by its variation and suits a few channels or PCA scores | | "euclidean" on spectra, "mahalanobis" on PCA scores |
 | distanceWeight | "equal", or the nearest count more: "inverse" of the distance, "squaredinverse" of its square | | "equal" |
 | scale | Divides each channel by its SD before the distances | | false |
@@ -120,10 +120,10 @@ for (const neighbors of new Set([1, 3, 5, 9].map((k) => Math.min(k, training))))
 | rule | Which limits a sample must meet: T2, Q, both, or their combined distance | | "both" |
 | predictionRule | "strict": a class only when exactly one accepts. "mostprobable": always the nearest class | | "strict" |
 
-<!-- expect: cross-validated: \d+ of \d+ in the right class only, \d+ in none or several -->
+<!-- expect: cross-validated: \d+ of \d+ in the right class only, \d+ in none or several|these folds cannot judge it: .*at least three training rows -->
 ```js
 // How many samples does exactly the right class accept, when they were not in the class models?
-const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.simca({ components: 2 })), cal, folds);
-const given = cv.predictions.labels, right = given.filter((label, i) => label === cal.classes[i]).length, none = given.filter((label) => label === null).length;
-print(`cross-validated: ${right} of ${cal.rows} in the right class only, ${none} in none or several`);
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.simca({ components: 2 })), cal, folds).catch(({ message }) => print(`these folds cannot judge it: ${message}`));
+const given = cv?.predictions.labels ?? [], right = given.filter((label, i) => label === cal.classes[i]).length, none = given.filter((label) => label === null).length;
+if (cv) print(`cross-validated: ${right} of ${cal.rows} in the right class only, ${none} in none or several`);
 ```

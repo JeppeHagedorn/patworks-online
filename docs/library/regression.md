@@ -37,7 +37,7 @@
 - Needs: response
 - Compare with: CovSelSelector, SPASelector, IndexSelector, PLS
 - Evidence: selection_reference.json#mlr; model_api_reference.json#mlr.raw
-- Time: 11 s
+- Time: 8 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@
 | fitIntercept | Adds a constant to the formula. false: a spectrum of zeros gives 0 | | true |
 
 <!-- expect: 1: \d+\.\d{4}, \d+\.\d{4}, \d+\.\d{4} -->
-<!-- expect: references dealt out at random, \d wavelengths?: chosen in every fold \d+\.\d{4}, once with all samples \d+\.\d{4}; their SD \d+\.\d{4} -->
+<!-- expect: references dealt out at random, \d wavelengths?: chosen in every fold \d+\.\d{4}, once with all samples \d+\.\d{4}; their SD \d+\.\d{4}|dealt out at random: \d batches are too few -->
 ```js
 // After SNV: MLR on wavelengths that CovSel picks, again in every fold or once with all samples, beside PLS with as many components.
 const spectra = pw.preprocess(cal, [pw.snv()]);
@@ -54,6 +54,7 @@ const { foldIds } = await validated(spectra, pw.pls({ components: 1 }));
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(6, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 const both = async (rows, topK) => {
+  // Change the selector here; it must choose again in every fold.
   const choose = pw.covSelSelector({ topK });
   const once = Array.from((await pw.pipeline(choose, pw.mlr()).fit(rows)).keptColumns);
   const errors = [await validated(rows, choose, pw.mlr()), await validated(rows, pw.selectFeatures({ features: once }), pw.mlr())];
@@ -63,14 +64,25 @@ print("RMSECV of PLS; of MLR, wavelengths chosen in every fold; of MLR, chosen o
 const pls = await validated(spectra, pw.pls({ components: most }));
 for (let k = 1; k <= most; k++) print(`${k}: ${[pls.rmsecv[k - 1], ...(await both(spectra, k))].map((v) => v.toFixed(4)).join(", ")}`);
 // References dealt out at random have nothing to do with the spectra: an honest error is not below their SD. The mean of 20 deals.
-const few = Math.min(most, Math.max(1, Math.floor(cal.cols / 2)));
+const unit = whole ? cal.groups : cal.ids; // the scans of a batch that is kept whole get their values together
+const units = [...new Set(unit)];
+const training = [...new Set(foldIds)].map((fold) => new Set(unit.filter((_, i) => foldIds[i] !== fold)).size); // samples or batches to learn from
+const few = Math.min(most, Math.max(1, Math.floor(cal.cols / 2)), Math.min(...training) - 1);
 let state = 1;
-const deal = () => cal.ids.map((_, i) => [(state = (state * 48271) % 2147483647), cal.y[i]]).sort((a, b) => a[0] - b[0]).map(([, y]) => y);
+const deal = () => {
+  const drawn = units.map((name) => [(state = (state * 48271) % 2147483647), Array.from(cal.y).filter((_, i) => unit[i] === name)]);
+  const lists = drawn.sort((a, b) => a[0] - b[0]).map(([, list]) => list);
+  const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
+  return Float64Array.from(unit, (name) => next(lists[units.indexOf(name)]));
+};
 const sums = [0, 0];
-for (let k = 0; k < 20; k++) (await both(new pw.Dataset({ ...spectra, y: Float64Array.from(deal()) }), few)).forEach((v, j) => (sums[j] += v / 20));
-const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
-const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
-print(`references dealt out at random, ${few} wavelength${few > 1 ? "s" : ""}: chosen in every fold ${sums[0].toFixed(4)}, once with all samples ${sums[1].toFixed(4)}; their SD ${sd.toFixed(4)}`);
+if (units.length < 5 || few < 1) print(`references dealt out at random: ${units.length} batches are too few to deal out`);
+else {
+  for (let k = 0; k < 20; k++) (await both(new pw.Dataset({ ...spectra, y: deal() }), few)).forEach((v, j) => (sums[j] += v / 20));
+  const mean = cal.y.reduce((sum, v) => sum + v, 0) / cal.rows;
+  const sd = Math.sqrt(cal.y.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (cal.rows - 1));
+  print(`references dealt out at random, ${few} wavelength${few > 1 ? "s" : ""}: chosen in every fold ${sums[0].toFixed(4)}, once with all samples ${sums[1].toFixed(4)}; their SD ${sd.toFixed(4)}`);
+}
 ```
 
 ## PCR
@@ -92,7 +104,7 @@ print(`references dealt out at random, ${few} wavelength${few > 1 ? "s" : ""}: c
 - Stage: model
 - Purpose: PLS that gives less weight to samples with large residuals.
 - Use it when: A few reference values may be wrong, such as swapped samples or typing errors, and you cannot trace them all. Samples whose residual is large against the others count less, round by round. Its weights are a list of samples to look at: details.trainingWeights of the fitted pipeline.
-- Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. With many components and few samples a wrong value hides in the same way. If the references are right, it can be worse than PLS, because hard but good samples lose weight. Judge both on references you trust; a wrong one that is left out makes every RMSECV larger.
+- Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. With many components a wrong value hides in the same way. Much of the spectrum is noise: on the whole beer spectra it loses to PLS even with wrong references, while at 1100 to 1328 nm it helps much. With right references it can be worse too, because hard but good samples lose weight. Judge both on references you trust.
 - Also called: robust, wrong references, outlier, irls, m-estimator, reweighted
 - Needs: response
 - Compare with: PLS, StudentizedResiduals, mccvOutlierMap
@@ -109,7 +121,7 @@ print(`references dealt out at random, ${few} wavelength${few > 1 ? "s" : ""}: c
 
 <!-- expect: \d+ of \d+ (samples|batches) given a wrong reference, 3 SD too high or too low -->
 <!-- expect: \d components?, references as they are: PLS \d+\.\d{4}, Huber PLS \d+\.\d{4}; with the wrong ones: PLS \d+\.\d{4}, Huber PLS \d+\.\d{4} -->
-<!-- expect: weight below 0\.5: \d+ of the \d+ wrong samples?, \d+ of the \d+ others -->
+<!-- expect: weight below 0\.5: \d+ of the \d+ spectr(a|um) with a wrong reference, \d+ of the \d+ others -->
 ```js
 // After SNV: every tenth reference value is made wrong on purpose. The errors are always counted against the true values.
 const every = cal.cols > 1000 ? Math.ceil(cal.cols / 500) : 1; // above 1000 channels only some, evenly spread: this method is slow
@@ -135,7 +147,7 @@ for (const components of new Set([Math.min(2, most), most])) {
 const { details } = await pw.pipeline(pw.huberPls({ components: most })).fit(spoilt);
 const low = (bad) => cal.ids.filter((_, i) => wrong.includes(unit[i]) === bad && details.trainingWeights[i] < 0.5).length;
 const bad = unit.filter((name) => wrong.includes(name)).length;
-print(`weight below 0.5: ${low(true)} of the ${bad} wrong sample${bad > 1 ? "s" : ""}, ${low(false)} of the ${cal.rows - bad} others`);
+print(`weight below 0.5: ${low(true)} of the ${bad} spectr${bad > 1 ? "a" : "um"} with a wrong reference, ${low(false)} of the ${cal.rows - bad} others`);
 ```
 
 ## KernelPLS
@@ -204,7 +216,7 @@ for (const [name, scale] of [["automatic width", "auto"], ["10 times as wide", 1
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
-| neighbors | How many of the nearest samples are averaged | samples | 3, then 1 and 5 |
+| neighbors | How many of the nearest spectra are averaged. Scans of one sample count one by one: average them first, or take as many times more | spectra | 3, then 1 and 5 |
 | distance | "euclidean" compares the spectra point by point; "cosine" ignores their size, and after SNV gives the same neighbours; "mahalanobis" counts every direction by its variation and suits a few channels or PCA scores | | "euclidean" |
 | distanceWeight | "equal", or the nearest count more: "inverse" of the distance, "squaredinverse" of its square | | "equal" |
 | scale | Divides each channel by its SD before the distances | | false |
@@ -246,7 +258,7 @@ print(`references from ${Math.min(...cal.y).toFixed(2)} to ${Math.max(...cal.y).
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
 | components | Components of every local model; fewer than one PLS model for all needs | components | 2, then 4 |
-| numNeighbors | Uses only this many of the nearest samples; must exceed components. Infinity takes all. Fewer is also faster | samples | Infinity; 50 with several hundred samples |
+| numNeighbors | Uses only this many of the nearest spectra; must exceed components. Infinity takes all. Fewer is also faster. Scans of one sample count one by one: average them first, or take as many times more | spectra | Infinity; 50 with several hundred samples |
 | localization | How fast the weight falls with the distance. Smaller is more local; Infinity weighs all neighbours alike | | 1, then 3 and 0.3 |
 | distanceSpace | "scores": nearness in the scores of a PLS model of all samples, so what does not matter for the response counts less. "x": in the spectra themselves | | "scores" |
 | distance | "euclidean", or "mahalanobis", which gives every direction the same say | | "euclidean" |
@@ -349,7 +361,7 @@ for (const [name, options] of Object.entries(kernels)) {
 <!-- expect: both, "unit-variance": RMSECV \d+\.\d{4} -->
 ```js
 // Two instruments made from your own spectra: the first half of the axis, and the second half in units 1000 times as large.
-// With real data: two datasets, whose ids say which rows are the same sample.
+// Change blocks to your own two datasets; their ids say which rows are the same sample.
 const half = Math.ceil(cal.cols / 2);
 const block = (inside, factor) => new pw.Dataset({ ...cal, X: cal.X.filter((_, k) => inside(k % cal.cols)).map((v) => factor * v), axis: cal.axis.filter((_, j) => inside(j)) });
 const blocks = { first: block((j) => j < half, 1), second: block((j) => j >= half, 1000) };
@@ -544,7 +556,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Stage: model
 - Purpose: Splits T2 and Q of a sample over the wavelengths.
 - Use it when: A sample has a high T² or Q and you want to know where in the spectrum. A high Q in one narrow place points to a new band or a spike; spread over the whole spectrum, to a baseline, scatter or noise. Compare with the usual share at each wavelength in the calibration, as the example does: noisy regions always have a large one.
-- Not when: You take the largest wavelength for the cause. The model fits what it can of a new band with its own loadings, so part of the band shows up elsewhere, or in T² instead of Q. A derivative turns one band into several. T² can be split in more than one way; this is one of them. A sample below both limits has nothing to explain.
+- Not when: You take the largest wavelength for the cause. The model fits what it can of a new band with its own loadings, so part of the band shows up elsewhere, or in T² instead of Q. A derivative turns one band into several. T² can be split in more than one way; this is one of them. A sample below both limits has nothing to explain; that is no proof that nothing foreign is there.
 - Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, t2
 - Needs: response
 - Model: pls, pcr
@@ -555,27 +567,41 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 | --- | --- | --- | --- | --- |
 | convention | Only "native": squares that add up to Q and T² of the sample | | "native" | leave out |
 
-<!-- expect: a band of 2 % of the height is put at \S+: T² x \d+\.\d, its largest share at \S+ -->
-<!-- expect: (Q x \d+\.\d: \d+ % of it lies within the band, its largest share at \S+|Q is 0: ) -->
+<!-- expect: a foreign band is put at [\d.]+ -->
+<!-- expect: a band of 1 % of the height of the spectrum: T² \d+\.\d\d \(limit \d+\.\d\d\)(, Q \S+ \(limit \S+\))?: (no alarm, nothing to explain|.* above the limit) -->
+<!-- expect: its largest share of T² is at \S+ -->
 ```js
-// A foreign band is put on one of your calibration spectra. Does its place come out?
+// A foreign band grows on one of your calibration spectra until a limit is passed. Does its place come out?
+// Change odd to the spectrum that raised your alarm, and the lines that make the band can go.
 const fitted = await template.fit(cal);
 const own = await fitted.modelContributions(cal);
-const sample = Array.from(own.qResiduals).indexOf(Math.min(...own.qResiduals)); // the spectrum that fits best
+const { rows, limits } = await fitted.diagnostics(cal); // 95 % limits for new samples
+const inside = rows.map((_, i) => i).filter((i) => rows[i].t2 < limits.t2).sort((a, b) => rows[a].q - rows[b].q);
+const sample = inside[Math.floor(inside.length / 2)]; // an ordinary spectrum: half of them have a lower Q
 const row = cal.X.subarray(sample * cal.cols, (sample + 1) * cal.cols);
-const height = 0.02 * (Math.max(...row) - Math.min(...row));
+const height = Math.max(...row) - Math.min(...row);
 const centre = cal.axis[Math.floor(cal.cols / 3)];
 const width = Math.abs(cal.axis.at(-1) - cal.axis[0]) / 60;
-const odd = new pw.Dataset({ ...cal.take([sample]), X: row.map((v, j) => v + height * Math.exp(-(((cal.axis[j] - centre) / width) ** 2) / 2)) });
-const found = await fitted.modelContributions(odd);
+const band = row.map((_, j) => height * Math.exp(-(((cal.axis[j] - centre) / width) ** 2) / 2));
+const hasQ = Number.isFinite(limits.q);
+print(`a foreign band is put at ${+centre.toFixed(1)}${hasQ ? "" : ". Q is 0: the model has as many components as the spectra have directions, and nothing is left to split"}`);
+let [found, odd] = [null, null];
+for (const share of [1, 2, 5, 10, 20, 50, 100]) {
+  odd = new pw.Dataset({ ...cal.take([sample]), X: row.map((v, j) => v + (share / 100) * band[j]) });
+  const [{ t2, q }] = (await fitted.diagnostics(odd)).rows;
+  const alarm = [t2 > limits.t2 && "T²", hasQ && q > limits.q && "Q"].filter(Boolean);
+  const values = `T² ${t2.toFixed(2)} (limit ${limits.t2.toFixed(2)})${hasQ ? `, Q ${q.toPrecision(3)} (limit ${limits.q.toPrecision(3)})` : ""}`;
+  print(`a band of ${share} % of the height of the spectrum: ${values}: ${alarm.length ? `${alarm.join(" and ")} above the limit` : "no alarm, nothing to explain"}`);
+  found = await fitted.modelContributions(odd);
+  if (alarm.length) break;
+}
 const [q, t2] = [found.qContributions[0], found.t2Contributions[0]].map((part) => Array.from(part));
 const at = (part) => +found.axis[part.indexOf(Math.max(...part))].toFixed(1);
-print(`a band of 2 % of the height is put at ${+centre.toFixed(1)}: T² x ${(found.hotellingT2[0] / own.hotellingT2[sample]).toFixed(1)}, its largest share at ${at(t2)}`);
-if (Math.max(...own.qResiduals) < 1e-12 * found.scores[0].reduce((sum, v) => sum + v * v, 0)) print("Q is 0: the model has as many components as the spectra have directions, and nothing is left to split");
-else {
+print(`its largest share of T² is at ${at(t2)}`);
+if (hasQ) {
   const usual = q.map((_, j) => own.qContributions.reduce((sum, part) => sum + part[j], 0) / cal.rows); // of the calibration spectra
-  const inside = q.reduce((sum, v, j) => sum + (Math.abs(found.axis[j] - centre) <= 2 * width ? v : 0), 0);
-  print(`Q x ${(found.qResiduals[0] / own.qResiduals[sample]).toFixed(1)}: ${((100 * inside) / found.qResiduals[0]).toFixed(0)} % of it lies within the band, its largest share at ${at(q)}`);
+  const near = q.reduce((sum, v, j) => sum + (Math.abs(found.axis[j] - centre) <= 2 * width ? v : 0), 0);
+  print(`${((100 * near) / found.qResiduals[0]).toFixed(0)} % of Q lies within the band, its largest share at ${at(q)}`);
   print(`compared with the usual share at each wavelength, the largest is at ${at(q.map((v, j) => v / (usual[j] || Infinity)))}`);
   plot.line({ x: Array.from(found.axis), ys: [q, usual], names: ["share of Q", "mean of the calibration"], xLabel: cal.axisUnit || "axis", title: "Where Q comes from" });
 }
@@ -587,7 +613,7 @@ else {
 - Stage: model
 - Purpose: Shows whether each component is linear in the response.
 - Use it when: You wonder whether PLS is the right model. For each component it gives the score t of the spectra and u, what is left of the response. A straight cloud is right; a bend that is clear in one of the first components says that a curved model, a transformed response or a narrower range may help. A point by itself is a sample to look at.
-- Not when: You want proof of a good model. In the calibration the slope is 1 by construction, and late components look tight because they follow noise; only cross-validation says how well it predicts. A bend can also come from two groups of samples. PLS can use further components to follow a slight curve, so a bend is a reason to try, not to change.
+- Not when: You want proof of a good model. In the calibration the slope is 1 by construction, and late components can look tight because they follow noise; only cross-validation says how well it predicts. With few samples a bend comes by chance: see the share the example prints. It can also come from two groups of samples. PLS can use further components to follow a slight curve, so a bend is a reason to try, not to change.
 - Also called: t u scores, nonlinearity, curvature, linearity, inner relation, scores plot
 - Needs: response
 - Model: pls
@@ -600,6 +626,7 @@ else {
 | yScoreMode | How u is made. "deflated": what earlier components left of the response, slope 1 in the calibration. "unit-direction": the same in units of the response. "direct-scores": that, against t of unit length. "projection": the response itself in other units, nothing taken off | | "deflated" | "deflated" |
 
 <!-- expect: component 1: r -?\d+\.\d{2}, a curve explains \d+ % of the rest; -->
+<!-- expect: by chance a curve explains (about \d+ % of the rest, with \d+ (samples|batches)|an unknown share: fewer than 3 batches) -->
 ```js
 // The template's PLS model on your references and on references bent on purpose: is u against t straight?
 const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
@@ -616,7 +643,8 @@ const straightness = ({ xScores, yScores }, k) => {
   return `r ${(dot(t, u) / Math.sqrt(dot(t, t) * dot(u, u))).toFixed(2)}, a curve explains ${share.toFixed(0)} % of the rest`;
 };
 relations[0].components.forEach((component, k) => print(`component ${component}: ${straightness(relations[0], k)}; references bent on purpose: ${straightness(relations[1], k)}`));
-print(`by chance a curve explains about ${(100 / (cal.rows - 2)).toFixed(0)} % of the rest`);
+const count = new Set(whole ? cal.groups : cal.ids).size; // the scans of a batch that is kept whole count as one
+print(`by chance a curve explains ${count < 3 ? "an unknown share: fewer than 3 batches" : `about ${(100 / (count - 2)).toFixed(0)} % of the rest, with ${count} ${whole ? "batches" : "samples"}`}`);
 const [t, u] = [relations[0].xScores, relations[0].yScores].map((scores) => scores.map((row) => row[0]));
 plot.scatter({ x: t, y: u, xLabel: "t, component 1", yLabel: "u, component 1", title: "Inner relation" });
 ```
