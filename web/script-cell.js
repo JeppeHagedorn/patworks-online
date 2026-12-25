@@ -151,11 +151,13 @@ function renderPlot(kind, spec, charts) {
 }
 
 /**
- * Wire up the cell. options: textarea, run, stop, status, output (elements),
- * worker (URL of script-worker.js), onChange(text), onSelect(id) -> error
- * text or null, beforeRun().
+ * Wire up the cell. options: textarea, run, stop, status, output, kept
+ * (elements; kept has a span and the button "Put my script back"), worker (URL
+ * of script-worker.js), onChange(text), onSelect(id) -> error text or null,
+ * beforeRun(), keepAs() -> the name under which the kept scripts of the study
+ * on screen are stored in this tab.
  */
-export function attachScriptCell({ textarea, run, stop, status, output, worker: workerUrl, onChange, onSelect, beforeRun, files = () => ({}) }) {
+export function attachScriptCell({ textarea, run, stop, status, output, kept, worker: workerUrl, onChange, onSelect, beforeRun, keepAs, files = () => ({}) }) {
   let worker = null;
   let workerReady = false;
   let started = 0;
@@ -272,11 +274,81 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
     worker.postMessage({ type: "run", code: textarea.value, files: files() });
   };
 
+  // Scripts of the person's own that the page took out of the cell for a text it writes itself (its settings as code, an
+  // example): "Put my script back" gives them back, the last one first. None is ever dropped: the browser's undo and redo
+  // too bring texts into the cell and take them out.
+  const [keptText, back] = kept.children;
+  const pages = new Set(); // what the page wrote
+  const ofPage = (text) => !text.trim() || pages.has(text);
+  const ownOf = new Map(); // by study
+  let own = [];
+  let before = ""; // the text in the cell until now
+  let given = null; // the one that came back last
+  let writing = false;
+  /** Kept across a reload of this tab, but not in the browser's lasting storage, which the logs need. */
+  const keep = () => {
+    ownOf.set(keepAs(), own);
+    try {
+      sessionStorage.setItem(keepAs(), JSON.stringify(own));
+    } catch {
+      // No room, or no storage: kept until a reload.
+    }
+  };
+  const stored = () => {
+    try {
+      const list = JSON.parse(sessionStorage.getItem(keepAs()));
+      return Array.isArray(list) ? list.filter((script) => typeof script === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  /** What `own` holds, once `text` is in the cell. */
+  const follow = (text) => {
+    if (own.includes(text)) own = own.filter((script) => script !== (given = text));
+    else if (before === given && before !== text && ofPage(text) && !own.includes(before)) own = [...own, before]; // (its return was undone)
+    before = text;
+  };
+  const showKept = () => {
+    const count = own.length;
+    if (!count && kept.hidden) return;
+    if (!count) kept.style.minHeight = `${kept.offsetHeight}px`; // (what is below stays where it is under a second tap)
+    kept.hidden = false;
+    keptText.textContent = !count
+      ? "Your script is back in the cell."
+      : `${ofPage(textarea.value) ? "Your own script is not in the cell: put it back before you save the analysis if it belongs in it." : "Another script of your own is kept."}${count > 1 ? ` (${count} are kept.)` : ""}`;
+    back.style.visibility = count ? "" : "hidden";
+  };
+  /** Take the text of the cell out for another, which `write` puts there: a script of the person's own is kept first. `first`: the others come back before it. */
+  const exchange = (text, write, first = false) => {
+    const now = textarea.value;
+    if (now !== text && !ofPage(now)) {
+      own = own.filter((script) => script !== now);
+      own = first ? [now, ...own] : [...own, now];
+    }
+    writing = true;
+    write(text);
+    writing = false;
+    follow(text);
+    keep();
+    showKept();
+  };
+  back.addEventListener("click", () => {
+    if (own.length) exchange(own.at(-1), cell.replace, true);
+    if (!own.length) run.focus({ preventScroll: true });
+  });
+
   run.addEventListener("click", start);
   stop.addEventListener("click", () => {
     if (worker) finish(`Stopped after ${((performance.now() - started) / 1000).toFixed(1)} s; the script's worker was ended.`, "fail");
   });
-  textarea.addEventListener("input", () => onChange?.(textarea.value));
+  textarea.addEventListener("input", () => {
+    if (writing) return;
+    const count = own.length;
+    follow(textarea.value);
+    if (own.length !== count) keep();
+    if (count || own.length) showKept();
+    onChange?.(textarea.value);
+  });
   textarea.addEventListener("keydown", (event) => {
     // Tab indents (a hardware keyboard); Esc then Tab leaves the editor.
     const selection = textarea.selectionStart !== textarea.selectionEnd;
@@ -290,7 +362,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
     textarea.dataset.escaped = event.key === "Escape" ? "1" : "";
   });
 
-  return {
+  const cell = {
     /** Stop any run and empty the output, with a note in the status. */
     clear(note = "") {
       if (worker) {
@@ -308,20 +380,51 @@ export function attachScriptCell({ textarea, run, stop, status, output, worker: 
     redraw() {
       for (const chart of charts) chart.render();
     },
+    /** The script of a file, say. (A text field has line feeds only.) */
     setText(text) {
-      if (textarea.value !== text) textarea.value = text;
+      const lines = text.replace(/\r\n?/g, "\n");
+      if (textarea.value !== lines) exchange(lines, () => (textarea.value = lines));
     },
-    /** Replace the whole script, keeping undo where the browser allows. */
+    ofPage,
+    /** The script of a study that comes on screen, with those kept for it. `byPage`: the page wrote it. */
+    open(text, byPage) {
+      if (byPage) pages.add(text);
+      textarea.value = text;
+      own = ownOf.get(keepAs()) ?? stored();
+      given = null;
+      before = textarea.value;
+      kept.hidden = true;
+      kept.style.minHeight = "";
+      if (own.length) showKept();
+    },
+    /** Put a text of the page's own in the cell, and say so (`said`). */
+    put(text, said) {
+      pages.add(text);
+      exchange(text, cell.replace);
+      if (!worker) setStatus(said);
+    },
+    /** Replace the whole script, keeping undo where the browser allows. The keyboard goes back to where it was, and that of a tablet stays away. */
     replace(text) {
-      textarea.focus();
+      const had = document.activeElement;
+      const [x, y] = [scrollX, scrollY];
+      textarea.inputMode = "none";
+      textarea.focus({ preventScroll: true });
       textarea.select();
       insertText(textarea, text);
-      onChange?.(textarea.value);
+      if (textarea.value !== text) textarea.value = text;
+      textarea.setSelectionRange(0, 0);
+      textarea.scrollTop = 0;
+      textarea.blur();
+      textarea.inputMode = "";
+      had?.focus({ preventScroll: true });
+      scrollTo(x, y);
+      onChange?.(text);
     },
     get running() {
       return Boolean(worker);
     },
   };
+  return cell;
 }
 
 // ---------------------------------------------------------------- Run it here

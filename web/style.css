@@ -306,6 +306,10 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 /* 16 px: Safari on iPad zooms into any text field set smaller. */
 #script { width: 100%; min-height: 280px; resize: vertical; font: 16px/1.45 var(--mono); color: var(--ink); background: var(--page); border: 1px solid var(--axis); border-radius: 6px; padding: 10px 12px; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+#script-kept { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+#script-kept[hidden] { display: none; }
+#script-kept span { flex: 0 1 auto; }
+#script-kept button { height: 44px; }
 .script-output { display: flex; flex-direction: column; gap: 8px; }
 .script-output:empty { display: none; }
 .script-output pre { margin: 0; padding: 6px 10px; background: var(--page); border-radius: 6px; font: 13px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }

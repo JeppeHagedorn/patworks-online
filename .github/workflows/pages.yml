@@ -218,6 +218,12 @@ jobs:
           node tools/check_recipe_page.mjs
           node tools/check_stages.mjs
           node tools/check_page.mjs
+      # wave 11: the Script cell and the Library
+      - name: A script of one's own is kept when the page writes another in the Script cell
+        timeout-minutes: 5
+        run: |
+          node tools/check_library_page.mjs
+          node tools/check_library_page.mjs --view=stages
       - name: Batches in the page, whole-batch designs, reasons, scoring units, saved files and earlier studies
         run: node tools/check_batches_page.mjs
       - name: Saved analyses written by earlier pages open and give their numbers again
@@ -296,6 +302,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: node tools/check_saved_analyses.mjs --browser=webkit
+      - name: The Script cell and the Library
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node tools/check_library_page.mjs --browser=webkit
 
   # What crosses on the page (a press and a result, a lock and a fit, two files) and what a locked study opens with, in WebKit.
   webkit-turns:

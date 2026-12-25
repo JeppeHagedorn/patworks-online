@@ -2798,11 +2798,30 @@ function setScript(text) {
   state.script = text;
   scriptCell?.setText(text);
   try {
+    // Whether the page wrote it, said only of the text that is stored: one of the person's own is kept when another takes its place.
+    localStorage.removeItem(storeKey("script-by"));
     localStorage.setItem(storeKey("script"), text);
+    if (scriptCell?.ofPage(text)) localStorage.setItem(storeKey("script-by"), "page");
   } catch {
     // no storage: the session snapshot and saved analyses still carry it
   }
 }
+/** The script of the study on screen: `saved`, else the one stored here, else what the page writes (`written()`). */
+function openScript(written, saved = null) {
+  let stored = null;
+  let by = null;
+  try {
+    [stored, by] = ["script", "script-by"].map((kind) => localStorage.getItem(storeKey(kind)));
+  } catch {
+    // no storage
+  }
+  const found = [saved, stored].find((text) => typeof text === "string" && text.trim());
+  const text = found ?? written();
+  scriptCell?.open(text, found === undefined || (by === "page" && found === stored));
+  return text;
+}
+/** Put a text of the page's own in the script cell, and say so. (A script of the person's own is kept: "Put my script back".) */
+const putScript = (text, said) => scriptCell.put(text, said);
 
 /** A row id from a script ("T2", "C15", or a file's own ids) to a page selection. */
 function selectById(id) {
@@ -3403,8 +3422,8 @@ async function openAnalysisNow(file) {
   const pick = pickSet ? { set: pickSet, index: study[pickSet].ids.indexOf(saved.selected) } : null;
   state.selected = pick && !(pick.set === "test" && testHidden()) ? pick : null;
   if (saved.selected != null && !state.selected) ignored.push("selected");
-  if (typeof saved.script === "string" && saved.script.length <= 200000) setScript(saved.script);
-  else if (saved.script != null) ignored.push("script");
+  const itsScript = typeof saved.script === "string" && saved.script.length <= 200000;
+  if (!itsScript && saved.script != null) ignored.push("script");
 
   // Blind bookkeeping first: it must hold even if the fit is overtaken.
   // Nothing is stored until the file is fitted and its changes are stored
@@ -3528,6 +3547,7 @@ async function openAnalysisNow(file) {
   putHoldWrites(false);
   const superseded = fitted === "superseded" ? "it was fitted" : changedSince(drawn) ? "its changes were stored" : null;
   followLog("opening a saved analysis");
+  if (itsScript) setScript(saved.script); // (not before: a file that is refused changes nothing)
   if (changes.length) $("curation-status").textContent = ""; // (what it said of a decision from before can be undone now)
   modelFollowsLog();
   if (storageChangedWhileOpening) {
@@ -6242,18 +6262,11 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
     splitShown();
   }
   if (outside && result) showError(`The band or peak normalisation does not fit ${info().name}; SNV takes its place.`, ` ${outside}${ruleLeft && ` ${ruleLeft}`}`);
-  let storedScript = null;
-  try {
-    storedScript = localStorage.getItem(storeKey("script"));
-  } catch {
-    storedScript = null;
-  }
   setScript(
-    storedScript?.trim()
-      ? storedScript
-      : result
+    openScript(() =>
+      result
         ? analysisCode({ relative: true })
-        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see its message); change the settings and"} press Use the page's settings.\n`,
+        : `// ${oneLine(info().name)}: ${batchRefusal ? "not fitted yet: its cross-validation splits batches (see the message under Batches). Choose there, then" : "the first fit failed (see its message); change the settings and"} press Use the page's settings.\n`),
   );
   saveExposures();
   return fitted;
@@ -8111,22 +8124,17 @@ async function start(saved) {
     }
     const said = openedText("Beer").trim();
     if (said && !$("file-status").textContent) $("file-status").textContent = said;
-    let storedScript = null;
-    try {
-      storedScript = localStorage.getItem(storeKey("script"));
-    } catch {
-      storedScript = null;
-    }
-    state.script = [saved?.script, storedScript].find((text) => typeof text === "string" && text.trim()) ?? analysisCode({ relative: true });
     scriptCell = attachScriptCell({
       textarea: $("script"),
       run: $("script-run"),
       stop: $("script-stop"),
       status: $("script-status"),
       output: $("script-output"),
+      kept: $("script-kept"),
       worker: new URL("script-worker.js", import.meta.url),
       onChange: (text) => setScript(text),
       onSelect: selectById,
+      keepAs: () => storeKey("own-scripts"),
       files: () => Object.fromEntries(attachedFiles),
       beforeRun: () => {
         // A script can read the test references, and this page may not log it.
@@ -8141,8 +8149,8 @@ async function start(saved) {
         for (const key of offscreen) if (key !== info().key) logToBeer("script run while blind (a script can read test results)", key);
       },
     });
-    scriptCell.setText(state.script);
-    $("script-insert").addEventListener("click", () => scriptCell.replace(analysisCode({ relative: true })));
+    state.script = openScript(() => analysisCode({ relative: true }), saved?.script);
+    $("script-insert").addEventListener("click", () => putScript(analysisCode({ relative: true }), "The page's settings are in the script. Press Run to run them."));
     $("script-files-input").addEventListener("change", async (event) => {
       const list = [...(event.target.files ?? [])];
       event.target.value = "";
@@ -8181,6 +8189,8 @@ async function start(saved) {
     // The page in stages: the stage on screen (null: one page); and an element shown, with its stage first (`target`: its id).
     stage: () => stages?.now() ?? null,
     bringUp,
+    // Put a text of the page's own, such as an example, in the script cell.
+    putScript,
     engine: () => ({ worker: Boolean(engine.worker), posted: engine.posted, busy: Boolean(engine.busy), drawn: drawnResults, where: result?.where ?? null, timeouts: engine.timeouts }),
     // For checks: whether two blind-mode keys name the same model.
     sameModelKey: (a, b) => sameModelKey(a, b),

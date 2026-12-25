@@ -4672,8 +4672,18 @@ script, and nothing carries over between runs. Inside a script:
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
-the editor). The script is kept in the browser and in saved analyses. It is
-your code running with the page's access, not a sandbox: run only scripts you
+the editor). The script is kept in the browser and in saved analyses.
+
+When the page writes a script into the cell (its settings, or the script of a
+saved analysis), one of your own that was there is kept: *Put my script back*
+under the cell gives it back, the last one first when there are several, also
+after a reload of the same tab. Nothing of your own is dropped for it: what you
+changed in the cell meanwhile is then kept in its turn. A script that is kept,
+not in the cell, is not in a saved analysis.
+`tools/check_library_page.mjs` checks this by touch in both directions of an
+iPad's screen.
+
+A script runs with the page's access, not in a sandbox: run only scripts you
 trust. In blind mode, running a script is logged, because a script can read
 the test references.
 
