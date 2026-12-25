@@ -2919,14 +2919,39 @@ const strangerFaults = (list, search = searchOf(list)) =>
   queries.filter(([typed, wanted]) => ((all) => all.found.length || !all.close.some(({ n }) => wanted.includes(n)))(search(`${typed} xqzwv`))).map(([typed]) => `"${typed} xqzwv" shows ${search(`${typed} xqzwv`).close.map(({ n }) => n).join(", ") || "nothing"}`);
 check("... and a word that no entry has does not empty the list", strangerFaults(JSON.parse(now.list)));
 check("... but such a word alone finds nothing", ((all) => [...all.found, ...all.more, ...all.close].map(({ n }) => n))(searchOf(JSON.parse(now.list))("xqzwv")));
-/** What only PATworks has, by its name in words ("random forest"): the search says that it is known there, whatever else has one of the words. */
+/** What only PATworks has, by its name in words ("random forest"), also with its kind ("random forest regression"): the search says that it is known there, whatever else has one of the words. */
 const theirs = JSON.parse(now.list).rest.map((row) => [row, row.n.replace(/([a-z])([A-Z])|([A-Z])([A-Z][a-z])/g, "$1$3 $2$4").replace(/[+/].*/, "").trim()]);
 const elsewhereFaults = (list, search = searchOf(list)) =>
-  theirs.flatMap(([{ n }, typed]) => {
-    const all = search(typed);
-    return all.found.length || (all.elsewhere && all.more.slice(0, 2).some((row) => row.n === n)) ? [] : [`"${typed}" does not say first that PATworks has ${n}`];
+  theirs.flatMap(([{ n, m }, name]) =>
+    [name, `${name} ${m}`].flatMap((typed) => {
+      const all = search(typed);
+      return all.found.length || (all.elsewhere && all.more.slice(0, 2).some((row) => row.n === n && row.m === m)) ? [] : [`"${typed}" does not say first that PATworks has ${n} (${m})`];
+    }),
+  );
+check(`... and what only PATworks has is the answer to its name, alone and with its kind, of ${theirs.length}`, elsewhereFaults(JSON.parse(now.list)));
+/** What is typed -> the first of the answers, a method that only PATworks has, and its kind. */
+const KINDLY = {
+  "random forest regression": "RandomForest regression",
+  "random forest classification": "RandomForest classification",
+  "random forest classifier": "RandomForest classification",
+  "random forest model": "RandomForest regression",
+  "gaussian process regression": "GaussianProcess regression",
+  "gaussian process model": "GaussianProcess regression",
+  "gradient boosting classification": "GradientBoosting classification",
+  "gradient boosting regressor": "GradientBoosting regression",
+  "svm classification": "SVMDA classification",
+  "svm classifier": "SVMDA classification",
+  "one class svm outliers": "OneClassSVM outliers",
+  "autoencoder model": "Autoencoder decomposition",
+  "regression with random forest": "RandomForest regression",
+};
+const kindFaults = (list, search = searchOf(list)) =>
+  Object.entries(KINDLY).flatMap(([typed, wanted]) => {
+    const { elsewhere, more } = search(typed);
+    const first = more.length ? `${more[0].n} ${more[0].m}` : "nothing";
+    return elsewhere && first === wanted ? [] : [`"${typed}" ${elsewhere ? `has ${first} first` : "does not say first what PATworks has"}, not ${wanted}`];
   });
-check(`... and what only PATworks has is the answer to its name, of ${theirs.length}`, elsewhereFaults(JSON.parse(now.list)));
+check(`... also as these methods are usually called, for ${Object.keys(KINDLY).length} searches`, kindFaults(JSON.parse(now.list)));
 check("... but not to words that stand only in a note about it", ((all) => (all.more.length && all.close.length && !all.elsewhere ? [] : [`"random seed" gives ${JSON.stringify(all.more.map(({ n }) => n))}, elsewhere ${all.elsewhere}`]))(searchOf(JSON.parse(now.list))("random seed")));
 /** The search as it was: every word or nothing. */
 const everyWord = (list) => ((search) => (typed) => ({ ...search(typed), close: [] }))(searchOf(list));
@@ -2935,6 +2960,7 @@ const planted = {
   "a list without search words": async () => searchFaults({ ...JSON.parse(now.list), e: JSON.parse(now.list).e.map((entry) => ({ ...entry, q: "" })) }),
   "a search that wants every word": async () => shownFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
   "a method of PATworks alone behind those that share a word": async () => elsewhereFaults(JSON.parse(now.list), ((search) => (typed) => ({ ...search(typed), elsewhere: false }))(searchOf(JSON.parse(now.list)))),
+  "a method of PATworks whose kind counts as no more than a note": async () => kindFaults({ ...JSON.parse(now.list), rest: JSON.parse(now.list).rest.map((row) => ({ ...row, m: "", r: `${row.m} ${row.r ?? ""}` })) }),
   "a word that empties the list": async () => strangerFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
   "an option that does not exist": async () => (await building("permutationTest", "| numPermutations |", "| numPermutation |")).faults,
   "an option left out of the table": async () => (await building("MCR", /\| closure \|.*\n/, "")).faults,

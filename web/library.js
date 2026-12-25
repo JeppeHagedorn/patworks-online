@@ -43,6 +43,8 @@ function near(a, b) {
   return x.slice(1) === y || y.slice(1) === x || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
 }
 
+/** What the kind of a method is called too: "random forest classifier", "autoencoder model". */
+const KINDS = { regression: "regressor model", classification: "classifier model", outliers: "model", decomposition: "model", multiway: "model" };
 const FEW = 3; // with fewer entries that have every word, those that have some of them are given too
 const CLOSEST = 12; // how many of these
 /**
@@ -52,12 +54,16 @@ const CLOSEST = 12; // how many of these
  * `loose`: nothing matched as it was typed, and these are close to it.
  * `close`: where none or few have every word, entries that have some, the
  * closest first. `elsewhere`: no entry has every word, but a row of `more` is
- * called so ("random forest"): that is the answer, before what is `close`.
+ * called so, also with its kind ("random forest", "random forest regression"):
+ * that is the answer, before what is `close`.
  */
 export function searchOf({ e, rest }) {
   // (What counts most comes first: the names and the title, the search words, the sentence.)
   const entries = e.map((item) => ({ item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${item.n.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(item.q)], [1, wordsOf(item.p)]], phrases: [item.t, ...item.q.split(",")].map(spaced).join(" | ") }));
-  const others = rest.map((item) => ({ item, names: [spaced(item.n)], parts: [[4, wordsOf(item.n)], [1, wordsOf(`${item.m} ${(item.r ?? "").replace(/\S+\.(?:html|js)#\S+/g, "")}`)]], phrases: "" }));
+  const others = rest.map((item) => {
+    const [name, kind, note] = [item.n, `${item.m} ${KINDS[item.m] ?? ""}`, (item.r ?? "").replace(/\S+\.(?:html|js)#\S+/g, "")].map(wordsOf);
+    return { item, names: [spaced(item.n)], kind, parts: [[4, name], [1, [...kind, ...note]]], phrases: "" };
+  });
   const match = (words, word, loose) => {
     const start = stem(word);
     let best = 0;
@@ -70,16 +76,18 @@ export function searchOf({ e, rest }) {
   };
   /** What a word counts for in an entry: 0 where it is not found. */
   const scoreOf = (one, word, loose) => Math.max(...one.parts.map(([weight, its]) => weight * match(its, word, loose)));
+  /** Is a row of what else PATworks has called so? One word at least is of its name, the others of its name or its kind; its note does not count. */
+  const isCalled = ({ parts: [[, name]], kind }, words, loose) => words.some((word) => match(name, word, loose)) && words.every((word) => match(name, word, loose) || match(kind, word, loose));
   const among = (all, words, loose) =>
     all
       .flatMap((one, k) => {
         const scores = words.map((word) => scoreOf(one, word, loose));
         if (!scores.every(Boolean)) return []; // (every word must match)
         const more = one.names.includes(words.join(" ")) ? 10 : words.length > 1 && one.phrases.includes(words.join(" ")) ? 4 : 0; // (it is called so; it says so)
-        return [{ item: one.item, k, called: words.every((word) => match(one.parts[0][1], word, loose)), score: scores.reduce((sum, score) => sum + score, more) }];
+        return [{ item: one.item, k, called: Boolean(one.kind) && isCalled(one, words, loose), score: scores.reduce((sum, score) => sum + score, more) }];
       })
-      // (Of two that match alike, first what has a control on the page.)
-      .sort((a, b) => b.score - a.score || Boolean(b.item.at) - Boolean(a.item.at) || a.k - b.k);
+      // (First what is called so; of two that match alike, what has a control on the page.)
+      .sort((a, b) => b.called - a.called || b.score - a.score || Boolean(b.item.at) - Boolean(a.item.at) || a.k - b.k);
   /** The entries that have some of the words, without those `found`: the most words first; a word that few entries have counts for more, one that is only near another for less. */
   const closeTo = (words, found) => {
     const table = words.map((word) => {
