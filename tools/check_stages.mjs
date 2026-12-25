@@ -1307,10 +1307,69 @@ section("a tap on Exclude beside Drag moves nothing", async () => {
   }
 });
 
+const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
+section("one run shows every failure, and only one without any is published", () => {
+  // The workflow played through, with GitHub's rules: an `if` without a status function also asks for success(): of every step before
+  // it, or of every job needed and those these need, where skipped is none. A job has its outputs also when it failed.
+  const text = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").replace(/^\s*#.*\n/gm, "");
+  const key = (block, indent, name) => new RegExp(`^ {${indent}}${name}: (.*?)(?: #.*)?$`, "m").exec(block)?.[1];
+  const jobs = new Map(text.slice(text.indexOf("\njobs:\n") + 7).split(/^ {2}(?=[\w-]+:$)/m).filter((block) => block.trim()).map((block) => {
+    const [head, steps] = block.split(/^ {4}steps:\n/m);
+    return [/^[\w-]+/.exec(block)[0], {
+      needs: (key(head, 4, "needs") ?? "").replace(/[[\]]/g, "").split(",").map((name) => name.trim()).filter(Boolean),
+      when: key(head, 4, "if"),
+      outputs: [...(/^ {4}outputs:\n((?: {6}.*\n)+)/m.exec(head)?.[1] ?? "").matchAll(/^ {6}([\w-]+): \$\{\{ (.*?) \}\}/gm)].map(([, name, of]) => [name, of]),
+      steps: steps.split(/^ {6}- /m).slice(1).map((step) => `${" ".repeat(8)}${step}`).map((step) => ({ id: key(step, 8, "id"), when: key(step, 8, "if"), title: /node (tools\/check_\w+\.mjs.*)$/m.exec(step)?.[1] ?? key(step, 8, "name") ?? key(step, 8, "uses") })),
+    }];
+  }));
+  const holds = (when, success, cancelled, values) => {
+    const rule = (when ?? "success()").replace(/^\$\{\{ (.*) \}\}$/, "$1");
+    const names = { success: () => success, failure: () => !success && !cancelled, always: () => true, cancelled: () => cancelled, github: { event_name: "push", ref: "refs/heads/main" }, ...values };
+    const said = Boolean(new Function(...Object.keys(names), `return (${rule.replace(/needs\.([\w-]+)/g, 'needs["$1"]')});`)(...Object.values(names)));
+    return said && (/\b(success|failure|always|cancelled)\(\)/.test(rule) || success);
+  };
+  /** What runs, and how it ends, when these steps fail ("job: title"), or when the run is cancelled at one of them. */
+  const played = (failing, cancelledAt = null) => {
+    const [ran, results] = [[], {}];
+    let cancelled = false;
+    const all = (name) => jobs.get(name).needs.flatMap((one) => [one, ...all(one)]);
+    for (const [name, job] of jobs) {
+      if (!holds(job.when, all(name).every((one) => results[one].result === "success"), cancelled, { needs: results })) {
+        results[name] = { result: "skipped", outputs: {} };
+        continue;
+      }
+      let fine = true;
+      const steps = Object.fromEntries(job.steps.filter(({ id }) => id).map(({ id }) => [id, { outcome: "skipped" }]));
+      for (const step of job.steps) {
+        const here = `${name}: ${step.title}`;
+        if (!holds(step.when, fine && !cancelled, cancelled, { steps, needs: results })) continue;
+        ran.push(here);
+        if (here === cancelledAt) cancelled = true;
+        const ends = failing.includes(here) || here === cancelledAt ? "failure" : "success";
+        if (ends === "failure") fine = false;
+        if (step.id) steps[step.id].outcome = ends;
+      }
+      results[name] = { result: fine ? "success" : cancelled ? "cancelled" : "failure", outputs: Object.fromEntries(job.outputs.map(([output, of]) => [output, new Function("steps", `return ${of};`)(steps)])) };
+    }
+    return { ran, results };
+  };
+  const everything = [...jobs].flatMap(([name, { steps }]) => steps.map(({ title }) => `${name}: ${title}`));
+  const published = ({ ran }) => ran.filter((step) => /^deploy: |upload-pages-artifact/.test(step));
+  const good = played([]);
+  check("nothing fails: every step of every job runs, and the page is published", [everything.length > 90, everything.filter((step) => !good.ran.includes(step)), published(good).length], [true, [], everything.filter((step) => /^deploy: |upload-pages-artifact/.test(step)).length]);
+  const holdUp = everything.filter((step) => /^(test|webkit[\w-]*): /.test(step) && !/upload-pages-artifact/.test(step));
+  check(`any of the ${holdUp.length} steps of the four jobs before it fails: nothing is published`, [holdUp.length > 80, jobs.get("deploy").needs, holdUp.filter((step) => played([step]).results.deploy.result !== "skipped")], [true, ["test", "webkit", "webkit-turns", "webkit-stages"], []]);
+  check("... and when the run is cancelled at one of them, nor does another job begin", holdUp.filter((step) => { const { ran, results } = played([], step); return results.deploy.result !== "skipped" || (step.startsWith("test: ") && ran.some((other) => !other.startsWith("test: "))); }), []);
+  const inPages = everything.filter((step) => suites.some((file) => step.includes(`tools/${file}`)));
+  check(`one of the ${inPages.length} steps with a page suite fails, or all: the others run all the same, in Chromium and in WebKit`, [inPages.length > 20, inPages.filter((step) => inPages.some((other) => !played([step]).ran.includes(other))), inPages.filter((step) => !played(inPages).ran.includes(step))], [true, [], []]);
+  check("... but not the upload of what is published, when the suite is one in Chromium", inPages.filter((step) => step.startsWith("test: ") && published(played([step])).length), []);
+  const build = "test: Build the WebAssembly module";
+  check("without a build no page suite runs, and no job in WebKit", [holdUp.includes(build), played([build]).ran.filter((step) => inPages.includes(step) || !step.startsWith("test: "))], [true, []]);
+});
+
 section("a suite whose browser stops answering ends", async () => {
   // In the workflow: each command that starts a browser has a step, and so a limit, of its own.
   const steps = readFileSync(join(root, ".github/workflows/pages.yml"), "utf8").split(/^ +- (?=name:|uses:)/m);
-  const suites = readdirSync(join(root, "tools")).filter((file) => /^check_.*\.mjs$/.test(file) && /launchBrowser\(\)/.test(readFileSync(join(root, "tools", file), "utf8")));
   const runs = steps.map((step) => ({ limit: Number(/^ +timeout-minutes: (\d+)/m.exec(step)?.[1] ?? 0), of: [...step.matchAll(/node tools\/(check_\w+\.mjs)/g)].map(([, file]) => file).filter((file) => suites.includes(file)) })).filter(({ of }) => of.length);
   check(`the workflow runs all ${suites.length} page suites, one to a step, each with a limit`, [suites.filter((file) => !runs.some(({ of }) => of.includes(file))), runs.filter(({ limit, of }) => !limit || of.length > 1).map(({ of }) => of.join())], [[], []]);
   // In WebKit, where they are slowest: twice what each took at most in eight runs of 24 December 2026, in seconds; and a job has the time of all its steps.
