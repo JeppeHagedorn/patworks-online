@@ -267,6 +267,7 @@ table(rows.map((r) => ({ components: r.components, "Q above, in the fit (%)": r.
 - Needs: new spectra
 - Compare with: BatchMonitor, spectralDistance, HotellingT2, QResiduals, ResidualControlChart
 - Evidence: adaptation_patworks.json#kernel[agreesWithOffDiagonalFormulaForUnequalGroups]; adaptation_patworks.json#kernel[repeatedScansBecomeOneIndependentSpectrumPerSpecimen]; adaptation_reference.json#kernel
+- Time: 6 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

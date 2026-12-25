@@ -1,6 +1,6 @@
 # PATworks capabilities in the port
 
-Every public function and class of PATworks (the MATLAB toolbox, commit b882c28) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off.
+Every public function and class of PATworks (the MATLAB toolbox, commit b882c28) and where it stands in this port. The list of names comes from the source itself (`tools/list_upstream_functions.py` writes `tools/fixtures/upstream_functions.json`), and `tools/check_porting.mjs` fails when one has no row here, when a row names one that does not exist, or when a count below is off. What a method that works here is for, when to use it and when not is in the [Library](library/README.md), with its options and a tested example where the page has no control for it; `tools/check_library.mjs` fails when a row that is ported or partly ported has no entry there.
 
 What each status means:
 

@@ -35,6 +35,7 @@ const model = await fit(byBatch).catch((error) => (whole ? fit((byBatch = false)
 const p = await model.predict(fresh);
 print(`${model.calibrationCount} ${byBatch ? "batches" : "samples"} set the width: every prediction +- ${p.width.toFixed(3)} at ${100 * model.coverage} % coverage`);
 if (whole && !byBatch) print("Samples were set aside one by one: without whole batches too few samples were left for this model. For a new batch the interval is then too narrow.");
+if (!whole && new Set(cal.groups).size > 1) print("Samples are set aside one by one, but batches differ: the interval is too narrow for a new batch.");
 table(p.ids.slice(0, 15).map((id, i) => ({ id, predicted: +p.values[i].toFixed(3), lower: +p.lower[i].toFixed(3), upper: +p.upper[i].toFixed(3) })));
 ```
 
@@ -121,21 +122,27 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 | maxMemoryMB | Refuses a run that needs more memory; at most 3072 | MB | 512 | 512 |
 
 <!-- expect: as measured: (\d+ of \d+ coefficients clear of zero one by one, \d+ all together|too few samples) -->
-<!-- expect: values of other samples: (\d+ of \d+ coefficients clear of zero one by one, \d+ all together|too few samples) -->
+<!-- expect: values of other samples: (\d+ of \d+ coefficients clear of zero one by one, \d+ all together|too few samples|\d batch(es)? (is|are) too few to deal out) -->
 ```js
-// Which coefficients come back with other samples of the same kind? Then the same with every reference value given to another sample, where none should.
+// Which coefficients come back with other samples of the same kind? Then the same with the reference values dealt out at random, where none should.
 const few = (count, most) => Array.from({ length: count }, (_, i) => i).filter((i) => i % Math.ceil(count / most) === 0);
 const [samples, channels] = [few(cal.rows, 200), few(cal.cols, 1000)]; // of a large set a part, or the refits take many minutes
 const some = await (await pw.fitSteps([pw.selectFeatures({ features: channels })], cal)).transform(cal.take(samples));
 if (some.X.length < cal.X.length) print(`a part of the data: ${some.rows} of ${cal.rows} samples, ${some.cols} of ${cal.cols} wavelengths; with all samples the intervals are narrower`);
+const unit = whole ? some.groups : some.ids; // the scans of a batch that is kept whole get their values together
+const units = [...new Set(unit)];
 let state = 1;
-const place = Array.from(some.y, () => (state = (state * 48271) % 2147483647));
-const order = Array.from(some.y.keys()).sort((a, b) => place[a] - place[b]);
-const dealt = new pw.Dataset({ ...some, y: some.y.map((_, i) => some.y[order[i]]) });
+const place = units.map(() => (state = (state * 48271) % 2147483647));
+const order = Array.from(units.keys()).sort((a, b) => place[a] - place[b]);
+const from = (k) => order[whole ? (order.indexOf(k) + 1) % order.length : k]; // a few batches in a random circle, each with the values of the next, so that none keeps its own
+const lists = units.map((_, k) => Array.from(some.y).filter((_, i) => unit[i] === units[from(k)]));
+const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
+const dealt = new pw.Dataset({ ...some, y: Float64Array.from(unit, (name) => next(lists[units.indexOf(name)])) });
 const least = 2 * (template.steps.at(-1).components ?? 1) + 2; // samples that a bootstrap of so many components takes
 const fits = [];
 for (const [name, rows] of [["as measured", some], ["values of other samples", dealt]]) {
   if (rows.rows < least) print(`${name}: too few samples, ${rows.rows}; with this number of components it takes ${least}`);
+  else if (rows === dealt && whole && units.length < 5) print(`${name}: ${units.length} batch${units.length > 1 ? "es are" : " is"} too few to deal out`);
   else {
     const { regressionCoefficients: b, oobPrediction } = await pw.bootstrapPLS(template, rows, { numBootstraps: 300, resample: whole ? "groups" : "samples", groups: whole, quantities: ["reg"] }); // whole batches when they are kept whole
     const clear = (from, to) => b.original.values.filter((_, j) => from.values[j] > 0 || to.values[j] < 0).length;
@@ -163,11 +170,12 @@ if (fits.length) {
 - Stage: validate
 - Purpose: Cross-validates spectra with missing readings, filling the gaps anew in each fold.
 - Use it when: Some spectra lack readings, and you want the error of the model as it will be used: with the gaps filled. In each fold the filling learns from the training samples only; filling the whole table once lets the samples that judge take part. It is crossValidate with fittedImputerStep as the first step; use that step for the final model too. The option imputer says how. Compare several ways, and a model without that stretch: filled gaps in the calibration can make predictions of complete spectra worse too.
-- Not when: New spectra with gaps will get no prediction: then leave the samples with gaps out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. A wavelength without a single reading in a training set stops it: leave that wavelength out.
+- Not when: New spectra with gaps will get no prediction: then leave the samples with gaps out here too. The RMSECV mixes samples with and without gaps, so a few bad ones hide in it; look at the samples with gaps by themselves. Where a reading is missing because of its value, as in a saturated band, no filling is right, and no cross-validation shows it. Leave out a wavelength without any reading in a training set: "mean" and "median" stop there, but "interpolate" fills it without a word.
 - Also called: nan, missing values, gaps, impute, imputation, cross validation
 - Needs: response
 - Compare with: FittedImputer, crossValidate, IndexSelector
 - Evidence: cv_patworks.json#cases[imputed leave-one-out, weighted pooled R2]; missing_patworks.json#trainingFill
+- Time: 6 s
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
@@ -224,7 +232,7 @@ else print("without that stretch in any sample: not possible with so few wavelen
 | folds | Number of folds; not with "loo" and "groups" | | 5 | 5 |
 | blockSize | Neighbours that stay together with "venetian", such as 2 for duplicates | samples | 1 | scans per sample |
 | foldIds | Your own folds: a number for each sample, instead of method | | none | leave out |
-| inner | The folds inside the search: method, folds and blockSize as above. Left out, they are drawn at random; in a study with batches one batch is left out at a time | | none | leave out |
+| inner | The folds inside the search: method, folds and blockSize as above. Left out, they are drawn at random; in a study with batches one batch is left out at a time, which takes long with many of them | | none | leave out |
 | innerSplits | A function that gives those folds for each training set, instead of inner | | none | leave out |
 | numInnerFolds | Folds inside the search when inner does not say | | 3 | 3; 5 with many samples |
 | innerSeed | Start of the random folds inside the search | | 2300 | another number shows how much chance matters |
@@ -236,7 +244,7 @@ else print("without that stretch in any sample: not possible with so few wavelen
 <!-- expect: (best of \d+ settings: RMSECV \d+\.\d{4}|too few batches) -->
 <!-- expect: (the search judged on samples it did not use: RMSECV \d+\.\d{4}|too few batches) -->
 ```js
-// Search 4 preprocessings and up to 8 components: once with the folds on screen, and once more inside every training set of these folds.
+// Search 4 preprocessings and up to 8 components: once with the folds on screen, more than 5 of them joined to 5, and once more inside every training set of these folds.
 const channels = Array.from(cal.axis.keys()).filter((j) => j % Math.ceil(cal.cols / 1000) === 0); // of more than 1000 a part, for speed
 if (channels.length < cal.cols) print(`${channels.length} of ${cal.cols} wavelengths, evenly spread`);
 const some = await (await pw.fitSteps([pw.selectFeatures({ features: channels })], cal)).transform(cal);
@@ -247,8 +255,13 @@ const grid = { preprocessing: Object.keys(steps), components: Array.from({ lengt
 const search = (rows, design) => pw.gridSearch(model, grid, rows, design);
 const rows = whole ? some : new pw.Dataset({ ...some, groups: null, groupName: null }); // samples one by one unless batches are kept whole
 const few = (error) => (["NESTED_INNER_SAMPLES", "NO_SUCCESSFUL_CANDIDATES"].includes(error.code) ? null : Promise.reject(error));
-const best = await search(rows, folds).catch(few);
-const nested = best && (await pw.nestedValidate((train, inner) => search(train, inner), rows, folds).catch(few));
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), rows, folds);
+const count = new Set(foldIds).size;
+if (count > 5) print(`the ${count} folds on screen are joined to 5, for speed: both errors belong to these`);
+const outer = count > 5 ? { foldIds: foldIds.map((fold) => fold % 5) } : folds;
+const five = (batches) => ({ foldIds: batches.map((name) => [...new Set(batches)].indexOf(name) % 5) }); // whole batches in at most 5 folds, also inside: one of many at a time takes minutes
+const best = await search(rows, outer).catch(few);
+const nested = best && (await pw.nestedValidate((train, inner) => search(train, whole ? five(train.groups) : inner), rows, outer).catch(few));
 if (!nested) print("too few batches: a search needs at least 2 of them, and enough samples, in every training set");
 else {
   print(`best of ${best.results.length} settings: RMSECV ${best.bestScore.toFixed(4)} with ${best.bestParameters.preprocessing}, components ${best.bestParameters.components}`);
@@ -286,6 +299,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 <!-- expect: Every shuffle keeps the settings of the model on screen -->
 ```js
 // The model on screen against 99 shuffles of the reference values.
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
 const sizes = [...new Set(cal.groups)].map((batch) => cal.groups.filter((other) => other === batch).length);
 const batches = sizes.length >= 7 && new Set(sizes).size === 1; // as the page, whatever the folds are: at least 7 batches, all of one size
 const test = await pw.permutationTest(template, cal, { cv: folds, numPermutations: 99, groups: batches });
@@ -389,7 +403,8 @@ print(recommendation[0].decision);
 | numRepeats | Draws of the noise | | 1 | 20 with "noise" |
 | repeatQuantile | Which quantile of those draws is judged | | 0.95 | 0.95 |
 
-<!-- expect: tilt: downwards .*; upwards .*; at -?\d\S*: \d+ of \d+ predictions too far off, \d+ of them without an alarm; undisturbed, \d+ of \d+ raise one -->
+<!-- expect: ^(shift|tilt): downwards .*; upwards .*; at -?\d+(\.\d+)?(e-\d+)?: \d+ of \d+ predictions too far off -->
+<!-- expect: tilt: downwards .*; upwards .*; at -?\d+(\.\d+)?(e-\d+)?: \d+ of \d+ predictions too far off, \d+ of them without an alarm; undisturbed, \d+ of \d+ raise one -->
 ```js
 // How far may the instrument drift until a new prediction moves by more than half of the RMSECV? And do T² and Q notice?
 const { rmse } = await pw.crossValidate(template, cal, folds);
@@ -398,7 +413,8 @@ const used = Array.from(cal.axis.keys()).slice(free, cal.cols - free);
 const model = await pw.pipeline(pw.selectFeatures({ features: used }), ...template.steps).fit(cal);
 const middle = cal.X.reduce((sum, v) => sum + v, 0) / cal.X.length;
 const spread = Math.sqrt(cal.X.reduce((sum, v) => sum + (v - middle) ** 2, 0) / cal.X.length); // SD of all readings
-const largest = { ...(free && { shift: 2 * Math.abs(cal.axis[1] - cal.axis[0]) }), tilt: spread / 10 }; // a few filters have no neighbours to shift to
+const ends = [[0, free], [cal.cols - 1 - free, cal.cols - 1]].map(([from, to]) => Math.abs(cal.axis[to] - cal.axis[from])); // how far those three reach
+const largest = { ...(free && { shift: (2 * Math.min(...ends)) / 3 }), tilt: spread / 10 }; // a few filters have no neighbours to shift to
 for (const [disturbance, most] of Object.entries(largest)) {
   const sizes = [-1, -0.4, -0.2, -0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1, 0.2, 0.4, 1].map((share) => share * most);
   const { summary, boundaries } = await pw.challengeModel(model, fresh, disturbance, sizes, { limit: rmse / 2, calibration: cal, requiredChannels: used });
@@ -406,7 +422,7 @@ for (const [disturbance, most] of Object.entries(largest)) {
   const [down, up] = boundaries.map(({ interpretation }) => interpretation);
   const silent = `${worst.numFailedSamples} of ${worst.numSamples} predictions too far off, ${worst.numSilentFailures} of them without an alarm`;
   const still = summary.find(({ severity }) => severity === 0).numAlarms;
-  print(`${disturbance}: downwards ${down}; upwards ${up}; at ${worst.severity.toPrecision(2)}: ${silent}; undisturbed, ${still} of ${worst.numSamples} raise one`);
+  print(`${disturbance}: downwards ${down}; upwards ${up}; at ${+worst.severity.toPrecision(3)}: ${silent}; undisturbed, ${still} of ${worst.numSamples} raise one`);
   if (summary.some(({ severity, status }) => status === "fail" && Math.abs(severity) < most / 40)) print(`  the smallest ${disturbance} fails already: take finer sizes to find how far it may go`);
   table(summary.map(({ severity, status, maxAbsChange, numAlarms }) => ({ [disturbance]: +severity.toPrecision(3), status, "largest change": +maxAbsChange.toFixed(3), alarms: numAlarms })));
 }
@@ -573,8 +589,8 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 | noCall | true for each row that gets no answer; these are counted apart | | none | leave out |
 | originalRows | Your own numbers of the rows, for the list of rows | | none | leave out |
 
-<!-- expect: (Youden's J, threshold -?\d+\.\d{3}: \d+ of \d+ found, \d+ false alarms? in \d+ among the samples that chose it|too few: ) -->
-<!-- expect: (the others: \d+ of [1-9]\d* found, \d+ false alarms? in [1-9]\d*|too few: ) -->
+<!-- expect: (Youden's J, (?:threshold -?\d+\.\d{3}|no threshold does better than never raising an alarm[^:]*): \d+ of \d+ found, \d+ false alarms? in \d+ among the samples that chose it|too few: |no threshold\. ) -->
+<!-- expect: (the others: \d+ of [1-9]\d* found, \d+ false alarms? in [1-9]\d*|too few: |no threshold\. \S.*: all spectra of such a class lie in one fold) -->
 ```js
 // Is a sample of the first class? The score is the cross-validated prediction of a PLS model for 1 (yes) and 0 (no). Half of the samples of each kind choose the threshold.
 const isPositive = cal.classes.map((name) => name === cal.classes[0]);
@@ -586,17 +602,24 @@ const chooses = (unit) => {
 const both = (cohort) => ["calibration", "others"].every((part) => [true, false].every((kind) => cohort.some((name, i) => name === part && isPositive[i] === kind)));
 const byBatch = whole && both(chooses(cal.groups)); // whole batches when they are kept whole
 const cohort = chooses(byBatch ? cal.groups : cal.ids);
+const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), yesNo, folds);
+const lone = [true, false].filter((kind) => new Set(foldIds.filter((_, i) => isPositive[i] === kind)).size < 2); // a kind that lies whole in one fold
+const lacking = [...new Set(cal.classes.filter((_, i) => lone.includes(isPositive[i])))];
 if (!both(cohort)) print(`too few: ${isPositive.filter(Boolean).length} of the first class and ${isPositive.filter((is) => !is).length} of the others; each half needs some of both`);
+else if (lacking.length) print(`no threshold. ${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
 else {
   if (!byBatch && new Set(cal.groups).size > 1) print(`divided one by one${whole ? ", as whole batches leave a half without one of the two kinds" : ""}: samples of a batch are in both halves, so the others look too good`);
-  const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
-  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: Math.min(3, cal.cols - 1) })), yesNo, folds);
+  const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+  const components = Math.max(1, Math.min(3, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+  const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components })), yesNo, folds);
   for (const maxFalsePositiveRate of [undefined, 0.05]) {
     const { threshold, summary } = await pw.detectionPerformance(isPositive, cv.predictions.values, { cohort, maxFalsePositiveRate });
     const [chose, others] = ["calibration", "others"].map((part) => summary.find((row) => row.cohort === part));
     const line = ({ tp, fp, positives, negatives }) => `${tp} of ${positives} found, ${fp} false alarm${fp === 1 ? "" : "s"} in ${negatives}`;
     const rule = maxFalsePositiveRate ? `at most 5 % false alarms, here ${Math.floor(chose.negatives / 20)} of ${chose.negatives}` : "Youden's J";
-    print(`${rule}, ${Number.isFinite(threshold) ? `threshold ${threshold.toFixed(3)}` : "no threshold does that and finds one"}: ${line(chose)} among the samples that chose it`);
+    const none = maxFalsePositiveRate ? "no threshold with so few finds one" : "no threshold does better than never raising an alarm, so this score does not tell the two kinds apart";
+    print(`${rule}, ${Number.isFinite(threshold) ? `threshold ${threshold.toFixed(3)}` : none}: ${line(chose)} among the samples that chose it`);
     print(`  the others: ${line(others)}`);
   }
 }
@@ -689,7 +712,11 @@ print(`detection limit ${limit.lodMin.toFixed(3)} to ${limit.lodMax.toFixed(3)},
 // PLS-DA against the nearest neighbours, on the same folds. Batches kept whole count once each, if all their samples are of one class.
 const batchOf = (group) => cal.classes.filter((_, i) => cal.groups[i] === group);
 const byBatch = whole && cal.groups.every((group) => new Set(batchOf(group)).size === 1);
-const components = Math.min(3, cal.cols - 1);
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.plsda({ components: 1 })), cal, folds);
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const components = Math.max(1, Math.min(3, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
 const [first, second] = [await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components })), cal, folds), await pw.crossValidate(pw.pipeline(pw.snv(), pw.knn({ neighbors: 3 })), cal, folds)];
 const { summary } = await pw.pairedClassifierComparison(first, second, { dataset: cal, modelNames: ["PLS-DA", "k-NN"], ...(byBatch && { specimenIds: cal.groups }) });
 const { onlyACorrect, onlyBCorrect, bothCorrect, bothWrong, units, pValueMidP, accuracyA, accuracyB, balancedAccuracyA, balancedAccuracyB } = summary;
