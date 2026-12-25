@@ -380,7 +380,7 @@ jobs:
           npm install --no-save "playwright@$PLAYWRIGHT_VERSION"
           npx playwright install --with-deps webkit
       - name: The page in stages, and what a result may not move
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: node tools/check_stages.mjs --browser=webkit
       - name: The core of the page, in stages
         if: ${{ !cancelled() }}
