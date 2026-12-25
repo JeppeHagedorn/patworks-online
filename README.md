@@ -7755,9 +7755,8 @@ node tools/check_glucose.mjs
   runs each example on every study it fits, on the page's designs of
   cross-validation, with few and with unequal batches kept whole, and with
   every model; watches that what it calls is given the folds and the batches
-  on screen; and plants faults that it must find. Entries without their advice are in
-  `tools/fixtures/library_missing.json`, which only shrinks. It also
-  tries the search of the page's drawer with the words of
+  on screen; and plants faults that it must find, an entry without its advice
+  among them. It also tries the search of the page's drawer with the words of
   `tools/fixtures/library_queries.json`. `tools/check_library_page.mjs` checks
   the drawer itself and, with `--only="in the real page"` (minutes; not among
   the daily checks), puts every example into the Script cell and runs it, on

@@ -1,17 +1,17 @@
 # How an entry of the Library is written
 
-Each method of the engine has one entry in this folder: 211 when it began. A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
+Each method of the engine has one entry in this folder, 211 in all when the last was written (wave 11). A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
     node tools/build_library.mjs                build web/library-list.json and web/library-data.json
     node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
     node tools/check_library.mjs                everything, as before a release
-    node tools/check_library.mjs --time         how long the examples take on 786 spectra of 2729 points
+    node tools/check_library.mjs --time         how long the examples take on 786 spectra of 2729 points; those that cross-validate also with 100 batches left out one at a time
 
 The two built files are committed; the drawer of the page (`web/library.js`) loads them. After any change here, and after any change of an option, a default or a row of `docs/PORTING.md`, build them again.
 
 ## The files
 
-One file per family; the order of the entries is the order of the list. `options.md` holds the text of options that mean the same everywhere (`seed`, `onProgress`); an entry's own row wins. The default an entry shows is the engine's own; the `Default` column of `options.md` counts only where the engine prints none. A method that is new in the engine brings its entry with it, written in full. `tools/fixtures/library_missing.json` names the entries whose advice is not written yet. It only shrinks: take the line out when the entry is written.
+One file per family; the order of the entries is the order of the list. `options.md` holds the text of options that mean the same everywhere (`seed`, `onProgress`); an entry's own row wins. The default an entry shows is the engine's own; the `Default` column of `options.md` counts only where the engine prints none. The commit that ports a method, or adds an option, brings the entry or the line with it, written in full. An entry without its advice is refused, and so is one without an example where the page has no control for the method.
 
 ## An entry
 
@@ -27,7 +27,7 @@ One file per family; the order of the entries is the order of the list. `options
     - Compare with: AsLS, ArPLS, TopHatBaseline
     - Evidence: smoothers_patworks.json#cases[snip_keeps_peaks_flat_baseline]
 
-The heading is the name in PATworks (`docs/PORTING.md`). An entry that is not written yet has only Title, Stage, Purpose, Also called, Needs, and On the page where it has a control.
+The heading is the name in PATworks (`docs/PORTING.md`). Title, Stage, Purpose, Use it when, Not when, Also called and Needs are always there; the other fields where they apply.
 
 | Field | What to write |
 | --- | --- |
@@ -86,10 +86,12 @@ The check watches these calls, on studies of 2 to 8 batches of equal and of uneq
 
 Where the folds on screen divide batches, an example whose interval, p-value or error is then too good says so: see `WARNS` in `tools/check_library.mjs`. One that divides samples of two kinds divides each kind by itself, or prints that it has too few: see `detectionPerformance`; `ODD` in the check holds such studies.
 
-An example that fits on one part of `cal` and judges on another puts whole batches in one part when `whole` is true: see `OSC`. It also handles a first batch of a single scan, and a single batch: see `TransferOrthogonalProjection`. Where it counts samples or says what chance explains, scans of one batch count as one: see `correctBias`. Where too few batches are divided one by one, it says from how many batches the samples come. The part that judges chooses nothing, not even a number of components: see `PACLS`. The folds on screen do not serve for that choice: a part can lie in a single one of them, as every second sample does with 2 venetian folds. The part that makes the model can be scans of one sample: its reference values are then all the same, and there is no slope. Copies made from the spectra, as in `Augmenter`, may train a model; the error that is printed is that of the spectra as measured.
+An example that fits on one part of `cal` and judges on another puts whole batches in one part when `whole` is true: see `OSC`. It also handles a first batch of a single scan, and a single batch: see `TransferOrthogonalProjection`. Where it counts samples or says what chance explains, scans of one batch count as one: see `correctBias`. Where too few batches are divided one by one, it says from how many batches the samples come. The part that judges chooses nothing, not even a number of components: see `PACLS`. The folds on screen do not serve for that choice: a part can lie in a single one of them, as every second sample does with 2 venetian folds. The part that makes the model can be scans of one sample: its reference values are then all the same, and there is no slope. References that are dealt out at random, to show what chance gives, go batch by batch where batches are kept whole, and fewer than 5 batches are too few for it: see `MLR`. Copies made from the spectra, as in `Augmenter`, may train a model; the error that is printed is that of the spectra as measured.
+
+A method that is set beside plain PLS meets PLS at its best: with up to 10 components, and the example prints out of how many. A search that is judged as a whole joins the folds on screen to at most 5 and divides what is left into at most 5 folds of whole batches; one batch at a time takes minutes with a hundred batches: see `screenPLS`. Its number then belongs to other folds than those on screen, so the example says that they are joined, and prints plain PLS and the winner on the same folds beside it; `nestedValidate`, which shows only the search, makes both of its numbers on the joined folds. Another example that takes long with many batches left out one at a time says so in a comment at its top; `--time` tries it with 100 batches of 3 spectra. A class may have a single sample, or lie in a single batch: every example that judges classes says which class is missing from a training set, see `screenPLSDA`, and `detectionPerformance` where the question is one class or the rest; the check has a study for it, and asks each of them. With two classes the training set then holds only one, which most models refuse, see `DiscriminantAnalysis`. A search that is judged as a whole divides the rest again after a fold is left out: where too few samples or batches of a class are left in different folds, joined ones counted as one, it says that three are needed, see `screenPLSDA`.
 
 A sentence of the advice that a run can show, such as "nothing warns you", can be held by the check: see `SAYS` in `tools/check_library.mjs`, where an entry may have several.
 
 It never reads the whole study (`data`), whose test rows hold the test results, nor a file or the network. Seeds are fixed. `expect` is a regular expression that the printed text must match on every study; write several lines if you need them.
 
-Keep it to what the method is about, about ten lines, and choose values from the data (`Math.round(cal.cols / 30)`), so that it runs on a filter instrument with 3 channels and on raw counts as well as on beer. An example that cross-validates takes the window of a derivative from `cal.cols` too: a window that is too short decides the comparison. A line of code has at most 280 characters.
+Keep it to what the method is about, about ten lines, and choose values from the data (`Math.round(cal.cols / 30)`), so that it runs on a filter instrument with 3 channels and on raw counts as well as on beer. An example that cross-validates takes the window of a derivative from `cal.cols` too: a window that is too short decides the comparison. A line of code has at most 280 characters. In the files of the models, the selection and the searches an example of more than 25 lines has a comment that begins with "Change" above the lines a person adapts.

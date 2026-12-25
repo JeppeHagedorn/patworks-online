@@ -20,12 +20,12 @@
 //   s stage, at place on the page, need what the study must have, t title,
 //   p purpose, q search words; rest: a row of PORTING.md that is not
 //   available, its status, section and, where the row gives one, reason.
-// library-data.json: { version, e: { n: { st, miss, todo, w, x, see, ev, by, m, sec, o, c } } }
-//   st status, miss what is missing, todo the advice is not written yet, w use
-//   it when, x not when, see compare with, ev levels of the evidence, by what
-//   the property checks show, m the models on screen its example takes (a
-//   route of web/contract.js, or a list of ops), sec seconds its example takes
-//   on a large study, where that is long, o options, c the example.
+// library-data.json: { version, e: { n: { st, miss, w, x, see, ev, by, m, sec, o, c } } }
+//   st status, miss what is missing, w use it when, x not when, see compare
+//   with, ev levels of the evidence, by what the property checks show, m the
+//   models on screen its example takes (a route of web/contract.js, or a list
+//   of ops), sec seconds its example takes on a large study, where that is
+//   long, o options, c the example.
 //   o: [{ n, h, u, s, d, req, c, k, low, only }]: name, help, unit, start with;
 //   d default (null: none; { from, to, count } for a long list; absent: not
 //   known), req it must be given, c choices, k "flag" or "whole", low [lowest
@@ -43,7 +43,6 @@ const read = (path) => readFileSync(`${root}${path}`, "utf8");
 
 /** Where the built files are: where the page's drawer (web/library.js) loads them. */
 export const BUILT = { list: "web/library-list.json", data: "web/library-data.json" };
-export const MISSING = "tools/fixtures/library_missing.json";
 /** The files of docs/library/, in the order of the list. */
 export const FAMILIES = ["data", "diagnostics", "model-selection", "preprocessing", "compose", "selection", "regression", "classification", "validation", "monitoring", "studies"];
 export const STAGES = ["data", "explore", "splits", "preprocess", "select", "model", "compare", "validate", "predict", "studies"];
@@ -56,9 +55,7 @@ export const NEEDS = {
 /** Entries for what only this port has: no row of PORTING.md. */
 export const ONLY_HERE = ["recipe", "openRecipe", "fitSteps", "fromCSV", "withReferences", "withClasses", "stack"];
 const FIELDS = ["Title", "Stage", "Purpose", "Use it when", "Not when", "Also called", "Needs", "On the page", "Script name", "Model", "Compare with", "Evidence", "Time"];
-const REQUIRED = ["Title", "Stage", "Purpose", "Also called", "Needs"];
-/** Fields of a written entry: with one of them it is no longer "not written yet". */
-const WRITTEN = ["Use it when", "Not when"];
+const REQUIRED = ["Title", "Stage", "Purpose", "Use it when", "Not when", "Also called", "Needs"];
 
 // ------------------------------------------------------------------ sources
 
@@ -311,7 +308,7 @@ async function optionsOf(entry, shared, ctx, wrong) {
     return undefined;
   }
   if (!facts) {
-    if (entry.written) wrong(`nothing lists the options of pw.${entry.js}(): write an example that calls it, or a call in CALLS (tools/library_engine.mjs)`);
+    wrong(`nothing lists the options of pw.${entry.js}(): write an example that calls it, or a call in CALLS (tools/library_engine.mjs)`);
     return undefined;
   }
   const byName = new Map(facts.map((fact) => [fact.name, fact]));
@@ -319,7 +316,7 @@ async function optionsOf(entry, shared, ctx, wrong) {
   if ((entry.table ?? []).length !== own.size) wrong("an option stands twice in the table");
   for (const name of own.keys()) if (!byName.has(name)) wrong(`"${name}" is not an option of pw.${entry.js}() (${[...byName.keys()].join(", ") || "it takes none"})`);
   // A table is complete, with the texts of options.md for what it leaves out; only an entry with a control on the page may have none.
-  const described = entry.written && (entry.table !== null || !entry.fields["On the page"]);
+  const described = entry.table !== null || !entry.fields["On the page"];
   const order = [...own.keys()].filter((name) => byName.has(name)).concat([...byName.keys()].filter((name) => !own.has(name)));
   const options = order.map((name) => {
     const fact = byName.get(name);
@@ -371,13 +368,8 @@ async function buildEntry(entry, { shared, all, ctx }, faults) {
   const rows = rowsOf(entry.name, ctx.rows);
   if (!ONLY_HERE.includes(entry.name) && !rows.some((row) => row.available)) wrong(rows.length ? `docs/PORTING.md says ${rows[0].status}` : "docs/PORTING.md has no such row");
 
-  // Not written yet: no advice, no table and no example, and tools/fixtures/library_missing.json names it.
-  entry.written = WRITTEN.some((field) => field in fields) || entry.table !== null || entry.code !== null;
-  if (entry.written) {
-    for (const field of WRITTEN) if (!(field in fields)) wrong(`"${field}" is missing`);
-    if (!place && entry.code === null) wrong("it has no control on the page, so it needs an example");
-    if (entry.code !== null && !entry.expect.length) wrong("the example has no <!-- expect: ... --> line");
-  } else for (const field of ["Compare with", "Evidence", "Model", "Time"]) if (field in fields) wrong(`"${field}" belongs to a written entry ("Use it when" is missing)`);
+  if (!place && entry.code === null) wrong("it has no control on the page, so it needs an example");
+  if (entry.code !== null && !entry.expect.length) wrong("the example has no <!-- expect: ... --> line");
   const see = (fields["Compare with"] ?? "").split(", ").filter(Boolean);
   for (const other of see) if (!all.has(other) || other === entry.name) wrong(`"Compare with": there is no entry ${other}`);
   const shown = (fields.Evidence ?? "").split("; ").filter(Boolean).flatMap((pointer) => {
@@ -400,7 +392,6 @@ async function buildEntry(entry, { shared, all, ctx }, faults) {
     data: lean({
       st: rows.length ? (partly ? "partly ported" : "ported") : undefined,
       miss: missing && inWords(missing),
-      todo: !entry.written,
       w: fields["Use it when"],
       x: fields["Not when"],
       see: listOrNot(see),
@@ -456,10 +447,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     console.error(`${faults.join("\n")}\n${faults.length} fault(s); nothing was written.`);
     process.exit(1);
   }
-  const written = entries.filter((entry) => entry.written).length;
   const size = (text) => `${(text.length / 1024).toFixed(0)} kB, ${(gzipSync(text, { level: 9 }).length / 1024).toFixed(1)} kB gzip`;
   writeFileSync(`${root}${BUILT.list}`, list);
   writeFileSync(`${root}${BUILT.data}`, data);
-  console.log(`${entries.length} entries, ${written} written: ${BUILT.list} (${size(list)}), ${BUILT.data} (${size(data)})`);
+  console.log(`${entries.length} entries: ${BUILT.list} (${size(list)}), ${BUILT.data} (${size(data)})`);
   process.exit(0);
 }
