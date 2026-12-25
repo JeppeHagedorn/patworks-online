@@ -139,6 +139,16 @@ const SHORT = {
     summary: "the parts of a sentence",
     'logList(state.curationLog, (entry) => curationLogText(entry, shortTime), "curation")': "a list of one page, and its buttons",
   },
+  "library.js": {
+    "one.parts.map(([weight, its]) => weight * match(its, word, loose))": "the names, the search words and the sentence of an entry: three",
+    'children.filter((child) => child !== null && child !== "")': "the parts of an element, as written there",
+    "choices.values()": "the stages, and All",
+    'more.flatMap(({ n, s, r }) => [make("dt", {}, n), make("dd", {}, `${statusText(s)}${r ? `: ${inWords(r)}` : ""}${/[.]$/.test(r ?? "") ? "" : "."}`)])': "what else PATworks has: two parts each, of 174",
+    listed: "the methods of the engine, 211 entries", parts: "the parts of an entry, as written there",
+    "placeButton(byName.get(name))": "a word and a button",
+    'options.map(optionText).flatMap(([option, facts, text]) => [make("dt", {}, make("code", {}, option), facts ? ` ${facts}` : ""), make("dd", {}, text)])': "the options of a method",
+    "more.see.map((other) => button(byName.get(other).t, () => showEntry(other)))": "the methods an entry names to compare with",
+  },
   "log-entries.js": { a: "a range: two ends", b: "a range: two ends", r: "a range: two ends", "entry.range": "a range: two ends" },
   "log-views.js": {
     parts: "the parts of a sentence, and the lines of one page of a log", "parts.splice(0)": "the parts of a sentence",
@@ -195,6 +205,7 @@ const SHORT = {
     links: "the files of a report", w: "a weight per member of an ensemble", cvErrors: "an error per member of an ensemble",
     "step.steps": "the steps of a chain",
   },
+  "validation-studies.js": { reads: "the arguments of a call" },
   "stages.js": { children: "the parts of an element, as written there", items: "the stages of a group", "tabs.values()": "the groups of the stages", "lists.values()": "the groups of the stages" },
 };
 /** Functions whose arguments are few whatever the data: what they take. */

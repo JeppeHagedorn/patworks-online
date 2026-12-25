@@ -15,6 +15,7 @@
 
 import { isClassifier, isRecipeModel, oneLine } from "./analysis.js";
 import { planOf } from "./contract.js";
+import { greatest } from "./fit-core.js";
 
 const NAMES = ["cal", "template", "folds", "whole", "fresh"];
 /** Whether code uses a name: not as a key of an object, nor as a property. */
@@ -44,7 +45,7 @@ function modelFor(takes, page) {
   if (taken) return { line: `const template = pw.pipeline(${code([...chain.steps(ranges), chain.model(lv)])}); // the model on screen`, not: "" };
   const sizes = new Map();
   for (const fold of foldIds) sizes.set(fold, (sizes.get(fold) ?? 0) + 1);
-  const count = Math.max(1, Math.min(4, isRecipeModel(shown.model) ? 4 : lv, foldIds.length - Math.max(...sizes.values()) - 1, page.cal().cols - 1));
+  const count = Math.max(1, Math.min(4, isRecipeModel(shown.model) ? 4 : lv, foldIds.length - greatest(sizes.values()) - 1, page.cal().cols - 1));
   return {
     line: `const template = pw.pipeline(${code(apiSteps("snv", ranges))}, pw.pls({ components: ${count}, scale: false })); // not the model on screen: see above`,
     not: `${classifies ? "The example needs a model that predicts a number" : "This method does not take the model on screen"} (${classifies ? "on screen: " : ""}${page.modelName}): it gets SNV and PLS with ${count} component${count === 1 ? "" : "s"}.`,

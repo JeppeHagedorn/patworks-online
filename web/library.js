@@ -381,14 +381,15 @@ function attach(host) {
         ]
       : [];
     const before = here.length ? "Others with some of these words:" : all.elsewhere ? "Methods here with some of these words:" : ""; // (of those in `close`)
-    rows.replaceChildren(
+    const listed = [
       ...(all.elsewhere ? beyond : []),
       ...(others ? [button("Show them", () => choose(""), { className: "others" })] : []),
       ...here.map(rowOf),
       ...(before && close.length ? [make("p", { className: "count close" }, before)] : []),
       ...close.map(rowOf),
       ...(all.elsewhere ? [] : beyond),
-    );
+    ];
+    rows.replaceChildren(...listed);
     found.scrollTop = 0;
   }
   input.addEventListener("input", drawList);
@@ -471,7 +472,7 @@ function attach(host) {
     const { code = "", why } = setup(name);
     const part = (heading, ...content) => [make("h3", {}, heading), ...content];
     const options = more.o ?? [];
-    said.append(
+    const parts = [
       ...(why ? [make("p", { className: "note" }, why)] : []),
       ...(code && host.testHidden() ? [make("p", { className: "note" }, "Test results are hidden. This example does not use them, but every script run while blind is written in the log.")] : []),
       ...(more.sec ? [make("p", { className: "note" }, `Takes long on large studies: ${more.sec} s for 786 spectra of 2729 points, on the computer it was tried on.`)] : []),
@@ -488,7 +489,8 @@ function attach(host) {
         : []),
       ...(code ? part("The script", make("pre", {}, make("code", {}, code))) : []),
       ...(more.see ? part("Compare with", make("div", { className: "see" }, ...more.see.map((other) => button(byName.get(other).t, () => showEntry(other))))) : []),
-    );
+    ];
+    said.append(...parts);
     if (!code) return;
     const word = foot.querySelector("p") ?? statusLine();
     foot.append(
