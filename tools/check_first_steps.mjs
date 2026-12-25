@@ -211,6 +211,8 @@ section("How often a smoother runs");
     ["permutationTest, a function of the caller's", 1, () => pw.permutationTest(async (d) => (await pw.crossValidate(pls(), d, splits)).rmse, full, { direction: "minimize", numPermutations: 9 })],
     // (Each outer fold refits the chosen pipeline whole: one more pass per fold.)
     ["nestedValidate, 3 outer folds", 4, () => pw.nestedValidate((train, inner) => pw.gridSearch(({ q }) => pls(q), { q: [1, 2] }, train, inner), full, splits)],
+    // (Only the last leading steps are kept: each of two runs again in every outer fold, and the refit too.)
+    ["nestedValidate, 3 outer folds, where the candidates differ in the smoother", 9, () => pw.nestedValidate((train, inner) => pw.gridSearch(({ span }) => pw.pipeline(pw.lowessSmoother({ span }), pw.meanCenter(), pw.pls({ components: 1 })), { span: [0.2, 0.3] }, train, inner), full, splits)],
     ["intervalPLSSearch", 1, () => pw.intervalPLSSearch(full, { width: 20, components: [1, 2], steps: pre(), ...splits, refit: false })],
     ["mccvOutlierMap, 20 resamples", 1, () => pw.mccvOutlierMap(pls(), full, { numResamples: 20 })],
     ["screenPLS, 2 pipelines", 1, () => pw.screenPLS({ a: [lowess()], b: [pw.snv(), pw.meanCenter()] }, [1, 2], full, { folds: 3, refit: false })],
@@ -220,6 +222,8 @@ section("How often a smoother runs");
     const got = await outcome(() => passes(run));
     check(`${name}: ${expected}`, got.value === expected, got.error?.message ?? `${got.value}`);
   }
+  const readme = readFileSync(root + "README.md", "utf8").replace(/\s+/g, " ");
+  check("README.md says so of candidates that differ, and nowhere that these steps are refitted in every fold", readme.includes("Only the result of the last leading steps is kept") && readme.includes("runs each of them again in every outer fold") && !/refit them on every training fold too\. \*\*Leading/.test(readme));
   const fitted = await pls().fit(full);
   // (One more to pass the spectra through the fitted pipeline.)
   const influence = await passes(() => fitted.regressionInfluence(full, { method: "refit" }));

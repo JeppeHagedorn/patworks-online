@@ -2451,7 +2451,7 @@ nothing (it took 460 MB and 17 s).
 ## Baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features, measured backgrounds, BEADS, VSN
 
 ```js
-// Pipeline steps, refitted in every training fold of crossValidate:
+// Pipeline steps; one that learns from other spectra is refitted in every training fold:
 const tpl = pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.snv(), pw.pls({ components: 4 }));  // 40 nm on beer's axis
 const cv = await pw.crossValidate(pw.pipeline(pw.eisc({ order: 1 }), pw.pls({ components: 4 })), cal);  // EISC learns per fold, with that fold's references
 // One step on its own (PATworks' fit / transform / decompose):
@@ -2601,8 +2601,9 @@ transform's. All are pipeline steps (`fit`,
 orthogonal filters (a SIMCA derivative's `"crop"` cuts a later filter's
 `xExternal` and `xReference` to the kept variables, as a selection does);
 they make the pipeline run in the extras module's chain, as the selector
-steps do, so `gridSearch`, `nestedValidate`, `permutationTest` and
-`splitConformal` refit them on every training fold too.
+steps do, and `gridSearch`, `nestedValidate`, `permutationTest` and
+`splitConformal` take them too.
+
 **Leading steps run once.** The steps a pipeline starts with that treat every
 spectrum by itself (the baselines and smoothers with their λ fixed or chosen
 per spectrum, `backgroundFit`, `beads`, SNV, derivatives, a range) are applied
@@ -2614,9 +2615,15 @@ every fold. Put them first, before `meanCenter` or an MSC. A step that learns
 from other spectra (EISC, OPLEC and VSN, a λ or `lambdaScope` chosen over the
 calibration rows), one that changes the variables (`simcaDerivative`,
 `spectralBandFeatures`), a composite, and all that follows one of them run in
-every fold. A step that fails on a spectrum stays in the folds, so the fold
-that fails is named as before. The refit of the chosen pipeline is one more
-run. `simca()`, `knn()`,
+every training fold. A step that fails on a spectrum stays in the folds, so the
+fold that fails is named as before. Only the result of the last leading steps
+is kept, as it holds the spectra twice. So a search whose candidates differ in
+these steps, as when a BEADS cutoff is tuned, runs them once for each; a
+`nestedValidate` around it runs each of them again in every outer fold (two
+cutoffs, five outer folds: 15 runs, with the refits). The refit of a chosen
+pipeline is one more run, in a `nestedValidate` one for each outer fold.
+
+`simca()`, `knn()`,
 `discriminantAnalysis()`, `knnRegression()`, `cls()` and `pacls()`
 pipelines take them; a `plsda()` pipeline fits, predicts and
 cross-validates with them (its `crossValidate` then refits every training
