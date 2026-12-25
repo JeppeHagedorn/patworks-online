@@ -6743,12 +6743,13 @@ async function registerOffline() {
   const where = standalone ? "this Home Screen app" : "this browser";
   let refreshAsked = false;
   // A worker of an earlier version answers until this version's has saved a whole copy of its own: its status, and why this version's could not.
+  // (It may never have one: a version can be taken back while this page is open. So the line promises only what a visit does.)
   let earlier = null;
   let refused = null;
   const earlierCopy = () =>
     `${earlier.at ? `The offline copy in ${where} is of an earlier version, from ${time(earlier.at)}` : `No offline copy in ${where} yet`}; this version's ${
-      refused ? `could not be saved (${refused})` : "is not saved yet"
-    }. Every visit with a network tries again.`;
+      refused ? `could not be saved (${refused})` : "is not saved"
+    }. Every visit with a network tries to save the version published then.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
     if (data?.type === "install-failed") {
       refused = data.message;

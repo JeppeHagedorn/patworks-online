@@ -3936,7 +3936,7 @@ check("offline: the service worker lists every file of web/", [...assets.filter(
   await page.reload();
   await page.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
   await page.waitForFunction(() => /earlier version/.test(document.getElementById("offline-status").textContent), null, { timeout: 15000 });
-  check("upgrade: offline, the page says the copy is of an earlier version", /^The offline copy in this browser is of an earlier version, from .*; this version's is not saved yet\. Every visit with a network tries again\.$/.test(await page.textContent("#offline-status")), true);
+  check("upgrade: offline, the page says the copy is of an earlier version", /^The offline copy in this browser is of an earlier version, from .*; this version's is not saved\. Every visit with a network tries to save the version published then\.$/.test(await page.textContent("#offline-status")), true);
   check("upgrade: offline, a script needing the extras says they are not in the offline copy", /not available offline here/.test(await runScript(statistics)), true);
   // 4. The next online visit saves this version's copy; offline, the extras work.
   await context.setOffline(false);

@@ -2264,8 +2264,8 @@ async function registerOffline() {
   let refused = null;
   const earlierCopy = () =>
     `${earlier.at ? `The offline copy is of an earlier version, from ${time(earlier.at)}` : "No offline copy yet"}; this version's ${
-      refused ? `could not be saved (${refused})` : "is not saved yet"
-    }. Every visit with a network tries again.`;
+      refused ? `could not be saved (${refused})` : "is not saved"
+    }. Every visit with a network tries to save the version published then.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
     if (data?.type === "install-failed") {
       refused = data.message;

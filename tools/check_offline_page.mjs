@@ -355,6 +355,7 @@ await order("the workers are stopped while they save", B, async (t) => {
 
 // A version with a later protocol number is never saved by the worker before it, so only its own knows why it could not be.
 const EARLIER_COPY = "^(The offline copy in this browser|The offline copy) is of an earlier version, from [^;]+; this version's";
+const EVERY_VISIT = "Every visit with a network tries to save the version published then\\.$";
 for (const [what, first, why, reason] of [
   ["a later protocol, a file that fails", A, (t) => void t.site.failing.add("bench-core.js"), "bench-core\\.js: HTTP 503"],
   [
@@ -374,7 +375,7 @@ for (const [what, first, why, reason] of [
     const said = [];
     for (const path of ["", "", "monitor.html"]) {
       const page = await t.open(path);
-      said.push(await t.says(page, new RegExp(`${EARLIER_COPY} could not be saved \\(${reason}\\)\\. Every visit with a network tries again\\.$`), 30000).then(() => "why", () => page.textContent("#offline-status")));
+      said.push(await t.says(page, new RegExp(`${EARLIER_COPY} could not be saved \\(${reason}\\)\\. ${EVERY_VISIT}`), 30000).then(() => "why", () => page.textContent("#offline-status")));
       await page.close();
     }
     check(`${what}: every visit says why this version's copy is not there, in both views`, said, ["why", "why", "why"]);
@@ -440,6 +441,20 @@ await order("a later version without a file of the list, the old worker's refres
   await sleep(500);
   check("a later version without a file of the list: its copy is there, the old worker's not", await t.copies(), [[VERSION, "D"]]);
   await offlineStart(t, "a later version without a file of the list", "D");
+});
+
+await order("a version taken back while a page of it is open", B, async (t) => {
+  // (With another list of files; with the same one its own worker saves the files taken back, before that version's does.)
+  t.site.version = nextProtocol("D", ["bench-core.js", "bench-kernel.js"]);
+  const tabs = [await t.open(), await t.open("monitor.html")];
+  await t.only("D");
+  t.site.version = C;
+  await t.open();
+  await t.only("C");
+  const said = [];
+  for (const tab of tabs) said.push(await t.says(tab, new RegExp(`${EARLIER_COPY} is not saved\\. ${EVERY_VISIT}`), 15000).then(() => "true", (error) => error.message));
+  check("a version taken back: its pages promise no copy of it, in both views", said, ["true", "true"]);
+  await offlineStart(t, "a version taken back", "C");
 });
 
 await order("a later version is saved, its worker still waits", B, async (t) => {

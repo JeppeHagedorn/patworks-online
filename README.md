@@ -7790,11 +7790,13 @@ node tools/check_glucose.mjs
   each step. The worker of 17 and `sw.js` without any one of its rules fail
   there. No browser; it needs the repository's history.
 - `tools/check_offline_page.mjs` publishes new versions under an open page in
-  Chromium, with files held back, slow or failing, two tabs, a reload in between and workers
+  Chromium, with files held back, slow, failing or still of the version before,
+  two tabs, a reload in between, a version taken back and workers
   stopped while they save; it counts the complete copies all the time, and
   after each order the page must start with the server gone. When a version
   with a later protocol number cannot be saved (a file fails, no storage left),
-  the page and the Monitoring view must say why on every visit. It also holds that a
+  the page and the Monitoring view must say why on every visit; an open page of
+  a version taken back must not promise a copy of it. It also holds that a
   page with unused engine extras does not keep the new worker waiting. With
   `--worker17` the new versions have the worker as it was, and several of these fail.
 - `tools/check_moved.mjs` holds `web/app.js` and its modules together: what
