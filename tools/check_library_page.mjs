@@ -921,6 +921,27 @@ section("the cell and its output", async () => {
     await page.waitForTimeout(100);
     await ended(page);
     check(`${at}: run from the keyboard, the text one writes in stays where it is`, await page.evaluate(() => scrollY), y);
+    // Run pressed, and then back into the text, over the keyboard of a tablet: also there.
+    await page.fill("#script", "await new Promise((done) => setTimeout(done, 1200));\nfor (let i = 0; i < 40; i++) print(i);");
+    const upper = () => page.evaluate(() => document.getElementById("script").getBoundingClientRect().top);
+    const runLow = () => page.evaluate(() => {
+      Object.defineProperty(visualViewport, "height", { configurable: true, get: () => Math.round(innerHeight / 2) });
+      document.activeElement.blur();
+      // (Run just above the keyboard: what comes below it is behind that.)
+      scrollBy(0, document.getElementById("script-run").getBoundingClientRect().bottom - innerHeight / 2 + 4);
+    });
+    await runLow();
+    await page.locator("#script-run").tap();
+    await page.waitForFunction(() => document.getElementById("script-status").textContent === "Running…");
+    await page.locator("#script").tap({ position: { x: 100, y: Math.max(10, 20 - (await upper())) } });
+    const low = await page.evaluate(() => scrollY);
+    await page.keyboard.type("//x");
+    await ended(page);
+    check(`${at}: back in the text while the script runs: the end of the run does not move it away`, await page.evaluate((from) => [document.activeElement.id, scrollY - from], low), ["script", 0]);
+    await runLow();
+    await page.locator("#script-run").tap();
+    await ended(page);
+    check(`${at}: ... and without that the output comes up over the keyboard`, await page.evaluate((from) => [scrollY > from, document.getElementById("script-status").getBoundingClientRect().bottom <= innerHeight / 2], low), [true, true]);
     await context.close();
   }
 
@@ -937,6 +958,28 @@ section("the cell and its output", async () => {
   check("an example over it: the output is greyed, and said to be from another script", [await status(page), await greyed()], [`${SCRIPT_SAID} What stands below is from another script.`, ["mine done", true]]);
   await back(page);
   check("... and its own again when that one is back", [await status(page), await greyed()], ["", ["mine done", false]]);
+  const undo = (how) => page.evaluate((command) => (document.getElementById("script").focus(), document.execCommand(command)), how);
+  await put(page, "print('example')");
+  await undo("undo");
+  check("... and when the browser's undo brings it back", [await script(page), await status(page), await greyed()], ["print('mine done')", "", ["mine done", false]]);
+  await undo("redo");
+  check("... and another's again after redo", [await script(page), await status(page), await greyed()], ["print('example')", `${SCRIPT_SAID} What stands below is from another script.`, ["mine done", true]]);
+  await undo("undo");
+  await page.focus("#script");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" // more");
+  await put(page, "print('example')");
+  await undo("undo");
+  check("... and with a word typed after its run, by undo", [await script(page), await status(page), await greyed()], ["print('mine done') // more", "", ["mine done", false]]);
+  await put(page, "print('example')");
+  await back(page);
+  check("... and by its button", [await script(page), await status(page), await greyed()], ["print('mine done') // more", "", ["mine done", false]]);
+  await put(page, "print('example')");
+  await page.focus("#script");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("//");
+  check("typing in the example does not make the output its own", await greyed(), ["mine done", true]);
+  await back(page);
   await put(page, "print('example')");
   await tap(page, "#script-run");
   await ended(page);

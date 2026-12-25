@@ -173,9 +173,14 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
   let charts = [];
   let offered = new Map(); // the files of the last run, by the name the script gave
   let ran = null; // the script that gave the output, or gives it now
+  let typedOn = null; // the same with what was typed in it since
   let other = false; // another one stands in the cell since: put there, not typed
   let word = ""; // what was said of it
   let pressed = false; // it was started with the button
+  let atText = false; // and since then one has gone to the text
+
+  /** Is the output of this text, or was it before one typed on in it? */
+  const itsOutput = (text) => text === ran || text === typedOn;
 
   const setStatus = (text, kind = "") => {
     status.textContent = text;
@@ -235,13 +240,13 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     stop.disabled = true;
     if (other) return setStatus(`${word} The other script: ${text}`.trim());
     setStatus(text, kind);
-    if (pressed) bringIntoSight();
+    if (pressed && !(atText && document.activeElement === textarea)) bringIntoSight(); // (one who is writing keeps the text where it is)
   };
 
   /** Another text was put in the cell. What the script before gave stays, for it can have taken minutes, but greyed and with a word, until the next run. */
   const place = (text, said) => {
-    const was = other;
-    other = (Boolean(worker) || output.childElementCount > 0) && text !== ran;
+    const was = other || word;
+    other = (Boolean(worker) || output.childElementCount > 0) && !itsOutput(text);
     word = said;
     output.classList.toggle("before", other);
     if (worker) setStatus(other ? `${said} Another script still runs: wait for it, or press Stop.`.trim() : "Running…");
@@ -254,6 +259,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     charts = [];
     offered = new Map();
     other = false;
+    word = "";
   };
 
   const onMessage = ({ data }) => {
@@ -302,8 +308,9 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
   const start = (byButton) => {
     if (worker) return;
     emptied();
-    ran = textarea.value;
+    ran = typedOn = textarea.value;
     pressed = byButton;
+    atText = false;
     workerReady = false;
     // beforeRun may refuse the run by returning a reason.
     const refused = beforeRun?.();
@@ -349,6 +356,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
   let before = ""; // the text in the cell until now
   let given = null; // the one that came back last
   let writing = false;
+  const exchanges = []; // [the text before, the text after, what was said of it]: undo and redo do them again
   /** Kept across a reload of this tab, but not in the browser's lasting storage, which the logs need. */
   const keep = () => {
     ownOf.set(keepAs(), own);
@@ -395,6 +403,7 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
     follow(text);
     keep();
     showKept();
+    if (now !== text) exchanges.push([now, text, said]);
     place(text, said);
   };
   back.addEventListener("click", () => {
@@ -408,12 +417,17 @@ export function attachScriptCell({ textarea, run, stop, status, output, kept, wo
   });
   textarea.addEventListener("input", () => {
     if (writing) return;
-    const count = own.length;
-    follow(textarea.value);
+    const [count, from, text] = [own.length, before, textarea.value];
+    follow(text);
     if (own.length !== count) keep();
     if (count || own.length) showKept();
-    onChange?.(textarea.value);
+    // (Undone or redone, an exchange is one again: what stands below is of the script in the cell, or no longer.)
+    const redone = exchanges.findLast(([a, b]) => a === from && b === text);
+    if (redone || exchanges.some(([a, b]) => a === text && b === from)) place(text, itsOutput(text) ? "" : (redone?.[2] ?? ""));
+    else if (!other) typedOn = text;
+    onChange?.(text);
   });
+  for (const type of ["pointerdown", "keydown", "input"]) textarea.addEventListener(type, () => (atText = true));
   textarea.addEventListener("keydown", (event) => {
     // Tab indents (a hardware keyboard); Esc then Tab leaves the editor.
     const selection = textarea.selectionStart !== textarea.selectionEnd;

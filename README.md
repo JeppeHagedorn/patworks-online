@@ -4686,7 +4686,10 @@ after a reload of the same tab. Nothing of your own is dropped for it: what you
 changed in the cell meanwhile is then kept in its turn. A script that is kept,
 not in the cell, is not in a saved analysis. What the script before printed
 stays under the new one, grey and with a word that it is from another script,
-until the next run; a script that still runs then is named as such.
+until the next run or until the script it is of comes back, by the button or by the
+browser's undo; a script that still runs then is named as such. At the end of a run
+that was started with *Run* the output comes into sight, unless you are writing in
+the script by then.
 `tools/check_library_page.mjs` checks this by touch in both directions of an
 iPad's screen.
 
