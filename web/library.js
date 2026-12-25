@@ -23,6 +23,8 @@ const ALIKE = { "²": "2", "₂": "2", "’": "'", "–": "-" };
 /** Lower case, without accents; "T²" is "t2". */
 const plain = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[²₂’–]/g, (sign) => ALIKE[sign]).toLowerCase();
 const spaced = (text) => plain(text).split(/[^a-z0-9]+/).join(" ").trim();
+/** Words that are looked for as another one. */
+const SAME = { "1st": "first", "2nd": "second", removal: "remove", removing: "remove" };
 /** The words of a text; also "plsda" for "PLS-DA", and "conformal" for "splitConformal". */
 const wordsOf = (text) => [
   ...plain(text).split(/[^a-z0-9]+/),
@@ -30,8 +32,8 @@ const wordsOf = (text) => [
   ...(text.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+/g) ?? []).map((word) => word.toLowerCase()),
 ].filter(Boolean);
 const SMALL = new Set("a an the of for to in on my is i how do with and or from by".split(" "));
-/** "normalisation" and "normalize", "spikes" and "spike" begin alike. */
-const stem = (word) => (word.length > 4 ? word.replace(/ies$/, "y").replace(/(i[sz]ation|i[sz]e|i[sz]ed|i[sz]ing)$/, "iz").replace(/([^s])s$/, "$1") : word);
+/** "normalisation" and "normalize", "spikes" and "spike", "smoothing" and "smooth" begin alike. */
+const stem = (word) => (word.length > 4 ? word.replace(/ies$/, "y").replace(/(i[sz]ation|i[sz]e|i[sz]ed|i[sz]ing)$/, "iz").replace(/([a-z]{4})ing$/, "$1").replace(/([^s])s$/, "$1") : word);
 /** One letter wrong, missing, too many, or two of them exchanged. */
 function near(a, b) {
   if (a.length < 4 || Math.abs(a.length - b.length) > 1) return false;
@@ -41,15 +43,19 @@ function near(a, b) {
   return x.slice(1) === y || y.slice(1) === x || x.slice(1) === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2));
 }
 
+const FEW = 3; // with fewer entries that have every word, those that have some of them are given too
+const CLOSEST = 12; // how many of these
 /**
- * A search through library-list.json: query -> { found, more, loose }, the
- * entries and the rows of what else PATworks has that match, the best first;
- * all of them, in their own order, without a word to look for. `loose`:
- * nothing matched as it was typed, and these are close to it.
+ * A search through library-list.json: query -> { found, more, loose, close },
+ * the entries and the rows of what else PATworks has that have every word, the
+ * best first; all of them, in their own order, without a word to look for.
+ * `loose`: nothing matched as it was typed, and these are close to it.
+ * `close`: where none or few have every word, entries that have some, the
+ * closest first.
  */
 export function searchOf({ e, rest }) {
   // (What counts most comes first: the names and the title, the search words, the sentence.)
-  const entries = e.map((item) => ({ item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${item.n.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(item.q)], [1, wordsOf(item.p)]], phrases: plain(` ${item.t} | ${item.q} `) }));
+  const entries = e.map((item) => ({ item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${item.n.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(item.q)], [1, wordsOf(item.p)]], phrases: [item.t, ...item.q.split(",")].map(spaced).join(" | ") }));
   const others = rest.map((item) => ({ item, names: [spaced(item.n)], parts: [[4, wordsOf(item.n)], [1, wordsOf(`${item.m} ${(item.r ?? "").replace(/\S+\.(?:html|js)#\S+/g, "")}`)]], phrases: "" }));
   const match = (words, word, loose) => {
     const start = stem(word);
@@ -61,10 +67,12 @@ export function searchOf({ e, rest }) {
     }
     return best;
   };
+  /** What a word counts for in an entry: 0 where it is not found. */
+  const scoreOf = (one, word, loose) => Math.max(...one.parts.map(([weight, its]) => weight * match(its, word, loose)));
   const among = (all, words, loose) =>
     all
       .flatMap((one, k) => {
-        const scores = words.map((word) => Math.max(...one.parts.map(([weight, its]) => weight * match(its, word, loose))));
+        const scores = words.map((word) => scoreOf(one, word, loose));
         if (!scores.every(Boolean)) return []; // (every word must match)
         const more = one.names.includes(words.join(" ")) ? 10 : words.length > 1 && one.phrases.includes(words.join(" ")) ? 4 : 0; // (it is called so; it says so)
         return [{ item: one.item, k, score: scores.reduce((sum, score) => sum + score, more) }];
@@ -72,13 +80,30 @@ export function searchOf({ e, rest }) {
       // (Of two that match alike, first what has a control on the page.)
       .sort((a, b) => b.score - a.score || Boolean(b.item.at) - Boolean(a.item.at) || a.k - b.k)
       .map(({ item }) => item);
+  /** The entries that have some of the words, without those `found`: the most words first; a word that few entries have counts for more, one that is only near another for less. */
+  const closeTo = (words, found) => {
+    const table = words.map((word) => {
+      const [exact, near] = [false, true].map((loose) => entries.map((one) => scoreOf(one, word, loose)));
+      const known = exact.some(Boolean);
+      const scores = known ? exact : near;
+      const rare = Math.log(1 + entries.length / Math.max(1, scores.filter(Boolean).length)) * (known ? 1 : 0.5);
+      return { known, scores: scores.map((score) => score * rare) };
+    });
+    return entries
+      .map(({ item }, k) => ({ item, k, has: table.filter(({ known, scores }) => known && scores[k]).length, score: table.reduce((sum, { scores }) => sum + scores[k], 0) }))
+      .filter(({ item, score }) => score && !found.includes(item))
+      .sort((a, b) => b.has - a.has || b.score - a.score || a.k - b.k)
+      .slice(0, CLOSEST)
+      .map(({ item }) => item);
+  };
   return (query) => {
-    const typed = [...new Set(plain(query).split(/[^a-z0-9]+/).filter(Boolean))];
+    const typed = [...new Set(plain(query).split(/[^a-z0-9]+/).filter(Boolean).map((word) => SAME[word] ?? word))];
     const words = typed.some((word) => !SMALL.has(word)) ? typed.filter((word) => !SMALL.has(word)) : typed;
-    if (!words.length) return { found: e, more: rest, loose: false };
-    const tried = [false, true].map((loose) => () => ({ found: among(entries, words, loose), more: among(others, words, loose), loose }));
-    const exact = tried[0]();
-    return exact.found.length || exact.more.length ? exact : tried[1]();
+    if (!words.length) return { found: e, more: rest, loose: false, close: [] };
+    const tried = (loose) => ({ found: among(entries, words, loose), more: among(others, words, loose), loose });
+    let all = tried(false);
+    if (!all.found.length && !all.more.length) all = tried(true);
+    return { ...all, close: words.length > 1 && all.found.length < FEW ? closeTo(words, all.found) : [] };
   };
 }
 
@@ -315,22 +340,29 @@ function attach(host) {
   function drawList() {
     const query = input.value.trim();
     const all = search(query);
-    const here = filter ? all.found.filter((entry) => entry.s === filter) : all.found;
+    const staged = (entries) => (filter ? entries.filter((entry) => entry.s === filter) : entries);
+    const [here, close] = [staged(all.found), staged(all.close)];
+    const others = here.length || close.length ? 0 : all.found.length || all.close.length; // (in another stage)
     count.textContent = here.length
       ? `${all.loose ? `Nothing found for “${query}” as it is written. Close to it: ` : ""}${methods(here.length)}${filter ? ` in ${STAGES[filter]}` : ""}`
-      : all.found.length
-        ? `Nothing found for “${query}” in ${STAGES[filter]}, but ${methods(all.found.length)} in other stages.`
-        : all.more.length
-          ? `No method here is found for “${query}”, but PATworks has:`
-          : `Nothing found for “${query}”. Try the name in PATworks, or what you want to remove, find or test.`;
+      : others
+        ? `Nothing found for “${query}” in ${STAGES[filter]}, but ${methods(others)} in other stages.`
+        : close.length
+          ? `No method${filter ? ` in ${STAGES[filter]}` : ""} has every word of “${query}”. These have some of them:`
+          : all.more.length
+            ? `No method here is found for “${query}”, but PATworks has:`
+            : `Nothing found for “${query}”. Try the name in PATworks, or what you want to remove, find or test.`;
     const more = filter && all.found.length ? [] : all.more; // (these have no stage)
+    const rowOf = (entry) => {
+      const row = button("", () => showEntry(entry.n), { className: "item", name: entry.n });
+      row.append(make("b", {}, entry.t), make("i", {}, entry.at ? "on the page" : "script"), make("span", {}, entry.p));
+      return row;
+    };
     rows.replaceChildren(
-      ...(here.length || !all.found.length ? [] : [button("Show them", () => choose(""), { className: "others" })]),
-      ...here.map((entry) => {
-        const row = button("", () => showEntry(entry.n), { className: "item", name: entry.n });
-        row.append(make("b", {}, entry.t), make("i", {}, entry.at ? "on the page" : "script"), make("span", {}, entry.p));
-        return row;
-      }),
+      ...(others ? [button("Show them", () => choose(""), { className: "others" })] : []),
+      ...here.map(rowOf),
+      ...(here.length && close.length ? [make("p", { className: "count close" }, "Others with some of these words:")] : []),
+      ...close.map(rowOf),
       ...(more.length
         ? [
             make(

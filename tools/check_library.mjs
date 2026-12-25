@@ -29,7 +29,9 @@
 //     engine can show a sentence of it, it does;
 //   - the search of the page's drawer finds what a person types: each of the
 //     words in tools/fixtures/library_queries.json has one of its methods
-//     among the first three;
+//     among the first three, each of library_searches.json (typed in the
+//     review of the drawer; words were added for those that missed) among
+//     the first five; and a word that no entry has does not empty the list;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
 //     network, no folds of its own.
@@ -2902,9 +2904,27 @@ const searchFaults = (list) => {
   return queries.filter(([typed, wanted]) => !search(typed).found.slice(0, 3).some(({ n }) => wanted.includes(n))).map(([typed, wanted]) => `"${typed}" finds ${search(typed).found.slice(0, 3).map(({ n }) => n).join(", ") || "nothing"} first, not ${wanted.join(" or ")}`);
 };
 check(`the search of the page finds what is meant among the first three, for ${queries.length} searches`, searchFaults(JSON.parse(now.list)));
+/** The same for what was typed in the review: among the first five on screen, those that have every word and then those that have the most. */
+const searches = Object.entries(JSON.parse(read("tools/fixtures/library_searches.json")));
+const shownFaults = (list, search = searchOf(list)) =>
+  searches.flatMap(([typed, wanted]) => {
+    const { found, close } = search(typed);
+    const first = [...found, ...close].slice(0, 5).map(({ n }) => n);
+    return first.some((n) => wanted.includes(n)) ? [] : [`"${typed}" shows ${first.join(", ") || "nothing"} first, not ${wanted.join(" or ")}`];
+  });
+check(`... and among the first five, for ${searches.length} searches of the review`, shownFaults(JSON.parse(now.list)));
+/** With a word more that nothing has, a search shows what it showed without. */
+const strangerFaults = (list, search = searchOf(list)) =>
+  queries.filter(([typed, wanted]) => ((all) => all.found.length || !all.close.some(({ n }) => wanted.includes(n)))(search(`${typed} xqzwv`))).map(([typed]) => `"${typed} xqzwv" shows ${search(`${typed} xqzwv`).close.map(({ n }) => n).join(", ") || "nothing"}`);
+check("... and a word that no entry has does not empty the list", strangerFaults(JSON.parse(now.list)));
+check("... but such a word alone finds nothing", ((all) => [...all.found, ...all.more, ...all.close].map(({ n }) => n))(searchOf(JSON.parse(now.list))("xqzwv")));
+/** The search as it was: every word or nothing. */
+const everyWord = (list) => ((search) => (typed) => ({ ...search(typed), close: [] }))(searchOf(list));
 
 const planted = {
   "a list without search words": async () => searchFaults({ ...JSON.parse(now.list), e: JSON.parse(now.list).e.map((entry) => ({ ...entry, q: "" })) }),
+  "a search that wants every word": async () => shownFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
+  "a word that empties the list": async () => strangerFaults(JSON.parse(now.list), everyWord(JSON.parse(now.list))),
   "an option that does not exist": async () => (await building("permutationTest", "| numPermutations |", "| numPermutation |")).faults,
   "an option left out of the table": async () => (await building("MCR", /\| closure \|.*\n/, "")).faults,
   "a default that is not PATworks'": async () => sourceFaults(await building("mccvOutlierMap", "| 3 | 3 |", "| 4 | 3 |"), "mccvOutlierMap").faults,

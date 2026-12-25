@@ -7,7 +7,7 @@
 - Purpose: Predicts every calibration sample by a model that has not seen it.
 - Use it when: You compare models or choose the number of components. Every sample is predicted by a model fitted without it, and all that learns, such as MSC, scaling or a selector of wavelengths, learns again in every fold. Divide the samples as the model will be used: whole batches out, if new batches will come. Otherwise venetian blinds spread every fold over the whole set, contiguous blocks keep neighbours in time together, and one at a time suits very few samples.
 - Not when: Scans of one sample or batch lie in different folds: the model has then seen what it predicts, and the error is far too low. Keep batches whole. You chose the lowest of many errors: it is too good, because the same samples chose it. Nested validation, or test samples that chose nothing, give an honest one. Wavelengths chosen beforehand with all samples spoil it in the same way. A new instrument or season needs samples of its own.
-- Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds
+- Also called: cv, rmsecv, rmsep, validation, venetian blinds, leave one out, folds, k-fold, leave batch out, leave group out, number of components, how many components, latent variables
 - Needs: response
 - On the page: cv-method
 - Compare with: makeSplits, nestedValidate, permutationTest
@@ -20,7 +20,7 @@
 - Purpose: Builds folds by group, class, time or at random; for time a column of the samples can give the order.
 - Use it when: The folds must follow the samples. The page keeps your batches whole; a script can also spread the classes evenly ("stratified"), or let the past predict the future ("time", or "group-time" for whole batches). Any column of the samples can give the groups by its name. For time, orderBy names the column that gives the order. Numbers and times need no more; text needs orderAs: "number", "time" or "label".
 - Not when: The samples are independent and in no order: the folds of the page will do. With few batches the error depends on which batch is out, and other folds of the same batches do not help; only more batches do. Lots called 1.9 and 1.10 are read as numbers, so 1.10 comes first: give orderAs "label". "time" without orderBy takes the rows as they stand.
-- Also called: cross validation design, group, batch, stratified, holdout, time series, venetian, chronological order, lot
+- Also called: cross validation design, group, batch, stratified, holdout, time series, venetian, chronological order, lot, k-fold, leave batch out, leave one batch out, leave one out, leave group out, train test split, training set, validation set, test set
 - Needs: nothing
 - On the page: batch-controls
 - Compare with: crossValidate, selectSamples
@@ -33,7 +33,7 @@
 - Purpose: Scores several recipes at every component count on the same folds.
 - Use it when: You hesitate between a few preprocessings. Take a few with a physical reason, and one without any: SNV or MSC for scatter, a derivative for a baseline or bands that overlap. All meet the same folds. Look at the whole curve: where two are nearly as good, take the simpler, and the fewest components at which the curve is flat. The van der Voet rule on the page takes few components; in a script scoreTolerance does, in the units of the reference values.
 - Not when: You need the error of new samples. The lowest of many RMSECV is too good, since the same samples chose it; nested validation judges the whole search. The best stands at the largest number of components: let the search go further first. Other settings, such as a window, vary too: grid search. A recipe holds wavelengths chosen with all samples: choose them again in every fold.
-- Also called: which preprocessing, best, grid search, optimise, optimize
+- Also called: which preprocessing, best, grid search, optimise, optimize, how many components, number of components, number of factors, latent variables, lv
 - Needs: response
 - On the page: check-grid
 - Compare with: gridSearch, screenPLS, nestedValidate, plsdaPathSearch
@@ -46,7 +46,7 @@
 - Purpose: Chooses samples that cover the spectra evenly.
 - Use it when: You divide one set into calibration and test, or choose from many spectra the samples that go to the laboratory. Kennard-Stone takes the two spectra farthest apart, then always the one farthest from all chosen, so the calibration reaches the edges. DUPLEX chooses for calibration and test in turn, so both reach them. Neither needs reference values. Preprocess first: what varies most decides who is far. Keep the scans of a sample or batch together.
 - Not when: You want to know the error of new samples from a Kennard-Stone division. The calibration took the extremes, so the test samples lie inside and are easy: with 26 of the 40 beer samples and 3 components after SNV, RMSEP is 0.38, at random 1.2 on average. DUPLEX is fairer; samples measured later, or a whole new batch, are best. Odd spectra are far from all others and are chosen first, so look for outliers before.
-- Also called: sample selection, calibration test split, design, representative
+- Also called: sample selection, calibration test split, design, representative, train test split, training set, validation set, test set, hold-out, representative samples, ks
 - Needs: nothing
 - On the page: split-card
 - Compare with: makeSplits, selectAssayBatch, nextReferenceSample
@@ -410,7 +410,7 @@ print(`with 6 numbers of components: ${6 * plan.length} models to compare`); // 
 - Purpose: Runs every combination of preprocessing stages and ranks them.
 - Use it when: The kind of spectra is new to you and nothing tells which preprocessing suits it. It tries every combination of your stages with each number of components, and ranks by two numbers: RMSECV, and its ratio to RMSEC, which is high when a model fits noise. Sort the models by RMSECV and look at what the best twenty have in common, rather than at the first; then compare a few recipes with a physical reason over components.
 - Not when: You need the error of new samples: the lowest of hundreds of RMSECV is too good. For beer at 1100 to 1328 nm the winner shows 0.115, but the screen as a whole, by nested validation, 0.171, worse than the 0.161 of SNV and PLS alone. A handful of recipes will do: compare them over components. Never put wavelengths chosen with all samples into a stage; a selector, such as FoldPLSSelector, chooses again in every fold.
-- Also called: screening, automatic, best recipe, search
+- Also called: screening, automatic, best recipe, search, best preprocessing, compare preprocessing
 - Needs: response
 - Compare with: plsPathSearch, screeningPlan, nestedValidate, screenPLSDA
 - Evidence: selection_workflows_reference.json#screenPLS[default]; selection_workflows_reference.json#screenPLS[1se]; selection_workflows_patworks.json#screening.screens

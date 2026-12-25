@@ -4702,7 +4702,9 @@ the test references.
 *Library* in the header (and *Library…* above the script) opens a drawer with
 every method of the engine: type what you want to remove, find or test, or a
 name, or choose a stage. An entry says what a method is for, when to use it and
-when not, its options with their defaults, and how it was checked. *Put in
+when not, its options with their defaults, and how it was checked. Where no
+method has every word that was typed, those with some of them are shown, the closest
+first, and a line says so. *Put in
 Script* writes its example into the Script cell, where *Run* runs it; one of
 your own that was there is kept, as above. What PATworks has and this page has
 not is found too, with its status. The drawer (`web/library.js`) loads with the
@@ -7757,7 +7759,7 @@ node tools/check_glucose.mjs
   every model; watches that what it calls is given the folds and the batches
   on screen; and plants faults that it must find, an entry without its advice
   among them. It also tries the search of the page's drawer with the words of
-  `tools/fixtures/library_queries.json`. `tools/check_library_page.mjs` checks
+  `tools/fixtures/library_queries.json` and `library_searches.json`. `tools/check_library_page.mjs` checks
   the drawer itself and, with `--only="in the real page"` (minutes; not among
   the daily checks), puts every example into the Script cell and runs it, on
   beer and on beer with classes.

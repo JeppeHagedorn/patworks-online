@@ -20,7 +20,7 @@
 - Purpose: The standard linear calibration for spectra.
 - Use it when: You predict a content or a property from spectra: many wavelengths that overlap, few samples. Take it first, and let every other model beat it under the same folds. Choose the number of components by cross-validation, with all scans of a sample or batch in one fold; where the curve is flat, take fewer.
 - Not when: The relation is curved (look at the inner relation, then try locally weighted or kernel PLS), or some reference values may be wrong (Huber PLS). RMSEC falls with every component and cannot choose their number. A spectrum unlike the calibration still gets a value, so look at its T² and Q. The coefficients are not the spectrum of the analyte.
-- Also called: partial least squares, pls1, projection to latent structures, calibration, latent variables, regression, simpls, ikpls
+- Also called: partial least squares, pls1, projection to latent structures, calibration, latent variables, regression, simpls, ikpls, lv, factors, pls regression, regression coefficients, quantification, predict content of new samples
 - Needs: response
 - On the page: model
 - Compare with: PCR, MLR, LocallyWeightedPLS, HuberPLS
@@ -105,7 +105,7 @@ else {
 - Purpose: PLS that gives less weight to samples with large residuals.
 - Use it when: A few reference values may be wrong, such as swapped samples or typing errors, and you cannot trace them all. Samples whose residual is large against the others count less, round by round. Its weights are a list of samples to look at: details.trainingWeights of the fitted pipeline.
 - Not when: The spectrum itself is odd: a sample far from the others pulls the model towards it, keeps a small residual and its full weight. Many components hide a wrong value too. Much of the spectrum is noise: on whole beer spectra with 4 of 40 references wrong it often loses to PLS at 2 components and gains about a tenth at 4; at 1100 to 1328 nm the error more than halves. With right references it can lose too, as hard samples lose weight. Judge both on references you trust.
-- Also called: robust, wrong references, outlier, irls, m-estimator, reweighted
+- Also called: robust, wrong references, outlier, irls, m-estimator, reweighted, robust regression, robust pls
 - Needs: response
 - Compare with: PLS, StudentizedResiduals, mccvOutlierMap
 - Evidence: regressors_patworks.json#huberPls[a response outlier is down-weighted]; regressors_reference.json#huber
@@ -158,7 +158,7 @@ print(`weight below 0.5: ${low(true)} of the ${bad} spectr${bad > 1 ? "a" : "um"
 - Purpose: PLS for curved relations, through a kernel.
 - Use it when: One relation holds for all samples but is curved, as with strong absorption or a detector that saturates, and preprocessing did not make it straight. Choose the kernel, its width and the number of components together by cross-validation, and keep it only if it clearly beats PLS under the same folds.
 - Not when: You have few samples, or must predict outside the range of the calibration: far from it the rbf kernel falls back to one constant value. There are no coefficients to read. Noise and scatter count in the distances too, so a good range of wavelengths and preprocessing matter more than the kernel. The automatic width is only a start, often too small for spectra, as the example shows on beer.
-- Also called: nonlinear, rbf, gaussian, polynomial, curved, k-pls
+- Also called: nonlinear, rbf, gaussian, polynomial, curved, k-pls, nonlinear model
 - Needs: response
 - Compare with: PLS, LocallyWeightedPLS, LSSVM, plsInnerRelations
 - Evidence: regressors_patworks.json#kernelPls[rbf and polynomial kernels fit a quadratic response]; regressors_reference.json#kernelPls
@@ -300,7 +300,7 @@ for (const localization of [3, 1, 0.3]) print(`localization ${localization}: RMS
 - Purpose: Kernel regression for curved relations.
 - Use it when: The relation is curved, the calibration has some tens to some thousands of samples, and cross-validation shows a clear gain over PLS. Two numbers must be tuned together: gamma, and the width of the kernel. It is the same as kernel ridge regression with a constant.
 - Not when: You take the defaults: gamma and width are only starting points, and scaling, which is on, can hurt spectra after SNV. Far outside the calibration the rbf kernel falls back to one constant. A wrong reference counts with its square. A good range and preprocessing matter more than the kernel. The model gives leave-one-out errors at no cost, but they leave out one scan, not a sample or batch, so repeats make them too good.
-- Also called: least squares support vector machine, nonlinear, rbf, kernel ridge, krr, svm
+- Also called: least squares support vector machine, nonlinear, rbf, kernel ridge, krr, svm, nonlinear model
 - Needs: response
 - Compare with: KernelPLS, PLS, LocallyWeightedPLS
 - Evidence: regressors_patworks.json#lssvm[equals kernel ridge with an unpenalised bias]; regressors_reference.json#lssvm
@@ -523,7 +523,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Purpose: Residuals corrected for the pull of each sample.
 - Use it when: You look for wrong reference values. A sample that pulls the model gets a smaller residual than it deserves; divided by its expected spread, residuals of all samples can be compared. Beyond 2 deserves a look, beyond 3 a new laboratory value.
 - Not when: You expect none beyond 2: about 1 good sample in 20 is. At the edge of the calibration a wrong reference can still hide, because the components turn towards it: look at the error in cross-validation too. A large residual may also come from the spectrum or from a curved relation. Do not leave out samples until none is beyond the line: there are always new ones.
-- Also called: wrong reference, outlier, y residual, standardized residual, laboratory error
+- Also called: wrong reference, outlier, y residual, standardized residual, laboratory error, residual plot, standardized residuals
 - Needs: response
 - On the page: diagnostics-panel
 - Compare with: Leverage, CooksDistance, HuberPLS, mccvOutlierMap
@@ -562,7 +562,7 @@ print(`predictions vary by ${spread(0)} (SD) through SNV and by ${spread(1)} thr
 - Purpose: Splits T2 and Q of a sample over the wavelengths.
 - Use it when: A sample has a high T² or Q and you want to know where in the spectrum. A high Q in one narrow place points to a new band or a spike; spread over the whole spectrum, to a baseline, scatter or noise. Compare with the usual share at each wavelength in the calibration, as the example does: noisy regions always have a large one.
 - Not when: You take the largest wavelength for the cause. The model fits what it can of a new band with its own loadings, so part of the band shows up elsewhere, or in T² instead of Q. A derivative turns one band into several. T² can be split in more than one way; this is one of them. A sample below both limits has nothing to explain; that is no proof that nothing foreign is there.
-- Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, t2
+- Also called: contribution plot, why, outlier, fault diagnosis, alarm, q residual, t2, contributions
 - Needs: response
 - Model: pls, pcr
 - Compare with: QResiduals, HotellingT2, sampleDiagnostics

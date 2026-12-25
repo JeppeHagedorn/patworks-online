@@ -19,6 +19,7 @@
 #library .chips [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--wash); font-weight: 600; }
 
 #library .count { padding: 10px 0; color: var(--ink-2); }
+#library .close { border-top: 1px solid var(--border); }
 #library .item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; min-height: 56px; padding: 10px 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: none; text-align: left; }
 #library .item i { font-style: normal; font-size: 12px; line-height: 20px; color: var(--ink-2); }
 #library .item span { grid-column: 1 / -1; color: var(--ink-2); }

@@ -519,6 +519,13 @@ section("the drawer", async () => {
     await drawer(page).getByRole("button", { name: "All", exact: true }).tap();
     await look(page, "savitzki golay");
     check(`${at}: one wrong letter: what is close to it, and that it is not the same`, [(await page.textContent("#library .count")).startsWith("Nothing found for “savitzki golay” as it is written. Close to it: "), (await shownRows(page)).length > 0], [true, true]);
+    await look(page, "savitzky golay xqzw");
+    check(`${at}: a word that no entry has does not empty the list: what has the most of the words, and that it is not all of them`, [await page.textContent("#library .count"), (await shownRows(page))[0]], ["No method has every word of “savitzky golay xqzw”. These have some of them:", all.find(({ n }) => n === "SavGol").t]);
+    await drawer(page).getByRole("button", { name: "Studies", exact: true }).tap();
+    check(`${at}: ... also of a stage that has none`, [/^Nothing found for “savitzky golay xqzw” in Studies, but \d+ methods in other stages\.$/.test(await page.textContent("#library .count")), await drawer(page).getByRole("button", { name: "Show them" }).count()], [true, 1]);
+    await drawer(page).getByRole("button", { name: "All", exact: true }).tap();
+    await look(page, "vip scores");
+    check(`${at}: few with every word: the others come after them, under a line of their own`, [await page.$eval("#library .rows", (rows) => [rows.children[0].name, [...rows.children].filter((row) => row.localName === "p").map((row) => row.textContent)]), (await shownRows(page)).length > 3, await drawerFaults(page)], [["VIPSelector", ["Others with some of these words:"]], true, []]);
     await look(page, "xqzw");
     check(`${at}: nothing found: what to try`, [await page.textContent("#library .count"), await page.locator("#library details").count()], ["Nothing found for “xqzw”. Try the name in PATworks, or what you want to remove, find or test.", 0]);
     await look(page, "autoencoder");

@@ -35,7 +35,7 @@ The heading is the name in PATworks (`docs/PORTING.md`). Title, Stage, Purpose, 
 | Stage | data, explore, splits, preprocess, select, model, compare, validate, predict or studies |
 | Purpose | One sentence: what it does |
 | Use it when, Not when | The advice, at most 90 words each, the most important warning first. Run the example and read what it prints on beer before you call it done; no check can tell whether advice is right |
-| Also called | Words a person might search for, and abbreviations, with commas between them |
+| Also called | Words a person might search for, and abbreviations, with commas between them: also the plain ones ("remove outliers", "train test split"). What is typed must have all its words in an entry to stand first; try some in the drawer and add those that miss to `tools/fixtures/library_searches.json` |
 | Needs | What the study must have: response, classes, batches, new spectra, no negative values. What the example makes itself: files, own function, plan, blocks, pure spectra, second instrument, temperatures, repeats, external spectra. Or: nothing, order of time |
 | On the page | The id of its control in `web/index.html`, or `monitor.html#id`. Without one, the entry needs an example |
 | Script name | Only where it does not follow from the heading. `none` for what only the page does |

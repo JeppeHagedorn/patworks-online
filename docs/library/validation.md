@@ -7,7 +7,7 @@
 - Purpose: Puts an interval around every prediction that holds the true value with the share you ask for.
 - Use it when: A single number is not enough and you do not want to assume a normal error.
 - Not when: The new samples come from other conditions than the calibration; the promise then fails. All intervals have the same width. With few samples use a lower coverage: 95 % needs at least 19 samples set aside.
-- Also called: conformal, uncertainty, confidence interval, error bar, coverage
+- Also called: conformal, uncertainty, confidence interval, error bar, coverage, prediction uncertainty
 - Needs: response, new spectra
 - Script name: splitConformal
 - Compare with: bootstrapPLS
@@ -278,7 +278,7 @@ if (!whole && new Set(cal.groups).size > 1) print("The folds on screen divide ba
 - Purpose: Asks whether the model does better than chance, by fitting it to shuffled reference values.
 - Use it when: There are few samples or many wavelengths, and a low error could be luck.
 - Not when: You want to compare two models; use the paired comparison. A small p-value does not say that the model is good enough. This call keeps the number of components in every shuffle: if you picked that number from the RMSECV curve, p comes out too low. Choosing it again in every shuffle is the honest test; the test on the page can do that.
-- Also called: chance, overfitting, y scrambling, randomisation, p-value, significance
+- Also called: chance, overfitting, y scrambling, randomisation, p-value, significance, chance correlation, y-randomization, response permutation
 - Needs: response
 - On the page: check-perm
 - Compare with: nestedValidate, randomizationTest
@@ -315,7 +315,7 @@ print("Every shuffle keeps the settings of the model on screen. If you picked it
 - Purpose: Splits the scatter between spectra of the same material into scans, preparations, days and more, and says what to average.
 - Use it when: You must decide between more scans and more preparations for each result. Measure a few materials, several preparations of each and several scans of each preparation; give model, and it does the sums for the predicted content. Averaging scans reduces the scan part only. What is left, the floor, comes down with more preparations. averagingCheck compares means of real scans with that rule.
 - Not when: You have few preparations: from 4 in all, their SD can come out at a third of the true one or at nearly twice. Read lower and upper; the decision rests on the estimate alone. Every new preparation needs a label of its own, or its scatter counts as that of the scans, and you buy scans in vain. Scans of one preparation share its label. Days or instruments count only if several were measured, and need a scope of their own. It says nothing of bias.
-- Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, iso 5725
+- Also called: repeatability, reproducibility, intermediate precision, variance components, how many scans, replicate, sampling error, gauge r&r, iso 5725, signal to noise, how many replicates
 - Needs: repeats
 - Compare with: propagateSpectralUncertainty, regressionStatistics, variogram
 - Evidence: precision_patworks.json#precision; precision_reference.json#precision[beer replicate study, PLS model]
@@ -546,7 +546,7 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 - Purpose: Counts right and wrong classes: how many samples of each true class were given each class.
 - Use it when: You read any classifier. Look at the table first: it shows which classes are taken for each other, and that is what you can work on. Accuracy is the share of all samples that are right. Balanced accuracy is the mean of that share over the classes, so that a small class counts as much as a large one.
 - Not when: The classes differ in size and you read accuracy alone: where 90 of 100 samples are good, always saying good gives 0.90. So compare it with the share of the largest class, and balanced accuracy with 1 divided by the number of classes. Numbers from the fit say little; use the cross-validation, with whole batches left out if samples of a batch are alike. With 40 samples an accuracy of 0.85 is uncertain by about 0.11 either way.
-- Also called: balanced accuracy, confusion matrix, misclassification, error rate, sensitivity, recall
+- Also called: balanced accuracy, confusion matrix, misclassification, error rate, sensitivity, recall, error matrix
 - Needs: classes
 - On the page: class-confusion-cv
 - Script name: classificationScore
@@ -573,7 +573,7 @@ print(parts["paired-predictions.csv"].split("\n").slice(0, 3).join("\n"));
 - Purpose: Chooses a threshold for a score that says present or absent, and counts what it finds, misses and wrongly reports.
 - Use it when: A number tells how likely a contamination, a wrong material or a defect is, such as Q, a net analyte signal or a PLS prediction, and you must draw a line. The threshold is chosen on one cohort and applied unchanged to the others: only these tell what it is worth. Set maxFalsePositiveRate when a false alarm is costly; otherwise the best sum of found and rightly passed is taken (Youden's J).
 - Not when: One set must do both: the rates of the samples that chose the threshold are too good. The rates have no interval here: no false alarm among 20 negatives still allows up to 14 % of them (at 95 %). precision holds only for the share of positives in your set; where they are rare, most alarms are false even with a good test. Positives stronger than those you must find flatter it. Scans of one specimen belong in one cohort, with specimenIds.
-- Also called: roc, auc, false alarm, sensitivity, specificity, threshold, cut-off, youden, contamination, presence absence
+- Also called: roc, auc, false alarm, sensitivity, specificity, threshold, cut-off, youden, contamination, presence absence, two classes
 - Needs: classes
 - Compare with: limitOfDetection, classificationReport, fitNetAnalyteSignal
 - Evidence: validation_patworks.json#detection[held-out labels a]; validation_patworks.json#detection[specimen calibration]; validation_reference.json#detection
@@ -632,7 +632,7 @@ else {
 - Purpose: RMSE, bias, SEP, R², slope and more, also by batch.
 - Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season, not a bad model.
 - Not when: You chose the model by the same number: the lowest RMSECV of many is too low; see nestedValidate. The error of the reference method is in every RMSE. R² here is 1 minus the squared errors over the scatter of the references; it grows with their range and can be negative for new samples. An RMSE over all samples hides a bad batch: look at the batches one by one. The slope is that of predicted on reference, and is below 1 for a sound model with noise.
-- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error
+- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured
 - Needs: response
 - On the page: tile-rmsecv
 - Compare with: regressionStatistics, rpd, crossValidate, nestedValidate
@@ -777,7 +777,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Purpose: Tests whether two models differ in their errors on the same samples, as van der Voet does.
 - Use it when: The RMSECV curve is flat and you want no more components than the data support. On the page the rule takes the fewest whose cross-validation errors are not significantly larger than at the lowest RMSECV (p of 0.05 or more). In a script it compares any two models on the same samples; give groups, so that the scans or samples of a batch count as one unit.
 - Not when: You take "not significant" for "equal": with few samples even a large difference stays above 0.05, and the rule takes too few components. With 2 to 4 batches p cannot get below 0.05, so the rule always takes 1: use the lowest RMSECV and look at the curve. In a script the test is two-sided unless you give tail; then 5 batches are too few as well. Testing many models against each other finds a "better" one by chance. How large a gain is, pairedModelComparison tells.
-- Also called: van der voet, number of components, significance, parsimony, permutation, sign test
+- Also called: van der voet, number of components, significance, parsimony, permutation, sign test, how many components, number of factors, latent variables
 - Needs: response
 - On the page: grid-rule
 - Compare with: pairedModelComparison, crossValidate, permutationTest
@@ -790,7 +790,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Purpose: All error statistics of a set of predictions, by cohort and by batch, with bootstrap intervals.
 - Use it when: An RMSEP goes into a report and needs an interval. In a script give batches and numBootstraps, such as 2000: whole batches are drawn again, so the interval tells how the number would change with other batches of the same kind. byBatch shows a batch that is off. With specimenIds repeated scans count once, and repeatability gives the SD between scans of one specimen.
 - Not when: You have few batches: from 5 the interval is too narrow, and from one there is none. It holds the model as it was fitted and does not cover a new season or instrument, nor that the model was chosen on these samples. It is an interval for the RMSE, bias or slope, not for a single prediction; that is splitConformal. The error of the reference method is in all of them.
-- Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch
+- Also called: confidence interval, rmse, bias, slope, syx, repeatability, validation table, by batch, r squared, standard error of prediction, predicted against measured
 - Needs: response
 - On the page: tile-rmsep
 - Compare with: evaluate+rmse, pairedModelComparison, SplitConformalRegressor, assessSpectralPrecision

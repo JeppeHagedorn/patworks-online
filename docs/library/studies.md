@@ -154,7 +154,7 @@ for (const [name, path, more] of [["known mixtures", 1, 0], ["path 10 % longer",
 - Purpose: Estimates slope and bias on a few new references and corrects the predictions.
 - Use it when: A model goes to another instrument, season or raw material, the new spectra keep their shape, and a few new samples have reference values. A line, prediction against reference, then corrects every later prediction. Correct the bias only, if it is larger than chance explains. A slope below 1 is normal: a model with errors shows one when nothing has changed, however many samples you take. Correct it only if it is clearly further from 1 than on the old instrument and other samples gain by it.
 - Not when: The new samples are few or alike in content: a slope then follows their errors and can do great harm. Scans of one sample count as one. The predictions scatter more than before: a line cannot mend that. The error on the samples of the correction is too good, for they made the line; judge on others. The spectra stay as they were, so T² and Q go on warning. Correcting again and again hides drift; note every correction.
-- Also called: slope, bias, offset, adjust, update, recalibrate, new batch, skew, monitoring of a calibration
+- Also called: slope, bias, offset, adjust, update, recalibrate, new batch, skew, monitoring of a calibration, model update, slope and bias correction
 - Needs: response, second instrument
 - Compare with: BiasCorrectedRegressor, PiecewiseDirectStandardization, DynamicOrthogonalProjection, DomainInvariantPLS
 - Evidence: plsfam_patworks.json#bias[independent model predictions]; plsfam_reference.json#bias.cases
@@ -389,7 +389,7 @@ for (const [name, regularization, spectra] of cases) {
 - Purpose: Rewrites the spectra of a second instrument with a few components of the first, from samples measured on both.
 - Use it when: You have few samples measured on both instruments, and a handful of components describes all your spectra. It makes the spectra of the second instrument fit the model you have; the model is not fitted again. It uses no reference values. With all canonical pairs it is a regression from the PCA scores of one instrument to those of the other, so compare it with SST, which is simpler.
 - Not when: The samples measured on both do not show all that varies later. Every corrected spectrum is their mean plus numComponents of their components; the rest is lost, the noise but also a new substance, and with it most of the Q residual that should warn of it. The example prints how much is lost even without a second instrument. Good agreement on the samples of the fit proves nothing: judge on others.
-- Also called: calibration transfer, canonical correlation, instrument, second instrument, standardization, master, slave, primary, secondary
+- Also called: calibration transfer, canonical correlation, instrument, second instrument, standardization, master, slave, primary, secondary, new instrument, instrument transfer
 - Needs: second instrument
 - Compare with: SpectralSpaceTransform, PiecewiseDirectStandardization, DirectStandardization
 - Evidence: adaptation_patworks.json#transfer[ccaMapsAnAffineSharedLatentSignal]; adaptation_reference.json#transfer.cca
@@ -477,7 +477,7 @@ for (const [name, func] of Object.entries(functions)) {
 - Purpose: Maps full spectra of one instrument to another.
 - Use it when: The instruments differ over the whole spectrum and not only near each wavelength, and many samples were measured on both: enough to show everything that varies in your samples. The model stays as it is; the spectra of the second instrument are made to fit it. It learns from the pairs of spectra only, not from reference values. Tick backgroundCorrection when an offset is part of the difference.
 - Not when: You have few samples on both instruments; use SST, or PDS with a narrow window. Every corrected spectrum is a combination of the spectra of those samples, so whatever they do not show is lost: noise, but also a new substance, and with it much of the Q residual that should warn of it. With fewer samples than wavelengths it reproduces them exactly, which proves nothing: judge on other samples.
-- Also called: calibration transfer, ds, instrument, second instrument, spectrometer, master, slave, primary, secondary, wang, kowalski
+- Also called: calibration transfer, ds, instrument, second instrument, spectrometer, master, slave, primary, secondary, wang, kowalski, new instrument, instrument transfer, standardization between instruments
 - Needs: second instrument
 - On the page: transfer-card
 - Compare with: PiecewiseDirectStandardization, SpectralSpaceTransform, correctBias
@@ -637,7 +637,7 @@ print(`path lengths in the wrong order: ${error(correction.transform(raw, { meta
 - Purpose: Makes spectra of a second instrument look like those of the first, from a few samples measured on both.
 - Use it when: The instruments differ by a small wavelength shift, resolution or gain that varies along the axis. The model stays as it is; the spectra of the second instrument are made to fit it. It learns from the pairs of spectra only, not from reference values.
 - Not when: You have fewer than about five samples on both instruments, or no samples in common; then correct slope and bias, or make the model robust. Good agreement on the samples of the fit proves nothing: judge on others.
-- Also called: calibration transfer, pds, second instrument, spectrometer, master, slave, primary, secondary, wavelength shift
+- Also called: calibration transfer, pds, second instrument, spectrometer, master, slave, primary, secondary, wavelength shift, new instrument, instrument transfer, standardization between instruments
 - Needs: second instrument
 - On the page: transfer-card
 - Compare with: DirectStandardization, SpectralSpaceTransform, correctBias
@@ -771,7 +771,7 @@ if (!maxShift) {
 - Purpose: Adds to each spectrum of a second instrument the difference that a few components of both instruments show.
 - Use it when: Few samples were measured on both instruments, and the difference is simple: a gain, an offset, a small shift. It changes a spectrum only by what those samples show; the rest stays as measured, so that Q can still warn of a new substance. The model stays as it is. It learns from the pairs of spectra only, not from reference values.
 - Not when: The samples measured on both are too much alike: the difference is then known at one composition only. Too few components leave a part of the difference, too many follow the noise of those samples: raise numComponents only while the error of other samples falls. There are at most as many as samples. The axis of both instruments must be the same; interpolate first.
-- Also called: calibration transfer, sst, instrument, second instrument, spectrometer, master, slave, primary, secondary
+- Also called: calibration transfer, sst, instrument, second instrument, spectrometer, master, slave, primary, secondary, new instrument, instrument transfer
 - Needs: second instrument
 - On the page: transfer-card
 - Compare with: PiecewiseDirectStandardization, DirectStandardization, CanonicalCorrelationTransfer
@@ -831,7 +831,7 @@ for (const [name, top] of [["without TOP", null], ['"means"', { basis: "means" }
 - Purpose: PCA in which a whole table, such as a batch over time, counts as one sample.
 - Use it when: Each sample is a table: a batch with its spectra or sensors over time, or an excitation-emission landscape. Fit it on batches that went well; a new batch then has one T² and one Q. T² rises when it goes further than they did along known ways, as when it is slow; Q when it does what they never did, as a pause or a new band. It suits a look back at finished batches.
 - Not when: The batches differ in length: step 5 must mean the same in each, so bring them to the same steps first, over time or over progress. A batch that is still running cannot be judged. Variables in different units must be scaled first; it only centres. Each batch is one sample, however many times it was measured, so ten batches are few. It gives no limits, and Q of the batches in the fit is lower than that of new ones as good.
-- Also called: mpca, unfold, batch process, cube, three-way, tensor, nomikos, macgregor, wold, eem
+- Also called: mpca, unfold, batch process, cube, three-way, tensor, nomikos, macgregor, wold, eem, process monitoring, batch monitoring, batch trajectory
 - Needs: blocks
 - Compare with: PCA, BatchMonitor, MCR
 - Evidence: augment_patworks.json#multiway.fit; augment_reference.json#multiway
@@ -1013,7 +1013,7 @@ table([space.bestOperatingPoint]);
 - Purpose: Turns several responses into one score from 0 to 1, to find the settings that suit all of them.
 - Use it when: The goals pull apart, such as yield against impurity, and one setting must be chosen. For each response you say what is not acceptable (0) and what is fully good (1); the score is their geometric mean, so one response that is not acceptable makes the whole 0. Give it predictions of a response surface; doe.optimizeCandidates does that for a list of settings and returns the best.
 - Not when: You need to know how sure the result is. The score is what you declared, not a probability; it takes predictions as exact, and the best setting may lie at a limit: use designSpaceMC. Bounds, weights and importance decide as much as the data do: change them within reason and see how far the best setting moves. If all scores are 0, no setting meets all the bounds. Confirm the chosen setting with a few runs.
-- Also called: optimise, optimize, derringer, suich, multi response, trade off, optimizeCandidates, best conditions
+- Also called: optimise, optimize, derringer, suich, multi response, trade off, optimizeCandidates, best conditions, optimum conditions
 - Needs: plan
 - Compare with: designSpaceMC, fitResponseSurface
 - Evidence: augment_patworks.json#doe.desirability; augment_reference.json#desirability
