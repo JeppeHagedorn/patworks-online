@@ -15,7 +15,9 @@
 //    CSV file;
 // 5. joining, choosing, ordering and averaging rows, and a plan of what to
 //    leave out (web/curation-plan.js), against PATworks' own values and
-//    against NumPy (samples_reference.json, tools/make_samples_reference.py).
+//    against NumPy (samples_reference.json, tools/make_samples_reference.py);
+// 6. what the page's list of columns (web/columns-card.js) takes a file for is
+//    what the readers take it for, for tables drawn at random.
 //
 // Every comparison is exact, but for the averages: 1e-12 of the value, the
 // tolerance of PATworks' test.
@@ -26,6 +28,8 @@
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { optionsFor, resolved } from "../web/columns-card.js";
+import { columnsToChoose, nameAndUnit } from "../web/csv.js";
 import * as pw from "../web/patworks.js";
 import { laterParts } from "./later_parts.mjs";
 
@@ -1195,6 +1199,75 @@ console.log("\nCSV files, and datasets without a table\n");
     const back = fromCSV(text, { response: d.responseName, samples: true });
     same(`a column called like the response, whose unit is "${responseUnit}"`, [text.split("\n")[0], Array.from(back.y), back.responseUnit, back.samples.columns.map(({ values }) => values)], [`id,role,${header},1000,1010`, [1, 2, 3], responseUnit, three.map(({ values }) => values)]);
   }
+}
+
+console.log("\nThe columns chosen in the page, read as chosen\n");
+{
+  const spectra = pw.datasets.fromCSV("id,1100,1102\nS1,1,2\nS2,2,3\nS3,3,5\nS4,5,8");
+  /** A file of spectra, or a reference table, with these columns: { header: its entries }. */
+  const readers = {
+    "a file of spectra": [(columns) => ["id", ...Object.keys(columns), 1100, 1102].join(",") + ["S1", "S2", "S3", "S4"].map((id, i) => `\n${[id, ...Object.values(columns).map((cells) => cells[i]), i, i * i].join(",")}`).join(""), (text, options) => pw.datasets.fromCSV(text, options)],
+    "a reference table": [(columns) => ["file", ...Object.keys(columns)].join(",") + ["S1", "S2", "S3", "S4"].map((id, i) => `\n${[id, ...Object.values(columns).map((cells) => cells[i])].join(",")}`).join(""), (text, options) => pw.datasets.withReferences(spectra, text, options)],
+  };
+  // The whole header first: else the values of "Moist (%)" were taken for those of "Moist", which stands after it.
+  for (const [what, [write, read]] of Object.entries(readers)) {
+    const text = write({ "Moist (%)": [1, 2, 3, 5], Moist: [6, 7, 8, 1], "Site (a)": ["x", "x", "y", "y"], Site: ["p", "q", "p", "q"], "MOIST (%)": [9, 9, 8, 8] });
+    const got = ["Moist (%)", "Moist"].map((response) => read(text, { response, classes: "Site", group: "Site (a)" }));
+    same(`${what}: the column that is called so, not one called so but for its unit`, got.map((d) => [Array.from(d.y), d.responseUnit, d.classes, d.groups]), [[[1, 2, 3, 5], "%", ["p", "q", "p", "q"], ["x", "x", "y", "y"]], [[6, 7, 8, 1], "", ["p", "q", "p", "q"], ["x", "x", "y", "y"]]]);
+    same("... by its name without the unit where that is all there is", Array.from(read(write({ "Fat (%)": [1, 2, 3, 5], Moist: [6, 7, 8, 1] }), { response: "Fat" }).y), [1, 2, 3, 5]);
+    const more = write({ Batch: [1, 1, 2, 2], Run: [1, 2, 1, 2], Note: ["a", "b", "c", "d"], "Fat (%)": [1, 2, 3, 5] });
+    same("... { ignore }: as if they were not there", [read(more, { ignore: ["Run", "Note"] })].map((d) => [d.groupName, Array.from(d.y), d.classes ?? null, d.samples ?? null])[0], ["Batch", [1, 2, 3, 5], null, null]);
+    refused("... one that is not there", () => read(more, { ignore: ["Runs"] }), "UNKNOWN_COLUMN", "Runs");
+    refused("... no list", () => read(more, { ignore: "Run" }), "INVALID_OPTION", "ignore");
+  }
+
+  let seed = 20261225;
+  const draw = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  const KINDS = [["Batch", "Lot", "run"], ["Class", "label"], ["Moist (%)", "Fat (%)", "Temp", "BatchID"], ["Operator", "Site", "Note"], ["Nr"], ["Code"]];
+  const ENTRIES = { number: () => [1.5 + draw(9), 2.5, 7.25, draw(9)], text: () => ["a", "b", "b", `c${draw(9)}`], counter: () => [1, 2, 3, 4], code: () => ["001", "002", "002", "003"] };
+  const tally = { plain: 0, refused: 0, chosen: 0, wrong: [] };
+  for (let k = 0; k < 1500; k++) {
+    const columns = {};
+    for (let n = 1 + draw(6); n > 0; n--) {
+      const kind = draw(KINDS.length);
+      const header = KINDS[kind][draw(KINDS[kind].length)];
+      columns[header] = ENTRIES[kind === 3 ? "text" : kind === 4 ? "counter" : kind === 5 ? "code" : kind === 2 ? "number" : ["number", "text"][draw(2)]]();
+    }
+    const table = k % 2 === 1;
+    const [write, read] = Object.values(readers)[Number(table)];
+    const text = write(columns);
+    const sides = columnsToChoose(text, table).columns;
+    const facts = (d) => [d.responseName ? `${d.responseName}${d.responseUnit}` : null, d.groupName ?? null, d.className ?? null];
+    const wanted = ({ response, group, classes }) => [response === null ? null : `${nameAndUnit(response).name}${nameAndUnit(response).unit}`, group, classes];
+    // Without a choice: what the page says the reader takes, or that it cannot tell.
+    const natural = resolved(sides, {});
+    const got = caught(() => tally.plain++ < 0 || said(facts(read(text, {}))) !== said(natural && wanted(natural)) ? tally.wrong.push([text, "natural", natural]) : null);
+    if (got.code !== "no error") {
+      tally.refused++;
+      // (A column of text, or none, as reference values: resolved() names it, and the page then has the reader's words.)
+      const fails = natural && (natural.response === null || !["number", "counter"].includes(sides.find(({ header }) => header === natural.response).values));
+      if (natural && !fails) tally.wrong.push([text, got.code, natural]);
+    }
+    // With one: any choice that the dialog can give.
+    const free = sides.slice();
+    const take = (test, chance) => {
+      const at = free.findIndex((column) => test(column) && draw(4) < chance);
+      return at < 0 ? null : free.splice(at, 1)[0].header;
+    };
+    const choice = { response: take(({ values }) => values === "number" || values === "counter", 3), group: take(() => true, 2), classes: take(() => true, 1), samples: [], other: [], leftOut: [] };
+    if (choice.response === null && choice.classes === null) continue;
+    for (const { header } of free) choice[["samples", "other", "leftOut"][draw(3)]].push(header);
+    for (const all of [false, true]) {
+      const options = optionsFor(sides, choice, all);
+      const error = caught(() => {
+        const d = read(text, options);
+        if (said(facts(d)) !== said(wanted(choice)) || said((d.samples?.names ?? []).slice().sort()) !== said(choice.samples.slice().sort())) tally.wrong.push([text, options, facts(d), choice]);
+      });
+      if (error.code !== "no error") tally.wrong.push([text, options, error.code, error.message]);
+      tally.chosen++;
+    }
+  }
+  check(`1,500 files drawn at random (${tally.refused} refused without a choice): each read as the page says, and ${tally.chosen} choices read as chosen`, tally.wrong.length === 0 && tally.refused > 200 && tally.chosen > 2000, said(tally.wrong.slice(0, 3)));
 }
 
 console.log(failures ? `\n${failures} of ${checks} checks FAILED.` : `\nAll ${checks} checks of the samples passed.`);

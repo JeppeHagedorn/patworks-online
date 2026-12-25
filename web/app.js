@@ -15,7 +15,7 @@ import { fitNumberFields } from "./analysis.js";
 // The minus sign U+2212 in numeric fields (see acceptMinusSign).
 import { asciiMinus, acceptMinusSign } from "./analysis.js";
 import { BATCH_UNITS, batchCodes, batchDigest, batchSummary, batchTable, batchesFromPattern, batchesFromRuns, batchesFromTable, digest32, errorsOf, leakedBatches, sharedBatches, suggestPattern, wholeBatchFolds } from "./batches.js";
-import { readBatchTable } from "./csv.js";
+import { countSideColumns, readBatchTable } from "./csv.js";
 import { Chart as BaseChart, marker, padded, rampColor, rampGradient, readTheme } from "./plot.js";
 import { isPressed, released, watchPresses, whenReleased } from "./press.js";
 import { attachScriptCell, runShownCode } from "./script-cell.js";
@@ -1876,42 +1876,41 @@ function askColumn(text, columns, no) {
 }
 
 /**
- * A reader's error about columns, answered by the person: `read(group)`
- * reads the file with that column as the batches. Returns { dataset, group },
- * { cancelled: true } or { error } (the reader's, to be refused as ever).
+ * A file whose columns the reader cannot tell apart (or, with `file.again`,
+ * the study on screen, from "Columns…"): the person says what they are
+ * (columns-card.js, loaded then). `read(options)` reads the file; `file`:
+ * { name, where, text, table, key, again }. Returns { dataset } and what the
+ * choice says of the study, or { why } (the file is not opened), or { error }
+ * (the reader's, to be refused as ever).
  */
-async function readWithBatches(read, name) {
-  let error;
-  try {
-    return { dataset: read(null), group: null };
-  } catch (caught) {
-    error = caught;
+async function readWithBatches(read, file) {
+  let error = null;
+  if (!file.again) {
+    try {
+      return { dataset: read({}) };
+    } catch (caught) {
+      error = caught;
+    }
+    if (!/^AMBIGUOUS_(GROUP|RESPONSE)$/.test(error.code) || error.details?.counter) return { error };
   }
-  const { columns = [], counter, group } = error.details ?? {};
-  // Several responses beside a batch column are not a question about batches.
-  const about = error.code === "AMBIGUOUS_GROUP" || (error.code === "AMBIGUOUS_RESPONSE" && !counter && group === undefined);
-  if (!about || columns.length < 2) return { error };
-  const several = error.code === "AMBIGUOUS_GROUP";
-  const chosen = await askColumn(
-    several
-      ? `${name} has several columns of batches. Which one names the batches a new prediction will come from? The others are left out.`
-      : `${name} has ${columns.length} columns besides the spectra that could be the reference values. Which one holds the batches (production batch, run, day)?`,
-    columns,
-    several ? "Cancel" : "None of them",
-  );
-  // None of several responses holds batches: the file is refused as ever.
-  if (chosen === null) return several ? { cancelled: true } : { error };
   try {
-    return { dataset: read(chosen), group: chosen };
-  } catch (again) {
-    return { error: again };
+    const { chooseColumns } = await import("./columns-card.js");
+    const chosen = await chooseColumns({
+      ...file, read, check: unfit, now: file.again && { choice: info().columns?.choice },
+      hasRecord: (key) => studyRecords.has(key) || Boolean(readRecord(key)),
+      hiddenKeys: () => [...hiddenReadings(file.key), file.key, activeSplit(file.key)?.key].filter((key) => key && recordHidden(key)),
+    });
+    if (file.again && (!chosen || chosen.cancelled || chosen.same)) return { why: "the columns are used as before. Nothing changed." };
+    return chosen?.cancelled ? { why: "no columns were chosen. Nothing changed." } : (chosen ?? { error });
+  } catch (failed) {
+    return { why: `the list of its columns could not be loaded (${failed?.message ?? failed}). Reload the page while online, then open it again. Nothing changed.` };
   }
 }
 
 /** A response headed like a batch number ("BatchID"), said when a file opens with it. */
 const batchLikeResponse = (dataset) =>
   /^(batch|lot|run|group)[\s_.-]*(id|no|nr|num|number|code|name|#)\.?$/i.test(dataset.responseName ?? "")
-    ? ` The reference values are read from "${dataset.responseName}", which looks like a column of batches: a model of batch numbers means nothing. If so, add a column of reference values; the page then asks which one holds the batches.`
+    ? ` The reference values are read from "${dataset.responseName}", which looks like a column of batches: a model of batch numbers means nothing. If so, add a column of reference values; the page then asks what each column holds.`
     : "";
 
 /** Busy: flagged at once (for automated checks), shown as stale after 150 ms. */
@@ -2242,8 +2241,8 @@ const OWN_GAPS = "// Filled for the split alone: the first step of this model fi
 /** Code that gives rows of the window (`rows`, a dataset there) their gaps back, from `opened`. */
 const gapsBack = (rows, shown) => `new pw.Dataset({ ...${rows}, X: opened.window(${shown.from}, ${shown.to}).select(${rows}.ids).X })`;
 
-/** The reading option that names the column of batches, as code: ", group: \"BatchID\"" (none for a column the reader knows). */
-const groupOption = () => (info().readOptions?.group !== undefined ? `, group: ${JSON.stringify(info().readOptions.group)}` : "");
+/** The reading options that say what the columns are (columns-card.js), as code: ", group: \"BatchID\"" (none when the reader knows them). */
+const groupOption = (options = {}) => Object.entries(options).map(([key, value]) => `, ${key}: ${Array.isArray(value) ? `[${value.map((name) => JSON.stringify(name)).join(", ")}]` : JSON.stringify(value)}`).join("");
 
 /**
  * Code that reads the study on screen into `data` (its window) and its
@@ -2255,7 +2254,8 @@ const groupOption = () => (info().readOptions?.group !== undefined ? `, group: $
 function dataCode(shown, excludedIds, own = recipeFillsGaps(shown.recipe)) {
   const curated = excludedIds.length > 0;
   const plan = info().plan;
-  const read = groupOption() ? `, { ${groupOption().slice(2)} }` : "";
+  const options = groupOption(info().options);
+  const read = options && `, { ${options.slice(2)} }`;
   const reading = info().bundled
     ? [`const data = (await pw.datasets.load("beer")).window(${shown.from}, ${shown.to});`]
     : plan
@@ -2358,14 +2358,14 @@ function analysisCode({ relative = false } = {}) {
  * makes, which spectraCode writes out for the script cell. `files` maps
  * names to what the script cell hands a script (text, or bytes). The plan
  * lists the files of each reader: { jcamp, spc, opus, mrspectra: [[binary,
- * sidecar], ...], table }, and `group`, the table's column of batches when
- * the person named it; one reader's dataset alone, or several stacked
+ * sidecar], ...], table }, and `options`, what the table's columns are when
+ * the person said so; one reader's dataset alone, or several stacked
  * in that order.
  */
 function spectraDataset(plan, files) {
   const reads = SPECTRA_KINDS.filter((kind) => plan[kind]?.length).map((kind) => READERS[kind](plan[kind], files));
   const spectra = reads.length > 1 ? pw.datasets.stack(reads) : reads[0];
-  return pw.datasets.withReferences(spectra, files[plan.table], { name: plan.table, ...(plan.group !== undefined ? { group: plan.group } : {}) });
+  return pw.datasets.withReferences(spectra, files[plan.table], { name: plan.table, ...plan.options });
 }
 
 /**
@@ -2388,7 +2388,7 @@ function spectraCode(plan, shown, vars = { spectra: "spectra", data: "data", pre
   const tableFile = `files[${JSON.stringify((vars.prefix ?? "") + plan.table)}]`;
   return [
     reads.length > 1 ? `const ${vars.spectra} = pw.datasets.stack([\n  ${reads.join(",\n  ")},\n]);` : `const ${vars.spectra} = ${reads[0]};`,
-    `const ${vars.data} = pw.datasets.withReferences(${vars.spectra}, ${tableFile}, { name: ${table}${plan.group !== undefined ? `, group: ${JSON.stringify(plan.group)}` : ""} })${shown ? `.window(${shown.from}, ${shown.to})` : ""};`,
+    `const ${vars.data} = pw.datasets.withReferences(${vars.spectra}, ${tableFile}, { name: ${table}${groupOption(plan.options)} })${shown ? `.window(${shown.from}, ${shown.to})` : ""};`,
   ];
 }
 
@@ -2826,7 +2826,7 @@ const ANALYSIS_SCHEMA = "patworks.analysis";
 // such a file only if it knows every name: an earlier build (an offline copy
 // on an iPad, say) refuses a file from a later one rather than fitting
 // another model.
-const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes", "van-der-voet", "batches", "recipe", "filled-gaps"]);
+const KNOWN_FEATURES = new Set(["later-preprocessing", "split", "classes", "van-der-voet", "batches", "recipe", "filled-gaps", "column-choice"]);
 const BATCH_SOURCES = new Set(["column", "table", "pattern", "runs", "none"]);
 
 /** The batches of the model on screen, for a saved analysis (feature "batches"); null for a study without. Labels by id, so that it opens without the table they came from. */
@@ -2899,6 +2899,16 @@ function gapsFileProblem(saved, name) {
   return same ? "" : no(`it was saved with ${words(named ? gaps : null)}, and the page has ${words(here)} in ${info().name}`);
 }
 
+/** Why a saved analysis does not go with the columns that are the reference values and classes here, or "" (columns-card.js). */
+async function readingProblem(saved, name) {
+  if (!info().columns && saved.read === undefined && ![saved.requires].flat().includes("column-choice")) return "";
+  try {
+    return (await import("./columns-card.js")).readingProblem(saved, name, info(), studyDataset);
+  } catch (error) {
+    return `${name} was not opened: what it says of its columns could not be checked (${error?.message ?? error}). Reload the page while online. Nothing changed.`;
+  }
+}
+
 /** The study a saved analysis or recipe was made from: its name, SHA-256 and, for a set of files, their names. */
 const studyRecord = () => ({ name: info().name, sha256: info().digest, ...(info().files ? { files: info().files } : {}) });
 
@@ -2928,11 +2938,12 @@ function analysisFile() {
   // file (`requires` names what it needs; each feature is optional).
   // And when its steps are those of a recipe that the controls cannot show ("recipe"): they are in the settings.
   // And when gaps were filled at opening ("filled-gaps"): a page that does not fill them refuses such spectra.
+  // And when the person said what the columns of the file are ("column-choice"): another page could take another one as the reference.
   const laterSteps = !recipe && !isFirstCardToken(shown.preprocess);
   const classifier = isClassifier(shown.model);
   // A study with batches: which rows share one, whether the folds keep them whole, and the unit.
   const batches = savedBatches();
-  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : []), ...(shown.lv === "vandervoet" ? ["van-der-voet"] : []), ...(batches ? ["batches"] : []), ...(recipe ? ["recipe"] : []), ...(info().gaps ? ["filled-gaps"] : [])];
+  const requires = [...(laterSteps ? ["later-preprocessing"] : []), ...(info().split ? ["split"] : []), ...(classifier ? ["classes"] : []), ...(shown.lv === "vandervoet" ? ["van-der-voet"] : []), ...(batches ? ["batches"] : []), ...(recipe ? ["recipe"] : []), ...(info().gaps ? ["filled-gaps"] : []), ...(info().columns?.kept ? ["column-choice"] : [])];
   return {
     schema: ANALYSIS_SCHEMA,
     version: requires.length ? 4 : beyond ? 3 : curated ? 2 : 1,
@@ -2944,6 +2955,7 @@ function analysisFile() {
     ...(info().split ? { split: splitRecord() } : {}),
     ...(batches ? { batches } : {}),
     ...(info().gaps ? { gaps: savedGaps() } : {}),
+    ...(info().columns?.kept ? { read: info().columns.choice } : {}),
     settings: {
       preprocess: chainOf(shown).token,
       ...(recipe ? { recipe: { name: recipe.name, steps: recipe.steps, model: recipe.model } } : {}),
@@ -3138,8 +3150,8 @@ async function openAnalysisNow(file) {
         : `${file.name} was made from a different revision of the ${saved.study?.name ?? "?"} data; not opened.`;
     return;
   }
-  // The gaps were filled again when the spectra were opened: they must be those of the file.
-  const gapsProblem = gapsFileProblem(saved, file.name);
+  // The same columns as reference values and classes; and the gaps, filled again when the spectra were opened, must be those of the file.
+  const gapsProblem = (await readingProblem(saved, file.name)) || gapsFileProblem(saved, file.name);
   if (gapsProblem) {
     status.textContent = gapsProblem;
     return;
@@ -5924,6 +5936,10 @@ function bindControls() {
     event.target.value = "";
     if (list.length) openSpectraFiles(list);
   });
+  $("columns-change").addEventListener("click", () => {
+    if (outdated) $("file-status").textContent = `Not changed: ${OUTDATED}`;
+    else info().chooseAgain();
+  });
   $("study-beer").addEventListener("click", async () => {
     if (outdated) {
       $("file-status").textContent = `Not switched: ${OUTDATED}`;
@@ -6116,6 +6132,7 @@ function setStudyText() {
   $("test-set-controls").hidden = !nTest;
   $("show-test-label").hidden = !nTest;
   $("study-beer").hidden = i.bundled;
+  $("columns-change").hidden = !i.chooseAgain;
   $("footer").firstElementChild.hidden = !i.bundled;
 }
 
@@ -6268,16 +6285,16 @@ function gapsText(own = recipeFillsGaps(displayed().recipe), curation = placeOf(
 /**
  * Spectra complete before the page takes them: gaps are filled along each
  * spectrum, once the person agrees, so nothing of one spectrum reaches
- * another. `who`: the file's name and "has". Resolves to { dataset, gaps }
+ * another. `who`: the file's name and "has"; `agreed`: they did already. Resolves to { dataset, gaps }
  * (spectraGaps(), null without gaps), or to { why } when they are not opened.
  */
-async function withoutGaps(dataset, who) {
+async function withoutGaps(dataset, who, agreed) {
   const gaps = spectraGaps(dataset);
   if (!gaps) return { dataset, gaps };
   const [first, last] = [gaps.ends[0], dataset.cols - gaps.ends[1]];
   if (last - first < 10) return { why: `its spectra have ${last - first} points with a value; the page needs at least 10.` };
   const untaught = onlyInTest({ roles: dataset.roles, cols: last - first, axis: dataset.axis.slice(first, last) }, gaps.cells);
-  if (!(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught, curation: placeOf("Curation") }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
+  if (!agreed && !(await ask(`${who} ${gapWords(gaps, { rows: dataset.rows, unit: dataset.axisUnit, untaught, curation: placeOf("Curation") }).question}`, gaps.count ? "Fill and open" : "Leave out and open"))) return { why: "its gaps were not filled. Nothing changed." };
   try {
     const inside = last - first < dataset.cols ? dataset.window(dataset.axis[first], dataset.axis[last - 1]) : dataset;
     if (!gaps.count) return { dataset: inside, gaps };
@@ -6317,33 +6334,35 @@ function unfit(dataset) {
  * Open spectra from a CSV file in the page (they stay on this device). With
  * a `sink` (the Calibration transfer card's secondary spectra), the same
  * reading and checks, then the dataset goes to the sink instead of the page.
+ * `again`: what was read of the study on screen, whose columns are chosen anew.
  */
-async function openSpectra(file, sink = null) {
+async function openSpectra(file, sink = null, again = null) {
   const status = sink?.status ?? $("file-status");
   if (file.size > MAX_FILE_BYTES) {
     status.textContent = `${file.name} is ${(file.size / 1e6).toFixed(1)} MB; files may be up to ${MAX_FILE_BYTES / 1e6} MB.`;
     return;
   }
-  let text;
-  let note;
+  let { text, note } = again ?? {};
   try {
-    ({ text, note } = await readText(file));
+    if (!again) ({ text, note } = await readText(file));
   } catch (error) {
     status.textContent = `${file.name} could not be read: ${error.message}`;
     return;
   }
+  const digest = again?.digest ?? (await sha256Hex(new TextEncoder().encode(text)));
+  const key = `csv-${digest.slice(0, 16)}`;
   let dataset;
-  let group = null;
+  let answer;
   try {
-    const read = (column) => pw.datasets.fromCSV(text, { name: file.name, ...(column === null ? {} : { group: column }) });
-    // Which column holds the batches is asked for the study on screen only (a secondary file has none to choose).
-    const answer = sink ? { dataset: read(null), group: null } : await readWithBatches(read, file.name);
-    if (answer.cancelled) {
-      status.textContent = `${file.name} was not opened: no column of batches was chosen. Nothing changed.`;
+    const read = (options) => pw.datasets.fromCSV(text, { name: file.name, ...options });
+    // What the columns are is asked for the study on screen only (a secondary file has none to choose).
+    answer = sink ? { dataset: read({}) } : await readWithBatches(read, { name: file.name, text, key, again });
+    if (answer.why) {
+      status.textContent = `${file.name}${again ? ":" : " was not opened:"} ${answer.why}`;
       return;
     }
     if (answer.error) throw answer.error;
-    ({ dataset, group } = answer);
+    ({ dataset } = answer);
   } catch (error) {
     status.textContent = `${file.name} was not opened. ${error.code ? `${error.code}: ` : ""}${error.message}`;
     return;
@@ -6358,20 +6377,20 @@ async function openSpectra(file, sink = null) {
   let gaps = null;
   if (!sink) {
     let kept;
-    ({ dataset, gaps, why: kept } = await withoutGaps(dataset, `${file.name} has`));
+    ({ dataset, gaps, why: kept } = await withoutGaps(dataset, `${file.name} has`, again));
     if (kept) {
       status.textContent = `${file.name} was not opened: ${kept}`;
       return;
     }
   }
-  const digest = await sha256Hex(new TextEncoder().encode(text));
   if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   await released();
+  answer.keep?.();
   attachedFiles.set(file.name, text);
   attachNotes = note ? [note] : [];
   showAttached();
   await switchStudy(studyFromDataset(dataset), dataset, {
-    key: `csv-${digest.slice(0, 16)}`,
+    key: answer.key ?? key,
     name: file.name,
     noun: "sample",
     nouns: "samples",
@@ -6386,12 +6405,13 @@ async function openSpectra(file, sink = null) {
     digest,
     fileName: file.name,
     batches: batchesOf(dataset),
-    ...(group === null ? {} : { readOptions: { group } }),
+    ...answer.info,
     ...(gaps ? { gaps } : {}),
+    ...(countSideColumns(text) > 1 ? { chooseAgain: () => openSpectra({ name: file.name }, null, { text, note, digest }) } : {}),
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
-    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.${gaps ? ` ${gapsText()}` : ""}${dataset.classProblem ? ` ${dataset.classProblem}` : ""}${openedBatches()}${openedText()}${batchLikeResponse(dataset)} It stays on this device.${note ? ` ${note}` : ""}`;
+    `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.${answer.said ?? ""}${gaps ? ` ${gapsText()}` : ""}${dataset.classProblem ? ` ${dataset.classProblem}` : ""}${openedBatches()}${openedText()}${batchLikeResponse(dataset)} It stays on this device.${note ? ` ${note}` : ""}`;
 }
 
 // Instrument files the page opens with a reference table, by extension;
@@ -6579,9 +6599,10 @@ async function openSpectraFiles(list, sink = null) {
  * sidecars) with one reference table in the page. The files are attached
  * to the script cell as scripts see them, the dataset is built from exactly
  * those values (spectraDataset), and the study is keyed by the SHA-256 of a
- * sha256sum-style listing of every file, sorted by name.
+ * sha256sum-style listing of every file, sorted by name. `again`: as in
+ * openSpectra.
  */
-async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
+async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again = null) {
   const status = sink?.status ?? $("file-status");
   const groups = { jcamp: [], spc: [], opus: [], mrspectra: [], sidecar: [], table: [], other: [] };
   for (const file of list) groups[kinds.get(file)].push(file);
@@ -6650,10 +6671,10 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
   const bigSidecar = groups.sidecar.find((file) => file.size > MRSPECTRA_LIMITS.metadata);
   if (bigSidecar) return refuse(`${bigSidecar.name} is ${mb(bigSidecar.size)}; an MRSpectra sidecar may be up to ${mb(MRSPECTRA_LIMITS.metadata)}.`);
 
-  status.textContent = `Reading ${what}…`;
-  const read = new Map();
-  const windows1252 = [];
-  for (const file of [...list].sort(byName)) {
+  if (!again) status.textContent = `Reading ${what}…`;
+  const read = again?.read ?? new Map();
+  const windows1252 = again?.windows1252 ?? [];
+  for (const file of again ? [] : [...list].sort(byName)) {
     try {
       const entry = await readAttachment(file);
       read.set(file.name, entry);
@@ -6664,7 +6685,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
   }
   for (const kind of SPECTRA_KINDS) {
     for (const file of groups[kind]) {
-      const why = notWhatItSays(file.name, kind, read.get(file.name));
+      const why = again ? "" : notWhatItSays(file.name, kind, read.get(file.name));
       if (why) return refuse(why);
     }
   }
@@ -6678,14 +6699,26 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
   if (typeof read.get(plan.table).value !== "string") return refuse(`${plan.table} is not text, so it cannot be the reference table.`);
   const files = Object.fromEntries([...read].map(([name, entry]) => [name, entry.value]));
   const formats = SPECTRA_KINDS.filter((kind) => groups[kind].length).map((kind) => FORMAT_NAMES[kind]);
+  let { digest } = again ?? {};
+  if (!digest) {
+    const listing = [];
+    for (const name of [...read.keys()].sort()) listing.push(`${await sha256Hex(read.get(name).bytes)}  ${name}\n`);
+    digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
+  }
+  const key = `spectra-${digest.slice(0, 16)}`;
   let dataset;
+  let answer;
   try {
-    const read = (column) => spectraDataset(column === null ? plan : { ...plan, group: column }, files);
-    const answer = sink ? { dataset: read(null), group: null } : await readWithBatches(read, plan.table);
-    if (answer.cancelled) return refuse(`no column of batches was chosen in ${plan.table}. Nothing changed.`);
+    const read = (options) => spectraDataset({ ...plan, options }, files);
+    answer = sink ? { dataset: read({}) } : await readWithBatches(read, { name: what, where: plan.table, text: files[plan.table], table: true, key, again });
+    if (answer.why) {
+      if (!again) return refuse(answer.why);
+      status.textContent = `${what}: ${answer.why}`;
+      return;
+    }
     if (answer.error) throw answer.error;
-    dataset = answer.dataset;
-    if (answer.group !== null) plan.group = answer.group;
+    ({ dataset } = answer);
+    if (answer.info) plan.options = answer.info.options;
   } catch (error) {
     const columns = (list) => `${list.slice(0, 5).map((c) => `"${c}"`).join(", ")}${list.length > 5 ? ", …" : ""}`;
     if (error.code === "MISSING_REFERENCE") {
@@ -6739,24 +6772,22 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
   let gaps = null;
   if (!sink) {
     let kept;
-    ({ dataset, gaps, why: kept } = await withoutGaps(dataset, `${what} have`));
+    ({ dataset, gaps, why: kept } = await withoutGaps(dataset, `${what} have`, again));
     if (kept) return refuseSet(kept);
   }
 
-  const listing = [];
-  for (const name of [...read.keys()].sort()) listing.push(`${await sha256Hex(read.get(name).bytes)}  ${name}\n`);
-  const digest = await sha256Hex(new TextEncoder().encode(listing.join("")));
   if (sink) {
     const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
     return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
   }
   await released();
+  answer.keep?.();
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
   attachNotes = notes;
   showAttached();
   await switchStudy(studyFromDataset(dataset), dataset, {
-    key: `spectra-${digest.slice(0, 16)}`,
+    key: answer.key ?? key,
     name: what,
     noun: "sample",
     nouns: "samples",
@@ -6773,9 +6804,10 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
     fileName: null,
     files: [...read.keys()].sort(),
     batches: batchesOf(dataset),
-    ...(plan.group === undefined ? {} : { readOptions: { group: plan.group } }),
+    ...answer.info,
     ...(gaps ? { gaps } : {}),
     plan,
+    ...(countSideColumns(files[plan.table], true) > 1 ? { chooseAgain: () => openSpectraSet(list, kinds, heads, null, { digest, windows1252, read: new Map(Object.entries(files).map(([name, value]) => [name, { value }])) }) } : {}),
   });
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const tests = dataset.rows - calibration;
@@ -6791,7 +6823,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
     `${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
     `${dataset.groups ? `, ${dataset.groupNames().length} groups (${dataset.groupName ?? "group"})` : ""}` +
     `${dataset.classes ? `, class labels in "${dataset.className}"${dataset.y.some(Number.isFinite) ? "" : " (no numeric response: PLS-DA)"}` : ""}.` +
-    `${gaps ? ` ${gapsText()}` : ""}` +
+    `${answer.said ?? ""}${gaps ? ` ${gapsText()}` : ""}` +
     `${dataset.classProblem ? ` ${dataset.classProblem}` : ""}` +
     `${byFileName.length ? ` ${byFileName.length} matched ${byFileName.length > 1 ? "their rows" : "its row"} by file name.` : ""}` +
     `${ignored.length ? ` ${ignored.length} row${ignored.length > 1 ? "s" : ""} of ${plan.table} had no spectrum and ${ignored.length > 1 ? "were" : "was"} ignored (${ignored.slice(0, 5).join(", ")}${ignored.length > 5 ? ", …" : ""}).` : ""}` +
@@ -6811,7 +6843,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null) {
  * browsing) the page simply works online only.
  */
 /** The service worker protocol (sw.js PROTOCOL) whose copy holds every file of this version. */
-const OFFLINE_PROTOCOL = 18;
+const OFFLINE_PROTOCOL = 19;
 
 async function registerOffline() {
   const status = $("offline-status");
@@ -7003,7 +7035,7 @@ function splitStudy(base, split, meta = {}) {
       ...base.info,
       key,
       // The record's name, so storage warnings (of any build) tell it from the file's.
-      recordName: `${base.info.name}, split chosen in the page (${SPLIT_NAMES[split.method]}, ${testIds.length} test)`,
+      recordName: `${base.info.recordName ?? base.info.name}, split chosen in the page (${SPLIT_NAMES[split.method]}, ${testIds.length} test)`,
       split: { ...split, key, baseKey: base.info.key, appliedAt: meta.at ?? null, testSeen: meta.testSeen === true, chosenAgain: meta.chosenAgain === true, previewed: meta.previewed ?? 0, file: meta.file ?? null, base },
     },
   };

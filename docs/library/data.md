@@ -286,7 +286,7 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Stage: data
 - Purpose: Reads one row per sample with wavelengths as column names, and keeps other columns with their samples when you ask for them.
 - Use it when: Your spectra are in one table: a row for each spectrum, the wavelengths as column names, and a column with the reference value. Add a column "role" with calibration or test, and "batch" when samples belong together. This is the shortest way into the page.
-- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: leave one in the table, or choose it in a script with response. Workbooks: save the sheet as CSV first. Each id may occur once.
+- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names it with response; one model takes one. Workbooks: save the sheet as CSV first. Each id may occur once.
 - Also called: import, open, file, csv, excel, text, own data, metadata, column, temperature, operator
 - Needs: files
 - On the page: spectra-open
@@ -298,7 +298,7 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Join a reference table
 - Stage: data
 - Purpose: Adds responses, roles, batches, classes and other columns to spectra by id.
-- Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and one column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra.
+- Use it when: The spectra come from the instrument and the reference values from the laboratory. The table has an id column and a column of reference values; "role" and "batch" are optional. In the page, pick the table together with the spectra; with more columns, it asks what each one is. In a script, name them with response, group and samples, or leave some out with ignore.
 - Not when: The ids of the two do not match exactly: "s1" is not "S1". A spectrum without a row stops everything. A row without a spectrum is left out, and the page says so: check that number, for it can be a measurement you forgot to open. Repeat scans of a sample need a row each and one batch.
 - Also called: lab values, reference, merge, metadata, column
 - Needs: files

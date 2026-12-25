@@ -133,6 +133,7 @@ const SHORT = {
     "files.map((file) => file.name)": "at most two files",
   },
   "batch-card.js": { "apply: given": "a method of the page, not Function.apply", children: "the parts of the card, as written there", marks: "the marks of a pattern" },
+  "columns-card.js": { children: "the parts of the list, as written there", "column.uses.map((use) => new Option(USES[use], use))": "at most six uses of a column" },
   "classify.js": { items: "a key per class", "withBatches(header, rows)": "a header and its rows: two lists" },
   "contract.js": { "steps.map((s) => order.indexOf(s[key]))": "the steps of a pipeline", of: "the arguments of a rule" },
   "curation.js": {

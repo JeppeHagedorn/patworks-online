@@ -253,16 +253,27 @@ function checkAxis(axis, names) {
   }
 }
 
+/**
+ * The column of `columns` that is called `name`: by its whole header where one is headed so, else as `named` says (by the name without
+ * the unit). Of "Moisture (%)" and "Moisture", the second is the one called "Moisture", wherever it stands.
+ */
+const calledSo = (columns, header, named, name) => columns.find((j) => header[j] === name) ?? columns.find((j) => named(j, name));
+
 /** 0, 1, 2, ... or 1, 2, 3, ...: row numbers, not a measured quantity. */
 const isCounter = (values) => values.length > 2 && values.every((v, i) => v === i + values[0]) && (values[0] === 0 || values[0] === 1);
 
-function readRows(rows, delimiter, options) {
-  const header = rows[0].cells.map((h) => h.trim());
-  // Columns named in { ignore } are left out before anything is decided, whatever they hold.
+/** The headers in { ignore }: their columns are left out before anything is decided, whatever they hold. */
+function ignoredHeaders(options, header) {
   const ignore = options.ignore ?? [];
   if (!Array.isArray(ignore) || ignore.some((name) => typeof name !== "string")) throw new CsvError("INVALID_OPTION", "ignore must be a list of column headers.");
   const absent = ignore.find((name) => !header.some((h) => h === name && !looksNumeric(h)));
   if (absent !== undefined) throw new CsvError("UNKNOWN_COLUMN", `No column beside the spectrum is called "${absent}".`);
+  return ignore;
+}
+
+function readRows(rows, delimiter, options) {
+  const header = rows[0].cells.map((h) => h.trim());
+  const ignore = ignoredHeaders(options, header);
   const axisColumns = [];
   let otherColumns = [];
   let ignored = 0;
@@ -289,10 +300,10 @@ function readRows(rows, delimiter, options) {
   const roleColumn = otherColumns.find((j) => lower(j) === "role");
   const unnamed = otherColumns.filter((j) => header[j] === "");
   // A column named as the class column is that, whatever its name.
-  const explicitClass = options.classes !== undefined ? otherColumns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.classes)) : undefined;
+  const explicitClass = options.classes !== undefined ? calledSo(otherColumns.filter((j) => j !== idColumn && j !== roleColumn), header, named, options.classes) : undefined;
   if (options.classes !== undefined && explicitClass === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.classes}".`);
   // A column named as the response is the response, whatever its name.
-  const explicitResponse = options.response !== undefined ? otherColumns.find((j) => j !== idColumn && j !== roleColumn && j !== explicitClass && named(j, options.response)) : undefined;
+  const explicitResponse = options.response !== undefined ? calledSo(otherColumns.filter((j) => j !== idColumn && j !== roleColumn && j !== explicitClass), header, named, options.response) : undefined;
   if (options.response !== undefined && explicitResponse === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
   // Group columns (batch, run, lot, group): never a response. With several,
   // name the one that defines the groups.
@@ -523,6 +534,9 @@ const ORDER_NAMES = /^(time|timestamp|time stamp|date|datetime|date time|order|s
 /** Is a column headed so named as an order (time, date, order, ...; a unit may follow)? */
 export const isOrderName = (header) => ORDER_NAMES.test(nameAndUnit(header).name);
 
+/** Is a cell a missing entry (empty, NA, NaN, N/A)? */
+export const isMissing = (cell) => MISSING.test(cell.trim());
+
 /** What the cells of a column hold: "number" (or missing), "counter" (1, 2, 3, ... or 0, 1, 2, ...), "empty", "text", or "mixed" (some numbers, some text). */
 function cellsKind(cells, delimiter) {
   const parse = numberParser(delimiter !== "," && cells.some((c) => COMMA_DECIMAL.test(c.trim())) ? "," : ".");
@@ -532,19 +546,29 @@ function cellsKind(cells, delimiter) {
   return values.some((v) => v !== undefined && !Number.isNaN(v)) ? "mixed" : "text";
 }
 
-/** Rows of cells and every named column that is not the spectrum, the id or the role. */
-function sideColumns(text, delimiter = detectDelimiter(text)) {
+/** Rows of cells and every named column that is not the spectrum, the id or the role; of a reference table with `table`. */
+function sideColumns(text, { delimiter = detectDelimiter(text), table = false } = {}) {
   const rows = splitCsv(text, delimiter);
   const header = (rows[0]?.cells ?? []).map((h) => h.trim());
-  const id = header.findIndex((h) => ID_NAMES.has(h.toLowerCase()));
+  const id = header.findIndex((h) => (table ? REFERENCE_ID_NAMES : ID_NAMES).has(h.toLowerCase()));
   const role = header.findIndex((h) => h.toLowerCase() === "role");
   const columns = header.flatMap((name, j) => {
-    if (name === "" || looksNumeric(name) || j === id || j === role) return [];
+    if (name === "" || (looksNumeric(name) && !table) || j === id || j === role) return [];
     const lower = name.toLowerCase();
     return [{ index: j, header: name, use: GROUP_NAMES.has(lower) ? "group" : CLASS_NAMES.has(lower) ? "class" : "other", ordering: isOrderName(name) }];
   });
-  return { rows, delimiter, columns };
+  return { rows, delimiter, columns, id, role };
 }
+/** How many such columns the header line names. */
+export function countSideColumns(text, table) {
+  try {
+    return sideColumns(text.slice(0, text.search(/\r|\n|$/)), { table }).columns.length;
+  } catch {
+    return 0; // (a header over several lines)
+  }
+}
+/** The role that a cell of the role column names, "" for none. */
+const roleOf = (cell) => ROLES.get(cell.trim().toLowerCase()) ?? "";
 
 /**
  * The columns of a spectra file (one row per spectrum) beside its spectrum,
@@ -556,6 +580,17 @@ export function fileColumns(text) {
   const { rows, delimiter, columns } = sideColumns(text);
   const body = rows.slice(1);
   return columns.map(({ index, ...column }) => ({ ...column, values: cellsKind(body.map(({ cells }) => cells[index] ?? ""), delimiter) }));
+}
+/** The same of a spectra file or, with `table`, a reference table; each with its `cells`, and the `ids` and `roles` ("" where there is none) of the rows. */
+export function columnsToChoose(text, table) {
+  const { rows, delimiter, columns, id, role } = sideColumns(text, { table });
+  const body = rows.slice(1);
+  const column = (j) => body.map(({ cells }) => (cells[j] ?? "").trim());
+  return {
+    ids: id < 0 ? body.map((_, i) => `R${i + 1}`) : column(id),
+    roles: role < 0 ? body.map(() => "") : column(role).map(roleOf),
+    columns: columns.map(({ index, ...one }) => ({ ...one, cells: column(index), values: cellsKind(column(index), delimiter) })),
+  };
 }
 
 // An ISO 8601 date, or date and time, with seconds, decimals and a zone optional.
@@ -756,7 +791,8 @@ const REFERENCE_ID_NAMES = new Set([...ID_NAMES, "file", "filename", "file name"
 
 /**
  * Parse a reference table. options: { name (for messages), response,
- * classes, group, samples, delimiter }. Returns { ids, y, roles (or null), groups (or null),
+ * classes, group, ignore (headers of columns not to read), samples,
+ * delimiter }. Returns { ids, y, roles (or null), groups (or null),
  * groupName, responseName, responseUnit, lines, delimiter, decimalMark },
  * and with a class column classes (or null), className and classProblem;
  * with { samples } the columns kept (samples, notes), as for a spectra file.
@@ -767,7 +803,8 @@ export function readReferenceTable(text, options = {}) {
   if (rows.length < 2) throw new CsvError("INVALID_CSV", "A reference table needs a header row and at least one more row.");
   const header = rows[0].cells.map((h) => h.trim());
   const lower = header.map((h) => h.toLowerCase());
-  let columns = header.map((_, j) => j).filter((j) => header[j] !== "");
+  const ignore = ignoredHeaders(options, header);
+  let columns = header.map((_, j) => j).filter((j) => header[j] !== "" && !ignore.includes(header[j]));
   const quoteList = (list) => list.slice(0, 5).map((j) => `"${header[j]}"`).join(", ") + (list.length > 5 ? `, and ${list.length - 5} more` : "");
   // A spectra file (numbers as headers) is not a reference table.
   const numbered = columns.filter((j) => looksNumeric(header[j]));
@@ -792,15 +829,15 @@ export function readReferenceTable(text, options = {}) {
   if (roleColumns.length > 1) throw new CsvError("INVALID_CSV", "The table has more than one role column.");
   const roleColumn = roleColumns[0];
   checkBoth(options);
-  const explicitClass = options.classes !== undefined ? columns.find((j) => j !== idColumn && j !== roleColumn && named(j, options.classes)) : undefined;
+  const explicitClass = options.classes !== undefined ? calledSo(columns.filter((j) => j !== idColumn && j !== roleColumn), header, named, options.classes) : undefined;
   if (options.classes !== undefined && explicitClass === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.classes}".`);
   const free = columns.filter((j) => j !== idColumn && j !== roleColumn && j !== explicitClass);
-  const explicitResponse = options.response !== undefined ? free.find((j) => named(j, options.response)) : undefined;
+  const explicitResponse = options.response !== undefined ? calledSo(free, header, named, options.response) : undefined;
   if (options.response !== undefined && explicitResponse === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.response}".`);
   let groupColumn;
   const groupCandidates = free.filter((j) => GROUP_NAMES.has(lower[j]) && j !== explicitResponse);
   if (options.group !== undefined) {
-    groupColumn = free.find((j) => j !== explicitResponse && named(j, options.group));
+    groupColumn = calledSo(free.filter((j) => j !== explicitResponse), header, named, options.group);
     if (groupColumn === undefined) throw new CsvError("UNKNOWN_COLUMN", `No column is called "${options.group}".`);
   } else if (groupCandidates.length > 1) {
     throw new CsvError("AMBIGUOUS_GROUP", `Several columns could define the groups (${quoteList(groupCandidates)}); keep one, or name it with { group: "..." }.`, { columns: groupCandidates.map((j) => header[j]) });

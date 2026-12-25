@@ -50,6 +50,14 @@ export async function applySplitCard(page, { blind }) {
   await idle(page);
 }
 
+/** Answer "What are these columns?": `uses`: { header: "reference", "batches", "classes", "sample", "other" or "out" }, the others as proposed; null: Cancel. */
+export async function chooseColumns(page, uses = {}) {
+  await page.waitForSelector("#columns-dialog[open]", { timeout: 30000 });
+  if (uses === null) return page.click("#columns-cancel");
+  for (const [header, use] of Object.entries(uses)) await page.selectOption(`#columns-dialog select[data-column=${JSON.stringify(header)}]`, use);
+  await page.click("#columns-open");
+}
+
 /** One checksum over a set's records (index.json: the files with their commits and SHA-256, and the studies), whatever their order. */
 export const setDigest = ({ files, studies }) => createHash("sha256").update(JSON.stringify([files.map((f) => JSON.stringify(f)).sort(), Object.entries(studies).sort()])).digest("hex");
 

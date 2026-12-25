@@ -4851,7 +4851,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   one candidate response column, name it: `fromCSV(text, { response: "glucose" })`;
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
   likely sample number. `{ ignore: ["Time", "Temp"] }` leaves columns out by
-  their headers, whatever they hold.
+  their headers, whatever they hold. Of `Moisture (%)` and `Moisture`, the
+  name `Moisture` means the second, wherever it stands.
   `{ samples: ["Time", "Temp"] }` keeps them instead, with their rows (see
   *Information about the samples*).
 - A class column (for [PLS-DA](#classification-pls-da)) gives
@@ -4948,6 +4949,49 @@ mode and the script are kept per file (by its SHA-256), and a saved analysis
 names the file it was made from and is refused in another study. *Back to
 beer* returns to the bundled study.
 
+### Files with several columns
+
+Where the readers cannot tell which column holds the reference values or the
+batches, *Open spectra…* asks *What are these columns?*, for a CSV file and for
+the reference table of instrument files. Every column beside the spectra (or
+beside the id and the role of a table) has a line with its name, what it holds,
+up to three examples from the calibration rows, and a list of uses:
+
+| Use | Proposed for |
+| --- | --- |
+| Reference values | a column of numbers, when it is the only one that its header does not explain |
+| Batches | the first column headed `group`, `batch`, `run` or `lot` without a missing entry; without one, `BatchID` and the like |
+| Classes | the first column headed `class`, `classe`, `category` or `label` |
+| Sample information | text and times, columns that count the rows, and headers with temperature, time, date, replicate, order, operator, site or instrument |
+| Other reference values | every other column of numbers |
+| Leave out | a column without an entry |
+
+Of several columns that could be the reference values the page takes none:
+*Open* waits until one is chosen, or a column of classes. A choice that cannot
+be used (a sample without a batch, a missing reference value) is said there, and
+another can be made. With more than 60 columns the file is refused, as before
+there was this list. *Columns…*, beside the name of the study, shows the list
+again; another choice opens the file again. The generated code names the columns
+(`fromCSV(text, { response: "Moisture (%)", samples: ["Time"] })`), as few as
+make the reader read the file so. *Other reference values* are kept in the choice
+and are not used yet; the code never reads them.
+
+**A study for each choice of reference values and classes.** The same file with
+Protein instead of Moisture as the reference is another study, with its own logs
+and blind mode; other batches or sample information are the same study. Files that
+an earlier version opened, also with its question about the batches, find
+their logs again. A saved analysis says what was chosen (`read`) and opens only
+where the same columns are the reference values and classes; the refusal says which
+to choose. The Monitoring view does not take such a file yet.
+
+**Hidden test results stay hidden.** While the test set of a file is hidden, it is
+hidden with every choice of columns, and the log of the study says so. A column
+that is the reference values or classes of a hidden study, that was given as
+*Other reference values*, or that is a column of numbers left out, cannot then be
+made batches or sample information, which the page shows; the list shows no numbers
+at all. What a column of text says of the results the page cannot know: put it
+under *Classes*, or leave it out.
+
 ### Spectra with gaps
 
 A gap is a point of a spectrum without a value (an empty cell, `NaN`, the
@@ -5024,7 +5068,10 @@ files together:
   in `error.details.ids`); rows without a spectrum are ignored and listed in
   `dataset.source.references.ignored` (spectra matched by file name in
   `byFileName`). `{ response: "…" }` names the response column when there
-  are several; `{ group: "…" }` the group column.
+  are several; `{ group: "…" }` the group column, `{ classes: "…" }` the
+  classes; `{ ignore: ["…"] }` leaves columns out and `{ samples: ["…"] }`
+  keeps them with the spectra, as for `fromCSV`. A column headed exactly as
+  named is taken before one that is so called but for its unit.
 - `pw.datasets.stack([a, b, …], { name })` puts the rows of datasets on one
   axis together, e.g. JCAMP-DX and SPC spectra of one instrument:
   `AXIS_MISMATCH` unless the axes are identical in every value and in unit
@@ -5186,13 +5233,14 @@ works on them as on a CSV file: its own ids, the response and unit from the
 table's header, the axis and its unit from the files (*Window (nm)*,
 *Window (cm^-1)*), groups from the table.
 
-The page takes no reader options. OPUS files are read as `fromOPUS` reads
+The page takes no other reader options. OPUS files are read as `fromOPUS` reads
 them without options: the block PATworks' priority picks (absorbance over
 single channels, a processed block over the original), which must be the
 same in every file; the line under the buttons names it. MRSpectra files are
 read as `fromMRSpectra` reads them: a point that is not finite in some
 spectrum is left out of every spectrum, and the line says how many were.
-The other readers keep every point, so with a JCAMP-DX, SPC or OPUS file
+What the columns of the table are can be chosen (see *Files with several
+columns*). The other readers keep every point, so with a JCAMP-DX, SPC or OPUS file
 such a gap puts the MRSpectra spectra off the others' axis. When the gap is
 the only difference (with those points, the MRSpectra axis equals every
 other format's in every value and in unit), the refusal says so and what to
@@ -5229,8 +5277,8 @@ up to five named). It refuses, changing nothing:
   cell;
 - more than one table, a file of another kind or two files of one name;
 - a file a reader refuses, or a table that breaks the format, with the
-  error code and message (`AMBIGUOUS_RESPONSE: refs.csv: Several columns
-  could be the response …`);
+  error code and message (`AMBIGUOUS_RESPONSE: count.csv: The column "Nr"
+  counts the rows …`);
 - as for CSV: missing values, fewer than 6 calibration rows, fewer than 10
   points per spectrum;
 - files over 32 MB, more than 64 MB in all, or more than a reader takes
@@ -5247,8 +5295,9 @@ script cell decodes text (UTF-8, else Windows-1252; bytes, and so the
 reader's ISO-8859-1 rule, only for a file that is not UTF-8 and holds a NUL
 byte), not by the reader's byte rule; the two differ only for non-ASCII
 characters in titles and headers. Problems with the table are worded for
-the page (keep one group column, keep one column of reference values; a
-spectra CSV picked as the table is to be opened on its own). The study is keyed by the SHA-256 of a `sha256sum`-style listing
+the page (a spectra CSV picked as the table is to be opened on its own), and
+several columns that could be the reference values or the batches are asked
+about (see *Files with several columns*). The study is keyed by the SHA-256 of a `sha256sum`-style listing
 (`<sha256 of the file>  <name>`, one line per file, the files sorted by
 name, the table included): the same files in any order are the same study,
 a changed byte or a renamed file another. As for a CSV file, blind mode and
@@ -6097,7 +6146,7 @@ stale and pending marking (also after a fit that fails), the window buttons' lab
 A file with a column headed `batch`, `lot`, `run` or `group` opens with the
 *Batches* controls. Where the reader cannot tell which column holds the
 batches (several such columns, or a `BatchID` beside the reference values),
-the page asks, and reads the file again with that column. Beer has none of
+the page asks what the columns are (*Files with several columns*). Beer has none of
 this. An opened file without batches has the same numbers and saved file as
 before, and one button, *Set batches…*.
 
@@ -7359,10 +7408,11 @@ The file (`"schema": "patworks.analysis"`):
 | Field | |
 | --- | --- |
 | `version` | 1, or 2 when the file carries any curation: samples or variables excluded, a curation log entry, or a blind-mode entry about curation; 3 when the model is PCR or the chain has a step a page before the preprocessing card cannot fit (a baseline, EMSC, RNV, smoothing, an SG order other than 2, Norris–Williams, a scaling), whether curated or not; 4 when the model is PLS-DA, or when the chain has a step the first card did not have (a spike filter, the linear baseline, a band, peak, vector or range normalisation, Whittaker, the moving mean), or the calibration/test split was chosen in the page (`split`), or the van der Voet rule chose the count, or the study has batches (`batches`), or gaps were filled at opening (`gaps`), or the steps are those of a recipe (`recipe`). A page that does not know curation refuses a version 2 file, a page that does not know the card or PCR a version 3 file, and a page with the first card a version 4 file ("not a saved analysis of a version this page reads"), instead of fitting another model or dropping the log (given the same file as version 3, that page would ignore the chain as invalid and fit its own). This page reads all four. A file of a later format than 4 gets a sentence of its own ("was saved by a newer version of this page (format 5). Open it with the page online, so that it updates"), here and in the Monitoring view. |
-| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"filled-gaps"` spectra whose gaps were filled at opening (`gaps`), `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; `settings.model` is then `pls`, `pcr`, `plsda` or the step of the recipe's model, `simca` for one; a file with one and not the other is refused), `"classes"` PLS-DA or another classifier of a recipe, and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
+| `requires` | From version 4 on: the features beyond version 3 the file needs, so that versions need not be numbered per feature. `"later-preprocessing"` names the steps of version 4, `"split"` a split chosen in the page, `"van-der-voet"` a count chosen by the van der Voet rule (`lv` is `vandervoet`), `"batches"` a study with batches, `"filled-gaps"` spectra whose gaps were filled at opening (`gaps`), `"column-choice"` columns that the person chose (`read`), `"recipe"` the steps of a recipe the controls cannot show (`settings.preprocess` is `recipe`, and `settings.recipe` holds `name`, `steps` and `model`; `settings.model` is then `pls`, `pcr`, `plsda` or the step of the recipe's model, `simca` for one; a file with one and not the other is refused), `"classes"` PLS-DA or another classifier of a recipe, and its class definition (a version 4 file without `"classes"` is a regression analysis; one whose settings use PLS-DA or classes without listing it is refused, as is one whose classes this page cannot use, and a file of version 1 to 3 with PLS-DA or classes) (a file whose `split` and `requires` disagree is refused). A page opens a version 4 (or later) file only when it knows every name; otherwise it says which it lacks ("needs a newer version of this page"), and a file of version 4 without the list is refused too. From version 4 on, a `model` or `preprocess` a page cannot read also refuses the file, rather than being ignored as invalid: an earlier build (an offline copy, say) must not fit another model in its place. |
 | `split` | From version 4, with `split` in `requires`: `method` (`kennard-stone`, `duplex`), `space` (`file`, `model`, `scores`), `count` (rows selected for calibration), `testIds` (in the file's order), `notCandidates` (the excluded rows left out), `scale`, and for `model` and `scores` the `preprocess` token, `from`, `to` and kept `ranges`, for `scores` `components` and `solver`; then `key`, `appliedAt`, `afterTestResultsSeen`, `chosenAgain`, `previewed` and `byOpening`. It opens only on that split (see *In the page: choosing the split*); a file of version 1–3 with one is refused. |
 | `batches` | From version 4, with `batches` in `requires`; only for a study with batches. `source` (`kind`: `column`, or `none` when the person set them aside; and the `column`), `readOptions` (`{ group }` when the person named the column), `name`, `labels` (the batch of every sample, by id), `whole` (the folds keep batches whole), `unit` (`batch`, `row`, `mean`), `reason` (why the folds split batches, or null), `split` (how many they split) and `scores.rmsecv` in the three units. The `settings` hold the design (`cvMethod`, `folds`, `seed`) and `results.foldIds` its folds; `results.rmsecv` and `results.statistics` give every row the same weight. |
 | `gaps` | From version 4, with `filled-gaps` in `requires`: `filled` (`interpolate`), `count` (points filled), `spectra` (how many had one), `longest` (points in a row) and `ends` (points left out at both ends of the axis, `[0, 2]`). The gaps are filled again when the spectra are opened; a file with another `count`, `spectra` or `ends` is refused, as is one without `gaps` for spectra that were filled. |
+| `read` | From version 4, with `column-choice` in `requires`: what the columns of the file (or of its table) are, by their headers. `response`, `group` and `classes` (null for none), `samples`, `other` and `leftOut` (lists). Written when the reference values or classes had to be named, or a column is kept; not when only the batches were (`batches.readOptions`). It opens only where `response` and `classes` are the same; a file without it only on the study that the page opens without a choice. |
 | `settings` | `preprocess` (the chain's token), `model` (`pls`, `pcr` or `plsda`; a file without it is PLS), `classes` (with `plsda` only: `column` or `cut:a,b,…`), `from`, `to`, `cvMethod`, `folds`, `seed`, `lv`, `lvKept` (only as `true`: the number in `lv` came from the blind-mode log, not chosen by hand; older pages ignore it), `numComponents`, `pcX`, `pcY`, `view`, `showTest`; and `excluded` (`[{ id, reason, at }]`, calibration rows left out, in calibration order) and `excludedRanges` (`[[low, high], …]` in axis units, inclusive). |
 | `curation.log` | `[{ at, seq, action, id or range, reason, testSeen, file?, mac, imported? }]`, `action` one of `excluded`, `restored`, `variables excluded`, `variables restored` (and, in a split's log, `split applied` and `split left` with `split` and `to`); `file` when the change was made by opening that file; `mac` the signature of the browser that recorded it; `imported` (with `conflict`, `ahead`) on entries copied from another file. Blind-mode entries (`blind.exposures`) carry `seq`, `mac` and the same provenance fields. |
 | `results` | `rmsecv`, `foldIds` and `outOfFoldPredictions` of the calibration rows in the model; with exclusions `excludedIds` and `excludedPredictions` (as new samples); `testPredictions`; `rmsep`, `biasTest`, `r2Test` unless blind; `statistics` (n, RMSE, bias, SEP, R², reference SD and RPD of `calibration`, `crossValidation` and, unless blind, `test`; an infinite RPD, of a zero error, is null). PLS-DA: `balancedAccuracyCv`, `accuracyCv`, `foldIds`, `outOfFoldClasses`, with exclusions `excludedIds` and `excludedClasses` (null: none), `testClasses` (predicted), and unless blind `testAccuracy`, `testBalancedAccuracy`, `testMcc`; opening compares every class. |
@@ -7665,6 +7715,8 @@ NODE_PATH=$(npm root -g) node tools/check_page_reopen.mjs
 NODE_PATH=$(npm root -g) node tools/check_saved_analyses.mjs
 NODE_PATH=$(npm root -g) node tools/check_gaps_page.mjs
 NODE_PATH=$(npm root -g) node tools/check_gaps_page.mjs --view=stages
+NODE_PATH=$(npm root -g) node tools/check_columns_page.mjs
+NODE_PATH=$(npm root -g) node tools/check_columns_page.mjs --view=stages
 ```
 
 ```bash
@@ -8057,6 +8109,16 @@ node tools/check_glucose.mjs
   study fit the window and name the card they send to, in stages with its stage;
   and neither who fills the gaps nor a limit that a model does not have moves a
   control when the result comes.
+- `tools/check_columns_page.mjs` opens files with several columns: what the
+  list proposes and refuses, where it stands at 1024 x 768 and 768 x 1024 (also
+  with `--view=stages`), that the study has the numbers of the same file without
+  the other columns, its code, the key and the log of each choice, the studies
+  of earlier versions, instrument files with a table and a gap, saved files (also
+  given to the page before the list), use without the network, and a list that
+  cannot load. The test results of a hidden set are marked, and looked for in the
+  page, its storage, the code and the saved file with every choice of columns.
+  That the page takes a file for what the readers take it for, `check_samples.mjs`
+  tests on 1500 tables drawn at random.
 - `tools/check_saved_analyses.mjs` opens the frozen saved analyses in
   `tools/fixtures/saved` (62 files of versions 1 to 4, blind and not, each
   written by the page of the commit that its `index.json` names) and finds

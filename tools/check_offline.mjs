@@ -147,7 +147,7 @@ const RUNS = 400;
 const now = files.get("sw.js");
 const at17 = execFileSync("git", ["show", "563156d:web/sw.js"], { cwd: root, encoding: "utf8" });
 const old = (tag) => siteOf(tag, { sw: at17, protocol: 17 });
-const mine = (tag, { sw = now, protocol = 18, more = [], stamp = stampedBuild } = {}) => siteOf(tag, { sw: stampedWorker(sw, Boolean(stamp)), protocol, more, stamp });
+const mine = (tag, { sw = now, protocol = 19, more = [], stamp = stampedBuild } = {}) => siteOf(tag, { sw: stampedWorker(sw, Boolean(stamp)), protocol, more, stamp });
 /** The faults of `runs` orders, each once; those of the worker of 17 (which cannot be changed) only if asked for. */
 async function orders(versions, options = {}, { earlier = false, runs = RUNS } = {}) {
   const found = new Set();
