@@ -298,6 +298,19 @@ export function attachSamples(host) {
 
   let drawn = "null"; // what might be shown at the last drawing
   function update() {
+    try {
+      draw();
+    } catch (error) {
+      // A fault here takes nothing else of the page with it, and leaves no table or legend of before, whose results can be hidden by now.
+      for (const node of [table, ...legends]) node.replaceChildren();
+      label.hidden = true;
+      said.textContent = `The table of the samples could not be drawn: ${error?.message ?? error}.`;
+      setTimeout(() => {
+        throw error;
+      });
+    }
+  }
+  function draw() {
     const what = now();
     if (stateOf(what) !== drawn) {
       drawn = stateOf(what);

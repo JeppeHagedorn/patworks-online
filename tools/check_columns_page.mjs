@@ -157,7 +157,7 @@ section("the list of the columns", async () => {
     check("... so the file cannot be opened yet, and why", [shown.open, shown.said], [false, "Choose which column holds the reference values."]);
     check("... the kinds, with examples of the calibration rows", ["Protein (%)", "Operator", "Time", "Remark"].map((name) => shown.lines[name].about), [`numbers: ${[0, 1, 2].map(protein).join(", ")}`, "text: Bo, Ida", "times: 2026-01-01 08:30, 2026-01-02 08:30, 2026-01-03 08:30", "no entries"]);
     check("... and no test result", (await page.textContent("#columns-dialog")).includes(MARK), false);
-    check("... text cannot be the reference values", shown.lines.Operator.uses, ["batches", "classes", "sample", "out"]);
+    check("... text cannot be the reference values", shown.lines.Operator.uses, ["batches", "classes", "sample", "other", "out"]);
     const places = () => page.evaluate(() => {
       const box = (element) => (({ top, bottom, left, right, width: w, height: h }) => ({ top, bottom, left, right, w, h }))(element.getBoundingClientRect());
       const dialog = box(document.getElementById("columns-dialog"));
@@ -589,7 +589,7 @@ section("hidden test results stay hidden", async () => {
   check("with other classes, picked again: hidden", await study(page).then(({ key, hidden }) => [key, hidden]), [readKey(FILE, "Moisture (%)", "Operator"), true]);
   await page.click("#columns-change");
   await page.waitForSelector("#columns-dialog[open]");
-  check("... a column left out meanwhile is still kept from being shown, and so are the classes of a hidden study", [(await list(page)).lines["Protein (%)"].uses, (await list(page)).lines.Operator.uses], [["reference", "other", "out"], ["classes", "out"]]);
+  check("... a column left out meanwhile is still kept from being shown, and so are the classes of a hidden study", [(await list(page)).lines["Protein (%)"].uses, (await list(page)).lines.Operator.uses], [["reference", "other", "out"], ["classes", "other", "out"]]);
   await page.click("#columns-cancel");
   await settled(page);
   await again(page, { Operator: "out", "Protein (%)": "reference" });
@@ -853,7 +853,7 @@ section("a split chosen in the page, hidden with other columns", async () => {
     check("... stored under its own key", await page.evaluate((key) => JSON.parse(localStorage.getItem(`patworks-online:${key}:logs:v4`)).curation.length, classed.key), 1);
     await page.reload();
     await idle(page);
-    await open(page, asCsv(content, "own.csv"), { Moisture: "other", Protein: "reference", Site: "out" });
+    await open(page, asCsv(content, "own.csv"), { Moisture: "other", Protein: "reference", Site: "other" });
     const other = await study(page);
     check("... with the other reference, after a reload: the same", [other.key, other.hidden, await seen()], [`${readKey(keyOf(content), "Protein")}~split-${digest}`, true, []]);
     // It cannot be changed here while it is hidden there.
@@ -908,6 +908,67 @@ section("a split chosen in the page, hidden with other columns", async () => {
   await again(page, { "Protein (%)": "reference" });
   check("a split that is not hidden stays with its columns", await study(page).then(({ key, hidden }) => [key, hidden]), [readKey(FILE, "Protein (%)"), false]);
   await open_.close();
+});
+
+section("results written with text, and classes with a gap", async () => {
+  // One entry below the limit of detection: numbers and text, which hold test results all the same.
+  const low = (i) => (i === 4 ? "<0.1" : protein(i));
+  const LOW = file({ "Moisture (%)": moisture, "Protein (%)": low, Verdict: (i) => ["pass", "fail"][i % 2], Note: (i) => (i % 9 ? "" : "wet"), Tag: (i) => (i % 9 ? `00${i % 5}` : "none") });
+  const context = await newContext();
+  const page = await go(context);
+  await page.setInputFiles("#spectra-open", asCsv(LOW, "low.csv"));
+  await page.waitForSelector("#columns-dialog[open]");
+  const shown = await list(page);
+  check('results with one "<0.1": proposed as other reference values; text and codes are not', uses(shown), { "Moisture (%)": "reference", "Protein (%)": "other", Verdict: "sample", Note: "sample", Tag: "sample" });
+  check("... and results given as text can be named so, as the list asks", ["Protein (%)", "Verdict"].map((name) => shown.lines[name].uses), Array(2).fill(["batches", "classes", "sample", "other", "out"]));
+  await page.selectOption('[data-column="Verdict"]', "other");
+  await proceed(page);
+  await samples(page);
+  await page.check("#blind");
+  await idle(page);
+  const table = await samples(page);
+  const held = (header) => table.lines.filter((line) => line[table.headers.indexOf(header)] === "hidden (blind)").length;
+  check("... hidden with the test set, in the table and everywhere", [held("Protein (%)"), held("Verdict"), held("Note"), (await allOf(page)).includes(MARK)], [8, 8, 0, false]);
+  await page.click("#columns-change");
+  await page.waitForSelector("#columns-dialog[open]");
+  const later = await list(page);
+  check("... then neither can be shown under another use, but classes that repeat", ["Protein (%)", "Verdict"].map((name) => [later.lines[name].uses, later.lines[name].about.startsWith(`${name === "Verdict" ? "text" : "numbers and text"}: hidden (blind).`)]), [[["other", "out"], true], [["classes", "other", "out"], true]]);
+  await page.click("#columns-cancel");
+  await settled(page);
+  await context.close();
+
+  // A class column with one missing entry: no classes, and a note. As the first such file (the table loads then), and once it is there.
+  const GAP = file({ "Moisture (%)": moisture, "Protein (%)": protein, Class: (i) => (i === 5 ? "" : site(i)) });
+  for (const first of [true, false]) {
+    const fresh = await newContext();
+    const tab = await go(fresh);
+    if (!first) {
+      await open(tab, asCsv(WIDE, "wide.csv"), CHOICE);
+      await samples(tab);
+    }
+    const said = await open(tab, asCsv(GAP, "gap.csv"), { "Moisture (%)": "reference" });
+    check(`classes with a missing entry, ${first ? "the first file with columns" : "after another file"}: it opens, and says that they are none`, [/^Opened gap\.csv/.test(said), said.includes('The class column "Class" cannot be used: line 7 of column "Class" has no class label.'), /\d/.test((await study(tab)).rmsecv), (await tab.textContent("#code")).includes('"gap.csv"')], [true, true, true, true]);
+    const lines = await samples(tab);
+    check("... the table has the column, with its gap", cellsOf(lines, "Class"), rows.map((_, i) => (i === 5 ? "–" : site(i))));
+    check("... and Colour by, too", (await colours(tab)).choices, ["Moisture", "Protein (%)", "Class"]);
+    await colourBy(tab, "Class");
+    check("... coloured by it", (await colours(tab)).legends[0], "Class:AarhusOdenseVejleno entry");
+    await tab.check("#blind");
+    await idle(tab);
+    check("... hidden: no test result is left in the page", [(await allOf(tab)).includes(MARK), cellsOf(await samples(tab), "Class").filter((cell) => cell === "hidden (blind)").length], [false, 8]);
+    await fresh.close();
+  }
+  // A fault in the table takes nothing else with it, and leaves nothing of before.
+  const broken = await newContext();
+  await broken.route("**/samples-card.js", async (route) => route.fulfill({ response: await route.fetch(), body: (await (await route.fetch()).text()).replace("function drawTable() {", "function drawTable() {\n    if (globalThis.brokenTable) throw new Error('made up');") }));
+  const tab = await go(broken);
+  await open(tab, asCsv(WIDE, "wide.csv"), CHOICE);
+  await samples(tab);
+  await tab.evaluate(() => (globalThis.brokenTable = true));
+  const said = await again(tab, { "Protein (%)": "sample" });
+  check("a fault while the table is drawn: the file opens with its model and code, and no old table is left", [/^Opened wide\.csv/.test(said), (await tab.textContent("#code")).includes('samples: ["Protein (%)", '), await tab.evaluate(() => [document.querySelectorAll("#table-samples tr").length, document.getElementById("samples-said").textContent])], [true, true, [0, "The table of the samples could not be drawn: made up."]]);
+  errors.splice(0, errors.length, ...errors.filter((text) => text !== "made up")); // (thrown again for whoever looks at the console)
+  await broken.close();
 });
 
 section("batches whose column holds hidden results", async () => {

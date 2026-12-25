@@ -40,8 +40,23 @@ const isNumber = (column) => column.values === "number";
 /** Whether the readers can take a column as reference values: all its entries are numbers, or missing. */
 const holdsNumbers = (column) => isNumber(column) || column.values === "counter";
 
+const MEASURED = /^[<>≤≥≈~]?\s*[-+−]?\d+([.,]\d+)?(e[-+]?\d+)?\s*%?$/i;
+const written = new WeakMap();
+/**
+ * Whether a column with text in it holds measured results all the same, some of them written as "<0.1", "n.d." or "12 %": half its
+ * entries or more are a number, or a limit, and none is a code such as 007. It cannot be the reference; it can hold test results.
+ */
+function measured(column) {
+  if (column.values !== "mixed" && column.values !== "text") return false;
+  if (!written.has(column)) {
+    const cells = column.cells.filter((cell) => !isMissing(cell));
+    written.set(column, 2 * cells.filter((cell) => MEASURED.test(cell)).length >= cells.length && !cells.some((cell) => /^0\d/.test(cell)));
+  }
+  return written.get(column);
+}
+
 /** A column of numbers whose header does not say what it is: reference values, for all that the page can tell. */
-const unexplained = (column) => isNumber(column) && column.use === "other" && !column.ordering && !ABOUT.test(nameAndUnit(column.header).name);
+const unexplained = (column) => (isNumber(column) || measured(column)) && column.use === "other" && !column.ordering && !ABOUT.test(nameAndUnit(column.header).name);
 
 /**
  * The columns that the readers (csv.js, readRows and readReferenceTable) take
@@ -179,7 +194,7 @@ function guarded(file, columns, hiddenKeys) {
     const pair = base === file ? plainOf(file, columns) : pairOf(file, columns, base);
     for (const name of [pair?.response, pair?.classes]) if (name) guard.sure.add(name);
     if (pair?.classes) guard.labels.add(pair.classes);
-    for (const column of columns) if (!pair ? holdsNumbers(column) && column.use === "other" : !note && unexplained(column)) guard.unsure.add(column.header);
+    for (const column of columns) if (!pair ? (holdsNumbers(column) || measured(column)) && column.use === "other" : !note && unexplained(column)) guard.unsure.add(column.header);
   }
   return guard;
 }
@@ -192,12 +207,12 @@ function propose(columns, guard) {
   const full = (column) => !column.cells.some(isMissing);
   for (const column of columns) {
     const { values, header, cells } = column;
-    column.uses = twice(column) ? ["out"] : values === "empty" ? ["sample", "out"] : holdsNumbers(column) ? Object.keys(USES) : ["batches", "classes", "sample", "out"];
+    column.uses = twice(column) ? ["out"] : values === "empty" ? ["sample", "out"] : Object.keys(USES).filter((use) => use !== "reference" || holdsNumbers(column));
     column.guarded = guard.hidden && (guard.sure.has(header) || guard.unsure.has(header));
     // What it holds stays hidden as reference values and as classes. (A study from before this list may have its batches in it: those
-    // repeat, as measured values do not. The names of classes are shown: of a column of numbers only where they are classes already.)
+    // repeat, as measured values do not. The names of classes are shown: of results only where they are classes already.)
     const repeats = new Set(cells).size <= cells.length / 2;
-    const may = { reference: true, other: true, out: true, batches: !guard.sure.has(header) && repeats, classes: column.use === "class" || !holdsNumbers(column) || guard.labels.has(header) };
+    const may = { reference: true, other: true, out: true, batches: !guard.sure.has(header) && repeats, classes: column.use === "class" || (!holdsNumbers(column) && !measured(column) && repeats) || guard.labels.has(header) };
     if (column.guarded) column.uses = column.uses.filter((use) => may[use]);
     column.type = values === "empty" ? "no entries" : values === "mixed" ? "numbers and text" : { number: "numbers", time: "times", text: "text" }[sampleColumns([{ name: "x", cells }], null).samples[0].type];
   }
@@ -205,8 +220,9 @@ function propose(columns, guard) {
   const batches = first((column) => column.use === "group" && full(column)) ?? (columns.some(({ use }) => use === "group") ? undefined : first((column) => BATCH_LIKE.test(column.header) && full(column)));
   const classes = first((column) => column.use === "class");
   const open = columns.filter((column) => column !== batches && column !== classes && unexplained(column));
+  const numbers = open.filter(isNumber);
   for (const column of columns) {
-    const use = column === batches ? "batches" : column === classes ? "classes" : column.values === "empty" ? "out" : open.includes(column) ? (open.length === 1 ? "reference" : "other") : "sample";
+    const use = column === batches ? "batches" : column === classes ? "classes" : column.values === "empty" ? "out" : open.includes(column) ? (numbers.length === 1 && isNumber(column) ? "reference" : "other") : "sample";
     column.now = column.uses.includes(use) ? use : column.uses.includes("other") ? "other" : "out";
   }
 }
@@ -266,7 +282,7 @@ const OF_COLUMNS = new Set(["AMBIGUOUS_RESPONSE", "AMBIGUOUS_GROUP", "INVALID_NU
  * (and `where`, the table in it), its `text`, whether that is a `table`, the
  * file's own `key`; `read(options)`, a dataset; `check(dataset)`, why the page
  * cannot use it, or ""; `hiddenKeys()`, the studies of this file that hide
- * their test set; `hasRecord(key)`; and `now`, the choice on screen, for
+ * their test set; `testIds()`, the samples they hide; `hasRecord(key)`; and `now`, the choice on screen, for
  * "Columns…". Resolves to { cancelled }, { same }, { error } (the reader's, not
  * about columns), or { dataset, key, info, said, keep }; null when there are no
  * columns to choose from, or too many.
@@ -295,8 +311,9 @@ export async function chooseColumns(host) {
   ]);
 
   const examples = (column) => {
-    if (guard.hidden && (column.guarded || holdsNumbers(column))) return "hidden (blind)";
-    return [...new Set(column.cells.filter((cell, i) => roles[i] !== "test" && !isMissing(cell)))].slice(0, 3).map((cell) => (cell.length > 40 ? `${cell.slice(0, 40)}…` : cell)).join(", ");
+    if (guard.hidden && (column.guarded || holdsNumbers(column) || measured(column))) return "hidden (blind)";
+    const tests = new Set(guard.hidden ? host.testIds() : []); // (those of a split chosen in the page, too)
+    return [...new Set(column.cells.filter((cell, i) => roles[i] !== "test" && !tests.has(ids[i]) && !isMissing(cell)))].slice(0, 3).map((cell) => (cell.length > 40 ? `${cell.slice(0, 40)}…` : cell)).join(", ");
   };
   const tell = (words) => {
     const why = missing(columns, ids);
@@ -440,16 +457,19 @@ function columnsOf(host, columns, choice, options, dataset) {
   const rowOf = new Map(host.ids.map((id, row) => [id.normalize("NFC"), row]));
   const rows = ids.map((id) => rowOf.get(String(id).normalize("NFC")));
   const byId = rowOf.size === host.ids.length && !rows.includes(undefined);
-  const others = !choice.other.length
+  // (Classes with a missing entry are none for the readers: that column is read here, too.)
+  const gapped = choice.classes !== null && !classes;
+  const names = columns.map(({ header }) => header).filter((header) => choice.other.includes(header) || (gapped && header === choice.classes));
+  const others = !names.length
     ? []
     : byId
-      ? sampleColumns(choice.other.map((name) => ({ name, cells: rows.map((row) => columns.find(({ header }) => header === name).cells[row]) })), null).samples
-      : host.read({ ...options, samples: choice.other, ignore: [...choice.samples, ...choice.leftOut] }).samples.columns;
+      ? sampleColumns(names.map((name) => ({ name, cells: rows.map((row) => columns.find(({ header }) => header === name).cells[row]) })), null).samples
+      : host.read(optionsFor(columns, { ...choice, classes: gapped ? null : choice.classes, samples: names, other: [], leftOut: [...choice.samples, ...choice.leftOut] }, true)).samples.columns;
   const text = (values) => ({ type: "text", values });
   // (Both lists stand in the order of the file.)
-  const entries = new Map([...choice.samples.map((name, k) => [name, ["sample", samples.columns[k]]]), ...choice.other.map((name, k) => [name, ["other", others[k]]])]);
+  const entries = new Map([...choice.samples.map((name, k) => [name, ["sample", samples.columns[k]]]), ...names.map((name, k) => [name, ["other", others[k]]])]);
   if (choice.group !== null) entries.set(choice.group, ["batches", text(groups)]);
-  if (choice.classes !== null) entries.set(choice.classes, ["classes", text(classes)]);
+  if (choice.classes !== null) entries.set(choice.classes, ["classes", text(classes ?? ids.map((_, i) => (isNone(entries.get(choice.classes)[1].values[i]) ? null : entryLabel(entries.get(choice.classes)[1], i))))]);
   const all = columns.filter(({ header }) => entries.has(header)).map(({ header }) => ({ header, role: entries.get(header)[0], column: entries.get(header)[1] }));
 
   /** Every column of the file in use beside the reference values: { header, role, column, hidden }. `hidden`: it holds what is hidden of the rows for which isTest(id) is true. */

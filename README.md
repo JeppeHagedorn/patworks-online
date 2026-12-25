@@ -4985,7 +4985,7 @@ up to three examples from the calibration rows, and a list of uses:
 | Batches | the first column headed `group`, `batch`, `run` or `lot` without a missing entry; without one, `BatchID` and the like |
 | Classes | the first column headed `class`, `classe`, `category` or `label` |
 | Sample information | text and times, columns that count the rows, and headers with temperature, time, date, replicate, order, operator, site or instrument |
-| Other reference values | every other column of numbers |
+| Other reference values | every other column of numbers, also one with entries such as `<0.1`, `n.d.` or `12 %` (half of them or more are a number or a limit) |
 | Leave out | a column without an entry |
 
 Of several columns that could be the reference values the page takes none:
@@ -4996,7 +4996,8 @@ there was this list. *Columns…*, beside the name of the study, shows the list
 again; another choice opens the file again. The generated code names the columns
 (`fromCSV(text, { response: "Moisture (%)", samples: ["Time"] })`), as few as
 make the reader read the file so; it never reads *Other reference values*, which
-only the page shows.
+only the page shows. A column of classes with a missing entry gives no classes:
+the file opens without them and says so, and the table shows the column.
 
 **What the columns are used for.** *Samples*, a closed table (in stage 1 Data),
 lists every sample with its set, reference value, batch and the columns of the
@@ -5035,8 +5036,8 @@ whose column another study of the file then hides stay in the model: the page, t
 code and the CSV files say *hidden (blind)* for those of the test samples, and
 *Save analysis*, whose file names the batch of every sample, waits until they are
 shown there or others are in use. Times, texts and sample information are shown.
-What a column of text says of the results the page cannot know: put it
-under *Classes*, or leave it out.
+What a column of text says of the results the page cannot know: put it (*pass*,
+*fail*) under *Other reference values* or *Classes*, or leave it out.
 
 ### Spectra with gaps
 
