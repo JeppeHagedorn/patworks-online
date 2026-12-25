@@ -1212,7 +1212,10 @@ impl Chain {
                     current = Some(out);
                 }
                 ChainItem::Smoother(s) => {
-                    let fitted = s.fit(input, y, state.layout.axis.as_deref())?;
+                    state.check_background(s)?;
+                    let fitted = s
+                        .fit(input, y, state.layout.axis.as_deref())
+                        .map_err(|e| state.background_was_cut(e))?;
                     let out = fitted.transform(input)?;
                     smoother_output_finite(&fitted, &out)?;
                     match fitted.kept() {

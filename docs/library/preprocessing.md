@@ -375,6 +375,51 @@ print(`clipping raises the average reading by ${(average(clipped.X) - average(fl
 - Compare with: SavGol, PSplineSmoother, GaussianSmoother, MeanFilter
 - Evidence: upstream_preprocessing.json#cases[whittaker_default]; baseline_reference.json#cases[whittaker_raman_l10000]
 
+## BackgroundFit
+
+- Title: Measured background
+- Stage: preprocess
+- Purpose: Takes a measured spectrum of glass, container or solvent out of each spectrum, by the amount found in it.
+- Use it when: You measured what stands in front of or around the sample: the empty vial, the window, the solvent. Each spectrum gets its own amount, so a vial that sits differently does not matter. A smooth baseline is fitted beside it. Look at the amounts (details): they should be plausible, and one that is far off marks a bad scan.
+- Not when: The background has a band where the sample has one: part of the sample then goes with it. Or the background is almost as smooth as the baseline: a warning says that its amount means little. Broad bands of the sample are taken for glass too: on beer, amounts of -0.4 were found without any. If you did not measure the background, use AsLS or SNIPBaseline. It needs values of its own at every channel: cut the axis first, then the background too.
+- Also called: glass, vial, container, solvent, blank, subtraction, raman, substrate, window, fluorescence
+- Needs: external spectra
+- Compare with: SNIPBaseline, AsLS, PolynomialBaseline, EPO
+- Evidence: raman_patworks.json#backgroundFit[two_backgrounds]; raman_reference.json#backgroundFit.cases[polynomial]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| background | The measured background: one spectrum, one row per background, or a dataset | | your scan of the empty vial |
+| backgroundAxis | The axis it was measured on; it must be that of the spectra. A dataset brings its own | axis units | leave out |
+| baseline | The smooth curve beside it: "polynomial", "whittaker" (a stiff curve) or "none" | | "polynomial" |
+| order (only with baseline: "polynomial") | Degree of the polynomial, up to 15 | | 1 to 3 |
+| lambda (only with baseline: "whittaker") | Stiffness of the curve; it counts points, as in AsLS | | 1e6 |
+| asymmetry | Weight of the points above the fit; the peaks lie there | | 0.01 |
+| nonNegativeScale | Keeps every amount at 0 or above | | true |
+| removeBaseline | false takes out the background only and leaves the baseline | | true |
+| maxIterations | Most rounds for one spectrum; a warning says when they were not enough | | 50 |
+
+<!-- expect: glass put in: 0\.10, 0\.15, 0\.20 of the highest value -->
+<!-- expect: found with it: -?\d+\.\d\d, .*; without it: -?\d+\.\d\d, .*; the difference: 0\.10, 0\.15, 0\.20 -->
+```js
+// Put a known amount of a made-up glass band into each spectrum, and let the step find it again.
+const p = cal.cols;
+const glass = Array.from({ length: p }, (_, j) => Math.exp(-(((j / (p - 1) - 0.4) / 0.15) ** 2))); // yours: a scan of the empty vial
+const height = cal.X.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+const amounts = cal.ids.map((_, i) => 0.1 + 0.05 * (i % 3)); // parts of the highest value
+const behindGlass = new pw.Dataset({ ...cal, X: cal.X.map((v, k) => v + height * amounts[Math.floor(k / p)] * glass[k % p]) });
+const step = pw.backgroundFit({ background: glass, order: p > 8 ? 2 : 0, nonNegativeScale: false }); // false, to see what the samples give by themselves
+const amountsIn = async (spectra) => (await (await pw.fitStep(step, spectra)).details(spectra)).scale.map((found) => found[0] / height);
+const [without, found] = [await amountsIn(cal), await amountsIn(behindGlass)];
+const show = (values) => values.slice(0, 3).map((v) => v.toFixed(2)).join(", ");
+print(`glass put in: ${show(amounts)} of the highest value`);
+print(`found with it: ${show(found)}; without it: ${show(without)}; the difference: ${show(found.map((v, i) => v - without[i]))}`);
+// What is found without glass is the samples' own: the more their bands look like the glass, the further it is from 0.
+const clean = await (await pw.fitStep(step, behindGlass)).transform(behindGlass);
+const row = (X) => Array.from(X.subarray(0, p));
+plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], names: ["with glass", "glass and baseline removed"], xLabel: cal.axisUnit || "axis", title: `Measured background on ${cal.ids[0]}` });
+```
+
 ## BlockScaler
 
 - Title: Block scaling

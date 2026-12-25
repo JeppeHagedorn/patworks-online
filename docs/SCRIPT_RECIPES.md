@@ -2159,3 +2159,29 @@ print(`read variance ${dark.readVariance.toFixed(2)} +- ${dark.readVarianceSE.to
 print(`gain ${light.gain.toFixed(3)} +- ${light.gainSE.toFixed(3)} counts per electron (true 2); warnings: ${light.warnings.length}`);
 // Then: const fix = await pw.removeCosmicRays(scans, { groups, noiseModel: light });
 ```
+
+## A measured background: glass in front of the sample
+
+`pw.backgroundFit` takes a measured spectrum of the glass, the container or the solvent and finds how much of it is in each scan, beside a smooth baseline. It is a step like any other: `pw.pipeline(pw.backgroundFit({ background: glass }), pw.snv(), pw.pls({ components: 3 }))`, and `background` can be a dataset with the scan of the empty vial. The scans are made up, because beer has no glass scan. The amounts come out about 0.04 too low: the glass spectrum is broad, and the baseline takes a part of it. What is left of the peak is what counts for a model. `background` must have one value for each variable that reaches the step.
+
+<!-- expect: amount of glass found: 0\.37, 0\.77, 1\.16, 1\.55 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// Glass in front of the sample: how much of its spectrum is in each scan?
+const p = 400, axis = Float64Array.from({ length: p }, (_, j) => -1 + (2 * j) / (p - 1));
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const glass = Array.from(axis, (x) => Math.exp(-(((x + 0.2) / 0.5) ** 2)) + 0.3 * Math.exp(-(((x - 0.5) / 0.15) ** 2)));
+const amounts = [0.4, 0.8, 1.2, 1.6];
+const X = Float64Array.from({ length: 4 * p }, (_, k) => {
+  const i = Math.floor(k / p), x = axis[k % p];
+  return (1 + 0.1 * i) * Math.exp(-(((x - 0.3) / 0.02) ** 2)) + amounts[i] * glass[k % p] + 0.1 + 0.05 * x + 0.005 * noise(k);
+});
+const spectra = new pw.Dataset({ name: "behind glass", axis, axisName: "shift", axisUnit: "", responseName: "", responseUnit: "", X, y: Float64Array.from([1, 1.1, 1.2, 1.3]), ids: ["1", "2", "3", "4"], roles: Array(4).fill("calibration"), sourceRows: [0, 1, 2, 3], source: {} });
+const step = await pw.fitStep(pw.backgroundFit({ background: glass, order: 2 }), spectra);
+const { scale } = await step.details(spectra);
+print(`amount of glass found: ${scale.map((s) => s[0].toFixed(2)).join(", ")} (put in: ${amounts.join(", ")})`);
+const clean = await step.transform(spectra);
+plot.line({ x: Array.from(axis), ys: [Array.from(X.subarray(0, p)), Array.from(clean.X.subarray(0, p))], names: ["measured", "glass and baseline removed"], xLabel: "shift", title: "Scan 1" });
+```

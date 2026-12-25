@@ -2448,7 +2448,7 @@ and one on all rows. Nuisance blocks cost about their own size: EPO with
 2000 external spectra of 2729 points takes the engine's memory to 235 MB
 for a fit (396 MB when they travelled as JSON), and `describe()` adds
 nothing (it took 460 MB and 17 s).
-## Baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features
+## Baselines, smoothers, SIMCA derivative, EISC, OPLEC, band features, measured backgrounds
 
 ```js
 // Pipeline steps, refitted in every training fold of crossValidate:
@@ -2466,7 +2466,7 @@ pw.pipeline(pw.spectralBandFeatures({ bands: [[1150, 1250]], measures: ["area"] 
 // ("position", a default measure, refuses a row without a unique peak: BandPeak; details() marks such rows)
 ```
 
-Ports of thirteen `patworks.preprocessing` classes, with PATworks' option
+Ports of fourteen `patworks.preprocessing` classes, with PATworks' option
 names (camelCase; MATLAB's capitalisation works too), defaults, validation
 and error identifiers. They run in the extras module (crate module
 `smoothers`):
@@ -2522,6 +2522,21 @@ and error identifiers. They run in the extras module (crate module
   refuses an undefined position (`BandPeak`), `details` marks it (PATworks'
   `extract`). As a pipeline step it leaves features without a wavelength: see
   *Steps in branches*.
+- **Measured backgrounds.** `pw.backgroundFit({ background, baseline:
+  "polynomial" | "whittaker" | "none", order: 2, lambda: 1e6, asymmetry: 0.01,
+  nonNegativeScale: true, removeBaseline: true, maxIterations: 50 })`: a
+  spectrum of glass, container or solvent is taken out by the amount found in
+  each spectrum, with a smooth baseline beside it. Points above the fit get
+  weight `asymmetry`, the others `1 - asymmetry`, until the weights stay the
+  same (on noisy spectra 7 to 8 rounds). `background` is one spectrum, a list
+  with one row per background, or a dataset with the axis of the spectra; the
+  step keeps it, so a recipe holds it and `openRecipe` says so. `details`
+  gives `scale` (the amounts), `background`, `baseline` and `iterations`. It
+  learns nothing from the spectra. Two warnings of `pw.fitStep` (a pipeline
+  does not show them): a background that is nearly a mix of the baseline and
+  the other backgrounds, whose amount means little, and spectra that stop at
+  `maxIterations`. A step before it that cuts variables needs a background cut
+  in the same way; the refusal says so.
 
 `pw.fitStep(step, dataset)` fits one of these steps alone: `transform`,
 `details` (PATworks' `decompose`, `denoise`, `pathLengths`, `selectLambda`,
@@ -2581,6 +2596,13 @@ MC-UVE) and filters (OSC, grouped GLSW, EPO after a cropping derivative)
 before or after these steps, and `knnRegression()` and `cls()` pipelines,
 whose `crossValidate` equals a fit per fold, and `gridSearch`,
 `permutationTest` and `splitConformal` with them.
+
+`BackgroundFit` is checked by `tools/check_raman.mjs` and
+`tests/raman_steps.rs`: the five cases of PATworks' `BackgroundRemovalTest` at
+its tolerances (10⁻⁶, and 2 % for the amount beside a Whittaker curve), and an
+independent NumPy/SciPy reference on noisy spectra of 160 channels
+(`tools/make_raman_reference.py`; amounts by `scipy.optimize.nnls`) to 10⁻⁹,
+with the same number of rounds.
 
 Cost (fit and transform, WebAssembly under Node on the build VM): beer's 40
 calibration rows take 1–16 ms per step (P-splines with GCV 36 ms); the
@@ -7548,9 +7570,11 @@ node tools/check_glucose.mjs
   every option, a caller's own plan, the constraint function, progress and
   stopping, the use of a plan by the other functions, every field and number
   that `exportPlan` writes, and timings.
-- `tools/check_raman.mjs` runs `removeCosmicRays`, `estimateDetectorNoise` and
-  `hampelDespike` through the public API against PATworks' test cases and the
-  independent NumPy reference; then the shape of the results, groups, order of
+- `tools/check_raman.mjs` runs `removeCosmicRays`, `estimateDetectorNoise`,
+  `hampelDespike` and the step `backgroundFit` through the public API against
+  PATworks' test cases and the independent NumPy reference; the step also in
+  folds against each fold fitted by hand, on a falling axis, one spectrum at a
+  time and from a reopened recipe; then the shape of the results, groups, order of
   the scans, a falling axis, counts in other units, `inspect()`, the record in
   `source.repairs`, warnings and every refusal.
 - `tools/check_contract.mjs` runs every pipeline step before every model on
@@ -8054,7 +8078,7 @@ node tools/check_glucose.mjs
 | `variable_selection` | `featureSelection.CARSSelector`, `MCUVESelector`, `SPASelector`, `+internal/{sampleUnitRows,resolveGroupUnits,orthogonalizeColumn}.m` | CARS (schedule, weighted draws, inner RMSECV), MC-UVE (coefficient moments, TopK/Threshold), SPA (projection chain); group draws; MATLAB's mt19937ar stream. JS: `pw.carsSelect`, `pw.mcuveSelect`, `pw.spaSelect`, and the steps `pw.carsSelector`, `pw.mcuveSelector`, `pw.spaSelector`. |
 | `mixture` | `regression.CLS`, `regression.PACLS`, `decomposition.MCR`, `+regression/+internal/mixtureBlock.m`, `mixtureStepwise.m` | Every CLS algorithm (LS, NNLS on spectra and/or concentrations, component masks, stepwise F-test selection, IOT with closure and `EstimateScale`), PACLS with supplied, reduced, residual and prediction-time shapes, MCR-ALS with nonnegativity masks, closure, known spectra, initial spectra and MATLAB-stream random starts; the active-set NNLS with fixed entries and closure. JS: `pw.fitCLS`, `pw.fitPACLS`, `pw.mcr`, and `pw.cls()` / `pw.pacls()` pipeline models. |
 | `orthogonal` | `preprocessing.OSC`, `OPLSFilter`, `DirectOrthogonalization`, `EPO`, `GLSW` | Fitted on calibration rows (with their responses, nuisance spectra or groups), applied to any rows. JS: `pw.osc`, `pw.oplsFilter`, `pw.directOrthogonalization`, `pw.epo`, `pw.glsw` (pipeline steps); raw binding `OrthogonalFilter` (several responses). |
-| `smoothers` | `preprocessing.SplineBaseline`, `IModPolyBaseline`, `SNIPBaseline`, `TopHatBaseline`, `GaussianSmoother`, `LOWESSSmoother`, `PSplineSmoother`, `ModifiedSincFilter`, `WaveletDenoiser`, `SIMCADerivative`, `EISC`, `OPLEC`, `SpectralBandFeatures` (with `+internal` `uniformBSplineBasis`, `bandedSelectedInverse`, `searchSmoothingLambda`, `padRows`, `waveletFilter`, `waveletDecompose`, `waveletReconstruct`, `resolveWidth`) | Every option, the details PATworks returns beside the result and the fitted properties; pipeline steps as chain items of `supervised_pipeline` (refitted per fold). JS: `pw.snipBaseline()` and the like, `pw.fitStep`. |
+| `smoothers` | `preprocessing.SplineBaseline`, `IModPolyBaseline`, `SNIPBaseline`, `TopHatBaseline`, `GaussianSmoother`, `LOWESSSmoother`, `PSplineSmoother`, `ModifiedSincFilter`, `WaveletDenoiser`, `SIMCADerivative`, `EISC`, `OPLEC`, `SpectralBandFeatures`, `BackgroundFit` (crate module `background_fit`; with `+internal` `uniformBSplineBasis`, `bandedSelectedInverse`, `searchSmoothingLambda`, `padRows`, `waveletFilter`, `waveletDecompose`, `waveletReconstruct`, `resolveWidth`) | Every option, the details PATworks returns beside the result and the fitted properties; pipeline steps as chain items of `supervised_pipeline` (refitted per fold). JS: `pw.snipBaseline()` and the like, `pw.fitStep`. |
 | `batch_monitor` | `monitoring.BatchMonitor` | Every option; cross-validated and resubstitution limits with PATworks' fallbacks, PSI, mean shift; a stream of spectra equal to `compare`. JS: `pw.batchMonitor()`. |
 | `control_chart` | `monitoring.ResidualControlChart` | EWMA and CUSUM with every option, targets, missing residuals, chunks; one check at a time. JS: `pw.residualControlChart()`. |
 | `kalman` | `monitoring.kalmanFilter`, `kalmanModel` | Fixed steps and irregular times, missing channels, Joseph form, PATworks' checks and identifiers; stepwise and continued runs. JS: `pw.kalmanFilter()`, `pw.kalmanStream()`, `pw.kalmanModel()`. |
@@ -9288,6 +9312,15 @@ identifiers. Indices and fold numbers are 0-based.
     count from 0; `Points` is the function `points()`.
   - Table input is a dataset; `estimateDetectorNoise` also takes rows or
     `{ X, rows, cols }`.
+- **BackgroundFit** takes backgrounds as rows only; PATworks takes a matrix
+  either way round and guesses. A background that lies inside the baseline (a
+  constant beside a polynomial) has amount 0, with a warning: in PATworks'
+  rule rounding is divided by rounding, and a NumPy copy of it gave an amount
+  of −3·10¹⁰. Two equal backgrounds share their amount. A spectrum that is
+  background and baseline only, to PATworks' own limit of 10⁻¹⁰ of its
+  largest value, is exactly 0 afterwards. A dataset as background brings its
+  axis (`backgroundAxis`, not an option of PATworks), which must be that of the
+  spectra.
 
 ## Reference data
 
@@ -9508,8 +9541,8 @@ identifiers. Indices and fold numbers are 0-based.
   detector noise, the Hampel filter, BackgroundFit, BEADS and VSN (each case
   quotes its MATLAB lines), and `raman_reference.json` is written by
   `tools/make_raman_reference.py` (NumPy, SciPy, from the papers and
-  definitions). `tests/raman_patworks.rs` and `tools/check_raman.mjs` read
-  both; the last three methods are not in the engine yet.
+  definitions). `tests/raman_patworks.rs`, `tests/raman_steps.rs` and
+  `tools/check_raman.mjs` read both; BEADS and VSN are not in the engine yet.
 - `crates/patworks-core/tests/fixtures/scalers_patworks.json` is transcribed
   by `tools/extract_scalers_fixtures.py` from PATworks' tests of the scalers,
   normalizationReport, GroupCenter and FittedImputer (each case quotes its

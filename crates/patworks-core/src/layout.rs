@@ -16,6 +16,7 @@ use crate::error::{Error, Result};
 use crate::orthogonal::Filter;
 use crate::pipeline::FittedPreprocessing;
 use crate::preprocess::Step;
+use crate::smoothers::Smoother;
 
 /// Where one output column comes from, after a feature step.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -206,6 +207,31 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    /// Refuse the measured background of a BackgroundFit after a feature
+    /// step, as [`State::cut_filter`] refuses nuisance spectra.
+    pub fn check_background(&self, step: &Smoother) -> Result<()> {
+        if matches!(step, Smoother::BackgroundFit(_)) && self.nuisance == Nuisance::Lost {
+            return Err(Error::new(
+                "patworks:preprocessing:BackgroundSize",
+                "BackgroundFit: its background is on the variables of the data, but a step before it (PCA, SpectralBandFeatures, ColumnTransformer or FeatureUnion) gives computed features. Put BackgroundFit before that step, or in one of its branches.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// A background that does not fit the columns here, with the reason when
+    /// a step has cut them.
+    pub fn background_was_cut(&self, mut error: Error) -> Error {
+        let cut = matches!(&self.nuisance, Nuisance::Cut(cuts) if !cuts.is_empty());
+        if cut
+            && error.id == "patworks:preprocessing:BackgroundSize"
+            && !error.message.ends_with("zeros.")
+        {
+            error.message.push_str(" The step before it changed the number of variables: give the background on those that are left.");
+        }
+        error
     }
 
     /// `filter` with its nuisance spectra cut to the columns here; refused

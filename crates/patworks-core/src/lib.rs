@@ -59,6 +59,7 @@
 //! | [`paired_comparison`] | `+metrics/pairedModelComparison.m` (summaries, cluster bootstrap) |
 //! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
+//! | [`background_fit`] | `+preprocessing/BackgroundFit.m`, a step of [`smoothers`] |
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
 //! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
 //! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
@@ -100,6 +101,7 @@ pub mod acquisition;
 pub mod agreement;
 pub mod align;
 pub mod augment;
+pub mod background_fit;
 pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;

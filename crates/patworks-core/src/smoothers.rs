@@ -3,7 +3,7 @@
 //! `SplineBaseline`, `IModPolyBaseline`, `SNIPBaseline`, `TopHatBaseline`,
 //! `GaussianSmoother`, `LOWESSSmoother`, `PSplineSmoother`,
 //! `ModifiedSincFilter`, `WaveletDenoiser`, `SIMCADerivative`, `EISC`,
-//! `OPLEC` and `SpectralBandFeatures`.
+//! `OPLEC`, `SpectralBandFeatures` and `BackgroundFit` ([`crate::background_fit`]).
 //!
 //! [`Smoother`] holds a step's options (PATworks' option names in JSON, keys
 //! in any case, `{"step": "SNIPBaseline", "MaxHalfWidth": 30}`),
@@ -14,7 +14,7 @@
 //! refitted inside every training fold.
 //!
 //! Row-wise (each output row depends on its input row alone): the four
-//! baselines, the Gaussian, LOWESS and wavelet smoothers, the P-spline
+//! baselines, BackgroundFit, the Gaussian, LOWESS and wavelet smoothers, the P-spline
 //! smoother with a fixed or per-spectrum lambda, ModifiedSincFilter along
 //! the spectra, SIMCADerivative and SpectralBandFeatures. EISC (reference
 //! and constituent spectra), OPLEC (loadings and path-length model, from the
@@ -29,6 +29,7 @@
 //! "auto" the data's axis is used when there is one, and an index axis
 //! `0, 1, ..., p-1` counts as none (PATworks' `1:p`).
 
+use crate::background_fit::{BackgroundFit, Baseline, FittedBackground};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::lstsq::Qr;
@@ -219,10 +220,12 @@ pub enum Smoother {
         measures: Vec<Measure>,
         baseline_correction: bool,
     },
+    /// Measured backgrounds and a smooth baseline, fitted to each spectrum.
+    BackgroundFit(BackgroundFit),
 }
 
 /// The class names of this module's steps.
-pub const STEP_NAMES: [&str; 13] = [
+pub const STEP_NAMES: [&str; 14] = [
     "SplineBaseline",
     "IModPolyBaseline",
     "SNIPBaseline",
@@ -236,6 +239,7 @@ pub const STEP_NAMES: [&str; 13] = [
     "EISC",
     "OPLEC",
     "SpectralBandFeatures",
+    "BackgroundFit",
 ];
 
 /// The step of this module a JSON step object names, if it is one
@@ -737,6 +741,50 @@ impl Smoother {
                     num_components: o.whole("NumComponents", 3, 1, 1_000_000_000)?,
                 }
             }
+            "BackgroundFit" => {
+                o.only(&[
+                    "Background",
+                    "BackgroundAxis",
+                    "Baseline",
+                    "Order",
+                    "Lambda",
+                    "Asymmetry",
+                    "NonNegativeScale",
+                    "RemoveBaseline",
+                    "MaxIterations",
+                ])?;
+                let baseline = match o
+                    .member(
+                        "Baseline",
+                        "polynomial",
+                        &["polynomial", "whittaker", "none"],
+                    )?
+                    .as_str()
+                {
+                    "whittaker" => Baseline::Whittaker,
+                    "none" => Baseline::None,
+                    _ => Baseline::Polynomial,
+                };
+                let asymmetry = o.number("Asymmetry", 0.01)?;
+                if !(0.0..=1.0).contains(&asymmetry) {
+                    return Err(option_error(format!(
+                        "BackgroundFit: Asymmetry must be from 0 to 1; got {asymmetry}."
+                    )));
+                }
+                Smoother::BackgroundFit(BackgroundFit {
+                    background: o
+                        .rows("Background", "patworks:preprocessing:BackgroundSize")?
+                        .unwrap_or_default(),
+                    background_axis: o.vector("BackgroundAxis")?,
+                    baseline,
+                    order: o.whole("Order", 2, 0, 15)?,
+                    lambda: o.positive("Lambda", 1e6)?,
+                    asymmetry,
+                    non_negative: o.flag("NonNegativeScale", true)?,
+                    remove_baseline: o.flag("RemoveBaseline", true)?,
+                    max_iterations: o.whole("MaxIterations", 50, 1, 1_000_000_000)?,
+                })
+            }
             _ => {
                 o.only(&["Bands", "BandNames", "Measures", "BaselineCorrection"])?;
                 let windows = || {
@@ -827,6 +875,7 @@ impl Smoother {
             Smoother::Eisc { .. } => "EISC",
             Smoother::Oplec { .. } => "OPLEC",
             Smoother::SpectralBandFeatures { .. } => "SpectralBandFeatures",
+            Smoother::BackgroundFit(_) => "BackgroundFit",
         }
     }
 
@@ -1038,6 +1087,20 @@ impl Smoother {
                     Value::Array(measures.iter().map(|t| s(t.name())).collect()),
                 ),
                 ("BaselineCorrection", b(*baseline_correction)),
+            ]),
+            Smoother::BackgroundFit(f) => m.extend([
+                (
+                    "Background",
+                    Value::Array(f.background.iter().map(|r| list(r)).collect()),
+                ),
+                ("BackgroundAxis", axis(&f.background_axis)),
+                ("Baseline", s(f.baseline.name())),
+                ("Order", n(f.order as f64)),
+                ("Lambda", n(f.lambda)),
+                ("Asymmetry", n(f.asymmetry)),
+                ("NonNegativeScale", b(f.non_negative)),
+                ("RemoveBaseline", b(f.remove_baseline)),
+                ("MaxIterations", n(f.max_iterations as f64)),
             ]),
         }
         Value::Object(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
@@ -2338,6 +2401,7 @@ enum State {
         axis: Vec<f64>,
         supports: Vec<BandSupport>,
     },
+    Background(Box<FittedBackground>),
 }
 
 /// A fitted step.
@@ -2857,6 +2921,11 @@ impl Smoother {
                 }
                 State::Bands { axis, supports }
             }
+            Smoother::BackgroundFit(f) => {
+                let (fitted, doubts) = f.fit(p, data_axis)?;
+                warnings = doubts;
+                State::Background(Box::new(fitted))
+            }
         };
         Ok(FittedSmoother {
             step: self.clone(),
@@ -3155,6 +3224,25 @@ impl FittedSmoother {
                 z
             }
             State::Lowess { .. } => self.lowess_rows(x),
+            State::Background(f) => {
+                let mut z = Mat::zeros(n, p);
+                let mut open = Vec::new();
+                for i in 0..n {
+                    let split = f.split(x.row(i)).map_err(|e| about_row(e, i))?;
+                    if !split.settled {
+                        open.push(i);
+                    }
+                    z.row_mut(i).copy_from_slice(&split.corrected);
+                }
+                if let (Some(first), Smoother::BackgroundFit(o)) = (open.first(), &self.step) {
+                    warnings.push(format!(
+                        "BackgroundFit stopped at maxIterations ({}) with weights that still changed, in {} of {n} spectra; the first is row {first} (0-based).",
+                        o.max_iterations,
+                        open.len()
+                    ));
+                }
+                z
+            }
             _ => {
                 let baseline = self.baselines(x)?;
                 let mut z = x.clone();
@@ -3579,6 +3667,11 @@ impl FittedSmoother {
                     Value::Array(supports.iter().map(|s| list(&s.axis)).collect()),
                 ));
             }
+            State::Background(_) => {
+                if let Smoother::BackgroundFit(f) = &self.step {
+                    m.push(("BackgroundSpectra", matrix(&f.background)));
+                }
+            }
         }
         if !self.warnings.is_empty() {
             m.push((
@@ -3685,9 +3778,38 @@ impl FittedSmoother {
                     ("AtEdge", flags(&at_edge)),
                 ])
             }
+            State::Background(f) => {
+                let splits = (0..x.rows)
+                    .map(|i| f.split(x.row(i)).map_err(|e| about_row(e, i)))
+                    .collect::<Result<Vec<_>>>()?;
+                let each = |of: &dyn Fn(&crate::background_fit::Split) -> Vec<f64>| {
+                    Value::Array(splits.iter().map(|s| list(&of(s))).collect())
+                };
+                obj(vec![
+                    ("Scale", each(&|s| s.amounts.clone())),
+                    ("Background", each(&|s| f.background_of(&s.amounts))),
+                    ("Baseline", each(&|s| s.baseline.clone())),
+                    (
+                        "Iterations",
+                        list(
+                            &splits
+                                .iter()
+                                .map(|s| s.iterations as f64)
+                                .collect::<Vec<_>>(),
+                        ),
+                    ),
+                ])
+            }
             _ => obj(Vec::new()),
         })
     }
+}
+
+/// An error met on row `i`, which its message then names.
+fn about_row(error: Error, i: usize) -> Error {
+    let mut error = error.at_row(i);
+    error.message.push_str(&format!(" (row {i} (0-based))"));
+    error
 }
 
 /// `interp1(x, y, t, 'linear')` for `t` within `[x(1), x(end)]`, `x` ascending.
@@ -3744,6 +3866,7 @@ mod tests {
             r#"{"step":"EISC","Order":1,"ConstituentSpectra":[[1,2,3]]}"#,
             r#"{"step":"OPLEC","NumComponents":2}"#,
             r#"{"step":"SpectralBandFeatures","Bands":[[1,5],[6,9]],"Measures":["height","area"]}"#,
+            r#"{"step":"BackgroundFit","Background":[1,2,4],"BackgroundAxis":[5,6,7],"Baseline":"whittaker","Lambda":100}"#,
         ] {
             let s = step(json);
             assert_eq!(Smoother::from_json(&s.to_json()).unwrap(), s, "{json}");

@@ -107,6 +107,7 @@ const STEPS = {
   SplineBaseline: () => pw.splineBaseline(), IModPolyBaseline: () => pw.imodpolyBaseline(), SNIPBaseline: () => pw.snipBaseline(), TopHatBaseline: () => pw.topHatBaseline(), GaussianSmoother: () => pw.gaussianSmoother({ sigma: 15 }),
   LOWESSSmoother: () => pw.lowessSmoother({ span: 0.3 }), PSplineSmoother: () => pw.psplineSmoother({ numKnots: 12 }), ModifiedSincFilter: () => pw.modifiedSincFilter({ window: 9 }), WaveletDenoiser: () => pw.waveletDenoiser(), SIMCADerivative: () => pw.simcaDerivative(),
   EISC: () => pw.eisc(), "EISC(constituents)": () => pw.eisc({ constituentSpectra: pure }), OPLEC: () => pw.oplec(), SpectralBandFeatures: () => pw.spectralBandFeatures({ bands: [[1050, 1150], [1200, 1300]] }),
+  BackgroundFit: () => pw.backgroundFit({ background: pure[0] }),
   FoldPLSSelector: () => pw.foldPLSSelector(), IntervalPLSSelector: () => pw.intervalPLSSelector({ width: 10, components: 2 }), CARSSelector: () => pw.carsSelector({ numIterations: 8, numComponents: 2 }), "CARSSelector(groups)": () => pw.carsSelector({ groupField: "GroupLabels" }),
   MCUVESelector: () => pw.mcuveSelector({ numResamples: 20, numComponents: 2 }), SPASelector: () => pw.spaSelector({ numVariables: 6 }), CovSelSelector: () => pw.covSelSelector({ topK: 6 }), RecursivePLSSelector: () => pw.recursivePLSSelector(),
   VIPSelector: () => pw.vipSelector(held, { threshold: 0.5 }), SRSelector: () => pw.srSelector(held, { threshold: 0.0001 }),

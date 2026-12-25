@@ -5195,7 +5195,7 @@ function viewStep(file, where, details, filled) {
 }
 
 /** Options that hold spectra of samples or substances, in any step or model. */
-const STORED_SPECTRA = ["reference", "interferences", "interferentsamples", "constituentspectra", "xexternal", "xreference", "purespectra", "augmentation"];
+const STORED_SPECTRA = ["reference", "interferences", "interferentsamples", "constituentspectra", "xexternal", "xreference", "purespectra", "augmentation", "background"];
 
 /** Whether a list inside a step holds more steps, branches or views than a recipe may (numbers are data and do not count). */
 const tooManySteps = (value) =>
@@ -5400,7 +5400,8 @@ export function openRecipe(text, options = {}) {
 // Ports of patworks.preprocessing SplineBaseline, IModPolyBaseline,
 // SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother,
 // PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative,
-// EISC, OPLEC and SpectralBandFeatures (crate::smoothers, extras module).
+// EISC, OPLEC, SpectralBandFeatures and BackgroundFit (crate::smoothers,
+// extras module).
 //
 //   const fit = await pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.pls({ components: 4 })).fit(cal);
 //   const cv = await pw.crossValidate(pw.pipeline(pw.eisc({ order: 1 }), pw.pls({ components: 4 })), cal);
@@ -5442,6 +5443,7 @@ const SMOOTHER_STEPS = {
   EISC: { factory: "eisc", options: ["order", "method", "reference", "constituentSpectra"] },
   OPLEC: { factory: "oplec", options: ["numComponents"] },
   SpectralBandFeatures: { factory: "spectralBandFeatures", options: ["bands", "bandNames", "measures", "baselineCorrection"] },
+  BackgroundFit: { factory: "backgroundFit", options: ["background", "backgroundAxis", "baseline", "order", "lambda", "asymmetry", "nonNegativeScale", "removeBaseline", "maxIterations"] },
 };
 
 function smootherStep(name, options = {}) {
@@ -5484,6 +5486,30 @@ export const oplec = (options) => smootherStep("OPLEC", options);
 /** Area, height and peak position of bands: { bands: [[low, high], ...] (axis units), bandNames, measures: ["area", "height", "position"], baselineCorrection = true }. A step before a model, or fitted on its own with pw.fitStep. */
 export const spectralBandFeatures = (options) => smootherStep("SpectralBandFeatures", options);
 
+/**
+ * Subtract measured background spectra (glass, container, solvent) by the
+ * amount found in each spectrum, with a smooth baseline beside them:
+ * { background, baseline = "polynomial" | "whittaker" | "none", order = 2,
+ * lambda = 1e6, asymmetry = 0.01, nonNegativeScale = true,
+ * removeBaseline = true, maxIterations = 50 }. `background` is one spectrum,
+ * a list with one row per background, or a dataset, whose axis must then be
+ * that of the spectra (kept as backgroundAxis). Learns nothing from the
+ * spectra; pw.fitStep(...).details(dataset) gives the amounts (`scale`), the
+ * fitted `background` and `baseline`, and the `iterations`.
+ */
+export const backgroundFit = (options) => {
+  const key = isPlainObject(options) && Object.keys(options).find((k) => k.toLowerCase() === "background");
+  const given = key ? options[key] : null;
+  if (!(given instanceof Dataset)) return smootherStep("BackgroundFit", options);
+  try {
+    requireFinite(given);
+  } catch (error) {
+    throw new PatworksError("INVALID_OPTION", `backgroundFit(): the background must be whole spectra. ${error.message}`, error.details);
+  }
+  const rows = Array.from({ length: given.rows }, (_, i) => Array.from(given.X.subarray(i * given.cols, (i + 1) * given.cols)));
+  return smootherStep("BackgroundFit", { ...options, [key]: rows, backgroundAxis: Array.from(given.axis) });
+};
+
 /** An engine error of fitStep or of a step it fitted, typed by its PATworks id (kept in details.id), with the row of `dataset` at fault: only transform() can fail on one row. */
 function smootherError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
@@ -5495,7 +5521,7 @@ function smootherError(error, fallback, dataset) {
   }
   const { text, ids } = withRowId(message, dataset);
   const option =
-    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
+    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector|MissingBackground|BackgroundSize)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
   return new PatworksError(option ? "INVALID_OPTION" : id === "patworks:preprocessing:MissingResponse" ? "MISSING_RESPONSE" : fallback, text, { id, ...(ids ? { ids } : {}) });
 }
 
@@ -5568,7 +5594,7 @@ class FittedStep {
     } catch (error) {
       throw smootherError(error, "TRANSFORM_FAILED", dataset);
     }
-    this.warnings = JSON.parse(handle.warnings);
+    this.warnings = JSON.parse(handle.warnings).map((message) => withRowId(message, dataset).text);
     const bands = this.op === "SpectralBandFeatures";
     return new Dataset({
       ...dataset,
@@ -5585,7 +5611,8 @@ class FittedStep {
    * of EISC (decompose), { pathLengths } of OPLEC, { lambdas, criteria } of
    * PSplineSmoother (selectLambda), { features, peakDefined, atEdge } of
    * SpectralBandFeatures (extract: undefined positions are NaN, not an
-   * error). Matrices are arrays of rows; `ids` names the rows.
+   * error), { scale, background, baseline, iterations } of BackgroundFit
+   * (decompose; `scale` holds each spectrum's amounts). Matrices are arrays of rows; `ids` names the rows.
    */
   async details(dataset) {
     const handle = this.#live();

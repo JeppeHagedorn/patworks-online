@@ -120,6 +120,7 @@ export const STEPS = {
   EISC: { ...smoother, learns: ifEmpty("constituentSpectra", "y", "x"), response: ifEmpty("constituentSpectra", "numeric", "none") },
   OPLEC: { ...smoother, learns: "y", response: "numeric" },
   SpectralBandFeatures: { ...smoother, output: "features", axis: "gone" },
+  BackgroundFit: smoother,
   FoldPLSSelector: selector,
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, rows: byGroupField },

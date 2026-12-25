@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Repeat scans through the public API (web/patworks.js) on the built
-// WebAssembly modules: removeCosmicRays, estimateDetectorNoise and
-// hampelDespike.
+// WebAssembly modules: removeCosmicRays, estimateDetectorNoise,
+// hampelDespike, and the pipeline step backgroundFit.
 //
 // 1. PATworks' own numbers (raman_patworks.json, tools/extract_raman_fixtures.py):
 //    its 23 cosmic-ray situations, the four stored cases of the "ubs" rule
@@ -21,6 +21,10 @@
 // 4. Spectra with little structure, from 3,000 to 1,000,000 counts: no good
 //    channel replaced and every spike found. A noise that is set too low: a
 //    warning, and lists that stay short. README.md explains every reason.
+// 5. backgroundFit: PATworks' five cases (1e-6 and 2 %, PATworks'), the NumPy
+//    reference on noisy spectra (1e-9), in folds against each fold fitted by
+//    hand, a falling axis, one spectrum at a time, a reopened recipe,
+//    warnings and refusals.
 //
 //   node tools/check_raman.mjs
 //
@@ -484,6 +488,93 @@ console.log("\nA column of the dataset as groups\n");
   check("estimateDetectorNoise() takes the name too", JSON.stringify(named) === JSON.stringify(listed), "");
 }
 
+console.log("\nBackgroundFit\n");
+/** `X` (rows) as a study with reference values and a rising axis. */
+const study = (X, more = {}) => scans(X, { y: Float64Array.from(X, (_, i) => i % 5), ...more });
+const flatten = (rows) => rows.flatMap((row) => Array.from(row));
+for (const c of patworks.backgroundFit) {
+  const data = scans(c.X);
+  const fitted = await pw.fitStep(pw.backgroundFit(c.options), data);
+  const t = gather(`PATworks: ${c.name}`);
+  const { scale, iterations } = await fitted.details(data);
+  t.near("scale", flatten(scale), c.scale.flat(), { rel: c.relTol ?? 0, abs: c.absTol ?? 0 });
+  if (c.corrected) t.near("corrected", (await fitted.transform(data)).X, c.corrected.flat(), { abs: c.absTol });
+  t.is(`${iterations} rounds`, iterations.every((k) => k >= 1 && k < 50));
+  t.same("warnings", fitted.warnings, []);
+  t.done();
+}
+for (const c of reference.backgroundFit.cases) {
+  const data = scans(reference.backgroundFit.X);
+  const fitted = await pw.fitStep(pw.backgroundFit({ ...c.options, background: reference.backgroundFit.background }), data);
+  const t = gather(`NumPy: ${c.name}`);
+  const got = await fitted.details(data);
+  t.near("scale", flatten(got.scale), c.expected.scale.flat(), { abs: 1e-9 });
+  t.near("baseline", flatten(got.baseline), c.expected.baseline.flat(), { abs: 1e-9 });
+  t.near("iterations", got.iterations, [c.expected.iterations].flat());
+  const out = await fitted.transform(data);
+  t.near("corrected", out.X, c.expected.corrected.flat(), { abs: 1e-9 });
+  t.near("background", flatten(got.background), got.scale.flatMap((a) => reference.backgroundFit.background[0].map((_, j) => a.reduce((s, v, k) => s + v * reference.backgroundFit.background[k][j], 0))), { abs: 1e-12 });
+  t.done();
+}
+/**
+ * What every step of this kind must do, on `data`: the same in the folds of a
+ * cross-validation as fitted by hand, on a falling axis, a spectrum at a time,
+ * and from a reopened recipe. `make(dataset)` gives the step for that dataset.
+ */
+async function anyPipeline(name, make, data) {
+  const t = gather(`${name}: folds by hand, a falling axis, one spectrum at a time, a reopened recipe`);
+  const model = () => pw.pls({ components: 2 });
+  const pipe = pw.pipeline(make(data), pw.snv(), model());
+  const cv = await pw.crossValidate(pipe, data, { method: "venetian", folds: 3 });
+  const by = new Array(data.rows);
+  for (const fold of new Set(cv.foldIds)) {
+    const [train, test] = [true, false].map((want) => data.select(data.ids.filter((_, i) => (cv.foldIds[i] !== fold) === want)));
+    const first = await pw.fitStep(make(data), train);
+    const [a, b] = [await first.transform(train), await first.transform(test)];
+    const fit = await pw.pipeline(pw.snv(), model()).fit(a);
+    (await fit.predict(b)).values.forEach((v, k) => (by[data.ids.indexOf(test.ids[k])] = v));
+  }
+  t.near("held-out predictions", cv.predictions.values, by, { abs: 1e-10 });
+  const whole = await pw.fitStep(make(data), data);
+  const out = await whole.transform(data);
+  t.is("the same axis", Array.from(out.axis).join() === Array.from(data.axis).join());
+  const back = (d) => new pw.Dataset({ ...d, axis: d.axis.slice().reverse(), X: Float64Array.from(d.X, (_, k) => d.X[Math.floor(k / d.cols) * d.cols + d.cols - 1 - (k % d.cols)]) });
+  const falling = back(data);
+  const mirrored = await (await pw.fitStep(make(falling), falling)).transform(falling);
+  t.near("a falling axis", back(mirrored).X, out.X, { abs: 1e-9 });
+  for (const i of [0, data.rows - 1]) t.same(`row ${i} alone`, Array.from((await whole.transform(data.select([data.ids[i]]))).X), Array.from(rowOf(out, i)));
+  const fitted = await pipe.fit(data);
+  const { template: again } = pw.openRecipe(JSON.stringify(pw.recipe({ study: data, window: [data.axis[0], data.axis.at(-1)], template: pipe })));
+  t.same("the reopened recipe", Array.from((await (await again.fit(data)).predict(data)).values), Array.from((await fitted.predict(data)).values));
+  t.done();
+}
+{
+  const { X, background } = reference.backgroundFit;
+  const many = Array.from({ length: 12 }, (_, i) => X[i % X.length].map((v, j) => v * (1 + 0.05 * i) + 0.02 * i * background[0][j] + 0.01 * Math.sin(i * j)));
+  const data = study(many);
+  const own = (d) => (d.axis[0] < d.axis[1] ? background : background.map((r) => r.slice().reverse()));
+  await anyPipeline("polynomial", (d) => pw.backgroundFit({ background: own(d) }), data);
+  await anyPipeline("whittaker, a dataset as background", (d) => pw.backgroundFit({ background: scans(own(d), { axis: d.axis }), baseline: "whittaker", lambda: 1e5 }), data);
+  // The background by itself, and as a Float64Array, a list and a dataset: one step.
+  const one = [background[0], Float64Array.from(background[0]), [background[0]], scans([background[0]])];
+  const made = await Promise.all(one.map(async (b) => Array.from((await (await pw.fitStep(pw.backgroundFit({ background: b }), data)).transform(data)).X).join()));
+  check("one background as a list, a Float64Array, one row or a dataset: the same numbers", new Set(made).size === 1);
+  const p = data.cols;
+  const line = Array.from({ length: p }, (_, j) => 5 + 0.1 * j);
+  const doubt = await pw.fitStep(pw.backgroundFit({ background: [line, background[0]], nonNegativeScale: false }), data);
+  check("a background inside the baseline: a warning, its amount is 0", doubt.warnings.length === 1 && doubt.warnings[0].startsWith("Background 1 lies inside the baseline") && (await doubt.details(data)).scale.every((a) => a[0] === 0 && a[1] !== 0), doubt.warnings.join(" | "));
+  const wide = Array.from({ length: p }, (_, j) => 5 + 0.1 * j + 1e-3 * background[0][j]);
+  const little = await pw.fitStep(pw.backgroundFit({ background: wide }), data);
+  check("a background almost inside it: a warning", little.warnings.length === 1 && /^Background 1 is almost a mix of the baseline: only \d\.\de-\d of it is its own, so its amount means little\.$/.test(little.warnings[0]), little.warnings.join(" | "));
+  const short = await pw.fitStep(pw.backgroundFit({ background, maxIterations: 1 }), data);
+  await short.transform(data.select(data.ids.slice(3)));
+  check("a spectrum that stops at maxIterations is named, by its id", short.warnings.length === 1 && short.warnings[0].endsWith("in 9 of 9 spectra; the first is row s3."), short.warnings.join(" | "));
+  const flat = scans([new Array(p).fill(0.1), background[0].map((v) => 0.4 + 1.3 * v)]);
+  for (const baseline of ["polynomial", "whittaker"]) check(`only background and ${baseline} baseline: exactly 0`, (await (await pw.fitStep(pw.backgroundFit({ background: background[0], baseline }), flat)).transform(flat)).X.every((v) => v === 0));
+  const { notes } = pw.openRecipe(JSON.stringify(pw.recipe({ study: data, window: [data.axis[0], data.axis.at(-1)], template: pw.pipeline(pw.backgroundFit({ background }), pw.pls({ components: 1 })) })));
+  check("a recipe says that it holds the backgrounds", notes.some((note) => note.includes("(BackgroundFit) uses 2 spectra stored in the recipe")), notes.join(" | "));
+}
+
 console.log("\nRefusals\n");
 const pair = scans(spiky, { ids: ["a1", "a2"] });
 const six = scans([...triple, ...triple]);
@@ -534,6 +625,15 @@ for (const [what, run, code, id, words] of [
   ["five channels", estimate(ramp.map((r) => r.slice(0, 5)), { method: "photonTransfer" }), "FIT_FAILED", "DetectorNoiseTooFew", "At least 8 unsaturated channels are needed; 5 remain."],
   ["one level", estimate([new Array(10).fill(5), new Array(10).fill(5)], { method: "photonTransfer" }), "FIT_FAILED", "DetectorNoiseLevels", "The levels do not vary"],
   ["method \"dark\"", estimate(ramp, { method: "dark" }), "INVALID_OPTION", null, 'method must be "darks" or "photonTransfer"'],
+  ["backgroundFit without a background", () => pw.fitStep(pw.backgroundFit(), pair), "INVALID_OPTION", "MissingBackground", "BackgroundFit needs the measured background"],
+  ["a background of another length", () => pw.fitStep(pw.backgroundFit({ background: [1, 2, 3] }), pair), "INVALID_OPTION", "BackgroundSize", `background must have ${pair.cols} values per spectrum; it has 3. Give one row per background.`],
+  ["a background of zeros", () => pw.fitStep(pw.backgroundFit({ background: new Array(pair.cols).fill(0) }), pair), "INVALID_OPTION", "BackgroundSize", "background 1 is all zeros"],
+  ["a background on another axis", () => pw.fitStep(pw.backgroundFit({ background: scans(spiky, { axis: pair.axis.map((v) => v + 1) }) }), pair), "INVALID_OPTION", "BackgroundSize", "the background is on another axis"],
+  ["a background with a gap", () => pw.backgroundFit({ background: gapped }), "INVALID_OPTION", null, "the background must be whole spectra. These rows have missing or infinite spectra: a1, a2."],
+  ["an unknown option of backgroundFit", () => pw.backgroundFit({ indices: [1] }), "INVALID_OPTION", null, '"indices" is not an option of backgroundFit()'],
+  ["asymmetry 2", () => pw.fitStep(pw.backgroundFit({ background: spiky[0], asymmetry: 2 }), pair), "INVALID_OPTION", "InvalidOption", "Asymmetry must be from 0 to 1; got 2."],
+  ["backgroundFit on a gap", () => pw.fitStep(pw.backgroundFit({ background: [1, 2, 1, 3] }), gapped), "NON_FINITE", null, "a1, a2"],
+  ["a background after a cut of the axis", () => pw.pipeline(pw.selectRange({ start: 1, end: 100 }), pw.backgroundFit({ background: spiky[0] }), pw.pls({ components: 1 })).fit(scans(spiky, { y: [1, 2] })), "INVALID_STEP", null, "The step before it changed the number of variables"],
   ["Hampel with an even window", () => pw.hampelDespike(pair, { window: 6 }), "INVALID_STEP", null, "Window must be odd"],
   ["Hampel with a gap", () => pw.hampelDespike(gapped), "NON_FINITE", null, "a1, a2"],
 ]) {
