@@ -1072,6 +1072,16 @@ section("batches in the steps", async () => {
   check("Calibration transfer, to spectra without the batches its steps need: said in words of the page", await text(page, "transfer-status"), "The transfer could not be run: A step needs the batch of every sample, and these have no batches.");
   const there = await everything(page);
   check("... one that names batches the study does not have is refused, and nothing changed", [says(await openRecipe(page, foreign(scripted(cars("batch"))), "other.json"), /^other\.json was not opened: a step draws the samples by the batches “batch”, and those here are called “lot”\. Nothing changed\.$/), alike(await everything(page), there)], [true, true]);
+  // The transfer card loads when it is opened: a file chosen before it has come waits for it.
+  const slow = await go(context);
+  let come = () => {};
+  const held = new Promise((resolve) => (come = resolve));
+  await slow.route("**/transfer-card.js", async (route) => (await held, route.continue()));
+  await slow.evaluate(() => (document.getElementById("transfer-panel").open = true));
+  await slow.setInputFiles("#transfer-open", { name: "second.csv", mimeType: "text/csv", buffer: Buffer.from(csv()) });
+  come();
+  await slow.waitForFunction(() => document.getElementById("transfer-file-status").textContent, null, { timeout: 15000 }).catch(() => {});
+  check("... a second instrument's file chosen while the card still loads is opened once it has come", says(await text(slow, "transfer-file-status"), /^Secondary spectra: second/));
   await context.close();
 
   // Batches given in the page, not in the file.

@@ -1019,11 +1019,12 @@ export function attachTransferCard(host) {
   }
 
   // Controls
-  $("transfer-open").addEventListener("change", (event) => {
-    const list = [...(event.target.files ?? [])];
-    event.target.value = "";
+  const openChosen = () => {
+    const list = [...($("transfer-open").files ?? [])];
+    $("transfer-open").value = "";
     openFiles(list);
-  });
+  };
+  $("transfer-open").addEventListener("change", openChosen);
   $("transfer-example").addEventListener("click", () => {
     if (running) return;
     start("simulate", {}, { studyKey: host.studyKey() });
@@ -1102,5 +1103,6 @@ export function attachTransferCard(host) {
 
   syncControls();
   refresh(true);
+  if ($("transfer-open").files.length) setTimeout(openChosen); // (chosen while this file still loaded)
   return { refresh: () => refresh(false), stop };
 }
