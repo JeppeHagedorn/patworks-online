@@ -953,6 +953,21 @@ section("what is no gap, and gaps at the ends", async () => {
   check("... and stay in the spectra", / 32 spectra of 40 points/.test(untaught.status));
   await onScreen(page, "#lede");
   const inView = await page.evaluate(() => ['label[for="drag-exclude"]', "#curation-form-panel summary", "#curation"].map((one) => document.querySelector(one).checkVisibility()));
+  // Under the message that names them, which in stages lies over the page: Drag is free as the page opens, the other one at the latest once scrolled to.
+  const size = page.viewportSize();
+  const reached = [];
+  for (const [width, height] of [[1024, 768], [768, 1024]]) {
+    await page.setViewportSize({ width, height });
+    reached.push(...(await page.evaluate(() => {
+      const free = (one) => { const node = document.querySelector(one), { x, y, width, height } = node.getBoundingClientRect(); return node.contains(document.elementFromPoint(x + width / 2, y + height / 2)); };
+      const stages = document.documentElement.dataset.view === "stages";
+      scrollTo(0, 0);
+      const opens = !stages || ("message" in document.documentElement.dataset && free('label[for="drag-exclude"]'));
+      return [opens, ...['label[for="drag-exclude"]', "#curation-form-panel summary"].map((one) => (document.querySelector(one).scrollIntoView({ block: "center" }), free(one)))];
+    })));
+  }
+  await page.setViewportSize(size);
+  check("... at 1024 x 768 and 768 x 1024 a tap reaches both controls that they name, with the message still there", reached, Array(6).fill(true));
   const left = () => page.evaluate(() => globalThis.patworksPage.state().excludedRanges);
   await page.evaluate(() => { for (const id of ["range-from", "range-to"]) document.getElementById(id).value = "1400"; document.getElementById("exclude-range-button").click(); });
   await page.waitForFunction(() => globalThis.patworksPage.state().excludedRanges.length === 1, null, { timeout: 30000 });
@@ -968,7 +983,7 @@ section("what is no gap, and gaps at the ends", async () => {
   await page.mouse.up();
   await page.waitForFunction(() => globalThis.patworksPage.state().excludedRanges.length === 2, null, { timeout: 30000 });
   await idle(page);
-  check("... the two controls named are on screen with those words, the Curation card is not, and each leaves a range out", [inView, typed, (await left()).map(([, to]) => to)], [[true, true, false], [[1400, 1400]], [1400, 1490]]);
+  check("... neither of the two is hidden with those words, the Curation card is, and each leaves a range out", [inView, typed, (await left()).map(([, to]) => to)], [[true, true, false], [[1400, 1400]], [1400, 1490]]);
 
   // JCAMP-DX files, where a missing value is a question mark, with a table of reference values.
   const lines = table.trim().split("\n").map((line) => line.split(","));
