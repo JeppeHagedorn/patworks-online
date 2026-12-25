@@ -297,6 +297,8 @@ console.log("\nPATworks' inequalities on fresh noise; the API's contract\n");
     ["SIMCADerivative", () => pw.simcaDerivative()],
     ["BackgroundFit", () => pw.backgroundFit({ background: cal.select([cal.ids[9]]) })],
     ["BackgroundFit whittaker", () => pw.backgroundFit({ background: cal.select([cal.ids[9]]), baseline: "whittaker" })],
+    ["BEADS", () => pw.beads()],
+    ["BEADS pcg", () => pw.beads({ solver: "pcg", maxIterations: 5 })],
   ]) {
     const fitted = await pw.fitStep(make(), rows);
     const all = await fitted.transform(rows);
@@ -787,6 +789,7 @@ const timed = [
   ["WaveletDenoiser", () => pw.waveletDenoiser()],
   ["SIMCADerivative", () => pw.simcaDerivative()],
   ["BackgroundFit", (data) => pw.backgroundFit({ background: data.select([data.ids[9]]) })],
+  ["BEADS", () => pw.beads()],
   ["EISC", () => pw.eisc()],
   ["OPLEC", () => pw.oplec()],
 ];

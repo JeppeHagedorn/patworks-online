@@ -731,7 +731,8 @@ def beads_reference(fixture):
     *_, Y = beads_scene(rng, 200, 60, 140)
     cases = [("order_1", {"lambdas": scene["lambdas"]}), ("order_1_cutoff_0.045", {"cutoff": 0.045, "maxIterations": 8}), ("order_2_pcg", {"solver": "pcg", "filterOrder": 2, "maxIterations": 8, "padding": 40}),
              ("no_padding", {"padding": 0, "asymmetry": 3, "maxIterations": 10})]
-    return {"long": {"X": X.tolist(), "options": {"lambdas": scene["lambdas"]}, "expected": r}, "X": Y.tolist(), "cases": [{"name": name, "options": options, "expected": beads(Y, options)} for name, options in cases]}
+    counts = {"lambdas": [400, 4000, 3200], "maxIterations": 10}
+    return {"counts": {"X": [np.round(Y * 1e4, 4).tolist()], "options": counts, "expected": beads(np.round(Y * 1e4, 4), counts)}, "long": {"X": X.tolist(), "options": {"lambdas": scene["lambdas"]}, "expected": r}, "X": Y.tolist(), "cases": [{"name": name, "options": options, "expected": beads(Y, options)} for name, options in cases]}
 
 
 # ----------------------------------------------------------------------- VSN

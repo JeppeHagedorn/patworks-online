@@ -59,7 +59,7 @@
 //! | [`paired_comparison`] | `+metrics/pairedModelComparison.m` (summaries, cluster bootstrap) |
 //! | [`bootstrap`] | `+modelSelection/{bootstrapPLS,bootstrapPCA}.m`, `+internal/runLatentBootstrap.m` |
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
-//! | [`background_fit`] | `+preprocessing/BackgroundFit.m`, a step of [`smoothers`] |
+//! | [`background_fit`], [`beads`] | `+preprocessing/{BackgroundFit,BEADS}.m`, `+internal/beads{PCG,Filter}.m`, steps of [`smoothers`] |
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
 //! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
 //! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
@@ -105,6 +105,7 @@ pub mod background_fit;
 pub mod banded;
 pub mod baselines;
 pub mod batch_monitor;
+pub mod beads;
 pub mod bias_correction;
 pub mod bootstrap;
 pub mod challenge;

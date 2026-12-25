@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Repeat scans through the public API (web/patworks.js) on the built
 // WebAssembly modules: removeCosmicRays, estimateDetectorNoise,
-// hampelDespike, and the pipeline step backgroundFit.
+// hampelDespike, and the pipeline steps backgroundFit and beads.
 //
 // 1. PATworks' own numbers (raman_patworks.json, tools/extract_raman_fixtures.py):
 //    its 23 cosmic-ray situations, the four stored cases of the "ubs" rule
@@ -25,6 +25,10 @@
 //    reference on noisy spectra (1e-9), in folds against each fold fitted by
 //    hand, a falling axis, one spectrum at a time, a reopened recipe,
 //    warnings and refusals.
+// 6. beads: PATworks' dense case (1e-9) and its scene, the NumPy reference
+//    (pcg 1e-9; original 1e-6 at the default cutoff and 1e-9 at 0.045), the
+//    same common checks as 5, the warning of weights too small for the
+//    spectra, and the end of the original solver: a warning, then an error.
 //
 //   node tools/check_raman.mjs
 //
@@ -575,6 +579,62 @@ async function anyPipeline(name, make, data) {
   check("a recipe says that it holds the backgrounds", notes.some((note) => note.includes("(BackgroundFit) uses 2 spectra stored in the recipe")), notes.join(" | "));
 }
 
+console.log("\nBEADS\n");
+const longScan = reference.beads.long.X.flat();
+{
+  const { dense, scene } = patworks.beads;
+  const small = scene.lambdas;
+  const t = gather("PATworks: the dense system of 71 points");
+  const one = scans([dense.X.flat()]);
+  t.near("signal", flatten((await (await pw.fitStep(pw.beads(dense.options), one)).details(one)).signal), dense.signal.flat(), { abs: dense.absTol });
+  t.done();
+  const { cases } = reference.beads;
+  const X = reference.beads.X.flat();
+  const long = { ...reference.beads.long, X: longScan };
+  const root = (values) => Math.sqrt(values.reduce((s, v) => s + v * v, 0) / values.length);
+  for (const solver of ["original", "pcg"]) {
+    const data = scans([long.X]);
+    const { baseline, signal } = await (await pw.fitStep(pw.beads({ solver, lambdas: small }), data)).details(data);
+    const [offBase, offPeaks] = [root(baseline[0].map((v, j) => v - 0.6 - 0.5 * Math.sin((Math.PI * (j + 1)) / 800))), root(signal[0].map((v, j) => v - Math.exp(-(((j - 249) / 5) ** 2)) - 0.7 * Math.exp(-(((j - 519) / 8) ** 2))))];
+    check(`PATworks' scene, ${solver}: baseline off by ${offBase.toFixed(4)} (< ${scene.maxBaselineError}), peaks by ${offPeaks.toFixed(4)} (< ${scene.maxSignalError})`, offBase < scene.maxBaselineError && offPeaks < scene.maxSignalError);
+    for (const c of [{ name: "long", X: long.X, ...long }, ...cases.map((v) => ({ ...v, X }))]) {
+      if (solver === "original" && c.options.filterOrder === 2) continue;
+      const rows = scans([c.X]);
+      const u = gather(`NumPy: ${c.name}, ${solver}`);
+      const abs = solver === "pcg" || c.options.cutoff === 0.045 ? 1e-9 : 1e-6;
+      const fitted = await pw.fitStep(pw.beads({ ...c.options, solver }), rows);
+      const got = await fitted.details(rows);
+      u.near("signal", flatten(got.signal), c.expected.signal.flat(), { abs });
+      u.near("baseline", flatten(got.baseline), c.expected.baseline.flat(), { abs });
+      u.is(`residual ${got.residual}`, got.residual.length === 1 && got.residual[0] >= 0 && got.residual[0] < 1e-5);
+      u.near("corrected", (await fitted.transform(rows)).X, c.X.map((v, j) => v - got.baseline[0][j]), { abs: 1e-15 });
+      u.near("denoised", (await (await pw.fitStep(pw.beads({ ...c.options, solver, output: "denoised" }), rows)).transform(rows)).X, got.signal[0]);
+      u.same("warnings", fitted.warnings, []);
+      u.done();
+    }
+  }
+  const twelve = study(Array.from({ length: 12 }, (_, i) => X.map((v, j) => v * (1 + 0.05 * i) + 0.1 * (i % 5) * Math.exp(-(((j - 100) / 4) ** 2)))));
+  await anyPipeline("original", () => pw.beads({ lambdas: small, cutoff: 0.045 }), twelve);
+  await anyPipeline("pcg, order 2, denoised", () => pw.beads({ solver: "pcg", filterOrder: 2, lambdas: small, maxIterations: 6, output: "denoised" }), twelve);
+  const pad = async (options, data) => (await pw.fitStep(pw.beads(options), data)).properties.FittedPadding;
+  check("the padding: ceil(0.5 / cutoff), at most one less than the variables", (await pad({}, twelve)) === 84 && (await pad({ cutoff: 0.001 }, twelve)) === 199 && (await pad({ padding: 3 }, twelve)) === 3 && (await pad({ padding: 0 }, twelve)) === 0);
+  const counts = scans(twelve.ids.map((_, i) => Array.from(rowOf(twelve, i), (v) => v * 8000)));
+  const said = (await pw.fitStep(pw.beads(), counts)).warnings;
+  const numbers = /^The spectra are about ([\d,]+) high and the first weight is 0\.4\. BEADS will keep part of the background in the corrected spectra\. Try lambdas: \[(\d+), (\d+), (\d+)\] with solver: "pcg", or normalise the spectra before this step\.$/.exec(said[0] ?? "")?.slice(1).map((v) => Number(v.replace(",", "")));
+  check(`weights of 0.4 on counts: ${said}`, said.length === 1 && [1, 10, 8].every((k, i) => Math.abs(numbers[i + 1] / (0.04 * k * numbers[0]) - 1) < 0.02));
+  check("... and none with those weights, nor on spectra of height 1", !(await pw.fitStep(pw.beads({ lambdas: numbers.slice(1) }), counts)).warnings.length && !(await pw.fitStep(pw.beads(), twelve)).warnings.length);
+  const { counts: large } = reference.beads;
+  const raw = scans(large.X);
+  const exact = await (await pw.fitStep(pw.beads({ ...large.options, solver: "pcg" }), raw)).details(raw);
+  const v = gather("NumPy: counts of 11,000, pcg, to 1e-7 of the height");
+  v.near("signal", flatten(exact.signal), large.expected.signal.flat(), { abs: 1e-3 });
+  v.near("baseline", flatten(exact.baseline), large.expected.baseline.flat(), { abs: 1e-3 });
+  v.done();
+  const low = await pw.fitStep(pw.beads({ cutoff: 0.001, lambdas: small }), scans([long.X]));
+  await low.transform(scans([long.X]));
+  check(`the original solver at cutoff 0.001: ${low.warnings}`, low.warnings.length === 1 && /misses its own equations by up to \de-\d in 1 of 1 spectra; the first is row s0\. Use solver: "pcg"\.$/.test(low.warnings[0]));
+}
+
 console.log("\nRefusals\n");
 const pair = scans(spiky, { ids: ["a1", "a2"] });
 const six = scans([...triple, ...triple]);
@@ -634,6 +694,12 @@ for (const [what, run, code, id, words] of [
   ["asymmetry 2", () => pw.fitStep(pw.backgroundFit({ background: spiky[0], asymmetry: 2 }), pair), "INVALID_OPTION", "InvalidOption", "Asymmetry must be from 0 to 1; got 2."],
   ["backgroundFit on a gap", () => pw.fitStep(pw.backgroundFit({ background: [1, 2, 1, 3] }), gapped), "NON_FINITE", null, "a1, a2"],
   ["a background after a cut of the axis", () => pw.pipeline(pw.selectRange({ start: 1, end: 100 }), pw.backgroundFit({ background: spiky[0] }), pw.pls({ components: 1 })).fit(scans(spiky, { y: [1, 2] })), "INVALID_STEP", null, "The step before it changed the number of variables"],
+  ["the original solver of BEADS at order 2", async () => (await pw.fitStep(pw.beads({ filterOrder: 2 }), scans([longScan]))).transform(scans([longScan])), "TRANSFORM_FAILED", "BEADSConvergence", 'The original solver cannot hold this cutoff and filter order. Use solver: "pcg". (row s0)'],
+  ["... in a pipeline", () => pw.pipeline(pw.beads({ filterOrder: 2 }), pw.pls({ components: 1 })).fit(scans([longScan, longScan.map((v) => 2 * v)], { y: [1, 2] })), "INVALID_STEP", null, 'Use solver: "pcg".'],
+  ["BEADS on 4 variables", () => pw.fitStep(pw.beads(), scans([[1, 2, 3, 4]])), "FIT_FAILED", "TooFewFeatures", "BEADS needs at least 5 variables; there are 4."],
+  ["a padding of two numbers", () => pw.fitStep(pw.beads({ padding: [1, 2] }), pair), "INVALID_OPTION", "InvalidPadding", "one whole number"],
+  ["a cutoff of 0.5", () => pw.fitStep(pw.beads({ cutoff: 0.5 }), pair), "INVALID_OPTION", "InvalidOption", "over 0 and under 0.5"],
+  ["an unknown option of beads", () => pw.beads({ tolerance: 1 }), "INVALID_OPTION", null, '"tolerance" is not an option of beads()'],
   ["Hampel with an even window", () => pw.hampelDespike(pair, { window: 6 }), "INVALID_STEP", null, "Window must be odd"],
   ["Hampel with a gap", () => pw.hampelDespike(gapped), "NON_FINITE", null, "a1, a2"],
 ]) {

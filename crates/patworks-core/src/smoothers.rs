@@ -3,7 +3,8 @@
 //! `SplineBaseline`, `IModPolyBaseline`, `SNIPBaseline`, `TopHatBaseline`,
 //! `GaussianSmoother`, `LOWESSSmoother`, `PSplineSmoother`,
 //! `ModifiedSincFilter`, `WaveletDenoiser`, `SIMCADerivative`, `EISC`,
-//! `OPLEC`, `SpectralBandFeatures` and `BackgroundFit` ([`crate::background_fit`]).
+//! `OPLEC`, `SpectralBandFeatures`, `BackgroundFit` ([`crate::background_fit`])
+//! and `BEADS` ([`crate::beads`]).
 //!
 //! [`Smoother`] holds a step's options (PATworks' option names in JSON, keys
 //! in any case, `{"step": "SNIPBaseline", "MaxHalfWidth": 30}`),
@@ -14,7 +15,7 @@
 //! refitted inside every training fold.
 //!
 //! Row-wise (each output row depends on its input row alone): the four
-//! baselines, BackgroundFit, the Gaussian, LOWESS and wavelet smoothers, the P-spline
+//! baselines, BackgroundFit, BEADS, the Gaussian, LOWESS and wavelet smoothers, the P-spline
 //! smoother with a fixed or per-spectrum lambda, ModifiedSincFilter along
 //! the spectra, SIMCADerivative and SpectralBandFeatures. EISC (reference
 //! and constituent spectra), OPLEC (loadings and path-length model, from the
@@ -30,6 +31,7 @@
 //! `0, 1, ..., p-1` counts as none (PATworks' `1:p`).
 
 use crate::background_fit::{BackgroundFit, Baseline, FittedBackground};
+use crate::beads::{Beads, FittedBeads, Solver, DOUBTFUL};
 use crate::error::{Error, Result};
 use crate::json::Value;
 use crate::lstsq::Qr;
@@ -222,10 +224,12 @@ pub enum Smoother {
     },
     /// Measured backgrounds and a smooth baseline, fitted to each spectrum.
     BackgroundFit(BackgroundFit),
+    /// Baseline, sparse peaks and noise (Ning et al. 2014).
+    Beads(Beads),
 }
 
 /// The class names of this module's steps.
-pub const STEP_NAMES: [&str; 14] = [
+pub const STEP_NAMES: [&str; 15] = [
     "SplineBaseline",
     "IModPolyBaseline",
     "SNIPBaseline",
@@ -240,6 +244,7 @@ pub const STEP_NAMES: [&str; 14] = [
     "OPLEC",
     "SpectralBandFeatures",
     "BackgroundFit",
+    "BEADS",
 ];
 
 /// The step of this module a JSON step object names, if it is one
@@ -785,6 +790,59 @@ impl Smoother {
                     max_iterations: o.whole("MaxIterations", 50, 1, 1_000_000_000)?,
                 })
             }
+            "BEADS" => {
+                o.only(&[
+                    "Solver",
+                    "Cutoff",
+                    "FilterOrder",
+                    "Asymmetry",
+                    "Lambdas",
+                    "MaxIterations",
+                    "Padding",
+                    "Output",
+                ])?;
+                let pcg = o.member("Solver", "original", &["original", "pcg"])? == "pcg";
+                let cutoff = o.number("Cutoff", 0.006)?;
+                if !(cutoff > 0.0 && cutoff < 0.5) {
+                    return Err(option_error(format!(
+                        "BEADS: Cutoff must be over 0 and under 0.5 (cycles per variable); got {cutoff}."
+                    )));
+                }
+                let lambdas = o.vector("Lambdas")?.unwrap_or(vec![0.4, 4.0, 3.2]);
+                let lambdas: [f64; 3] = lambdas
+                    .try_into()
+                    .ok()
+                    .filter(|l: &[f64; 3]| l.iter().all(|v| *v >= 0.0))
+                    .ok_or_else(|| {
+                        option_error(
+                            "BEADS: Lambdas must be three numbers of at least 0: for the peaks, their first and their second differences.",
+                        )
+                    })?;
+                let padding = match o.get("Padding") {
+                    None => None,
+                    Some(Value::Array(v)) if v.is_empty() => None,
+                    Some(v) => match v.as_f64() {
+                        Some(m) if m >= 0.0 && m.fract() == 0.0 && m < 1e9 => Some(m as usize),
+                        _ => {
+                            return Err(Error::new(
+                                "patworks:preprocessing:InvalidPadding",
+                                "BEADS: Padding must be one whole number of at least 0.",
+                            ))
+                        }
+                    },
+                };
+                Smoother::Beads(Beads {
+                    solver: if pcg { Solver::Pcg } else { Solver::Original },
+                    cutoff,
+                    filter_order: o.whole("FilterOrder", 1, 1, 2)?,
+                    asymmetry: o.positive("Asymmetry", 6.0)?,
+                    lambdas,
+                    max_iterations: o.whole("MaxIterations", 30, 1, 1_000_000_000)?,
+                    padding,
+                    denoised: o.member("Output", "corrected", &["corrected", "denoised"])?
+                        == "denoised",
+                })
+            }
             _ => {
                 o.only(&["Bands", "BandNames", "Measures", "BaselineCorrection"])?;
                 let windows = || {
@@ -876,6 +934,7 @@ impl Smoother {
             Smoother::Oplec { .. } => "OPLEC",
             Smoother::SpectralBandFeatures { .. } => "SpectralBandFeatures",
             Smoother::BackgroundFit(_) => "BackgroundFit",
+            Smoother::Beads(_) => "BEADS",
         }
     }
 
@@ -1101,6 +1160,28 @@ impl Smoother {
                 ("NonNegativeScale", b(f.non_negative)),
                 ("RemoveBaseline", b(f.remove_baseline)),
                 ("MaxIterations", n(f.max_iterations as f64)),
+            ]),
+            Smoother::Beads(f) => m.extend([
+                (
+                    "Solver",
+                    s(match f.solver {
+                        Solver::Original => "original",
+                        Solver::Pcg => "pcg",
+                    }),
+                ),
+                ("Cutoff", n(f.cutoff)),
+                ("FilterOrder", n(f.filter_order as f64)),
+                ("Asymmetry", n(f.asymmetry)),
+                ("Lambdas", list(&f.lambdas)),
+                ("MaxIterations", n(f.max_iterations as f64)),
+                (
+                    "Padding",
+                    f.padding.map_or(Value::Array(Vec::new()), |v| n(v as f64)),
+                ),
+                (
+                    "Output",
+                    s(if f.denoised { "denoised" } else { "corrected" }),
+                ),
             ]),
         }
         Value::Object(m.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
@@ -2402,6 +2483,7 @@ enum State {
         supports: Vec<BandSupport>,
     },
     Background(Box<FittedBackground>),
+    Beads(Box<FittedBeads>),
 }
 
 /// A fitted step.
@@ -2926,6 +3008,13 @@ impl Smoother {
                 warnings = doubts;
                 State::Background(Box::new(fitted))
             }
+            Smoother::Beads(f) => {
+                let heights: Vec<f64> = (0..x.rows)
+                    .map(|i| x.row(i).iter().fold(0.0f64, |m, v| m.max(v.abs())))
+                    .collect();
+                warnings.extend(f.weigh(median(&heights)));
+                State::Beads(Box::new(f.fit(p)?))
+            }
         };
         Ok(FittedSmoother {
             step: self.clone(),
@@ -3239,6 +3328,34 @@ impl FittedSmoother {
                         "BackgroundFit stopped at maxIterations ({}) with weights that still changed, in {} of {n} spectra; the first is row {first} (0-based).",
                         o.max_iterations,
                         open.len()
+                    ));
+                }
+                z
+            }
+            State::Beads(f) => {
+                let denoised = matches!(&self.step, Smoother::Beads(o) if o.denoised);
+                let mut z = Mat::zeros(n, p);
+                let mut worst = 0.0f64;
+                let mut doubtful = Vec::new();
+                for i in 0..n {
+                    let split = f.split(x.row(i)).map_err(|e| about_row(e, i))?;
+                    if split.residual > DOUBTFUL {
+                        doubtful.push(i);
+                        worst = worst.max(split.residual);
+                    }
+                    let row = z.row_mut(i);
+                    if denoised {
+                        row.copy_from_slice(&split.signal);
+                    } else {
+                        for ((z, x), b) in row.iter_mut().zip(x.row(i)).zip(&split.baseline) {
+                            *z = x - b;
+                        }
+                    }
+                }
+                if let Some(first) = doubtful.first() {
+                    warnings.push(format!(
+                        "The original solver of BEADS misses its own equations by up to {worst:.0e} in {} of {n} spectra; the first is row {first} (0-based). Use solver: \"pcg\".",
+                        doubtful.len()
                     ));
                 }
                 z
@@ -3672,6 +3789,7 @@ impl FittedSmoother {
                     m.push(("BackgroundSpectra", matrix(&f.background)));
                 }
             }
+            State::Beads(f) => m.push(("FittedPadding", Value::Number(f.padding as f64))),
         }
         if !self.warnings.is_empty() {
             m.push((
@@ -3778,6 +3896,19 @@ impl FittedSmoother {
                     ("AtEdge", flags(&at_edge)),
                 ])
             }
+            State::Beads(f) => {
+                let splits = (0..x.rows)
+                    .map(|i| f.split(x.row(i)).map_err(|e| about_row(e, i)))
+                    .collect::<Result<Vec<_>>>()?;
+                let part = |of: &dyn Fn(&crate::beads::Split) -> Value| {
+                    Value::Array(splits.iter().map(of).collect())
+                };
+                obj(vec![
+                    ("Baseline", part(&|s| list(&s.baseline))),
+                    ("Signal", part(&|s| list(&s.signal))),
+                    ("Residual", part(&|s| Value::Number(s.residual))),
+                ])
+            }
             State::Background(f) => {
                 let splits = (0..x.rows)
                     .map(|i| f.split(x.row(i)).map_err(|e| about_row(e, i)))
@@ -3867,6 +3998,8 @@ mod tests {
             r#"{"step":"OPLEC","NumComponents":2}"#,
             r#"{"step":"SpectralBandFeatures","Bands":[[1,5],[6,9]],"Measures":["height","area"]}"#,
             r#"{"step":"BackgroundFit","Background":[1,2,4],"BackgroundAxis":[5,6,7],"Baseline":"whittaker","Lambda":100}"#,
+            r#"{"step":"BEADS"}"#,
+            r#"{"step":"BEADS","Solver":"pcg","Cutoff":0.02,"FilterOrder":2,"Asymmetry":3,"Lambdas":[0,1,2],"MaxIterations":5,"Padding":0,"Output":"denoised"}"#,
         ] {
             let s = step(json);
             assert_eq!(Smoother::from_json(&s.to_json()).unwrap(), s, "{json}");

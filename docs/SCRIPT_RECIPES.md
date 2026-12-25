@@ -2185,3 +2185,25 @@ print(`amount of glass found: ${scale.map((s) => s[0].toFixed(2)).join(", ")} (p
 const clean = await step.transform(spectra);
 plot.line({ x: Array.from(axis), ys: [Array.from(X.subarray(0, p)), Array.from(clean.X.subarray(0, p))], names: ["measured", "glass and baseline removed"], xLabel: "shift", title: "Scan 1" });
 ```
+
+## BEADS: the weights are in the units of the data
+
+`pw.beads` divides a spectrum into a smooth baseline, sharp peaks and noise. Its three weights (`lambdas`) are compared with the spectra themselves. The defaults suit peaks of a height of about 10; on a peak of 1 they take a part of it, and on counts they are far too small and background stays. About 0.04, 0.4 and 0.32 times the height of the spectra is a good start. `pw.fitStep(...).warnings` says when the first weight is too small; a pipeline does not. With `filterOrder: 2`, a very low `cutoff` or counts, take `solver: "pcg"`.
+
+<!-- expect: weights 0\.4, 4, 3\.2: peak top 0\.842 of 1 -->
+<!-- expect: weights 0\.04, 0\.4, 0\.32: peak top 0\.950 of 1 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+// BEADS on a peak of height 1. Its weights are in the units of the data: too large and the peak goes with the background.
+const p = 800, axis = Float64Array.from({ length: p }, (_, j) => j);
+const frac = (k) => { const v = Math.sin(k * 12.9898) * 43758.5453; return v - Math.floor(v); };
+const noise = (k) => Math.sqrt(-2 * Math.log(1 - frac(2 * k + 1))) * Math.cos(2 * Math.PI * frac(2 * k + 2));
+const X = axis.map((i) => Math.exp(-(((i - 250) / 5) ** 2)) + 0.7 * Math.exp(-(((i - 520) / 8) ** 2)) + 0.6 + 0.5 * Math.sin((Math.PI * i) / 800) + 0.01 * noise(i));
+const one = new pw.Dataset({ name: "one spectrum", axis, axisName: "channel", axisUnit: "", responseName: "", responseUnit: "", X, y: Float64Array.of(NaN), ids: ["1"], roles: ["calibration"], sourceRows: [0], source: {} });
+for (const lambdas of [[0.4, 4, 3.2], [0.04, 0.4, 0.32]]) {
+  const step = await pw.fitStep(pw.beads({ lambdas }), one);
+  const clean = await step.transform(one);
+  print(`weights ${lambdas.join(", ")}: peak top ${clean.X[250].toFixed(3)} of 1`);
+}
+```

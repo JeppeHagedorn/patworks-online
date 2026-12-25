@@ -121,6 +121,7 @@ export const STEPS = {
   OPLEC: { ...smoother, learns: "y", response: "numeric" },
   SpectralBandFeatures: { ...smoother, output: "features", axis: "gone" },
   BackgroundFit: smoother,
+  BEADS: smoother,
   FoldPLSSelector: selector,
   IntervalPLSSelector: selector,
   CARSSelector: { ...selector, rows: byGroupField },

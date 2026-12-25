@@ -5400,8 +5400,8 @@ export function openRecipe(text, options = {}) {
 // Ports of patworks.preprocessing SplineBaseline, IModPolyBaseline,
 // SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother,
 // PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative,
-// EISC, OPLEC, SpectralBandFeatures and BackgroundFit (crate::smoothers,
-// extras module).
+// EISC, OPLEC, SpectralBandFeatures, BackgroundFit and BEADS
+// (crate::smoothers, extras module).
 //
 //   const fit = await pw.pipeline(pw.snipBaseline({ maxHalfWidth: 40 }), pw.pls({ components: 4 })).fit(cal);
 //   const cv = await pw.crossValidate(pw.pipeline(pw.eisc({ order: 1 }), pw.pls({ components: 4 })), cal);
@@ -5444,6 +5444,7 @@ const SMOOTHER_STEPS = {
   OPLEC: { factory: "oplec", options: ["numComponents"] },
   SpectralBandFeatures: { factory: "spectralBandFeatures", options: ["bands", "bandNames", "measures", "baselineCorrection"] },
   BackgroundFit: { factory: "backgroundFit", options: ["background", "backgroundAxis", "baseline", "order", "lambda", "asymmetry", "nonNegativeScale", "removeBaseline", "maxIterations"] },
+  BEADS: { factory: "beads", options: ["solver", "cutoff", "filterOrder", "asymmetry", "lambdas", "maxIterations", "padding", "output"] },
 };
 
 function smootherStep(name, options = {}) {
@@ -5510,6 +5511,18 @@ export const backgroundFit = (options) => {
   return smootherStep("BackgroundFit", { ...options, [key]: rows, backgroundAxis: Array.from(given.axis) });
 };
 
+/**
+ * Baseline, peaks and noise by sparsity (BEADS, Ning et al. 2014):
+ * { solver: "original" | "pcg", cutoff = 0.006 (cycles per variable: lower is
+ * a smoother baseline), filterOrder = 1 | 2, asymmetry = 6, lambdas = [0.4, 4,
+ * 3.2], maxIterations = 30, padding = ceil(0.5 / cutoff), output:
+ * "corrected" | "denoised" }. The lambdas are in the units of the spectra:
+ * about 0.04, 0.4 and 0.32 times their height. "pcg" where "original" cannot
+ * hold the cutoff or order 2 (BEADSConvergence). pw.fitStep(...).details()
+ * gives { baseline, signal, residual }.
+ */
+export const beads = (options) => smootherStep("BEADS", options);
+
 /** An engine error of fitStep or of a step it fitted, typed by its PATworks id (kept in details.id), with the row of `dataset` at fault: only transform() can fail on one row. */
 function smootherError(error, fallback, dataset) {
   if (error instanceof PatworksError) return error;
@@ -5521,7 +5534,7 @@ function smootherError(error, fallback, dataset) {
   }
   const { text, ids } = withRowId(message, dataset);
   const option =
-    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector|MissingBackground|BackgroundSize)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
+    /:(InvalidOption|InvalidLambda|InvalidSincOrder|InvalidWindowLength|UnknownWavelet|BandWindows|BandNames|BandMeasures|ExpectedVector|MissingBackground|BackgroundSize|InvalidPadding)$/.test(id) || id.startsWith("MATLAB:validators:mustBeMember");
   return new PatworksError(option ? "INVALID_OPTION" : id === "patworks:preprocessing:MissingResponse" ? "MISSING_RESPONSE" : fallback, text, { id, ...(ids ? { ids } : {}) });
 }
 
@@ -5612,7 +5625,9 @@ class FittedStep {
    * PSplineSmoother (selectLambda), { features, peakDefined, atEdge } of
    * SpectralBandFeatures (extract: undefined positions are NaN, not an
    * error), { scale, background, baseline, iterations } of BackgroundFit
-   * (decompose; `scale` holds each spectrum's amounts). Matrices are arrays of rows; `ids` names the rows.
+   * (decompose; `scale` holds each spectrum's amounts), { baseline, signal,
+   * residual } of BEADS (decompose; how far its equations are from being met,
+   * relative). Matrices are arrays of rows; `ids` names the rows.
    */
   async details(dataset) {
     const handle = this.#live();

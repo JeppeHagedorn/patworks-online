@@ -420,6 +420,54 @@ const row = (X) => Array.from(X.subarray(0, p));
 plot.line({ x: Array.from(cal.axis), ys: [row(behindGlass.X), row(clean.X)], names: ["with glass", "glass and baseline removed"], xLabel: cal.axisUnit || "axis", title: `Measured background on ${cal.ids[0]}` });
 ```
 
+## BEADS
+
+- Title: BEADS: baseline and noise by sparsity
+- Stage: preprocess
+- Purpose: Splits each spectrum into a smooth baseline, sharp peaks and noise in one fit.
+- Use it when: Separate peaks stand on a drifting baseline, as in chromatograms and many Raman spectra, and you want the noise gone too. "corrected" takes out the baseline only; "denoised" returns the peaks alone. Set the weights (lambdas) first: about 0.04, 0.4 and 0.32 times the height of the spectra. Then raise or lower the cutoff until the baseline follows the drift and not the peaks.
+- Not when: The bands are broad and overlap, as in NIR: they go with the baseline. The weights are in the units of the spectra. Too large and the peaks shrink; too small and background stays, most at both ends. On counts the defaults are far too small, and only fitStep warns of it. It is slow, and AsLS or SNIPBaseline often do as well.
+- Also called: baseline estimation and denoising with sparsity, chromatogram, chromatography, raman, drift, denoise, ning, selesnick
+- Needs: nothing
+- Compare with: AsLS, SNIPBaseline, WaveletDenoiser, IModPolyBaseline
+- Evidence: raman_patworks.json#beads; raman_reference.json#beads.cases[order_1]
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| lambdas | Three weights that keep the signal small, flat and straight between the peaks; larger removes more noise and more of the peaks | units of the spectra | 0.04, 0.4 and 0.32 times their height |
+| cutoff | How fast the baseline may change; lower is smoother | cycles per variable | 0.006 |
+| asymmetry | How much more a peak below 0 costs than one above | | 6 |
+| output | "corrected" is the spectrum minus its baseline, "denoised" the peaks alone | | "corrected" |
+| solver | "pcg" is right or stops with an error; "original" is quicker, and stops with an error where it is not | | "pcg" on counts, for filterOrder 2, or for a cutoff below 0.002 |
+| filterOrder | 1, or 2 for a sharper division between baseline and peaks | | 1 |
+| padding | Variables mirrored onto each end, to soften the ends | points | leave out |
+| maxIterations | Rounds; there is no early stop | | 30 |
+
+<!-- expect: (peak of \d.* put in at .*\n.* is left with lambdas .*\n.* is left with lambdas .*|BEADS needs at least 5 variables; these spectra have \d) -->
+```js
+// Put a sharp peak into the first spectra and see how much of it two sets of weights leave.
+const p = cal.cols;
+const some = cal.select(cal.ids.slice(0, 3));
+const heights = some.ids.map((_, i) => some.X.subarray(i * p, (i + 1) * p).reduce((most, v) => Math.max(most, Math.abs(v)), 0));
+const height = Number(Math.max(...heights).toPrecision(2)), at = Math.floor(p / 2);
+const peak = (j) => 0.5 * height * Math.exp(-(((j - at) / Math.max(1, p / 200)) ** 2));
+const withPeak = new pw.Dataset({ ...some, X: some.X.map((v, k) => v + peak(k % p)) });
+if (p < 5) print(`BEADS needs at least 5 variables; these spectra have ${p}`);
+else {
+  print(`peak of ${Number((0.5 * height).toPrecision(2))} put in at ${Number(cal.axis[at].toPrecision(6))} ${cal.axisUnit}`);
+  let clean;
+  for (const share of [0.4, 0.04]) {
+    const lambdas = [1, 10, 8].map((weight) => Number((share * weight * height).toPrecision(2)));
+    const apply = async (spectra) => (await pw.fitStep(pw.beads({ lambdas, solver: "pcg" }), spectra)).transform(spectra);
+    clean = await apply(withPeak);
+    const before = await apply(some);
+    print(`${((100 * (clean.X[at] - before.X[at])) / peak(at)).toFixed(0)} % is left with lambdas ${lambdas.join(", ")}`);
+  }
+  const row = (X) => Array.from(X.subarray(0, p));
+  plot.line({ x: Array.from(cal.axis), ys: [row(withPeak.X), row(clean.X)], names: ["with the peak", "corrected"], xLabel: cal.axisUnit || "axis", title: `BEADS on ${some.ids[0]}` });
+}
+```
+
 ## BlockScaler
 
 - Title: Block scaling
