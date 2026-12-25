@@ -58,7 +58,6 @@ const WORDS = {
     ['instead (under Preprocessing).");', 'instead (under ${placeOf("Preprocessing")}).`);'],
   ],
   fitWithoutRule: [["again under Latent variables to", 'again under ${placeOf("Latent variables")} to']],
-  spectraHint: [["restore them under Curation.`", 'restore them under ${placeOf("Curation")}.`']],
   changeTogether: [["(see the warning above)", "(see the warning)"]],
   setStudyText: [
     ["public module, with the settings above", "public module, with the page's settings"],
@@ -111,7 +110,7 @@ const SINCE = {
   unfit: "tells infinite values, missing reference values and empty spectra apart; gaps are no reason",
   openSpectra: "asks withoutGaps",
   openSpectraSet: "asks withoutGaps",
-  ledeOwnGaps: "new",
+  ledeRecipe: "new",
   showLede: "new: was a part of setStudyText",
   ledeText: "new: was a part of setStudyText, and says what was filled, or that the model on screen does it",
   setStudyText: "calls showLede for that part",
@@ -160,6 +159,8 @@ const SINCE = {
   fitSettings: "writes the line under the preprocessing steps when a fit is asked for; room for the diagnostics' text",
   classHost: "hands over keepRoom",
   // The page in stages:
+  spectraHint: "takes what is pressed beside Drag, so that the longest text has its room; names the stage that has the list to restore from",
+  used: "new: the stages whose cards were used in one page since the last message",
   bindStages: "new: loads stages.js for an address that names a stage, and remembers the view chosen",
   lockSeen: "new: the lock in the log, read once",
   lockedModel: "new: which model was locked last",
