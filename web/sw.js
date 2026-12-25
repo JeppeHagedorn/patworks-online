@@ -188,8 +188,8 @@ async function checkBuild(bodies) {
 /** Store the files as a new copy, then mark it complete. `at`: when their version was the published one; `manifest`: its build.json. */
 async function store(responses, at, manifest) {
   await tidy(); // (what a stopped worker left; so there is one copy at most beside the new one)
-  const now = new Date().toISOString();
   const copy = await currentCopy();
+  const now = new Date().toISOString(); // (after it: a copy completed meanwhile, without locks, is not one of the future)
   const newest = copy?.name.slice(PREFIX.length) ?? "";
   // The copy there is may be this version already, or a later one that another worker stored while this one was fetching.
   const later = at < newest && newest <= now;

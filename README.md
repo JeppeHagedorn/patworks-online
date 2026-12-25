@@ -7781,7 +7781,7 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
-  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 4,800
+  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 5,200
   orders of refresh, install, activate, two pages, a version published in
   between, a file renamed or gone, a version taken back, a server that still
   gives some files of the version before, failing answers, no

@@ -176,6 +176,7 @@ check(`${RUNS} orders, a version taken back: the files before it again, with thi
 // Without locks (Safari before 15.4) there can be a third copy for a moment, or an unfinished one left; the last complete one still never goes.
 const without = (found) => found.filter((fault) => !["more than two complete copies", "in the end not one copy of the last version"].includes(fault));
 check(`${RUNS} orders, a browser without locks: always a complete copy`, without(await orders([mine("A"), mine("B", more)], { locks: false })), []);
+check(`${RUNS} orders, a browser without locks, a file renamed, after a slow worker`, without(await orders([mine("A", had), mine("B", renamed)], { locks: false, slow: true })), []);
 
 // The same orders find what was wrong up to protocol 17, and each rule of sw.js taken out.
 const caught = async (what, versions, wanted, options, runs = RUNS) => {
@@ -196,6 +197,12 @@ await caught("an update installed without a copy of its own", [old("A"), mine("B
 await caught("no hashes published with the files", both({ stamp: null }), [MIXED]);
 await caught("a build.json without hashes, taken by a worker published with them", [old("A"), mine("B", swWithout("if (STAMPED && !site) throw", "if (false) throw"))], [MIXED], { stale: 0.3 });
 await caught("a slow refresh of the version before, stored last", both(swWithout("const later = at < newest && newest <= now;", "const later = false;")), ["a copy replaced by one of an earlier version"]);
+await caught(
+  "the time taken before the copies are looked at, without locks",
+  ((spoilt) => [mine("A", { ...spoilt, ...had }), mine("B", { ...spoilt, ...renamed })])(swWithout("  const copy = await currentCopy();\n  const now = new Date().toISOString();", "  const now = new Date().toISOString();\n  const copy = await currentCopy();")),
+  ["a copy replaced by one of an earlier version"],
+  { locks: false, slow: true },
+);
 await caught(
   "a later version's copy judged by the list of the worker before",
   ((spoilt) => [mine("A", { ...spoilt, ...had }), mine("B", { ...spoilt, ...renamed })])(swWithout("if (whole ? later || there === manifest : later && !(await missingFiles(copy)).length) return newest;", "if ((later || (whole && there === manifest)) && !(await missingFiles(copy)).length) return newest;")),
