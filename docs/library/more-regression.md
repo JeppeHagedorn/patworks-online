@@ -119,7 +119,7 @@ for (const [name, options] of Object.entries({ "first instrument alone": { consi
 - Needs: response, second instrument
 - Compare with: ConsistencyRegressor, DomainInvariantPLS, DirectStandardization, PLS
 - Evidence: regression_patworks.json#pairedBarlow; regression_reference.json#pairedBarlow.cases
-- Time: 70 s
+- Time: 28 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |

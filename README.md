@@ -4961,18 +4961,19 @@ times). With "nonnegative" it takes an amount near zero: where noise makes its
 least-squares amount negative it is set to zero and the others are not fitted
 again. Of 60 spectra of one beer, with a second one as a pure spectrum too, the
 worst had the noise 5 times too large in 58 channels, 4 times in 103 and 1.1
-times in 926. `map` of "simplex" is the draw with the largest density of the logs
-of the amounts, which is zero at the edge: something absent gets a small positive
-`map` (0.011 in one test, at a posterior SD of 0.009), where the most probable
-amount is 0. More components take more
-draws: with the default ones and "simplex" the chains settled for 100 of 100
-made-up spectra of two components, 99 of three, 98 of five and none of ten.
+times in 926. `map` of "simplex" is the draw with the largest density of the
+logs of the amounts, which is zero at the edge: something absent gets a small
+positive `map` (0.011 in one test, at a posterior SD of 0.009), where the most
+probable amount is 0. More components take more draws: with the default ones and
+"simplex" the chains settled for 100 of 100 made-up spectra of two components,
+99 of three, 98 of five and none of ten.
 
 Where a pure spectrum is a mixture of the others only sums of amounts are known.
 `warnings` says so with every constraint, and that one must be left out: the
 chains of "nonnegative" and "simplex" hardly move along what is not known (with
-"simplex" 30,000 steps each did not settle them in one test). A spectrum takes 5 to 11 ms with 2 to 5
-components, a thousand 5 to 10 s, under Node on a shared server.
+"simplex" 30,000 steps each did not settle them in one test). A spectrum takes 5
+to 11 ms with 2 to 5 components, a thousand 5 to 10 s, under Node on a shared
+server.
 
 <!-- ---- plots -->
 <!-- ---- -->
