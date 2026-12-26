@@ -190,6 +190,7 @@ const runs = plan.physicalRuns;
 const surface = await pw.doe.fitResponseSurface(factors(), runs, runs.map((r, i) => [r.T / 10 - (r.pH - 5) ** 2 + (i % 3) / 10]));
 await held("doe.optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
 await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]], { numSimulations: 100, seed: 3 }], (...args) => pw.doe.designSpaceMC(...args));
+await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.load(...args));
 await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
 const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
 await held("datasets.importSpectra", "datasets.importSpectra()", () => [{ name: "table.csv", bytes: new TextEncoder().encode(csv) }, { method: "table", metadata: { XAxis: [1, 2, 3], AxisLabel: "Shift" } }], (...args) => pw.datasets.importSpectra(...args));

@@ -98,6 +98,9 @@ jobs:
         run: node tools/check_samples.mjs
       - name: Excel workbooks and importSpectra against PATworks' tests and openpyxl
         run: node tools/check_xlsx.mjs
+      # wave 12: the example studies
+      - name: Every example study of PATworks has its answer, and none of their files is here
+        run: node tools/check_example_studies.mjs
       - name: Calibration transfer against its references
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references

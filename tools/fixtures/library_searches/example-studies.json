@@ -1,0 +1,6 @@
+{
+ "example data": ["load+loadStudy"],
+ "coffee": ["load+loadStudy"],
+ "tablets study": ["load+loadStudy"],
+ "iris data set": ["load+loadStudy"]
+}

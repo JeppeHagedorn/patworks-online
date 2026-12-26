@@ -402,12 +402,12 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `load` | partly ported | – | – | `pw.datasets.load("beer")` only; the other seven studies come in wave 13 (package A13), where their terms allow it (glucose is not hosted; `tools/check_glucose.mjs` runs it as b882c28 loads it, 728 spectra of 37 batches) |
+| `load` | partly ported | – | – | `pw.datasets.load("beer")`, the name in any case; for every other study it says why that is not on this page and which file of PATworks it is (`web/example-studies.js`). `tools/check_glucose.mjs` runs glucose as b882c28 loads it, 728 spectra of 37 batches; missing: the other studies, read from your own copy (package A13) |
 | `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files, so it needs a MAT reader |
-| `loadCoffee` | planned, wave 13 | – | – | package A13 |
-| `loadFermentationTest` | planned, wave 13 | – | – | package A13 |
-| `loadFermentationTrain` | planned, wave 13 | – | – | package A13 |
-| `loadStudy` | partly ported | – | – | as `pw.datasets.load`, which returns the same studies |
+| `loadCoffee` | planned, wave 13 | – | – | package A13: it is not decided yet whether its data will be on this page; `pw.datasets.load("coffee")` says which files they are |
+| `loadFermentationTest` | planned, wave 13 | – | – | package A13: as `loadCoffee`; `pw.datasets.load("fermentationTest")` |
+| `loadFermentationTrain` | planned, wave 13 | – | – | package A13: as `loadCoffee`; `pw.datasets.load("fermentationTrain")` |
+| `loadStudy` | partly ported | – | – | `pw.datasets.load("beer")` gives the one study that is here, as a dataset; missing: the studies as plain arrays, and the tensor of dorrit (package A13) |
 
 ## utils
 

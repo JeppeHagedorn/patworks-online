@@ -52,9 +52,9 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Title: Built-in study (beer)
 - Stage: data
 - Purpose: Opens the beer NIR study: 40 calibration and 20 test samples.
-- Use it when: You want to try a method or a script before you have data of your own, or show a colleague a result that both of you can repeat. The samples are beers measured from 400 to 2250 nm, with their original extract in % Plato.
+- Use it when: You want to try a method or a script before you have data of your own, or show a colleague a result that both of you can repeat. The samples are beers measured from 400 to 2250 nm, with their original extract in % Plato. PATworks has ten more studies: in a script, datasets.load("tablets") says why that one is not on this page, which file it is and where to find it; "iris", "coffee" and the others likewise.
 - Not when: You want to know what suits your own data. These are 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points.
-- Also called: example, demo, data, sample, dataset, nir
+- Also called: example, demo, data, sample, dataset, nir, public data, iris, coffee, corn, tablets, barley, straw, glucose, dorrit, fermentation
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load

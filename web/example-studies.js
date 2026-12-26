@@ -1,0 +1,137 @@
+// PATworks' example studies by name, for pw.datasets.load(). patworks.js loads
+// this file with the first name that is not "beer". No DOM.
+//
+// None of these studies is on the page, and nothing of them is here but their
+// names, sizes, SHA-256 and terms: a file of data is added only once it is
+// settled that it may be. `why` is the reason, as the refusal says it. To put
+// one on the page: its file in web/data/, a loader that load() below calls for
+// that name, its notice in third_party/NOTICE.md, and its `why` goes.
+//
+// The files are those of PATworks (commit 004e1f4); its catalog.json has the
+// sizes and hashes of the .mat files, tools/check_example_studies.mjs compares
+// them. (One name has a damaged letter there and is written out here.)
+
+const MAT_FOLDER = "+patworks/+datasets/data/studies";
+const CSV_FOLDER = "+patworks/+datasets/data";
+const UNDECIDED = "its terms allow it, but it is not decided yet whether it will be added";
+const NO_TERMS = "its source gives no terms for passing it on";
+const CHEMOTOOLS = {
+  folder: CSV_FOLDER,
+  why: UNDECIDED,
+  credit: "Pau Cabaneros, chemotools",
+  citation: "chemotools, https://github.com/paucablop/chemotools, commit d6e26c5bd5e652722e74d242021f8b327de34599",
+  sourceURL: "https://github.com/paucablop/chemotools",
+  terms: "MIT licence, Copyright (c) 2026 Pau Cabaneros",
+};
+
+/** What is known of each study. `others`: files that belong to `file`. */
+export const STUDIES = {
+  barley: {
+    what: "near-infrared spectra of milled barley with protein in %, 308 with a reference value and 80 without",
+    why: NO_TERMS, folder: MAT_FOLDER, file: "barley.mat", bytes: 1060563, sha256: "31c2d77c4bf48066e317542be0b5c56319cd4ff51d840361a787bb52cbb10407",
+    credit: "Lars Munck and Birthe Møller Jespersen, University of Copenhagen",
+    citation: "Lars Munck and Birthe Møller Jespersen, University of Copenhagen. Distributed in OneButtonChemometrics benchmark collection.",
+    sourceURL: "https://github.com/kris302/OneButtonChemometrics",
+    terms: "none stated; credit the authors",
+  },
+  coffee: {
+    ...CHEMOTOOLS,
+    what: "infrared spectra of 60 brewed coffees from Ethiopia, Brazil and Vietnam",
+    file: "coffee_spectra.csv", bytes: 2206147, sha256: "540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212",
+    others: [{ file: "coffee_labels.csv", bytes: 487, sha256: "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56" }],
+  },
+  corn: {
+    what: "near-infrared spectra of 80 corn samples, each on three instruments, with moisture, oil, protein and starch",
+    why: NO_TERMS, folder: MAT_FOLDER, file: "corn.mat", bytes: 1367151, sha256: "6efb03015533d37b066679a9065f6660a155f92693fbf893a444a13a877c6979",
+    credit: "Cargill (measurements), Mike Blackburn (for making them available), Eigenvector Research (distribution)",
+    citation: "Data acquired at Cargill; distribution courtesy of Mike Blackburn; hosted by Eigenvector Research, Inc.",
+    sourceURL: "https://eigenvector.com/resources/data-sets/",
+    terms: "none stated for passing it on; everybody can download it there",
+  },
+  dorrit: {
+    what: "fluorescence of 23 mixtures of four substances, at 116 emission and 18 excitation wavelengths",
+    multiway: true,
+    why: "its site allows public use, but the text that comes with the data reserves all rights",
+    folder: MAT_FOLDER, file: "dorrit.mat", bytes: 152806, sha256: "da27dd8d7fd4fbbc75f9c00db1030916685c7c5d1cc2d05ef969c0b10fc0ca40",
+    credit: "Dorrit Baunsgaard (measurements), Rasmus Bro and the University of Copenhagen Chemometrics group (distribution)",
+    citation: "Jordi Riu and Rasmus Bro (2003), Jack-knife technique for outlier detection and estimation of standard errors in PARAFAC models, Chemometrics and Intelligent Laboratory Systems 65(1), 35-49.",
+    sourceURL: "https://ucphchemometrics.com/dorrit-eem/",
+    terms: "public use as is, says the site; Copyright 1996-2002 Rasmus Bro, all rights reserved, says the text with the data",
+  },
+  fermentationTest: {
+    ...CHEMOTOOLS,
+    what: "1629 infrared spectra taken during one fermentation, and 34 samples analysed by HPLC at times of their own",
+    file: "fermentation_spectra.csv", bytes: 15237508, sha256: "31a68d3103f49728098056c4a145f4394a9d03e89df261792e5bdffef8fdb499",
+    others: [{ file: "fermentation_hplc.csv", bytes: 2140, sha256: "00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e" }],
+  },
+  fermentationTrain: {
+    ...CHEMOTOOLS,
+    what: "21 synthetic infrared spectra with glucose, made to calibrate for a fermentation",
+    file: "train_spectra.csv", bytes: 203244, sha256: "895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34",
+    others: [{ file: "train_hplc.csv", bytes: 249, sha256: "0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71" }],
+  },
+  glucose: {
+    what: "728 Raman spectra from bioreactors, of 37 batches, with glucose in g/L",
+    why: "it is its author's own data, given out with PATworks for use with that toolbox",
+    folder: MAT_FOLDER, file: "glucose.mat", bytes: 8962518, sha256: "daf1ba540bdbf3b183972d997ae180f4238c08e010322f00e43b4f1f0fef3d24",
+    credit: "JeppeHagedorn (the author of PATworks)",
+    citation: "Bioreactor glucose dataset (XY_glc) contributed by the PATworks author; also distributed in OneButtonChemometrics.",
+    sourceURL: "https://github.com/kris302/OneButtonChemometrics",
+    terms: "the author's own data, redistributed with PATworks for use with the toolbox",
+  },
+  iris: {
+    what: "four lengths and widths in cm, measured on 150 flowers of three species; no spectra",
+    why: UNDECIDED, folder: MAT_FOLDER, file: "iris.mat", bytes: 2179, sha256: "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91",
+    credit: "R. A. Fisher and Edgar Anderson",
+    citation: "Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C56C76",
+    sourceURL: "https://archive.ics.uci.edu/dataset/53/iris",
+    terms: "Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/",
+  },
+  straw: {
+    what: "visible and near-infrared spectra of straw with the sugar an enzyme sets free, 909 with a reference value and 203 without",
+    why: NO_TERMS, folder: MAT_FOLDER, file: "straw.mat", bytes: 8069262, sha256: "4f38e05ed6adfb266120e81ca666cfe0650f39a518092362296d778353f5c751",
+    credit: "Jane Lindedam, University of Copenhagen",
+    citation: "Jane Lindedam, University of Copenhagen. Enzymatic sugar-release Vis-NIR straw study distributed in OneButtonChemometrics.",
+    sourceURL: "https://github.com/kris302/OneButtonChemometrics",
+    terms: "none stated; credit the author",
+  },
+  tablets: {
+    what: "near-infrared spectra of 655 tablets on two instruments, with the active substance in mg",
+    why: NO_TERMS, folder: MAT_FOLDER, file: "tablets.mat", bytes: 11689975, sha256: "893860d8ce643fbba86dee54f574b0e7e760c94917958e4104ea450f73bb8320",
+    credit: "Foss NIRSystems and the organizers of the IDRC 2002 shootout in Chambersburg (measurements), Eigenvector Research (distribution)",
+    citation: "IDRC 2002 (Chambersburg) Pharmaceutical Tablet NIR Shootout Dataset; Foss NIRSystems Multitab diffuse transmission measurements distributed via Eigenvector Research and OneButtonChemometrics.",
+    sourceURL: "https://eigenvector.com/resources/data-sets/",
+    terms: "none stated for passing it on",
+  },
+};
+
+const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+/** The functions, made with what they take from patworks.js, which is the caller. */
+export function functions({ PatworksError }) {
+  /** Why a study is not here, and which file it is. */
+  function notHere(name) {
+    const { what, why, multiway, ...study } = STUDIES[name];
+    const { file, bytes, others = [] } = study;
+    const files = [`${file} (${size(bytes)})`, ...others.map((other) => other.file)].join(" with ");
+    const where = `PATworks has it as ${files}, in the folder ${study.folder} of its repository.`;
+    const own = file.endsWith(".csv") ? ` Attach your own copy: pw.datasets.fromCSV(files["${file}"]) reads the spectra.` : "";
+    if (multiway) {
+      return new PatworksError("MULTIWAY", `The ${name} study (${what}) is an array of three dimensions, not a table of spectra, so load() cannot give it. It is not on this page either: ${why}. ${where}${own}`, { id: "patworks:datasets:Multiway", study: name, ...study });
+    }
+    return new PatworksError("STUDY_NOT_HOSTED", `The ${name} study (${what}) is not on this page: ${why}. ${where}${own}`, { study: name, ...study });
+  }
+
+  /** pw.datasets.load() for every name but "beer", which patworks.js opens itself. */
+  async function load(given) {
+    if (typeof given !== "string") throw new PatworksError("INVALID_OPTION", `load() takes the name of a study as text, such as "beer"; it was given ${given == null ? given : Array.isArray(given) ? "a list" : `a value of type ${typeof given}`}.`);
+    const names = Object.keys(STUDIES);
+    const name = names.find((known) => known.toLowerCase() === given.toLowerCase());
+    if (!name) {
+      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". The one on this page is "beer". For these load() says why they are not, and where they are: ${names.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names: ["beer", ...names] });
+    }
+    throw notHere(name);
+  }
+
+  return { load };
+}

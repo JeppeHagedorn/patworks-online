@@ -375,7 +375,6 @@ function engineCall(code, run) {
 
 // ------------------------------------------------------------------ data
 
-const STUDIES = { beer: "./data/beer.json" };
 const ROLE_PREFIX = { calibration: "C", test: "T" };
 
 export class Dataset {
@@ -982,14 +981,20 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
+const exampleStudies = laterPart("The list of example studies", () => import("./example-studies.js"), () => ({ PatworksError }));
+
 export const datasets = {
-  /** Load a bundled study by name ("beer"). */
+  /**
+   * The study on this page: "beer", in any case. For the other studies of
+   * PATworks the refusal says why they are not here and which files they are
+   * (STUDY_NOT_HOSTED, MULTIWAY; also in `details`): see example-studies.js.
+   */
   async load(name, options = {}) {
     onlyOptions("datasets.load()", options, ["fetch"]);
+    if (typeof name !== "string" || name.toLowerCase() !== "beer") return viaPart(exampleStudies, "load", [name], false);
     const { fetch: get = globalThis.fetch } = options;
-    if (!STUDIES[name]) throw new PatworksError("UNKNOWN_STUDY", `No bundled study is called "${name}".`);
-    const response = await get(new URL(STUDIES[name], import.meta.url));
-    if (!response.ok) throw new PatworksError("LOAD_FAILED", `${STUDIES[name]} answered HTTP ${response.status}.`);
+    const response = await get(new URL("./data/beer.json", import.meta.url));
+    if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);
     return Dataset.fromStudy(await response.json());
   },
   /** The same, from JSON already read (Node, tests). */

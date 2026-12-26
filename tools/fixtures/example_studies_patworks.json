@@ -1,0 +1,125 @@
+{
+ "generator": "tools/extract_example_studies_fixtures.py",
+ "patworksCommit": "004e1f45ea3ed8004a0a8410982dfc1739e4fd75",
+ "studies": {
+  "beer": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "beer.mat",
+   "bytes": 365413,
+   "sha256": "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f",
+   "task": "regression",
+   "sourceURL": "https://ucphchemometrics.com/186-2/algorithms/",
+   "citation": "L. Nørgaard, A. Saudland, J. Wagner, J. P. Nielsen, L. Munck and S. B. Engelsen (2000). Interval Partial Least-Squares Regression (iPLS): A Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy. Applied Spectroscopy 54(3), 413-419. https://doi.org/10.1366/0003702001949500",
+   "terms": "Public-use/as-is author distribution; retain author credits and citation. Original README accompanies the dataset notice."
+  },
+  "iris": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "iris.mat",
+   "bytes": 2179,
+   "sha256": "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91",
+   "task": "classification",
+   "sourceURL": "https://archive.ics.uci.edu/dataset/53/iris",
+   "citation": "Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C56C76",
+   "terms": "Creative Commons Attribution 4.0 International; https://creativecommons.org/licenses/by/4.0/"
+  },
+  "corn": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "corn.mat",
+   "bytes": 1367151,
+   "sha256": "6efb03015533d37b066679a9065f6660a155f92693fbf893a444a13a877c6979",
+   "task": "regression",
+   "sourceURL": "https://eigenvector.com/resources/data-sets/",
+   "citation": "Data acquired at Cargill; distribution courtesy of Mike Blackburn; hosted by Eigenvector Research, Inc.",
+   "terms": "Public download from Eigenvector archive, with Cargill/Mike Blackburn distribution acknowledgement. Original archive information retained in corn_primary.mat and corn_plain.mat. No additional dataset-specific use conditions stated on the source page."
+  },
+  "dorrit": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "dorrit.mat",
+   "bytes": 152806,
+   "sha256": "da27dd8d7fd4fbbc75f9c00db1030916685c7c5d1cc2d05ef969c0b10fc0ca40",
+   "task": "multiway",
+   "sourceURL": "https://ucphchemometrics.com/dorrit-eem/",
+   "citation": "Jordi Riu and Rasmus Bro (2003), Jack-knife technique for outlier detection and estimation of standard errors in PARAFAC models, Chemometrics and Intelligent Laboratory Systems 65(1), 35-49.",
+   "terms": "The UCPH datasets page grants public use subject to any individual specifics and provides materials as-is without group liability. Dorrit page requests reporting results back as a courtesy and suggests the Riu/Bro citation. Original readme copyright 1996-2002 Rasmus Bro, all rights reserved, retained verbatim in dorrit_primary_README.html. No contact messages were sent."
+  },
+  "tablets": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "tablets.mat",
+   "bytes": 11689975,
+   "sha256": "893860d8ce643fbba86dee54f574b0e7e760c94917958e4104ea450f73bb8320",
+   "task": "regression",
+   "sourceURL": "https://eigenvector.com/resources/data-sets/",
+   "citation": "IDRC 2002 (Chambersburg) Pharmaceutical Tablet NIR Shootout Dataset; Foss NIRSystems Multitab diffuse transmission measurements distributed via Eigenvector Research and OneButtonChemometrics.",
+   "terms": "Public chemometric benchmark dataset; original organizer and distributor credits retained."
+  },
+  "barley": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "barley.mat",
+   "bytes": 1060563,
+   "sha256": "31c2d77c4bf48066e317542be0b5c56319cd4ff51d840361a787bb52cbb10407",
+   "task": "regression",
+   "sourceURL": "https://github.com/kris302/OneButtonChemometrics",
+   "citation": "Lars Munck and Birthe M?ller Jespersen, University of Copenhagen. Distributed in OneButtonChemometrics benchmark collection.",
+   "terms": "Original author credit retained (Lars Munck and Birthe M?ller Jespersen); numeric conversion of benchmark dataset."
+  },
+  "straw": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "straw.mat",
+   "bytes": 8069262,
+   "sha256": "4f38e05ed6adfb266120e81ca666cfe0650f39a518092362296d778353f5c751",
+   "task": "regression",
+   "sourceURL": "https://github.com/kris302/OneButtonChemometrics",
+   "citation": "Jane Lindedam, University of Copenhagen. Enzymatic sugar-release Vis-NIR straw study distributed in OneButtonChemometrics.",
+   "terms": "Original author credit retained (Jane Lindedam); numeric conversion of benchmark dataset."
+  },
+  "glucose": {
+   "folder": "+patworks/+datasets/data/studies",
+   "file": "glucose.mat",
+   "bytes": 8962518,
+   "sha256": "daf1ba540bdbf3b183972d997ae180f4238c08e010322f00e43b4f1f0fef3d24",
+   "task": "regression",
+   "sourceURL": "https://github.com/kris302/OneButtonChemometrics",
+   "citation": "Bioreactor glucose dataset (XY_glc) contributed by the PATworks author; also distributed in OneButtonChemometrics.",
+   "terms": "The author's own data, redistributed with PATworks for use with the toolbox."
+  },
+  "coffee": {
+   "folder": "+patworks/+datasets/data",
+   "file": "coffee_spectra.csv",
+   "bytes": 2206147,
+   "sha256": "540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212",
+   "others": [
+    {
+     "file": "coffee_labels.csv",
+     "bytes": 487,
+     "sha256": "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56"
+    }
+   ]
+  },
+  "fermentationTrain": {
+   "folder": "+patworks/+datasets/data",
+   "file": "train_spectra.csv",
+   "bytes": 203244,
+   "sha256": "895175f56e7634795baaaf016cba269fc9f8ee448f4f443126fef0b505f8ca34",
+   "others": [
+    {
+     "file": "train_hplc.csv",
+     "bytes": 249,
+     "sha256": "0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71"
+    }
+   ]
+  },
+  "fermentationTest": {
+   "folder": "+patworks/+datasets/data",
+   "file": "fermentation_spectra.csv",
+   "bytes": 15237508,
+   "sha256": "31a68d3103f49728098056c4a145f4394a9d03e89df261792e5bdffef8fdb499",
+   "others": [
+    {
+     "file": "fermentation_hplc.csv",
+     "bytes": 2140,
+     "sha256": "00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e"
+    }
+   ]
+  }
+ }
+}
