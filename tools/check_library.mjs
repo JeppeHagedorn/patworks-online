@@ -266,6 +266,8 @@ const SHOWN_BY = {
       "print((await pw.predictionEnsemble([pw.pipeline(pw.pls({ components: 1 })), pw.pipeline(pw.snv(), pw.pls({ components: 2 }))], {}).fit(cal.groups ? cal : cal.withSamples([{ name: 'Batch', values: cal.ids.map((_, i) => `B${i % 5}`) }]).withGroups('Batch'))).memberWeights.join());",
     ]),
   ),
+  // The example prints no probabilities.
+  "SVMDA.seed": "print((await (await pw.pipeline(pw.svmda({ probability: true })).fit(cal)).predict(cal)).probabilities.join());",
   "correctBias.minSamples": "print((await pw.correctBias(await pw.pipeline(pw.pls({ components: 2 })).fit(cal), cal.take([0, 1, 2]))).model.warnings.length);",
   // Two bands of 100 points on an axis in mm, each with a small neighbour, and a window around each.
   ...Object.fromEntries(
@@ -414,7 +416,7 @@ const LONGEST_LINE = 280;
 const MARKED = ["regression", "classification", "selection", "model-selection"];
 const MOST_LINES = 25;
 /** The examples that take long with many whole batches left out one at a time, and what they say of it. --time finds another one: with 100 batches it may take 30 s without these words. */
-const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "MCUVESelector", "screenPLS", "screenPLSDA"];
+const SLOW_IN_BATCHES = ["permutationTest", "HuberPLS", "KernelPLS", "LSSVM", "MultiBlockRegressor", "PredictionEnsemble", "DiscriminantAnalysis", "KNN classification", "SVMDA", "MCUVESelector", "screenPLS", "screenPLSDA"];
 const MANY_BATCHES = /^\/\/ Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first\.$/m;
 /** The search words of an entry stand apart: "drift shift new spectra" is no phrase anybody looks for. */
 const commaFaults = ({ name, fields }) => (/\s/.test(fields["Also called"] ?? "") && !fields["Also called"].includes(",") ? [`${name}: "Also called" has no commas between its words`] : []);
@@ -651,7 +653,7 @@ const ON_BEER = {
   SPORT: ["derivative alone: RMSECV 0.8328 with 4 components, 0.5163 at best of 6", "SNV 1 + derivative 3: RMSECV 0.5639"],
   modelContributions: ["put at 1016", "a band of 1 % of the height of the spectrum: T² 2.38 (limit 11.70), Q 0.0832 (limit 0.0970): no alarm", "a band of 2 % of the height of the spectrum: T² 2.05 (limit 11.70), Q 0.129 (limit 0.0970): Q above the limit", "43 % of Q lies within the band, its largest share at 2250", "compared with the usual share at each wavelength, the largest is at 1014"],
   DiscriminantAnalysis: ["40 spectra; the largest class for all of them: 14 right", "4 components: PLS-DA 18 right, LDA on PCA scores 26, QDA on PCA scores 24", "LDA on whole spectra (926 of 926 channels): 40 right in the calibration, 24 in cross-validation"],
-  SVMDA: ["40 spectra; the largest class for all of them: 14 right; PLS-DA: 19 at best with 1 to 5 components", "LDA on 5 PCA scores: 26 right", "linear: price 1 26 right, 10 27, 100 28", "rbf: price 1 24 right, 10 29, 100 28", "31 of 40 spectra draw the boundaries"],
+  SVMDA: ["40 spectra; the largest class for all of them: 14 right; PLS-DA: 19 at best with 1 to 5 components", "On 5 PCA scores: LDA 26 right", "linear: price 1 26, price 10 27, price 100 28 right", "rbf: price 1 24, price 10 29, price 100 28 right", "31 of 40 spectra draw the boundaries"],
   "KNN classification": ["PLS-DA: 19 at best with 1 to 4 components", "1 nearest: 17 right on whole spectra, 25 on 4 PCA scores", "9 nearest: 14 right on whole spectra, 22 on 4 PCA scores"],
   IndexSelector: ["40 spectra, reference values with an SD of 2.4383", "1 channel, at 1326: MLR 0.4424", "4 channels, at 630, 1094, 1556, 2020: MLR 2.5308", "all 926: PLS 1.3141 at best, with 9 components"],
   intervalSteps: ["all 400 to 2250: 1.1864 with SNV, 1.3557 without", "1144 to 1328: 0.1805 with SNV, 0.2110 without", "1330 to 1514: 0.9606 with SNV, 0.3040 without", "the lowest of 20 numbers"],

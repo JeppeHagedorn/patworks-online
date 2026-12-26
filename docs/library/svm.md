@@ -56,11 +56,12 @@ warnings.forEach((warning) => print(warning));
 - Stage: model
 - Purpose: Draws the boundary between two classes from the samples next to it alone, with the widest margin, for each pair of classes.
 - Use it when: The classes touch or are bent around each other, so that their means and spreads say too little. Samples deep inside their class do not count, so a class may be long or lie in several groups. Put PCA in front, then tune boxConstraint and the kernel by cross-validation. On beer with three classes that touch, a straight boundary on 5 scores named 15 or 16 of 20 test samples correctly, LDA 12 and PLS-DA 7 or 8.
-- Not when: LDA or PLS-DA does as well: they say why, and have less to tune. The best of many tries looks better than it is: on beer the winner of the cross-validation (rbf, 29 of 40) named 14 of 20 test samples, the default settings 16. A sample of no known class still gets one; where that can happen, use SIMCA. Probabilities are rough with few samples: on beer another seed moved them by up to 0.16, and the most probable class of one or two test samples was not their label.
+- Not when: LDA or PLS-DA does as well: they say why, and have less to tune. The best of many tries looks better than it is: on beer the winner of the cross-validation (rbf, 29 of 40) named 14 of 20 test samples, the defaults 16. A sample of no known class still gets one: use SIMCA where that can happen. Probabilities are rough with few samples: on beer another seed moved them by up to 0.16, and the most probable class of one or two test samples was not their label.
 - Also called: svm, svm classification, svm classifier, svc, svm-da, support vector machine, support vector classifier, c-svc, nu-svc, one vs one, kernel, rbf, machine learning, classification, class probabilities
 - Needs: classes
 - Compare with: DiscriminantAnalysis, PLSDA, KNN classification, SIMCA
 - Evidence: svm_reference.json#beer.classes; svm_reference.json#threeClouds.cases; svm_patworks.json#classifiers.threeClasses
+- Time: 18 s
 
 | Option | What it does | Unit | Start with |
 | --- | --- | --- | --- |
@@ -81,33 +82,38 @@ warnings.forEach((warning) => print(warning));
 | cacheSizeMB | Memory for the kernel. Less is slower with thousands of samples; the result is the same within the tolerance | MB | 128 |
 
 <!-- expect: \d+ spectra; the largest class for all of them: \d+ right; PLS-DA: \d+ at best with 1 to \d components? -->
-<!-- expect: SVMDA on \d PCA scores?, rbf: price 1 \d+ right, 10 \d+, 100 \d+|cannot be judged on these folds: one of the training sets holds a single class -->
+<!-- expect: SVMDA, rbf: price 1 \d+, price 10 \d+, price 100 \d+ right|cannot be judged on these folds: one of the training sets holds a single class -->
 ```js
 // After SNV: SVMDA on the scores of a PCA, straight and curved, at three prices, beside LDA and PLS-DA, in cross-validation.
 // The highest of so many tries is a little too good. Change the scores, the prices and, in svmda(), kernelScale.
-const validated = (...steps) => pw.crossValidate(pw.pipeline(pw.snv(), ...steps), cal, folds);
-const right = async (...steps) => (await validated(...steps)).predictions.labels.filter((label, i) => label === cal.classes[i]).length;
-const { foldIds } = await validated(pw.plsda({ components: 1 }));
+// Many batches left out one at a time can take minutes: choose 5 to 10 folds on the page first.
+const spectra = pw.preprocess(cal, [pw.snv()]);
+const plsda = (components) => pw.crossValidate(pw.pipeline(pw.plsda({ components })), spectra, folds);
+const { foldIds } = await plsda(1);
 const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
 const most = Math.max(1, Math.min(5, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
-const pls = [];
-for (let k = 1; k <= most; k++) pls.push(await right(pw.plsda({ components: k })));
 const common = Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length));
-print(`${cal.rows} spectra; the largest class for all of them: ${common} right; PLS-DA: ${Math.max(...pls)} at best with 1 to ${most} component${most > 1 ? "s" : ""}`);
+const pls = Math.round(Math.max(...(await plsda(most)).curve.accuracy) * cal.rows);
+print(`${cal.rows} spectra; the largest class for all of them: ${common} right; PLS-DA: ${pls} at best with 1 to ${most} component${most > 1 ? "s" : ""}`);
 const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
 if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
-const scores = pw.pca({ numComponents: most, solver: "auto" });
-if (foldIds.some((fold) => new Set(cal.classes.filter((_, i) => foldIds[i] !== fold)).size < 2)) print("LDA and SVMDA cannot be judged on these folds: one of the training sets holds a single class");
+const prices = [1, 10, 100];
+const models = [pw.discriminantAnalysis(), ...["linear", "rbf"].flatMap((kernel) => prices.map((boxConstraint) => pw.svmda({ kernel, boxConstraint })))];
+const right = models.map(() => 0);
+const parts = [...new Set(foldIds)].map((fold) => [(f) => f !== fold, (f) => f === fold].map((test) => spectra.take(foldIds.map((_, i) => i).filter((i) => test(foldIds[i])))));
+const scores = (samples) => pw.fitSteps([pw.pca({ numComponents: most, solver: "auto" })], samples);
+if (parts.some(([rest]) => new Set(rest.classes).size < 2)) print("LDA and SVMDA cannot be judged on these folds: one of the training sets holds a single class");
 else {
-  print(`LDA on ${most} PCA score${most > 1 ? "s" : ""}: ${await right(scores, pw.discriminantAnalysis())} right`);
-  for (const kernel of ["linear", "rbf"]) {
-    const counts = [];
-    for (const boxConstraint of [1, 10, 100]) counts.push(await right(scores, pw.svmda({ kernel, boxConstraint })));
-    print(`SVMDA on ${most} PCA score${most > 1 ? "s" : ""}, ${kernel}: price 1 ${counts[0]} right, 10 ${counts[1]}, 100 ${counts[2]}`);
+  for (const [rest, part] of parts) {
+    const pca = await scores(rest); // learned without the part that is left out, once for all the models
+    const [known, left] = [await pca.transform(rest), await pca.transform(part)];
+    for (const [k, model] of models.entries()) right[k] += (await (await pw.pipeline(model).fit(known)).predict(left)).labels.filter((label, i) => label === part.classes[i]).length;
   }
+  print(`On ${most} PCA score${most > 1 ? "s" : ""}: LDA ${right[0]} right`);
+  ["linear", "rbf"].forEach((kernel, k) => print(`SVMDA, ${kernel}: ${prices.map((price, i) => `price ${price} ${right[1 + prices.length * k + i]}`).join(", ")} right`));
 }
 if (new Set(cal.classes).size > 1) {
-  const { details, warnings } = await pw.pipeline(pw.snv(), scores, pw.svmda({ kernel: "rbf", boxConstraint: 10 })).fit(cal);
+  const { details, warnings } = await pw.pipeline(pw.svmda({ kernel: "rbf", boxConstraint: 10 })).fit(await (await scores(spectra)).transform(spectra));
   const used = new Set(details.binaryModels.flatMap(({ supportIndices }) => supportIndices));
   print(`rbf, price 10: ${used.size} of ${cal.rows} spectra draw the boundaries between ${details.classPairs.map((pair) => pair.join(" and ")).join(", ")}`);
   warnings.forEach((warning) => print(warning));
