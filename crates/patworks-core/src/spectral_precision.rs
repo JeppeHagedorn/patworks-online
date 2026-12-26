@@ -166,7 +166,7 @@ pub enum Model<'a> {
 // ------------------------------------------------------------------ helpers
 
 /// MATLAB `findgroups` of labels: 0-based group numbers in sorted label order.
-fn find_groups(labels: &[&str]) -> (Vec<usize>, usize) {
+pub(crate) fn find_groups(labels: &[&str]) -> (Vec<usize>, usize) {
     let mut order: Vec<usize> = (0..labels.len()).collect();
     sort_indices_by(&mut order, &mut |a, b| labels[a].cmp(labels[b]));
     let mut groups = vec![0; labels.len()];

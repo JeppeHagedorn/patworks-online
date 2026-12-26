@@ -28,6 +28,9 @@ mod envelope;
 // ---- trees: RandomForest, GradientBoosting
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
 
+// ---- performance: the numbers of assessMethodPerformance
+mod performance;
+
 use crate::{js_error, JsError};
 use patworks_core::json::Value;
 use patworks_core::{Error, Mat};
