@@ -201,6 +201,8 @@ jobs:
       # ---- robust
       # ---- explain
       # ---- impute
+      - name: The imputer of gaps from a PCA against PATworks' tests, NumPy and every fold by hand
+        run: node tools/check_impute.mjs
       # ---- svm
       # ---- projection
       # ---- maps

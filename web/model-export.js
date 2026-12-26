@@ -107,6 +107,12 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
       throw exportFail("UnsupportedExport", `${what} takes a fitted pls(), pcr() or mlr() pipeline; ${name} cannot be exported.`);
     }
     if (!fitted.model) throw new PatworksError("STALE_HANDLE", "This fitted pipeline was disposed.");
+    let stages = new Float64Array(0);
+    try {
+      if (fitted.preprocessor) stages = fitted.preprocessor.portable();
+    } catch (error) {
+      throw exportError(error);
+    }
     const [stopped] = allowNonconvergedEM ? [] : emWarnings(fitted, "export");
     if (stopped) {
       throw exportFail(
@@ -114,12 +120,7 @@ export function functions({ Dataset, FittedPipeline, PatworksError, Pipeline, ch
         `${stopped.replace(/ \(patworks:missing:NotConverged\)$/, "")} Export refused: the generated code would deploy this model unchanged. Refit with another way to fill the gaps, or pass allowNonconvergedEM: true to export it anyway (report.em records the stopped imputation).`,
       );
     }
-    if (!fitted.preprocessor) return new Float64Array(0);
-    try {
-      return fitted.preprocessor.portable();
-    } catch (error) {
-      throw exportError(error);
-    }
+    return stages;
   }
 
   /** The rows of the fit, unprocessed and as model input, when the caller gives none. */

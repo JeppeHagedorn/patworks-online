@@ -4795,6 +4795,52 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- robust -->
 <!-- ---- explain -->
 <!-- ---- impute -->
+### Gaps filled from a PCA
+
+```js
+// NaN is a gap. First in the pipeline; every fold fills its own calibration rows, and the held-out ones from them.
+const template = pw.pipeline(pw.pcaImputerStep({ numComponents: 4 }), pw.snv(), pw.pls({ components: 4 }));
+const fitted = await template.fit(gappyCal);
+await fitted.predict(gappyNew);          // new rows by trimmed score regression, each on its own
+fitted.stepDetails[0];                   // numIterations, converged, lastRelativeChange, missingEntries, imputedValues
+const cv = await pw.crossValidate(template, gappyCal, { folds: 5 });
+cv.emConverged; cv.emConvergence;        // per fold: did the filling settle, after how many rounds
+await pw.gridSearch(({ k }) => pw.pipeline(pw.pcaImputerStep({ numComponents: k }), pw.pls({ components: 4 })), { k: [1, 2, 3] }, gappyCal, { folds: 5 });
+(await pw.fitSteps([pw.pcaImputerStep()], gappyCal)).transformed; // the filled spectra, without a model
+```
+
+`preprocessing.PCAImputer`, complete, with PATworks' defaults (2 components,
+at most 500 iterations, tolerance 10⁻⁸). The calibration rows are filled by
+EM: column means first, then the PCA of the filled rows and its values in the
+gaps, until these change by less than the tolerance (Walczak and Massart 2001).
+New rows, and calibration rows that are given again, are filled by trimmed score
+regression (Arteaga and Ferrer 2002). Readings that are there stay bit for bit.
+
+An imputation that stopped at its limit is told, never hidden: a warning in the
+fit, per fold in every cross-validation, and per member in an ensemble. A
+search leaves such a setting out (`EM_NOT_CONVERGED`) unless
+`allowNonconvergedEM: true`. It is refused, with the sample or the channel,
+where a row has no reading or a channel none in the calibration; `Infinity` is
+not a gap. `imputedCrossValidate` does not take it, as in PATworks: it is the
+first step of the pipeline instead. Nor can such a pipeline be exported.
+
+PATworks' own tests are held on data of the same make (their matrices come
+from MATLAB's `randn`), each at the tolerance the test states. Iteration
+counts, filled values, predictions and cross-validated errors agree with an
+independent calculation in NumPy, on beer to 4·10⁻¹⁴ in the filled values. Not
+compared with MATLAB. Two things differ. PATworks takes complete singular
+value decompositions; here the leading components come from a certified partial
+one where that is quicker (from 64 rows on; filled values 2·10⁻¹³ apart on
+786 × 2729), and new rows need none. An iteration still takes about 2 s of
+that size, so a fit can take minutes. And more routes take gaps than in
+PATworks (`docs/PORTING.md`).
+
+Does it help? On beer with 100 of the 926 channels cut out of every third calibration
+spectrum, RMSECV after SNV and PLS with 4 components was 1.381, 1.497, 1.508
+and 1.180 with 1 to 4 components of the imputer, 1.234 with column means and
+1.186 before anything was cut out: compare numbers of components by
+cross-validation, and with `fittedImputerStep()`. `node tools/check_impute.mjs`.
+
 <!-- ---- svm -->
 <!-- ---- projection -->
 <!-- ---- maps -->

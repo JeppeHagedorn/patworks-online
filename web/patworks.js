@@ -2899,6 +2899,9 @@ function applySteps(handle, steps, dataset) {
   }
 }
 
+/** What the steps of the later families say of the rows they were last applied to. */
+const rowWarnings = (handle) => handle?.rowWarnings ?? [];
+
 /**
  * Refuse rows with NaN or infinite values, naming them. With `missing`, NaN in
  * the spectra stands for a missing value (PATworks' missingMatrix), which an
@@ -2918,7 +2921,7 @@ function requireFinite(dataset, { response = false, missing = false, advice = ""
   if (!bad.length) return gapped;
   if (missing) {
     const em = missing === "em";
-    throw new PatworksError("NON_FINITE", `These rows have infinite spectra${response ? " or missing reference values" : ""} (${em ? "missingX" : "FittedImputer"} fills NaN only): ${bad.join(", ")}.`, {
+    throw new PatworksError("NON_FINITE", `These rows have infinite spectra${response ? " or missing reference values" : ""} (${em ? "missingX" : "the imputer"} fills NaN only): ${bad.join(", ")}.`, {
       ids: bad,
       id: em ? "MATLAB:validators:mustBeFinite" : "patworks:preprocessing:InvalidMissingData",
     });
@@ -3243,6 +3246,7 @@ class FittedPipeline {
     let rows = cal.rows;
     let ids = cal.ids;
     let gapped = null;
+    let told = [];
     let state = null;
     if (missingX !== undefined && own) throw new PatworksError("INVALID_OPTION", "missingX of diagnostics() is for new rows; the calibration rows are scored with their gaps imputed.");
     if (dataset !== undefined && dataset !== null) {
@@ -3251,6 +3255,7 @@ class FittedPipeline {
       X = given.X;
       rows = dataset.rows;
       ids = given.ids;
+      told = given.warnings;
       if (own) {
         // The calibration rows themselves: same ids in the same order and the same spectra.
         const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
@@ -3287,7 +3292,7 @@ class FittedPipeline {
       row.beyond = row.t2Ratio > 1 || row.qRatio > 1;
       return row;
     });
-    const warnings = [...undefinedLimits(this, limits, own), ...(gapped?.warnings ?? [])];
+    const warnings = [...undefinedLimits(this, limits, own), ...told, ...(gapped?.warnings ?? [])];
     return { confidence, components: this.components, cohort: own ? "calibration" : "new", limits, rows: result, ...(warnings.length ? { warnings } : {}) };
   }
 
@@ -3332,7 +3337,7 @@ class FittedPipeline {
     const given = estimatorRows(this, dataset, "predictPath()", others);
     const { X, ids, gaps } = given;
     const { components, responseName, responseUnit } = this;
-    const { values, warnings } = gaps === null ? { values: null, warnings: [] } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
+    const { values, warnings } = gaps === null ? { values: null, warnings: given.warnings } : await withGaps(this, given, (handle) => handle.predictAll(X, ids.length, gaps));
     const path = values ? core.perCount(values, components, ids.length) : engineCall("PREDICT_FAILED", () => core.predictCounts(this.model, X, ids.length, components));
     return Object.freeze({ ids, components, values: path.map((v) => v.slice()), responseName, responseUnit, ...(warnings.length ? { warnings } : {}) });
   }
@@ -3863,6 +3868,7 @@ function prepareFold(template, trainSet, testSet, labelPath) {
       }
     };
     return {
+      steps: { steps, preprocessor: prepared.handle },
       rows: trainSet.rows,
       cols: prepared.cols,
       fit(count) {
@@ -3904,12 +3910,14 @@ function prepareFold(template, trainSet, testSet, labelPath) {
  * onFold and onError then get the count as their last argument (none when the
  * steps fail, which leaves out every count), and the predictions are labels.
  *
- * `em` (emLog) keeps how the imputations of missingX: "em" went in each fold,
- * and the warnings of its predictions.
+ * `em` (emLog) keeps how the imputations of missingX: "em" and of
+ * pcaImputerStep() went in each fold, and the warnings of its predictions.
  */
 async function refitFolds(template, dataset, design, onFold, onError = rethrow, labelPath = null, em = null) {
   if (labelPath) for (const file of laterFiles(template.steps)) await file.get(); // (prepareFold fits the steps itself)
+  const length = (t) => (t.members?.[0] ?? t).steps?.length ?? 0;
   const refit = async (from, k, { trainIndices, testIndices }, onFold, onError) => {
+    const before = length(template) - length(from.template); // the steps already applied
     let fold;
     try {
       fold = prepareFold(from.template, from.dataset.take(trainIndices), from.dataset.take(testIndices), labelPath);
@@ -3918,13 +3926,14 @@ async function refitFolds(template, dataset, design, onFold, onError = rethrow, 
       return;
     }
     try {
+      em?.add(fold.steps, k, before);
       for (const count of labelPath ? labelPath.counts(k) : [undefined]) {
         let fitted = null;
         let predictions;
         try {
           labelPath?.tooMany(fold, k, count);
           fitted = await fold.fit(count);
-          em?.add(fitted.model, k, template.steps?.length);
+          em?.add(fitted.model, k, before);
           predictions = await fitted.predict();
           em?.predicted(predictions.warnings, k);
         } catch (error) {
@@ -4853,6 +4862,7 @@ export function selectSamples(...args) {
     const fitRows = candidates.length === dataset.rows ? dataset : dataset.take(candidates);
     let Xc;
     let cols;
+    let told = []; // the warnings of the later families' steps
     if (on === "y") {
       const bad = fitRows.ids.filter((_, i) => !Number.isFinite(fitRows.y[i]));
       if (bad.length) throw new PatworksError("NON_FINITE", `These rows have missing or infinite reference values: ${bad.join(", ")}.`, { ids: bad });
@@ -4864,6 +4874,7 @@ export function selectSamples(...args) {
       cols = fitRows.cols;
       if (steps.length) {
         const prepared = fitPreprocessing(steps, fitRows, plan.response);
+        told = prepared.handle?.laterWarnings ?? [];
         prepared.handle?.free();
         Xc = prepared.X;
         cols = prepared.cols;
@@ -4914,6 +4925,7 @@ export function selectSamples(...args) {
         method === "kennard-stone" && count > 0 && testIds.length
           ? ["Kennard-Stone selects the most extreme rows, so the rows left over are interior: a test error on them is optimistic."]
           : [];
+      warnings.push(...told);
       return {
         method,
         on,
@@ -9655,7 +9667,7 @@ function searchGrid(route, args) {
       try {
         const em = emLog(plan.numFolds);
         const predictions = await outOfFold(templates[k], dataset, plan.foldIds, refitFailure(dataset, plan), em);
-        if (!o.allowNonconvergedEM) em.requireConvergence();
+        if (!o.allowNonconvergedEM) em.requireConvergence(route === "plsPathSearch" ? "gridSearch ranks it with allowNonconvergedEM: true." : undefined);
         Object.assign(outcomes[k], { predictions, em });
       } catch (error) {
         outcomes[k].error = asPatworksError(error, "CV_FAILED");
@@ -11133,6 +11145,7 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
       for (const p of count === undefined ? perCount.values() : [perCount.get(count)]) p.failed ??= failure(error);
     };
     if (gapped && !plans[g].missing) onError(missingPredictors(dataset, plans[g]));
+    const em = emLog(splits.length);
     await refitFolds({ steps: [...steps, model] }, dataset, splits, (labels, _, k, count) => (perCount.get(count).labels[k] = labels), onError, {
       plan: plans[g],
       counts: () => components.filter((a) => !perCount.get(a).failed),
@@ -11140,7 +11153,12 @@ async function plsdaPathByRefit(dataset, candidates, plans, components, splits, 
         const limit = Math.min(rows, cols);
         if (count > limit) throw workflowError("patworks:regression:TooManyComponents", `NumComponents (${count}) exceeds the ${limit} supported by split ${k + 1} (min(training rows, variables)).`);
       },
-    });
+    }, em);
+    try {
+      em.requireConvergence("Fewer components of the imputer may settle, or another way to fill the gaps.");
+    } catch (error) {
+      onError(error);
+    }
     for (let c = 0; c < components.length; c++) {
       const row = { candidate: g, numComponents: components[c], passed: false, meanScore: NaN, pooledScore: NaN, selectionScore: NaN, rank: null, errorId: "", errorMessage: "", foldScores: [] };
       const p = perCount.get(components[c]);
@@ -11353,6 +11371,7 @@ export function plsPathSearch(...args) {
     }
     const chosen = grid[best];
     const bestEstimator = refit ? await factory(chosen).fit(dataset) : null;
+    if (bestEstimator) search.warnings.push(...emWarnings(bestEstimator, "the refit on all rows"));
     let bestCV = search.bestCV;
     if (best !== optimal) {
       const cv = await crossValidate(factory(chosen), dataset, splitOptions);
@@ -11539,7 +11558,7 @@ class FittedConformal {
     // optimistic for new groups, as row-wise folds make crossValidate's
     // estimate optimistic: say so. Of two datasets, 10.0 in one and 10 in the
     // other are one group too.
-    this.warnings = warnings.slice();
+    this.warnings = [...warnings, ...emWarnings(model, "the fit on the proper-training rows")];
     const { groups } = template.options;
     const sides = !groups && training.groups && calibration.groups ? [{ name: training.groupName ?? calibration.groupName ?? "group", parts: [training.groups, calibration.groups], ask: "true" }] : [];
     // (SampleID, and what the pipeline draws by: rowsTogether.)
@@ -12065,7 +12084,7 @@ class FittedClassifier {
     this.scores = Float64Array.from(model.scores);
     this.explainedX = Float64Array.from(model.explainedX);
     this.maxStableComponents = model.maxStableComponents;
-    this.warnings = [];
+    this.warnings = prepared.handle?.laterWarnings?.slice() ?? [];
     if (this.maxStableComponents < this.components) {
       this.warnings.push(
         this.maxStableComponents === 0
@@ -12099,7 +12118,7 @@ class FittedClassifier {
     const rows = given.ids.length;
     // Rows with gaps go through the missing-values handle, which predicts the others as the model does.
     const run = (method) =>
-      given.gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model[method](given.X, rows)), warnings: [] } : withGaps(this, given, (handle) => handle[method](given.X, rows, given.gaps));
+      given.gaps === null ? { values: engineCall("PREDICT_FAILED", () => this.model[method](given.X, rows)), warnings: given.warnings } : withGaps(this, given, (handle) => handle[method](given.X, rows, given.gaps));
     // No await between the four: the model and the spectra are those of the call (plsda() has loaded the extras module).
     const { values: indices, warnings } = run("predict");
     return new ClassPredictions({
@@ -12128,11 +12147,11 @@ class FittedClassifier {
     onlyOptions("predictPath() of a plsda() pipeline", others, []);
     if (apart) return rowsApart(this, dataset, "predictPath()", (data) => this.predictPath(data));
     this.#checkAxis(dataset);
-    const { X, ids, gaps } = estimatorRows(this, dataset, "predictPath()", { missingX: this.steps.length > 1 ? undefined : "error" });
+    const { X, ids, gaps, warnings } = estimatorRows(this, dataset, "predictPath()", { missingX: this.steps.length > 1 ? undefined : "error" });
     if (gaps !== null) throw new PatworksError("NON_FINITE", "predictPath() of plsda() takes complete spectra.");
     const { components, classes, className } = this;
     const labels = engineCall("PREDICT_FAILED", () => core.labelCounts(this.model, classes, X, ids.length, components));
-    return Object.freeze({ ids, components, labels, classes: classes.slice(), className });
+    return Object.freeze({ ids, components, labels, classes: classes.slice(), className, ...(warnings.length ? { warnings } : {}) });
   }
 
   #checkAxis(dataset) {
@@ -12336,6 +12355,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
     };
   }
   const outOfFold = Array.from({ length: last.components }, () => new Array(dataset.rows).fill(null));
+  const em = emLog(numFolds);
   await refitFolds(template, dataset, foldDesign(foldIds), (labels, test, _, a) => test.forEach((row, j) => (outOfFold[a - 1][row] = labels[j])), rethrow, {
     plan,
     counts: () => outOfFold.map((_, a) => a + 1),
@@ -12348,7 +12368,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
         `plsda() with ${last.components} components needs at least that many rows and variables in every training fold; fold ${k + 1} of ${numFolds} gives min(${rows}, ${cols}) = ${limit}.`,
       );
     },
-  });
+  }, em);
   const curve = core.classCurves(classMetric, dataset.classes, outOfFold);
   const scores = curve[scoring];
   // As the engine's path search with errorAction "error": an undefined score cannot be ranked.
@@ -12358,7 +12378,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: leakWarnings(dataset, { split, foldIds, names }),
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...em.warnings],
     numFolds,
     foldIds: Array.from(foldIds),
     scoring,
@@ -12369,6 +12389,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
     curve,
     bestComponents: best + 1,
     outOfFold,
+    ...em.fields(),
   };
 }
 
@@ -13005,7 +13026,8 @@ class FittedNativeClassifier {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const n = dataset.rows;
-    const base = { ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType };
+    const warnings = rowWarnings(this.preprocessor);
+    const base = { ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType, ...(warnings.length ? { warnings } : {}) };
     const run = (f) => engineCall("PREDICT_FAILED", () => f(X, n));
     if (this.modelType === "simca") {
       const s = this.#simca(X, n);
@@ -13156,9 +13178,10 @@ async function crossValidateNative(template, dataset, options, plan) {
     });
     foldScores.push(nativeScores(test.map((i) => truth[i]), test.map((i) => labels[i]))[scoring]);
   };
-  await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }));
+  const em = emLog(core.greatest(foldIds) + 1);
+  await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }), null, em);
   const metrics = nativeScores(truth, labels);
-  const warnings = leakWarnings(dataset, { split, foldIds, names });
+  const warnings = [...leakWarnings(dataset, { split, foldIds, names }), ...em.warnings];
   let simcaCounts = {};
   if (simcaParts) {
     const notAssigned = labels.filter((l) => l === null).length;
@@ -13185,6 +13208,7 @@ async function crossValidateNative(template, dataset, options, plan) {
     foldScores: Float64Array.from(foldScores),
     meanScore: foldScores.reduce((s, v) => s + v, 0) / foldScores.length,
     metrics,
+    ...em.fields(),
   };
 }
 
@@ -13256,7 +13280,7 @@ class FittedNeighborRegression {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = preparedRows(this, dataset);
     const values = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)));
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
   }
 
   /** The nearest calibration rows (see the knn() pipeline's neighbors()). */
@@ -13294,17 +13318,19 @@ async function crossValidateNeighbors(template, dataset, options, plan) {
   const split = resolveSplit(dataset.rows, options, names.length);
   checkInput(plan, dataset);
   const foldIds = splitFoldIds(dataset, split, names);
-  const values = await outOfFold(template, dataset, foldIds, foldFailure(dataset, { split, foldIds, names }));
+  const em = emLog(core.greatest(foldIds) + 1);
+  const values = await outOfFold(template, dataset, foldIds, foldFailure(dataset, { split, foldIds, names }), em);
   const rmse = pooledRMSE(dataset.y, values);
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...groupSpellingWarnings(dataset, names)],
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...groupSpellingWarnings(dataset, names), ...em.warnings],
     numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
     rmse,
     components: null,
+    ...em.fields(),
   };
 }
 
@@ -15979,7 +16005,7 @@ class FittedMixturePipeline {
     const detail = this.#run(dataset);
     const { X, cols } = detail.concentrations;
     const values = Float64Array.from({ length: dataset.rows }, (_, i) => X[i * cols + this.component]);
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
   }
 
   /** Every component's concentration with the residuals (as fitCLS / fitPACLS predict()). */
@@ -16071,10 +16097,11 @@ async function crossValidateMixture(template, dataset, options, plan) {
   checkInput(plan, dataset, { response: true });
   checkFlat(template.steps.slice(0, -1), dataset);
   const foldIds = splitFoldIds(dataset, split, names);
+  const em = emLog(core.greatest(foldIds) + 1);
   const values = await outOfFold(template, dataset, foldIds, (error, stage, k) => {
     const typed = error instanceof PatworksError ? error : mixtureError(error, "CV_FAILED");
     throw new PatworksError(cvCode(typed.code), `${foldStage(dataset, { split, foldIds, names }, k, stage)}: ${typed.message}`, typed.details);
-  });
+  }, em);
   const full = await template.fit(dataset);
   let rmsec;
   try {
@@ -16086,7 +16113,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: leakWarnings(dataset, { split, foldIds, names }, template),
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings],
     numFolds: core.greatest(foldIds) + 1,
     foldIds: Array.from(foldIds),
     predictions: new Predictions(dataset.ids.slice(), values, dataset.responseName, dataset.responseUnit),
@@ -16095,6 +16122,7 @@ async function crossValidateMixture(template, dataset, options, plan) {
     rmsecv: Float64Array.of(rmse),
     rmsec: Float64Array.of(rmsec),
     bestComponents: null,
+    ...em.fields(),
   };
 }
 
@@ -16946,7 +16974,7 @@ class FittedRegressor {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
     const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
-    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
+    return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit, rowWarnings(this.preprocessor));
   }
 
   /** Scores of `dataset` (HuberPLS, KernelPLS): { ids, scores (rows x columns, row-major), columns }. */
@@ -17093,11 +17121,15 @@ function refitPermutationEvaluator(workflow, dataset, o, requested, how) {
   checkInput(how, dataset, { response: true });
   const plan = workflowFolds(dataset, cv, workflow);
   const weights = rowWeights(cv.weights, dataset.rows);
+  const warnings = plan.warnings.slice();
+  let em = emLog(plan.numFolds); // of the references as they are: no shuffle changes how the gaps are filled
   const evaluate = async (y) => {
-    const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan));
+    const predicted = await outOfFold(workflow, new Dataset({ ...dataset, y }), plan.foldIds, refitFailure(dataset, plan), em);
+    warnings.push(...(em?.warnings ?? []));
+    em = null;
     return [(await cvScores(scoring, y, predicted, plan.foldIds, weights)).score, scoring.metric ?? ""];
   };
-  return { evaluate, warnings: plan.warnings };
+  return { evaluate, warnings };
 }
 
 /** A dataset of row-major rows with a plain index axis (blocks, joined matrices). */
@@ -17595,6 +17627,7 @@ class FittedEnsemble {
     // The training axis, as the other fitted models carry it (a transfer's withModel checks it).
     this.axis = dataset.axis.slice();
     this.axisUnit = dataset.axisUnit;
+    this.warnings = emWarnings(this, "");
     this.disposed = false;
   }
 
@@ -17820,35 +17853,27 @@ function imputationOf(model, dataset, prepared) {
 const EM_MODELS = { pls1: "patworks.regression.PLS", plsda: "patworks.classification.PLSDA" };
 
 /**
- * The imputing models of a fitted pipeline (PATworks' emConvergenceReport; one
- * at most, its last step): `row` for a report, and warning(place), a list with
- * PATworks' warning when the imputation stopped at its limit in the fit `place`
- * names. [] for any other fitted model. `count`: how many steps the pipeline
- * has, for one fitted after its leading steps (refitFolds).
+ * The imputing parts of a fitted pipeline (PATworks' emConvergenceReport: a
+ * pcaImputerStep(), and a model with missingX: "em"): `row` for a report, and
+ * warning(place), a list with PATworks' warning when the imputation stopped at
+ * its limit in the fit `place` names. [] for any other fitted model. `before`:
+ * the steps applied before those of `fitted` (refitFolds). Of an ensemble the
+ * parts of its members, `member` ("Member 2, ") before their place.
  */
-function emStages(fitted, model = fitted.model, count = fitted.steps?.length) {
-  const handle = fitted.imputation && gappedModels.get(model);
-  if (!handle) return [];
-  const { steps, imputation } = fitted;
-  const last = { ...MISSING_FIT, ...steps[steps.length - 1] };
-  const location = count > 1 ? `Pipeline step ${count}` : "";
-  const { converged, terminationReason, numIterations, lastRelativeChange, numMissing, maxAbsImputed, maxAbsObserved } = imputation;
-  const row = {
-    stage: count,
-    location,
-    model: EM_MODELS[last.op],
-    numComponents: last.components,
-    converged,
-    terminationReason,
-    numIterations,
-    maxIterations: last.maxIterations,
-    lastRelativeChange,
-    tolerance: last.tolerance,
-    numMissing,
-    maxAbsImputed,
-    maxAbsObserved,
-  };
-  return [{ row, warning: (place) => [handle.notConverged(location, place)].filter(Boolean) }];
+function emStages(fitted, model = fitted.model, before = 0, member = "") {
+  if (fitted.members) return fitted.members.flatMap((m, k) => emStages(m, m.model, before, `Member ${k + 1}, `));
+  const { steps = [], imputation, preprocessor } = fitted;
+  const parts = (preprocessor?.imputations ?? []).map((part) => ({ ...part, stage: part.step + 1 + before }));
+  const handle = imputation && gappedModels.get(model);
+  if (handle) {
+    const { op, ...last } = { ...MISSING_FIT, ...steps[steps.length - 1] };
+    parts.push({ ...last, ...imputation, stage: steps.length + before, model: EM_MODELS[op], numComponents: last.components, notConverged: (...where) => handle.notConverged(...where) });
+  }
+  return parts.map(({ stage, model, numComponents, converged, terminationReason, numIterations, maxIterations, lastRelativeChange, tolerance, numMissing, maxAbsImputed, maxAbsObserved, notConverged }) => {
+    const location = steps.length + before > 1 ? `${member}Pipeline step ${stage}` : "";
+    const row = { stage, location, model, numComponents, converged, terminationReason, numIterations, maxIterations, lastRelativeChange, tolerance, numMissing, maxAbsImputed, maxAbsObserved };
+    return { row, warning: (place) => [notConverged(location, place)].filter(Boolean) };
+  });
 }
 
 /** The warnings of a fitted model whose imputation stopped at its limit in the fit that `place` names. */
@@ -17861,8 +17886,8 @@ function emLog(numFolds) {
   const warnings = [];
   return {
     warnings,
-    add(fitted, k, count) {
-      for (const { row, warning } of emStages(fitted ?? {}, undefined, count)) {
+    add(fitted, k, before) {
+      for (const { row, warning } of emStages(fitted ?? {}, undefined, before)) {
         emConvergence.push({ fold: k, ...row });
         emConverged[k] &&= row.converged;
         warnings.push(...warning(`cross-validation fold ${k + 1} of ${numFolds}`));
@@ -17871,8 +17896,8 @@ function emLog(numFolds) {
     /** The warnings of a fold's predictions (held-out rows whose observed variables do not determine their scores). */
     predicted: (texts = [], k) => warnings.push(...texts.map((text) => `Cross-validation fold ${k + 1} of ${numFolds}: ${text}`)),
     fields: () => ({ emConverged, emConvergence }),
-    /** PATworks' requireEMConvergence: a search does not rank a candidate with a fold that did not converge. */
-    requireConvergence() {
+    /** PATworks' requireEMConvergence: a search does not rank a candidate with a fold that did not converge. `otherwise`: how to rank it all the same. */
+    requireConvergence(otherwise = "Pass allowNonconvergedEM: true to rank it anyway.") {
       const failed = emConvergence.filter((row) => !row.converged);
       if (!failed.length) return;
       const folds = [...new Set(failed.map((row) => row.fold + 1))];
@@ -17884,7 +17909,7 @@ function emLog(numFolds) {
       const id = "patworks:modelSelection:EMNotConverged";
       throw new PatworksError(
         "EM_NOT_CONVERGED",
-        `The missingX: "em" imputation did not converge in fold${folds.length > 1 ? "s" : ""} ${folds.join(", ")} of ${numFolds}, so the candidate's score is not trusted and it is excluded from the ranking (${details.join("; ")}). Pass allowNonconvergedEM: true to rank it anyway. (${id})`,
+        `The ${failed.every((row) => row.model.endsWith(".PCAImputer")) ? "imputation of pcaImputerStep()" : 'missingX: "em" imputation'} did not converge in fold${folds.length > 1 ? "s" : ""} ${folds.join(", ")} of ${numFolds}, so the candidate's score is not trusted and it is excluded from the ranking (${details.join("; ")}). ${otherwise} (${id})`,
         { id, folds: folds.map((k) => k - 1) },
       );
     },
@@ -17901,8 +17926,9 @@ const startsWithImputer = (fitted) => gapFiller(planOf(fitted, "fit")) === "impu
 
 /**
  * The spectra of `dataset` as the model of a fitted pipeline sees them, a copy
- * of its `ids`, and `gaps`: null when none of them has a gap (the plain model
- * serves them), else the missingX of the call, "" for the default. The option
+ * of its `ids`, `gaps`: null when none of them has a gap (the plain model
+ * serves them), else the missingX of the call, "" for the default, and
+ * `warnings`, those of the steps. The option
  * is the model's own in PATworks, so it is refused when a step comes before
  * the model. A method that awaits takes what it needs of the dataset and of
  * the model before it: the caller may change one and dispose the other as
@@ -17919,9 +17945,10 @@ function estimatorRows(fitted, dataset, what, options) {
   const gapped = missingX ? requireFinite(dataset, { missing: missingX === "error" ? false : "em" }) : checkRows(fitted, dataset);
   const X = applySteps(fitted.preprocessor, fitted.steps, dataset);
   const ids = dataset.ids.slice();
-  if (fitted.steps.length > 1 || !gapped) return { X, ids, gaps: null };
+  const warnings = rowWarnings(fitted.preprocessor);
+  if (fitted.steps.length > 1 || !gapped) return { X, ids, gaps: null, warnings };
   // A copy: the extras module may still have to load.
-  return { X: X.slice(), ids, gaps: missingX };
+  return { X: X.slice(), ids, gaps: missingX, warnings };
 }
 
 /**
@@ -17962,7 +17989,7 @@ function predictedValues(fitted, given) {
   const { X, ids, gaps } = given;
   if (gaps !== null) return withGaps(fitted, given, (handle) => handle.predict(X, ids.length, gaps));
   const values = engineCall("PREDICT_FAILED", () => (fitted.modelType === "mlr" ? fitted.model.predict(X, ids.length) : fitted.model.predict(X, ids.length, fitted.components)));
-  return { values: Float64Array.from(values), warnings: [] };
+  return { values: Float64Array.from(values), warnings: given.warnings };
 }
 
 /**
@@ -18039,7 +18066,7 @@ Object.assign(FittedPipeline.prototype, {
     const rows = given.ids.length;
     const { values, warnings } =
       given.gaps === null
-        ? { values: modelsCall("PREDICT_FAILED", () => this.model.transform(given.X, rows)), warnings: [] }
+        ? { values: modelsCall("PREDICT_FAILED", () => this.model.transform(given.X, rows)), warnings: given.warnings }
         : await withGaps(this, given, (handle) => handle.transform(given.X, rows, given.gaps));
     return { ids: given.ids, scores: Float64Array.from(values), columns: this.components, ...(warnings.length ? { warnings } : {}) };
   },
@@ -19533,6 +19560,9 @@ export function imputedCrossValidate(template, dataset, options = {}) {
     const { [names[0] ?? "imputer"]: imputer = fittedImputer(), ...rest } = options;
     if (imputer instanceof FittedImputerModel) {
       throw new PatworksError("INVALID_OPTION", "imputedCrossValidate needs an unfitted imputer template (pw.fittedImputer(...)), not a fitted imputer. (patworks:modelSelection:AlreadyFittedImputer)", { id: "patworks:modelSelection:AlreadyFittedImputer" });
+    }
+    if (imputer?.op === "PCAImputer") {
+      throw new PatworksError("INVALID_OPTION", "imputer of imputedCrossValidate must be pw.fittedImputer(...). Make pcaImputerStep() the first step of the pipeline and call crossValidate, which also says in which folds it converged. (patworks:modelSelection:InvalidImputer)", { id: "patworks:modelSelection:InvalidImputer" });
     }
     if (!(imputer instanceof ImputerTemplate)) {
       throw new PatworksError("INVALID_OPTION", "imputer of imputedCrossValidate must be pw.fittedImputer(...). (patworks:modelSelection:InvalidImputer)", { id: "patworks:modelSelection:InvalidImputer" });
@@ -21201,6 +21231,20 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- explain
 
 // ---- impute
+const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./impute.js"), () => ({ illConditioned, missingError }));
+/**
+ * A step that fills missing values (NaN) from the other channels
+ * (patworks.preprocessing.PCAImputer), as the first step before any model or
+ * in fitSteps(): a PCA with `numComponents` (2) is fitted to the calibration
+ * rows of each fit, their gaps filled over and over from it until the filled
+ * values change by no more than `tolerance` (1e-8), or `maxIterations` (500)
+ * times (Walczak and Massart 2001). New rows are filled from what they have,
+ * by trimmed score regression (Arteaga and Ferrer 2002). crossValidate says
+ * for every fold whether it converged (emConverged, emConvergence), and the
+ * searches leave out a setting that did not, unless allowNonconvergedEM.
+ * fittedImputerStep() fills with a mean or along the axis.
+ */
+export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
 
 // ---- svm
 

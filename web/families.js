@@ -149,15 +149,19 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       /** What the families' steps learned: [{ step (its place), op, ...details }]. */
       this.laterSteps = parts.filter(({ op }) => op).map(({ at, op, handle }) => ({ step: at, op, ...handle.details }));
       this.laterWarnings = parts.flatMap(({ op, handle }) => (op ? (handle.warnings ?? []) : []));
+      /** How the steps that fill gaps by iteration fared: [{ step (its place), ... }] as emStages of patworks.js reads it. */
+      this.imputations = parts.filter(({ handle }) => handle.imputation).map(({ at, handle }) => ({ step: at, ...handle.imputation }));
     }
 
     /** `dataset`: the rows that X holds, for what is known of each (its own X is as it was before the first step). */
     #through(X, rows, codes, dataset) {
+      const warnings = (this.rowWarnings = []); // what the families' steps say of these rows
       for (const part of this.#parts) {
         const { op, handle, width, axis } = part;
         if (op) {
           const data = asSeen(dataset, X, axis);
           X = given(part, data, width, "TRANSFORM_FAILED", () => handle.transform(data.X, rows, data));
+          warnings.push(...(handle.rowWarnings ?? []));
         } else X = codes && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);
       }
       return X;
@@ -197,8 +201,9 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
 
     /** For the export of a model as a program, which knows the engine's steps alone. */
     portable() {
-      const { op } = this.#parts.find((part) => part.op);
-      throw new PatworksError("UNSUPPORTED_EXPORT", `A pipeline with ${op} cannot be exported as a program yet.`);
+      const { op, at } = this.#parts.find((part) => part.op);
+      const why = LATER[op].part.now.steps[op].notExported;
+      throw new PatworksError("UNSUPPORTED_EXPORT", why ? `Step ${at + 1} (${op}) ${why} (patworks:io:UnsupportedExport)` : `A pipeline with ${op} cannot be exported as a program yet.`, why && { id: "patworks:io:UnsupportedExport" });
     }
 
     free() {

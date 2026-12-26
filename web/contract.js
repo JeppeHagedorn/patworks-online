@@ -165,6 +165,7 @@ export const STEPS = {
   // ---- robust
   // ---- explain
   // ---- impute
+  PCAImputer: { ...laterStep, missing: "accepts" },
   // ---- svm
   // ---- projection
   // ---- maps
@@ -754,8 +755,8 @@ const INTERVALS = ["laterInEngine", "fittedInIntervals", "featuresInIntervals", 
  *           for a first step that does or a model without steps that imputes
  *           (missingX: "em"), "step" for a first step alone (mostly more than
  *           PATworks takes, see README: the route refits that step with the
- *           rest, but has no place to report an imputation that did not
- *           converge).
+ *           rest, and says so where the step's own imputation did not
+ *           converge; a model's it does not report).
  *           Default: it refuses them
  *   model   the model it puts after a list of steps
  *   kinds, models   the templates it takes (default: every kind)

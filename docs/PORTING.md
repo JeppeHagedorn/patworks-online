@@ -14,13 +14,11 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 156 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 157 ported, 54 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
-**Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before; 004e1f4, which it is held to now, differs from b882c28 in three dates and a status note alone. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
-
-- `PCAImputer`, a new step (wave 12).
+**Changed in b882c28 (release 1.2.0).** The port was held to 432f9a3 before; 004e1f4, which it is held to now, differs from b882c28 in three dates and a status note alone. Everything b882c28 changed is taken over; the last piece was `PCAImputer`.
 
 ## patworks
 
@@ -56,7 +54,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `NonNegativeClip` | ported | low | easy |  |
 | `NorrisWilliamsDerivative` | ported | high | easy |  |
 | `ParetoScaler` | ported | medium | easy |  |
-| `PCAImputer` | planned, wave 12 | – | – | new in b882c28: gaps filled from a PCA fitted to the calibration rows by EM, in new rows by trimmed score regression, refitted per fold. The arithmetic is here already (`pw.pca` with `missingX: "em"`); the pipeline step around it, its report of folds that did not converge and its refusals are missing |
+| `PCAImputer` | ported | – | – | `pw.pcaImputerStep()`: NumComponents, MaxIterations and Tolerance, the first step before any model and in `pw.fitSteps` (its fit is `transformed` there, a new row's `transform`; PCAModel's numbers and Converged are in `stepDetails`). Refitted in every fold, with emConverged and emConvergence in every cross-validation, and left out of a search where a fold did not converge. PATworks' refusals and identifiers; more routes than there: ensembles, `splitConformal`, `plsPathSearch`, `plsdaPathSearch` and `selectSamples` take it and report too. Not in `screenPLS`, `screenPLSDA`, the bootstraps, the interval searches, `batchMonitor` and the branches of a composite step, which in PATworks take no gaps either, nor in an exported program (as PATworks). The leading singular vectors come from the certified partial decomposition where that is quicker (filled values 2e-13 apart on 786 × 2729) |
 | `PeakNormalizer` | ported | medium | easy |  |
 | `PolynomialBaseline` | ported | high | easy |  |
 | `RangeNormalizer` | ported | low | easy |  |
@@ -571,12 +569,14 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | bootstrapPLS | VIPSelector, FeatureUnion(VIPSelector) | pls | fitted-model | runs | stays refused |
 | bootstrapPLS | SRSelector | pls | fitted-model | refused too | stays refused |
 | bootstrapPLS | GroupCenter(within), GroupCenter(centroid), FittedImputer | pls | rows | runs | A3 |
+| bootstrapPLS | every step of a later family | pls | family | runs | stays refused |
 | bootstrapPCA | EISC, OPLEC, OSC, OPLSFilter, DirectOrthogonalization | its own model or none | no-response | refused too | stays refused |
 | bootstrapPCA | FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, PCA, FeatureUnion, FeatureUnion(y) | its own model or none | columns | refused too | stays refused |
 | bootstrapPCA | VIPSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
 | bootstrapPCA | SRSelector | its own model or none | fitted-model | refused too | stays refused |
 | bootstrapPCA | GroupCenter(within), GroupCenter(centroid), FittedImputer | its own model or none | rows | runs | A3 |
 | bootstrapPCA, plsdaPathSearch, screenPLS, screenPLSDA, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, selectSamples, preprocess, fitSteps, sportView, normalizationReport, multiBlockRegressor, domainInvariantPls | PCA(em) | its own model or none | missing | runs | A3 |
+| bootstrapPCA, screenPLS, screenPLSDA, intervalPLSSearch, multiIntervalPLSSearch, batchMonitor, preprocess, multiBlockRegressor, domainInvariantPls | every step of a later family | its own model or none | family | runs | stays refused |
 | plsdaPathSearch, screenPLSDA | EISC, OPLEC, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, FeatureUnion(y) | its own model or none | labels | refused too | stays refused |
 | plsdaPathSearch, intervalPLSSearch, multiIntervalPLSSearch, sportView, domainInvariantPls | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | refused too | stays refused |
 | screenPLS, screenPLSDA, batchMonitor | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | its own model or none | fitted-model | runs | stays refused |
@@ -584,6 +584,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | intervalPLSSearch, multiIntervalPLSSearch | SpectralBandFeatures, PCA | its own model or none | features | refused too | stays refused |
 | intervalPLSSearch, multiIntervalPLSSearch | ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | features | runs | stays refused |
 | mccvOutlierMap | VIPSelector, SRSelector, FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | refused too | stays refused |
+| mccvOutlierMap, deletionRefit | every step of a later family | pls, pcr, mlr | family | runs | stays refused |
 | deletionRefit | FoldPLSSelector | pls, pcr, mlr | keeps-model | refused too | stays refused |
 | deletionRefit | VIPSelector, SRSelector | pls, pcr, mlr | fitted-model | refused too | stays refused |
 | deletionRefit | FeatureUnion(VIPSelector) | pls, pcr, mlr | fitted-model | runs | stays refused |
@@ -591,8 +592,8 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | preprocess | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC(constituents), SpectralBandFeatures, BackgroundFit, BEADS, VSN, SPASelector, VIPSelector, SRSelector, EPO, GLSW, GLSW(grouped), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | preprocess | PCA, ColumnTransformer, FeatureUnion | its own model or none | features | runs | stays refused |
 | sportView, domainInvariantPls | SavGol(samples) | its own model or none | samples | refused too | stays refused |
-| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y) | its own model or none | chain | runs | stays refused |
-| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
+| sportView | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), PCAImputer | its own model or none | chain | runs | stays refused |
+| normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector), PCAImputer | its own model or none | chain | runs | stays refused |
 | multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
 | domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |
 

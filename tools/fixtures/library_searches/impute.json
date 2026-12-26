@@ -1,0 +1,6 @@
+{
+ "pca imputation": ["PCAImputer"],
+ "trimmed score regression": ["PCAImputer"],
+ "missing values": ["FittedImputer", "PCAImputer"],
+ "gaps": ["PCAImputer"]
+}

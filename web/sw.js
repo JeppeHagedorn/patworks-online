@@ -103,6 +103,7 @@ const ASSETS = [
   // ---- robust
   // ---- explain
   // ---- impute
+  "impute.js",
   // ---- svm
   // ---- projection
   // ---- maps
