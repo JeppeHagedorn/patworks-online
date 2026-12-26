@@ -403,7 +403,7 @@ check("the reader is not among the files of the start", ["mat.js", "example-stud
 const v6 = bytesOf("scipy_v6.mat");
 check("without mat.js the refusal says so, and the names of the studies still answer", await without("mat.js", async (alone) => [
   /^LOAD_FAILED: The reader of MAT files did not load; is the device offline\?/.test(await saidBy(alone.datasets.readMAT(v6))) ? "" : await saidBy(alone.datasets.readMAT(v6)),
-  /^STUDY_NOT_HOSTED/.test(await saidBy(alone.datasets.load("iris"))) ? "" : "load() does not answer",
+  /^STUDY_NOT_HOSTED/.test(await saidBy(alone.datasets.load("corn"))) ? "" : "load() does not answer",
 ]));
 {
   const { DecompressionStream: here } = globalThis;

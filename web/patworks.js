@@ -985,7 +985,7 @@ const exampleStudies = laterPart("The file for example studies and MAT files", (
 
 export const datasets = {
   /**
-   * The study on this page: "beer", in any case. "tablets", "barley", "straw"
+   * The studies on this page: "beer" and "iris", in any case. "tablets", "barley", "straw"
    * and "glucose" open from your own copy of PATworks' file: load("tablets",
    * { file }), its bytes or { name, bytes } (STUDY_FILE for another file). For the other studies the
    * refusal says why they are not here and which files they are
@@ -1000,9 +1000,9 @@ export const datasets = {
     return Dataset.fromStudy(await response.json());
   },
   /**
-   * A study as plain arrays in the layout of PATworks' file: "beer", and from
-   * your own copy ({ file }, as in load) every study that PATworks has as a
-   * .mat file; "dorrit" is a tensor and opens only here. A matrix or tensor is
+   * A study as plain arrays in the layout of PATworks' file: "beer", "iris",
+   * and from your own copy ({ file }, as in load) every other one that is a
+   * .mat file there; "dorrit" is a tensor and opens only here. A matrix or tensor is
    * { data, shape }, the last index running fastest; rows count from 1 in
    * originalRows, as in the file. What a study has not is null.
    */

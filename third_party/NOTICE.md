@@ -62,3 +62,29 @@ Comparative Chemometric Study with an Example from Near-Infrared Spectroscopy.
 The author distribution permits public use with its citation and as-is terms.
 Its original README is kept in `BEER_PUBLIC_README.html.txt`; the source page
 is https://ucphchemometrics.com/186-2/algorithms/.
+
+## Iris data
+
+`web/data/iris.json` holds the iris study: length and width of the sepals and
+petals of 150 iris flowers in cm, 50 of each of three species. The measurements
+are those of `bezdekIris.data` (SHA-256
+`0fed2a99db77ec533a62dc66894d3ec6df3b58b6a8f3cf4a6b47e4086b7f97dc`), the file
+there in which rows 35 and 38 are corrected to those of Fisher's article, by
+way of PATworks' `iris.mat` (SHA-256
+`5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91`).
+The same measurements, as scikit-learn has them, are in some of the reference
+cases under `crates/patworks-core/tests/fixtures/`.
+
+Credit: R. A. Fisher and Edgar Anderson.
+
+Cite: Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository.
+[doi:10.24432/C56C76](https://doi.org/10.24432/C56C76).
+
+Licence: [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/)
+(CC BY 4.0), as the source page
+https://archive.ics.uci.edu/dataset/53/iris says.
+
+Changes: written as JSON by `tools/convert_studies.py`, with the species
+numbered 1 to 3 and named without the word "Iris". No measurement is changed,
+and no row moved. The file itself says so too, with the credit and the licence,
+because it is published without this one.

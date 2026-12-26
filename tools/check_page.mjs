@@ -4132,6 +4132,10 @@ await offline.fill("#script", 'const pw = await import("./patworks.js"); await p
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
 check("offline: a script runs and reads the study with no network", await offline.locator("#script-output pre").first().textContent(), "60");
+await offline.fill("#script", 'const pw = await import("./patworks.js"); const iris = await pw.datasets.load("iris"); print(`${iris.rows} ${iris.classes.at(-1)}`);');
+await offline.locator("#script-run").tap();
+await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
+check("offline: a script opens the iris study with no network", await offline.locator("#script-output pre").first().textContent(), "150 virginica");
 check(`offline: a file of ${ON_DEMAND} has no answer without a network`, await askLarge(), ["no answer", false]);
 // regressionStatistics is in the engine's extras module, loaded on first use:
 // from the offline copy here.

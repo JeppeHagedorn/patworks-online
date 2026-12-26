@@ -4,11 +4,12 @@
 // (pw.datasets.readMAT; the reader is mat.js). patworks.js loads this file with
 // the first of these calls, but not for load("beer"). No DOM.
 //
-// None of these studies is on the page, and nothing of them is here but their
+// Iris is on the page beside beer: its `here` is the file, which
+// tools/convert_studies.py makes. Of the others nothing is here but their
 // names, sizes, SHA-256 and terms: a file of data is added only once it is
 // settled that it may be. `why` is the reason, as the refusal says it. To put
-// one on the page: its file in web/data/, a loader that load() below calls for
-// that name, its notice in third_party/NOTICE.md, and its `why` goes.
+// one on the page: its file by that script, `here` in the place of `why`, and
+// its notice in third_party/NOTICE.md.
 //
 // A .mat file of the user's own opens as arrays, and those in ROWS as datasets.
 // It has to be PATworks' file, bit for bit (its SHA-256): with it, what is said
@@ -23,12 +24,12 @@
 
 const MAT_FOLDER = "+patworks/+datasets/data/studies";
 const CSV_FOLDER = "+patworks/+datasets/data";
-const UNDECIDED = "its terms allow it, but it is not decided yet whether it will be added";
+const NOT_YET = "its terms allow it, but it is not added yet";
 const READ_AS_IT_IS = "pw.datasets.readMAT() reads it as it is.";
 const NO_TERMS = "its source gives no terms for passing it on";
 const CHEMOTOOLS = {
   folder: CSV_FOLDER,
-  why: UNDECIDED,
+  why: NOT_YET,
   credit: "Pau Cabaneros, chemotools",
   citation: "chemotools, https://github.com/paucablop/chemotools, commit d6e26c5bd5e652722e74d242021f8b327de34599",
   sourceURL: "https://github.com/paucablop/chemotools",
@@ -92,11 +93,12 @@ export const STUDIES = {
   },
   iris: {
     what: "four lengths and widths in cm, measured on 150 flowers of three species; no spectra",
-    why: UNDECIDED, folder: MAT_FOLDER, file: "iris.mat", bytes: 2179, sha256: "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91",
+    here: { url: new URL("./data/iris.json", import.meta.url), sha256: "42d634055da0a787eda385b1919f024227387f8160023b601b6fb1cf18218861" },
+    folder: MAT_FOLDER, file: "iris.mat", bytes: 2179, sha256: "5914b182ff74bf09f88dc7f0b96ec33fb44bb558c8743644808227f2cdcc7f91",
     credit: "R. A. Fisher and Edgar Anderson",
     citation: "Fisher, R. (1936). Iris [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C56C76",
     sourceURL: "https://archive.ics.uci.edu/dataset/53/iris",
-    terms: "Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/",
+    terms: "Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/; written as JSON here, no measurement changed",
   },
   straw: {
     what: "visible and near-infrared spectra of straw with the sugar an enzyme sets free, 909 with a reference value and 203 without",
@@ -267,6 +269,30 @@ export const ROWS = {
       },
     };
   },
+  iris(study) {
+    const { names: _, ...rows } = stacked([{ X: study.X, y: study.y.data, ids: textsOf(study.SampleIDs), role: "calibration" }]);
+    const [numbers, names] = [Array.from(study.ClassValues.data), textsOf(study.ClassNames)];
+    return {
+      ...rows,
+      axis: study.XAxis.data.map((k) => k + 1), // (the file counts the four measures from 0, PATworks from 1)
+      axisName: "Feature",
+      axisUnit: "cm",
+      responseName: "Class",
+      responseUnit: "",
+      classes: Array.from(study.y.data, (number) => names[numbers.indexOf(number)]),
+      className: "Class",
+      source: {
+        split: "none in the file: 50 flowers of one species, then 50 of the next",
+        featureNames: [...textsOf(study.FeatureNames)],
+        classNames: [...names],
+        notes: [
+          "These are no spectra: the axis numbers four measures (featureNames) and has no order, so derivatives, smoothing and baselines make no sense here.",
+          "The response numbers the species 1 to 3, in the order of classNames; it is no amount. Use a classifier, which takes the classes.",
+          'The flowers stand species by species: with { method: "contiguous", folds: 3 } each species would be predicted by a model that has never seen it.',
+        ],
+      },
+    };
+  },
   straw(study) {
     return {
       ...assayedOrNot(study),
@@ -361,7 +387,8 @@ const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))}
 export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }) {
   /** What opens a copy of a study's file, for the end of a refusal of `asked`: load or loadStudy. */
   function howToRead(name, asked) {
-    const { file } = STUDIES[name];
+    const { file, here } = STUDIES[name];
+    if (here) return `await pw.datasets.${asked}("${name}") gives it without a file`;
     if (file.endsWith(".csv")) return `pw.datasets.fromCSV(files["${file}"]) reads the spectra`;
     const rows = asked === "load" && name in ROWS;
     return `await pw.datasets.${rows ? "load" : "loadStudy"}("${name}", { file: files["${file}"] }) ${rows ? "opens it" : "gives its arrays"}`;
@@ -383,23 +410,29 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
   /** The study that `asked` (load or loadStudy) was given the name of, in any case, as it is written here. */
   function named(given, asked) {
     if (typeof given !== "string") throw new PatworksError("INVALID_OPTION", `${asked}() takes the name of a study as text, such as "beer"; it was given ${given == null ? given : Array.isArray(given) ? "a list" : `a value of type ${typeof given}`}.`);
-    const names = Object.keys(STUDIES);
-    const name = ["beer", ...names].find((known) => known.toLowerCase() === given.toLowerCase());
+    const names = ["beer", ...Object.keys(STUDIES)];
+    const name = names.find((known) => known.toLowerCase() === given.toLowerCase());
     if (!name) {
-      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". The one on this page is "beer". For these ${asked}() says why they are not, and where they are: ${names.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names: ["beer", ...names] });
+      const [here, away] = [true, false].map((wanted) => names.filter((known) => !STUDIES[known]?.why === wanted));
+      throw new PatworksError("UNKNOWN_STUDY", `There is no study called "${given}". Those on this page: ${here.join(", ")}. For these ${asked}() says why they are not, and where they are: ${away.join(", ")}.`, { id: "patworks:datasets:UnknownStudy", names });
     }
     return name;
   }
 
-  /** The variable `study` of the file in `options`; a refusal when there is no file, or when the study takes none. */
+  /** The variable `study` of a study: from the page, or from the file in `options`; a refusal when there is no file, or when the study takes none. */
   async function studyOf(name, options, asked) {
     // (A file that is not there is named as such by bytesOf: files["tablets.mat"] of a file with another name is undefined.)
-    if (name === "beer") throw new PatworksError("STUDY_FILE", `The beer study is on this page, so ${asked}("beer") takes no file.`, { study: name });
+    const { here } = STUDIES[name] ?? {};
+    if ((here || name === "beer") && "file" in options) throw new PatworksError("STUDY_FILE", `The ${name} study is on this page, so ${asked}("${name}") takes no file.`, { study: name });
+    if (here) {
+      const { study } = JSON.parse(new TextDecoder().decode(await fromPage(name, here, options)));
+      return Object.fromEntries(Object.entries(study).map(([field, value]) => [field, value.data ? { ...value, data: Float64Array.from(value.data) } : value]));
+    }
     if (!("file" in options) || (asked === "load" && STUDIES[name].multiway)) throw notHere(name, asked);
     if (asked === "load" && name === "corn") {
       throw new PatworksError("SEVERAL_RESPONSES", `The corn study has four responses (moisture, oil, protein and starch), and a dataset here has one. ${howToRead(name, asked)}: the spectra of the three instruments (blocks), and the responses in the columns of one array, from which you choose.`, { study: name, responses: ["moisture", "oil", "protein", "starch"] });
     }
-    if (STUDIES[name].file.endsWith(".csv") || (asked === "load" && !(name in ROWS))) throw new PatworksError("STUDY_FILE", `${asked}() does not open the ${name} study from a file: ${howToRead(name, asked)}.`, { study: name });
+    if (STUDIES[name].file.endsWith(".csv")) throw new PatworksError("STUDY_FILE", `${asked}() does not open the ${name} study from a file: ${howToRead(name, asked)}.`, { study: name });
     return ownCopy(name, options.file, asked);
   }
 
@@ -431,6 +464,22 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     const { what, citation, sourceURL, terms, sha256 } = about;
     const none = { X: null, y: null, XTest: null, yTest: null, xAxis: null, classValues: null, classNames: null };
     return { name, task: about.multiway ? "multiway" : fields.classValues ? "classification" : "regression", ...none, ...fields, description: what, splitDescription: split, authors: [...authors], citation, sourceURL, terms, sha256 };
+  }
+
+  /** The bytes of a file of this page, which must be the one this file was written for. */
+  async function fromPage(name, { url, sha256 }, { fetch: get = globalThis.fetch }) {
+    const failed = (why) => new PatworksError("LOAD_FAILED", `The ${name} study did not load: ${url.pathname.split("/").at(-1)} ${why}`, { study: name });
+    let bytes;
+    try {
+      const response = await get(url);
+      if (!response.ok) throw failed(`answered HTTP ${response.status}.`);
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } catch (error) {
+      throw error instanceof PatworksError ? error : failed(`did not come; is the device offline? (${error.message})`);
+    }
+    const hash = await sha256Hex(bytes); // (null where the browser has no way to tell: a page that was not opened over https)
+    if (hash !== null && hash !== sha256) throw failed("is not the file that belongs to this version of the page (an update is under way; open the page again in a minute).");
+    return bytes;
   }
 
   /** The study in a file of the user's own, which must be PATworks'. */

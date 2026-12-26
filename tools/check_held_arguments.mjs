@@ -194,6 +194,8 @@ const surface = await pw.doe.fitResponseSurface(factors(), runs, runs.map((r, i)
 await held("doe.optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
 await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]], { numSimulations: 100, seed: 3 }], (...args) => pw.doe.designSpaceMC(...args));
 await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.load(...args));
+const iris = () => ["Iris", { fetch: async (url) => new Response(readFileSync(url)) }];
+await held("datasets.load", "datasets.load() of iris", iris, (...args) => pw.datasets.load(...args));
 // (A made-up file in the place of PATworks' tablets.mat, which is not in the repository.)
 const tablets = () => ["Tablets", { file: { name: "tablets.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/made_up_tablets_v7.mat")) } }];
 STUDIES.tablets.sha256 = createHash("sha256").update(tablets()[1].file.bytes).digest("hex");
@@ -234,6 +236,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
   await first("datasets.loadBjerringGranules()", granules, (fresh) => fresh.datasets.loadBjerringGranules);
   await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
+  await first("datasets.load() of iris", iris, (fresh) => fresh.datasets.load);
   await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
   await first("datasets.loadStudy() with a file", tablets, (fresh) => fresh.datasets.loadStudy);
   await first("estimateDetectorNoise()", (fresh) => [scans(fresh), { threshold: 4 }], (fresh) => fresh.estimateDetectorNoise);

@@ -49,12 +49,12 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 
 ## load+loadStudy
 
-- Title: Built-in study (beer)
+- Title: Built-in studies (beer, iris)
 - Stage: data
-- Purpose: Opens the beer NIR study: 40 calibration and 20 test samples.
-- Use it when: You want to try a method or a script before you have data of your own, or show a colleague a result that both of you can repeat. The samples are beers measured from 400 to 2250 nm, with their original extract in % Plato. PATworks has ten more studies: in a script, datasets.load("tablets") says why that one is not on this page, which file it is and where to find it; "iris", "coffee" and the others likewise. With the file attached, datasets.load("tablets", { file: files["tablets.mat"] }) opens it, and so do "barley", "straw" and "glucose"; the notes in .source say what to beware of. datasets.loadStudy gives the plain arrays of a study: of corn, iris and the tensor of dorrit too.
-- Not when: You want to know what suits your own data. These are 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points.
-- Also called: example, demo, data, sample, dataset, nir, public data, iris, coffee, corn, tablets, barley, straw, glucose, dorrit, fermentation, tensor, eem, fluorescence
+- Purpose: Opens an example study: beer (near-infrared, 40 calibration and 20 test samples) or iris (150 flowers).
+- Use it when: You want to try a method before you have data of your own, or show a colleague a result you can both repeat. Beer: 60 near-infrared spectra from 400 to 2250 nm, with the original extract in % Plato. Iris: four measures of 150 flowers of three species, for classifiers; in a script, datasets.load("iris"). PATworks has nine more: datasets.load("tablets") says why that one is not here and where to find it; some open from your own file. The notes in .source say what to beware of. datasets.loadStudy gives plain arrays.
+- Not when: You want to know what suits your own data. Beer is 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points. Iris is no spectrum: do not smooth it or take derivatives. Its flowers stand species by species: no contiguous folds.
+- Also called: example, demo, data, sample, dataset, nir, public data, iris, flowers, coffee, corn, tablets, barley, straw, glucose, dorrit, fermentation, tensor, eem, fluorescence
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load

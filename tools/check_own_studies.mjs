@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PATworks' own .mat files, which may not be added here, read from a copy:
+// PATworks' own .mat files, most of which may not be added here, read from a copy:
 //   - each of the eight is the file of the catalogue (web/example-studies.js,
 //     web/data/beer.json), by its SHA-256;
 //   - pw.datasets.readMAT() gives every array and text in them as SciPy reads
@@ -12,7 +12,8 @@
 //     of another study is refused by its name;
 //   - pw.datasets.loadStudy(name, { file }) gives every array of the same file
 //     under its name here, and the sizes and values that PublicStudiesTest.m
-//     has; the tensor of dorrit is taken by multiwayPCA();
+//     has; the tensor of dorrit is taken by multiwayPCA(). Beer and iris, which
+//     are on the page, come from its own files, and are held to these too;
 //   - with the folder of the four files of the granules, which PATworks has not
 //     either: pw.datasets.loadBjerringGranules() gives the vials and mean
 //     spectra that the same script works out from loadBjerringGranules.m.
@@ -66,6 +67,9 @@ function walk(value, path, into) {
   else for (const [name, inside] of Object.entries(value)) walk(inside, `${path}.${name}`, into);
   return into;
 }
+
+/** The page's fetch, from the disk. */
+const disk = { fetch: async (url) => new Response(readFileSync(url)) };
 
 console.log("\nPATworks' .mat files, against SciPy\n");
 const beer = JSON.parse(readFileSync(`${root}web/data/beer.json`, "utf8"));
@@ -218,11 +222,11 @@ const said = { // sizes, and a few values, by PublicStudiesTest.m
   ],
 };
 for (const name of Object.keys(said)) {
-  const s = await pw.datasets.loadStudy(name, { file: bytesOf(name) });
+  const s = await pw.datasets.loadStudy(name, STUDIES[name].here ? disk : { file: bytesOf(name) });
   const { study } = await pw.datasets.readMAT(bytesOf(name));
   if (name === "iris") study.XAxis.data = study.XAxis.data.map((k) => k + 1); // (the file counts from 0; loadStudy.m does the same)
   const names = [...WHAT, ...Object.keys(study).map((field) => HERE[field])];
-  check(`${name}: ${Object.keys(study).length} fields of the file, and no other`, [
+  check(`${name}${STUDIES[name].here ? ", from the page's own file" : ""}: ${Object.keys(study).length} fields of the file, and no other`, [
     ...lacking(s, study),
     ...Object.keys(s).filter((key) => !names.includes(key) && !(ALWAYS.includes(key) && s[key] === null)).map((key) => `${key} is not in the file`),
     ...[...WHAT, ...ALWAYS].filter((key) => s[key] === undefined || s[key] === "").map((key) => `no ${key}`),
@@ -236,7 +240,7 @@ for (const name of Object.keys(said)) {
   }
 }
 {
-  const s = await pw.datasets.loadStudy("beer", { fetch: async (url) => new Response(readFileSync(url)) });
+  const s = await pw.datasets.loadStudy("beer", disk);
   const { study } = await pw.datasets.readMAT(bytesOf("beer"));
   check("beer, from the page's own file: the arrays of beer.mat", ["X", "y", "XTest", "yTest", "XAxis", "XAxisUnits"].flatMap((field) => lacking(s, { [field]: study[field] })));
 }

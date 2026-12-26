@@ -1148,8 +1148,8 @@ const SAYS = {
       },
     },
   ],
-  "load+loadStudy": {
-    says: /These are 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
+  "load+loadStudy": [{
+    says: /Beer is 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
     was: ["Above 1358 nm", "Above 1700 nm"],
     shown: async () => {
       const [cal, test] = ["calibration", "test"].map((role) => all.beer.role(role));
@@ -1158,7 +1158,16 @@ const SAYS = {
       const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
       return cal.axis[dark] === 1358 && mean.slice(dark).every((v) => v > 3) && (cal.cols - dark) / cal.cols > 0.45 && all.beer.rows === 60 && !all.beer.groups && test.y.every((v) => v > low && v < high);
     },
-  },
+  }, {
+    says: /Iris: four measures of 150 flowers of three species[^]*Its flowers stand species by species: no contiguous folds/,
+    was: ["stand species by species", "stand in no order"],
+    shown: async () => {
+      const iris = await pw.datasets.load("iris", { fetch: async (url) => new Response(readFileSync(url)) });
+      const score = async (cv) => (await pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), iris, cv)).score;
+      const three = [0, 50, 100].map((from) => new Set(iris.classes.slice(from, from + 50)));
+      return iris.rows === 150 && iris.cols === 4 && three.every((one) => one.size === 1) && new Set(three.flatMap((one) => [...one])).size === 3 && (await score({ method: "contiguous", folds: 3 })) === 0 && (await score({ folds: 5 })) > 0.9;
+    },
+  }],
   subtractReference: {
     says: /Subtracting one solvent spectrum from all absorbance spectra does not change a PLS model, unless SNV, MSC or another step/,
     was: ["does not change a PLS model, unless", "changes a PLS model, even when no"],

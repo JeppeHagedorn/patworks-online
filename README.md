@@ -5942,23 +5942,42 @@ row); the sheet's XML is held whole, as text, while it is read.
 
 ## Example studies
 
-`pw.datasets.load("beer")` opens the study of this page. PATworks has ten more.
-None of them is here: most come without the right to pass them on, and for iris,
-coffee and the two fermentation runs it is not decided yet. `load` knows each of them
-all the same, and its refusal says why it is not here, which file of PATworks
+`pw.datasets.load("beer")` and `load("iris")` open the studies of this page:
+
+| Name | What it is | Terms |
+| --- | --- | --- |
+| `beer` | visible and near-infrared, 60 beers with their original extract | public use as is, with the citation |
+| `iris` | 4 measures of 150 flowers of 3 species, no spectra | CC BY 4.0 |
+
+Iris is there to try a classifier on data that everybody knows:
+
+```js
+const iris = await pw.datasets.load("iris");
+const cv = await pw.crossValidate(pw.pipeline(pw.knn({ neighbors: 5 })), iris, { folds: 5 });
+print(cv.score); // balanced accuracy
+```
+
+Its classes are the species, its response their number (1 to 3), as in PATworks, and its axis
+the number of the measure (`source.featureNames`): do not smooth or derive along it. The flowers stand
+species by species, so `{ method: "contiguous", folds: 3 }` would leave whole species out.
+`tools/convert_studies.py` makes `web/data/iris.json` from PATworks' `iris.mat`; the check compares
+every value with scikit-learn's copy and with PATworks' `PublicStudiesTest.m`. It is in the offline copy.
+
+PATworks has nine more. None of them is here: most come without the right to pass
+them on, and coffee and the two fermentation runs are not added yet. `load`
+knows each of them all the same, and its refusal says why it is not here, which file of PATworks
 it is, how large, and in which folder (also in `error.details`, with the
 file's SHA-256, the credit, the citation and the terms):
 
 | Name | What it is | Why it is not here |
 | --- | --- | --- |
 | `barley` | near-infrared, 308 samples with protein, 80 without | no terms for passing it on |
-| `coffee` | infrared, 60 coffees of 3 countries | not decided (MIT) |
+| `coffee` | infrared, 60 coffees of 3 countries | not added yet (MIT) |
 | `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
 | `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
-| `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not decided (MIT) |
-| `fermentationTrain` | infrared, 21 synthetic spectra with glucose | not decided (MIT) |
+| `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not added yet (MIT) |
+| `fermentationTrain` | infrared, 21 synthetic spectra with glucose | not added yet (MIT) |
 | `glucose` | Raman, 728 spectra of 37 batches | the author's own data, given out with PATworks |
-| `iris` | 4 measures of 150 flowers, 3 species | not decided (CC BY 4.0) |
 | `straw` | visible and near-infrared, 909 samples with sugar release, 203 without | no terms for passing it on |
 | `tablets` | near-infrared, 655 tablets on 2 instruments | no terms for passing it on |
 
@@ -6017,8 +6036,8 @@ the file of another study, or the web page about the file. The code was written 
 Python version of `load.m` and with what PATworks' tests say of them.
 
 `pw.datasets.loadStudy(name, { file })` gives the arrays of a study in the layout of its
-file, as PATworks' `loadStudy` does: beer, which needs no file, and from your own copy
-every study that is a `.mat` file. Dorrit, a tensor, opens only there:
+file, as PATworks' `loadStudy` does: beer and iris, which need no file, and from your own copy
+every other study that is a `.mat` file. Dorrit, a tensor, opens only there:
 
 ```js
 const eem = await pw.datasets.loadStudy("dorrit", { file: files["dorrit.mat"] });
@@ -6054,8 +6073,7 @@ const oil = new pw.Dataset({
 `node tools/check_own_studies.mjs` compares every field with what `readMAT` reads in the
 file, and with the sizes and values in PATworks' `PublicStudiesTest.m`.
 
-Iris is not made into a dataset yet. The spectra of a CSV file open with
-`pw.datasets.fromCSV(files["coffee_spectra.csv"])`.
+The spectra of a CSV file open with `pw.datasets.fromCSV(files["coffee_spectra.csv"])`.
 
 ### Granules at two humidities
 
@@ -8145,6 +8163,7 @@ node tools/check_library.mjs
 
 ```bash
 python3 tools/convert_glucose.py /path/to/patworks
+python3 -I tools/convert_studies.py /path/to/patworks --check iris
 ```
 
 ```bash
@@ -8325,7 +8344,8 @@ node tools/check_glucose.mjs
   and `importSpectra` and an independent openpyxl reading of the fixtures in
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
 - `tools/check_example_studies.mjs` asks for every example study of PATworks by
-  name (see *Example studies*).
+  name (see *Example studies*), compares iris with scikit-learn's copy, and looks
+  for each file of `web/data/` in `third_party/NOTICE.md`.
 - `tools/check_mat.mjs` reads MATLAB files with `readMAT` and compares every value
   with what SciPy reads in them, and strings with what mat-io reads; then damaged
   and harmful ones (see *MATLAB files*).
@@ -8713,7 +8733,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them, with their licence). |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/iris.json`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them, with their licence). |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -10330,7 +10350,8 @@ identifiers. Indices and fold numbers are 0-based.
   recorded (`node tools/check_contract.mjs --write`): a hash of the numbers,
   or the refusal. It guards rewrites of the pipeline code, not correctness.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
-  `beer.mat`, values unchanged.
+  `beer.mat`, values unchanged, and `web/data/iris.json` by
+  `tools/convert_studies.py` from its `iris.mat`.
 
 ## Data and licences
 
@@ -10338,6 +10359,11 @@ The beer data are credited to Lars Nørgaard and the University of Copenhagen
 chemometrics group (formerly KVL), with extract reference values from
 Carlsberg A/S. Cite Nørgaard et al. (2000), *Applied Spectroscopy* 54(3),
 413–419, [doi:10.1366/0003702001949500](https://doi.org/10.1366/0003702001949500).
+
+The iris data are credited to R. A. Fisher and Edgar Anderson: Fisher (1936),
+*Iris*, UCI Machine Learning Repository,
+[doi:10.24432/C56C76](https://doi.org/10.24432/C56C76), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), written as JSON here.
 
 The code is MIT-licensed. The PLS kernel derives from IKPLS (Apache License
 2.0). See `third_party/NOTICE.md`. No file of PATworks' other example studies is

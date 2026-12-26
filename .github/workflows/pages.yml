@@ -100,7 +100,7 @@ jobs:
       - name: Excel workbooks and importSpectra against PATworks' tests and openpyxl
         run: node tools/check_xlsx.mjs
       # wave 12: the example studies
-      - name: Every example study of PATworks has its answer, and none of their files is here
+      - name: Every example study of PATworks has its answer, and no file of those that are not on the page is here
         run: node tools/check_example_studies.mjs
       - name: MATLAB files against SciPy, mat-io and PATworks' numbers, damaged and harmful ones
         run: node tools/check_mat.mjs
@@ -362,9 +362,11 @@ jobs:
           git -C "$RUNNER_TEMP/patworks" sparse-checkout set "+patworks/+datasets/data/studies"
           python -m pip install --quiet numpy scipy
           python tools/convert_glucose.py "$RUNNER_TEMP/patworks"
+      - name: The example study that is on the page beside beer is PATworks' file, value for value
+        run: python -I tools/convert_studies.py "$RUNNER_TEMP/patworks" --check iris
       - name: Glucose, each set and each batch held out, through WebAssembly
         run: node tools/check_glucose.mjs
-      # None of these files may be added here or passed on, so nothing of them
+      # Most of these files may not be added here or passed on, so nothing of them
       # is printed or uploaded: the reference has sizes and hashes only.
       - name: PATworks' eight .mat files, read as SciPy reads them
         run: |

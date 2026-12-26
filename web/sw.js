@@ -144,6 +144,7 @@ const ASSETS = [
   "pkg/patworks_more_bg.wasm",
   "pkg/build.json",
   "data/beer.json",
+  "data/iris.json",
   "data/bench-reference.json",
   "bench.html",
   "bench.js",
