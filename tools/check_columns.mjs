@@ -656,6 +656,17 @@ const newOf = (step, data) => tried(async () => (await (await pw.pipeline(step, 
     const written = pw.datasets.withClasses(fromFile().withSamples([{ name: "Lot (kind)", values: digits.map((v) => `${v}.0`), type: "text" }]), digits, { name: "Lot" });
     await refuses('the classes 1, 2, 3, written "1.0", "2.0", "3.0" in a column with a note', () => pw.pipeline(pw.groupCenterStep({ groupField: "Lot (kind)" }), pw.knn({ neighbors: 3 })).fit(written), "INVALID_STEP", "the classes that the model is to predict");
   }
+  // A short name that finds one column in the fit and fits two in new rows: that is the reason, not that they were the classes.
+  {
+    const old = [{ name: "Instrument (old)", values: list(24, (i) => (i % 5 < 2 ? "P" : "Q")) }];
+    const taken = fromFile({ classes: heads.Instrument }, { heads }).withSamples(old);
+    const both = fromFile({}, { heads }).withSamples(old);
+    const model = await pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.knn({ neighbors: 3 })).fit(taken);
+    const reason = 'The name fits 2 columns here, "Instrument (A-C)" and "Instrument (old)": give the whole name of the one that is meant.';
+    const said = await refusal(() => model.predict(both));
+    check("a short name that fits two columns of new rows is refused for that", said === `INVALID_STEP: GroupCenter reads the column "Instrument" of every row. ${reason}`, said);
+    await refuses("... and where no classifier follows", async () => both.column("Instrument"), "NO_COLUMN", reason);
+  }
   // New rows read with other classes than those of the fit: what they say is known, and is not the answer.
   const graded = new pw.Dataset({ ...seen, classes: list(24, (i) => (scores(24, 0)[i][0] > 0.6 ? "high" : "low")), className: "level" });
   const model = await pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.knn({ neighbors: 3 })).fit(graded);

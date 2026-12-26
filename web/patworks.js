@@ -981,7 +981,9 @@ function findColumn(dataset, name) {
   if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
   const key = name.normalize("NFC");
   if (withheld.has(dataset) && asksFor(dataset, key, withheld.get(dataset).names)) {
-    throw new PatworksError("INVALID_STEP", `${withheld.get(dataset).op} reads the column "${key}" of every row, and these are the classes that the model is to predict: new rows do not have them, and in a cross-validation they would give the answer away. Name another column.`);
+    const { op } = withheld.get(dataset);
+    const two = severalCalled(dataset, key);
+    throw new PatworksError("INVALID_STEP", two ? `${op} reads the column "${key}" of every row.${two}` : `${op} reads the column "${key}" of every row, and these are the classes that the model is to predict: new rows do not have them, and in a cross-validation they would give the answer away. Name another column.`);
   }
   const labels = labelsNamed(dataset, key);
   if (labels) {
@@ -995,12 +997,20 @@ function findColumn(dataset, name) {
   throw noColumn(dataset, name);
 }
 
+/** That `name`, which finds no column, fits several without their unit or note; "" where it does not. */
+function severalCalled(dataset, name) {
+  const key = String(name).normalize("NFC");
+  const all = [...new Set([...labelColumns(dataset), ...(dataset.samples?.columns ?? [])].map((column) => column.name.normalize("NFC")))];
+  const near = all.filter((column) => nameAndUnit(column).name === key);
+  return near.length < 2 || labelsNamed(dataset, name) || dataset.samples?.column(key) ? "" : ` The name fits ${near.length} columns here, ${near.map((column) => `"${column}"`).join(" and ")}: give the whole name of the one that is meant.`;
+}
+
 function noColumn(dataset, name) {
   const columns = [...new Set(["id", "role", ...labelColumns(dataset).map((column) => column.name), ...(dataset.samples?.names ?? [])])];
   const more = columns.length > 20 ? `, and ${columns.length - 20} more` : "";
   return new PatworksError(
     "NO_COLUMN",
-    `There is no column ${shown(name)}. The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and sortBy() keep it, a new Dataset with other ids does not."}`,
+    `There is no column ${shown(name)}.${severalCalled(dataset, name)} The columns are ${columns.slice(0, 20).join(", ")}${more}.${dataset.samples ? "" : " This dataset has no information per sample. Read it with { samples: true } or add it with withSamples(); take(), select() and sortBy() keep it, a new Dataset with other ids does not."}`,
     { columns, id: "patworks:data:NoColumn" },
   );
 }

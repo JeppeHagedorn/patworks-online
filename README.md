@@ -5185,7 +5185,10 @@ What these three steps have in common about columns:
   is the groups as well, and whether or not it is named with what its header adds
   in brackets (`Grade` for `Grade (A-C)`). Another column, `Grade (old)` beside
   the classes `Grade`, is read, also of new rows that have no `Grade`. PATworks
-  does not look at this. Before a regression, in `fitSteps`, and for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
+  does not look at this. The refusal goes by the name and by equal entries: it
+  does not notice a column under another name that the classes were derived from,
+  such as the score that was cut into grades. Before a regression, in `fitSteps`,
+  and for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
   `sampleIDField` of a design) the column is read as any other.
 - Where the calibration set is itself the design of
   `loadingSpaceStandardizationStep()`, a cross-validation warns of samples
