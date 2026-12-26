@@ -4,5 +4,7 @@
  "several reference columns": ["readTable", "fromCSV", "withReferences"],
  "table with several responses": ["readTable"],
  "join lab values several responses": ["withReferences"],
- "stack files several responses": ["stack"]
+ "stack files several responses": ["stack"],
+ "error of each response": ["evaluate+rmse"],
+ "rmse several responses": ["evaluate+rmse"]
 }

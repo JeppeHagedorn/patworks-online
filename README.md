@@ -5656,6 +5656,29 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
   `references: { Moisture: 12.1, Protein: 9.8, Fat: NaN }`, and so has the row
   that a function of `withClasses()` is given; its `reference` throws as `y`
   does.
+- **Scores.** `evaluate(data, predictions)` matches the responses of both by
+  name. It gives the mean of each metric over them, as PATworks
+  does, and in `perResponse` all that it gives for one, with its `response` and
+  `unit`:
+
+  ```js
+  const predictions = { ids, values, responseNames: ["Moisture", "Protein", "Fat"] };  // values row by row
+  const s = await pw.evaluate(test, predictions);
+  s.rmse;                                                     // the mean of the three RMSEs
+  s.perResponse[1].rmse; s.perResponse[1].rows;               // Protein's
+  ```
+
+  A mean over responses in different units is ruled by the one with the largest
+  numbers: compare models by `r2` or `rpd`, or look at each response. It is NaN
+  when one response has none, as with a missing reference; choose the rows with
+  `whereReferences()`, or let `regressionStatistics()` leave out the pairs that
+  lack a value, for each response by itself. `bias` and `referenceSD`, which
+  PATworks does not average, are in `perResponse` alone. `evaluateMetric()` and
+  `rpd()` give a number for each in `perOutput`, in the order of the dataset's
+  names; `regressionStatistics()` and `pairedModelComparison()` a row for each in
+  every table, under its name; `randomizationTest()` a `perResponse` list, all
+  under the same patterns of signs. One response beside several is
+  `SEVERAL_RESPONSES`, a name that the data do not have `UNKNOWN_RESPONSE`.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
@@ -6066,8 +6089,9 @@ console.log(scored.rmseByGroup);
 
 ## Validation statistics: metrics and regressionStatistics
 
-`pw.evaluate(data, predictions)` scores one response with every regression
-metric of PATworks' `metrics.evaluate`, by the same formulas: `rmse`, `mse`,
+`pw.evaluate(data, predictions)` scores a response with every regression
+metric of PATworks' `metrics.evaluate`, by the same formulas (several: each by
+itself, and their mean, see [Several responses](#several-responses)): `rmse`, `mse`,
 `mae`, `bias`, `r2`, `sep`, `slope`, `syx`, `rpd` and `rpdsep`, with
 `referenceSD`. `{ weights }` (one
 nonnegative weight per prediction, in `predictions.ids` order: PATworks'
@@ -6147,9 +6171,7 @@ not the squared correlation. Fewer than two pairs give NaN SEP, slope and
 R², fewer than three NaN Syx. A constant reference gives NaN slope and Syx;
 its R² is 1 for exact predictions and 0 otherwise in `evaluate`, but NaN in
 `regressionStatistics` (PATworks differs between the two). With several
-responses `evaluate`'s value is the mean of the per-response values
-(`pw.evaluateMetric` and the Rust `metrics::evaluate` take matrices;
-`pw.evaluate` scores one response).
+responses `evaluate`'s value is the mean of the per-response values.
 
 Checked against two references: every numeric case of PATworks' tests of
 these functions (`RegressionStatisticsTest`, `SpecimenRegressionTest`,
@@ -6269,12 +6291,13 @@ const steps = pw.stepGrid(pw.savgol, { window: [7, 11, 15], polyOrder: 2, deriva
   shuffled responses, as `crossValidate` does. Its cross-validation's
   `warnings` are returned.
 - `randomizationTest(reference, predictionsA, predictionsB, options)` ports
-  `metrics.randomizationTest` (van der Voet 1994) for one response: `loss`
+  `metrics.randomizationTest` (van der Voet 1994): `loss`
   ("squared", "absolute"), `tail` ("both", "left", "right"), `groups`
   (replicates flip together), every sign pattern when there are few units
   (`exact`), otherwise `numPermutations` (1999) random patterns on MATLAB's
-  stream from `seed`. The errors may be in any unit (1e-200 to 1e200). The
-  Rust `permutation::randomization_test` takes several responses.
+  stream from `seed`. The errors may be in any unit (1e-200 to 1e200).
+  Several responses are tested one by one under the same patterns
+  (`perResponse`).
 
 Long runs take `onProgress({ stage, done, total })`, called after each
 cross-validation, outer fold or shuffle (and awaited); in the page the API
@@ -7012,7 +7035,8 @@ r.summary[0].deltaRMSE; r.intervals;        // DeltaRMSE, DeltaMAE, DeltaBias wi
   both models' RMSE, MAE, bias (prediction − reference), SEP, Syx and slope
   and the differences B − A, `bySpecimen` and `byBatch` the same per
   `specimenIds` / `batches` (labels per row, or `true` for the dataset's
-  groups), with `weights`. `numBootstraps` with `bootstrapUnit` ("specimen"
+  groups), with `weights`; of several responses each has its rows in these
+  tables. `numBootstraps` with `bootstrapUnit` ("specimen"
   or "batch") adds percentile `intervals` of ΔRMSE, ΔMAE and Δbias from a
   bootstrap of whole units, one multiplicity vector shared by both models,
   on MATLAB's `mt19937ar` stream from `seed` (2300: PATworks' draws). On
@@ -8115,7 +8139,9 @@ node tools/check_glucose.mjs
   and refusals of PATworks' own tests of `SpectralData`, what stays with the
   rows and the variables, what averaging, stacking and `toCSV` make of them by
   hand, what the readers read (several columns, units, decimal commas, empty
-  cells) and what is refused. Then it gives one to every
+  cells) and what is refused; the values of PATworks' tests of the scores of
+  several (`MetricsTest`, `RandomizationTestTest`, `PairedModelComparisonTest`),
+  one row of several among them. Then it gives one to every
   function of `web/patworks.js`: what uses the spectra, the classes or the
   samples alone gives what it gives with one response, to the last bit; what
   takes several gives of each what it gives of that one alone, also with other
@@ -8609,7 +8635,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -8936,8 +8962,7 @@ identifiers. Indices and fold numbers are 0-based.
   (InnerSplitsFcn) and the inner `labels` / `foldIds` are taken, but inner
   designs must be partitions (`NESTED_INNER_DESIGN`).
   `permutationTest` refuses more than 100000 shuffles, and its workflow
-  calls have no global random stream to seed. `randomizationTest` in
-  JavaScript takes one response.
+  calls have no global random stream to seed.
 - **The page's comparison and van der Voet rule** (PATworks' Compare and
   Model windows):
   - *Use candidate* sets the rule that chose the count, not a fixed number
@@ -9501,8 +9526,8 @@ identifiers. Indices and fold numbers are 0-based.
   two parts while `groups` is false) is not in PATworks. The Rust `conformal` module scores
   several responses (marginal and joint); the JavaScript pipelines have one.
   A fitted model is kept by `describe()` and refitted, not saved.
-- **limitOfDetection and pairedModelComparison take one response.**
-  `limitOfDetection`'s `Response` can only be 1; `Metadata`,
+- **limitOfDetection and pairedModelComparison.** `limitOfDetection` takes
+  one response so far (`Response` can only be 1); `Metadata`,
   `BlankMetadata`, `TestMetadata` have no counterpart: the only
   transform-time metadata a pipeline step of the port reads is the rows'
   groups (the GroupCenter step), which the datasets carry (in PATworks they

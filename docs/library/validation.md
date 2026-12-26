@@ -630,13 +630,13 @@ else {
 - Title: Error statistics
 - Stage: validate
 - Purpose: RMSE, bias, SEP, R², slope and more, also by batch.
-- Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season, not a bad model.
+- Use it when: You judge any calibration. RMSE is the usual size of an error, in the unit of the reference. RMSEC comes from the fit, RMSECV from samples left out, RMSEP from a test set; only the last two tell of new samples. Bias is the mean error, SEP the scatter about it: a large bias with a small SEP often means another instrument, laboratory or season. Of several responses perResponse has each; their mean follows the one with the largest numbers.
 - Not when: You chose the model by the same number: the lowest RMSECV of many is too low; see nestedValidate. The error of the reference method is in every RMSE. R² here is 1 minus the squared errors over the scatter of the references; it grows with their range and can be negative for new samples. An RMSE over all samples hides a bad batch: look at the batches one by one. The slope is that of predicted on reference, and is below 1 for a sound model with noise.
-- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured
+- Also called: rmsep, rmsecv, rmsec, rmse, mae, bias, sep, r2, slope, syx, error, r squared, coefficient of determination, standard error of prediction, predicted against measured, predicted vs measured, several responses, each response
 - Needs: response
 - On the page: tile-rmsecv
 - Compare with: regressionStatistics, rpd, crossValidate, nestedValidate
-- Evidence: metrics_reference.json#evaluate[one_response]; metrics_reference.json#grouped[groups]
+- Evidence: metrics_reference.json#evaluate[one_response]; metrics_reference.json#grouped[groups]; check_responses.mjs[MetricsTest, weightedMultiresponse] the mean over two responses in PATworks' test
 
 ## limitOfDetection
 
@@ -739,12 +739,12 @@ if (!byBatch && new Set(cal.groups).size > 1) print(`The samples count one by on
 - Needs: response
 - Model: crossValidate
 - Compare with: randomizationTest, nestedValidate, compareChallenges, writeValidationReport
-- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired
+- Evidence: uncertainty_patworks.json#paired.cases[bootstrapDrawsWholeUnitsAndIsPaired]; uncertainty_reference.json#paired; check_responses.mjs[externalDataMatchByScanAndUseBothPredictions] two responses in PATworks' test
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |
 | modelNames | Names of the two models | | ["Baseline", "Candidate"] | your names |
-| responseNames | Name of the response | | ["Response 1"] | leave out |
+| responseNames | A name for each response in the tables; several have their own | | ["Response 1"] | leave out |
 | specimenIds | The specimen of each row, for a table by specimen and for bootstrapUnit: "specimen" | | none | the ids of the samples, or their column |
 | batches | The batch of each row, for a table by batch and for bootstrapUnit: "batch" | | none | the batches of the data |
 | weights | One weight for each row | | none | leave out |
@@ -781,7 +781,7 @@ if (!whole && new Set(cal.groups).size > 1) print("Samples are drawn one by one,
 - Needs: response
 - On the page: grid-rule
 - Compare with: pairedModelComparison, crossValidate, permutationTest
-- Evidence: workflows_patworks.json#randomizationTest[enumeratesEverySignPatternForFewUnits]
+- Evidence: workflows_patworks.json#randomizationTest[enumeratesEverySignPatternForFewUnits]; check_responses.mjs[testsEachResponseColumn] two responses in PATworks' test
 
 ## regressionStatistics
 

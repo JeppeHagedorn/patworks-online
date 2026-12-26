@@ -385,7 +385,6 @@ const SPECTRA = {
   "datasets.withReferences": ({ cal }) => pw.datasets.withReferences(cal, `id,Starch (%)\n${cal.ids.map((id, i) => `${id},${(i * 7) % 5}.5`).join("\n")}`),
 };
 
-const evaluated = async ({ test, model }) => [test, await model.predict(first.test)];
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
   // ---- models
@@ -432,13 +431,6 @@ const REFUSES = {
   biasCorrected: ({ cal, model }) => pw.biasCorrected(model).fit(cal),
   correctBias: ({ cal, model }) => pw.correctBias(model, cal),
   challengeModel: ({ test, model }) => pw.challengeModel(model, test, "offset", [0, 0.01], { limit: 0.5 }),
-  // ---- scores
-  evaluate: async (s) => pw.evaluate(...(await evaluated(s))),
-  evaluateMetric: async (s) => pw.evaluateMetric("rmse", ...(await evaluated(s))),
-  regressionStatistics: async (s) => pw.regressionStatistics(...(await evaluated(s))),
-  rpd: async (s) => pw.rpd(...(await evaluated(s))),
-  randomizationTest: async (s) => pw.randomizationTest(...(await evaluated(s)), (await evaluated(s))[1]),
-  pairedModelComparison: async (s) => pw.pairedModelComparison(...(await evaluated(s)), (await evaluated(s))[1]),
   // ---- variables and samples chosen by them
   carsSelect: ({ cal }) => pw.carsSelect(cal, { numIterations: 8, numComponents: 2 }),
   mcuveSelect: ({ cal }) => pw.mcuveSelect(cal, { numResamples: 20, numComponents: 2 }),
@@ -454,6 +446,23 @@ const REFUSES = {
   fitPACLS: ({ cal }) => pw.fitPACLS(cal),
   recipe: ({ cal }) => pw.recipe({ study: cal, window: [1000, 1390], template: pls }),
 };
+/** Predictions of each response of `d`, as a model of several gives them; of one, as a model of one does. */
+const guess = (d, by = 1) => ({
+  ids: d.ids, values: Float64Array.from(d.ids.flatMap((_, i) => d.responseNames.map((name) => 1 + by * d.X[i * p + 5] + Math.sin(i + 2 * by + NAMES.indexOf(name))))),
+  ...(d.responseNames.length > 1 ? { rows: d.rows, cols: d.responseNames.length, responseNames: d.responseNames, responseUnits: d.responseUnits } : {}),
+});
+/** The same without missing references, which some scores refuse. */
+const withReferences = (d, Y) => new pw.Dataset({ ...d, [d.responseNames.length > 1 ? "Y" : "y"]: Y });
+const filled = (d) => withReferences(d, d.Y.map((v) => (Number.isNaN(v) ? 2 : v)));
+/** ... or with the same references for both scans of a sample. */
+const bySample = (d) => withReferences(d, d.Y.map((_, k) => d.Y[k - (Math.floor(k / d.responseNames.length) % 2) * d.responseNames.length]));
+/** Of a list by response, the entry of one of them, without its name; of tables with a row for each response, the rows of that one. */
+const ofResponse = (list, name) => list.filter(({ response }) => response === name).map(({ response, ...row }) => row);
+const rowsFor = (result, name) => Object.fromEntries(Object.entries(result).map(([key, rows]) => [key, Array.isArray(rows) && rows.some((row) => row?.response) ? rows.filter((row) => row.response === name) : rows]));
+/** What evaluateMetric() gives of one of the responses: its number in the place of the mean, and alone in every list. */
+const ofOutput = (result, name) => Object.fromEntries(Object.entries({ ...result, value: result.perOutput[NAMES.indexOf(name)] }).map(([key, v]) => [key, Array.isArray(v) ? [v[NAMES.indexOf(name)]] : v]));
+const named = (d, name) => (d.responseNames.length > 1 ? {} : { responseNames: [name] });
+
 /** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
 const SEVERAL = {
   "Dataset (row)": [({ cal }) => cal.ids.map((id) => cal.row(id)), (rows, name) => rows.map(({ references, spectrum, ...row }) => ({ ...row, reference: references[name], spectrum }))],
@@ -467,6 +476,18 @@ const SEVERAL = {
     return [header, ...lines].map((cells) => kept.filter((j) => j < cells.length).map((j) => cells[j]).join(",")).join("\n");
   }],
   "datasets.withClasses (a function of the references)": [({ cal }, name) => pw.datasets.withClasses(cal, (row) => `${(row.references ? row.references[name] : row.reference) > 2}`)],
+  // ---- scores
+  evaluate: [({ test }) => pw.evaluate(test, guess(test), { by: "group" }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  "evaluate (weights)": [({ test }) => pw.evaluate(filled(test), guess(test), { weights: test.ids.map((_, i) => i % 3) }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  evaluateMetric: [async ({ test }) => pw.evaluateMetric("sep", filled(test), guess(test)), ofOutput],
+  rpd: [async ({ test }) => pw.rpd(filled(test), guess(test), { weights: test.ids.map((_, i) => 1 + (i % 2)) }), ofOutput],
+  regressionStatistics: [({ cal }, name) => pw.regressionStatistics(bySample(cal), guess(cal), { batches: "Batch", specimenIds: "SampleID", numBootstraps: 20, ...named(cal, name) }), (result, name) => {
+    const j = NAMES.indexOf(name);
+    return { ...rowsFor(result, name), responses: 1, ...Object.fromEntries(["observed", "predicted", "residuals"].map((key) => [key, result[key].filter((_, k) => k % 3 === j)])) };
+  }],
+  randomizationTest: [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { numPermutations: 99 }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  "randomizationTest (all patterns)": [({ cal }) => pw.randomizationTest(filled(cal), guess(cal), guess(cal, 2), { groups: true, loss: "absolute" }), ({ perResponse }, name) => ofResponse(perResponse, name)[0]],
+  pairedModelComparison: [({ cal }, name) => pw.pairedModelComparison(cal, guess(cal), guess(cal, 2), { batches: true, specimenIds: "SampleID", numBootstraps: 20, bootstrapUnit: "specimen", weights: cal.ids.map((_, i) => i % 4), ...named(cal, name) }), rowsFor],
   "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
 };
 
@@ -531,6 +552,80 @@ check(`${Object.keys(SPECTRA).length} calls that use no references give what the
     }
   }
   check(`${Object.keys(SEVERAL).length} calls that take several give of each response what they give of it alone, to the last bit`, !wrong.length, wrong.join("\n         "));
+}
+
+{
+  // The numbers of PATworks' tests, on data of its form.
+  const [mean, root] = [(list_) => list_.reduce((sum, v) => sum + v, 0) / list_.length, Math.sqrt];
+  const close = (a, b, tolerance = 1e-12) => a.length === b.length && a.every((v, i) => (Number.isNaN(b[i]) ? Number.isNaN(v) : Math.abs(v - b[i]) <= tolerance));
+  const NaN_ = Number.NaN;
+  const table = (Y, more = {}) => new pw.Dataset({ name: "test", axis: Float64Array.of(1), axisName: "Variable", axisUnit: "", X: new Float64Array(Y.length), ids: Y.map((_, i) => `s${i + 1}`), roles: Y.map(() => "test"), sourceRows: Y.map((_, i) => i), source: {}, Y: Float64Array.from(Y.flat()), responseNames: Y[0].map((_, j) => ["strength", "moisture"][j]), ...more });
+  const predicted = (rows, more = {}) => ({ ids: rows.map((_, i) => `s${i + 1}`), values: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length, responseNames: ["strength", "moisture"], ...more });
+
+  // MetricsTest: weightedMultiresponse, constantTargets, and one row of two responses
+  const truth = [[1, 2], [3, 4], [5, 8]];
+  const off = [[1, 4], [2, 0], [3, -2]];
+  const weights = [1, 2, 1];
+  const s = await pw.evaluate(table(truth), predicted(truth.map((row, i) => row.map((v, j) => v + off[i][j]))), { weights });
+  check("evaluate(): each metric is the mean of those of the responses (MetricsTest, weightedMultiresponse)", close([s.mse, s.rmse, s.mae, ...s.perResponse.map((r) => r.rmse), ...s.perResponse.map((r) => r.totalWeight)], [4.75, mean([root(4.5), root(5)]), 1.75, root(4.5), root(5), 4, 4]), JSON.stringify(s));
+  const byMetric = await pw.evaluateMetric("rmse", table(truth), predicted(truth.map((row, i) => row.map((v, j) => v + off[i][j]))), { weights });
+  check("... and evaluateMetric()", close([byMetric.value, ...byMetric.perOutput], [s.rmse, root(4.5), root(5)]), JSON.stringify(byMetric));
+  const constant = await pw.evaluate(table([[1, 5], [2, 5], [3, 5]]), predicted([[1, 4], [2, 4], [3, 4]]));
+  check("a constant response predicted otherwise has R² 0, and counts in the mean (constantTargets)", close([constant.r2, ...constant.perResponse.map((r) => r.r2)], [0.5, 1, 0]), JSON.stringify(constant.r2));
+  const row = [table([[0, 0]]), predicted([[1, 3]])];
+  const one = await pw.evaluate(...row);
+  const [oneRmse, oneR2] = [await pw.evaluateMetric("rmse", ...row), await pw.evaluateMetric("r2", ...row)];
+  check("one row of two responses is one sample: RMSE 2, the mean of 1 and 3, and no R²", close([one.n, one.rmse, one.r2, ...one.perResponse.map((r) => r.rmse), oneRmse.value, oneRmse.sampleCount, ...oneRmse.perOutput, oneR2.value], [1, 2, NaN_, 1, 3, 2, 1, 1, 3, NaN_]), JSON.stringify([one, oneRmse, oneR2]));
+  // (PipelineSearchTest, namedMetricPreservesOneRowMultiresponseBatches: the score of one row is the mean of its absolute errors)
+  const loose = await pw.evaluateMetric("rmse", [[0, 0]], [[1, 3]]);
+  check("... where numbers alone are samples of one response, unless they are said to be a row", loose.sampleCount === 2 && loose.perOutput.length === 1 && close([(await pw.evaluateMetric("rmse", [[0, 0]], [[1, 3]], { vectorAsSamples: false })).value, (await pw.evaluateMetric("rmse", row[0], [[1, 3]])).value], [2, 2]), JSON.stringify(loose));
+  const nothing = await pw.evaluate(table([[1, NaN_], [3, 4]]), predicted([[1, 2], [3, 4]]));
+  check("a missing reference leaves its response, and so the mean, without a number", close([nothing.rmse, ...nothing.perResponse.map((r) => r.rmse)], [NaN_, 0, NaN_]), JSON.stringify(nothing));
+
+  // RandomizationTestTest: testsEachResponseColumn
+  const zeros = Array.from({ length: 4 }, () => [0, 0]);
+  const flips = await pw.randomizationTest(table(zeros), predicted(zeros), predicted([1, 2, 3, 4].map((v) => [root(v), 0])));
+  check("randomizationTest(): both responses under all 16 patterns, p 2/16 and 1 (testsEachResponseColumn)", close(flips.perResponse.map((r) => r.pValue), [2 / 16, 1]) && flips.exact && flips.perResponse.every((r) => r.null.length === 16) && same(flips.responseNames, ["strength", "moisture"]), JSON.stringify(flips));
+  check("... as for rows of numbers, called Response 1 and 2", same((await pw.randomizationTest(zeros, zeros, [1, 2, 3, 4].map((v) => [root(v), 0]))).perResponse.map((r) => [r.response, r.pValue]), [["Response 1", 2 / 16], ["Response 2", 1]]));
+  await refused("one row of two responses is one unit, which is too few", () => pw.randomizationTest(...row, row[1]), "TOO_FEW_UNITS", "The test needs two or more independent units; 1 was given. (patworks:metrics:RandomizationUnits)", "patworks:metrics:RandomizationUnits");
+
+  // pairedModelComparisonTest: externalDataMatchByScanAndUseBothPredictions, completeCaseWithNoCommonValues
+  const scans = table(zeros, { groups: ["I", "I", "II", "II"], groupName: "Batch", samples: [{ name: "Specimen", values: ["u", "u", "v", "w"] }] });
+  const a = predicted([[2, NaN_], [2, 1], [0, 3], [11, 7]]);
+  const b = [[1, 1], [1, -2], [2, NaN_], [8, 7]];
+  const options = { specimenIds: "Specimen", batches: true, weights: [1, 2, 1, 0], modelNames: ["PLS", "Ridge"] };
+  const column = (rows, key) => rows.map((r) => r[key]);
+  const paired = await pw.pairedModelComparison(scans, a, predicted(b), options);
+  const expected = { appearances: [4, 4], pairs: [3, 1], uniqueSamples: [4, 4], missingPairs: [0, 2], zeroWeightPairs: [1, 1], weightSum: [4, 2], rmseA: [root(3), 1], rmseB: [root(1.75), 2], deltaMAE: [-0.25, 1], deltaBias: [-0.25, -3] };
+  const wrong = Object.entries(expected).filter(([key, values_]) => !close(column(paired.summary, key), values_)).map(([key]) => `${key}: ${column(paired.summary, key)}`);
+  check("pairedModelComparison(): one row for each response, with its own pairs (externalDataMatchByScanAndUseBothPredictions)", !wrong.length && same(column(paired.summary, "response"), ["strength", "moisture"]), wrong.join("; "));
+  check("... specimens and batches response by response", same(column(paired.bySpecimen, "specimenId"), ["u", "v", "w", "u", "v", "w"]) && Number.isNaN(paired.bySpecimen[5].deltaRMSE) && same(column(paired.byBatch, "pairs"), [2, 1, 1, 0]) && !paired.intervals.length, JSON.stringify([paired.bySpecimen, paired.byBatch]));
+  const turned = [2, 3, 0, 1];
+  const other = await pw.pairedModelComparison(scans, a, predicted(turned.map((i) => b[i]), { ids: turned.map((i) => `s${i + 1}`) }), options);
+  check("... and scans in another order are matched by id", same(column(other.appearances.slice(0, 4), "rowB"), [2, 3, 0, 1]) && inWords(other.summary) === inWords(paired.summary), JSON.stringify(column(other.appearances, "rowB")));
+  const swapped = { ...predicted(b.map(([left, right]) => [right, left])), responseNames: ["moisture", "strength"] };
+  check("... and responses in another order by name", inWords(await pw.pairedModelComparison(scans, a, swapped, options)) === inWords(paired) && inWords(await pw.evaluate(scans, swapped).then((r) => r.perResponse[1])) === inWords(await pw.evaluate(scans, predicted(b)).then((r) => r.perResponse[0])) && inWords(await pw.evaluateMetric("rmse", table(b), swapped).catch(String)) === inWords(await pw.evaluateMetric("rmse", table(b), predicted(b)).catch(String)));
+  const single = await pw.pairedModelComparison(scans.take([1]), predicted([[2, 1]], { ids: ["s2"] }), predicted([[1, -2]], { ids: ["s2"] }), { responseNames: ["1", "2"] });
+  check("... and one scan of two responses gives a pair of each", close(column(single.summary, "deltaMAE"), [-1, 1]) && same(column(single.summary, "response"), ["1", "2"]), JSON.stringify(single.summary));
+  const without = await pw.pairedModelComparison(scans, a, predicted(b.map(([left]) => [left, NaN_])), { ...options, numBootstraps: 31, bootstrapUnit: "batch", seed: 11 });
+  check("a response without a common value has no pairs and no limits (completeCaseWithNoCommonValues)", without.summary[1].pairs === 0 && same(column(without.intervals, "metric"), ["DeltaRMSE", "DeltaRMSE", "DeltaMAE", "DeltaMAE", "DeltaBias", "DeltaBias"]) && [1, 3, 5].every((k) => without.intervals[k].validReplicates === 0 && Number.isNaN(without.intervals[k].lower) && Number.isNaN(without.intervals[k].upper)) && [0, 2, 4].every((k) => without.intervals[k].validReplicates === 31), JSON.stringify(without.intervals));
+  await refused("names of the responses are as many as these, and distinct", () => pw.pairedModelComparison(scans, a, a, { responseNames: ["x"] }), "INVALID_LABELS", undefined, "patworks:metrics:PairNames");
+
+  // One beside several, and others
+  const three_ = '3 responses ("Moisture", "Protein", "Fat")';
+  const [of3, of1] = [guess(several), guess(several.response("Fat"))];
+  const alone = several.response("Fat");
+  await refused("predictions of one response beside several", () => pw.evaluate(several, of1), "SEVERAL_RESPONSES", `data has ${three_}, and predictions has one: choose it with data.response("Moisture").`);
+  await refused("... and of several beside one", () => pw.evaluate(alone, of3), "SEVERAL_RESPONSES", `predictions has ${three_}, and data has one: choose it with predictions.response("Moisture").`);
+  await refused("... of a model that learned none of them", async () => pw.evaluate(three.test, await (await P(pw.cls({ pureSpectra: pure, component: 0, algorithm: "ls" })).fit(three.cal)).predict(three.test)), "SEVERAL_RESPONSES", `data has ${three_}, and predictions has one: choose it with data.response("Moisture").`);
+  for (const [name, run] of Object.entries({ evaluateMetric: (d, g) => pw.evaluateMetric("rmse", d, g), regressionStatistics: pw.regressionStatistics })) {
+    await refused(`${name}(): one beside several`, () => run(several, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predicted has one: choose it with reference.response("Moisture").`);
+    await refused("... and several beside one", () => run(alone, of3), "SEVERAL_RESPONSES", `predicted has ${three_}, and reference has one: choose it with predicted.response("Moisture").`);
+  }
+  await refused("randomizationTest(): one beside several", () => pw.randomizationTest(several, of3, of1), "SEVERAL_RESPONSES", `reference has ${three_}, and predictionsB has one: choose it with reference.response("Moisture").`);
+  await refused("pairedModelComparison(): one beside several", () => pw.pairedModelComparison(several, of3, of1), "SEVERAL_RESPONSES", `dataset has ${three_}, and b has one: choose it with dataset.response("Moisture").`);
+  await refused("predictions of a response that the data do not have", () => pw.evaluate(several, { ...of3, responseNames: ["Moisture", "Starch", "Fat"] }), "UNKNOWN_RESPONSE", "No response is called \"Starch\" (Moisture, Protein, Fat).");
+  await refused("values without the names of their responses", () => pw.evaluate(several, { ids: of3.ids, values: of3.values }), "SHAPE_MISMATCH", "The predictions have 108 values for 36 ids. Those of several responses have their responseNames, and values row by row.");
 }
 
 /** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */

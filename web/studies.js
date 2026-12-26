@@ -3,13 +3,14 @@
 // drawing candidates (pw.sampleParameters), which sample to measure next
 // (pw.nextReferenceSample, pw.selectAssayBatch), the summary of a workflow
 // (pw.summarizeWorkflow), whether its score could be chance (pw.permutationTest),
-// the limit of detection (pw.limitOfDetection), whether
+// whether two models predict the same samples equally well
+// (pw.randomizationTest), the limit of detection (pw.limitOfDetection), whether
 // two sets of spectra differ (pw.kernelTwoSampleTest) and how a signal varies
 // with the distance in time (pw.variogram). patworks.js loads this file with the
 // first call of one of them. No DOM.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, rowWeights, sameAxis, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
+export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowWeights, sameAxis, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }) {
   /** The ids to give back for `labels` that labelsTogether() may have written otherwise: a list keeps its own. */
   const idsGiven = (given, labels) => (typeof given === "string" ? labels : [...new Set(given)]);
 
@@ -1721,5 +1722,71 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
     return { evaluate, warnings: plan.warnings };
   }
 
-  return { kernelTwoSampleTest, limitOfDetection, nextReferenceSample, permutationTest, sampleParameters, screenPLS, screenPLSDA, selectAssayBatch, selectionStability, summarizeWorkflow, variogram };
+  // ---- randomizationTest
+
+  const RANDOMIZATION_OPTIONS = ["groups", "loss", "tail", "numPermutations", "seed"];
+
+  /**
+   * Port of patworks.metrics.randomizationTest (van der Voet 1994): do two
+   * models predict the same held-out samples equally well? The signs of the
+   * per-sample loss differences (B minus A) are flipped at random, all 2^m
+   * patterns when there are few units (exact), and pValue is the share at
+   * least as extreme as the observed mean difference. `reference`,
+   * `predictionsA` and `predictionsB` are numbers, rows of numbers, a dataset (its
+   * references) or predictions. options:
+   *   groups           one label per sample naming its independent unit, the
+   *                    name of a column of the reference dataset, or true for
+   *                    its groups: replicate scans flip together
+   *   loss             "squared" (default; compares RMSE) or "absolute" (MAE)
+   *   tail             "both" (default), "left" (B smaller error) or "right"
+   *   numPermutations  random patterns (default 1999, at least 99)
+   *   seed             MATLAB's mt19937ar stream (default 2300)
+   * Returns pValue, difference (mean loss B - A), scoreA, scoreB (RMSE or
+   * MAE), numSamples, numUnits, numPermutations, exact and null (the mean
+   * differences of the patterns). Several responses share the patterns: pValue,
+   * difference, scoreA, scoreB and null are then in perResponse, a list with one
+   * { response, ... } for each.
+   */
+  function randomizationTest(...args) {
+    const run = async (reference, predictionsA, predictionsB, options = {}) => {
+      const o = workflowOptions("randomizationTest", options, RANDOMIZATION_OPTIONS);
+      // A single row of values is a vector, as MATLAB's columnwise reads it.
+      const vector = (m) => (m.rows === 1 && m.cols > 1 && !m.names ? { ...m, rows: m.cols, cols: 1 } : m);
+      const inputs = alignedResponses(Object.fromEntries(Object.entries({ reference, predictionsA, predictionsB }).map(([what, input]) => [what, vector(responseMatrix(input, what))])));
+      const [y, a, b] = inputs;
+      const { cols: q } = y;
+      const { names } = inputs.find((m) => m.names) ?? {};
+      if (inputs.some((m) => m.rows !== y.rows || m.cols !== y.cols)) {
+        throw workflowError("patworks:metrics:RandomizationSize", `Y, PA and PB must be vectors or matrices of the same size; got ${y.rows}, ${a.rows} and ${b.rows} rows${inputs.some((m) => m.cols > 1) ? ` of ${y.cols}, ${a.cols} and ${b.cols} responses` : ""}.`);
+      }
+      const withIds = inputs.filter((m) => m.ids);
+      if (withIds.some((m) => m.ids.some((id, i) => id !== withIds[0].ids[i]))) {
+        throw new PatworksError("SHAPE_MISMATCH", "The reference and the predictions carry different ids, or the same ids in a different order; compare the same rows in the same order.");
+      }
+      if (o.groups === true && !(reference instanceof Dataset && reference.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
+      const groups = labelCodes(labelsOf(reference, o.groups, "groups"), y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
+      const loss = o.loss ?? "squared";
+      const tail = o.tail ?? "both";
+      const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
+      const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
+      let out;
+      try {
+        // (One sample of several responses is no several samples of one: the engine, which takes a row for these, is given its first value, and says that one unit is too few.)
+        const few = names && y.rows === 1;
+        const of = (m) => (few ? m.values.slice(0, 1) : m.values);
+        out = xengine().randomizationTest(of(y), of(a), of(b), y.rows, few ? 1 : q, groups, String(loss), String(tail), numPermutations, seed);
+      } catch (error) {
+        throw engineFailure(error, "RANDOMIZATION_FAILED");
+      }
+      // [pValue (q), difference (q), scoreA (q), scoreB (q), numUnits, numPermutations, exact, null (patterns x q)]
+      const common = { numSamples: y.rows, numUnits: out[4 * q], numPermutations: out[4 * q + 1], exact: out[4 * q + 2] === 1 };
+      const scored = (j) => ({ pValue: out[j], difference: out[q + j], scoreA: out[2 * q + j], scoreB: out[3 * q + j], ...common, null: out.slice(4 * q + 3).filter((_, k) => k % q === j), loss, tail, seed });
+      if (q === 1) return scored(0);
+      const responseNames = names ?? Array.from({ length: q }, (_, j) => `Response ${j + 1}`);
+      return { ...common, responseNames, loss, tail, seed, perResponse: responseNames.map((response, j) => ({ response, ...scored(j) })) };
+    };
+    return viaExtras(run, this, args);
+  }
+
+  return { kernelTwoSampleTest, limitOfDetection, nextReferenceSample, permutationTest, randomizationTest, sampleParameters, screenPLS, screenPLSDA, selectAssayBatch, selectionStability, summarizeWorkflow, variogram };
 }

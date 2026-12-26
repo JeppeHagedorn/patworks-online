@@ -419,6 +419,23 @@ function responsePositions({ responseNames: names }, which = [...names.keys()]) 
   });
 }
 
+/** The refusal of `what` with the responses `names` beside `other`, which has one. */
+const oneBeside = (what, names, other) => new PatworksError("SEVERAL_RESPONSES", `${what} has ${countedResponses(names, " responses")}, and ${other} has one: choose it with ${what}.response(${JSON.stringify(names[0])}).`, { responses: names });
+
+/**
+ * The matrices of a call, { what it is called: { values, rows, cols, names } },
+ * as a list, with the columns of all in the order of the first that has names
+ * (only several responses have them; rows of numbers are taken as they are).
+ */
+function alignedResponses(inputs) {
+  const all = Object.entries(inputs);
+  const [what, first] = all.find(([, m]) => m.names) ?? [];
+  if (!first) return Object.values(inputs);
+  const one = all.find(([, m]) => m.cols === 1);
+  if (one) throw oneBeside(what, first.names, one[0]);
+  return all.map(([, m]) => (m.names && m.cols === first.cols ? { ...m, values: partOfY(m.values, m.cols, [...Array(m.rows).keys()], responsePositions({ responseNames: m.names }, first.names)) } : m));
+}
+
 export class Dataset {
   /**
    * fields: name, axis (Float64Array), axisName, axisUnit, responseName,
@@ -3080,6 +3097,9 @@ class Predictions {
   }
 }
 
+/** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ PatworksError, Predictions, evaluate, oneBeside, responsePositions }));
+
 /** predict()'s option onError taken off its other options: [whether it is "row", the others]. */
 function errorOption(what, options) {
   if (!isPlainObject(options) || !("onError" in options)) return [false, options];
@@ -4421,6 +4441,9 @@ function scoringOptions(options, allowed) {
  * out NaN (or infinite) and every row is still listed, as before these
  * metrics were added; a group without such values keeps finite metrics.
  * (PATworks' evaluate refuses them; regressionStatistics skips them.)
+ * With several responses, matched by name: { n, responseNames, the mean over the
+ * responses of rmse, mse, mae, r2, rpd, rpdsep, sep, syx and slope (as
+ * PATworks; NaN when one is), perResponse: [{ response, ...all of the above }] }.
  * options (any other name is refused; metrics and weighting, of a recipe's
  * evaluation, are taken and change nothing):
  *   by       "group": also score each group of the dataset (byGroup) and
@@ -4444,6 +4467,7 @@ export async function evaluate(dataset, predictions, options = {}) {
   if (!object || !Array.isArray(predictions.ids) || !predictions.values || typeof predictions.values.length !== "number") {
     throw new PatworksError("INVALID_OPTION", "evaluate needs predictions as predict() returns them: { ids, values }, or { ids, labels } for class predictions.");
   }
+  if (dataset.responseNames?.length > 1 || predictions.responseNames?.length > 1) return viaPart(severalPart, "evaluate", [dataset, predictions, options], false);
   if (options === null || typeof options !== "object" || Array.isArray(options) || ArrayBuffer.isView(options)) {
     throw new PatworksError("INVALID_OPTION", 'evaluate options must be an object, e.g. { by: "group" }.');
   }
@@ -4594,7 +4618,9 @@ const reviveNumbers = (value) => (value === null ? NaN : value === "Infinity" ? 
  *   weights           one nonnegative weight per row
  *   vectorAsSamples   a single row (or column) of numbers is one response of
  *                     several samples (default true); false keeps [[1, 2, 3]]
- *                     as one sample of three responses
+ *                     as one sample of three responses. (A dataset or
+ *                     predictions of several responses say themselves what
+ *                     they are: one row of those is one sample.)
  * Resolves to { value (the mean over the responses), metric, direction,
  * perOutput, sampleCount, positiveWeightCount, totalWeight }, and for "rpd"
  * and "rpdsep" also the terms of the ratio: label (the name as given, in
@@ -4610,16 +4636,7 @@ export function evaluateMetric(...args) {
     if (unknown !== undefined) throw new PatworksError("INVALID_OPTION", `"${unknown}" is not an option of evaluateMetric (weights, vectorAsSamples).`);
     const { weights, vectorAsSamples = true } = options;
     if (typeof vectorAsSamples !== "boolean") throw new PatworksError("INVALID_OPTION", "vectorAsSamples must be true or false.");
-    const asSamples = (m) => (vectorAsSamples && (m.rows === 1 || m.cols === 1) ? { ...m, rows: m.values.length, cols: 1 } : m);
-    const observed = asSamples(responseMatrix(reference, "reference"));
-    const estimate = asSamples(responseMatrix(predicted, "predicted"));
-    if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
-    if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
-      throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
-    }
-    if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
-      throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
-    }
+    const [observed, estimate] = scoredPair(reference, predicted, vectorAsSamples);
     let w = new Float64Array(0);
     if (weights !== undefined && weights !== null) {
       if (typeof weights !== "object" || weights.length !== observed.rows || !Array.from(weights).every((v) => typeof v === "number")) {
@@ -4657,7 +4674,23 @@ export function rpd(reference, predicted, options = {}) {
   return evaluateMetric(kind === "sep" ? "rpdsep" : "rpd", reference, predicted, rest);
 }
 
-// Reference or predicted values as a row-major matrix (rows x cols).
+/** `reference` and `predicted` as matrices of the same rows and responses. `asSamples`: one row, or one column, of numbers without names is one response. */
+function scoredPair(reference, predicted, asSamples = false) {
+  let pair = { reference: responseMatrix(reference, "reference"), predicted: responseMatrix(predicted, "predicted") };
+  const { names } = Object.values(pair).find((m) => m.names) ?? {};
+  if (asSamples && !names) pair = Object.fromEntries(Object.entries(pair).map(([what, m]) => [what, m.rows === 1 || m.cols === 1 ? { ...m, rows: m.values.length, cols: 1 } : m]));
+  const [observed, estimate] = alignedResponses(pair);
+  if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
+  if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
+    throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
+  }
+  if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
+    throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
+  }
+  return [observed, estimate, names];
+}
+
+// Reference or predicted values as a row-major matrix (rows x cols), with the `names` of several responses.
 function responseMatrix(input, what) {
   const numbers = (values) =>
     Float64Array.from(values, (v) => {
@@ -4672,7 +4705,8 @@ function responseMatrix(input, what) {
     }
     return { ...matrix, ids };
   };
-  if (input instanceof Dataset) return withIds({ values: Float64Array.from(input.y), rows: input.rows, cols: 1 }, input.ids);
+  const names = input?.responseNames?.length > 1 ? input.responseNames : undefined;
+  if (input instanceof Dataset) return withIds({ values: Float64Array.from(input.Y), rows: input.rows, cols: input.responseNames.length, names }, input.ids);
   if (input && typeof input === "object" && !Array.isArray(input) && !ArrayBuffer.isView(input) && "values" in input) {
     const values = numbers(input.values);
     const cols = input.cols ?? 1;
@@ -4680,7 +4714,7 @@ function responseMatrix(input, what) {
     if (!Number.isInteger(cols) || cols < 1 || !Number.isInteger(rows) || rows * cols !== values.length) {
       throw new PatworksError("SHAPE_MISMATCH", `${what}: ${values.length} values do not fill ${rows} rows of ${cols} responses.`);
     }
-    return withIds({ values, rows, cols }, input.ids);
+    return withIds({ values, rows, cols, names }, input.ids);
   }
   if (!input || typeof input.length !== "number") throw new PatworksError("INVALID_OPTION", `${what} must be numbers, rows of numbers, or { values, rows, cols }.`);
   const list = Array.from(input);
@@ -4790,7 +4824,7 @@ function labelList(value, name, count) {
  * predictions against reference values, per response, cohort and batch.
  * `reference` and `predicted` are numbers (one response), rows of numbers
  * (rows = samples, columns = responses), { values, rows, cols } (row-major),
- * a Dataset (its y) or a Predictions object; NaN or null marks a missing
+ * a Dataset (its references) or a Predictions object; NaN or null marks a missing
  * value, and a pair with a missing value is skipped and counted in
  * missingPairs. options (PATworks' names, any case):
  *   cohorts        label per row (default: one cohort, "all")
@@ -4807,7 +4841,8 @@ function labelList(value, name, count) {
  *                  repeatability (pooled within-specimen SD)
  *   scanIds        scan id per row, unique within a cohort
  *   conditions     acquisition condition per row (needs specimenIds)
- *   responseNames  one name per response (default "Response 1", ...)
+ *   responseNames  one name per response (default those of several responses,
+ *                  else "Response 1", ...)
  * Labels are strings, numbers (named as MATLAB's string() writes them:
  * 1/3 is "0.33333") or true/false.
  * Returns summary, byBatch, intervals, specimenSummary, specimenMeans and
@@ -4825,16 +4860,8 @@ export function regressionStatistics(...args) {
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
       throw new PatworksError("INVALID_OPTION", "regressionStatistics options must be an object, e.g. { batches }.");
     }
-    const observed = responseMatrix(reference, "reference");
-    const estimate = responseMatrix(predicted, "predicted");
-    if (!observed.values.length) throw new PatworksError("EMPTY", "There are no reference values.");
-    if (observed.rows !== estimate.rows || observed.cols !== estimate.cols) {
-      throw new PatworksError("SHAPE_MISMATCH", `reference is ${observed.rows} x ${observed.cols} but predicted is ${estimate.rows} x ${estimate.cols}.`);
-    }
-    if (observed.ids && estimate.ids && observed.ids.some((id, i) => id !== estimate.ids[i])) {
-      throw new PatworksError("SHAPE_MISMATCH", "reference and predicted carry the same ids in a different order, or different ids; score the same rows in the same order.");
-    }
-    const resolved = {};
+    const [observed, estimate, responseNames] = scoredPair(reference, predicted);
+    const resolved = { responseNames };
     for (const [key, value] of Object.entries(options)) {
       const name = STATISTICS_OPTIONS.find((option) => option.toLowerCase() === key.toLowerCase());
       if (!name) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of regressionStatistics (${STATISTICS_OPTIONS.join(", ")}).`);
@@ -7397,7 +7424,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
 
 // ------------------------------------------------------------ variogram
 
-const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, rowWeights, sameAxis, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
+const surveyPart = laterPart("The functions that screen pipelines and judge a selection or a workflow", () => import("./studies.js"), () => ({ adaptationCall, adaptationFail, adaptationLabelCodes, adaptationOptions, adaptationWhole, alignedResponses, applySteps, buildPlan, callback, chainPayload, chainPredictions, checkFlat, checkInput, checkSplitGroups, checkStageNames, classMetric, computedFeatures, core, countList, cvScores, Dataset, declared, describeScreeningStep, describeWorkflow, engineCall, engineFailure, engineSteps, FittedClassifier, FittedPipeline, flag, foldSplits, formatG, frozenCopy, groupCodes, isPipelineTemplate, isPlainObject, isRefitFitted, labelCodes, labelJSON, labelsOf, labelsTogether, leakWarnings, makeSplits, MAX_PERMUTATIONS, METRIC_NAMES, metricDefinition, missingPredictors, MODELS, namedLabels, namingSplitSeed, nanOf, oneOf, onlyOptions, outOfFold, PatworksError, pipeline, plainCopy, planOf, pls, plsda, positive, positiveFinite, Predictions, probability, refitFailure, report, requireBoolean, requireClasses, requireEngine, requireFinite, requireWhole, resolvePlan, resolveSplit, resolveSteps, responseMatrix, rowWeights, sameAxis, SCREEN_RESERVED, searching, searchInput, searchScoring, selectionEngineError, selectionError, selectorGroupCodes, shown, spectraOf, SPLIT_KEYS, splitCodes, splitRecord, StepChain, uncertaintyError, uncertaintyFailure, unpackResult, viaCopies, viaExtras, wholeNumber, withExtrasModel, workflowError, workflowFolds, workflowOptions, xengine }));
 /** The variogram of a series measured at equal intervals, and Gy's sampling-error variances: (series, { maxLag: null, relative: true, mass: null, ... }). See studies.js. */
 export async function variogram(...args) {
   return viaPart(surveyPart, "variogram", args);
@@ -10051,73 +10078,9 @@ export function permutationTest(...args) {
   return viaPart(surveyPart, "permutationTest", args);
 }
 
-const RANDOMIZATION_OPTIONS = ["groups", "loss", "tail", "numPermutations", "seed"];
-
-/**
- * Port of patworks.metrics.randomizationTest (van der Voet 1994): do two
- * models predict the same held-out samples equally well? The signs of the
- * per-sample loss differences (B minus A) are flipped at random, all 2^m
- * patterns when there are few units (exact), and pValue is the share at
- * least as extreme as the observed mean difference. `reference`,
- * `predictionsA` and `predictionsB` are numbers, a dataset (its y) or
- * predictions, one response. options:
- *   groups           one label per sample naming its independent unit, the
- *                    name of a column of the reference dataset, or true for
- *                    its groups: replicate scans flip together
- *   loss             "squared" (default; compares RMSE) or "absolute" (MAE)
- *   tail             "both" (default), "left" (B smaller error) or "right"
- *   numPermutations  random patterns (default 1999, at least 99)
- *   seed             MATLAB's mt19937ar stream (default 2300)
- * Returns pValue, difference (mean loss B - A), scoreA, scoreB (RMSE or
- * MAE), numSamples, numUnits, numPermutations, exact and null (the mean
- * differences of the patterns).
- */
+/** Do two models predict the same samples equally well (van der Voet 1994)? (reference, predictionsA, predictionsB, { groups, loss: "squared", tail: "both", numPermutations: 1999, seed: 2300 }), numbers, a dataset or predictions. See studies.js. */
 export function randomizationTest(...args) {
-  const run = async (reference, predictionsA, predictionsB, options = {}) => {
-    const o = workflowOptions("randomizationTest", options, RANDOMIZATION_OPTIONS);
-    // A single row of values is a vector, as MATLAB's columnwise reads it.
-    const vector = (m) => (m.rows === 1 && m.cols > 1 ? { ...m, rows: m.cols, cols: 1 } : m);
-    const inputs = [responseMatrix(reference, "reference"), responseMatrix(predictionsA, "predictionsA"), responseMatrix(predictionsB, "predictionsB")].map(vector);
-    if (inputs.some((m) => m.cols !== 1)) {
-      throw new PatworksError("INVALID_OPTION", "randomizationTest scores one response in JavaScript; test each response on its own (the Rust randomization_test takes several).");
-    }
-    const [y, a, b] = inputs;
-    if (a.rows !== y.rows || b.rows !== y.rows) {
-      throw workflowError("patworks:metrics:RandomizationSize", `Y, PA and PB must be vectors or matrices of the same size; got ${y.rows}, ${a.rows} and ${b.rows} rows.`);
-    }
-    const withIds = inputs.filter((m) => m.ids);
-    if (withIds.some((m) => m.ids.some((id, i) => id !== withIds[0].ids[i]))) {
-      throw new PatworksError("SHAPE_MISMATCH", "The reference and the predictions carry different ids, or the same ids in a different order; compare the same rows in the same order.");
-    }
-    if (o.groups === true && !(reference instanceof Dataset && reference.groups)) throw new PatworksError("NO_GROUPS", "groups: true needs a reference dataset with groups.");
-    const groups = labelCodes(labelsOf(reference, o.groups, "groups"), y.rows, "groups", "patworks:metrics:RandomizationGroups", `Groups must hold one label per sample (${y.rows}).`);
-    const loss = o.loss ?? "squared";
-    const tail = o.tail ?? "both";
-    const numPermutations = wholeNumber(o.numPermutations ?? 1999, "numPermutations", 0, Number.MAX_SAFE_INTEGER);
-    const seed = wholeNumber(o.seed ?? 2300, "seed", 0, 4294967295);
-    let out;
-    try {
-      out = xengine().randomizationTest(y.values, a.values, b.values, y.rows, 1, groups, String(loss), String(tail), numPermutations, seed);
-    } catch (error) {
-      throw engineFailure(error, "RANDOMIZATION_FAILED");
-    }
-    // [pValue, difference, scoreA, scoreB, numUnits, numPermutations, exact, null...]
-    return {
-      pValue: out[0],
-      difference: out[1],
-      scoreA: out[2],
-      scoreB: out[3],
-      numSamples: y.rows,
-      numUnits: out[4],
-      numPermutations: out[5],
-      exact: out[6] === 1,
-      null: out.slice(7),
-      loss,
-      tail,
-      seed,
-    };
-  };
-  return viaExtras(run, this, args);
+  return viaPart(surveyPart, "randomizationTest", args);
 }
 
 // ============ prediction intervals, limit of detection, bootstrap and paired comparison
@@ -13946,7 +13909,7 @@ export function mccvOutlierMap(...args) {
 // validation-studies.js, which loads with the first call; what the methods of a
 // fitted pipeline and the precision report take too is here.
 
-const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
+const studyPart = laterPart("The functions that challenge and compare models", () => import("./validation-studies.js"), () => ({ Dataset, FittedPipeline, MODELS, PatworksError, STEP_ERROR, alignedResponses, chainPayloadWithGroups, checkConfidence, core, engineJSON, extras, fitChain, frozenCopy, isPipelineTemplate, labelsOf, matlabNumberLabel, matrixInput, namedLabels, oneOf, onlyOptions, pfail, pooledRMSE, precisionCall, preprocessError, probability, refuseClassifierModel, requireFinite, resolvePlan, rowLabels, rowsOf2, sameAxis, shown, sortedCodes, sprintfG, stableCodes, uncertaintyError, uncertaintyFailure, unpack, validationCall, validationError, validationJSON, vfail, viaCopies, viaExtras, wholeNumber, withY, workflowOptions, xengine }));
 
 // MATLAB's sprintf("%.<precision>g", x).
 const sprintfG = (x, precision = 6) => (Number.isNaN(x) ? "NaN" : !Number.isFinite(x) ? (x > 0 ? "Inf" : "-Inf") : x === 0 ? "0" : formatG(x, precision));
