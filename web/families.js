@@ -54,15 +54,20 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     }
   }
 
-  /** Fit a step of a family: what its fit() gives, with what came out of it as fitPreprocessing says it. */
-  function fitStep(written, dataset) {
+  /**
+   * Fit a step of a family: what its fit() gives, with what came out of it as
+   * fitPreprocessing says it. `measured`: the axis of the chain's data, and
+   * `kept`, the places there of the columns that reach the step (null for
+   * computed ones).
+   */
+  function fitStep(written, dataset, measured) {
     const step = resolvedLater(written); // (a script may have written it by hand: checked, and its defaults filled in)
     const { op } = step;
     const { steps, codes } = laterOf(step).part.now;
     const { cols } = dataset;
     const learnsY = declared(step).response === "numeric";
     const data = asSeen(dataset, dataset.X, dataset.axis, { y: learnsY ? dataset.y : null, classes: dataset.classes });
-    const input = laterInput(data, { X: data.X, cols, axis: data.axis });
+    const input = { ...laterInput(data, { X: data.X, cols, axis: data.axis }), measured };
     if (!learnsY) {
       Object.defineProperty(input, "y", {
         get() {
@@ -117,7 +122,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         const { axis } = data;
         let made;
         try {
-          made = engines ? fitPreprocessing(engines, data, response) : fitStep(step, data);
+          made = engines ? fitPreprocessing(engines, data, response) : fitStep(step, data, { axis: dataset.axis, kept: layout.kept });
         } catch (error) {
           // The columns have no wavelength any more, and the engine says only that it needs one.
           if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis)/.test(error?.message)) throw error;

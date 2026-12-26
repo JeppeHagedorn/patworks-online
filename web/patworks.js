@@ -2378,6 +2378,8 @@ class FittedSteps {
    * Apply the fitted steps to other spectra on the same axis: a dataset on
    * the steps' output axis; after a step that computes features (pca(), bands,
    * a composite) its axis is 0, 1, ... and `features` names the columns.
+   * `rowWarnings` then says what the steps of the later families had to say of
+   * these rows (a temperature outside the designed range, for one).
    */
   async transform(dataset) {
     if (!this.#handle) throw new PatworksError("STALE_HANDLE", "These fitted steps were disposed.");
@@ -2387,7 +2389,9 @@ class FittedSteps {
     }
     requireFinite(dataset, { missing: gapFiller(resolvePlan(this.steps, "fitSteps")) });
     try {
-      return this.#output(dataset, chainRows(this.#handle, dataset.X, dataset));
+      const X = chainRows(this.#handle, dataset.X, dataset);
+      this.rowWarnings = rowWarnings(this.#handle).slice();
+      return this.#output(dataset, X);
     } catch (error) {
       throw error instanceof PatworksError ? error : preprocessError(error, dataset, null, "TRANSFORM_FAILED");
     }
@@ -3477,8 +3481,11 @@ function notAStep(item, last = false) {
   const kind = item.constructor?.name ?? "Object";
   const name = typeof op === "string" && op !== kind ? `${op} (${kind})` : kind;
   const model = item instanceof EnsembleTemplate || item instanceof FittedEnsemble || item instanceof ConformalTemplate || item instanceof FittedConformal || Array.isArray(item.steps) || Array.isArray(item.members);
-  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || item instanceof LssTemplate || item instanceof FittedLss || item instanceof RegistrationTemplate || item instanceof PiecewiseRegistrationTemplate || item instanceof FittedRegistration;
-  const advice = model
+  const transfer = item instanceof TransferTemplate || item instanceof FittedTransfer || item instanceof RegistrationTemplate || item instanceof PiecewiseRegistrationTemplate || item instanceof FittedRegistration;
+  const asStep = item instanceof LssTemplate || item instanceof FittedLss ? "loadingSpaceStandardizationStep()" : null;
+  const advice = asStep
+    ? `it is fitted and applied on its own. As a step, which every fold fits again, it is ${asStep}.`
+    : model
     ? `it is a model of its own, built from whole pipelines, and cannot be a step of one; give it the pipelines it combines${last ? " (it is fitted on its own)" : ""}.`
     : transfer
       ? "a transfer or registration is fitted on its own: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
@@ -6450,6 +6457,7 @@ const ADAPTATION_CODES = {
   "patworks:adaptation:MissingSampleIDs": "INVALID_LABELS",
   "patworks:adaptation:InvalidSampleIDs": "INVALID_LABELS",
   "patworks:adaptation:SampleIDsSize": "SHAPE_MISMATCH",
+  "patworks:adaptation:ExternalWidth": "SHAPE_MISMATCH",
   "patworks:adaptation:TooFewLevels": "INVALID_DESIGN",
   "patworks:adaptation:IncompleteDesign": "INVALID_DESIGN",
   "patworks:adaptation:RegistrationAxis": "AXIS_MISMATCH",
@@ -21245,6 +21253,85 @@ const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./
  * fittedImputerStep() fills with a mean or along the axis.
  */
 export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
+
+// (The steps that read columns about the samples. What contract.js says of a step brings the extras module that LSS needs.)
+const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ PatworksError, adaptationCall, adaptationFail, columnNumbers, columnSamples, nuisanceValues, sameAxis, sampleCodes, someOf, xengine }));
+
+const columnName = (f, name, value) => {
+  if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.`);
+};
+
+/** `read()` of a column, its refusals as adaptation's: `ids` are PATworks' for no such column and for entries it does not take; `what` begins the message. */
+function adaptationColumn(what, ids, read) {
+  try {
+    return read();
+  } catch (error) {
+    const id = { NO_COLUMN: ids[0], MISSING_LABEL: ids[1] }[error.code];
+    throw id ? Object.assign(adaptationFail(id, `${what} ${error.message}`), { details: { id, ids: error.details.ids } }) : error;
+  }
+}
+/** The numbers in the column `name` of a dataset, one for every row (`ids`: those of a temperature, if not said). */
+const columnNumbers = (dataset, name, what, ids = ["patworks:adaptation:MissingTemperature", "patworks:adaptation:InvalidTemperature"]) =>
+  adaptationColumn(what, ids, () => {
+    const column = findColumn(dataset, name);
+    if (column.type !== "number") throw adaptationFail(ids[1], `${what} The column "${name}" holds ${column.type === "time" ? "times" : "text"}, not numbers.`);
+    requireEntries(dataset, column);
+    const endless = dataset.ids.filter((_, i) => !Number.isFinite(column.values[i]));
+    if (endless.length) throw Object.assign(adaptationFail(ids[1], `${what} The column "${name}" is infinite for ${someOf(endless)}.`), { details: { id: ids[1], ids: endless } });
+    return column.values.slice();
+  });
+/** The labels in the column `name` of a designed set. */
+const columnSamples = (dataset, name, what) => adaptationColumn(what, ["patworks:adaptation:MissingSampleIDs", "patworks:adaptation:InvalidSampleIDs"], () => namedLabels(dataset, name, what).slice());
+/** The labels of a designed set (which spectra are one sample) as codes in sorted order; `name` says where they come from. */
+function sampleCodes(labels, rows, name) {
+  const { codes, size } = adaptationLabelCodes(labels, rows, name, "patworks:adaptation:InvalidSampleIDs", true);
+  if (!codes) throw adaptationFail("patworks:adaptation:SampleIDsSize", `${name} must hold one label per designed spectrum (${rows}), not ${size}.`);
+  return codes;
+}
+
+/** The designed set of loadingSpaceStandardizationStep() as plain data: a dataset's temperatures and sample labels are those of its columns, where they are not given beside it. */
+function designedSet(o) {
+  const f = "loadingSpaceStandardizationStep()";
+  const given = o.xExternal;
+  const xExternal = given === null ? null : asNuisance(f, "xExternal", given);
+  if (!xExternal?.rows) {
+    const alone = ["externalTemperature", "externalSampleIDs"].find((key) => o[key] !== null);
+    if (alone) throw new PatworksError("INVALID_OPTION", `${alone} of ${f} is about the spectra of xExternal, the designed set, which is not given.`);
+    return { ...o, xExternal: null };
+  }
+  const { rows } = xExternal;
+  let { externalTemperature, externalSampleIDs } = o;
+  if (given instanceof Dataset) {
+    const of = (what) => `${f} needs ${what} of every spectrum in xExternal.`;
+    externalTemperature ??= columnNumbers(given, o.temperatureField, of("the temperature"));
+    externalSampleIDs ??= columnSamples(given, o.sampleIDField, of("the sample"));
+  }
+  if (externalTemperature === null || externalTemperature.length === 0) throw adaptationFail("patworks:adaptation:MissingTemperature", `${f} needs externalTemperature: the temperature of every spectrum of xExternal.`);
+  externalTemperature = Array.from(temperatureList(externalTemperature, `externalTemperature of ${f}`));
+  if (externalTemperature.length !== rows) throw adaptationFail("patworks:adaptation:TemperatureSize", `externalTemperature of ${f} must hold one value per spectrum of xExternal (${rows}), not ${externalTemperature.length}.`);
+  if (!externalSampleIDs?.length) throw adaptationFail("patworks:adaptation:MissingSampleIDs", `${f} needs externalSampleIDs: one label per spectrum of xExternal; spectra with the same label are one sample at several temperatures.`);
+  sampleCodes(externalSampleIDs, rows, `externalSampleIDs of ${f}`);
+  return { ...o, xExternal, externalTemperature, externalSampleIDs };
+}
+
+/**
+ * loadingSpaceStandardization() as a step (patworks.adaptation.
+ * LoadingSpaceStandardization in a Pipeline): every spectrum is turned into
+ * the one at `referenceTemperature` (null: the median designed level), by its
+ * own temperature in the column `temperatureField` ("Temperature") about the
+ * samples: of the training rows in every fit, and of the new rows in
+ * predict(). It learns from a designed set, the same samples at several
+ * temperatures: `xExternal`, a dataset with the columns temperatureField and
+ * `sampleIDField` ("SampleID"), or a list of spectra with
+ * `externalTemperature` and `externalSampleIDs`; it is whole in every fold.
+ * Without xExternal the rows it is fitted on are the designed set: then hold
+ * out whole samples. `numComponents` (2), `polynomialOrder` (2),
+ * `extrapolation` ("error", "warn", "allow") and `levelTolerance` (0) as there.
+ */
+export const loadingSpaceStandardizationStep = later(columnsPart, "loadingSpaceStandardizationStep()", "LoadingSpaceStandardization", {
+  numComponents: [2, whole(1)], polynomialOrder: [2, whole(1)], referenceTemperature: [null, (f, name, value) => (value === null ? null : finiteNumber(f, name, value))], temperatureField: ["Temperature", columnName], extrapolation: ["error", choice("error", "warn", "allow")], levelTolerance: [0, number({ nonNegative: true })],
+  sampleIDField: ["SampleID", columnName], xExternal: [null], externalSampleIDs: [null], externalTemperature: [null],
+}, designedSet);
 
 // ---- svm
 

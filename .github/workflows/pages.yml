@@ -203,6 +203,8 @@ jobs:
       # ---- impute
       - name: The imputer of gaps from a PCA against PATworks' tests, NumPy and every fold by hand
         run: node tools/check_impute.mjs
+      - name: The steps that read columns about the samples against PATworks' tests, NumPy and every fold by hand
+        run: node tools/check_columns.mjs
       # ---- svm
       # ---- projection
       # ---- maps

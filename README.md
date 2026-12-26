@@ -4841,6 +4841,43 @@ and 1.180 with 1 to 4 components of the imputer, 1.234 with column means and
 1.186 before anything was cut out: compare numbers of components by
 cross-validation, and with `fittedImputerStep()`. `node tools/check_impute.mjs`.
 
+### Steps that read columns about the samples
+
+```js
+// `designed`: a few samples, each at every one of three or more temperatures; columns "Temperature" and "SampleID".
+const lss = pw.loadingSpaceStandardizationStep({ numComponents: 3, referenceTemperature: 30, xExternal: designed });
+const template = pw.pipeline(lss, pw.snv(), pw.pls({ components: 3 }));
+await pw.crossValidate(template, cal);          // cal has the column "Temperature": each row is corrected by its own
+const fitted = await template.fit(cal);
+await fitted.predict(fresh);                    // and so has `fresh`; without it, or with a gap in it, refused by name
+fitted.stepDetails[0];                          // temperatureLevels, effectiveReferenceTemperature, coefficients, ...
+// Where the calibration set is itself the designed set, hold out whole samples:
+await pw.crossValidate(pw.pipeline(pw.loadingSpaceStandardizationStep(), pw.pls({ components: 3 })), designed.withGroups("SampleID"), { method: "groups" });
+```
+
+`adaptation.LoadingSpaceStandardization` (Chen, Morris and Martin 2005) as a
+step before any model, in `fitSteps` and in saved recipes. The column is that of
+the rows at hand: of each fold's training rows, of its held-out rows, of the
+new rows. `temperatureField` names it, and it may hold any measured quantity.
+A temperature outside the designed range is refused with the sample's id, or
+said in the warnings (`extrapolation: "warn"`), which `predict`,
+`crossValidate` and a fitted step's `rowWarnings` pass on.
+
+Compared with PATworks: its metadata fields `XExternal`,
+`ExternalTemperature` and `ExternalSampleIDs` are options here, so a recipe
+holds the designed set; the labels of a design that is the calibration itself
+are in a column (`sampleIDField`), where PATworks takes the ids of a
+SpectralData. Variables chosen before the step are chosen in the designed set
+as well, where it has the data's axis; other steps before it do not reach that
+set, as in PATworks: put it first. The page does not open a recipe with this
+step and says why: it gives a recipe's steps the spectra and the batches only.
+An exported program cannot contain it.
+
+PATworks' own tests of the step are held on their spectra at their tolerances
+(predictions of new rows to 10⁻⁶; found: 2·10⁻¹⁶), and disturbed spectra agree
+with an independent calculation in NumPy, fold by fold, to 2·10⁻¹⁵. Not compared
+with MATLAB. `node tools/check_columns.mjs`.
+
 <!-- ---- svm -->
 <!-- ---- projection -->
 <!-- ---- maps -->
@@ -8635,7 +8672,7 @@ node tools/check_glucose.mjs
 | `spectral_precision` | `validation.assessSpectralPrecision` | Pair-contrast design (subset grouping, Moebius inversion), signed and nonnegative components, scopes, averaging check, contrasts, planning and recommendation, ByMaterial, the bootstrap. JS: `pw.assessSpectralPrecision`, `pw.writeSpectralPrecisionReport`. |
 | `uncertainty_propagation` | `validation.propagateSpectralUncertainty` | The perturbations, their draws and the summary. JS: `pw.propagateSpectralUncertainty`. |
 | `transfer_projection` | `adaptation.TransferOrthogonalProjection`, `DynamicOrthogonalProjection`, `CanonicalCorrelationTransfer`, `+internal/differenceBasis.m` | TOP (means or differences basis), DOP (kernel scale or Silverman's rule), CCA (`NumComponents`, `NumCanonical`, rank-deficiency warning). JS: `pw.transferOrthogonalProjection()` and the like, transfer methods. |
-| `lss` | `adaptation.LoadingSpaceStandardization`, `+internal/lssFit.m`, `lssLoadings.m`, `lssApply.m` | Levels with `LevelTolerance`, replicates averaged, every option but `TemperatureField`, PATworks' design checks and identifiers. JS: `pw.loadingSpaceStandardization()`. |
+| `lss` | `adaptation.LoadingSpaceStandardization`, `+internal/lssFit.m`, `lssLoadings.m`, `lssApply.m` | Levels with `LevelTolerance`, replicates averaged, every option but `TemperatureField`, which is one of the pipeline step, PATworks' design checks and identifiers. JS: `pw.loadingSpaceStandardizationStep()`, `pw.loadingSpaceStandardization()`. |
 | `registration` | `adaptation.SpectralRegistration`, `PiecewiseSpectralRegistration` | MATLAB's `fminbnd`, `interp1` linear and `islocalmax` (prominence, flat regions) ported; reversed and irregular axes. JS: `pw.spectralRegistration()`, `pw.piecewiseSpectralRegistration()`. |
 | `variogram` | `monitoring.variogram` | Every option and output, one series per column. JS: `pw.variogram()`. |
 | `kernel_two_sample` | `monitoring.kernelTwoSampleTest` | MMD², bandwidth rules, specimen means, memory limit, permutation p-value (own subset draws). JS: `pw.kernelTwoSampleTest()`. |
@@ -9628,8 +9665,7 @@ identifiers. Indices and fold numbers are 0-based.
     error (`NoFeaturesSelected`), as for the other chain selectors (PATworks
     warns).
   - Not done: FeatureUnits / BandUnits (datasets carry no intensity units), and
-    LoadingSpaceStandardization / MetadataFunctionTransformer as pipeline
-    steps (a Dataset carries no per-row metadata such as temperatures).
+    MetadataFunctionTransformer as a pipeline step.
 <!-- ---- wave 7: scalers, row normalisers, fixed baselines -->
 - **Scalers, PQN, normalisation reports, GroupCenter, FittedImputer**:
   - Indices are 0-based: PQN's, SubsetSNV's and CenteredVectorNormalizer's

@@ -34,8 +34,9 @@
  *               reference), never the reverse
  *   response    "none" or "numeric" (a step that learns y)
  *   rows        whether it reads the rows' groups: [{ field: "group", at:
- *               "fit" or "fit+predict" }]. (A later step that reads a column
- *               of samples says so itself, when the data do not have it)
+ *               "fit" or "fit+predict" }]
+ *   columns     the columns about the samples it reads, by name (in the fit,
+ *               for new rows or both); the step says so when data lack one
  *   missing     "refuses" or "accepts" spectra with NaN, as the first step;
  *               "em" for a pca() that imputes, which no route takes yet
  *   holdsFittedModel  it carries a model fitted before, on all its rows
@@ -51,7 +52,7 @@
  * Only a step with learns "none" and without mixesRows may run once before
  * the folds of a cross-validation (leadingSteps).
  */
-const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", rows: [], missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false };
+const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", rows: [], columns: [], missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false };
 
 const is = (value, text) => typeof value === "string" && value.toLowerCase() === text;
 /** Whether an option was given: a list, a matrix ({ rows, ... }) or a dataset counts when it is not empty. */
@@ -166,6 +167,8 @@ export const STEPS = {
   // ---- explain
   // ---- impute
   PCAImputer: { ...laterStep, missing: "accepts" },
+  // Its designed set is xExternal, or the rows it is fitted on.
+  LoadingSpaceStandardization: { ...laterStep, module: "extra", learns: ifEmpty("xExternal", "x", "none"), nuisance: ["xExternal"], columns: (s) => [s.temperatureField ?? "Temperature", ...(given(s.xExternal) ? [] : [s.sampleIDField ?? "SampleID"])] },
   // ---- svm
   // ---- projection
   // ---- maps
@@ -187,13 +190,13 @@ const ALIASES = {
 };
 const names = new Map([...Object.entries(ALIASES), ...Object.keys(STEPS).map((name) => [name.toLowerCase(), name])]);
 /** PATworks' package of a step (the engine reads VIPSelector and SRSelector under either of the first two). */
-const HOMES = { selector: ["featureSelection"], composite: ["compose"], pca: ["decomposition"], later: ["preprocessing", "featureSelection", "decomposition", "compose"] };
+const HOMES = { selector: ["featureSelection"], composite: ["compose"], pca: ["decomposition"], later: ["preprocessing", "featureSelection", "decomposition", "compose", "adaptation"] };
 const homes = (name) => (STEPS[name].holdsFittedModel ? ["preprocessing", "featureSelection"] : (HOMES[STEPS[name].item] ?? ["preprocessing"]));
 
 /** The table's name of a step's `op` in any spelling the engine reads (alias, case, PATworks' package), or null. */
 export function stepName(op) {
   const text = String(op ?? "");
-  const [, area, bare] = /^(?:patworks\.(preprocessing|featureSelection|decomposition|compose)\.)?(.*)$/s.exec(text);
+  const [, area, bare] = /^(?:patworks\.(preprocessing|featureSelection|decomposition|compose|adaptation)\.)?(.*)$/s.exec(text);
   const name = names.get(bare.toLowerCase());
   return name && (!area || homes(name).includes(area)) ? name : null;
 }
@@ -251,6 +254,7 @@ function fromBranches(branches) {
     learns: strongest("learns", "none", "x", "y"),
     response: strongest("response", "none", "numeric"),
     rows: rows.length ? group(rows.some((f) => f.at === "fit+predict") ? "fit+predict" : "fit") : [],
+    columns: [...new Set(steps.flatMap((s) => s.columns))],
     holdsFittedModel: steps.some((s) => s.holdsFittedModel),
     nuisance: [...new Set(steps.flatMap((s) => s.nuisance))],
     axis: strongest("axis", "kept", "gone"),

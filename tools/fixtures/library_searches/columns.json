@@ -1,0 +1,5 @@
+{
+ "loading space standardization": ["LoadingSpaceStandardization"],
+ "temperature correction": ["LoadingSpaceStandardization"],
+ "samples measured at several temperatures": ["LoadingSpaceStandardization"]
+}

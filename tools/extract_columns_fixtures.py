@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Copy what PATworks' tests state of the steps that read columns about the
+samples into one fixture.
+
+    python3 -I tools/extract_columns_fixtures.py /path/to/patworks
+
+LoadingSpaceStandardizationTest.m is on spectra made by formulas, which
+tools/check_columns.mjs writes again; this script records their numbers, the
+settings, limits and identifiers. What those tests state of the arithmetic
+without a pipeline is in adaptation_patworks.json, held by the engine's own
+functions (tools/check_adaptation.mjs). Every case quotes MATLAB lines that
+must occur verbatim in the test (their line numbers are recorded), so an
+upstream change stops the script instead of leaving a stale fixture.
+
+Not transcribed: a wrong text for TemperatureField ("not a name"): here a
+column may have any name, so only an empty one is refused.
+
+Samples and folds are 0-based here, 1-based in the quoted lines.
+
+Writes crates/patworks-core/tests/fixtures/columns_patworks.json, read by
+tools/check_columns.mjs.
+"""
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+COMMIT = "004e1f4"
+
+
+class Source:
+    """A MATLAB test file whose lines a case must quote verbatim."""
+
+    def __init__(self, root, name):
+        self.name = f"tests/{name}"
+        self.lines = (root / "tests" / name).read_text().splitlines()
+
+    def pin(self, test, *snippets):
+        heads = [k for k, line in enumerate(self.lines) if line.strip().startswith("function ")]
+        start = next((k for k in heads if re.search(rf"\b{test}\s*(\(|$)", self.lines[k])), None)
+        if start is None:
+            sys.exit(f"{self.name}: {test} not found")
+        end = next((k for k in heads if k > start), len(self.lines))
+        found = []
+        for snippet in snippets:
+            hit = next((k for k in range(start, end) if snippet in self.lines[k]), None)
+            if hit is None:
+                sys.exit(f"{self.name}:{test}: line not found: {snippet}")
+            found.append(hit + 1)
+        return {"file": self.name, "test": test, "lines": found, "matlab": list(snippets)}
+
+
+def lss_cases(root):
+    t = Source(root, "LoadingSpaceStandardizationTest.m")
+    return {
+        "spectra": {
+            "source": t.pin("modelSpectra", "w = linspace(0, 1, 60);", "P0 = [g(0.25, 0.10); g(0.55, 0.14); g(0.80, 0.08)];",
+                            "P2 = 0.05*[g(0.25, 0.20); -g(0.55, 0.25); g(0.80, 0.15)];", "u = (temperature(:) - 40)/20;",
+                            "X = S*P0 + (u.*S)*P1 + (u.^2.*S)*P2;"),
+            "scores": t.pin("modelScores", "S = 0.6 + 0.35*sin(1.3*(1:count).'.*(1:3) + 0.7*(1:3) + phase);"),
+        },
+        "pipeline": {
+            "source": t.pin("pipelineStepIsFittedInsideEveryFold", "d = designedSet(6, [20 30 45 60], false, 1.1);", "S = modelScores(24, 0);",
+                            "temperature = 20 + 40*(0.5 + 0.5*sin(2.1*(1:24).'));", "patworks.adaptation.LoadingSpaceStandardization(NumComponents=3), ...",
+                            "patworks.regression.PLS(NumComponents=3)});", "folds = repmat((1:4).', 6, 1);", "newScores = modelScores(12, 0.4);",
+                            "newTemperature = 20 + 40*(0.5 + 0.5*cos(1.7*(1:12).'));", "testCase.verifyEqual(predicted, newScores(:, 1), AbsTol=1e-6);",
+                            "% NumPy port: RMSECV 0.0134 without the correction.", "testCase.verifyGreaterThan(raw.Score, 0.005);",
+                            "testCase.verifyLessThan(cv.Score, 1e-6);", "'patworks:adaptation:MissingTemperature');"),
+            "design": {"samples": 6, "levels": [20, 30, 45, 60], "phase": 1.1}, "calibration": {"rows": 24, "phase": 0}, "newRows": {"rows": 12, "phase": 0.4},
+            "numComponents": 3, "plsComponents": 3, "folds": 4, "predicted": 1e-6, "rmsecvBelow": 1e-6, "uncorrectedAbove": 0.005, "withoutTemperature": "patworks:adaptation:MissingTemperature",
+        },
+        "own": {
+            "source": t.pin("spectralDataDesignIsCrossValidatedBySample", "d = designedSet(8, [20 30 45 60], false, 0.2);", "wavelengths = linspace(1100, 2200, 60);",
+                            "testCase.verifyEqual(out.Axis, wavelengths);", "modelSpectra(S(d.ids, :), repmat(37.5, 32, 1), false), AbsTol=1e-10);",
+                            "FoldIDs=mod(d.ids - 1, 4) + 1, Metadata=metadata, NJobs=1);", "testCase.verifyLessThan(cv.Score, 1e-6);"),
+            "design": {"samples": 8, "levels": [20, 30, 45, 60], "phase": 0.2}, "axis": [1100, 2200], "reference": 37.5, "tolerance": 1e-10, "folds": 4, "rmsecvBelow": 1e-6,
+        },
+        "renamed": {
+            "source": t.pin("externalBlockGivesTheSameModel", 'NumComponents=3, TemperatureField="Pressure"), calibration, ...', 'testCase.verifyEqual(external.DesignSource, "XExternal");',
+                            "testCase.verifyEqual(external.Coefficients, own.Coefficients, AbsTol=1e-12);", "transform(own, calibration, Metadata=struct('Temperature', [22 31 40 49 58].')), ...",
+                            "Metadata=struct('Temperature', 40)), 'patworks:adaptation:MissingTemperature');"),
+            "calibration": {"rows": 5, "phase": 0, "temperatures": [22, 31, 40, 49, 58]}, "column": "Pressure", "designSource": "XExternal", "tolerance": 1e-12,
+        },
+        "extrapolation": {
+            "source": t.pin("temperaturesOutsideTheDesignedRangeFollowExtrapolation", "S = modelScores(3, 0.9);", "temperature = [15; 45; 70];",
+                            "NumComponents=3, ReferenceTemperature=45, Extrapolation=mode), ...", "'patworks:adaptation:TemperatureOutOfRange');",
+                            "modelSpectra(S, repmat(45, 3, 1), false), AbsTol=1e-10);", "testCase.verifyEqual(inside, X(2, :));"),
+            "rows": {"rows": 3, "phase": 0.9, "temperatures": [15, 45, 70]}, "reference": 45, "tolerance": 1e-10, "inside": 1, "error": "patworks:adaptation:TemperatureOutOfRange",
+        },
+        "refusals": {
+            "source": t.pin("invalidDesignsRaiseAdaptationErrors", "'patworks:adaptation:MissingTemperature');", "'patworks:adaptation:MissingSampleIDs');",
+                            "[NaN; d.temperature(2:end)])), 'patworks:adaptation:InvalidTemperature');", "string(d.temperature))), 'patworks:adaptation:InvalidTemperature');",
+                            "'patworks:adaptation:TemperatureSize');", "[NaN; d.ids(2:end)])), 'patworks:adaptation:InvalidSampleIDs');", "'patworks:adaptation:SampleIDsSize');",
+                            "'patworks:adaptation:IncompleteDesign');", "two = designedSet(6, [20 60], false, 1.1);", "'patworks:adaptation:TooFewLevels');", "NumComponents=4), d.X, Metadata=metadata), ...",
+                            "'patworks:adaptation:TooManyComponents');", "NumComponents=3, ReferenceTemperature=70), d.X, Metadata=metadata), ...", "'patworks:adaptation:ReferenceOutOfRange');",
+                            "testCase.verifyError(@() fit(template, calibration(:, 1:50), Metadata=external), ...", "'patworks:adaptation:ExternalWidth');"),
+            "tooManyComponents": 4, "reference": 70, "twoLevels": [20, 60], "narrower": 50,
+        },
+        "options": {
+            "source": t.pin("constructorValidatesOptions", 'Extrapolation="clip"), \'MATLAB:validators:mustBeMember\');', "NumComponents=0), 'MATLAB:validators:mustBePositive');",
+                            "PolynomialOrder=0), 'MATLAB:validators:mustBePositive');", "LevelTolerance=-1), 'MATLAB:validators:mustBeNonnegative');",
+                            "ReferenceTemperature=Inf), 'MATLAB:validators:mustBeFinite');", "'ReferenceTemperature', [20 30]), \"MATLAB:validators:\"));"),
+            "refused": [{"extrapolation": "clip"}, {"numComponents": 0}, {"polynomialOrder": 0}, {"levelTolerance": -1}, {"referenceTemperature": [20, 30]}],
+        },
+    }
+
+
+def main() -> None:
+    root = pathlib.Path(sys.argv[1])
+    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    if not commit.startswith(COMMIT):
+        sys.exit(f"PATworks is at {commit[:7]}; the cases are pinned to {COMMIT}")
+    out = {
+        "source": "https://github.com/JeppeHagedorn/patworks",
+        "patworksCommit": commit,
+        "note": "Transcribed from the MATLAB tests named in each case's source.",
+        "lss": lss_cases(root),
+    }
+    target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/columns_patworks.json"
+    target.write_text(json.dumps(out, indent=1) + "\n")
+    print(f"wrote {target.name}; PATworks {commit[:7]}")
+
+
+if __name__ == "__main__":
+    main()
