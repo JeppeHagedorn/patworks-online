@@ -1,10 +1,12 @@
-//! Bindings for `patworks_core::gaussian_process` and `patworks_core::consistency`.
+//! Bindings for `patworks_core::gaussian_process`, `patworks_core::consistency`
+//! and `patworks_core::paired_barlow`.
 
-use super::{num, numbers, object, rows_of_x};
+use super::{num, numbers, object, rows_of, rows_of_x};
 use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core::consistency::{Consistency, ConsistencyMethod, ConsistencyOptions};
 use patworks_core::gaussian_process::{GaussianProcess, GpKernel, GpOptions, GpSearch};
 use patworks_core::json::Value;
+use patworks_core::paired_barlow::{BarlowOptions, PairedBarlow};
 use wasm_bindgen::prelude::*;
 
 /// A fitted GaussianProcess.
@@ -183,6 +185,61 @@ impl ConsistencyModel {
             ("pairCount", num(m.pair_count as f64)),
             ("pseudoLabelCounts", numbers(&counts)),
             ("syntheticCountUsed", num(m.synthetic_count_used as f64)),
+        ])
+    }
+}
+
+/// A fitted PairedBarlowRegressor.
+#[wasm_bindgen]
+pub struct PairedBarlowModel(PairedBarlow);
+
+#[wasm_bindgen]
+impl PairedBarlowModel {
+    /// Fit on the two views, each rows x cols, and one response with NaN
+    /// where a pair has no reference value.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(
+        first: &[f64],
+        second: &[f64],
+        y: &[f64],
+        rows: f64,
+        cols: f64,
+        dimension: f64,
+        num_basis: f64,
+        epochs: f64,
+        redundancy: f64,
+        supervised_weight: f64,
+    ) -> Result<PairedBarlowModel, JsError> {
+        let options = BarlowOptions {
+            dimension: whole("dimension", dimension, 1)?,
+            num_basis: whole("numBasis", num_basis, 1)?,
+            epochs: whole("epochs", epochs, 1)?,
+            redundancy,
+            supervised_weight,
+        };
+        let first = matrix_of(first, rows, cols)?;
+        let second = matrix_of(second, rows, cols)?;
+        PairedBarlow::fit(&first, &second, y, &options)
+            .map(PairedBarlowModel)
+            .map_err(js_error)
+    }
+
+    pub fn predict(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        self.0.predict(&rows_of_x(x, rows)?).map_err(js_error)
+    }
+
+    /// The fitted properties as JSON (PATworks' names, camelCase).
+    pub fn details(&self) -> String {
+        let m = &self.0;
+        object(vec![
+            ("coef", numbers(&m.coefficients)),
+            ("intercept", num(m.intercept)),
+            ("center", numbers(&m.center)),
+            ("encoder", rows_of(&m.encoder)),
+            ("loss", numbers(&m.loss)),
+            ("converged", Value::Bool(m.converged)),
+            ("labeledCount", num(m.labeled_count as f64)),
+            ("pairCount", num(m.pair_count as f64)),
         ])
     }
 }

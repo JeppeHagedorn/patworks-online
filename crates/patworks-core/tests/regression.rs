@@ -13,6 +13,7 @@ use patworks_core::consistency::{
     synthetic_pairs, Consistency, ConsistencyMethod, ConsistencyOptions,
 };
 use patworks_core::gaussian_process::{GaussianProcess, GpKernel, GpOptions, Likelihood};
+use patworks_core::paired_barlow::{Barlow, BarlowOptions, PairedBarlow};
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -744,4 +745,177 @@ fn consistency_edges() {
         let (both, alone) = (both.predict(&two).unwrap(), alone.predict(&single).unwrap());
         assert_close("equal channels", &both, &alone, 1e-10, 0.0);
     }
+}
+
+// ---------------------------------------------------- PairedBarlowRegressor
+
+fn barlow_options(o: &Value) -> BarlowOptions {
+    let whole = |name: &str, default: usize| o[name].as_u64().map_or(default, |v| v as usize);
+    let d = BarlowOptions::default();
+    BarlowOptions {
+        dimension: whole("dimension", d.dimension),
+        num_basis: whole("numBasis", d.num_basis),
+        epochs: whole("epochs", d.epochs),
+        redundancy: o["redundancy"].as_f64().unwrap_or(d.redundancy),
+        supervised_weight: o["supervisedWeight"]
+            .as_f64()
+            .unwrap_or(d.supervised_weight),
+    }
+}
+
+/// Every `step`th channel.
+fn every(x: &Mat, step: usize) -> Mat {
+    let rows = (0..x.rows).flat_map(|i| x.row(i).iter().step_by(step).copied());
+    Mat::new(x.rows, x.cols.div_ceil(step), rows.collect()).unwrap()
+}
+
+#[test]
+fn paired_barlow_as_patworks_tests_state() {
+    let all = load("regression_patworks.json");
+    let case = &all["pairedBarlow"];
+    let (x, v, y) = (
+        matrix(&case["X"]),
+        matrix(&case["V"]),
+        with_gaps(&case["y"]),
+    );
+    let options = barlow_options(&case["options"]);
+    let fit = || PairedBarlow::fit(&x, &v, &y, &options).unwrap();
+    let (one, again) = (fit(), fit());
+    assert_eq!(one.predict(&x).unwrap(), again.predict(&x).unwrap());
+    assert_eq!((one.labeled_count, one.pair_count), (16, 32));
+    assert!(*one.loss.last().unwrap() <= one.loss[0] + 1e-10);
+    let id = |v: &Mat| PairedBarlow::fit(&x, v, &y, &options).unwrap_err().id;
+    assert_eq!(id(&Mat::zeros(31, 3)), "patworks:regression:Pairs");
+}
+
+/// The loss and its gradient against the same loss differentiated by a complex
+/// step (2e-15), and against central differences of our own loss.
+#[test]
+fn paired_barlow_gradient() {
+    let all = load("regression_reference.json");
+    let [mut loss, mut slope, mut differences] = [0.0f64; 3];
+    for case in all["pairedBarlow"]["gradient"].as_array().unwrap() {
+        let problem = Barlow {
+            a: matrix(&case["a"]),
+            b: matrix(&case["b"]),
+            assayed: matrix(&case["h"]),
+            target: flat(&case["y"]),
+            redundancy: case["redundancy"].as_f64().unwrap(),
+            supervised_weight: case["supervisedWeight"].as_f64().unwrap(),
+        };
+        let w = matrix(&case["w"]);
+        let at = problem.at(&w);
+        loss = loss.max((at.loss - case["loss"].as_f64().unwrap()).abs());
+        slope = slope.max(max_abs_diff(&at.gradient.data, &flat(&case["gradient"])));
+        for k in 0..w.data.len() {
+            let moved = |by: f64| {
+                let mut there = w.clone();
+                there.data[k] += by;
+                problem.at(&there).loss
+            };
+            let found = (moved(1e-5) - moved(-1e-5)) / 2e-5;
+            differences = differences.max((found - at.gradient.data[k]).abs());
+        }
+    }
+    worst("loss", loss, 1e-12);
+    worst("gradient, complex step", slope, 1e-12);
+    worst("gradient, central differences", differences, 1e-7);
+}
+
+#[test]
+fn paired_barlow_against_numpy() {
+    let all = load("regression_reference.json");
+    let all = &all["pairedBarlow"];
+    let beer = load_beer();
+    let (cal, new) = (
+        matrix(&beer["calibration"]["X"]),
+        matrix(&beer["test"]["X"]),
+    );
+    let references = flat(&beer["calibration"]["y"]);
+    let few = references.iter().enumerate();
+    let few: Vec<f64> = few
+        .map(|(i, v)| if i % 3 == 0 { *v } else { f64::NAN })
+        .collect();
+    let small = &all["small"];
+    let [mut losses, mut predictions, mut size] = [0.0f64; 3];
+    for case in all["cases"].as_array().unwrap() {
+        let step = if case["data"] == "quarter" { 4 } else { 1 };
+        let views = |of: &Mat| [every(of, step), every(&other_instrument(of), step)];
+        let ([x, v], y, [first, second]) = if case["data"] == "small" {
+            let both = || [matrix(&small["X"]), matrix(&small["V"])];
+            (both(), with_gaps(&small["y"]), both())
+        } else {
+            (views(&cal), few.clone(), views(&new))
+        };
+        let model = PairedBarlow::fit(&x, &v, &y, &barlow_options(&case["options"])).unwrap();
+        let expected = flat(&case["loss"]);
+        assert_eq!(model.loss.len(), expected.len(), "{}", case["options"]);
+        assert_eq!(model.converged, expected.len() - 1 < model.options.epochs);
+        assert!(model.loss.windows(2).all(|w| w[1] < w[0]));
+        let own = model.coefficients.iter().map(|b| b * b).sum::<f64>().sqrt();
+        let found = [
+            max_abs_diff(&model.loss, &expected),
+            max_abs_diff(&model.predict(&first).unwrap(), &flat(&case["first"])).max(max_abs_diff(
+                &model.predict(&second).unwrap(),
+                &flat(&case["second"]),
+            )),
+            (own / case["norm"].as_f64().unwrap() - 1.0).abs(),
+        ];
+        println!("{} {}: {found:?}", case["data"], case["options"]);
+        losses = losses.max(found[0]);
+        predictions = predictions.max(found[1]);
+        size = size.max(found[2]);
+    }
+    worst("the loss of every step", losses, 1e-9);
+    worst("predictions of both views", predictions, 1e-7);
+    worst("size of the coefficients", size, 1e-7);
+}
+
+#[test]
+fn paired_barlow_edges() {
+    let all = load("regression_patworks.json");
+    let case = &all["pairedBarlow"];
+    let (x, v, y) = (
+        matrix(&case["X"]),
+        matrix(&case["V"]),
+        with_gaps(&case["y"]),
+    );
+    let options = |dimension| BarlowOptions {
+        dimension,
+        ..BarlowOptions::default()
+    };
+    let model = PairedBarlow::fit(&x, &v, &y, &options(3)).unwrap();
+    // What the encoding says is what is predicted, in both views; units do not matter.
+    let scaled = |m: &Mat| Mat::new(m.rows, m.cols, m.data.iter().map(|v| 1e-9 * v).collect());
+    let (tiny, other) = (scaled(&x).unwrap(), scaled(&v).unwrap());
+    let small = PairedBarlow::fit(&tiny, &other, &y, &options(3)).unwrap();
+    let apart = max_abs_diff(&small.predict(&other).unwrap(), &model.predict(&v).unwrap());
+    worst("spectra in other units", apart, 1e-9);
+    let too_many = PairedBarlow::fit(&x, &v, &y, &options(4)).unwrap_err();
+    assert_eq!(too_many.id, "patworks:regression:Rank");
+    let flat_x = Mat::new(32, 3, vec![2.0; 96]).unwrap();
+    let id = |a: &Mat, b: &Mat, y: &[f64], o| PairedBarlow::fit(a, b, y, &o).unwrap_err().id;
+    assert_eq!(
+        id(&flat_x, &flat_x, &y, options(1)),
+        "patworks:regression:Rank"
+    );
+    assert_eq!(
+        id(&x, &v, &[1.0; 32], options(1)),
+        "patworks:regression:Labels"
+    );
+    let negative = BarlowOptions {
+        redundancy: -1.0,
+        ..options(1)
+    };
+    assert_eq!(
+        id(&x, &v, &y, negative),
+        "MATLAB:validators:mustBeNonnegative"
+    );
+    assert_eq!(
+        id(&x, &v, &y, options(0)),
+        "MATLAB:validators:mustBePositive"
+    );
+    // One identical view twice: the correlations are 1 from the start, and only the references move the encoder.
+    let same = PairedBarlow::fit(&x, &x, &y, &options(1)).unwrap();
+    assert!(same.converged && same.loss.last() < same.loss.first());
 }

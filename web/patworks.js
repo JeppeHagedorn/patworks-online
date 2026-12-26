@@ -21246,6 +21246,11 @@ export const gaussianProcess = later(regressionPart, "gaussianProcess()", "Gauss
 }, (o) => {
   if (Array.isArray(o.lengthScale) && !o.ard && o.lengthScale.length !== 1) throw regressorFailure("patworks:regression:InvalidHyperparameter", `lengthScale of gaussianProcess() is one number without ard: true; got ${o.lengthScale.length} of them.`);
 });
+/** A model of two views of every sample, with its options: fitPaired() in regression.js. */
+const pairedModel = (op, o) => {
+  Object.freeze(o);
+  return Object.freeze({ method: op, options: o, describe: () => ({ op, version: 1, ...o }), fitPaired: (...views) => viaPart(regressionPart, "fitPaired", [op, o, ...views], false) });
+};
 /**
  * A linear calibration that also learns from samples without a reference
  * value (patworks.regression.ConsistencyRegressor): every sample is measured
@@ -21272,8 +21277,23 @@ export function consistencyRegressor(options = {}) {
   for (const [name, least] of [["teacherUpdates", 1], ["syntheticCount", 0], ["ganEpochs", 1]]) wholeAtLeast(f, name, o[name], least);
   wholeNumber(o.seed, "seed", 0, 4294967295);
   if (o.syntheticCount && o.method !== "teacher") throw regressorFailure("patworks:regression:Generator", `syntheticCount of ${f} works with method: "teacher" only.`);
-  Object.freeze(o);
-  return Object.freeze({ method: "ConsistencyRegressor", options: o, describe: () => ({ op: "ConsistencyRegressor", version: 1, ...o }), fitPaired: (...views) => viaPart(regressionPart, "fitPaired", [o, ...views], false) });
+  return pairedModel("ConsistencyRegressor", o);
+}
+/**
+ * As consistencyRegressor(), on variables that the two views agree on
+ * (patworks.regression.PairedBarlowRegressor): the spectra of both, as scores
+ * of `numBasis` (24) principal components, go through a linear map to
+ * `dimension` (5) variables, learned so that each is the same in both views,
+ * no two say the same (`redundancy`, 0.05) and the references follow from them
+ * (`supervisedWeight`, 1), in at most `epochs` (80) steps. One linear model for
+ * either view: fitPaired(first, second, y), predict(dataset).
+ */
+export function pairedBarlowRegressor(options = {}) {
+  const f = "pairedBarlowRegressor()";
+  const o = wave7Options(f, options, { dimension: 5, numBasis: 24, epochs: 80, redundancy: 0.05, supervisedWeight: 1 });
+  for (const name of ["dimension", "numBasis", "epochs"]) wholeAtLeast(f, name, o[name], 1);
+  for (const name of ["redundancy", "supervisedWeight"]) finiteNumber(f, name, o[name], { nonNegative: true });
+  return pairedModel("PairedBarlowRegressor", o);
 }
 
 // ============================================================ end of later families

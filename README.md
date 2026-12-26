@@ -4874,6 +4874,31 @@ solves, in NumPy, are off by up to 0.18 % Plato.
 The first round of "teacher" counts the constant difference between the views in
 full, so a `maxDisagreement` below it takes no pair at all: a warning says so.
 
+### Variables that two views agree on
+
+```js
+const both = await pw.pairedBarlowRegressor({ dimension: 5, numBasis: 24 }).fitPaired(first, second); // as above
+await both.predict(test2);                                  // one linear model for either instrument
+both.details;                                               // coef, intercept, center, encoder, loss (of every step), converged, ...
+```
+
+`regression.PairedBarlowRegressor`, complete. The spectra of both views, as
+principal component scores of equal weight, go through one linear map to a few
+variables. The map is found by steps down the gradient of a loss of three parts:
+each variable is the same in both views and no two say the same (the
+"redundancy reduction" of Barlow Twins, Zbontar et al. 2021), and a ridge
+regression on them fits the references there are. The result is one linear model
+of the spectrum. Nothing in it is random. The number of steps is part of the
+model: with the default 80 the loss on beer was still falling, and
+`details.converged` says so.
+
+PATworks' own test holds. The gradient agrees with one that NumPy takes by a
+complex step (10⁻¹²) and with central differences. Six fits on beer with a
+made-up second instrument and on small data agree with a descent written again
+in NumPy, the loss of every step and the predictions of both views to 10⁻¹¹
+(limits 10⁻⁹ and 10⁻⁷). Not compared with MATLAB. More variables than the
+spectra have directions are refused with both numbers, as there.
+
 <!-- ---- plots -->
 <!-- ---- -->
 

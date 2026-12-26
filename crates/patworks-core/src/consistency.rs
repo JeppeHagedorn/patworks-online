@@ -123,6 +123,49 @@ fn check_options(o: &ConsistencyOptions) -> Result<()> {
     Ok(())
 }
 
+/// The input contract of PATworks' `PairedRegressor`: two views, row for row,
+/// and `y` with NaN where a pair has no reference value. Gives the assayed rows
+/// and the others.
+pub(crate) fn pairs(first: &Mat, second: &Mat, y: &[f64]) -> Result<(Vec<usize>, Vec<usize>)> {
+    if (first.rows, first.cols) != (second.rows, second.cols) {
+        return Err(Error::new(
+            "patworks:regression:Pairs",
+            "Supply two aligned samples-by-wavelengths views with fitPaired.",
+        ));
+    }
+    if !first.is_finite() || !second.is_finite() {
+        return Err(Error::new(
+            "MATLAB:validators:mustBeFinite",
+            "Value must be finite.",
+        ));
+    }
+    let rows = 0..first.rows.min(y.len());
+    let (assayed, others): (Vec<usize>, Vec<usize>) = rows.partition(|i| y[*i].is_finite());
+    let varies = assayed.iter().any(|i| y[*i] != y[assayed[0]]);
+    if y.len() != first.rows || y.iter().any(|v| v.is_infinite()) || !varies {
+        return Err(Error::new(
+            "patworks:regression:Labels",
+            "Supply two or more varying finite labels and NaN for unassayed pairs.",
+        ));
+    }
+    Ok((assayed, others))
+}
+
+/// `level + (x - center) . coefficients` for each row of `x`.
+pub(crate) fn linear(
+    x: &Mat,
+    center: &[f64],
+    coefficients: &[f64],
+    level: f64,
+) -> Result<Vec<f64>> {
+    check_features(x, center.len())?;
+    let one = |i| {
+        let row = x.row(i).iter().zip(center).zip(coefficients);
+        level + row.map(|((v, m), b)| (v - m) * b).sum::<f64>()
+    };
+    Ok((0..x.rows).map(one).collect())
+}
+
 impl Consistency {
     /// `first` and `second`: the two views, row for row; `y`: NaN where a pair
     /// has no reference value.
@@ -133,28 +176,8 @@ impl Consistency {
         options: &ConsistencyOptions,
     ) -> Result<Consistency> {
         check_options(options)?;
-        if (first.rows, first.cols) != (second.rows, second.cols) {
-            return Err(Error::new(
-                "patworks:regression:Pairs",
-                "Supply two aligned samples-by-wavelengths views with fitPaired.",
-            ));
-        }
-        if !first.is_finite() || !second.is_finite() {
-            return Err(Error::new(
-                "MATLAB:validators:mustBeFinite",
-                "Value must be finite.",
-            ));
-        }
+        let (assayed, others) = pairs(first, second, y)?;
         let n = first.rows;
-        let (assayed, others): (Vec<usize>, Vec<usize>) =
-            (0..n.min(y.len())).partition(|i| y[*i].is_finite());
-        let varies = assayed.iter().any(|i| y[*i] != y[assayed[0]]);
-        if y.len() != n || y.iter().any(|v| v.is_infinite()) || !varies {
-            return Err(Error::new(
-                "patworks:regression:Labels",
-                "Supply two or more varying finite labels and NaN for unassayed pairs.",
-            ));
-        }
         let center = column_means(&first.select_rows(&assayed));
         let intercept = assayed.iter().map(|i| y[*i]).sum::<f64>() / assayed.len() as f64;
         let target: Vec<f64> = assayed.iter().map(|i| y[*i] - intercept).collect();
@@ -206,13 +229,7 @@ impl Consistency {
 
     /// `intercept + (x - center) . coefficients`: spectra of the first view.
     pub fn predict(&self, x: &Mat) -> Result<Vec<f64>> {
-        check_features(x, self.center.len())?;
-        Ok((0..x.rows)
-            .map(|i| {
-                let row = x.row(i).iter().zip(&self.center).zip(&self.coefficients);
-                self.intercept + row.map(|((v, m), b)| (v - m) * b).sum::<f64>()
-            })
-            .collect())
+        linear(x, &self.center, &self.coefficients, self.intercept)
     }
 }
 

@@ -1,8 +1,9 @@
 // The regressors made in wave 12: a Gaussian process (pw.gaussianProcess())
-// and a linear model of two views of every sample
-// (pw.consistencyRegressor()). patworks.js loads this file with the first fit;
-// the engine (gaussian_process.rs and consistency.rs, in the module of the
-// later families) has the arithmetic. No DOM.
+// and two linear models of two views of every sample
+// (pw.consistencyRegressor(), pw.pairedBarlowRegressor()). patworks.js loads
+// this file with the first fit; the engine (gaussian_process.rs,
+// consistency.rs and paired_barlow.rs, in the module of the later families)
+// has the arithmetic. No DOM.
 
 export function functions({ Dataset, FittedRegressor, FittedStandalone, PatworksError, Predictions, checkDataset, engine, engineCall, onlyOptions, regressorError, regressorFailure, regressorRows, requireFinite, requireFiniteSpectra, sameAxis, scoreResponse, shown }) {
   /** "auto" as the engine takes it. */
@@ -74,12 +75,29 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     }
   }
 
-  /** A fitted consistencyRegressor(): details, warnings, predict(dataset, { view }), dispose(). */
-  class FittedConsistency extends FittedStandalone {
+  /** A fitted model of two views of every sample: details, warnings, predict(dataset), dispose(). */
+  class FittedPairs extends FittedStandalone {
+    warnings = [];
+
+    /** Predict every row of `dataset`, spectra of either view. */
+    async predict(dataset, options = {}) {
+      onlyOptions("predict()", options, []);
+      return this.predictions(dataset, 0);
+    }
+
+    predictions(dataset, offset) {
+      checkDataset(dataset, "predict()");
+      const X = regressorRows(this, dataset);
+      const values = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)) : []);
+      return new Predictions(dataset.ids.slice(), offset ? values.map((v) => v + offset) : values, this.responseName, this.responseUnit);
+    }
+  }
+
+  /** A fitted consistencyRegressor(): what the views agreed on, and predict(dataset, { view }). */
+  class FittedConsistency extends FittedPairs {
     constructor(model, dataset, { method, consistencyWeight, maxDisagreement }) {
       super("ConsistencyRegressor", model, dataset, null);
       const { labeledCount, pairCount, pseudoLabelCounts } = this.details;
-      this.warnings = [];
       if (pairCount === labeledCount && method === "teacher") this.warnings.push(`Every pair has a reference value, so the "teacher" has nothing to add${pseudoLabelCounts[0] ? " but the made-up pairs" : ": this is the ridge regression on the first view alone"}.`);
       else if (method === "teacher" && consistencyWeight > 0 && pseudoLabelCounts.includes(0)) {
         const first = pseudoLabelCounts.indexOf(0);
@@ -96,17 +114,20 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
       onlyOptions("predict()", options, ["view"]);
       const { view = "first" } = options;
       if (view !== "first" && view !== "second") throw new PatworksError("INVALID_OPTION", `view must be "first" or "second", the view that these spectra are of; got ${shown(view)}.`);
-      checkDataset(dataset, "predict()");
-      const X = regressorRows(this, dataset);
-      const values = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)) : []);
-      const offset = view === "second" ? this.details.viewOffset : 0;
-      return new Predictions(dataset.ids.slice(), offset ? values.map((v) => v + offset) : values, this.responseName, this.responseUnit);
+      return this.predictions(dataset, view === "second" ? this.details.viewOffset : 0);
     }
   }
 
-  /** consistencyRegressor(o).fitPaired(first, second, y). */
-  async function fitPaired(o, first, second, y = first?.y) {
-    const f = "consistencyRegressor().fitPaired(first, second, y)";
+  /** The models of two views: what fits each. */
+  const PAIRED = {
+    ConsistencyRegressor: (o, X, V, y, rows, cols) =>
+      engine().ConsistencyModel.fit(X, V, y, rows, cols, o.method === "teacher", o.regularization, o.consistencyWeight, o.teacherUpdates, o.maxDisagreement === "Infinity" ? Infinity : o.maxDisagreement, o.syntheticCount, o.ganEpochs, o.seed),
+    PairedBarlowRegressor: (o, X, V, y, rows, cols) => engine().PairedBarlowModel.fit(X, V, y, rows, cols, o.dimension, o.numBasis, o.epochs, o.redundancy, o.supervisedWeight),
+  };
+
+  /** consistencyRegressor(o) or pairedBarlowRegressor(o), and its fitPaired(first, second, y). */
+  async function fitPaired(op, o, first, second, y = first?.y) {
+    const f = `${op[0].toLowerCase()}${op.slice(1)}().fitPaired(first, second, y)`;
     checkDataset(first, `the first view of ${f}`);
     checkDataset(second, `the second view of ${f}`);
     const pairs = (message) => regressorFailure("patworks:regression:Pairs", message, "SHAPE_MISMATCH");
@@ -127,11 +148,11 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     if (known.size < 2) throw labels(`Two pairs or more need reference values that differ, NaN for the others; got ${known.size ? "one value only" : "none"}.`);
     let model;
     try {
-      model = engine().ConsistencyModel.fit(first.X, second.X, reference, first.rows, first.cols, o.method === "teacher", o.regularization, o.consistencyWeight, o.teacherUpdates, o.maxDisagreement === "Infinity" ? Infinity : o.maxDisagreement, o.syntheticCount, o.ganEpochs, o.seed);
+      model = PAIRED[op](o, first.X, second.X, reference, first.rows, first.cols);
     } catch (error) {
       throw regressorError(error, "FIT_FAILED", undefined, { "patworks:regression:Rank": "COMPONENTS_UNAVAILABLE" });
     }
-    return new FittedConsistency(model, first, o);
+    return op === "ConsistencyRegressor" ? new FittedConsistency(model, first, o) : new FittedPairs(op, model, first, null);
   }
 
   return {

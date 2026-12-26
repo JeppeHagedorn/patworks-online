@@ -5,5 +5,7 @@
  "nonlinear regression with uncertainty": ["GaussianProcess"],
  "semi-supervised": ["ConsistencyRegressor"],
  "few reference values": ["ConsistencyRegressor"],
- "two instruments": ["ConsistencyRegressor", "DirectStandardization", "DomainInvariantPLS"]
+ "two instruments": ["ConsistencyRegressor", "DirectStandardization", "DomainInvariantPLS"],
+ "barlow twins": ["PairedBarlowRegressor"],
+ "self-supervised": ["PairedBarlowRegressor"]
 }

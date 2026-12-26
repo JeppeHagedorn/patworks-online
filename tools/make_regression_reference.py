@@ -33,6 +33,15 @@ ConsistencyRegressor
   pairs    the pairs made up by the network: written from the two losses of
            Goodfellow et al. (2014), differentiated by a complex step instead
            of by hand, with the draws of NumPy's RandomState.
+
+PairedBarlowRegressor
+  gradient of the loss at given encoders: the loss written from Zbontar et al.
+           (2021), with the correlations of standardised columns and the ridge
+           regression solved anew for every encoder, by a complex step: exact
+           to rounding, without one line of calculus.
+  cases    the descent of the help text (steps of 1/|gradient| at most, halved
+           until the loss falls) with that gradient: the loss of every step,
+           the coefficients' size and the predictions of both views.
 """
 import json
 import pathlib
@@ -388,8 +397,101 @@ def consistency():
     return out
 
 
+# ---------------------------------------------------- PairedBarlowRegressor
+
+
+def twins(a, b, h, y, redundancy, supervised):
+    """The loss as a function of the encoder, for real and complex ones (so no conjugates)."""
+
+    def loss(w):
+        za, zb, features = a @ w, b @ w, h @ w
+        standard = lambda z: (z - z.mean(0)) / np.sqrt(((z - z.mean(0)) ** 2).sum(0))
+        c = standard(za).T @ standard(zb)
+        off = ~np.eye(len(c), dtype=bool)
+        n = len(y)
+        # The least value of |features h - y|^2 / n + 1e-6 |h|^2, written without h's residuals. (Its dual, with n
+        # unknowns, has a condition number of 1e6 and was off by 7e-12 in 50 digits; this form by 5e-14.)
+        product = features.T @ y / n
+        head = np.linalg.solve(features.T @ features / n + 1e-6 * np.eye(len(c)), product)
+        return ((1 - np.diag(c)) ** 2).sum() + redundancy * (c[off] ** 2).sum() + supervised * (y @ y / n - product @ head)
+
+    return loss
+
+
+def fit_twins(x, v, y, dimension=5, basis=24, epochs=80, redundancy=0.05, supervised=1.0):
+    n = len(x)
+    both = np.vstack([x, v])
+    center = both.mean(0)
+    u, s, w = np.linalg.svd(both - center, full_matrices=False)
+    r = min(basis, int((s > max(both.shape) * np.spacing(s[0])).sum()))
+    whitened = u[:, :r] * np.sqrt(2 * n - 1)
+    k = np.isfinite(y)
+    rows = np.concatenate([np.flatnonzero(k), n + np.flatnonzero(k)])
+    labels = np.concatenate([y[k], y[k]])
+    mean, sd = labels.mean(), labels.std(ddof=1)
+    h = whitened[rows] - whitened[rows].mean(0)
+    target = (labels - mean) / sd
+    loss = twins(whitened[:n], whitened[n:], h, target, redundancy, supervised)
+    encoder = np.eye(r, dimension)
+    path = [loss(encoder)]
+    for _ in range(epochs):
+        g = slope(loss, encoder)
+        step = 1 / max(1, np.linalg.norm(g))
+        for _ in range(20):
+            if loss(encoder - step * g) < path[-1] - 1e-12:
+                break
+            step /= 2
+        else:
+            break
+        encoder = encoder - step * g
+        path.append(loss(encoder))
+    features = h @ encoder
+    m = len(target)
+    head = np.linalg.lstsq(np.vstack([features / np.sqrt(m), 1e-3 * np.eye(dimension)]), np.concatenate([target / np.sqrt(m), np.zeros(dimension)]), rcond=None)[0]
+    back = w[:r].T * (np.sqrt(2 * n - 1) / s[:r])
+    coef = back @ encoder @ head * sd
+    level = lambda new: mean + (new - both[rows].mean(0)) @ coef
+    return path, coef, level
+
+
+def paired_barlow():
+    X, y, Xt, _ = beer()
+    few = np.where(np.arange(40) % 3 == 0, y, np.nan)
+    second, fresh = other_instrument(X), other_instrument(Xt)
+    a = np.arange(1.0, 33)
+    small = np.column_stack([np.sin(a), np.cos(2 * a), a % 5])
+    smally = np.where(np.arange(32) % 2 == 0, small @ [2, -0.4, 1] + 0.1 * np.cos(a), np.nan)
+    moved = small + 0.05 * np.sin(small)
+    out = {"gradient": [], "small": {"X": small.tolist(), "V": moved.tolist(), "y": [None if np.isnan(v) else v for v in smally]}, "cases": []}
+    draw = np.random.RandomState(4)
+    for rows, wide, d in [(9, 4, 2), (12, 5, 5), (7, 3, 1)]:
+        one, two, h = [draw.standard_normal((n, wide)) for n in (rows, rows, 6)]
+        two = one + 0.3 * two
+        one, two, h = [z - z.mean(0) for z in (one, two, h)]
+        t = draw.standard_normal(6)
+        w = draw.standard_normal((wide, d))
+        loss = twins(one, two, h, t, 0.05, 0.7)
+        out["gradient"].append({"a": one.tolist(), "b": two.tolist(), "h": h.tolist(), "y": t.tolist(), "w": w.tolist(), "redundancy": 0.05, "supervisedWeight": 0.7, "loss": loss(w), "gradient": slope(loss, w).tolist()})
+    cases = [
+        ("small", {"dimension": 2, "epochs": 20}),
+        ("small", {"dimension": 1, "epochs": 400}),
+        ("small", {"dimension": 3, "redundancy": 0, "supervisedWeight": 0, "epochs": 10}),
+        ("beer", {}),
+        ("quarter", {"dimension": 3, "numBasis": 10, "epochs": 40, "redundancy": 0.5, "supervisedWeight": 5}),
+        ("quarter", {"dimension": 24, "epochs": 12}),
+    ]
+    for name, o in cases:
+        each = 4 if name == "quarter" else 1
+        x, v, t = (small, moved, smally) if name == "small" else (X[:, ::each], second[:, ::each], few)
+        path, coef, level = fit_twins(x, v, t, o.get("dimension", 5), o.get("numBasis", 24), o.get("epochs", 80), o.get("redundancy", 0.05), o.get("supervisedWeight", 1))
+        one, two = (small, moved) if name == "small" else (Xt[:, ::each], fresh[:, ::each])
+        out["cases"].append({"data": name, "options": o, "loss": path, "norm": float(np.linalg.norm(coef)), "first": level(one).tolist(), "second": level(two).tolist()})
+        print(f"paired barlow {name} {o}: loss {path[0]:.4f} to {path[-1]:.6f} in {len(path) - 1} steps")
+    return out
+
+
 def main() -> None:
-    out = {"note": "Written by tools/make_regression_reference.py (NumPy, SciPy, mpmath).", "gaussianProcess": gaussian_process(), "consistency": consistency()}
+    out = {"note": "Written by tools/make_regression_reference.py (NumPy, SciPy, mpmath).", "gaussianProcess": gaussian_process(), "consistency": consistency(), "pairedBarlow": paired_barlow()}
     target = ROOT / "crates/patworks-core/tests/fixtures/regression_reference.json"
     target.write_text(json.dumps(out) + "\n")
     print(f"wrote {target.name}, {target.stat().st_size} bytes")

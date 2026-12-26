@@ -19,7 +19,8 @@ gradient by finite differences (regression_reference.json has it to 15 digits),
 several responses (this port has one), the caller's random state (there is
 none here) and saving to a MAT file.
 
-ConsistencyRegressor (tests/Calibration016Test.m): its three tests, whole.
+ConsistencyRegressor and PairedBarlowRegressor (tests/Calibration016Test.m):
+their tests, whole.
 
 Writes crates/patworks-core/tests/fixtures/regression_patworks.json, read by
 crates/patworks-core/tests/regression.rs and tools/check_regression.mjs.
@@ -156,6 +157,20 @@ def consistency(root):
     }
 
 
+def paired_barlow(root):
+    src = Source(root, "Calibration016Test.m")
+    a = np.arange(1.0, 33)
+    x = np.column_stack([np.sin(a), np.cos(2 * a), a % 5])
+    y = x @ [2, -0.4, 1] + 0.1 * np.cos(a)
+    y[1::2] = np.nan
+    return {
+        "source": src.pin("barlowUsesOnlyAvailableLabelsAndIsDeterministic", "[x,y] = example(); y(2:2:end)=NaN;", "m = patworks.regression.PairedBarlowRegressor(Dimension=2,Epochs=20);", "b=m.fitPaired(x,x+.05*sin(x),y);", "t.verifyEqual(a.predict(x),b.predict(x),AbsTol=1e-12);",
+                          "t.verifyEqual(a.LabeledCount,nnz(isfinite(y)));", "t.verifyLessThanOrEqual(a.Loss(end),a.Loss(1)+1e-10);", "t.verifyEqual(a.predict(x),a.Intercept+(x-a.Center)*a.Coefficients,AbsTol=1e-9);", "t.verifyError(@()m.fitPaired(x,x(2:end,:),y),'patworks:regression:Pairs');"),
+        "X": x.tolist(), "V": (x + 0.05 * np.sin(x)).tolist(), "y": [None if np.isnan(v) else v for v in y],
+        "options": {"dimension": 2, "epochs": 20}, "expect": {"labeledCount": int(np.isfinite(y).sum()), "lossTol": 1e-10, "linearTol": 1e-9, "againTol": 1e-12},
+    }
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -165,6 +180,7 @@ def main() -> None:
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "gaussianProcess": gaussian_process(root),
         "consistency": consistency(root),
+        "pairedBarlow": paired_barlow(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/regression_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

@@ -234,6 +234,7 @@ pub mod predictor_envelope;
 // ---- regression
 pub mod consistency;
 pub mod gaussian_process;
+pub mod paired_barlow;
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};

@@ -107,3 +107,55 @@ for (const [name, options] of Object.entries({ "first instrument alone": { consi
   print(`${name}: error ${error(await model.predict(judges))} on the first, ${error(await model.predict(second(judges), { view: "second" }))} on the second`);
 }
 ```
+
+## PairedBarlowRegressor
+
+- Title: Few variables that two instruments agree on
+- Stage: studies
+- Purpose: Learns a few variables that come out alike in both spectra of a pair and predict the reference value, from pairs of which few have one, for one linear model for both instruments.
+- Use it when: Many samples were measured on two instruments, or in two states, and few of them have a reference value. As consistencyRegressor() it learns from those without one too, but it looks for variables that both views show alike, not only for predictions that agree. On beer, with a made-up second instrument and 11 references for 30 pairs, 5 variables were off by 0.74 on either instrument, ridge regression on the first alone by 0.89 and 0.93, the best consistencyRegressor() by 0.77.
+- Not when: consistencyRegressor() does as well: it has one best solution and is easier to explain. Here the number of variables decides, 2 or 3 of them were off by twice as much on beer, so choose it on samples that neither view of was used, and judge the choice on others. All samples have references: fit PLS on the spectra of both instruments together. Every sample shows the same difference: correctBias() mends that. It takes the spectra as you give them: correct both views for scatter before, where they need it.
+- Also called: Barlow Twins, self-supervised, contrastive, representation learning, shared variables, invariant features, two instruments, paired, few references, semi-supervised
+- Needs: response, second instrument
+- Compare with: ConsistencyRegressor, DomainInvariantPLS, DirectStandardization, PLS
+- Evidence: regression_patworks.json#pairedBarlow; regression_reference.json#pairedBarlow.cases
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| dimension | Number of variables it learns, no more than numBasis | | 5, then 3 and 8 |
+| numBasis | Principal components of the spectra of both instruments that the variables are made from; all of them count alike, also those that hold noise | components | 24, or 10 with few pairs |
+| epochs | Steps of the learning at most; stopping early is part of the model | steps | 80 |
+| redundancy | How much it counts that no two variables say the same, beside their agreement between the instruments | | 0.05 |
+| supervisedWeight | How much the fit of the reference values counts beside that agreement; 0 learns the variables without them | | 1 |
+
+<!-- expect: \d+ pairs, \d+ of them with a reference value; \d+ other samples judge -->
+<!-- expect: first instrument alone: error \d+\.\d{3} on the first, \d+\.\d{3} on the second -->
+<!-- expect: \d+ variables: error \d+\.\d{3} on the first, \d+\.\d{3} on the second -->
+```js
+// Every fourth sample judges; of the others, measured on both instruments, every third has a reference value.
+// The second instrument is made up from your own spectra: a gain that varies along the axis and an offset.
+const second = (rows) => new pw.Dataset({ ...rows, X: rows.X.map((v, k) => 0.02 + (0.98 + (0.04 * (k % rows.cols)) / rows.cols) * v) });
+const divide = (unit) => {
+  const turn = [...new Set(unit)];
+  const place = unit.map((name) => turn.indexOf(name));
+  const judge = (k) => (turn.length < 4 ? k === turn.length - 1 : k % 4 === 3);
+  const last = Math.max(...place.filter((k) => !judge(k)));
+  const [pairs, judges] = [false, true].map((side) => cal.take(place.flatMap((k, i) => (judge(k) === side ? [i] : []))));
+  return { pairs, judges, y: pairs.y.map((v, i) => ((k) => (k % 3 === 0 || k === last ? v : NaN))(place[cal.ids.indexOf(pairs.ids[i])])) };
+};
+const varies = ({ pairs, y }) => pairs.rows > 1 && new Set(y.filter(Number.isFinite)).size > 1;
+let parts = divide(whole ? cal.groups : cal.ids);
+if (whole && !varies(parts)) {
+  print("too few batches: the samples are divided one by one, which makes every error look too good");
+  parts = divide(cal.ids);
+}
+const { pairs, judges, y } = parts;
+print(`${pairs.rows} pairs, ${y.filter(Number.isFinite).length} of them with a reference value; ${judges.rows} other samples judge`);
+const error = (p) => Math.sqrt(p.values.reduce((sum, v, i) => sum + (v - judges.y[i]) ** 2, 0) / judges.rows).toFixed(3);
+const judged = async (name, model) => print(`${name}: error ${error(await model.predict(judges))} on the first, ${error(await model.predict(second(judges)))} on the second`);
+await judged("first instrument alone", await pw.consistencyRegressor({ consistencyWeight: 0 }).fitPaired(pairs, second(pairs), y));
+for (const dimension of [2, 3, 5, 8].filter((d) => d <= Math.min(pairs.cols, pairs.rows - 1))) {
+  const model = await pw.pairedBarlowRegressor({ dimension }).fitPaired(pairs, second(pairs), y);
+  await judged(`${dimension} variables`, model);
+}
+```

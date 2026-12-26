@@ -14,9 +14,10 @@
 // model of a pipeline must do (tools/family_checks.mjs), and what is said when
 // something is off.
 //
-// pw.consistencyRegressor() (consistency.rs), a model of two datasets and no
-// step of a pipeline: PATworks' own tests of it, and NumPy's solution of the
-// same least-squares problems, from the same two files.
+// pw.consistencyRegressor() (consistency.rs) and pw.pairedBarlowRegressor()
+// (paired_barlow.rs), models of two datasets and no steps of a pipeline:
+// PATworks' own tests of them, and NumPy's solution of the same least-squares
+// problems and the same descent, from the same two files.
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -174,6 +175,14 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
   }
 }
 
+// ------------------------------------------------ two views of every sample
+
+/** The second view of the reference script: another gain, a sloping background, a shifted channel. */
+const otherInstrument = (d) => new pw.Dataset({ ...d, X: d.X.map((v, k) => 1.02 * v + 0.01 * Math.sin((k % d.cols) / 150) + (k % d.cols ? 0.3 * (d.X[k - 1] - v) : 0)) });
+const every = (d, step) => new pw.Dataset({ ...d, axis: d.axis.filter((_, j) => j % step === 0), X: d.X.filter((_, k) => (k % d.cols) % step === 0) });
+const few = cal.y.map((v, i) => (i % 3 ? NaN : v));
+const norm = (v) => Math.sqrt(v.reduce((sum, b) => sum + b * b, 0));
+
 // ----------------------------------------------------- ConsistencyRegressor
 
 {
@@ -181,7 +190,6 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
   const known = y.filter((v) => v !== null);
   const first = datasetOf(X, y.map((v) => v ?? NaN));
   const fit = (options, V, ...rest) => pw.consistencyRegressor(options).fitPaired(first, datasetOf(V), ...rest);
-  const norm = (v) => Math.sqrt(v.reduce((sum, b) => sum + b * b, 0));
   console.log(`\nConsistencyRegressor: PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
   {
     const ridge = await fit(supervised.options, X);
@@ -222,10 +230,6 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
 
   console.log("\nConsistencyRegressor: calculations of our own\n");
   const { small, cases } = reference.consistency;
-  /** The second view of the reference script: another gain, a sloping background, a shifted channel. */
-  const otherInstrument = (d) => new pw.Dataset({ ...d, X: d.X.map((v, k) => 1.02 * v + 0.01 * Math.sin((k % d.cols) / 150) + (k % d.cols ? 0.3 * (d.X[k - 1] - v) : 0)) });
-  const every = (d, step) => new pw.Dataset({ ...d, axis: d.axis.filter((_, j) => j % step === 0), X: d.X.filter((_, k) => (k % d.cols) % step === 0) });
-  const few = cal.y.map((v, i) => (i % 3 ? NaN : v));
   for (const c of cases) {
     const step = { beer: 1, quarter: 4, counts: 4 }[c.data];
     const unit = (d) => (c.data === "counts" ? new pw.Dataset({ ...d, X: d.X.map((v) => Math.floor(1e6 * v + 0.5)) }) : d);
@@ -275,6 +279,66 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
     check("a view that is neither is refused", view.startsWith("INVALID_OPTION") && /"first" or "second"/.test(view), view);
     own.dispose();
     const gone = await refusal(() => own.predict(test));
+    check("after dispose() it says so", gone.startsWith("STALE_HANDLE"), gone);
+  }
+}
+
+// ---------------------------------------------------- PairedBarlowRegressor
+
+{
+  const { X, V, y, options, expect } = upstream.pairedBarlow;
+  const [first, second] = [datasetOf(X, y.map((v) => v ?? NaN)), datasetOf(V)];
+  const linear = ({ intercept, center, coef }, rows) => rows.map((row) => row.reduce((sum, v, j) => sum + (v - center[j]) * coef[j], intercept));
+  console.log(`\nPairedBarlowRegressor: PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
+  {
+    const template = pw.pairedBarlowRegressor(options);
+    const [one, again] = [await template.fitPaired(first, second), await template.fitPaired(first, second)];
+    const { labeledCount, pairCount, loss, encoder } = one.details;
+    const { values } = await one.predict(first);
+    within("fitted twice it is the same model", apart(values, (await again.predict(first)).values), expect.againTol);
+    check("it counts the assayed pairs, and all", labeledCount === expect.labeledCount && pairCount === X.length);
+    check("the loss does not rise", loss.at(-1) <= loss[0] + expect.lossTol, loss.join(" "));
+    within("predictions are intercept + (x - center) coef", apart(values, linear(one.details, X)), expect.linearTol);
+    check("details.encoder has a row for each channel and a column for each variable", encoder.length === X[0].length && encoder.every((row) => row.length === options.dimension));
+    const short = await refusal(() => template.fitPaired(first, datasetOf(V.slice(1))));
+    check("views with other numbers of rows are refused", short.startsWith("SHAPE_MISMATCH patworks:regression:Pairs"), short);
+  }
+
+  console.log("\nPairedBarlowRegressor: a calculation of our own\n");
+  const { small, cases } = reference.pairedBarlow;
+  for (const c of cases) {
+    const step = { beer: 1, quarter: 4 }[c.data];
+    const [a, b, labels, freshA, freshB] = step ? [every(cal, step), every(otherInstrument(cal), step), few, every(test, step), every(otherInstrument(test), step)] : [datasetOf(small.X), datasetOf(small.V), small.y, datasetOf(small.X), datasetOf(small.V)];
+    const fitted = await pw.pairedBarlowRegressor(c.options).fitPaired(a, b, labels);
+    const { coef, loss, converged } = fitted.details;
+    const far = Math.max(apart((await fitted.predict(freshA)).values, c.first), apart((await fitted.predict(freshB)).values, c.second), apart(loss, c.loss), Math.abs(norm(coef) / c.norm - 1));
+    within(`${c.data === "quarter" ? "beer, every 4th channel" : c.data}, ${Object.entries(c.options).map((pair) => pair.join(" ")).join(", ") || "defaults"}: ${loss.length - 1} steps, predictions of both views`, far, 1e-7);
+    check("... converged says whether it ended before the last step", converged === loss.length - 1 < (c.options.epochs ?? 80));
+  }
+
+  console.log("\nPairedBarlowRegressor: what is said\n");
+  {
+    const template = pw.pairedBarlowRegressor({ Dimension: 2, NumBasis: 9, SupervisedWeight: 2 });
+    check("PATworks' names work, and describe() gives a plain copy", JSON.stringify(template.describe()) === JSON.stringify({ op: "PairedBarlowRegressor", version: 1, dimension: 2, numBasis: 9, epochs: 80, redundancy: 0.05, supervisedWeight: 2 }), JSON.stringify(template.describe()));
+    for (const given of [{ dimension: 0 }, { numBasis: 2.5 }, { epochs: "80" }, { redundancy: -1 }, { supervisedWeight: Infinity }, { components: 2 }]) {
+      const said = await refusal(() => pw.pairedBarlowRegressor(given));
+      check(`${JSON.stringify(given)} is refused by the option's name`, said.startsWith("INVALID_OPTION") && said.includes(Object.keys(given)[0]), said);
+    }
+    const fitted = await template.fitPaired(cal, otherInstrument(cal), few);
+    const [rank, basis, step, none, view] = [
+      await refusal(() => pw.pairedBarlowRegressor({ dimension: 4 }).fitPaired(first, second)),
+      await refusal(() => pw.pairedBarlowRegressor({ dimension: 6, numBasis: 5 }).fitPaired(cal, otherInstrument(cal), few)),
+      await refusal(() => pw.pipeline(pw.snv(), template)),
+      await refusal(() => template.fitPaired(cal)),
+      await refusal(() => fitted.predict(test, { view: "second" })),
+    ];
+    check("more variables than the spectra have directions are refused, with both numbers", rank.startsWith("COMPONENTS_UNAVAILABLE patworks:regression:Rank") && /\(4\) exceeds the 3 /.test(rank), rank);
+    check("... and more than numBasis", basis.startsWith("COMPONENTS_UNAVAILABLE") && /\(6\) exceeds the 5 /.test(basis), basis);
+    check("in a pipeline it is refused, with what to do instead", step.startsWith("UNSUPPORTED_PIPELINE") && step.includes("fitPaired(first, second)"), step);
+    check("a missing view is refused, and the call named", /second view/.test(none) && /pairedBarlowRegressor\(\)/.test(none), none);
+    check("one model serves both views, so predict() takes no view", view.startsWith("INVALID_OPTION") && /view/.test(view), view);
+    fitted.dispose();
+    const gone = await refusal(() => fitted.predict(test));
     check("after dispose() it says so", gone.startsWith("STALE_HANDLE"), gone);
   }
 }
