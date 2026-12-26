@@ -19,7 +19,12 @@
 //     and those of made-up files, a tensor among them, value for value;
 //   - loadBjerringGranules() passes the three tests of PATworks'
 //     GranuleViewsTest.m on the files that test makes, leaves out the rows and
-//     columns that a file does, and refuses each fault by the right identifier;
+//     columns that a file does, has the vials in the order of their names as text,
+//     and refuses each fault by the right identifier; what its notes say to do with
+//     both states is done, in a cross-validation too;
+//   - what the notes and the README say of the glucose, the straw and the barley
+//     and of where PATworks is has the words that are so (the numbers behind them:
+//     tools/check_own_studies.mjs);
 //   - the catalogue has the files, sizes, SHA-256, sources and citations of
 //     PATworks (tools/fixtures/example_studies_patworks.json, taken from its
 //     catalog.json and from the files by tools/extract_example_studies_fixtures.py);
@@ -38,7 +43,7 @@ import { readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
 import * as pw from "../web/patworks.js";
-import { ARRAYS, ROWS, STUDIES } from "../web/example-studies.js";
+import { ARRAYS, PATWORKS, ROWS, STUDIES } from "../web/example-studies.js";
 import { atStart, laterParts, saidBy, without } from "./later_parts.mjs";
 import { matFile } from "./mat_writer.mjs";
 
@@ -77,7 +82,8 @@ for (const [name, study] of away) {
     texts.add(`${asked}: ${message}`);
     if (code !== (name === "dorrit" && asked === "load" ? "MULTIWAY" : "STUDY_NOT_HOSTED")) faults.push(`${asked}, ${spelled}: ${code} ${message}`);
     else {
-      for (const said of [name, study.file, study.folder, study.bytes < 1e6 ? `${Math.round(study.bytes / 1e3)} kB` : `${(study.bytes / 1e6).toFixed(1)} MB`, ...(study.others ?? []).map((other) => other.file)]) if (!message.includes(said)) faults.push(`it does not say ${said}: ${message}`);
+      for (const said of [name, study.file, `${study.folder} of its repository (${PATWORKS}).`, study.bytes < 1e6 ? `${Math.round(study.bytes / 1e3)} kB` : `${(study.bytes / 1e6).toFixed(1)} MB`, ...(study.others ?? []).map((other) => other.file)]) if (!message.includes(said)) faults.push(`it does not say ${said}: ${message}`);
+      if (details.repository !== PATWORKS) faults.push(`details.repository is ${details.repository}`);
       for (const key of ["file", "folder", "bytes", "sha256", "others"]) if (JSON.stringify(details[key]) !== JSON.stringify(study[key])) faults.push(`details.${key} is ${JSON.stringify(details[key])}`);
       const [rows, call] = [asked === "load" && name in ROWS, `("${name}", { file: files["${study.file}"] })`];
       const how = !study.file.endsWith(".mat") ? `pw.datasets.fromCSV(files["${study.file}"]) reads the spectra` : rows ? `await pw.datasets.load${call} opens it` : `await pw.datasets.loadStudy${call} gives its arrays`;
@@ -87,6 +93,14 @@ for (const [name, study] of away) {
   }
   if (texts.size !== 2) faults.push("another answer in another case");
   check(`"${name}": which file, how large, where, and why it is not here`, faults);
+}
+{
+  const [readme, workflow] = ["README.md", ".github/workflows/pages.yml"].map((name) => readFileSync(`${root}${name}`, "utf8"));
+  check("the address in a refusal is that of PATworks, as the README has it and CI clones it", readme.includes(`[PATworks](${PATWORKS})`) && workflow.includes(`git clone --depth 1 --filter=blob:none --sparse ${PATWORKS} `) ? "" : PATWORKS);
+  const said = await Promise.all(["load", "loadStudy"].map((asked) => refusal(() => pw.datasets[asked]("glucose"))));
+  check("glucose: load() speaks of its 728 spectra, loadStudy() of the 786 that the file has", said.map(({ message }, k) => (message.startsWith(`The glucose study (${["728", "786 stored"][k]} Raman spectra`) ? "" : message)));
+  const row = (name) => new RegExp(`^\\| \`${name}\` \\| (.*?) \\|`, "m").exec(readme)?.[1];
+  check("barley and straw: the README counts spectra, as some samples have two", [["barley", "308 spectra with protein, 80 without"], ["straw", "909 spectra with sugar release, 203 without"]].map(([name, words]) => (row(name)?.endsWith(words) ? "" : row(name))));
 }
 check("dorrit has PATworks' identifier", (await refusal(() => pw.datasets.load("dorrit"))).details?.id === "patworks:datasets:Multiway" ? "" : "another one");
 check("the studies whose terms allow it are said to be added later, the others not", away.map(([name]) => name).filter((name) => /not added yet/.test(STUDIES[name].why) !== ["coffee", "fermentationTest"].includes(name)));
@@ -321,6 +335,9 @@ console.log("\nFrom a file of your own\n");
   const compare = (what, d, want) => {
     const here = plain(d);
     for (const key of Object.keys(want)) check(`${what}, by load.m: ${key}`, JSON.stringify(here[key]) === JSON.stringify(want[key]) ? "" : JSON.stringify(here[key]));
+    const { notes = [] } = d.source;
+    if (what === "glucose") check("glucose: the sets share batches one way round: set 2 has none of its own", notes[0].includes("every batch of set 2 is also in set 1") && readFileSync(`${root}README.md`, "utf8").replace(/\s+/g, " ").includes("every batch of set 2 is also in set 1") ? "" : notes[0]);
+    if (what === "straw") check("straw: a note says that one spectrum is there twice, with two reference values", /rows 631 and 632, is one spectrum stored twice, with two different reference values/.test(notes[1]) ? "" : notes[1]);
     check(`${what}: the split, and what to beware of, are in its source`, typeof d.source.split === "string" && d.source.notes?.length === 3 ? "" : JSON.stringify(d.source));
   };
   asked = 0;
@@ -439,7 +456,7 @@ console.log("\nFrom a file of your own\n");
     const all = { name, ...want };
     check(`${name}, as arrays: ${Object.keys(all).length} fields`, [...new Set([...Object.keys(here), ...Object.keys(all)])].filter((key) => JSON.stringify(here[key]) !== JSON.stringify(all[key])).map((key) => `${key}: ${JSON.stringify(here[key])}, not ${JSON.stringify(all[key])}`));
     const study = STUDIES[name];
-    check(`${name}, as arrays: what it is, which rows are which, and whose it is`, JSON.stringify([description, authors, citation, sourceURL, terms, hash]) === JSON.stringify([study.what, ARRAYS[name].authors, study.citation, study.sourceURL, study.terms, sha256(bytes)]) && splitDescription === ARRAYS[name].split && splitDescription ? "" : JSON.stringify([description, splitDescription, authors, citation, sourceURL, terms, hash]));
+    check(`${name}, as arrays: what it is, which rows are which, and whose it is`, JSON.stringify([description, authors, citation, sourceURL, terms, hash]) === JSON.stringify([ARRAYS[name].what ?? study.what, ARRAYS[name].authors, study.citation, study.sourceURL, study.terms, sha256(bytes)]) && splitDescription === ARRAYS[name].split && splitDescription ? "" : JSON.stringify([description, splitDescription, authors, citation, sourceURL, terms, hash]));
     return s;
   };
   const matrix = (values, ...shape) => ({ data: row(...values), shape });
@@ -486,6 +503,9 @@ console.log("\nFrom a file of your own\n");
     });
     const { X: _X, y: _y, XUnassayed: _, ...rest } = await inPlaceOf("barley", matFile({ study: barley }), () => pw.datasets.loadStudy("barley", { file: matFile({ study: barley }) }));
     check("one name or unit of a response is a list too, as in loadStudy.m; the unit of the axis is a text", JSON.stringify([rest.responseNames, rest.responseUnits, rest.xAxisUnits, rest.growthLocation]) === JSON.stringify([["protein"], ["%"], "nm", ["Greenhouse", "Field", "Greenhouse"]]) ? "" : JSON.stringify(rest));
+    const stored = matFile({ study: { X: [[1, 2], [1, 2]], y: [3, 4], SampleIDs: list("bio8001-1", "bio8001-1") } });
+    const g = await inPlaceOf("glucose", stored, () => pw.datasets.loadStudy("glucose", { file: stored }));
+    check("glucose, as arrays: every stored spectrum, and the description speaks of those", g.X.shape[0] === 2 && g.description.startsWith("786 stored Raman spectra") && g.sha256 === sha256(stored) ? "" : g.description);
     const others = { XUnassayed: [[1, 2]], BatchID: [2, 1], VisibleRangeNm: [[400, 1098]], NIRRangeNm: [[1100, 2496]], DroppedNaNWavelengthsNm: 2498 };
     const s = await inPlaceOf("straw", matFile({ study: others }), () => pw.datasets.loadStudy("straw", { file: matFile({ study: others }) }));
     check("one row of spectra is a list; the other names, and one number", JSON.stringify(lists([s.XUnassayed, s.batchId, s.visibleRangeNm, s.nirRangeNm, s.droppedNaNWavelengthsNm])) === JSON.stringify([row(1, 2), row(2, 1), row(400, 1098), row(1100, 2496), 2498]) ? "" : JSON.stringify(s));
@@ -502,6 +522,7 @@ console.log("\nFrom a file of your own\n");
       near(s.X.data, [0.809228, 0.839166, 0.857076, 0.874258, 0.884267]) && near(s.XTest.data, [0.819094, 0.846816, 0.864817, 0.886129, 0.899723]) && near([s.X.data.at(-1), s.XTest.data.at(-1)], [3.618264, 3.6110899]) ? "" : "X and XTest",
       near(s.y, [4.23, 6.02, 6.4899998, 8.9200001, 8.9799995]) && near(s.yTest, [4.2399998, 7.1399999, 10.0699997, 10.3900003, 10.5100002]) && near([s.y.at(-1), s.yTest.at(-1)], [18.7600002, 16.1700001]) ? "" : "y and yTest",
       s.classValues === null && s.classNames === null ? "" : "classes",
+      JSON.stringify([s.xAxisUnits, s.responseNames, s.responseUnits]) === '["nm",["original extract"],["% Plato"]]' ? "" : `the names are not those of beer.mat: ${s.responseNames}`,
       s.sha256 === ours.sha256 && s.citation && s.sourceURL === ours.sourceURL && s.terms && s.splitDescription && s.description ? "" : "what it is",
       asked === 1 ? "" : `${asked} files are fetched`,
     ]);
@@ -516,7 +537,7 @@ console.log("\nFrom a file of your own\n");
 
   const page = new TextEncoder().encode("\n\n<!DOCTYPE html>\n<html lang=\"en\">");
   for (const [what, call, file, code, ...said] of [
-    ["a file that is not PATworks'", "tablets", { name: "mine.mat", bytes: madeUp() }, "STUDY_FILE", "mine.mat is not PATworks' tablets.mat", `${madeUp().length} bytes`, sha256(madeUp()).slice(0, 12), "893860d8ce64", "readMAT"],
+    ["a file that is not PATworks'", "tablets", { name: "mine.mat", bytes: madeUp() }, "STUDY_FILE", "mine.mat is not PATworks' tablets.mat", `${madeUp().length} bytes`, sha256(madeUp()).slice(0, 12), "893860d8ce64", "readMAT", `repository (${PATWORKS})`],
     ["the same without a name", "tablets", madeUp(), "STUDY_FILE", "The file is not PATworks' tablets.mat"],
     ["the page about the file, saved in its place", "tablets", { name: "tablets.mat", bytes: page }, "STUDY_FILE", "is a web page", "Download raw file"],
     ["an empty file", "tablets", new Uint8Array(0), "STUDY_FILE", "it has 0 bytes"],
@@ -540,19 +561,32 @@ console.log("\nFrom a file of your own\n");
     check(`${what}: ${code}`, [error.code === code && error instanceof pw.PatworksError ? "" : `${error.code}`, ...said.map((part) => (error.message.includes(part) ? "" : `it does not say ${part}: ${error.message}`))]);
   }
   const { details } = await refusal(() => pw.datasets.load("tablets", { file: { name: "mine.mat", bytes: madeUp() } }));
-  check("the details of such a refusal: the file it should be, and the one it is", details.study === "tablets" && details.file === "tablets.mat" && details.sha256 === upstream.studies.tablets.sha256 && details.folder === upstream.studies.tablets.folder && details.given.file === "mine.mat" && details.given.bytes === madeUp().length && details.given.sha256 === sha256(madeUp()) ? "" : JSON.stringify(details));
+  check("the details of such a refusal: the file it should be, and the one it is", details.study === "tablets" && details.repository === PATWORKS && details.file === "tablets.mat" && details.sha256 === upstream.studies.tablets.sha256 && details.folder === upstream.studies.tablets.folder && details.given.file === "mine.mat" && details.given.bytes === madeUp().length && details.given.sha256 === sha256(madeUp()) ? "" : JSON.stringify(details));
   const other = await inPlaceOf("barley", madeUp(), () => refusal(() => pw.datasets.load("tablets", { file: { name: "a.mat", bytes: madeUp() } })));
-  check("the file of another study is named as that", other.code === "STUDY_FILE" && other.message.startsWith("a.mat holds the barley study; the tablets study is in tablets.mat.") ? "" : other.message);
+  check("the file of another study is named as that", other.code === "STUDY_FILE" && other.message.startsWith("a.mat belongs to the barley study; the tablets study is in tablets.mat.") ? "" : other.message);
   const own = await inPlaceOf("iris", madeUp(), () => refusal(() => pw.datasets.load("tablets", { file: { name: "a.mat", bytes: madeUp() } })));
-  check("... and one of this page as that", own.message.endsWith('a.mat holds the iris study; the tablets study is in tablets.mat. await pw.datasets.load("iris") gives it without a file.') ? "" : own.message);
+  check("... and one of this page as that", own.message.endsWith('a.mat belongs to the iris study; the tablets study is in tablets.mat. await pw.datasets.load("iris") gives it without a file.') ? "" : own.message);
   const train = await refusal(() => pw.datasets.load("tablets", { file: { name: "a.csv", bytes: gunzipSync(readFileSync(STUDIES.fermentationTrain.here[0].url)) } }));
-  check("... and one with a function of its own as that", train.message.endsWith("a.csv holds the fermentationTrain study; the tablets study is in tablets.mat. await pw.datasets.loadFermentationTrain() gives it without a file.") ? "" : train.message);
+  check("... and one with a function of its own as that", train.message.endsWith("a.csv belongs to the fermentationTrain study; the tablets study is in tablets.mat. await pw.datasets.loadFermentationTrain() gives it without a file.") ? "" : train.message);
+  {
+    // (The two that are not the first file of a study in the catalogue, with a made-up file in their place.)
+    const [labels] = STUDIES.coffee.others;
+    const before = [ARRAYS.beer.sha256, labels.sha256];
+    const named = async (asked) => refusal(() => pw.datasets[asked]("tablets", { file: { name: "b.mat", bytes: madeUp() } }));
+    ARRAYS.beer.sha256 = sha256(madeUp());
+    const asBeer = [await named("load"), await named("loadStudy")];
+    [ARRAYS.beer.sha256, labels.sha256] = [before[0], ARRAYS.beer.sha256];
+    const asLabels = await named("load");
+    labels.sha256 = before[1];
+    check("PATworks' beer.mat is named too, and needs no file", asBeer.map(({ code, message }, k) => (code === "STUDY_FILE" && message === `b.mat belongs to the beer study; the tablets study is in tablets.mat. Beer is on this page, and await pw.datasets.${["load", "loadStudy"][k]}("beer") takes no file.` ? "" : message)));
+    check("and so is the second file of a study", asLabels.code === "STUDY_FILE" && asLabels.message.startsWith("b.mat belongs to the coffee study") ? "" : asLabels.message);
+  }
   const { crypto: here } = globalThis;
   Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });
   const unsure = await refusal(() => pw.datasets.load("tablets", { file: madeUp() }));
   Object.defineProperty(globalThis, "crypto", { value: here, configurable: true });
   check("a page that cannot compare the hash refuses, and says why", unsure.code === "STUDY_FILE" && unsure.message.includes("not opened over https") ? "" : unsure.message);
-  check("no file of a study in this check: the catalogue is as it was", STUDIES.tablets.sha256 === upstream.studies.tablets.sha256 && STUDIES.barley.sha256 === upstream.studies.barley.sha256 ? "" : "it is changed");
+  check("no file of a study in this check: the catalogue is as it was", STUDIES.tablets.sha256 === upstream.studies.tablets.sha256 && STUDIES.barley.sha256 === upstream.studies.barley.sha256 && STUDIES.coffee.others[0].sha256 === upstream.studies.coffee.others[0].sha256 ? "" : "it is changed");
 }
 
 console.log("\nThe granules, in files as PATworks' GranuleViewsTest.m makes them\n");
@@ -589,7 +623,7 @@ console.log("\nThe granules, in files as PATworks' GranuleViewsTest.m makes them
   const plain = (d) => ({ name: d.name, ids: d.ids, roles: d.roles, y: [...d.y], X: [...d.X], axis: [...d.axis], about: [d.axisName, d.axisUnit, d.responseName, d.responseUnit], samples: d.samples.columns.map(({ name, values }) => [name, ...values]), rows: d.sourceRows, groups: d.groups });
   const want = (state, X, more = {}) => ({
     name: `granules, ${state}`, ids: ["API02_RW1_v1", "API05_RW1_v2"], roles: ["calibration", "test"], y: [2, 5], X, axis: [30, 20, 10],
-    about: ["Wavenumber", "cm^-1", "API", "% w/w"], samples: [["HumidityCode", "RH00", "RH00"]], rows: state === "ambient" ? [0, 3] : [3, 0], groups: null, ...more,
+    about: ["Wavenumber", "cm^-1", "API", "% w/w"], samples: [["SampleID", "API02_RW1_v1", "API05_RW1_v2"], ["HumidityCode", "RH00", "RH00"]], rows: state === "ambient" ? [0, 3] : [3, 0], groups: null, ...more,
   });
 
   const files = four();
@@ -639,10 +673,44 @@ console.log("\nThe granules, in files as PATworks' GranuleViewsTest.m makes them
       d.rows = [7, 6, 5, 4, 3, 2];
       d.cols = [1, 3, 4];
     }));
-    const samples = [["HumidityCode", "RH11p0", "RH11p0"]];
+    const samples = [["SampleID", "API02_RW1_v1", "API05_RW1_v2"], ["HumidityCode", "RH11p0", "RH11p0"]];
     check("rows and columns that the file leaves out are left out, and the first row of a vial is its first in the order that the file gives", [
       list("ambient", { here: plain(ambient), want: want("ambient", [2, 8, 14, 5, 11, 17], { rows: [3, 6], samples }) }),
       list("controlled", { here: plain(controlled), want: want("controlled", [7, 13, 19, 10, 16, 22], { rows: [6, 3], samples }) }),
+    ]);
+  }
+
+  {
+    // Three makes of four vials, in the order of the file; and in that of MATLAB's unique(), by their letters: no number is read, and capitals come first.
+    const makes = ["api01_RW1", "API02_RW1p5", "API02_RW1"];
+    const written = makes.flatMap((make) => ["v2", "v20", "v10", "v1"].map((vial) => `${make}_${vial}`));
+    const sorted = ["API02_RW1_v1", "API02_RW1_v10", "API02_RW1_v2", "API02_RW1_v20", "API02_RW1p5_v1", "API02_RW1p5_v10", "API02_RW1p5_v2", "API02_RW1p5_v20", "api01_RW1_v1", "api01_RW1_v10", "api01_RW1_v2", "api01_RW1_v20"];
+    const { ambient, controlled } = await open(four((state, d) => {
+      const scans = written.flatMap((vial, k) => [0, 1, 2].map((scan) => ({ vial, scan, k })));
+      const shift = state === "controlled" ? 0.5 : 0;
+      Object.assign(d, { data: scans.map(({ scan, k }) => [k + scan / 10, Math.sin(k) + shift, (k % 5) - shift]), scans: scans.map(({ vial, scan }) => `RH00_${vial}.${scan}`), roles: scans.map(() => "Cal"), references: scans.map(({ k }) => 2 + (k % 4)), rows: scans.map((_, i) => i + 1) });
+    }));
+    check("the vials are in the order of their names as text, as unique() has them: v1, v10, v2", [ambient, controlled].map((d) => (d.ids.join() === sorted.join() && d.column("SampleID").values.join() === sorted.join() ? "" : d.ids.join())));
+    // What the notes say to do with both states, by the lines as they stand there and in the README.
+    const readme = readFileSync(`${root}README.md`, "utf8");
+    const [stacking] = /pw\.datasets\.stack\(.*?\}\)\)\)/.exec(controlled.source.notes[0]) ?? [];
+    const [grouping] = /data\.withSamples.*?\.withGroups\("Granules"\)/.exec(controlled.source.notes[1]) ?? [];
+    const both = stacking && new Function("pw", "ambient", "controlled", `return ${stacking}`)(pw, ambient, controlled);
+    const byMake = grouping && new Function("data", `return ${grouping}`);
+    check("both states in one dataset, by the line in the notes: each row has its own id, and its vial", both ? [
+      both.rows === 24 && both.ids.join() === [" ambient", " controlled"].flatMap((state) => sorted.map((id) => id + state)).join() ? "" : both.ids.join(),
+      both.samples?.names.join() === "SampleID,HumidityCode" && both.column("SampleID").values.join() === [...sorted, ...sorted].join() ? "" : "the vials are lost",
+      [...both.X].join() === [...ambient.X, ...controlled.X].join() ? "" : "the spectra",
+    ] : "no such line");
+    check("and the makes as groups, in one state and in both", both && [controlled, both].map((d) => (byMake(d).groupNames().sort().join() === [...makes].sort().join() ? "" : byMake(d).groupNames().join())));
+    check("the README has the same two lines", [stacking, grouping].map((line) => (line && readme.includes(line) ? "" : line)));
+    await pw.load({ module: readFileSync(`${root}web/pkg/patworks_wasm_bg.wasm`) });
+    const model = pw.pipeline(pw.snv(), pw.pls({ components: 1 }));
+    const warned = async (d, split) => (await pw.crossValidate(model, d, split)).warnings;
+    const [parted, whole, made] = [await warned(both, { folds: 5 }), await warned(both.withGroups("SampleID"), { method: "groups" }), await warned(byMake(both), { method: "groups" })];
+    check("a validation that parts the two rows of a vial says so, and one by vial or by make has nothing to say", [
+      parted.some((text) => text.includes("of 12 groups (SampleID) have rows in more than one fold")) ? "" : `it says: ${parted}`,
+      whole.length + made.length ? `by vial: ${whole}; by make: ${made}` : "",
     ]);
   }
 
@@ -699,7 +767,7 @@ for (const [name, study] of Object.entries(others)) {
   check(`${name}: file, size, SHA-256${study.citation ? ", source, authors and citation" : ""}`, faults);
 }
 
-check("beer: source and authors", ARRAYS.beer.sourceURL === ours.sourceURL && sameTexts(ARRAYS.beer.authors, ours.authors) ? "" : JSON.stringify(ARRAYS.beer));
+check("beer: file, SHA-256, source and authors", ARRAYS.beer.file === ours.file && ARRAYS.beer.sha256 === ours.sha256 && ARRAYS.beer.sourceURL === ours.sourceURL && sameTexts(ARRAYS.beer.authors, ours.authors) ? "" : JSON.stringify(ARRAYS.beer));
 
 console.log("\nThe repository\n");
 const large = new Map(away.flatMap(([, study]) => [study, ...(study.others ?? [])]).map(({ bytes, sha256 }) => [bytes, sha256]));

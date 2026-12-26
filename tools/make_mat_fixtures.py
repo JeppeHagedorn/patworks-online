@@ -237,6 +237,12 @@ variables += [
     matrix("struct", [1, 1], "short", fields(["a", "bcd"], EMPTY, matrix("double", [1, 1], "", stored(INT16, [-9])), width=4)),
     matrix("struct", [1, 2], "pair", fields(["k"], *[matrix("double", [1, 1], "", stored(UINT8, [k])) for k in (1, 2)])),
     matrix("function", [1, 1], "handle", matrix("struct", [1, 1], "", fields(["x"], EMPTY))),
+    # A size without letters, as in files that other programs wrote (SciPy keeps one, nasty_duplicate_fieldnames.mat): blanks.
+    matrix("char", [1, 1], "blank", element(UINT16, b"")),
+    matrix("struct", [1, 1], "channel", fields(["Units", "Data"], matrix("char", [1, 1], "", element(UINT16, b"")), matrix("double", [1, 2], "", stored(UINT8, [8, 9])))),
+    matrix("char", [2, 3], "blanks", element(16, b"")),
+    # Fields of one name, which that file has too: SciPy counts them.
+    matrix("struct", [1, 1], "twice", fields(["a", "b", "a", "a"], *[matrix("double", [1, 1], "", stored(UINT8, [k])) for k in (1, 2, 3, 4)])),
 ]
 (OUT / "bytes.mat").write_bytes(header() + b"".join(packed(v) if k % 2 else v for k, v in enumerate(variables)))
 record("bytes.mat", {"columns": np.array([[1.0, 3, 5], [2, 4, 6]]), **{f"as_{tags[kind]}": np.array([v], dtype=float) for kind, v in narrow.items()}}, "byte by byte: narrow storage, short elements, 16-bit text, packed and not in turn")
@@ -345,6 +351,10 @@ def refuse(name, data, code):
 
 scipy.io.savemat(OUT / "version4.mat", {"x": np.arange(6.0).reshape(2, 3), "word": "nm"}, format="4")
 refused["version4.mat"] = "MAT_UNSUPPORTED"
+sun = struct.pack(">5i", 1000, 2, 3, 0, 2) + b"x\0" + struct.pack(">6d", 0, 3, 1, 4, 2, 5)  # (as MATLAB 4 wrote it on a Sun: 1000 is that computer, and double)
+refuse("version4_sun.mat", sun, "MAT_UNSUPPORTED")
+if not np.array_equal(scipy.io.loadmat(OUT / "version4_sun.mat")["x"], np.arange(6.0).reshape(2, 3)):
+    sys.exit("version4_sun.mat: SciPy reads other numbers")
 refuse("bigendian.mat", header(order=">") + matrix("double", [1, 2], "x", stored(DOUBLE, [1.0, 2.0], ">"), order=">"), "MAT_UNSUPPORTED")
 refuse("version73.mat", (b"MATLAB 7.3 MAT-file, made by tools/make_mat_fixtures.py".ljust(116) + b"\0" * 8 + b"\0\2IM").ljust(512, b"\0") + b"\x89HDF\r\n\x1a\n" + b"\0" * 88, "MAT_UNSUPPORTED")
 

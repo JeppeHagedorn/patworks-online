@@ -160,7 +160,7 @@ function text({ type, bytes }, shape, count, room) {
   room.take("made", 8 * count + (rows > 1 ? VALUE * rows : 0));
   const wrong = () => damaged(`${room.where} holds another number of letters than its size, ${shape.join(" x ")}`);
   let letters; // one for each place, in MATLAB's order
-  if (type === UTF8) {
+  if (type === UTF8 && bytes.length) {
     const all = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
     // (MATLAB counts a letter outside the first 65,536 as two, SciPy as one.)
     letters = all.length === count ? all : Array.from(all);
@@ -168,7 +168,9 @@ function text({ type, bytes }, shape, count, room) {
     if (rows <= 1) return all;
     return Array.from({ length: rows }, (_, r) => Array.from({ length: shape[1] }, (_, c) => letters[r + c * rows]).join(""));
   }
-  if (type === 1 || type === 2) letters = Uint16Array.from(bytes);
+  // (Some files have the size of a text and none of its letters. As in SciPy these are blanks then, and the file is not damaged.)
+  if (!bytes.length) letters = new Uint16Array(count).fill(32);
+  else if (type === 1 || type === 2) letters = Uint16Array.from(bytes);
   else if (type === 4 || type === UTF16) letters = new Uint16Array(bytes.slice().buffer, 0, bytes.length >> 1);
   else damaged(`${room.where} has text in an element of type ${type}`);
   if (letters.length !== count) wrong();
@@ -210,12 +212,19 @@ function matrix(bytes, room, depth = 0) {
     const width = Number(parts.numbers()[0] ?? 0);
     const list = parts.next().bytes;
     if (list.length && !(Number.isInteger(width) && width > 0 && list.length % width === 0)) damaged(`${room.where} has names of fields that cannot be read`);
-    const fields = [];
+    const fields = new Set();
+    const again = new Map(); // (MATLAB has no two fields of one name, but other programs write them. As in SciPy, a, a and a are a, _1_a and _2_a.)
     for (let at = 0; at < list.length; at += width) {
       room.take("made", VALUE);
-      fields.push(named(list.subarray(at, at + width)));
+      const field = named(list.subarray(at, at + width));
+      let own = field;
+      while (fields.has(own)) {
+        again.set(field, (again.get(field) ?? 0) + 1);
+        own = `_${again.get(field)}_${field}`;
+      }
+      fields.add(own);
     }
-    if (8 * count * fields.length > parts.left) endsEarly(room.where);
+    if (8 * count * fields.size > parts.left) endsEarly(room.where);
     const item = () => {
       room.take("made", VALUE);
       const fresh = Object.create(null);
@@ -223,10 +232,10 @@ function matrix(bytes, room, depth = 0) {
       return fresh;
     };
     // (Items without any field take no room in the file, so their number is not to be trusted: the size alone says it.)
-    const value = count === 1 ? item() : { items: fields.length ? byRows(Array.from({ length: count }, item), shape, new Array(count)) : [], shape };
+    const value = count === 1 ? item() : { items: fields.size ? byRows(Array.from({ length: count }, item), shape, new Array(count)) : [], shape };
     return say(kind === OBJECT ? { class: type, fields: value } : value);
   }
-  if (kind === CHAR) return say(text(parts.left ? parts.next() : { type: UTF16, bytes: new Uint8Array(0) }, shape, count, room));
+  if (kind === CHAR) return say(text(parts.left || count ? parts.next() : { type: UTF16, bytes: new Uint8Array(0) }, shape, count, room));
   if (kind === SPARSE) return say({ unsupported: "sparse" });
   if (kind === FUNCTION) return say({ unsupported: "function_handle" });
   if (kind < DOUBLE || kind > UINT64) return say({ unsupported: `class ${kind}` });
@@ -404,9 +413,12 @@ function subsystemOf(bytes) {
   const order = length < 128 ? "" : String.fromCharCode(bytes[126], bytes[127]);
   if (order === "MI") fail("MAT_UNSUPPORTED", `was written on a computer that keeps its bytes in the opposite order, which is not read here; ${AGAIN}`);
   if (order !== "IM") {
-    // Version 4 has no header: five whole numbers about the first matrix (its type, rows, columns, whether it is complex, the length of its name).
-    const [type, rows, cols, imaginary, letters] = length < 20 ? [-1] : [0, 4, 8, 12, 16].map((at) => view.getInt32(at, true));
-    const old = type >= 0 && type <= 52 && type % 10 <= 2 && rows >= 0 && cols >= 0 && (imaginary === 0 || imaginary === 1) && letters > 0 && letters <= 64;
+    // Version 4 has no header: five whole numbers about the first matrix (its type, rows, columns, whether it is complex, the length of its name), in
+    // the order of bytes of the computer that wrote it. The thousands of the type say which that was: 0 is a PC, 1 a Sun, up to 4 for others.
+    const old = length >= 20 && [true, false].some((little) => {
+      const [type, rows, cols, imaginary, letters] = [0, 4, 8, 12, 16].map((at) => view.getInt32(at, little));
+      return type >= 0 && type < 5000 && type % 1000 <= 52 && type % 10 <= 2 && rows >= 0 && cols >= 0 && (imaginary === 0 || imaginary === 1) && letters > 0 && letters <= 64;
+    });
     if (old) fail("MAT_UNSUPPORTED", `is a MAT file of version 4, which is not read here; ${AGAIN}`);
     damaged(length ? "it does not begin as one" : "it is empty");
   }
@@ -426,7 +438,8 @@ function subsystemOf(bytes) {
  *   string                a text; several are { data: [texts], shape }, row by
  *                         row; a missing one is null
  *   cell                  { cells: [values], shape }, row by row
- *   struct                an object; an array of them { items, shape }
+ *   struct                an object; an array of them { items, shape }; a
+ *                         name that several fields have is a, _1_a, _2_a
  *   an old-style object   { class, fields }, its fields as those of a struct
  *   anything else         { unsupported: what it is }, so that the rest opens
  * Throws a MatError.

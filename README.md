@@ -5983,18 +5983,18 @@ chemotools' own. They are in the offline copy.
 PATworks has eight more. None of them is here: most come without the right to pass
 them on, and coffee and the fermentation itself are not added yet. `load`
 knows each of them all the same, and its refusal says why it is not here, which file of PATworks
-it is, how large, and in which folder (also in `error.details`, with the
-file's SHA-256, the credit, the citation and the terms):
+it is, how large, and in which folder of which repository (also in
+`error.details`, with the file's SHA-256, the credit, the citation and the terms):
 
 | Name | What it is | Why it is not here |
 | --- | --- | --- |
-| `barley` | near-infrared, 308 samples with protein, 80 without | no terms for passing it on |
-| `coffee` | infrared, 60 coffees of 3 countries | not added yet (MIT) |
+| `barley` | near-infrared, 308 spectra with protein, 80 without | no terms for passing it on |
+| `coffee` | 60 infrared spectra, 20 of each of 3 coffees | not added yet (MIT) |
 | `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
 | `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
 | `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not added yet (MIT) |
 | `glucose` | Raman, 728 spectra of 37 batches | the author's own data, given out with PATworks |
-| `straw` | visible and near-infrared, 909 samples with sugar release, 203 without | no terms for passing it on |
+| `straw` | visible and near-infrared, 909 spectra with sugar release, 203 without | no terms for passing it on |
 | `tablets` | near-infrared, 655 tablets on 2 instruments | no terms for passing it on |
 
 The code is `STUDY_NOT_HOSTED`; `dorrit` is `MULTIWAY`, as in PATworks, whose
@@ -6034,9 +6034,10 @@ const pairs = d.role("transfer");                         // 40 tablets on both 
   values, 1.3 mg.
 - **barley, straw**: rows without a reference value have the role `unassayed` and `NaN`
   as their response; a calibration takes `d.role("calibration")`. 10 barley and 3 straw
-  samples have two rows: `withGroups("SampleID")` again.
-- **glucose**: validate with `{ method: "groups" }`, by batch. `Set` is no batch: the
-  sets 1 and 2 hold the same batches. PATworks' file has 58 of the spectra twice, mostly with
+  samples have two rows: `withGroups("SampleID")` again. One of the straw samples is one
+  spectrum stored twice, with two different reference values; as in PATworks both rows stay.
+- **glucose**: validate with `{ method: "groups" }`, by batch. `Set` is no batch: every
+  batch of set 2 is also in set 1. PATworks' file has 58 of the spectra twice, mostly with
   two different reference values. As in PATworks each is here once, with the mean of
   the two; `source.averagedReferences` lists both and their rows in the file, counted from 1.
 
@@ -6047,7 +6048,7 @@ than calibration and test: write one role at a time.
 
 The file has to be PATworks', bit for bit: its SHA-256 is compared, in place of
 PATworks' checks of the content. Any other file is `STUDY_FILE`, which says if it is
-the file of another study, or the web page about the file. The code was written from
+a file of another study (beer too, which needs none), or the web page about the file. The code was written from
 `load.m`; the check runs on small made-up files of the same layouts, and
 `node tools/check_own_studies.mjs` compares all rows of the real ones with a
 Python version of `load.m` and with what PATworks' tests say of them.
@@ -6082,6 +6083,7 @@ const oil = new pw.Dataset({
   `classNames` are `null` in a study that has none.
 - `originalRows` counts from 1, as in the file, and so does the axis of iris, whose file
   has 0 to 3: PATworks changes it too.
+- Glucose has all 786 stored spectra here, 58 of them twice; `load` gives each once.
 - `splitDescription` says which rows are which, in the words of this page; `authors`,
   `citation`, `sourceURL`, `terms` and `sha256` are there as well. PATworks'
   `Provenance` and `SourceFile` are not: the one repeats these, the other is a path.
@@ -6100,18 +6102,24 @@ Unpack it, attach the four `.mat` files under their own names, and:
 
 ```js
 const { ambient, controlled } = await pw.datasets.loadBjerringGranules(files);
-const data = controlled.withSamples([{ name: "Granules", values: controlled.ids.map((id) => id.replace(/_v\d+$/, "")) }]).withGroups("Granules");
+const both = pw.datasets.stack([ambient, controlled].map((d, k) => new pw.Dataset({ ...d, samples: d.samples.columns, ids: d.ids.map((id) => id + [" ambient", " controlled"][k]) })));
+const makes = (data) => data.withSamples([{ name: "Granules", values: data.column("SampleID").values.map((id) => id.replace(/_v\d+$/, "")) }]).withGroups("Granules");
 ```
 
 - Both are datasets of 216 vials x 1899 wavenumbers with the same ids in the same order:
   `ambient` before, `controlled` after the vials stood at a humidity, which `HumidityCode` has.
   Each spectrum is the mean of a vial's three scans, and `sourceRows` the row of the first
   one in the file, counted from 0. The response is the model substance, % w/w.
+  `SampleID` has the vial.
+- The second line is for a model of both states. The ids of a dataset are unique, so each row
+  gets the name of its state, and `SampleID` keeps the vial (a dataset with other ids has
+  its columns only when it is given them, as here). A vial then has two rows: hold them out
+  together, by `withGroups("SampleID")` or by make. A validation that parts them warns.
 - Roles (144 vials calibration, 72 test) and `HumidityCode` are those of the controlled
   state in both, as in PATworks: the ambient files have neither.
 - There are 18 makes of granules, each with 8 vials for calibration and 4 for test. So the
-  test says nothing about a new make; the second line above makes them the groups, for
-  validation with `{ method: "groups" }`.
+  test says nothing about a new make; `makes(controlled)` or `makes(both)` has them as the
+  groups, for validation with `{ method: "groups" }`.
 - PATworks' rules are kept: a label of humidity, vial and scan, exactly the scans 0, 1 and 2 with
   one reference value, role and humidity, and the same vials, reference values and
   wavenumbers in both states. A fault is `MISSING_FILE`, `STUDY_FORMAT` or
@@ -6137,9 +6145,9 @@ print(X.shape); // [60, 926]: X.data has row after row
 | In MATLAB | Here |
 | --- | --- |
 | numbers of any class, logical | `{ data, shape }`, also for one number: `data` is a `Float64Array`, the last index running fastest (MATLAB's order is the reverse); logical ones have `logical: true` |
-| `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end |
+| `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end; where a file has the size and no letters, blanks |
 | cell | `{ cells, shape }`, in the same order |
-| struct | an object; an array of them is `{ items, shape }` |
+| struct | an object; an array of them is `{ items, shape }`; where a file has several fields `a`, they are `a`, `_1_a`, `_2_a` |
 | `"text"` (string) | a text; several are `{ data: [texts], shape }`, row by row; a missing one is `null` |
 | object of the old kind, such as PLS_Toolbox's `dataset` | `{ class, fields }`: its data, nothing of it is run |
 | table, datetime, categorical, function handle, sparse, complex, 64-bit integers that a number here cannot hold | `{ unsupported: "table" }` and so on, so that the rest of the file opens |
@@ -6171,7 +6179,10 @@ not be added here. `node tools/check_own_studies.mjs` reads all eight from a cop
 PATworks, in the job of the glucose study, which holds up no publication: 346 arrays and
 texts are compared with SciPy, and 18 string arrays with a second reading in Python
 (`tools/make_own_studies_reference.py`). mat-io, run by hand when this was built, reads
-the same 18.
+the same 18. The 111 files that SciPy's own tests come with, many of them, by their names,
+from MATLAB 6.5 to 7.4, were read by hand too: 59 give the same values as in SciPy, 14 hold
+only what is not read here (sparse, complex, function handles), and the others are of a
+version or byte order that is refused here, damaged, or hold strings.
 
 ## Batches: grouped validation and scoring
 

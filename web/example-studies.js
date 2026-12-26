@@ -28,6 +28,8 @@
 // sizes and hashes of the .mat files, tools/check_example_studies.mjs compares
 // them. (One name has a damaged letter there and is written out here.)
 
+/** Where PATworks is: the address of its repository, and the folders of its files there. */
+export const PATWORKS = "https://github.com/JeppeHagedorn/patworks";
 const MAT_FOLDER = "+patworks/+datasets/data/studies";
 const CSV_FOLDER = "+patworks/+datasets/data";
 const NOT_YET = "its terms allow it, but it is not added yet";
@@ -54,7 +56,7 @@ export const STUDIES = {
   coffee: {
     ...CHEMOTOOLS,
     why: NOT_YET,
-    what: "infrared spectra of 60 brewed coffees from Ethiopia, Brazil and Vietnam",
+    what: "60 infrared spectra of brewed coffee, 20 of each of three coffees: from Ethiopia, Brazil and Vietnam",
     file: "coffee_spectra.csv", bytes: 2206147, sha256: "540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212",
     others: [{ file: "coffee_labels.csv", bytes: 487, sha256: "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56" }],
   },
@@ -130,7 +132,8 @@ export const STUDIES = {
 /**
  * What loadStudy() says of a study beside its arrays: its authors, as PATworks'
  * catalogue lists them, and which rows are which, by the names that the arrays
- * have there. Beer, which is not among the STUDIES, has the rest here too.
+ * have there. `what` is there where the arrays are not as load() gives them.
+ * Beer, which is not among the STUDIES, has the rest here too.
  */
 const COPENHAGEN = "University of Copenhagen Chemometrics";
 export const ARRAYS = {
@@ -139,12 +142,14 @@ export const ARRAYS = {
     authors: ["Lars Nørgaard", `${COPENHAGEN} (formerly KVL)`, "Carlsberg A/S"],
     split: "X, y: 40 samples for calibration; XTest, yTest: 20 others for test, as the authors chose them",
     what: "visible and near-infrared spectra of 60 beers, with their original extract",
+    file: "beer.mat",
+    sha256: "a07c00fb7a3938e0a7e2359cbc9e8bfefb1902b5dbc8a0430ff2fe2f7a35120f",
     sourceURL: "https://ucphchemometrics.com/186-2/algorithms/",
     terms: "public use as is, with the credit and the citation",
   },
   corn: { authors: ["Cargill", "Mike Blackburn", "Eigenvector Research"], split: "none in the file. blocks: the same 80 samples, in the same order, on the instruments m5, mp5 and mp6; X is blocks.m5, and y is the moisture, the first column of responses" },
   dorrit: { authors: ["Dorrit Baunsgaard", "Rasmus Bro", COPENHAGEN], split: "none in the file. The first index of tensor is the sample; originalRows are the samples of the source that it has" },
-  glucose: { authors: ["JeppeHagedorn (PATworks author)"], split: "none in the file. A sample id begins with its batch, 37 in all; batchId numbers five sets of batches, and the sets 1 and 2 hold the same ones. 58 spectra are there twice: load() gives each once, and the batches as groups" },
+  glucose: { authors: ["JeppeHagedorn (PATworks author)"], what: "786 stored Raman spectra from bioreactors, 728 of them different, of 37 batches, with glucose in g/L", split: "none in the file. A sample id begins with its batch, 37 in all; batchId numbers five sets of batches, and the sets 1 and 2 hold the same ones. 58 spectra are there twice: load() gives each once, and the batches as groups" },
   iris: { authors: ["R. A. Fisher", "Edgar Anderson"], split: "none in the file: 50 flowers of one species, then 50 of the next" },
   straw: { authors: ["Jane Lindedam", COPENHAGEN], split: "X, y: 909 spectra with their sugar release; XUnassayed: 203 others, without. The channel at 2498 nm had gaps and is left out (droppedNaNWavelengthsNm)" },
   tablets: {
@@ -271,7 +276,7 @@ export const ROWS = {
         // (`rows` count from 1, as MATLAB counts those of the file.)
         averagedReferences: [...places].filter(([, at]) => at.length > 1).map(([id, at]) => ({ id, rows: at.map((row) => row + 1), references: at.map((row) => study.y.data[row]), sets: at.map((row) => set[row]) })),
         notes: [
-          'A bioreactor was measured day after day, so the groups are the batches: validate with { method: "groups" }. The column Set is no batch: the sets 1 and 2 hold spectra of the same batches, and leaving one of them out tests on batches that the model has seen.',
+          'A bioreactor was measured day after day, so the groups are the batches: validate with { method: "groups" }. The column Set is no batch: every batch of set 2 is also in set 1, so leaving out either of them tests on batches that the model has seen.',
           "The file has 58 spectra twice, 54 of them with two different reference values. Each is here once, with the mean of its two; NumReferences is then 2, and averagedReferences has both.",
           "A spectrum that the file has in two sets is in the lower one here.",
         ],
@@ -310,7 +315,7 @@ export const ROWS = {
         signalLabel: "Absorbance",
         notes: [
           WITHOUT_REFERENCE,
-          '3 samples have two rows with one SampleID: validate by sample, with withGroups("SampleID").',
+          '3 samples have two rows with one SampleID: validate by sample, with withGroups("SampleID"). One of them, in the rows 631 and 632, is one spectrum stored twice, with two different reference values; both rows are here, as in PATworks.',
           'Only scripts know the role "unassayed": a CSV file and the page have calibration and test.',
         ],
       },
@@ -398,8 +403,8 @@ const GRANULES = {
     description: "near-infrared spectra of granules in glass vials, each the mean of three scans, with the content of the model substance (BSA) in % w/w",
     split: "calibration and test as in the file of the controlled state, for both states",
     notes: [
-      "The two datasets have the same vials in the same order: ambient is before, controlled after they stood at the humidity of HumidityCode.",
-      'Vials whose ids differ only in the number at the end hold granules of one make: validate with these together. data.withSamples([{ name: "Granules", values: data.ids.map((id) => id.replace(/_v\\d+$/, "")) }]).withGroups("Granules") makes them the groups.',
+      'The two datasets have the same vials in the same order: ambient is before, controlled after they stood at the humidity of HumidityCode. For a model of both, each row needs an id of its own, and SampleID keeps the vial: pw.datasets.stack([ambient, controlled].map((d, k) => new pw.Dataset({ ...d, samples: d.samples.columns, ids: d.ids.map((id) => id + [" ambient", " controlled"][k]) }))). A vial then has two rows: validate with these together, by vial, with withGroups("SampleID"), or by make.',
+      'Vials whose names differ only in the number at the end hold granules of one make: validate with these together. data.withSamples([{ name: "Granules", values: data.column("SampleID").values.map((id) => id.replace(/_v\\d+$/, "")) }]).withGroups("Granules") makes them the groups, in one state or in both.',
       "As supplied, every make has vials for calibration and for test, so the test says nothing about granules of a new make.",
     ],
   },
@@ -415,8 +420,9 @@ const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))}
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
 export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }) {
-  /** What opens a copy of a study's file, for the end of a refusal of `asked`: load or loadStudy. */
+  /** What opens a study, for the end of a refusal of `asked`, load or loadStudy: a copy of its file, where it is not on this page. */
   function howToRead(name, asked) {
+    if (name === "beer") return `Beer is on this page, and await pw.datasets.${asked}("beer") takes no file`;
     const { file, here, by } = STUDIES[name];
     if (here) return `await pw.datasets.${by ? `${by}()` : `${asked}("${name}")`} gives it without a file`;
     if (file.endsWith(".csv")) return `pw.datasets.fromCSV(files["${file}"]) reads the spectra`;
@@ -426,15 +432,16 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
 
   /** Why a study is not here, and which file it is. */
   function notHere(name, asked) {
-    const { what, why, multiway, ...study } = STUDIES[name];
+    const { what: rows, why, multiway, ...study } = STUDIES[name];
+    const what = asked === "load" ? rows : (ARRAYS[name]?.what ?? rows);
     const { file, bytes, others = [] } = study;
     const files = [`${file} (${size(bytes)})`, ...others.map((other) => other.file)].join(" with ");
-    const where = `PATworks has it as ${files}, in the folder ${study.folder} of its repository.`;
+    const where = `PATworks has it as ${files}, in the folder ${study.folder} of its repository (${PATWORKS}).`;
     const own = ` Attach your own copy: ${howToRead(name, asked)}.`;
     if (multiway && asked === "load") {
-      return new PatworksError("MULTIWAY", `The ${name} study (${what}) is an array of three dimensions, not a table of spectra, so load() cannot give it. It is not on this page either: ${why}. ${where}${own}`, { id: "patworks:datasets:Multiway", study: name, ...study });
+      return new PatworksError("MULTIWAY", `The ${name} study (${what}) is an array of three dimensions, not a table of spectra, so load() cannot give it. It is not on this page either: ${why}. ${where}${own}`, { id: "patworks:datasets:Multiway", study: name, repository: PATWORKS, ...study });
     }
-    return new PatworksError("STUDY_NOT_HOSTED", `The ${name} study (${what}) is not on this page: ${why}. ${where}${own}`, { study: name, ...study });
+    return new PatworksError("STUDY_NOT_HOSTED", `The ${name} study (${what}) is not on this page: ${why}. ${where}${own}`, { study: name, repository: PATWORKS, ...study });
   }
 
   /** The study that `asked` (load or loadStudy) was given the name of, in any case, as it is written here. One that has a function of its own is refused by that name, as PATworks refuses it. */
@@ -488,11 +495,11 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
       const beer = await datasets.load(name, options);
       const [cal, test] = ["calibration", "test"].map((role) => beer.role(role));
       const spectra = ({ X, rows, cols }) => ({ data: X, shape: [rows, cols] });
-      fields = { X: spectra(cal), y: cal.y, XTest: spectra(test), yTest: test.y, xAxis: beer.axis, xAxisUnits: beer.axisUnit, responseNames: [beer.responseName], responseUnits: [beer.responseUnit] };
+      fields = { X: spectra(cal), y: cal.y, XTest: spectra(test), yTest: test.y, xAxis: beer.axis, xAxisUnits: beer.axisUnit, responseNames: ["original extract"], responseUnits: [beer.responseUnit] };
       about = { ...rest, ...beer.source };
     } else {
       fields = plainOf(await studyOf(name, options, "loadStudy"));
-      about = STUDIES[name];
+      about = { ...STUDIES[name], ...rest };
       if (name === "iris") fields.xAxis = fields.xAxis.map((_, k) => k + 1); // (the file counts the four measures from 0)
     }
     const { what, citation, sourceURL, terms, sha256 } = about;
@@ -556,15 +563,16 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     const { name: called, held } = bytesOf(given, `${asked}("${name}")`);
     const hash = await sha256Hex(held);
     const refuse = (message) => {
-      throw new PatworksError("STUDY_FILE", message, { study: name, file, bytes, sha256, folder, given: { file: called, bytes: held.length, sha256: hash } });
+      throw new PatworksError("STUDY_FILE", message, { study: name, repository: PATWORKS, file, bytes, sha256, folder, given: { file: called, bytes: held.length, sha256: hash } });
     };
     const it = called ?? "The file";
     if (hash === null) refuse(`Whether ${called ?? "the file"} is PATworks' ${file} cannot be checked here, because this page was not opened over https. ${READ_AS_IT_IS}`);
     if (hash !== sha256) {
-      const other = Object.keys(STUDIES).find((one) => STUDIES[one].sha256 === hash);
-      if (other) refuse(`${it} holds the ${other} study; the ${name} study is in ${file}. ${howToRead(other, asked)}.`);
+      const all = { beer: ARRAYS.beer, ...STUDIES };
+      const other = Object.keys(all).find((one) => [all[one], ...(all[one].others ?? [])].some((its) => its.sha256 === hash));
+      if (other) refuse(`${it} belongs to the ${other} study; the ${name} study is in ${file}. ${howToRead(other, asked)}.`);
       if (/^\s*<(!doctype|html)/i.test(new TextDecoder().decode(held.subarray(0, 200)))) refuse(`${it} is a web page and not ${file} itself. On the page of the file at GitHub, take "Download raw file".`);
-      refuse(`${it} is not PATworks' ${file}: it has ${held.length} bytes and the SHA-256 ${hash.slice(0, 12)}..., that file has ${bytes} and ${sha256.slice(0, 12)}... What is known of the study here holds for that file alone, which is in the folder ${folder} of PATworks' repository. ${READ_AS_IT_IS}`);
+      refuse(`${it} is not PATworks' ${file}: it has ${held.length} bytes and the SHA-256 ${hash.slice(0, 12)}..., that file has ${bytes} and ${sha256.slice(0, 12)}... What is known of the study here holds for that file alone, which is in the folder ${folder} of PATworks' repository (${PATWORKS}). ${READ_AS_IT_IS}`);
     }
     return (await variablesOf(it, held)).study;
   }
@@ -606,7 +614,7 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
       axisUnit: "cm^-1",
       responseName: "API",
       responseUnit: "% w/w",
-      samples: [{ name: "HumidityCode", values: controlled.humidity }],
+      samples: [{ name: "SampleID", values: [...ids] }, { name: "HumidityCode", values: controlled.humidity }],
       source: { file: `${spectra}.mat`, sha256: hashes[state], referenceFile: `${references}.mat`, ...GRANULES.source, notes: [...GRANULES.source.notes] },
     });
     return { ambient: dataset(states[0], ambient), controlled: dataset(states[1], controlled), scansPerVial: 3 };
