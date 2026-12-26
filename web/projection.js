@@ -1,8 +1,8 @@
-// Rotated loadings (pw.orthomax(), pw.rotatedPca(), pw.rotatedPredictor()) and
-// sparse PCA (pw.sparsePca()): the steps of a pipeline and the models of their
-// own. patworks.js loads this file with the first call; the engine (rotation.rs
-// and sparse_pca.rs, in the module of the later families) has the arithmetic.
-// No DOM.
+// Rotated loadings (pw.orthomax(), pw.rotatedPca(), pw.rotatedPredictor()),
+// sparse PCA (pw.sparsePca()) and kernel PCA (pw.kernelPca()): the steps of a
+// pipeline and the models of their own. patworks.js loads this file with the
+// first call; the engine (rotation.rs, sparse_pca.rs and kernel_pca.rs, in the
+// module of the later families) has the arithmetic. No DOM.
 
 export function functions({
   FittedClassifier, FittedPca, FittedPipeline, FittedSteps, PatworksError,
@@ -341,6 +341,7 @@ export function functions({
   /** What a value that is no model to turn is, in words. */
   function wordsOf(value) {
     if (value instanceof FittedSparsePca) return "a sparse PCA, whose zeros a rotation would fill";
+    if (value instanceof FittedKernelPca) return "a kernel PCA, which has no loadings";
     if (value instanceof FittedRotatedPredictor) return "a rotated predictor: turn the pipeline it was made from (.base)";
     if (value instanceof FittedSteps) return "fitted preprocessing steps (a PCA among them is not turned there: use pw.rotatedPca() as the step in its place)";
     if (value instanceof FittedPipeline || value?.modelType) return `a fitted pipeline that ends with ${value.modelType === "pls1" ? "pls" : value.modelType}()`;
@@ -388,6 +389,54 @@ export function functions({
   const slowSearch = ({ converged, terminationReason }) =>
     converged ? [] : [terminationReason === "iteration-limit" ? "The search for sparse loadings had not settled at maxIterations and was kept as it was then: raise maxIterations." : 'The "als" search stopped at a step that would have made the fit worse, and kept the loadings before it: compare with algorithm: "deflation".'];
 
+  // ------------------------------------------------------------ kernel PCA
+
+  /** A kernel PCA: `scores` of the calibration rows (rows x components), `eigenvalues`, `explainedVarianceRatio` (of the variance the kernel sees), `kernelScale`, and `dualCoefficients` (rows x components). It has no loadings and no way back to spectra. */
+  class FittedKernelPca {
+    #model;
+    constructor(step, model, dataset) {
+      this.#model = model;
+      const take = reader(model.numbers());
+      const [scale, n, p, k] = take(4);
+      this.steps = [step];
+      this.numComponents = k;
+      this.numSamples = n;
+      this.names = named("kpca", k);
+      const { ids, axis, axisUnit } = placeOf(dataset);
+      this.axis = axis.slice();
+      this.axisUnit = axisUnit;
+      this.trainIds = ids.slice();
+      this.kernelScale = scale;
+      this.mean = take(p);
+      this.scale = take(p);
+      this.eigenvalues = take(k);
+      this.explainedVarianceRatio = take(k);
+      this.scores = take(n * k);
+      this.dualCoefficients = take(n * k);
+    }
+
+    /** The scores of the rows of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
+    async transform(dataset) {
+      if (!this.#model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+      checkDataset(dataset, "transform()");
+      if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+      requireFiniteSpectra(dataset, "transform()");
+      const scores = numbers(call("PREDICT_FAILED", dataset, () => this.#model.transform(dataset.X, dataset.rows)));
+      return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: this.names.slice() };
+    }
+
+    describe() {
+      return { ...this.steps[0] };
+    }
+
+    /** Release the engine's copy of the model. */
+    dispose() {
+      this.#model?.free();
+      this.#model = null;
+    }
+  }
+  const kernelFit = (o, { X, rows, cols }) => engine().KernelPcaModel.fit(X, rows, cols, o.numComponents, o.kernel, o.kernelScale === "auto" ? NaN : o.kernelScale, o.degree, o.offset, o.scale);
+
   return {
     codes,
 
@@ -400,6 +449,12 @@ export function functions({
         const found = JSON.parse(fitted.searchDetails());
         const [, p, k] = fitted.shape();
         return { details: { loadings: numbers(fitted.numbers().subarray(2 * p, 2 * p + p * k)), explainedVarianceRatio: numbers(fitted.ratio()), ...found }, warnings: slowSearch(found) };
+      }),
+      KernelPCA: stepOf(kernelFit, "kpca", (fitted, step) => {
+        const take = reader(fitted.numbers());
+        const [kernelScale, , p] = take(4);
+        take(2 * p);
+        return { details: { kernelScale, eigenvalues: take(step.numComponents), explainedVarianceRatio: take(step.numComponents) } };
       }),
     },
 
@@ -420,7 +475,7 @@ export function functions({
         return { rotated: turnedPredictor(given, factors, rotation, information), rotation, columns, history, information };
       }
       if (unfitted(given)) factorsOf(given, what);
-      if (given instanceof FittedProjection || given instanceof FittedSteps || given?.modelType) {
+      if (given instanceof FittedProjection || given instanceof FittedKernelPca || given instanceof FittedSteps || given?.modelType) {
         throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() turns loadings, a fitted pca() or rotatedPca(), or a fitted pls(), pcr() or plsda() pipeline; got ${wordsOf(given)}.`, "UNSUPPORTED_MODEL");
       }
       const { X, rows, cols } = matrixInput(given, "The loadings of orthomax()");
@@ -448,6 +503,10 @@ export function functions({
 
     async fitSparsePca(step, dataset) {
       return fitAlone("sparsePca()", step, dataset, sparseFit, (model) => new FittedSparsePca(step, model, dataset));
+    },
+
+    async fitKernelPca(step, dataset) {
+      return fitAlone("kernelPca()", step, dataset, kernelFit, (model) => new FittedKernelPca(step, model, dataset));
     },
   };
 }

@@ -160,3 +160,37 @@ for (const part of [0.8, 0.5, 0.25, 0.1]) {
   print(`l1Bound ${l1Bound.toFixed(2)}: ${used.length} of ${cal.cols} wavelengths, ${total(model.explainedVarianceRatio)}; from ${used[0]} to ${used[used.length - 1]} ${cal.axisUnit}`);
 }
 ```
+
+## KernelPCA
+
+- Title: kernel PCA
+- Stage: explore
+- Purpose: PCA for structure that is curved: its components come from how alike the spectra are, not from the wavelengths.
+- Use it when: Samples lie along a bow or in rings in the score plot of PCA, or a model behind PCA leaves a curved residual. The scores can feed a simple model, which then follows the curve: set it beside PCA with the same number of components, in the same cross-validation. A linear kernel gives PCA's own scores.
+- Not when: You want to know which wavelengths matter: there are no loadings, no way back to a spectrum and no Q. A new sample unlike all calibration samples gets scores near one point under "rbf", in the midst of the others, and nothing warns: keep T² and Q of a PCA beside it. The shares are of the variation that the kernel sees, so they do not compare with PCA's. The calibration spectra stay in the model.
+- Also called: kpca, nonlinear PCA, kernel principal components, rbf, gaussian kernel, kernel trick, curved
+- Needs: response
+- Compare with: PCA, KernelPLS, LSSVM, RotatedPCA
+- Evidence: projection_patworks.json#kernel; projection_reference.json#kernel
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components that are kept. There can be more than wavelengths, but fewer than samples | | 2 to look; more before a model |
+| kernel | "rbf": alike when near. "polynomial": also products of wavelengths. "linear": PCA | | "rbf" |
+| kernelScale | For "rbf" the distance over which spectra count as alike; "auto" is the median distance of two calibration spectra over the square root of 2. For "polynomial" the size of a spectrum that counts as 1; "auto" is their usual size. Small rbf width: every sample stands alone. Large: close to PCA | units of the spectra | "auto", then half and twice it |
+| degree (only with kernel: "polynomial") | Highest power | | 2 |
+| offset (only with kernel: "polynomial") | How much the lower powers count; 0 leaves them out | | 1 |
+| scale | Divides every variable by its spread first. For variables of different kinds; in spectra it raises noise | | false for spectra |
+
+<!-- expect: \d+ components?: RMSECV .+ with PCA, .+ with kernel PCA -->
+```js
+// Up to 4 components after SNV, then a linear model of them: straight ones (PCA) against curved ones, in the same folds.
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), cal, folds);
+const training = cal.rows - Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length)); // the smallest training set
+const most = Math.min(4, cal.cols, training - 1);
+const errorOf = async (step) => (await pw.crossValidate(pw.pipeline(pw.snv(), step, pw.mlr()), cal, folds)).rmse;
+for (let numComponents = 1; numComponents <= most; numComponents++) {
+  const [plain, curved] = [await errorOf(pw.pca({ numComponents })), await errorOf(pw.kernelPca({ numComponents }))];
+  print(`${numComponents} component${numComponents > 1 ? "s" : ""}: RMSECV ${plain.toPrecision(3)} with PCA, ${curved.toPrecision(3)} with kernel PCA`);
+}
+```

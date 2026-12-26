@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Rotated loadings and models (pw.orthomax(), pw.rotatedPca(),
-// pw.rotatedPredictor()) and sparse PCA (pw.sparsePca()) through the public API:
-// rotation.rs and sparse_pca.rs in the engine's third module, web/projection.js.
+// pw.rotatedPredictor()), sparse PCA (pw.sparsePca()) and kernel PCA
+// (pw.kernelPca()) through the public API: rotation.rs, sparse_pca.rs and
+// kernel_pca.rs in the engine's third module, web/projection.js.
 //
 //   node tools/check_projection.mjs
 //
@@ -350,5 +351,58 @@ console.log("\nsparsePca: what is said, and what is refused\n");
   check("(a rotated PCA is not a sparse one)", rotated.constructor !== model.constructor);
 }
 
+// ---------------------------------------------------------------- kernel PCA
 
-finish("Rotations and sparse PCA: all checks passed.");
+console.log("\nkernelPca: PATworks' own tests\n");
+{
+  const { linearData, linear, rbf, refused } = upstream.kernel;
+  const [data, fresh] = [datasetOf(linearData.X), datasetOf(linearData.Xnew)];
+  const size = (a) => list(a).map(Math.abs);
+  const pca = await pw.pca({ numComponents: 3 }).fit(data);
+  const model = await pw.kernelPca(linear.options).fit(data);
+  within("a linear kernel gives PCA's scores of new rows, up to signs", apart(size((await model.transform(fresh)).scores), size((await pca.transform(fresh)).scores)), linear.limits.scores);
+  within("... and of the calibration rows", apart(size(model.scores), size(pca.scores)), linear.limits.scores);
+  within("... its eigenvalues are PCA's variances x (n - 1)", Math.max(...model.eigenvalues.map((v, i) => Math.abs(v / (data.rows - 1) / pca.explainedVariance[i] - 1))), linear.limits.variance);
+  const curved = await pw.kernelPca(rbf.options).fit(data);
+  within("rbf: transform() of the calibration rows gives their scores", apart((await curved.transform(data)).scores, curved.scores), rbf.limits.scores);
+  check("rbf: the eigenvalues fall", curved.eigenvalues.every((v, i, all) => i === 0 || v <= all[i - 1]));
+  const said = await refusal(() => pw.kernelPca(refused.options).fit(data));
+  check(`50 components of 30 rows are refused: ${refused.error}`, said.startsWith(`COMPONENTS_UNAVAILABLE ${refused.error}`), said);
+}
+
+console.log("\nkernelPca: scikit-learn on beer\n");
+for (const c of reference.kernel) {
+  const model = await pw.kernelPca(c.options).fit(cal);
+  const name = `${c.options.kernel}${c.options.scale ? ", scaled" : ""}`;
+  if (c.width) within(`${name}: the width of the kernel`, Math.abs(model.kernelScale / c.width - 1), 1e-10);
+  within(`${name}: eigenvalues and shares`, Math.max(share(model.eigenvalues, c.eigenvalues), share(model.explainedVarianceRatio, c.ratio)), 1e-8);
+  within(`${name}: scores, and those of the test samples`, Math.max(share(model.scores.slice(0, c.scores.flat().length), c.scores.flat()), share((await model.transform(test)).scores, c.of.flat())), 1e-8);
+}
+
+await step("KernelPCA", pw.kernelPca, { data: cal, settings: [{ numComponents: 2 }, { numComponents: 4, kernel: "polynomial", degree: 3 }, { numComponents: 3, kernelScale: 2, scale: true }], steps: () => [pw.snv()], before: pw.mlr() });
+await called("kernelPca().fit()", (d) => pw.kernelPca({ numComponents: 2 }).fit(d), { data: cal, keeps: true });
+
+console.log("\nkernelPca: what is refused\n");
+{
+  const model = await pw.kernelPca({ numComponents: 2 }).fit(cal);
+  const [said] = (await pw.fitSteps([pw.kernelPca({ numComponents: 2 })], cal)).stepDetails;
+  check("stepDetails has the width and the eigenvalues", said.kernelScale === model.kernelScale && said.eigenvalues.join() === model.eigenvalues.join(), JSON.stringify(said));
+  for (const [what, run, start] of [
+    ["a width of 0", () => pw.kernelPca({ kernelScale: 0 }), "INVALID_OPTION patworks:decomposition:KernelScale"],
+    ["a width in words", () => pw.kernelPca({ kernelScale: "wide" }), "INVALID_OPTION patworks:decomposition:KernelScale"],
+    ["another kernel", () => pw.kernelPca({ kernel: "sigmoid" }), "INVALID_OPTION"],
+    ["half a degree", () => pw.kernelPca({ degree: 1.5 }), "INVALID_OPTION"],
+    ["an offset below 0", () => pw.kernelPca({ offset: -1 }), "INVALID_OPTION"],
+    ["one sample", () => pw.kernelPca().fit(cal.take([0])), "TOO_FEW_ROWS patworks:decomposition:TooFewSamples"],
+    ["a kernel beyond the largest number", () => pw.kernelPca({ kernel: "polynomial", kernelScale: 1e-9, degree: 300 }).fit(cal), "FIT_FAILED MATLAB:eig:matrixWithNaNInf"],
+    ["a rotation of it", () => pw.orthomax(model), "UNSUPPORTED_MODEL patworks:decomposition:RotationModel"],
+    ["other wavelengths", () => model.transform(cal.window(1200, 1400)), "AXIS_MISMATCH"],
+  ]) {
+    const said = await refusal(run);
+    check(`${what} is refused: ${start}`, said.startsWith(start), said);
+  }
+  model.dispose();
+  check("dispose() ends it", (await refusal(() => model.transform(cal))).startsWith("STALE_HANDLE"));
+}
+
+finish("Rotations, sparse and kernel PCA: all checks passed.");

@@ -169,6 +169,7 @@ export const STEPS = {
   // ---- projection
   RotatedPCA: { ...laterStep, output: "features", axis: "gone" },
   SparsePCA: { ...laterStep, output: "features", axis: "gone" },
+  KernelPCA: { ...laterStep, output: "features", axis: "gone" },
   // ---- maps
   // ---- multiway
   // ---- imaging

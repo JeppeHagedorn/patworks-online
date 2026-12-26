@@ -21205,7 +21205,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- svm
 
 // ---- projection
-const projectionPart = familyPart("Rotated and sparse PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
+const projectionPart = familyPart("Rotated, sparse and kernel PCA", () => import("./projection.js"), () => ({ FittedClassifier, FittedPca, FittedPipeline, FittedSteps, layoutOf, matrixInput, modelInput, readContributions, rotationRules, sameAxis, wave7Options, withExtrasModel }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {
@@ -21277,6 +21277,24 @@ export const sparsePca = orAlone(later(projectionPart, "sparsePca()", "SparsePCA
   tolerance: [1e-8, number({ positive: true })],
   maxIterations: [1000, whole(1)],
 }), "fitSparsePca");
+/**
+ * Kernel PCA (patworks.decomposition.KernelPCA; Schoelkopf, Smola and Mueller
+ * 1998): components of curved structure, from how alike the spectra are.
+ * `kernel` "rbf", "polynomial" (`degree` 2, `offset` 1) or "linear" (PCA's
+ * scores); `kernelScale` "auto" (from the spectra) or its width;
+ * `scale`. A step, and with fit(dataset) a model.
+ */
+export const kernelPca = orAlone(later(projectionPart, "kernelPca()", "KernelPCA", {
+  numComponents: [2, whole(1)],
+  kernel: ["rbf", choice("rbf", "polynomial", "linear")],
+  kernelScale: ["auto", (f, name, value) => {
+    if (/^auto$/i.test(value)) return "auto";
+    if (!(Number.isFinite(value) && value > 0)) throw regressorFailure("patworks:decomposition:KernelScale", `${name} of ${f} must be "auto" or a positive number; got ${shown(value)}.`);
+  }],
+  degree: [2, whole(1)],
+  offset: [1, number({ nonNegative: true })],
+  scale: [false, yesNo],
+}), "fitKernelPca");
 
 // ---- maps
 
