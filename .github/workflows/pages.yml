@@ -203,6 +203,8 @@ jobs:
       # ---- impute
       # ---- svm
       # ---- projection
+      - name: Rotated loadings against PATworks' tests and independent NumPy versions
+        run: node tools/check_projection.mjs
       # ---- maps
       # ---- multiway
       # ---- imaging

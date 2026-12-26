@@ -1,0 +1,4 @@
+{
+ "varimax": ["orthomax"],
+ "rotate loadings": ["orthomax"]
+}

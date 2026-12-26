@@ -1,0 +1,42 @@
+# Rotated, sparse and kernel PCA
+
+## orthomax
+
+- Title: varimax rotation of loadings
+- Stage: explore
+- Purpose: Turns the components of a model so that each has large loadings at few wavelengths and small ones elsewhere.
+- Use it when: You want to name components. PCA mixes the bands of several constituents into one loading, because it looks for the largest variation; a rotation deals the same variation out so that each component keeps to its own region. Nothing is lost: the components together describe the spectra as before.
+- Not when: You want the spectra of the constituents: the turned loadings are still at right angles to one another, with negative parts; MCR looks for spectra. The first component no longer holds the most. Another number of components gives other loadings, so choose it first, and leave the noisy ones out. The methods differ only where loadings differ in length: a PCA's do not, and all four give the same.
+- Also called: varimax, quartimax, equamax, parsimax, factor rotation, rotate loadings, simple structure, interpretable loadings, turn factors, kaiser
+- Needs: nothing
+- Compare with: PCA, MCR
+- Evidence: projection_patworks.json#rotations[two factors under quartimax reach the best of all angles]; projection_reference.json#rotations
+
+| Option | What it does | Unit | Default | Start with |
+| --- | --- | --- | --- | --- |
+| method | What counts as simple. "varimax": every component large at few wavelengths. "quartimax": every wavelength on few components, so that one may gather nearly all. "equamax" and "parsimax" lie further to the other side, and even the components out | | "varimax" | "varimax" |
+| gamma | The weight behind the method, in its place: 0 is quartimax, 1 varimax, larger evens out more | | none | leave it out |
+| normalize | Looks at every wavelength as if all components together explained it equally well. Wavelengths that hold only noise then count as much as the bands | | false | false for spectra |
+| tolerance | The search ends when a round over all pairs of components adds less than this share to the criterion | | 0.000001 | 0.000001 |
+| maxIterations | Most rounds; the result says whether it ended before (information.converged) | rounds | 1000 | 1000 |
+
+<!-- expect: component 1: 80 % of its loading lies at \d+ of \d+ wavelengths, after the rotation at \d+ -->
+<!-- expect: together they hold \d+\.\d\d % of the variation, before and after -->
+```js
+// After SNV: up to 3 components, and at how many wavelengths 80 % of each loading lies, before and after the rotation.
+const spectra = pw.preprocess(cal, [pw.snv()]);
+const all = await pw.pca({ numComponents: Math.min(3, cal.rows - 1, cal.cols) }).fit(spectra);
+const k = all.explainedVariance.filter((v) => v > 1e-12 * all.explainedVariance[0]).length; // those that vary at all
+const pca = await pw.pca({ numComponents: k }).fit(spectra);
+const { rotated, rotation } = await pw.orthomax({ X: pca.loadings, rows: cal.cols }, { method: "varimax" });
+const wavelengths = (loadings, component) => {
+  const squares = Array.from({ length: cal.cols }, (_, j) => loadings[j * k + component] ** 2).sort((a, b) => b - a);
+  let [sum, count] = [0, 0];
+  while (sum < 0.8 && count < cal.cols) sum += squares[count++]; // (a loading has length 1)
+  return count;
+};
+for (let c = 0; c < k; c++) print(`component ${c + 1}: 80 % of its loading lies at ${wavelengths(pca.loadings, c)} of ${cal.cols} wavelengths, after the rotation at ${wavelengths(rotated, c)}`);
+const held = (component) => pca.explainedVarianceRatio.reduce((sum, share, a) => sum + share * rotation[a * k + component] ** 2, 0);
+const shares = Array.from({ length: k }, (_, c) => held(c));
+print(`together they hold ${(100 * shares.reduce((a, b) => a + b)).toFixed(2)} % of the variation, before and after; the turned ones ${shares.map((v) => (100 * v).toFixed(1)).join(" + ")} %`);
+```

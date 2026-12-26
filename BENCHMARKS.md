@@ -300,8 +300,8 @@ users 74 kB but cost another copy of the shared code (about 300 kB), so
 monitoring stayed in the extras module.
 
 On 2026-12-26 (gzip -9), with the module of the families from wave 12 on. It
-holds one family, the predictor envelope, and little shared code, as only what
-its bindings call is linked. The start and extras modules have the code they
+held one family then, the predictor envelope, and little shared code, as only
+what its bindings call is linked. The start and extras modules have the code they
 had before it (the extras 8 bytes more, of alignment):
 
 | Module | raw | gzip | bindings (JS) | bindings gzip |
@@ -309,6 +309,7 @@ had before it (the extras 8 bytes more, of alignment):
 | start | 689,053 | 256,504 | 114,022 | 11,589 |
 | extras | 2,938,871 | 1,023,849 | 606,972 | 52,817 |
 | later families | 105,941 | 42,435 | 12,083 | 2,672 |
+| later families with rotated, sparse and kernel PCA | 229,443 | 89,051 | 41,509 | 5,022 |
 
 First results in fresh Chromium (gzip, 40 ms round trip, no offline copy
 yet; medians of 4 interleaved loads; ms), measured on 2026-12-17 with the

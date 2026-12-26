@@ -105,6 +105,7 @@ const ASSETS = [
   // ---- impute
   // ---- svm
   // ---- projection
+  "projection.js",
   // ---- maps
   // ---- multiway
   // ---- imaging

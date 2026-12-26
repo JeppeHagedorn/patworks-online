@@ -222,6 +222,9 @@ pub mod predictor_envelope;
 // ---- svm
 
 // ---- projection
+pub mod kernel_pca;
+pub mod rotation;
+pub mod sparse_pca;
 
 // ---- maps
 

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 156 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 156 ported, 55 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -114,7 +114,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `ConvAutoencoder` | excluded | low | unsuitable | needs far more spectra than a typical calibration has (PATworks' own help asks for hundreds of spectra or more, and recommends PCA for tens of them). It could be ported: PATworks trains it with its own MATLAB code (`+internal/+nn`), and the Deep Learning Toolbox is only an optional faster backend |
 | `KernelPCA` | planned, wave 14 | low | moderate | package A16. An eigenproblem of the n × n kernel matrix, no random numbers |
 | `MCR` | ported | high | moderate | `pw.mcr`: masks, closure, known and initial spectra, MATLAB-stream random starts, history, predict, score; no NJobs (one thread) or Execution records |
-| `orthomax` | planned, wave 14 | low | easy | package A16. Plane rotations of the loadings, no random numbers |
+| `orthomax` | partly ported | low | easy | `pw.orthomax()` for a matrix of loadings: Method (varimax, quartimax, equamax, parsimax), Gamma, Normalize, Tolerance, MaxIterations, with the rotation, the history of the criterion and why the search ended. Columns of equal length (every rotation of a PCA's loadings) keep their order here, where PATworks' sort goes by the last bits of the lengths; StopReason and Redistribution of its information are left out (the first repeats TerminationReason, the second is third_party/NOTICE.md). Missing: fitted models (PCA, and PLS, PCR and PLS-DA) |
 | `RobustPCA` | planned, wave 12 | medium | hard | package A9. Its search starts from random subsets on `mt19937ar`, so another seed can keep other samples; with Alpha = 1 nothing is trimmed and it equals classical PCA |
 | `RotatedPCA` | planned, wave 14 | low | easy | package A16. A PCA whose loadings `orthomax` rotates, no random numbers |
 | `RotatedPredictor` | planned, wave 14 | low | easy | package A16. Rotates the latent variables of a fitted PLS, PCR or PLS-DA model; its predictions do not change |

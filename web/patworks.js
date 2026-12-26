@@ -21205,6 +21205,28 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- svm
 
 // ---- projection
+const projectionPart = familyPart("Rotated loadings", () => import("./projection.js"), () => ({ matrixInput, rotationRules, wave7Options }));
+const rotationRules = {
+  method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
+  gamma: [null, (f, name, value) => {
+    if (value !== null && !(typeof value === "number" && Number.isFinite(value) && value >= 0)) throw regressorFailure("patworks:decomposition:OrthomaxGamma", `gamma of ${f} must be a finite number of at least 0, or null for the method's own; got ${shown(value)}.`);
+  }],
+  normalize: [false, yesNo],
+  tolerance: [1e-6, number({ positive: true })],
+  maxIterations: [1000, whole(1)],
+};
+/**
+ * Turn components so that each is large on few variables
+ * (patworks.decomposition.orthomax): `method` "varimax", "quartimax",
+ * "equamax" or "parsimax", or its weight `gamma`; `normalize` (false) looks at
+ * every variable at the same length. Of loadings (variables x components,
+ * { X, rows } or rows).
+ * Returns { rotated (the loadings), rotation (both row-major),
+ * columns, history (the criterion after each round), information }.
+ */
+export async function orthomax(...args) {
+  return viaPart(projectionPart, "orthomax", args, false);
+}
 
 // ---- maps
 
