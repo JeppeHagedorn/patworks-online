@@ -14,7 +14,7 @@
 // What the page shows of the columns afterwards comes from here too (columnsOf).
 
 import { columnsToChoose, freeName, isMissing, nameAndUnit, sampleColumns } from "./csv.js";
-import { baseKeyOf, hexOf, sha256Sync } from "./log-entries.js";
+import { baseKeyOf, fileKeyOf, hexOf, sha256Sync } from "./log-entries.js";
 import { entryLabel, entryText, isMissing as isNone } from "./sample-table.js";
 
 /** More columns beside the spectra than this are refused, as before there was this list. */
@@ -437,6 +437,13 @@ function opened(host, columns, choice, options, dataset, guard) {
   };
 }
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+/** The columns that a study of a file was read with, in words ("" where the file does not tell): `key`, that of the study; `text`, the file, or its `table`. */
+export function columnsOfStudy(key, text, table) {
+  const [file, base] = [fileKeyOf(key), baseKeyOf(key)];
+  const { columns } = columnsToChoose(text, table);
+  const choice = base === file ? plainOf(file, columns) : pairOf(file, columns, base);
+  return choice ? asWords(choice) : "";
+}
 const asWords = ({ response, classes }) => listed([...(response !== null ? [`${quoted(response)} as the reference values`] : []), ...(classes !== null ? [`${quoted(classes)} as the classes`] : [])]);
 
 // ---------------------------------------------------------------- the columns in the page

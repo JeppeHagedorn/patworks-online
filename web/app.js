@@ -6524,7 +6524,7 @@ async function openSpectra(file, sink = null, again = null) {
   }
   if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   await released();
-  const clash = splitClash(dataset, answer.key ?? key);
+  const clash = await splitClash(dataset, answer.key ?? key, { text });
   if (clash) {
     status.textContent = `${file.name} was not opened: ${clash}`;
     return;
@@ -6551,7 +6551,7 @@ async function openSpectra(file, sink = null, again = null) {
     batches: batchesOf(dataset),
     ...answer.info,
     ...(gaps ? { gaps } : {}),
-    ...(countSideColumns(text) > 1 ? { chooseAgain: () => openSpectra({ name: file.name }, null, { text, note, digest }) } : {}),
+    ...(countSideColumns(text) > 1 ? { side: { text }, chooseAgain: () => openSpectra({ name: file.name }, null, { text, note, digest }) } : {}),
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
@@ -6925,7 +6925,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
   }
   await released();
-  const clash = splitClash(dataset, answer.key ?? key);
+  const clash = await splitClash(dataset, answer.key ?? key, { text: files[plan.table], table: true });
   if (clash) return refuseSet(clash);
   answer.keep?.();
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
@@ -6953,7 +6953,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     ...answer.info,
     ...(gaps ? { gaps } : {}),
     plan,
-    ...(countSideColumns(files[plan.table], true) > 1 ? { chooseAgain: () => openSpectraSet(list, kinds, heads, null, { digest, windows1252, read: new Map(Object.entries(files).map(([name, value]) => [name, { value }])) }) } : {}),
+    ...(countSideColumns(files[plan.table], true) > 1 ? { side: { text: files[plan.table], table: true }, chooseAgain: () => openSpectraSet(list, kinds, heads, null, { digest, windows1252, read: new Map(Object.entries(files).map(([name, value]) => [name, { value }])) }) } : {}),
   });
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const tests = dataset.rows - calibration;
@@ -7329,24 +7329,38 @@ const testIdsOf = (file) => [...splitBase().study.test.ids, ...study.test.ids, .
 /**
  * A file (`base`; `resumed`: with its own split) while a split of it hides its test set with other columns chosen: the study with
  * that split. null: it opens as it is, as it hides those samples too, or has a blind state of its own (so it showed them before).
- * { why }: no one split hides all that is hidden.
+ * { clash: true }: no one split hides all that is hidden. `by`: the studies, with other columns, that hide what this one would not.
  */
 function heldSplit(base, resumed = activeSplitStudy(base)) {
   if (base.info.split) return null;
   const own = resumed ?? base;
   const within = (ids, all) => ((all = new Set(all)), ids.every((id) => all.has(id)));
   // (Not in use: one that waits, as the file's own test set is hidden there, or that does not fit the file.)
-  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key }) => hiddenNow(key)).map(({ entry }) => entry).filter(({ split }) => splitStudy(base, split));
+  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key, entry }) => hiddenNow(key) && splitStudy(base, entry.split));
   const { ids } = own.study.test;
-  if (splits.every(({ split }) => within(split.testIds, ids)) || (ids.length && resolveBlind(own.info.key, readRecord(own.info.key), studyRecords.get(own.info.key)).blind)) return null;
-  const entry = splits.find(({ split }) => splits.every((other) => within(other.split.testIds, split.testIds)));
-  if (entry && !fileRecordHidden(base.info.key)) return splitStudy(base, entry.split, entry);
-  return { why: "with other columns chosen, different test samples of this file are hidden, and these columns would show some of them. With those columns, lock and show the test results first. Nothing changed." };
+  const by = splits.filter(({ entry }) => !within(entry.split.testIds, ids)).map(({ key }) => key);
+  if (!by.length || (ids.length && resolveBlind(own.info.key, readRecord(own.info.key), studyRecords.get(own.info.key)).blind)) return null;
+  const { entry } = splits.find(({ entry: { split } }) => splits.every((other) => within(other.entry.split.testIds, split.testIds))) ?? {};
+  if (entry && !fileRecordHidden(base.info.key)) return { ...splitStudy(base, entry.split, entry), by };
+  return { clash: true, by: [...otherReadings(base.info.key).filter(hiddenNow), ...splits.map(({ key }) => key)] };
+}
+/** The columns that these studies of a file (`side`: { text, table }, where its columns stand) were read with: 'with "Protein (%)" as the reference values'. */
+async function readWith(keys, side) {
+  const names = await import("./columns-card.js").then(({ columnsOfStudy }) => keys.map((key) => columnsOfStudy(key, side.text, side.table))).catch(() => [""]);
+  return [...new Set(names)].sort().map((name) => `with ${name || "other columns"}`).join(", and ");
 }
 /** Why a file read so cannot be opened, or "". */
-const splitClash = (dataset, key) => heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } })?.why ?? "";
+async function splitClash(dataset, key, side) {
+  const held = heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } });
+  return held?.clash ? `different test samples of this file are hidden ${await readWith(held.by, side)}, and no one split hides them all. With those columns, lock and show the test results first. Nothing changed.` : "";
+}
 const openedSplit = () => (info().split?.held ? " A split chosen in this page for this file hides its test results with other columns, so it is in use here too." : "");
-const SPLIT_HELD = "the same split hides its test results with other columns of this file, and other test samples would show them here. With those columns, lock and show the test results first. Nothing changed.";
+/** Why the split in use cannot be given up: for another one, or for the file's roles (`restoring`). `by`: as heldSplit() gives them. */
+const splitHeld = async (by, restoring) =>
+  `a split of this file hides its test results ${await readWith(by, info().side)}, ` +
+  (restoring
+    ? "and until they are shown there the file opens with that split, whatever its columns, not with its own roles. With those columns, lock and show the test results first. Nothing changed."
+    : "so no other split can replace it while they are hidden here too. Lock and show the test results first, with those columns or with these. Nothing changed.");
 /**
  * Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record; and
  * unless it was locked here, also while it is with other columns chosen: it opens hidden then (switchStudy).
@@ -7580,7 +7594,8 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   }
   // The file's own test set is blind: a split would show the references of its test rows (as calibration rows at once). Refused until they are locked and shown, or blind mode is off, which the file's own log records.
   if (fileTest.length && recordHidden(base.info.key)) return splitRefusal(FILE_BLIND);
-  if (hasTest() && testHidden() && heldSplit(base, target)) return splitRefusal(`Not applied: ${SPLIT_HELD}`);
+  const held = hasTest() && testHidden() && heldSplit(base, target);
+  if (held) return splitRefusal(`Not applied: ${await splitHeld(held.by)}`);
   if (!splitInUseHere()) return splitRefusal(`Not applied: ${SPLIT_STALE}`); // (asked again in the lock)
   const calibration = new Set(target.study.cal.ids);
   const carried = state.excluded.filter((entry) => calibration.has(entry.id));
@@ -7691,7 +7706,8 @@ async function restoreFileRoles({ reason = "", confirmSeen = false, said = null 
   const waits = splitWaits(!result && computing);
   if (waits) return splitRefusal(`Not restored: ${waits}; try again in a moment. Nothing changed.`);
   if (!splitInUseHere()) return splitRefusal(`Not restored: ${SPLIT_STALE}`);
-  if (heldSplit(from.split.base, null)) return splitRefusal(`Not restored: ${SPLIT_HELD}`);
+  const held = heldSplit(from.split.base, null);
+  if (held) return splitRefusal(`Not restored: ${await splitHeld(held.by, true)}`);
   // Leaving a split is always a change after one: logged as seen only when results were seen.
   const seen = familySeen();
   if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);

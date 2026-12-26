@@ -818,7 +818,8 @@ file opens with that split, and its curation log says "split applied" with the
 reason "hidden with other columns of the file". Until it is locked with every
 choice of columns that it is hidden with, the split cannot be given up for test
 samples that would show it. Where two choices of columns hide different test
-samples, the file does not open with a third, and the page says what to do.
+samples, the file does not open with a third. The page then names the choices
+of columns that hide the results, and says what to do.
 A lock shows the results of the columns on screen only. A script run meanwhile
 is logged for all of them, as it can read the whole file, and the Monitoring
 view keeps the references of such a file hidden.
