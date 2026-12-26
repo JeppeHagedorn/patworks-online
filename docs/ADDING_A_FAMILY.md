@@ -23,6 +23,7 @@ Since wave 12 every new family has files of its own: its engine code is in the t
 
   The options are `name: [default, check, "PATworks' name" where camelCase does not give it]`; the checks are `whole(least)`, `number({ positive, nonNegative, below })`, `choice("a", "b")`, `yesNo` or `(f, name, value) => value`. A last argument `(o) => o` judges options together. A default is a value that JSON can hold (`null`, not `Infinity`): recipes are JSON.
 - A function that is no model or step: `export async function tsne(...args) { return viaPart(mapsPart, "tsne", args, false); }`; `functions()` returns `tsne`. `false`: without the extras module. A function that waits before it has read its data takes `stable(dataset)` first.
+- Two classes of one name (`RandomForest` of `regression` and of `classification`) need two names here, as op and as function, and their rows of `docs/PORTING.md` say which: compare `knn()` and `knnRegression()`.
 - What a part file takes from `patworks.js` is in `familyNeeds()`; what only yours needs, name in a third argument of `familyPart`: `() => ({ applySteps })`.
 - `web/contract.js`, twice: a step under STEPS (`RobustPCA: { ...laterStep, output: "features", axis: "gone" }`; the fields are explained above the table: learns `"none"`, `"x"` or `"y"`, output, axis, rows), a model under MODELS (`PredictorEnvelope: laterRegressor` or `laterClassifier`). `learns` decides about leaks: say less than the truth and a fold is fitted on its own test rows.
 - `node tools/new_protocol.mjs web/<family>.js`: the offline list.
@@ -51,7 +52,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
     tools/build.sh                              # commit web/pkg with it; the start and extras modules must keep their size
     node tools/check_<family>.mjs
     node tools/check_families.mjs               # the hooks and the marks
-    node tools/check_contract.mjs --write       # two minutes; only rows of your models may be new: look at what it prints
+    node tools/check_contract.mjs               # two minutes; a new model or step changes no cell of its table (your check tries it)
     node tools/build_library.mjs && node tools/check_library.mjs <Name>
     node tools/check_porting.mjs; node tools/check_offline.mjs; node tools/check_split.mjs; node tools/check_held_arguments.mjs
 
