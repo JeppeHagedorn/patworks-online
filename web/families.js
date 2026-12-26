@@ -34,6 +34,13 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
    */
   const asSeen = (dataset, X, axis, { y = null, classes = null } = {}) => new Dataset({ ...dataset, X, axis, y: y ?? new Float64Array(dataset.ids.length).fill(NaN), classes });
 
+  /** Refuse what a model of a family gives for the rows of `dataset` unless it is one value a row, each of them `right`. */
+  function requirePredicted(op, values, dataset, right) {
+    if (values.length !== dataset.rows) throw new PatworksError("ENGINE_FAILED", `${op} gave ${values.length} predictions for ${dataset.rows} rows.`);
+    const bad = values.findIndex((v) => !right(v));
+    if (bad >= 0) throw new PatworksError("NON_FINITE_OUTPUT", `${op} gave no prediction that can be used for ${dataset.ids[bad]}: ${values[bad]}.`, { ids: [dataset.ids[bad]] });
+  }
+
   /**
    * What `give` makes of `data` in a step of a family: refused where a step of
    * the engine is too, for a value that is no finite number (with the sample),
@@ -238,6 +245,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
         throw regressorError(error, "PREDICT_FAILED", dataset, LATER[this.modelType].part.now.codes);
       }
       const { labels, ...more } = result;
+      requirePredicted(this.modelType, labels, dataset, (k) => Number.isInteger(k) && k < this.classes.length); // (below 0: no class)
       return new ClassPredictions({ ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType, labels: Array.from(labels, (k) => (k < 0 ? null : this.classes[k])), ...more });
     }
 
@@ -246,5 +254,5 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     }
   }
 
-  return { FittedLaterClassifier, fitChain };
+  return { FittedLaterClassifier, fitChain, requirePredicted };
 }

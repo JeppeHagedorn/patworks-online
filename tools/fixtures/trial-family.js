@@ -27,6 +27,7 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
       });
       this.farthest = step.farthest;
       this.least = step.least;
+      this.gives = step.gives;
       this.penalties = step.penalties ?? names.map(() => 1);
       this.rows = dataset.rows;
       NearestMean.alive++;
@@ -42,7 +43,8 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
         const k = own.indexOf(Math.min(...own));
         return own[k] <= this.farthest ? k : -1;
       });
-      return JSON.stringify({ labels, distances: Array.from(distances) });
+      if (this.gives === "gap") labels[rows - 1] = this.means.length; // (a class there is not)
+      return JSON.stringify({ labels: this.gives === "short" ? labels.slice(1) : labels, distances: Array.from(distances) });
     }
     free() {
       NearestMean.alive--;
@@ -136,13 +138,14 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
       },
     },
     models: {
-      /** The mean of the reference values for every row; fewer rows than `least` are refused as the engine would. */
+      /** The mean of the reference values for every row; fewer rows than `least` are refused as the engine would, and `gives` says what is wrong with the predictions. */
       TrialMean: {
-        fit: ({ least }, { y }) => ({
+        fit: ({ least, gives }, { y }) => ({
           details: () => JSON.stringify({ mean: y.reduce((sum, v) => sum + v, 0) / y.length }),
           predict(X, rows) {
             if (rows < least) throw new Error("Too few rows here. (patworks:trial:TooFew)");
-            return new Float64Array(rows).fill(y.reduce((sum, v) => sum + v, 0) / y.length);
+            const values = new Float64Array(rows).fill(y.reduce((sum, v) => sum + v, 0) / y.length);
+            return gives === "gap" ? values.fill(NaN, rows - 1) : gives === "short" ? values.slice(1) : values;
           },
           free() {},
         }),

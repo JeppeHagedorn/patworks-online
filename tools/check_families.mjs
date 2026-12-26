@@ -47,8 +47,8 @@ seed("patworks.js", "// ---- maps", [
   'export const trialCenter = later(trialPart, "trialCenter()", "TrialCenter", {});',
   'export const trialSubset = later(trialPart, "trialSubset()", "TrialSubset", { every: [2, whole(1), "Every"] });',
   'export const trialHalves = later(trialPart, "trialHalves()", "TrialHalves", {});',
-  'export const trialNearestMean = later(trialPart, "trialNearestMean()", "TrialNearestMean", { farthest: [1e6, number({ positive: true })], penalties: [null], least: [1, whole(1)] });',
-  'export const trialMean = later(trialPart, "trialMean()", "TrialMean", { least: [1, whole(1)] });',
+  'export const trialNearestMean = later(trialPart, "trialNearestMean()", "TrialNearestMean", { farthest: [1e6, number({ positive: true })], penalties: [null], least: [1, whole(1)], gives: ["all", choice("all", "gap", "short")] });',
+  'export const trialMean = later(trialPart, "trialMean()", "TrialMean", { least: [1, whole(1)], gives: ["all", choice("all", "gap", "short")] });',
   'export const trialTop = later(trialPart, "trialTop()", "TrialTop", { top: [10, whole(1)] });',
   'export const trialTopUnsaid = later(trialPart, "trialTopUnsaid()", "TrialTopUnsaid", { top: [10, whole(1)] });',
   'export const trialLift = later(trialPart, "trialLift()", "TrialLift", { column: ["temperature"] });',
@@ -258,11 +258,22 @@ console.log("\nA step that fails with new rows\n");
   const models = [];
   for (const last of few) models.push(await refusal(async () => (await pw.pipeline(last).fit(data)).predict(one)));
   check("an error of the family's engine in predict() of its regressor or classifier has its code and id too", models.every((said) => faults.few.test(said)), models.join(" / "));
+  const unusable = [];
+  for (const made of [pw.trialMean, pw.trialNearestMean]) {
+    for (const [gives, wanted] of [["gap", /^NON_FINITE_OUTPUT: Trial\w+ gave no prediction that can be used for (\w+): /], ["short", /^ENGINE_FAILED: Trial\w+ gave \d+ predictions for \d+ rows\./]]) {
+      const template = pw.pipeline(made({ gives }));
+      const said = [await refusal(async () => (await template.fit(data)).predict(one)), (await refusal(() => pw.crossValidate(template, data, fold))).replace(/^(\S+: ).*?: (?=Trial)/, "$1")];
+      if (!said.every((text) => wanted.test(text)) || (gives === "gap" && wanted.exec(said[0])[1] !== one.ids[2])) unusable.push(...said);
+    }
+  }
+  check("a prediction that is no number or no class, or one too few, is refused, also in crossValidate(), and the sample is named", !unusable.length, unusable.join("\n         "));
   check("the sample is named", JSON.stringify(named) === JSON.stringify([one.ids[2]]), JSON.stringify(named));
 }
 
 console.log("\nWritten as a plain object\n");
 {
+  const nothing = await Promise.all([null, undefined].map((step) => refusal(async () => pw.resolveSteps([step]))));
+  check("nothing in place of a step is refused with a code", nothing.every((said) => /^INVALID_STEP: /.test(said)), nothing.join(" / "));
   const pls = () => pw.pls({ components: 1 });
   const bare = { op: "TrialSubset", version: 1 };
   equal("a step without its options is fitted with the defaults", await values(pw.pipeline(bare, pls())), await values(pw.pipeline(pw.trialSubset(), pls())));

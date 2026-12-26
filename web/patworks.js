@@ -2685,7 +2685,7 @@ const engineSteps = (steps) => JSON.stringify(mapSteps(steps, engineStep));
 
 /** Every option of `steps` resolved (defaults filled in), as a recipe records them. */
 export function resolveSteps(steps) {
-  if (steps.some((s) => LATER[stepName(s.op)])) return steps.flatMap((s) => (LATER[stepName(s.op)] ? [resolvedLater(s)] : resolveSteps([s])));
+  if (steps.some((s) => LATER[stepName(s?.op)])) return steps.flatMap((s) => (LATER[stepName(s.op)] ? [resolvedLater(s)] : resolveSteps([s])));
   const resolve = steps.some((s) => declared(s).item !== "plain") ? engine.resolveChainSteps : engine.resolveSteps;
   // Orthogonal filters: their nuisance matrices stay here (see withoutNuisance).
   const matrices = [];
@@ -16946,6 +16946,7 @@ class FittedRegressor {
     if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
     const X = regressorRows(this, dataset);
     const values = Float64Array.from(dataset.rows ? this.#viewed(dataset, () => this.model.predict(X, dataset.rows)) : []);
+    if (LATER[this.modelType]) familiesPart.now.requirePredicted(this.modelType, values, dataset, Number.isFinite);
     return new Predictions(dataset.ids.slice(), values, this.responseName, this.responseUnit);
   }
 
