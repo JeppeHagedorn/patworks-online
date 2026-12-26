@@ -21205,7 +21205,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- svm
 
 // ---- projection
-const projectionPart = familyPart("Rotated loadings", () => import("./projection.js"), () => ({ matrixInput, rotationRules, wave7Options }));
+const projectionPart = familyPart("Rotated PCA", () => import("./projection.js"), () => ({ FittedPca, FittedPipeline, FittedSteps, matrixInput, readContributions, rotationRules, sameAxis, wave7Options }));
 const rotationRules = {
   method: ["varimax", choice("varimax", "quartimax", "equamax", "parsimax")],
   gamma: [null, (f, name, value) => {
@@ -21215,18 +21215,33 @@ const rotationRules = {
   tolerance: [1e-6, number({ positive: true })],
   maxIterations: [1000, whole(1)],
 };
+/** The factory `make` of a step that is also a model of its own: with fit(dataset). */
+const orAlone = (make, fit) => (options) => {
+  const step = make(options);
+  return Object.freeze(Object.defineProperty({ ...step }, "fit", { value: (dataset) => viaPart(projectionPart, fit, [step, dataset], false) }));
+};
 /**
  * Turn components so that each is large on few variables
  * (patworks.decomposition.orthomax): `method` "varimax", "quartimax",
  * "equamax" or "parsimax", or its weight `gamma`; `normalize` (false) looks at
  * every variable at the same length. Of loadings (variables x components,
- * { X, rows } or rows).
- * Returns { rotated (the loadings), rotation (both row-major),
+ * { X, rows } or rows) or of a fitted pca() or rotatedPca(), whose fit stays
+ * what it is.
+ * Returns { rotated (the loadings, or a model), rotation (both row-major),
  * columns, history (the criterion after each round), information }.
  */
 export async function orthomax(...args) {
   return viaPart(projectionPart, "orthomax", args, false);
 }
+/**
+ * PCA with its loadings turned as orthomax() does
+ * (patworks.decomposition.RotatedPCA): a step that gives the scores, and with
+ * fit(dataset) a model. `rotatedPca.fromPca(fitted, rotation)` turns a fitted
+ * pca() by a rotation of your own.
+ */
+export const rotatedPca = Object.assign(orAlone(later(projectionPart, "rotatedPca()", "RotatedPCA", { numComponents: [2, whole(1)], ...rotationRules }), "fitRotatedPca"), {
+  fromPca: async (...args) => viaPart(projectionPart, "rotatedFromPca", args, false),
+});
 
 // ---- maps
 

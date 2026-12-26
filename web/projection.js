@@ -1,12 +1,20 @@
-// Rotated loadings (pw.orthomax()). patworks.js loads this file with the first
-// call; the engine (rotation.rs, in the module of the later families) has the
-// arithmetic. No DOM.
+// Rotated loadings (pw.orthomax(), pw.rotatedPca()): the steps of a pipeline and
+// the models of their own. patworks.js loads this file with the first call; the
+// engine (rotation.rs, in the module of the later families) has the arithmetic.
+// No DOM.
 
 export function functions({
-  PatworksError, engine, matrixInput, regressorError, rotationRules, wave7Options,
+  FittedPca, FittedPipeline, FittedSteps, PatworksError,
+  checkDataset, engine, matrixInput, onlyOptions, readContributions, regressorError, regressorFailure, requireFiniteSpectra, rotationRules, sameAxis, shown, wave7Options,
 }) {
   const codes = {
+    "patworks:decomposition:LatentRange": "FIT_FAILED",
+    "patworks:decomposition:LatentRank": "COMPONENTS_UNAVAILABLE",
     "patworks:decomposition:OrthomaxRange": "FIT_FAILED",
+    "patworks:decomposition:RotationMatrix": "INVALID_OPTION",
+    "patworks:decomposition:TooFewSamples": "TOO_FEW_ROWS",
+    "patworks:decomposition:TooManyComponents": "COMPONENTS_UNAVAILABLE",
+    "patworks:diagnostics:RankDeficientLoadings": "COMPONENTS_UNAVAILABLE",
   };
   /** What `run` gives; an engine error gets the code of its id above, or else `code`. */
   const call = (code, dataset, run) => {
@@ -17,7 +25,13 @@ export function functions({
       throw codes[id] ? new PatworksError(codes[id], error.message, { id }) : regressorError(error, code, dataset);
     }
   };
+  const named = (prefix, count) => Array.from({ length: count }, (_, a) => `${prefix}${a}`);
   const numbers = (list) => Float64Array.from(list);
+  /** Takes blocks of numbers off a flat list, one after the other. */
+  const reader = (flat) => {
+    let at = 0;
+    return (count) => numbers(flat.subarray(at, (at += count)));
+  };
 
   // ------------------------------------------------------------ rotations
 
@@ -48,13 +62,223 @@ export function functions({
   /** The rotation of variables x components loadings. */
   const turn = (loadings, rows, columns, o) => readRotation(call("FIT_FAILED", null, () => engine().Rotation.of(loadings, rows, columns, o.method, o.gamma ?? NaN, o.normalize, o.tolerance, o.maxIterations)), o);
 
+  /** The k x k numbers of a rotation given as rows or row by row. */
+  function rotationMatrix(given, k) {
+    const flat = ArrayBuffer.isView(given) || (Array.isArray(given) && typeof given[0] === "number") ? Array.from(given) : Array.isArray(given) ? given.flatMap((row) => Array.from(row ?? [])) : null;
+    if (!flat || !flat.every((v) => typeof v === "number" && Number.isFinite(v))) throw regressorFailure("patworks:decomposition:RotationMatrix", `The rotation must be ${k} rows of ${k} finite numbers.`, "INVALID_OPTION");
+    if (flat.length !== k * k) throw regressorFailure("patworks:decomposition:RotationMatrix", `The rotation must be ${k} by ${k}, as the model has ${k} component${k > 1 ? "s" : ""}; got ${flat.length} numbers.`, "INVALID_OPTION");
+    return numbers(flat);
+  }
+
+  /** What a caller says of a rotation of its own, kept as it is. */
+  function informationOf(name, options) {
+    onlyOptions(name, options, ["rotationInformation"]);
+    const { rotationInformation = {} } = options;
+    if (Object.getPrototypeOf(rotationInformation ?? 0) !== Object.prototype) throw new PatworksError("INVALID_OPTION", `rotationInformation of ${name} must be an object; got ${shown(rotationInformation)}.`);
+    return { ...rotationInformation };
+  }
+
+  // ------------------------------------------------------------ linear models with correlated scores
+
+  /**
+   * A linear model
+   * whose scores may be correlated. Its numbers are Float64Arrays: `mean`,
+   * `scale`, `loadings`, `projection` (variables x components, row-major),
+   * `scores` of the calibration rows (rows x components), `scoreMean`,
+   * `scoreCovariance`, `scoreWhitening` (components x components) and
+   * `explainedVariance`, the variances of the scores.
+   */
+  class FittedProjection {
+    #model;
+    constructor(model, { ids, axis, axisUnit }) {
+      this.#model = model;
+      const [n, p, k] = model.shape();
+      this.numComponents = k;
+      this.numSamples = n;
+      this.axis = axis.slice();
+      this.axisUnit = axisUnit;
+      this.trainIds = ids.slice();
+      const take = reader(model.numbers());
+      this.mean = take(p);
+      this.scale = take(p);
+      this.loadings = take(p * k);
+      this.projection = take(p * k);
+      this.scores = take(n * k);
+      this.scoreMean = take(k);
+      this.scoreCovariance = take(k * k);
+      this.scoreWhitening = take(k * k);
+      this.explainedVariance = this.scoreCovariance.filter((_, i) => i % (k + 1) === 0);
+    }
+
+    _live() {
+      if (!this.#model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
+      return this.#model;
+    }
+
+    /** The rows of `dataset` as the model takes them. */
+    _rows(dataset, what) {
+      this._live();
+      checkDataset(dataset, what);
+      if (!sameAxis(dataset.axis, this.axis)) throw new PatworksError("AXIS_MISMATCH", "These data are not on the model's axis.");
+      requireFiniteSpectra(dataset, what);
+      return dataset.X;
+    }
+
+    /** What stands at each variable of the model. */
+    _layout() {
+      return { axis: numbers(this.axis), columns: Array.from(this.axis, (_, j) => j) };
+    }
+
+    /** The scores of the rows of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
+    async transform(dataset, options = {}) {
+      onlyOptions("transform()", options, []);
+      const X = this._rows(dataset, "transform()");
+      const scores = numbers(call("PREDICT_FAILED", dataset, () => this._live().transform(X, dataset.rows)));
+      return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: this.names.slice() };
+    }
+
+    /** Spectra from scores, all components (a list of rows, or the numbers row by row): { X, rows, cols, axis }. */
+    async inverseTransform(scores) {
+      const nested = Array.isArray(scores) && typeof scores[0] === "object";
+      const flat = numbers(nested ? scores.flatMap((row) => Array.from(row)) : (scores ?? []));
+      const k = this.numComponents;
+      if (flat.length % k || (nested && scores.some((row) => row.length !== k))) {
+        throw regressorFailure("patworks:decomposition:ScoreSize", `inverseTransform() needs rows of ${k} scores, one per component; got ${flat.length} numbers${nested ? ` in ${scores.length} rows` : ""}.`, "SHAPE_MISMATCH");
+      }
+      if (flat.some((v) => !Number.isFinite(v))) throw new PatworksError("NON_FINITE", "inverseTransform() needs scores that are finite numbers.");
+      const rows = flat.length / k;
+      const X = numbers(call("PREDICT_FAILED", null, () => this._live().inverseTransform(flat, rows)));
+      return { X, rows, cols: this.mean.length, axis: this._layout().axis };
+    }
+
+    /**
+     * { ids, scores, reconstruction, residuals, qResiduals, hotellingT2,
+     * columns }, matrices row-major: Q from the residuals, T² with the whole
+     * covariance of the calibration scores, as they may be correlated.
+     */
+    async diagnostics(dataset) {
+      const X = this._rows(dataset, "diagnostics()");
+      const [m, k, p] = [dataset.rows, this.numComponents, this.mean.length];
+      const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this._live().diagnostics(X, m)));
+      return { ids: dataset.ids.slice(), scores: take(m * k), reconstruction: take(m * p), residuals: take(m * p), qResiduals: take(m), hotellingT2: take(m), columns: k };
+    }
+
+    /** patworks.diagnostics.modelContributions: Q and T² of each row over the variables, as modelContributions() of a pls() pipeline gives them. */
+    async modelContributions(dataset) {
+      const X = this._rows(dataset, "modelContributions()");
+      const flat = call("DIAGNOSTICS_FAILED", dataset, () => this._live().contributions(X, dataset.rows));
+      return readContributions(flat, new Uint8Array(this.numComponents).fill(1), dataset.ids.slice(), this._layout(), "original estimator-input units");
+    }
+
+    /** Release the engine's copy of the model. */
+    dispose() {
+      this.#model?.free();
+      this.#model = null;
+    }
+  }
+  const placeOf = (dataset) => ({ ids: dataset.ids, axis: dataset.axis, axisUnit: dataset.axisUnit });
+  /** The fit of `model(step, rows)` on `dataset`, and `made(model)` of it. */
+  function fitAlone(name, step, dataset, model, made) {
+    checkDataset(dataset, `The data of ${name}.fit()`);
+    requireFiniteSpectra(dataset, `${name}.fit()`);
+    return made(call("FIT_FAILED", dataset, () => model(step, dataset)));
+  }
+  /** The step of a pipeline: `learned(model)` gives its details and warnings. */
+  const stepOf = (model, prefix, learned) => ({
+    fit: (step, input) => {
+      const fitted = call("FIT_FAILED", input.dataset, () => model(step, input));
+      return { transform: (X, rows, data) => call("TRANSFORM_FAILED", data, () => fitted.transform(X, rows)), names: named(prefix, step.numComponents), ...learned(fitted, step), free: () => fitted.free() };
+    },
+  });
+
+  // ------------------------------------------------------------ rotated PCA
+
+  /** A PCA whose loadings were turned: the fit, the residuals and T² of the PCA in other coordinates. */
+  class FittedRotatedPca extends FittedProjection {
+    constructor(step, model, given, rotation, information) {
+      super(model, given);
+      this.names = named("rotatedpc", this.numComponents);
+      this.steps = [step];
+      this.explainedVarianceRatio = numbers(model.ratio());
+      /** Components x components, row-major: loadings = those of the PCA x rotation. */
+      this.rotation = rotation;
+      this.rotationInformation = information;
+      this.warnings = slowRotation(information);
+    }
+
+    describe() {
+      return { ...this.steps[0] };
+    }
+  }
+
+  const ofFit = ({ numComponents, ...o }, { X, rows, cols }) => engine().LatentModel.rotatedPca(X, rows, cols, numComponents, o.method, o.gamma ?? NaN, o.normalize, o.tolerance, o.maxIterations);
+  const slowRotation = ({ converged, iterations }) => (converged === false ? [`The rotation still improved after ${iterations} rounds and was kept as it was then: raise maxIterations.`] : []);
+
+  /** `base`, a fitted pca() or rotated PCA, turned by the components x components `rotation`. */
+  function turnedPca(base, rotation, information, step) {
+    const { mean, loadings, scores, explainedVariance, explainedVarianceRatio } = base;
+    const model = call("FIT_FAILED", null, () => engine().LatentModel.fromPca(mean, loadings, scores, rotation, explainedVariance, explainedVarianceRatio));
+    return new FittedRotatedPca(step, model, { ids: base.trainIds, axis: base.axis, axisUnit: base.axisUnit }, rotation, information);
+  }
+
+  /** What a value that is no model to turn is, in words. */
+  function wordsOf(value) {
+    if (value instanceof FittedSteps) return "fitted preprocessing steps (a PCA among them is not turned there: use pw.rotatedPca() as the step in its place)";
+    if (value instanceof FittedPipeline || value?.modelType) return `a fitted pipeline that ends with ${value.modelType === "pls1" ? "pls" : value.modelType}()`;
+    return value?.constructor?.name && ![Object, Array].includes(value.constructor) ? `a ${value.constructor.name}` : shown(value);
+  }
+  /** A pipeline or a model before its fit: it has one. */
+  const unfitted = (value) => typeof value?.fit === "function" && !(value instanceof FittedProjection);
+
+
+  /** The components of a fitted PCA that can be turned; anything else is refused. */
+  function componentsOf(base, what) {
+    if (unfitted(base)) throw regressorFailure("patworks:estimator:NotFitted", `${what} needs a fitted PCA: fit it first, as in await pw.pca({ numComponents: 3 }).fit(dataset).`, "NOT_FITTED");
+    if (base instanceof FittedRotatedPca) return base.numComponents;
+    if (!(base instanceof FittedPca)) throw regressorFailure("patworks:decomposition:RotationModel", `${what} needs a PCA that pca().fit() or rotatedPca().fit() gave; got ${wordsOf(base)}.`, "UNSUPPORTED_MODEL");
+    if (base.whiten) throw regressorFailure("patworks:decomposition:RotationWhitening", `${what} cannot turn a whitened PCA: its scores were brought to one length, and no longer belong to its loadings. Fit it with whiten: false.`, "UNSUPPORTED_MODEL");
+    return base.numComponentsFitted;
+  }
+
   return {
     codes,
 
+    steps: {
+      RotatedPCA: stepOf(ofFit, "rotatedpc", (fitted, step) => {
+        const { rotated: loadings, rotation, information } = readRotation(fitted.rotation(), step);
+        return { details: { loadings, rotation, explainedVarianceRatio: numbers(fitted.ratio()), information }, warnings: slowRotation(information) };
+      }),
+    },
+
     async orthomax(given, options = {}) {
       const o = rotationOptions("orthomax()", options);
+      const what = "orthomax()";
+      if (given instanceof FittedPca || given instanceof FittedRotatedPca) {
+        const k = componentsOf(given, what);
+        const { loadings } = given;
+        const { rotation, columns, history, information } = turn(loadings, loadings.length / k, k, o);
+        const step = { op: "RotatedPCA", version: 1, numComponents: k, ...o };
+        return { rotated: turnedPca(given, rotation, information, step), rotation, columns, history, information };
+      }
+      if (unfitted(given)) componentsOf(given, what);
+      if (given instanceof FittedProjection || given instanceof FittedSteps || given?.modelType) {
+        throw regressorFailure("patworks:decomposition:RotationModel", `orthomax() turns loadings and a fitted pca() or rotatedPca(); got ${wordsOf(given)}.`, "UNSUPPORTED_MODEL");
+      }
       const { X, rows, cols } = matrixInput(given, "The loadings of orthomax()");
       return turn(X, rows, cols, o);
+    },
+
+    async fitRotatedPca(step, dataset) {
+      return fitAlone("rotatedPca()", step, dataset, ofFit, (model) => {
+        const { rotation, information } = readRotation(model.rotation(), step);
+        return new FittedRotatedPca(step, model, placeOf(dataset), rotation, information);
+      });
+    },
+
+    async rotatedFromPca(base, R, options = {}) {
+      const information = informationOf("rotatedPca.fromPca()", options);
+      const k = componentsOf(base, "rotatedPca.fromPca()");
+      return turnedPca(base, rotationMatrix(R, k), information, { op: "RotatedPCA", version: 1, numComponents: k });
     },
   };
 }

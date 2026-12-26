@@ -9,7 +9,7 @@
 - Not when: You want the spectra of the constituents: the turned loadings are still at right angles to one another, with negative parts; MCR looks for spectra. The first component no longer holds the most. Another number of components gives other loadings, so choose it first, and leave the noisy ones out. The methods differ only where loadings differ in length: a PCA's do not, and all four give the same.
 - Also called: varimax, quartimax, equamax, parsimax, factor rotation, rotate loadings, simple structure, interpretable loadings, turn factors, kaiser
 - Needs: nothing
-- Compare with: PCA, MCR
+- Compare with: PCA, RotatedPCA, MCR
 - Evidence: projection_patworks.json#rotations[two factors under quartimax reach the best of all angles]; projection_reference.json#rotations
 
 | Option | What it does | Unit | Default | Start with |
@@ -39,4 +39,47 @@ for (let c = 0; c < k; c++) print(`component ${c + 1}: 80 % of its loading lies 
 const held = (component) => pca.explainedVarianceRatio.reduce((sum, share, a) => sum + share * rotation[a * k + component] ** 2, 0);
 const shares = Array.from({ length: k }, (_, c) => held(c));
 print(`together they hold ${(100 * shares.reduce((a, b) => a + b)).toFixed(2)} % of the variation, before and after; the turned ones ${shares.map((v) => (100 * v).toFixed(1)).join(" + ")} %`);
+```
+
+## RotatedPCA
+
+- Title: rotated PCA
+- Stage: explore
+- Purpose: PCA with its components turned so that each has large loadings at few wavelengths. Residuals, T² and Q stay the same.
+- Use it when: You want to say what a component is, or to give a model scores that each stand for a region of the spectrum. It is PCA and orthomax in one step, and works in a pipeline. A PCA that is fitted already is turned by pw.orthomax(fitted), or by a rotation of your own with pw.rotatedPca.fromPca(fitted, rotation).
+- Not when: You look for groups in a score plot: the first two components no longer hold the most variation, and turned scores are correlated, so the plot shows a slanted cloud. (T² takes that into account.) You want fewer wavelengths: small loadings are not zero. Behind mlr() or another linear model it changes no prediction. Other numbers of components give other components, not one more.
+- Also called: varimax PCA, rotated principal components, rotated scores, simple structure, factor rotation, interpretable components
+- Needs: nothing
+- Compare with: PCA, orthomax, MCR
+- Evidence: projection_patworks.json#turned; projection_reference.json#rotatedPca
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| numComponents | Components that are kept, and turned together: noisy ones among them mix with the others | | those that show a band, often 2 to 5 |
+| method | What counts as simple. The loadings of a PCA have one length, and there all four give the same | | "varimax" |
+| gamma | The weight behind the method, in its place: 0 is quartimax, 1 varimax | | leave it out |
+| normalize | Looks at every wavelength as if all components together explained it equally well; those that hold only noise then count as much as the bands | | false for spectra |
+| tolerance | The search ends when a round over all pairs of components adds less than this share | | 0.000001 |
+| maxIterations | Most rounds; a warning says when they were too few | rounds | 1000 |
+
+<!-- expect: T² of .+: \d+\.\d\d by PCA, \d+\.\d\d by the turned one -->
+<!-- expect: component 1: largest at .+, before the rotation at .+ -->
+```js
+// After SNV, up to 3 components: the same model, but where does each component have its largest loading?
+const spectra = pw.preprocess(cal, [pw.snv()]);
+const all = await pw.pca({ numComponents: Math.min(3, cal.rows - 1, cal.cols) }).fit(spectra);
+const numComponents = all.explainedVariance.filter((v) => v > 1e-12 * all.explainedVariance[0]).length; // those that vary at all
+const pca = await pw.pca({ numComponents }).fit(spectra);
+const turned = await pw.rotatedPca({ numComponents }).fit(spectra);
+const [before, after] = [await pca.diagnostics(spectra), await turned.diagnostics(spectra)];
+print(`T² of ${cal.ids[0]}: ${before.hotellingT2[0].toFixed(2)} by PCA, ${after.hotellingT2[0].toFixed(2)} by the turned one`);
+const peak = (loadings, c) => {
+  let best = 0;
+  for (let j = 1; j < cal.cols; j++) if (Math.abs(loadings[j * numComponents + c]) > Math.abs(loadings[best * numComponents + c])) best = j;
+  return `${cal.axis[best]} ${cal.axisUnit}`;
+};
+for (let c = 0; c < numComponents; c++) {
+  const share = (model) => `${(100 * model.explainedVarianceRatio[c]).toFixed(1)} %`;
+  print(`component ${c + 1}: largest at ${peak(turned.loadings, c)}, before the rotation at ${peak(pca.loadings, c)}; it holds ${share(turned)}, before ${share(pca)}`);
+}
 ```

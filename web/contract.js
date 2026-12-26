@@ -167,6 +167,7 @@ export const STEPS = {
   // ---- impute
   // ---- svm
   // ---- projection
+  RotatedPCA: { ...laterStep, output: "features", axis: "gone" },
   // ---- maps
   // ---- multiway
   // ---- imaging

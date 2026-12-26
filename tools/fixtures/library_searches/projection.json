@@ -1,4 +1,5 @@
 {
- "varimax": ["orthomax"],
- "rotate loadings": ["orthomax"]
+ "varimax": ["orthomax", "RotatedPCA"],
+ "rotate loadings": ["orthomax"],
+ "varimax pca": ["RotatedPCA"]
 }
