@@ -863,7 +863,7 @@ section("a split chosen in the page, hidden with other columns", async () => {
     check("... with the other reference, after a reload: the same", [other.key, other.hidden, await seen()], [`${readKey(keyOf(content), "Protein")}~split-${digest}`, true, []]);
     // It cannot be changed here while it is hidden there.
     const refused = await restoreIt(page);
-    check("... the file's roles cannot be restored while they would show it", [/^Not restored: the same split hides its test results with other columns of this file/.test(refused) || refused, (await study(page)).key], [true, other.key]);
+    check("... the file's roles cannot be restored while they would show it", [refused, (await study(page)).key], ['Not restored: a split of this file hides its test results with "Moisture" as the reference values, and with "Moisture" as the reference values and "Site" as the classes, and until they are shown there the file opens with that split, whatever its columns, not with its own roles. With those columns, lock and show the test results first. Nothing changed.', other.key]);
     // Another choice of test samples would show them too.
     await page.evaluate(() => globalThis.staged?.go("splits"));
     if (!(await page.isVisible("#split-preview"))) await page.click("#split-toggle");
@@ -875,7 +875,7 @@ section("a split chosen in the page, hidden with other columns", async () => {
     if (await page.isVisible("#split-confirm")) await page.check("#split-confirm");
     await page.click("#split-apply");
     await page.waitForFunction(() => /Not applied/.test(document.getElementById("split-status").textContent));
-    check("... nor another split applied", [/Not applied: the same split hides/.test(await page.textContent("#split-status")) || (await page.textContent("#split-status")), (await study(page)).key], [true, other.key]);
+    check("... nor another split applied", [(await page.textContent("#split-status")).trim(), (await study(page)).key], ['Not applied: a split of this file hides its test results with "Moisture" as the reference values, and with "Moisture" as the reference values and "Site" as the classes, so no other split can replace it while they are hidden here too. Lock and show the test results first, with those columns or with these. Nothing changed.', other.key]);
     // Locked here: shown here, and only here.
     await click(page, "reveal");
     check("... locked with one reference, the other stays hidden", [(await study(page)).hidden, await again(page, { Moisture: "reference", Protein: "other" }).then(() => study(page)).then(({ key, hidden }) => [key, hidden]), await seen()], [false, [`${readKey(keyOf(content), "Moisture")}~split-${digest}`, true], []]);
@@ -891,7 +891,7 @@ section("a split chosen in the page, hidden with other columns", async () => {
       await splitIt(tab);
       const both = await study(tab);
       const no = await again(tab, { Site: "classes" });
-      check("different test samples hidden with two choices of columns: a third is refused, and why", [/^own\.csv was not opened: with other columns chosen, different test samples of this file are hidden, and these columns would show some of them\. .* Nothing changed\.$/.test(no) || no, (await study(tab)).key], [true, both.key]);
+      check("different test samples hidden with two choices of columns: a third is refused, and why", [no, (await study(tab)).key], ['own.csv was not opened: different test samples of this file are hidden with "Moisture" as the reference values, and with "Protein" as the reference values, and no one split hides them all. With those columns, lock and show the test results first. Nothing changed.', both.key]);
       await again(tab, { Moisture: "reference", Protein: "other" });
       check("... the two open as they were", await study(tab).then(({ key, hidden }) => [key, hidden]), [readKey(keyOf(content), "Moisture"), true]);
       await third.close();

@@ -125,17 +125,23 @@ const LONG_GAP = 10;
  * What the page says of the gaps of `rows` spectra: `question` (after the
  * file's name and "has"), `filled`, once they are, and `own`, for a model whose
  * first step fills them itself. `unit`: of the axis; `untaught`: onlyInTest();
- * `recipe`: one is in use, and takes no exclusions. (Not "under Curation": that
- * card is not on screen before the first exclusion.)
+ * `recipe`: with one in use, which takes no exclusions, the place where the
+ * controls are chosen instead. (Not "under Curation": that card is not on
+ * screen before the first exclusion.)
  */
-export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [], recipe = false }) {
+export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [], recipe = "" }) {
   const at = (from, to) => `${[...new Set([from, to])].map((v) => Number(v.toPrecision(8))).join(" to ")}${unit ? ` ${unit}` : ""}`;
   const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
   const sides = [ends[0] ? `the first ${ends[0] === 1 ? "point" : points(ends[0])}` : "", ends[1] ? `the last ${ends[1] === 1 ? "point" : points(ends[1])}` : ""].filter(Boolean).join(" and ");
   const several = ends[0] + ends[1] > 1;
   const without = (runs, any) => {
     const none = runs.map(([from, to]) => at(from, to));
-    return !none.length ? "" : ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; exclude ${none.length > 1 ? "those ranges" : "that range"} (Drag: Exclude in Spectra, or Exclude by id or range${recipe ? "; with a model of the controls, not a recipe" : ""}) if the model should not use ${none.length > 1 ? "them" : "it"}.`;
+    if (!none.length) return "";
+    const [those, them] = none.length > 1 ? ["those ranges", "them"] : ["that range", "it"];
+    const how = recipe
+      ? `the recipe in use has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under ${recipe}) and exclude ${them} there`
+      : `exclude ${those} (Drag: Exclude in Spectra, or Exclude by id or range) if the model should not use ${them}`;
+    return ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; ${how}.`;
   };
   const inside = `${without(nowhere, "spectrum")}${without(untaught, "calibration spectrum")}`;
   const gone = sides ? `${sides[0].toUpperCase()}${sides.slice(1)} of the axis ${several ? "have" : "has"} no value in any spectrum and ${several ? "are" : "is"} left out.` : "";
@@ -1655,7 +1661,8 @@ const SCALED = ["pcr", "knn", "knnRegression", "LSSVM", "KernelPLS", "LocallyWei
  * chain of the page's controls (a token), or of the steps of a recipe as they
  * are saved, its model last. NOISE_REMOVED where the noise was always there: after
  * a linear baseline, unless a scatter correction or a filter comes between it
- * and the scaling. (A min-max normalisation keeps the 0 only of spectra that
+ * and the scaling (CONSTANT_RULE after a filter that changes nothing: the
+ * last point is not exactly 0 then). (A min-max normalisation keeps the 0 only of spectra that
  * lie above their baseline; of others the numbers do not change, and then
  * there is no difference to explain: ask only about numbers that differ.) For
  * a recipe that scales in another way it depends on the spectra, so the
@@ -1665,7 +1672,10 @@ export function changedNumbers(token, steps = null) {
   if (!steps) {
     const chain = parsePreprocess(token);
     const kept = chain && (!chain.scatter || ["band", "peak", "vector", "range"].includes(chain.scatter.method));
-    return kept && chain.baseline?.method === "linear" && !chain.filter && chain.scaling?.method === "autoscale" ? NOISE_REMOVED : "";
+    if (!kept || chain.baseline?.method !== "linear" || chain.scaling?.method !== "autoscale") return "";
+    // (A smoothing through every point of its window leaves the spectra as they are, but for rounding.)
+    const { filter } = chain;
+    return !filter ? NOISE_REMOVED : filter.method === "sg" && filter.derivative === 0 && filter.order >= filter.window - 1 ? CONSTANT_RULE : "";
   }
   let noise = false; // the last point is 0 but for rounding, since a linear baseline
   let ends = false; // ... or other points are, or could be

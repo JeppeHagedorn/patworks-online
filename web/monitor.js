@@ -2307,18 +2307,22 @@ async function registerOffline() {
   // (As in app.js registerOffline.)
   let earlier = null;
   let refused = null;
+  let saved = false;
   const earlierCopy = () =>
     `${earlier.at ? `The offline copy is of an earlier version, from ${time(earlier.at)}` : "No offline copy yet"}; this version's ${
-      refused ? `could not be saved (${refused})` : "is not saved"
+      refused && !saved ? `could not be saved (${refused})` : "is not saved"
     }. Every visit with a network tries to save the version published then.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
     if (data?.type === "install-failed") {
       refused = data.message;
       if (earlier) status.textContent = earlierCopy();
-    } else if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in this browser, ${time(data.at)}.`;
-    else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
+    } else if (data?.type === "refreshed") {
+      saved = true;
+      status.textContent = `Offline copy of this build saved in this browser, ${time(data.at)}.`;
+    } else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
       earlier = (data.saved ?? data.protocol) >= OFFLINE_PROTOCOL ? null : data;
+      saved ||= !earlier && Boolean(data.at);
       status.textContent = earlier && (data.at || refused)
         ? earlierCopy()
         : data.missing?.length

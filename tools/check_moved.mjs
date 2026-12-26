@@ -86,7 +86,7 @@ const SINCE = {
   writeOthersAgain: "new: was a part of roomFreed; what another tab removed stays removed",
   logToBeer: "an entry that finds no room is said at once, and kept as those of a study left are",
   roomFreed: "calls writeOthersAgain for that part",
-  openAnalysisNow: "a file of format 5 or above gets a sentence of its own; the gaps filled here must be those of the file; says why corrected numbers differ",
+  openAnalysisNow: "a file of format 5 or above gets a sentence of its own; the gaps filled here must be those of the file; says why corrected numbers differ; once it is opened, takes away the words that it is still to be",
   // A file with other columns chosen (`~read-…`) is a study of its own; hidden with some, hidden with all:
   HIDDEN_HOW: "new: what the log then says",
   EXPOSURE_KINDS: "has HIDDEN_HOW",
@@ -171,11 +171,11 @@ const SINCE = {
   spectraHint: "takes what is pressed beside Drag, so that the longest text has its room; names the stage that has the list to restore from",
   whenSaid: "new: whatOf when the last message about a file was written",
   whatOf: "new: what such a message can ask to change",
+  saidLoading: "new: whether it was written while stages.js was loading",
   // A split offered by a saved analysis, which is still to be opened once it is applied:
   unopened: "new: that analysis",
   OPEN_AGAIN: "new: how the words that say so begin",
   applySplit: "says so at the end",
-  splitFileProblem: "takes those words away when it is opened",
   bindStages: "new: loads stages.js for an address that names a stage, and remembers the view chosen",
   lockSeen: "new: the lock in the log, read once",
   lockedModel: "new: which model was locked last",

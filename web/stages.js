@@ -101,7 +101,8 @@ const make = (tag, props = {}, ...children) => {
  * Show the page in stages, as the address says from now on.
  * `host`, what the page does: classes(): is a classifier on screen; showSplit(open): open or close the Calibration and test
  * card, and whether it was not so already; entered(stage): it is on screen now; facts(): for stageStatus and the bar; followed():
- * the stages where what the message on screen can ask for was done since it was written. `late`: loaded from one page, not with the page.
+ * the stages where what the message on screen can ask for was done since it was written; saidLoading(): it was written while this
+ * was loading. `late`: loaded from one page, not with the page.
  */
 export function attachStages(host, late) {
   const root = document.documentElement;
@@ -156,6 +157,8 @@ export function attachStages(host, late) {
 
   // The header is as high as its buttons need; what stands beside the page begins under it.
   new ResizeObserver(([{ target }]) => root.style.setProperty("--head", `${target.offsetHeight}px`)).observe(document.querySelector(".masthead"));
+  // (Upright the list stays on top, and is higher where its stages take two rows: what the browser scrolls to stops under it.)
+  new ResizeObserver(() => root.style.setProperty("--list", `${nav.offsetHeight}px`)).observe(nav);
 
   // The way back to one page: the same address without a stage. (With a key held it is a link like others: a new tab.)
   const [toStages, toPage] = [$("view-stages"), $("view-page")];
@@ -176,6 +179,7 @@ export function attachStages(host, late) {
   let sends = new Set(); // the stages it names that were not on screen since
   let told = null; // the watch over it
   let saidInPage = late || now === PAGE; // it came in one page, where it names none
+  let saidNow = late && host.saidLoading(); // ... after Stages was tapped
   const named = () => new Set(STAGES.filter((stage) => message.textContent.includes(` in stage ${listName(stage)}`)).map(({ id }) => id));
   // How far each stage was scrolled, and its settings. (Read while the address is still that of the stage: Back can scroll before it says so.)
   const at = new Map([[PAGE, scrollY]]);
@@ -235,6 +239,8 @@ export function attachStages(host, late) {
       if (saidInPage) sends = named();
       saidInPage = false;
       for (const id of followed) sends.delete(id); // (done in one page)
+      if (saidNow && message.textContent.trim()) [root.dataset.message, toldAt] = ["", performance.now()];
+      saidNow = false;
     }
     // The message was for the stage it was said in. It stays when it sends to this one, or to one not yet on screen, or has only just come.
     if (sends.size) root.dataset.message = ""; // (also after a visit to one page)

@@ -204,7 +204,7 @@ async function store(responses, at, manifest) {
   await tidy(); // (what a stopped worker left; so there is one copy at most beside the new one)
   const copy = await currentCopy();
   const now = new Date().toISOString(); // (after it: a copy completed meanwhile, without locks, is not one of the future)
-  const newest = copy?.name.slice(PREFIX.length) ?? "";
+  const newest = copy?.name.slice(PREFIX.length).replace(/(\.\d{3})\d+/, "$1") ?? ""; // (without the digits of `name`)
   // The copy there is may be this version already, or a later one that another worker stored while this one was fetching.
   const later = at < newest && newest <= now;
   const there = await (await copy?.cache.match("pkg/build.json"))?.text();
@@ -213,7 +213,8 @@ async function store(responses, at, manifest) {
   if (whole ? later || there === manifest : later && !(await missingFiles(copy)).length) return newest;
   // (Not after the newest one there is: the clock was set back.)
   const time = at > newest ? at : new Date(Date.parse(newest) + 1).toISOString();
-  const name = PREFIX + time;
+  // Two workers that store at once, without locks, may have the same time: more digits of it, drawn, keep one from writing into the other's copy, or deleting it.
+  const name = PREFIX + (navigator.locks ? time : time.replace("Z", `${String(Math.random()).slice(2, 11).padEnd(9, "0")}Z`));
   const cache = await caches.open(name);
   try {
     for (const [path, response] of responses) await cache.put(path, response);

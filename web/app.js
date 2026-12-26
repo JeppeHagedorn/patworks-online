@@ -1252,8 +1252,11 @@ function reserveRoom(batch) {
   }
   // Texts that have a room of their own: the longest of several.
   for (const of of [asked, shown]) if (of && !isRecipeModel(of.model)) for (const [id, hints] of Object.entries(longestHints(of))) hinted.push([$(id).parentElement, hints]);
-  // (What is pressed beside Drag changes the hint above it.)
-  hinted.push([$("spectra-hint").parentElement, [["raw", "window"], ["raw", "exclude"]].map(([view, dragMode]) => spectraHint(shown, { view, dragMode }))]);
+  // (What is pressed beside Drag changes the hint above it. As modelled it names the ranges left out, which the settings say; of a recipe, what its result says.)
+  const drags = [["raw", "window"], ["raw", "exclude"]].map(([view, dragMode]) => spectraHint(shown, { view, dragMode }));
+  if (asked && !asked.recipe) drags.push(spectraHint(asked, { view: "model", dragMode: "window", columns: study.axis.length }));
+  if (shown?.recipe && state.view === "model") drags.push(spectraHint(shown, { view: "model", dragMode: "window" }));
+  hinted.push([$("spectra-hint").parentElement, drags]);
   // (The line of the study, over all of the page: who fills its gaps, and whether a range can be excluded, change with the recipe.)
   const recipes = info().gaps ? [asked, shown].flatMap((of) => of?.recipe ?? []) : [];
   if (recipes.length) hinted.push([$("lede").parentElement, [...recipes, null].map(ledeText)]);
@@ -2293,7 +2296,7 @@ function gapSource(source, own) {
   const { axis } = study;
   const opened = `${read}${gaps.ends[0] || gaps.ends[1] ? `.window(${axis[0]}, ${axis[axis.length - 1]})` : ""}`;
   const itself = own && !info().split;
-  const said = `// ${oneLine(gapsText(displayed().recipe, itself))}`;
+  const said = `// ${oneLine(gapsText(displayed().recipe, undefined, itself))}`;
   if (itself) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   if (!gaps.count) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   return [...source.slice(0, -1), `const opened = ${opened};`, said, `const complete = await (await pw.fittedImputer({ strategy: "interpolate" }).fit(opened)).transform(opened);`, `const data = complete.window(${window});`];
@@ -3652,6 +3655,10 @@ async function openAnalysisNow(file) {
   const superseded = fitted === "superseded" ? "it was fitted" : changedSince(drawn) ? "its changes were stored" : null;
   followLog("opening a saved analysis");
   if (itsScript) setScript(saved.script); // (not before: a file that is refused changes nothing)
+  if (unopened && info().split) {
+    $("split-status").textContent = $("split-status").textContent.split(OPEN_AGAIN)[0]; // (done)
+    unopened = "";
+  }
   if (changes.length) $("curation-status").textContent = ""; // (what it said of a decision from before can be undone now)
   modelFollowsLog();
   if (storageChangedWhileOpening) {
@@ -4610,14 +4617,14 @@ function longestHints(of) {
 }
 /** "pca0, pca1, pca2, …": the features that the steps of a recipe computed. */
 const featureNames = (most = 4) => `${result.features.slice(0, most).map((name) => clipped(name, 30)).join(", ")}${result.features.length > most ? ", …" : ""}`;
-/** The Spectra plot's hint. */
-function spectraHint(shown, { view, dragMode } = state) {
-  if (view === "model" && result.features) return `What the model sees: ${result.p} features that the recipe's steps compute from the spectra (${featureNames()}), numbered from 1. Choose the window in the raw view.`;
+/** The Spectra plot's hint; `columns`: how many the model sees. */
+function spectraHint(shown, { view, dragMode, columns = result?.p } = state) {
+  if (view === "model" && shown.recipe && result.features) return `What the model sees: ${result.p} features that the recipe's steps compute from the spectra (${featureNames()}), numbered from 1. Choose the window in the raw view.`;
   return dragMode === "exclude"
     ? `Drag across the plot to exclude those ${info().bundled ? "wavelengths" : "variables"} from the model (after the preprocessing); restore them under ${placeOf("Curation")}.`
     : view === "raw"
       ? `Drag across the plot to choose the ${info().bundled ? "wavelength " : ""}window. Double-click for the full range.${info().bundled ? " Above about 1330 nm water absorbs nearly all the light." : ""}${classMode() ? " Coloured by true class." : ""}`
-      : `What the model sees: ${result.p} variables, ${axisRange(shown.from, shown.to)}${result.kept && shown.recipe ? " (those the recipe keeps)" : result.kept ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${correctedWord(shown)}. Drag to narrow the window; double-click for the full range.`;
+      : `What the model sees: ${columns} variables, ${axisRange(shown.from, shown.to)}${shown.recipe ? (result.kept ? " (those the recipe keeps)" : "") : shown.ranges ? ` without ${rangesText(shown.excludedRanges ?? [], shown.from, shown.to)}` : ""}, ${correctedWord(shown)}. Drag to narrow the window; double-click for the full range.`;
 }
 
 /** What every redraw ends with, for every model. */
@@ -6213,7 +6220,7 @@ function ledeText(recipe) {
   const nTest = study.test.y.length;
   return (
     `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(recipe)}` : ""} Computed in your browser; nothing is uploaded.`
+    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(recipe, placeOf("Preprocessing"))}` : ""} Computed in your browser; nothing is uploaded.`
   );
 }
 let textsWithBatches = false;
@@ -6408,10 +6415,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   return fitted;
 }
 
-/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that of `recipe` fills them itself). */
-function gapsText(recipe = displayed().recipe, own = recipeFillsGaps(recipe)) {
+/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that of `recipe` fills them itself); `place`: where the controls are chosen, for a text beside the cards. */
+function gapsText(recipe = displayed().recipe, place = "Preprocessing", own = recipeFillsGaps(recipe)) {
   const { gaps, axisUnit: unit } = info();
-  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), recipe })[own ? "own" : "filled"];
+  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), recipe: recipe ? place : "" })[own ? "own" : "filled"];
 }
 
 /**
@@ -6517,9 +6524,9 @@ async function openSpectra(file, sink = null, again = null) {
   }
   if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   await released();
-  const clash = splitClash(dataset, answer.key ?? key);
+  const clash = splitClash(dataset, answer.key ?? key, { text });
   if (clash) {
-    status.textContent = `${file.name} was not opened: ${clash}`;
+    status.textContent = `${file.name} was not opened: ${await clash()}`;
     return;
   }
   answer.keep?.();
@@ -6544,7 +6551,7 @@ async function openSpectra(file, sink = null, again = null) {
     batches: batchesOf(dataset),
     ...answer.info,
     ...(gaps ? { gaps } : {}),
-    ...(countSideColumns(text) > 1 ? { chooseAgain: () => openSpectra({ name: file.name }, null, { text, note, digest }) } : {}),
+    ...(countSideColumns(text) > 1 ? { side: { text }, chooseAgain: () => openSpectra({ name: file.name }, null, { text, note, digest }) } : {}),
   });
   status.textContent =
     `Opened ${file.name}: ${dataset.rows} spectra of ${dataset.cols} points, ${calibration} calibration${tests ? `, ${tests} test` : " (no test set: cross-validation only)"}` +
@@ -6918,8 +6925,8 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
   }
   await released();
-  const clash = splitClash(dataset, answer.key ?? key);
-  if (clash) return refuseSet(clash);
+  const clash = splitClash(dataset, answer.key ?? key, { text: files[plan.table], table: true });
+  if (clash) return refuseSet(await clash());
   answer.keep?.();
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
@@ -6946,7 +6953,7 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     ...answer.info,
     ...(gaps ? { gaps } : {}),
     plan,
-    ...(countSideColumns(files[plan.table], true) > 1 ? { chooseAgain: () => openSpectraSet(list, kinds, heads, null, { digest, windows1252, read: new Map(Object.entries(files).map(([name, value]) => [name, { value }])) }) } : {}),
+    ...(countSideColumns(files[plan.table], true) > 1 ? { side: { text: files[plan.table], table: true }, chooseAgain: () => openSpectraSet(list, kinds, heads, null, { digest, windows1252, read: new Map(Object.entries(files).map(([name, value]) => [name, { value }])) }) } : {}),
   });
   const calibration = dataset.roles.filter((role) => role === "calibration").length;
   const tests = dataset.rows - calibration;
@@ -6995,20 +7002,24 @@ async function registerOffline() {
   // (It may never have one: a version can be taken back while this page is open. So the line promises only what a visit does.)
   let earlier = null;
   let refused = null;
+  let saved = false; // (whether this version has had a copy: then what could not be saved later is another version, put back in its place)
   const earlierCopy = () =>
     `${earlier.at ? `The offline copy in ${where} is of an earlier version, from ${time(earlier.at)}` : `No offline copy in ${where} yet`}; this version's ${
-      refused ? `could not be saved (${refused})` : "is not saved"
+      refused && !saved ? `could not be saved (${refused})` : "is not saved"
     }. Every visit with a network tries to save the version published then.`;
   navigator.serviceWorker.addEventListener("message", ({ data, source }) => {
     if (data?.type === "install-failed") {
       refused = data.message;
       if (earlier) status.textContent = earlierCopy();
-    } else if (data?.type === "refreshed") status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
-    else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
+    } else if (data?.type === "refreshed") {
+      saved = true;
+      status.textContent = `Offline copy of this build saved in ${where}, ${time(data.at)}.`;
+    } else if (data?.type === "refresh-failed") status.textContent = `The offline copy could not be updated (${data.message}); the previous one, if any, is kept.`;
     else if (data?.type === "status") {
       const extrasMissing = data.missing?.some((file) => file.startsWith("pkg/patworks_extra"));
       // (`saved`: the protocol of the copy, which may be this version's while its worker still waits.)
       earlier = (data.saved ?? data.protocol) >= OFFLINE_PROTOCOL ? null : data;
+      saved ||= !earlier && Boolean(data.at);
       status.textContent = earlier && (data.at || refused)
         ? earlierCopy()
         : data.missing?.length
@@ -7322,24 +7333,38 @@ const testIdsOf = (file) => [...splitBase().study.test.ids, ...study.test.ids, .
 /**
  * A file (`base`; `resumed`: with its own split) while a split of it hides its test set with other columns chosen: the study with
  * that split. null: it opens as it is, as it hides those samples too, or has a blind state of its own (so it showed them before).
- * { why }: no one split hides all that is hidden.
+ * { clash: true }: no one split hides all that is hidden. `by`: the studies, with other columns, that hide what this one would not.
  */
 function heldSplit(base, resumed = activeSplitStudy(base)) {
   if (base.info.split) return null;
   const own = resumed ?? base;
   const within = (ids, all) => ((all = new Set(all)), ids.every((id) => all.has(id)));
   // (Not in use: one that waits, as the file's own test set is hidden there, or that does not fit the file.)
-  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key }) => hiddenNow(key)).map(({ entry }) => entry).filter(({ split }) => splitStudy(base, split));
+  const splits = otherReadings(base.info.key).flatMap((key) => (hiddenNow(key) ? [] : (activeSplit(key, { fresh: true }) ?? []))).filter(({ key, entry }) => hiddenNow(key) && splitStudy(base, entry.split));
   const { ids } = own.study.test;
-  if (splits.every(({ split }) => within(split.testIds, ids)) || (ids.length && resolveBlind(own.info.key, readRecord(own.info.key), studyRecords.get(own.info.key)).blind)) return null;
-  const entry = splits.find(({ split }) => splits.every((other) => within(other.split.testIds, split.testIds)));
-  if (entry && !fileRecordHidden(base.info.key)) return splitStudy(base, entry.split, entry);
-  return { why: "with other columns chosen, different test samples of this file are hidden, and these columns would show some of them. With those columns, lock and show the test results first. Nothing changed." };
+  const by = splits.filter(({ entry }) => !within(entry.split.testIds, ids)).map(({ key }) => key);
+  if (!by.length || (ids.length && resolveBlind(own.info.key, readRecord(own.info.key), studyRecords.get(own.info.key)).blind)) return null;
+  const { entry } = splits.find(({ entry: { split } }) => splits.every((other) => within(other.entry.split.testIds, split.testIds))) ?? {};
+  if (entry && !fileRecordHidden(base.info.key)) return { ...splitStudy(base, entry.split, entry), by };
+  return { clash: true, by: [...otherReadings(base.info.key).filter(hiddenNow), ...splits.map(({ key }) => key)] };
 }
-/** Why a file read so cannot be opened, or "". */
-const splitClash = (dataset, key) => heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } })?.why ?? "";
+/** The columns that these studies of a file (`side`: { text, table }, where its columns stand) were read with: 'with "Protein (%)" as the reference values'. */
+async function readWith(keys, side) {
+  const names = await import("./columns-card.js").then(({ columnsOfStudy }) => keys.map((key) => columnsOfStudy(key, side.text, side.table))).catch(() => [""]);
+  return [...new Set(names)].sort().map((name) => `with ${name || "other columns"}`).join(", and ");
+}
+/** Can a file read so not be opened: null, or a function that says why. (At once: after a press, a file that opens goes before a split that waits too.) */
+function splitClash(dataset, key, side) {
+  const held = heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } });
+  return held?.clash ? async () => `different test samples of this file are hidden ${await readWith(held.by, side)}, and no one split hides them all. With those columns, lock and show the test results first. Nothing changed.` : null;
+}
 const openedSplit = () => (info().split?.held ? " A split chosen in this page for this file hides its test results with other columns, so it is in use here too." : "");
-const SPLIT_HELD = "the same split hides its test results with other columns of this file, and other test samples would show them here. With those columns, lock and show the test results first. Nothing changed.";
+/** Why the split in use cannot be given up: for another one, or for the file's roles (`restoring`). `by`: as heldSplit() gives them. */
+const splitHeld = async (by, restoring) =>
+  `a split of this file hides its test results ${await readWith(by, info().side)}, ` +
+  (restoring
+    ? "and until they are shown there the file opens with that split, whatever its columns, not with its own roles. With those columns, lock and show the test results first. Nothing changed."
+    : "so no other split can replace it while they are hidden here too. Lock and show the test results first, with those columns or with these. Nothing changed.");
 /**
  * Is a file's own test set blind (hidden until locked)? From the page while it is on screen and fitted, else from its record; and
  * unless it was locked here, also while it is with other columns chosen: it opens hidden then (switchStudy).
@@ -7573,7 +7598,8 @@ async function applySplit(def, { blind = true, reason = "", confirmSeen = false,
   }
   // The file's own test set is blind: a split would show the references of its test rows (as calibration rows at once). Refused until they are locked and shown, or blind mode is off, which the file's own log records.
   if (fileTest.length && recordHidden(base.info.key)) return splitRefusal(FILE_BLIND);
-  if (hasTest() && testHidden() && heldSplit(base, target)) return splitRefusal(`Not applied: ${SPLIT_HELD}`);
+  const held = hasTest() && testHidden() && heldSplit(base, target);
+  if (held) return splitRefusal(`Not applied: ${await splitHeld(held.by)}`);
   if (!splitInUseHere()) return splitRefusal(`Not applied: ${SPLIT_STALE}`); // (asked again in the lock)
   const calibration = new Set(target.study.cal.ids);
   const carried = state.excluded.filter((entry) => calibration.has(entry.id));
@@ -7684,7 +7710,8 @@ async function restoreFileRoles({ reason = "", confirmSeen = false, said = null 
   const waits = splitWaits(!result && computing);
   if (waits) return splitRefusal(`Not restored: ${waits}; try again in a moment. Nothing changed.`);
   if (!splitInUseHere()) return splitRefusal(`Not restored: ${SPLIT_STALE}`);
-  if (heldSplit(from.split.base, null)) return splitRefusal(`Not restored: ${SPLIT_HELD}`);
+  const held = heldSplit(from.split.base, null);
+  if (held) return splitRefusal(`Not restored: ${await splitHeld(held.by, true)}`);
   // Leaving a split is always a change after one: logged as seen only when results were seen.
   const seen = familySeen();
   if (!confirmSeen) return splitRefusal(`Not restored: ${lateWhy(seen)}`);
@@ -7737,11 +7764,7 @@ function splitFileProblem(saved, name) {
     }
     return "";
   }
-  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) {
-    if (unopened) $("split-status").textContent = $("split-status").textContent.split(OPEN_AGAIN)[0]; // (done)
-    unopened = "";
-    return "";
-  }
+  if (splitKeyOf(baseKeyOf(info().key), fileSplit.testIds) === info().key) return "";
   unopened = name;
   offeredSplits.add(splitDigest(fileSplit.testIds));
   offerFileSplit(fileSplit, name);
@@ -8079,8 +8102,9 @@ function attachDiagnostics() {
 let stages = null;
 let stagesLoading = null;
 let whenSaid = {}; // whatOf() when the line about a file was written
-/** What the cards have that this line can ask to change, by stage: the split in use, and how much the copied entries take. */
-const whatOf = () => ({ splits: study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
+/** What the cards have that this line can ask to change, by stage: the split in use, or whether batches are kept whole; and how much the copied entries take. */
+const whatOf = () => ({ splits: $("file-status").textContent.includes("change the design under") ? state.batchWhole : study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
+let saidLoading = false; // it was written while stages.js was loading
 /** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
 function bringUp(target) {
   const element = typeof target === "string" ? $(target) : target;
@@ -8091,7 +8115,7 @@ function bringUp(target) {
 function bindStages() {
   const view = document.documentElement.dataset;
   // (Here, as stages.js is not loaded in one page.)
-  new MutationObserver(() => (whenSaid = whatOf())).observe($("file-status"), { childList: true, characterData: true, subtree: true });
+  new MutationObserver(() => ([whenSaid, saidLoading] = [whatOf(), Boolean(stagesLoading)])).observe($("file-status"), { childList: true, characterData: true, subtree: true });
   for (const name of ["stages", "page"]) {
     $(`view-${name}`).addEventListener("click", () => {
       try {
@@ -8178,6 +8202,7 @@ function stagesHost() {
   return {
     classes: () => Boolean(result) && classMode(),
     facts: stageFacts,
+    saidLoading: () => saidLoading,
     followed: () => Object.entries(whatOf()).flatMap(([stage, what]) => (what === whenSaid[stage] ? [] : stage)),
     /** Open or close the Calibration and test card; whether it was not so already. */
     showSplit: (open) => {

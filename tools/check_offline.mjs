@@ -178,6 +178,16 @@ const without = (found) => found.filter((fault) => !["more than two complete cop
 check(`${RUNS} orders, a browser without locks: always a complete copy`, without(await orders([mine("A"), mine("B", more)], { locks: false })), []);
 check(`${RUNS} orders, a browser without locks, a file renamed, after a slow worker`, without(await orders([mine("A", had), mine("B", renamed)], { locks: false, slow: true })), []);
 
+// (Fetched in the same millisecond, neither version is known as the later one, and the earlier one's whole copy may stay until the next visit.)
+const atOnce = { locks: false, instant: true, full: 0.1 };
+const butTies = (found) => butClock(without(found));
+check(`${3 * RUNS} orders, a browser without locks, many steps in one millisecond, now and then no storage left`, butTies(await orders([mine("A"), mine("B")], atOnce, { runs: 3 * RUNS })), []);
+for (const [protocol, commit] of [[19, "8cadb75"], [20, "6dedbb6"]]) {
+  const worker = { sw: execFileSync("git", ["show", `${commit}:web/sw.js`], { cwd: root, encoding: "utf8" }), protocol };
+  check(`${RUNS} orders, after the worker published with protocol ${protocol}, a version with more files`, await orders([mine("A", worker), mine("B", { protocol: 21, more: ["stages.js"] })]), []);
+  check(`... and in a browser without locks, many steps in one millisecond`, butTies(await orders([mine("A", worker), mine("B", { protocol: 21, more: ["stages.js"] })], { locks: false, instant: true })), []);
+}
+
 // The same orders find what was wrong up to protocol 17, and each rule of sw.js taken out.
 const caught = async (what, versions, wanted, options, runs = RUNS) => {
   const all = await orders(versions, options, { earlier: true, runs });
@@ -193,6 +203,7 @@ await caught("two workers of protocol 17 delete each other's copy, and mix versi
 await caught("copies under the names the worker of 17 deletes", [old("A"), mine("B", swWithout('const PREFIX = "patworks-online:version:"', 'const PREFIX = "patworks-online:copy:"'))], [NONE + EARLIER]);
 await caught("a copy deleted because it is not one's own", both(swWithout("  await tidy();\n  return time;", "  for (const other of await copies()) if (other !== name) await caches.delete(other);\n  return time;")), [NONE], { locks: false });
 await caught("two workers that store at once", both(swWithout('navigator.locks.request("patworks-online:offline-copy", run)', "run()")), [NONE]);
+await caught("two workers without locks that give their copies the same name", both(swWithout("(navigator.locks ? time : time.replace(", "(true ? time : time.replace(")), [NONE], atOnce, 3 * RUNS);
 await caught("an update installed without a copy of its own", [old("A"), mine("B", swWithout("        await tellPages(error);\n        throw error;\n"))], ["offline, no answer for a file"]);
 await caught("no hashes published with the files", both({ stamp: null }), [MIXED]);
 await caught("a build.json without hashes, taken by a worker published with them", [old("A"), mine("B", swWithout("if (STAMPED && !site) throw", "if (false) throw"))], [MIXED], { stale: 0.3 });

@@ -677,6 +677,7 @@ section("in every stage: widths, heights, dialogs", async () => {
   check("7 widths, 11 stages: nothing scrolls sideways, all that can be pressed is 44 px high, the edges cover nothing", [wrong.length, wrong.slice(0, 12)], [0, []]);
   // The names in the list, also those of the groups, at every width an iPad gives the page and in wider letters: by the text itself, whatever box it is in.
   const cut = [];
+  const low = [];
   for (const wider of [false, true]) {
     const style = wider ? await page.addStyleTag({ content: WIDE_LETTERS }) : null;
     for (const stage of ["data", "model", "validate"]) { // (one of each group that has more than one)
@@ -691,11 +692,19 @@ section("in every stage: widths, heights, dialogs", async () => {
           const beside = mark.width && mark.top < text.bottom && innerWidth > 600 ? mark.left : box.right; // (in half a window the mark is in the corner, over the name)
           return text.width > 10 && text.left >= box.left && text.right <= beside && text.top >= box.top && text.bottom <= box.bottom && box.left >= 0 && box.right <= innerWidth ? [] : [`${range} at ${innerWidth}`];
         }))).map((words) => (wider ? `${words}, wide letters` : words)));
+        // (The page measures the list in the frame after it changed.)
+        low.push(...(await page.evaluate(async () => {
+          const [nav, root] = [document.getElementById("stage-nav"), document.documentElement];
+          const kept = () => getComputedStyle(nav).position !== "sticky" || parseFloat(getComputedStyle(root).scrollPaddingTop) >= nav.offsetHeight;
+          for (let frame = 0; frame < 5 && !kept(); frame++) await new Promise((next) => requestAnimationFrame(next));
+          return kept() ? [] : [`${innerWidth}: ${getComputedStyle(root).scrollPaddingTop} for a list ${nav.offsetHeight} px high`];
+        })));
       }
     }
     await style?.evaluate((node) => node.remove());
   }
   check("18 widths, also with wider letters: each name in the list of stages is in its place, and not under its mark", cut, []);
+  check("... and what the browser scrolls to stops under the list, also where that takes two rows", low, []);
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await page.evaluate(() => (location.hash = "stage=data"));
@@ -1229,6 +1238,35 @@ section("a message from one page whose advice was followed, or that sends nowher
     check(`${size.width} x ${size.height}: not followed yet, it comes with the first visit and is there in Splits; See the proposal shows the picture and the button that it speaks of, both whole and under nothing`, [/Calibration and test in stage 3 Splits now offers/.test(offered), there === offered, free], [true, true, ["split-apply", "split-apply", "split-plot", "split-plot"]]);
     await page.context().close();
   }
+  for (const size of SIZES) {
+    // The other advice for that stage: batches that a saved analysis splits are kept whole in one page.
+    const page = await opened("/", size);
+    await openSpectra(page, join(root, "tools/fixtures/saved/made-up-batches.csv"), "made-up-batches.csv");
+    await page.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-rows-batches.json"));
+    await page.waitForFunction(() => /^Opened v4-rows-batches/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 });
+    await to(page, "stages", "data");
+    const asks = await said(page);
+    await to(page, "page", null);
+    await page.check("#batch-whole");
+    await idle(page);
+    await to(page, "stages", "data");
+    check(`${size.width} x ${size.height}: a message that says to change the cross-validation comes over the stages until batches are kept whole`, [/change the design under Cross-validation in stage 3 Splits to keep them whole/.test(asks ?? ""), await said(page)], [true, null]);
+    await page.context().close();
+    // A message that comes after Stages was tapped, while its part of the page still loads.
+    const slow = await opened("/?lv=4", size);
+    let go;
+    const held = new Promise((resolve) => (go = resolve));
+    await slow.route("**/stages.js", async (route) => (await held, route.continue()));
+    await slow.tap("#view-stages");
+    await slow.setInputFiles("#analysis-open", { name: "none.json", mimeType: "application/json", buffer: Buffer.from("no") });
+    await slow.waitForFunction(() => /^none\.json is not/.test(document.getElementById("file-status").textContent), null, { timeout: 30000 });
+    const before = await slow.evaluate(() => document.documentElement.dataset.view ?? "page");
+    go();
+    await at(slow, "data");
+    await slow.waitForFunction(() => Boolean(document.getElementById("stage-title")));
+    check("... and one written while the stages load for the first time is shown over them", [before, /^none\.json is not/.test((await said(slow)) ?? "")], ["page", true]);
+    await slow.context().close();
+  }
   // That message was the only one to say that the file is still to be opened.
   for (const size of SIZES) {
     const page = await opened("/?lv=4#stage=data", size);
@@ -1242,9 +1280,14 @@ section("a message from one page whose advice was followed, or that sends nowher
     await page.tap("#split-see");
     await applySplitCard(page, { blind: true });
     const applied = [await said(page), await status(), await page.isVisible("#split-status")];
+    const damaged = JSON.parse(readFileSync(file, "utf8"));
+    damaged.settings.preprocess = "nonsense";
+    await page.setInputFiles("#analysis-open", { name: "damaged.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(damaged)) });
+    await page.waitForFunction(() => /^damaged\.json was not opened/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 });
+    const refused = await status();
     await page.setInputFiles("#analysis-open", file);
     await page.waitForFunction(() => /^Opened v4-split-blind/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 });
-    check(`${size.width} x ${size.height}: See the proposal, then applied: the card says that the file is still to be opened, until it is`, [applied[0], / Now open v4-split-blind\.json again: the model saved in it is not on screen yet\.$/.test(applied[1]), applied[2], /^Split applied: .*lock a model\.$/.test(await status())], [null, true, true, true]);
+    check(`${size.width} x ${size.height}: See the proposal, then applied: the card says that the file is still to be opened, until it is (not already when one is refused)`, [applied[0], refused === applied[1], / Now open v4-split-blind\.json again: the model saved in it is not on screen yet\.$/.test(applied[1]), applied[2], /^Split applied: .*lock a model\.$/.test(await status())], [null, true, true, true, true]);
     await openSpectra(page, join(root, "tools/fixtures/saved/made-up.csv"), "made-up.csv");
     check("... and nothing of the split of another study", await status(), "");
     await page.context().close();
@@ -1311,6 +1354,35 @@ section("a tap on Exclude beside Drag moves nothing", async () => {
     }
     check(`${query === "/" ? "one page" : "in stages"}: beer and spectra of one's own, 1024 x 768 and 768 x 1024`, tried, [true, true, true, true]);
     check("... beer at nine other widths", moved, []);
+    // Six ranges left out: as modelled the hint names them all, and is a line longer.
+    for (let k = 1; k <= 6; k++) {
+      await page.evaluate((n) => {
+        const [from, to] = ["window-from", "window-to"].map((id) => Number(document.getElementById(id).value));
+        const at = from + (n * (to - from)) / 8;
+        for (const [id, value] of [["range-from", at], ["range-to", at + (to - from) / 25]]) document.getElementById(id).value = value.toFixed(1);
+        document.getElementById("exclude-range-button").click();
+      }, k);
+      await page.waitForFunction((n) => globalThis.patworksPage.state().excludedRanges.length === n, k, { timeout: 30000 });
+      await idle(page);
+    }
+    const lines = [];
+    const still = [];
+    for (const size of SIZES) {
+      await page.setViewportSize(size);
+      const seen = [];
+      for (const label of ["view-model", "drag-exclude", "drag-window", "view-raw", "drag-exclude", "view-model"]) {
+        await page.tap(`label[for="${label}"]`);
+        await idle(page);
+        seen.push(await page.evaluate(() => {
+          const text = document.createRange();
+          text.selectNodeContents(document.getElementById("spectra-hint"));
+          return [document.getElementById("drag-mode").getBoundingClientRect().y + scrollY, text.getBoundingClientRect().height];
+        }));
+      }
+      still.push(new Set(seen.map(([y]) => y)).size);
+      lines.push(new Set(seen.map(([, height]) => height)).size > 1);
+    }
+    check("... and with six ranges left out, which the hint names as modelled (so that its height is not always the same)", [still, lines.includes(true)], [[1, 1], true]);
     await page.context().close();
   }
 });
@@ -1371,6 +1443,17 @@ section("one run shows every failure, and only one without any is published", ()
   const inPages = everything.filter((step) => suites.some((file) => step.includes(`tools/${file}`)));
   check(`one of the ${inPages.length} steps with a page suite fails, or all: the others run all the same, in Chromium and in WebKit`, [inPages.length > 20, inPages.filter((step) => inPages.some((other) => !played([step]).ran.includes(other))), inPages.filter((step) => !played(inPages).ran.includes(step))], [true, [], []]);
   check("... but not the upload of what is published, when the suite is one in Chromium", inPages.filter((step) => step.startsWith("test: ") && published(played([step])).length), []);
+  // What was played holds only if a check that fails is a step that fails: none is let through, and nothing after a command takes its place.
+  const letThrough = (workflow) => [
+    ...(workflow.match(/continue-on-error:.*/g) ?? []),
+    ...[...workflow.matchAll(/^ *(?:- )?(?:run: )?(.*\bnode (?:tools|examples)\/.*)$/gm)].map(([, command]) => command).filter((command) => !/^node [\w/]+\.mjs(?: --[\w-]+(?:=(?:"[^"]*"|[\w-]+))?)*$/.test(command)),
+  ];
+  const core = "        run: node tools/check_page_core.mjs\n";
+  check("a check that fails is a step that fails: no step goes on after an error, and no command has another after it", [
+    letThrough(text),
+    [" || true", " | tee core.log", "; echo done"].map((more) => letThrough(text.replace(core, core.replace("\n", `${more}\n`))).length),
+    letThrough(text.replace(core, `        continue-on-error: true\n${core}`)),
+  ], [[], [1, 1, 1], ["continue-on-error: true"]]);
   const build = "test: Build the WebAssembly module";
   check("without a build no page suite runs, and no job in WebKit", [holdUp.includes(build), played([build]).ran.filter((step) => inPages.includes(step) || !step.startsWith("test: "))], [true, []]);
 });

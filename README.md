@@ -818,7 +818,8 @@ file opens with that split, and its curation log says "split applied" with the
 reason "hidden with other columns of the file". Until it is locked with every
 choice of columns that it is hidden with, the split cannot be given up for test
 samples that would show it. Where two choices of columns hide different test
-samples, the file does not open with a third, and the page says what to do.
+samples, the file does not open with a third. The page then names the choices
+of columns that hide the results, and says what to do.
 A lock shows the results of the columns on screen only. A script run meanwhile
 is logged for all of them, as it can read the whole file, and the Monitoring
 view keeps the references of such a file hidden.
@@ -3055,9 +3056,10 @@ channel was a predictor made of rounding (beer, 5 latent variables: RMSEP
 by a band, a peak, a vector norm, the maximum or the range between the two
 (the range only where spectra lie above their baseline, as absorbance and Raman
 bands do: the 0 of the ends is then their minimum and stays 0). One more chain
-changes, without a reason on the page: a Savitzky-Golay filter that changes
-nothing (order 4, window 5, no derivative) between the two. No other chain of
-the controls is known to. A saved analysis from before opens
+changes: a Savitzky-Golay filter that changes nothing (order 4, window 5, no
+derivative) between the two leaves a last channel that is constant but for
+about 1e-20, which the new rule no longer scales; the page says that this rule
+can be the reason. No other chain of the controls is known to. A saved analysis from before opens
 and says why its predictions differ, or why the lowest RMSECV or the van der
 Voet rule now chooses another number of components; it says nothing of it when they
 match. The Monitoring view gives the same reason
@@ -4790,7 +4792,8 @@ if a download fails or a worker is stopped at any point:
   with these hashes (`STAMPED`), and a worker marked so refuses a `build.json`
   without them: one of protocol 17 or before, still in a cache of the server
   beside files of the new version. A worker without the mark takes it.
-- A copy is deleted only once a newer one is complete. There are at most two.
+- A copy is deleted only once a newer one is complete. There are at most two,
+  or three for a moment in a browser without Web Locks (Safari before 15.4).
 - The worker of a new version takes over only with a complete copy of its
   own. Otherwise the earlier one stays, with its copy, and the next visit
   tries again; the line under *Open analysis…* says why the copy could not be
@@ -5109,7 +5112,10 @@ nothing. The question names the longest gap (over 10 points, a straight line
 may hide a peak) and ranges without a value in any spectrum, or in any
 calibration spectrum (a model learns them from filled values alone, and is
 tested on measured ones), which are filled
-too: exclude them under *Curation* if the model should not use them. Points at
+too: exclude them (*Drag: Exclude* in *Spectra*, or *Exclude by id or range*)
+if the model should not use them. A recipe takes no exclusions, so with one in
+use the line under the title names what works then: a narrower window, or the
+controls instead of the recipe. Points at
 the ends of the axis that no spectrum has are left out, like a smaller window.
 The status line, the line of the study under the title and the generated code
 repeat what was filled; the raw view breaks the line at a gap (a value alone
@@ -8126,12 +8132,12 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
-  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 5,200
+  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 8,000
   orders of refresh, install, activate, two pages, a version published in
   between, a file renamed or gone, a version taken back, a server that still
   gives some files of the version before, failing answers, no
-  storage left, no network and workers stopped at any step, after the
-  worker of protocol 17 and after its own kind, and looks at the caches after
+  storage left, no network, no Web Locks and workers stopped at any step, after the
+  workers published with protocols 17, 19 and 20 and after its own kind, and looks at the caches after
   each step. The worker of 17 and `sw.js` without any one of its rules fail
   there. No browser; it needs the repository's history.
 - `tools/check_offline_page.mjs` publishes new versions under an open page in

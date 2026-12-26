@@ -448,7 +448,13 @@ await order("a version taken back while a page of it is open", B, async (t) => {
   t.site.version = nextProtocol("D", ["bench-core.js", "bench-kernel.js"]);
   const tabs = [await t.open(), await t.open("monitor.html")];
   await t.only("D");
+  for (const tab of tabs) await t.says(tab, /^Offline copy /);
   t.site.version = C;
+  // (The version put back cannot be had at first: that is not why this version's copy is gone.)
+  t.site.failing.add("bench.html");
+  await t.update();
+  await until("the install failed", async () => t.site.failed > 0 && !(await t.state()).installing);
+  t.site.failing.clear();
   await t.open();
   await t.only("C");
   const said = [];
