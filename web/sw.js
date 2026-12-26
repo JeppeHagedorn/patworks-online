@@ -57,7 +57,9 @@ const EARLIER = "patworks-online:copy:";
 const PROTOCOL = 22;
 const COMPLETE = "__complete__";
 const STALL_MS = 4000;
-// Every file the app can load (tools/check_page.mjs checks this against web/).
+// Every file the app can load (tools/check_page.mjs checks this against web/),
+// but those of data/on-demand/: large example data, fetched when a script asks
+// for it, and never saved here (tools/stamp_build.mjs leaves them out too).
 const ASSETS = [
   "./",
   "index.html",
@@ -100,6 +102,8 @@ const ASSETS = [
   "studies.js",
   "families.js",
   "responses.js",
+  "example-studies.js",
+  "mat.js",
   // ---- envelope
   "envelope.js",
   // ---- robust
@@ -153,6 +157,10 @@ const ASSETS = [
   "pkg/patworks_more_bg.wasm",
   "pkg/build.json",
   "data/beer.json",
+  "data/iris.json",
+  "data/train_spectra.csv",
+  "data/train_hplc.csv",
+  "data/CHEMOTOOLS_LICENSE.txt",
   "data/bench-reference.json",
   "bench.html",
   "bench.js",

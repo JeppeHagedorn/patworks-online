@@ -35,7 +35,8 @@
 //     the first five; and a word that no entry has does not empty the list;
 //   - an example uses the names it is given and no others: not the study
 //     itself (`data`), whose test rows hold the test results, no file, no
-//     network, no folds of its own.
+//     network, no folds of its own. Only the entries of the functions that
+//     open a study of the page use that study (HOSTED in library_engine.mjs).
 // Deliberate faults, put into copies, must all be found.
 //
 //   node tools/check_library.mjs
@@ -46,10 +47,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { planOf } from "../web/contract.js";
+import { STUDIES } from "../web/example-studies.js";
 import { searchOf } from "../web/library.js";
 import { MIN_GROUPS_EXCHANGED } from "../web/model-checks.js";
 import { BUILT, build, context, literal, readSources, rowsOf } from "./build_library.mjs";
-import { CALLS, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
+import { CALLS, HOSTED, about, asker, asNew, namesOf, nothing, optionsIn, run, runSeen, runWith, setting, studies, synthetic, toldBy } from "./library_engine.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const read = (path) => readFileSync(`${root}${path}`, "utf8");
@@ -412,6 +414,7 @@ function wordFaults({ name, code, fields, file }) {
   // (`data:` in an object and `.data` are a field of a matrix, not the study)
   if (/(?<![.\w$])data(?![\w$])(?!\s*:)|\?\s*data\b/.test(text)) faults.push("it uses `data`, the study with its test rows; use cal, or fresh for the test spectra");
   if (/\brole\s*\(/.test(text)) faults.push("it asks for the rows of a role; use cal, or fresh for the test spectra");
+  for (const [, called] of text.matchAll(/\bdatasets\.(load\w*)/g)) if (![name, called].every((one) => HOSTED.includes(one))) faults.push(`it calls ${called}(): only the entry of a function that opens a study of the page may use such a study (${HOSTED.join(", ")})`);
   for (const word of ["files", "import", "fetch"]) if (new RegExp(`(?<![.\\w$])${word}\\b`).test(text)) faults.push(`it uses \`${word}\`: an example needs no file and no network`);
   if (/(?<!folds )on screen/.test(code)) faults.push("it speaks of the model on screen: it can get another one, or built-in data, and the lines before it say which; say the model");
   // Whole batches left out are always fair; any other design must be the one on screen.
@@ -427,6 +430,9 @@ function wordFaults({ name, code, fields, file }) {
   for (const line of code.split("\n")) if (line.length > LONGEST_LINE) faults.push(`a line of ${line.length} characters, more than ${LONGEST_LINE}: ${line.slice(0, 60)}...`);
   return faults;
 }
+/** Entries of a study that no offline copy has, and that do not say so. `text`: the entry of a name. */
+const networkFaults = (text) =>
+  Object.values(STUDIES).filter(({ by, here }) => HOSTED.includes(by) && here.some(({ url }) => url.pathname.includes("/on-demand/")) && !/needs a network/.test(text(by))).map(({ by }) => `${by}: its study is fetched when it is asked for, and the entry does not say that it needs a network`);
 /** What the drawer (440 px) holds without a long scroll: words of "Use it when" or "Not when", characters of a line of code. */
 const MOST_WORDS = 90;
 const LONGEST_LINE = 280;
@@ -1232,8 +1238,8 @@ const SAYS = {
       return (await warned(2.9)) === 0 && (await warned(3.5)) === 1;
     },
   },
-  "load+loadStudy": {
-    says: /These are 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
+  "load+loadStudy": [{
+    says: /Beer is 60 samples .* the test beers lie inside the range of the calibration.*Above 1358 nm the mean absorbance is over 3.*almost half of the points/,
     was: ["Above 1358 nm", "Above 1700 nm"],
     shown: async () => {
       const [cal, test] = ["calibration", "test"].map((role) => all.beer.role(role));
@@ -1241,6 +1247,40 @@ const SAYS = {
       const dark = mean.findIndex((v) => v > 3);
       const [low, high] = [Math.min(...cal.y), Math.max(...cal.y)];
       return cal.axis[dark] === 1358 && mean.slice(dark).every((v) => v > 3) && (cal.cols - dark) / cal.cols > 0.45 && all.beer.rows === 60 && !all.beer.groups && test.y.every((v) => v > low && v < high);
+    },
+  }, {
+    says: /Iris: four measures of 150 flowers of three species[^]*Its flowers stand species by species: no contiguous folds/,
+    was: ["stand species by species", "stand in no order"],
+    shown: async () => {
+      const iris = await pw.datasets.load("iris", { fetch: async (url) => new Response(readFileSync(url)) });
+      const score = async (cv) => (await pw.crossValidate(pw.pipeline(pw.plsda({ components: 2 })), iris, cv)).score;
+      const three = [0, 50, 100].map((from) => new Set(iris.classes.slice(from, from + 50)));
+      return iris.rows === 150 && iris.cols === 4 && three.every((one) => one.size === 1) && new Set(three.flatMap((one) => [...one])).size === 3 && (await score({ method: "contiguous", folds: 3 })) === 0 && (await score({ folds: 5 })) > 0.9;
+    },
+  }],
+  loadCoffee: {
+    says: /A model may tell the coffee, the brewing or the order of measuring: the 20 spectra of each stand together in the file/,
+    was: ["stand together", "are mixed"],
+    shown: async () => {
+      const { classes } = await pw.datasets.loadCoffee();
+      return classes.length === 60 && [0, 20, 40].every((from) => new Set(classes.slice(from, from + 20)).size === 1) && new Set(classes).size === 3;
+    },
+  },
+  loadFermentationTrain: {
+    says: /Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0/,
+    was: ["fall to -147", "fall to -14"],
+    shown: async () => {
+      const train = await pw.datasets.loadFermentationTrain();
+      return Math.trunc(Math.min(...train.window(600, 800).X)) === -147 && Math.trunc(Math.min(...train.X)) === -147 && train.window(1799, 1833).X.every((v) => v === 0);
+    },
+  },
+  loadFermentationTest: {
+    says: /The last three spectra are empty, with every value 1: leave them out\. The glucose ends at exactly 4 g\/L/,
+    was: ["The last three", "The last two"],
+    shown: async () => {
+      const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+      const empty = spectra.ids.filter((_, i) => spectra.X.subarray(i * spectra.cols, (i + 1) * spectra.cols).every((v) => v === 1));
+      return empty.join() === "T1627,T1628,T1629" && spectra.rows === 1629 && hplc.columns.glucose.slice(-10).every((v) => v === 4) && hplc.columns.time.at(-1) < 34;
     },
   },
   PredictionGateway: {
@@ -3006,7 +3046,11 @@ const total = async (of, ...more) => {
 };
 const behaviour = await total((entry) => behaviourFaults(entry, quick(entry)));
 check(`${behaviour.shown} written defaults and options that need another one: the default does what leaving it out does, another value does not (${Object.keys(NOT_SHOWN).length} cannot be shown)`, behaviour.faults);
-check(`${examples.length} examples use no study, file, network or folds of their own`, examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)));
+check(`${examples.length} examples use no study, file, network or folds of their own, but the study of the page that ${HOSTED.length} of them are about`, [
+  ...examples.flatMap((entry) => wordFaults(entry).map((what) => `${entry.name}: ${what}`)),
+  ...networkFaults((name) => blockOf(sources, name)),
+  ...HOSTED.filter((name) => !read("docs/library/README.md").includes(`\`${name}\``)).map((name) => `docs/library/README.md does not name the exception ${name}`),
+]);
 check("every example that judges classes on the folds on screen is tried where a training set lacks one", examples.flatMap(unseenFaults));
 check(`the advice fits the drawer: at most ${MOST_WORDS} words in "Use it when" and in "Not when"`, now.entries.flatMap(lengthFaults));
 check('the words of "Also called" stand apart, with commas', now.entries.flatMap(commaFaults));
@@ -3160,6 +3204,9 @@ const planted = {
   "a choice the engine refuses": async () => (await valueFaults("SIMCA", "simca", null, [{ n: "rule", c: ["both", "Q2"] }], beer)).faults,
   "a lowest value the engine refuses": async () => (await valueFaults("SIMCA", "simca", null, [{ n: "components", low: [0, false] }], beer)).faults,
   "an example that reads the test rows": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", '= Math.floor(residuals.length / 2), later = data.role("test");')),
+  "a study of the page in another example": async () => wordFaults(await entryFrom("ResidualControlChart", "= Math.floor(residuals.length / 2);", "= Math.floor(residuals.length / 2), other = await pw.datasets.loadFermentationTrain();")),
+  "the study on screen by its name": async () => wordFaults(await entryFrom("loadFermentationTrain", "pw.datasets.loadFermentationTrain()", 'pw.datasets.load("beer")')),
+  "a study that needs a network, and an entry that does not say it": async () => networkFaults((name) => blockOf(sources, name).replace("needs a network", "is large")),
   "folds of its own": async () => wordFaults(await entryFrom("ResidualControlChart", "crossValidate(template, cal, folds)", "crossValidate(template, cal, { folds: 5 })")),
   "folds of its own beside the word `folds`": async () => onBatches("permutationTest", "cv: folds, numPermutations: 99, groups: batches });", "cv: { folds: 5 }, numPermutations: 99, groups: batches });\nfolds;"),
   "folds of its own inside another cross-validation": async () => nestedFaults("{ folds: 3 }"),

@@ -5900,12 +5900,13 @@ says whether there is a copy and when it was saved, or that it is still of an
 earlier version. Only this app's caches
 are touched, never those of other sites on the same origin, and attached
 files, saved analyses and anything else you open are never put in the copy.
+Nor are the files of `web/data/on-demand/`: a script that asks for one needs a network.
 
 While a new version arrives there is a complete copy at every moment, also
 if a download fails or a worker is stopped at any point:
 
 - A copy is of one version. `pkg/build.json` as published lists the SHA-256 of
-  every file (`tools/stamp_build.mjs`, run by the workflow; the repository's
+  every file of a copy (`tools/stamp_build.mjs`, run by the workflow; the repository's
   own lists only the engine's files, so for a page served straight from it only
   those are held together). Files of two versions are refused, and the copy
   there is stays. If you publish `web/` in another way, run
@@ -5973,9 +5974,9 @@ script, and nothing carries over between runs. Inside a script:
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
   sidecars); SPC (`.spc`), OPUS (any file that starts with the OPUS
-  signature, whatever its name), MRSpectra (`.mrspectra`) and other binary
-  files as a `Uint8Array`, which is what `fromSPC`, `fromOPUS` and
-  `fromMRSpectra` take.
+  signature, whatever its name), MRSpectra (`.mrspectra`), MATLAB (`.mat`)
+  and other binary files as a `Uint8Array`, which is what `fromSPC`,
+  `fromOPUS`, `fromMRSpectra` and `readMAT` take.
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
@@ -6103,8 +6104,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   is not a file (`NO_TEXT`).
 - Files in the script cell are read as UTF-8, as UTF-16 when they start with
   a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
-  which the cell then says (once, naming the files). SPC (`.spc`) and
-  MRSpectra (`.mrspectra`) files reach a script as bytes, a `Uint8Array`,
+  which the cell then says (once, naming the files). SPC (`.spc`),
+  MRSpectra (`.mrspectra`) and MATLAB (`.mat`) files reach a script as bytes, a `Uint8Array`,
   whatever their contents (a `.mrspectra` binary can happen to be valid
   UTF-8); so does a file of any name that starts with the OPUS signature
   (`0A 0A FE FE`, never valid UTF-8: every OPUS file, `.0`, `.1`, … or
@@ -7275,6 +7276,293 @@ writes it (a reference on every cell, 17-digit doubles: 27 MB zipped,
 about 75 MB of sheet XML) reads in 4–6 s with a peak of about 380 MB
 resident under Node 22 (575 MB before each cell went straight into its
 row); the sheet's XML is held whole, as text, while it is read.
+
+## Example studies
+
+These studies are on this page:
+
+| Call | What it is | Terms |
+| --- | --- | --- |
+| `pw.datasets.load("beer")` | visible and near-infrared, 60 beers with their original extract | public use as is, with the citation |
+| `pw.datasets.load("iris")` | 4 measures of 150 flowers of 3 species, no spectra | CC BY 4.0 |
+| `pw.datasets.loadFermentationTrain()` | infrared, 21 synthetic spectra with glucose | MIT |
+| `pw.datasets.loadFermentationTest()` | infrared, 1629 spectra of one real fermentation, and 34 HPLC samples; 6.3 MB, needs a network | MIT |
+| `pw.datasets.loadCoffee()` | 60 infrared spectra, 20 of each of 3 coffees; 1 MB, needs a network | MIT |
+
+Iris is there to try a classifier on data that everybody knows:
+
+```js
+const iris = await pw.datasets.load("iris");
+const cv = await pw.crossValidate(pw.pipeline(pw.knn({ neighbors: 5 })), iris, { folds: 5 });
+print(cv.score); // balanced accuracy
+```
+
+Its classes are the species, its response their number (1 to 3), as in PATworks, and its axis
+the number of the measure (`source.featureNames`): do not smooth or derive along it. The flowers stand
+species by species, so `{ method: "contiguous", folds: 3 }` would leave whole species out.
+`tools/convert_studies.py` makes `web/data/iris.json` from PATworks' `iris.mat`; the check compares
+every value with scikit-learn's copy and with PATworks' `PublicStudiesTest.m`. It is in the offline copy.
+
+`loadFermentationTrain()` gives the spectra that chemotools made to calibrate for a yeast fermentation,
+428 to 1833 cm^-1, with their glucose in g/L:
+
+```js
+const train = (await pw.datasets.loadFermentationTrain()).window(950, 1500);
+const model = pw.pipeline(pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 3 }));
+print((await pw.crossValidate(model, train, { method: "venetian", folds: 7 })).rmse); // g/L, among these mixtures
+```
+
+chemotools calls them synthetic, measured off-line, and in its tutorial spiked: samples made for the
+calibration, it seems, and none taken during a run. So this error is not that of a real fermentation. With the whole
+spectrum it is about nine times as large: the values fall to -147 between 600 and 800 cm^-1, and from
+1799 cm^-1 on all are 0. `source.notes` warns of it too. PATworks gives two tables, or a matrix with `Output`; here a dataset
+holds the spectra, the axis and the glucose. The two files are those of chemotools, not packed
+(203 kB), and must have the SHA-256 of its own. They are in the offline copy, with its licence.
+`source.citation` has the article that chemotools names for the fermentation, and the notes two more; the
+data in the article differ from these, says its tutorial.
+
+`loadFermentationTest()` gives the fermentation itself: `spectra`, a dataset without a response, and
+`hplc`, a table of 34 samples with glucose, xylose, acetic acid, ethanol and furfural
+(`{ rows, names, units, columns }`):
+
+```js
+const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+const train = (await pw.datasets.loadFermentationTrain()).window(950, 1500);
+const model = pw.pipeline(pw.step("LinearBaseline"), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 6 }));
+const run = spectra.take(spectra.ids.map((_, i) => i).slice(0, 1626)).window(950, 1500); // the last three are empty
+const { values } = await (await model.fit(train)).predict(run);                          // g/L, one for each spectrum
+const { time, glucose } = hplc.columns;                                                  // hours, g/L
+```
+
+The two are not paired (`aligned` is `false`), and PATworks does not pair them either: the samples have their
+times, and the files give none for the spectra. chemotools says one was taken every 1.25 minutes, and in one
+place of its tutorial about every 1.5. With this model, which is the one of that tutorial, the error at the 34
+samples is 5.7 g/L with 1.25 minutes and 10.9 g/L with 1.5. Seven of the synthetic spectra are predicted from
+the other fourteen with an error of 1.4 g/L: the error among those is not that of the process. NumPy and SciPy
+give the same three numbers (`tools/make_example_studies_reference.py`).
+
+`spectra.source.notes` tells what else to beware of. The last three spectra are empty: every value is 1. The
+glucose of the samples ends at exactly 4 g/L, as if 4 had been added to it. The files state no unit: hours,
+and g/L for glucose, are from the tutorial, and the unit of the other four substances is `""`. The Library's
+example draws the run against time.
+
+`loadCoffee()` gives brewed coffee from Ethiopia, Brazil and Vietnam, with the country as the class and
+no response:
+
+```js
+const coffee = await pw.datasets.loadCoffee();
+const chain = await pw.fitSteps([pw.snv(), pw.savgol({ window: 21, polyOrder: 1, derivative: 1 }), pw.pca({ numComponents: 2 })], coffee);
+const scores = await chain.transform(coffee);
+plot.scatter({ x: scores.X.filter((_, i) => i % 2 === 0), y: scores.X.filter((_, i) => i % 2 === 1), labels: coffee.classes });
+```
+
+The three stand apart at once, and that says little about countries: there is one coffee from each, the
+Ethiopian and the Brazilian brewed as espresso and the Vietnamese in a moka pot, and the spectra of each stand
+together in the file. A model may tell the coffee, the brewing or the order of measuring. Folds in blocks
+leave whole countries out, and no cross-validation of these rows tells how another coffee would do; `source.notes` says so too.
+The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers. The files are those of
+chemotools again, in `web/data/on-demand/`: they are fetched when a script asks for them, and are not in the
+offline copy.
+
+PATworks has six more. None of them is here: most come without the right to pass
+them on. `load`
+knows each of them all the same, and its refusal says why it is not here, which file of PATworks
+it is, how large, and in which folder of which repository (also in
+`error.details`, with the file's SHA-256, the credit, the citation and the terms):
+
+| Name | What it is | Why it is not here |
+| --- | --- | --- |
+| `barley` | near-infrared, 308 spectra with protein, 80 without | no terms for passing it on |
+| `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
+| `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
+| `glucose` | Raman, 728 spectra of 37 batches | the author's own data, given out with PATworks |
+| `straw` | visible and near-infrared, 909 spectra with sugar release, 203 without | no terms for passing it on |
+| `tablets` | near-infrared, 655 tablets on 2 instruments | no terms for passing it on |
+
+The code is `STUDY_NOT_HOSTED`; `dorrit` is `MULTIWAY`, as in PATworks, whose
+`load` refuses it because it is no table of spectra; another name is
+`UNKNOWN_STUDY` and lists these. A name counts in any case ("Tablets"), as in
+PATworks. PATworks' `load` does not know coffee and the fermentation runs,
+which have functions of their own there: `load("coffee")` is
+`UNKNOWN_STUDY` here too, and says which function gives it. The page never fetches a study from
+another site. `web/example-studies.js` holds the list and loads with the first
+of these names. `node tools/check_example_studies.mjs` compares it with
+PATworks' catalogue (`tools/extract_example_studies_fixtures.py`: files, sizes,
+SHA-256, sources, citations), tries every name, and finds none of the files in
+this repository.
+
+Four of them open from your own copy of PATworks' file, with the rows, roles
+and columns that its `load.m` gives them. Attach the file to the script cell:
+
+```js
+const d = await pw.datasets.load("tablets", { file: files["tablets.mat"] });
+const cal = d.role("calibration");                        // 195 tablets, instrument 1
+const second = d.role("test").where("Instrument", 2);     // 460 other tablets, instrument 2
+const pairs = d.role("transfer");                         // 40 tablets on both instruments
+```
+
+| Name | Rows | Response | Roles | Columns |
+| --- | --- | --- | --- | --- |
+| `tablets` | 1195 | API, mg | calibration 195, test 2 x 460, transfer 2 x 40 | `SampleID`, `Instrument`, `Weight`, `Hardness` |
+| `barley` | 388 | protein, % | calibration 308, unassayed 80 | `SampleID`, `GrowthLocation` |
+| `straw` | 1112 | sugar release, g/g | calibration 909, unassayed 203 | `SampleID` |
+| `glucose` | 728 | glucose, g/L | calibration; groups: 37 batches (`Batch`) | `SampleID`, `Set`, `NumReferences` |
+
+`d.source` has the citation and, in `notes`, what to beware of:
+
+- **tablets**: the transfer spectra of instrument 1 are calibration spectra once more.
+  Use one role at a time, or validate by tablet, with `withGroups("SampleID")` and
+  `{ method: "groups" }`. `source.referenceUncertainty` is that of the reference
+  values, 1.3 mg.
+- **barley, straw**: rows without a reference value have the role `unassayed` and `NaN`
+  as their response; a calibration takes `d.role("calibration")`. 10 barley and 3 straw
+  samples have two rows: `withGroups("SampleID")` again. One of the straw samples is one
+  spectrum stored twice, with two different reference values; as in PATworks both rows stay.
+- **glucose**: validate with `{ method: "groups" }`, by batch. `Set` is no batch: every
+  batch of set 2 is also in set 1. PATworks' file has 58 of the spectra twice, mostly with
+  two different reference values. As in PATworks each is here once, with the mean of
+  the two; `source.averagedReferences` lists both and their rows in the file, counted from 1.
+
+Ids are unique here, so a sample with several rows has `Test_1#1` and `Test_1#2`;
+`SampleID` has `Test_1` for both, as in PATworks. Glucose has groups and all rows of
+it the role calibration, which PATworks leaves out. A CSV file knows no other role
+than calibration and test: write one role at a time.
+
+The file has to be PATworks', bit for bit: its SHA-256 is compared, in place of
+PATworks' checks of the content. Any other file is `STUDY_FILE`, which says if it is
+a file of another study (beer too, which needs none), or the web page about the file. The code was written from
+`load.m`; the check runs on small made-up files of the same layouts, and
+`node tools/check_own_studies.mjs` compares all rows of the real ones with a
+Python version of `load.m` and with what PATworks' tests say of them.
+
+`pw.datasets.loadStudy(name, { file })` gives the arrays of a study in the layout of its
+file, as PATworks' `loadStudy` does: beer and iris, which need no file, and from your own copy
+every other study that is a `.mat` file. Dorrit, a tensor, opens only there:
+
+```js
+const eem = await pw.datasets.loadStudy("dorrit", { file: files["dorrit.mat"] });
+const model = await pw.multiwayPCA({ numComponents: 3 }).fit(eem.tensor); // { data, shape: [23, 116, 18] }
+```
+
+Corn has four responses and a dataset has one, so `load("corn", { file })` is
+`SEVERAL_RESPONSES` for now. A dataset of one response on one instrument is made of the arrays:
+
+```js
+const s = await pw.datasets.loadStudy("corn", { file: files["corn.mat"] });
+const { data, shape: [rows, cols] } = s.responses;                           // 80 x 4
+const oil = new pw.Dataset({
+  name: "corn, mp6", X: s.blocks.mp6.data, axis: s.xAxis, axisName: "Wavelength", axisUnit: s.xAxisUnits,
+  y: Float64Array.from({ length: rows }, (_, i) => data[i * cols + 1]), responseName: s.responseNames[1], responseUnit: "",
+  ids: s.sampleIds, roles: s.sampleIds.map(() => "calibration"), sourceRows: s.sampleIds.map((_, i) => i),
+  source: { citation: s.citation },
+});
+```
+
+- The names are PATworks' with a small first letter (`xAxis`, `sampleIds`,
+  `transferStandards.primary`), but `X`, `XTest`, `XTest2` and `XUnassayed` stay.
+- A row or column is a list, one number a number, and a larger array `{ data, shape }`,
+  the last index running fastest. `X`, `y`, `XTest`, `yTest`, `xAxis`, `classValues` and
+  `classNames` are `null` in a study that has none.
+- `originalRows` counts from 1, as in the file, and so does the axis of iris, whose file
+  has 0 to 3: PATworks changes it too.
+- Glucose has all 786 stored spectra here, 58 of them twice; `load` gives each once.
+- `splitDescription` says which rows are which, in the words of this page; `authors`,
+  `citation`, `sourceURL`, `terms` and `sha256` are there as well. PATworks'
+  `Provenance` and `SourceFile` are not: the one repeats these, the other is a path.
+- PATworks takes a name in lower case only; here any case will do, as in `load`.
+
+`node tools/check_own_studies.mjs` compares every field with what `readMAT` reads in the
+file, and with the sizes and values in PATworks' `PublicStudiesTest.m`.
+
+### Granules at two humidities
+
+M. Bjerring's study of 216 vials of granules is not in PATworks either, which reads it from
+four files. They are in `Granules.zip`, at [ucphchemometrics.com/granulesnir](https://ucphchemometrics.com/granulesnir/).
+Unpack it, attach the four `.mat` files under their own names, and:
+
+```js
+const { ambient, controlled } = await pw.datasets.loadBjerringGranules(files);
+const both = pw.datasets.stack([ambient, controlled].map((d, k) => new pw.Dataset({ ...d, samples: d.samples.columns, ids: d.ids.map((id) => id + [" ambient", " controlled"][k]) })));
+const makes = (data) => data.withSamples([{ name: "Granules", values: data.column("SampleID").values.map((id) => id.replace(/_v\d+$/, "")) }]).withGroups("Granules");
+```
+
+- Both are datasets of 216 vials x 1899 wavenumbers with the same ids in the same order:
+  `ambient` before, `controlled` after the vials stood at a humidity, which `HumidityCode` has.
+  Each spectrum is the mean of a vial's three scans, and `sourceRows` the row of the first
+  one in the file, counted from 0. The response is the model substance, % w/w.
+  `SampleID` has the vial.
+- The second line is for a model of both states. The ids of a dataset are unique, so each row
+  gets the name of its state, and `SampleID` keeps the vial (a dataset with other ids has
+  its columns only when it is given them, as here). A vial then has two rows: hold them out
+  together, by `withGroups("SampleID")` or by make. A validation that parts them warns.
+- Roles (144 vials calibration, 72 test) and `HumidityCode` are those of the controlled
+  state in both, as in PATworks: the ambient files have neither.
+- There are 18 makes of granules, each with 8 vials for calibration and 4 for test. So the
+  test says nothing about a new make; `makes(controlled)` or `makes(both)` has them as the
+  groups, for validation with `{ method: "groups" }`.
+- PATworks' rules are kept: a label of humidity, vial and scan, exactly the scans 0, 1 and 2 with
+  one reference value, role and humidity, and the same vials, reference values and
+  wavenumbers in both states. A fault is `MISSING_FILE`, `STUDY_FORMAT` or
+  `PAIRING_MISMATCH`, names the vial or the scan, and has PATworks' identifier in
+  `error.details.id`. Rows and columns that the file leaves out (`include`) are left out.
+- There is no hash to compare, since PATworks lists none; `ambient.source.sha256` is that of
+  the file of spectra that was read.
+
+`node tools/check_example_studies.mjs` runs PATworks' `GranuleViewsTest.m` and every
+refusal on made-up files. `node tools/check_own_studies.mjs`, given the folder of
+the real ones, compares the vials with a Python version of `loadBjerringGranules.m`.
+
+## MATLAB files
+
+`pw.datasets.readMAT(file)` gives the variables of a `.mat` file, by name, as plain
+data; `file` is its bytes or `{ name, bytes }`:
+
+```js
+const { X, wavelengths, ids } = await pw.datasets.readMAT(files["mydata.mat"]);
+print(X.shape); // [60, 926]: X.data has row after row
+```
+
+| In MATLAB | Here |
+| --- | --- |
+| numbers of any class, logical | `{ data, shape }`, also for one number: `data` is a `Float64Array`, the last index running fastest (MATLAB's order is the reverse); logical ones have `logical: true` |
+| `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end; where a file has the size and no letters, blanks |
+| cell | `{ cells, shape }`, in the same order |
+| struct | an object; an array of them is `{ items, shape }`; where a file has several fields `a`, they are `a`, `_1_a`, `_2_a` |
+| `"text"` (string) | a text; several are `{ data: [texts], shape }`, row by row; a missing one is `null` |
+| object of the old kind, such as PLS_Toolbox's `dataset` | `{ class, fields }`: its data, nothing of it is run |
+| table, datetime, categorical, function handle, sparse, complex, 64-bit integers that a number here cannot hold | `{ unsupported: "table" }` and so on, so that the rest of the file opens |
+
+MathWorks' description of the format does not say how strings are kept. They are looked up
+as MATLAB is seen to write them today, in the part of the file for objects; a string
+kept in another way is `{ unsupported: "string" }`.
+
+Files of versions 6 and 7 are read, packed or not. `MAT_UNSUPPORTED` refuses version 7.3
+(HDF5), version 4 and files with their bytes in reverse, and says how to save
+them again; `INVALID_MAT` is for a file that is damaged, cut short or none; `TOO_LARGE`
+is above 64 MB, or 256 MB when unpacked (counted over the whole file,
+and as what its values take here, before room is made for them). A
+file does not say how many variables it has, so one that is cut exactly between two of
+them opens with those before. `web/mat.js` is loaded with the first file.
+
+PATworks has no function of this kind (MATLAB's `load` reads these files), so
+the reference is an independent one: `node tools/check_mat.mjs` compares every value of
+files that SciPy's `savemat` wrote, or that were put together byte by byte from
+MathWorks' description of the format (`tools/make_mat_fixtures.py`; made-up numbers), with
+what SciPy's `loadmat` reads in them, and the two synthetic `dataset` objects of
+PATworks' tests with the numbers of `GranuleViewsTest.m`. SciPy does not read strings:
+those are in files that the package [mat-io](https://github.com/foreverallama/matio) 1.0.2
+wrote, and are compared with what it reads. The check then cuts each file at every byte,
+changes bytes in 9000 copies, and tries files made to do harm and every limit. None of
+these files was written by MATLAB itself. By their headers four of the eight files of
+PATworks' studies were (barley, glucose, straw, tablets; SciPy wrote the others), and those may
+not be added here. `node tools/check_own_studies.mjs` reads all eight from a copy of
+PATworks, in the job of the glucose study, which holds up no publication: 346 arrays and
+texts are compared with SciPy, and 18 string arrays with a second reading in Python
+(`tools/make_own_studies_reference.py`). mat-io, run by hand when this was built, reads
+the same 18. The 111 files that SciPy's own tests come with, many of them, by their names,
+from MATLAB 6.5 to 7.4, were read by hand too: 59 give the same values as in SciPy, 14 hold
+only what is not read here (sparse, complex, function handles), and the others are of a
+version or byte order that is refused here, damaged, or hold strings.
 
 ## Batches: grouped validation and scoring
 
@@ -9243,6 +9531,8 @@ NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
 ```bash
 node tools/check_io.mjs
 node tools/check_xlsx.mjs
+node tools/check_example_studies.mjs
+node tools/check_mat.mjs
 ```
 
 ```bash
@@ -9286,6 +9576,7 @@ node tools/check_library.mjs
 
 ```bash
 python3 tools/convert_glucose.py /path/to/patworks
+python3 -I tools/convert_studies.py /path/to/patworks --check
 ```
 
 ```bash
@@ -9495,6 +9786,17 @@ node tools/check_glucose.mjs
   format through `importSpectra`, against PATworks' tests of `readTable`
   and `importSpectra` and an independent openpyxl reading of the fixtures in
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
+- `tools/check_example_studies.mjs` asks for every example study of PATworks by
+  name (see *Example studies*), compares iris with scikit-learn's copy and the
+  spectra of chemotools with what NumPy reads in its files, the predictions of a
+  fermentation with those of NumPy and SciPy, and looks for each
+  file of `web/data/` in `third_party/NOTICE.md`.
+- `tools/check_mat.mjs` reads MATLAB files with `readMAT` and compares every value
+  with what SciPy reads in them, and strings with what mat-io reads; then damaged
+  and harmful ones (see *MATLAB files*).
+- `tools/check_own_studies.mjs` reads PATworks' eight `.mat` files from a copy of
+  PATworks, which it is given, opens the tablets, barley, straw and glucose as
+  datasets and all of them as arrays: none of these files is needed for the other checks.
 - `tools/check_samples.mjs` follows the information about the samples
   (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
   that gives a dataset back, row by row, and holds `stack` to PATworks' own
@@ -9564,6 +9866,8 @@ node tools/check_glucose.mjs
   `node tools/new_protocol.mjs <file>...` adds files to the number that is not yet
   published, or makes a new one with `--new`, in every place that names it. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
+  A file of `web/data/on-demand/` must not be in the list, and only a module loaded on first use may name it.
+  A packed file (`.gz`) must not be in it either: a server may send it unpacked, and then its hash is another.
   It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 8,000
   orders of refresh, install, activate, two pages, a version published in
   between, a file renamed or gone, a version taken back, a server that still
@@ -9875,7 +10179,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `example-studies.js` (PATworks' example studies by name, as datasets and as arrays, the granules, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/iris.json`, `data/train_spectra.csv` and `data/train_hplc.csv` with `data/CHEMOTOOLS_LICENSE.txt`, `data/bench-reference.json`, `data/on-demand/` (large files that no page fetches unless a script asks for them). |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |
@@ -11516,7 +11820,10 @@ identifiers. Indices and fold numbers are 0-based.
   recorded (`node tools/check_contract.mjs --write`): a hash of the numbers,
   or the refusal. It guards rewrites of the pipeline code, not correctness.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
-  `beer.mat`, values unchanged.
+  `beer.mat`, values unchanged; `web/data/iris.json` by
+  `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv`,
+  `train_hplc.csv` and the four files of data in `web/data/on-demand/` from its copies of the
+  files of chemotools.
 
 ## Data and licences
 
@@ -11525,5 +11832,16 @@ chemometrics group (formerly KVL), with extract reference values from
 Carlsberg A/S. Cite Nørgaard et al. (2000), *Applied Spectroscopy* 54(3),
 413–419, [doi:10.1366/0003702001949500](https://doi.org/10.1366/0003702001949500).
 
+The iris data are credited to R. A. Fisher and Edgar Anderson: Fisher (1936),
+*Iris*, UCI Machine Learning Repository,
+[doi:10.24432/C56C76](https://doi.org/10.24432/C56C76), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), written as JSON here.
+
+The spectra of coffee, those of a fermentation with its HPLC samples, and those made for it with their glucose, are credited to Pau Cabaneros:
+[chemotools](https://github.com/paucablop/chemotools), MIT licence; the larger files of spectra are
+packed with gzip here. For the fermentation cite also Cabaneros Lopez et al. (2021), *Biotechnology and
+Bioengineering* 118(2), 579–591, [doi:10.1002/bit.27586](https://doi.org/10.1002/bit.27586).
+
 The code is MIT-licensed. The PLS kernel derives from IKPLS (Apache License
-2.0). See `third_party/NOTICE.md`.
+2.0). See `third_party/NOTICE.md`. No file of PATworks' other example studies is
+in this repository (see *Example studies*).

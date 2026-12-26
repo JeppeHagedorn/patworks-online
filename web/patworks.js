@@ -378,7 +378,6 @@ function engineCall(code, run) {
 
 // ------------------------------------------------------------------ data
 
-const STUDIES = { beer: "./data/beer.json" };
 const ROLE_PREFIX = { calibration: "C", test: "T" };
 
 /** Where a dataset holds its references: the first three with one response, the others with several. */
@@ -1136,19 +1135,73 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }));
+
 export const datasets = {
-  /** Load a bundled study by name ("beer"). */
+  /**
+   * The studies on this page: "beer" and "iris", in any case. "tablets", "barley", "straw"
+   * and "glucose" open from your own copy of PATworks' file: load("tablets",
+   * { file }), its bytes or { name, bytes } (STUDY_FILE for another file). For the other studies the
+   * refusal says why they are not here and which files they are
+   * (STUDY_NOT_HOSTED, MULTIWAY; also in `details`): see example-studies.js.
+   */
   async load(name, options = {}) {
-    onlyOptions("datasets.load()", options, ["fetch"]);
+    onlyOptions("datasets.load()", options, ["file", "fetch"]);
+    if (typeof name !== "string" || name.toLowerCase() !== "beer" || "file" in options) return viaPart(exampleStudies, "load", [name, options], false);
     const { fetch: get = globalThis.fetch } = options;
-    if (!STUDIES[name]) throw new PatworksError("UNKNOWN_STUDY", `No bundled study is called "${name}".`);
-    const response = await get(new URL(STUDIES[name], import.meta.url));
-    if (!response.ok) throw new PatworksError("LOAD_FAILED", `${STUDIES[name]} answered HTTP ${response.status}.`);
+    const response = await get(new URL("./data/beer.json", import.meta.url));
+    if (!response.ok) throw new PatworksError("LOAD_FAILED", `./data/beer.json answered HTTP ${response.status}.`);
     return Dataset.fromStudy(await response.json());
   },
-  /** The same, from JSON already read (Node, tests). */
+  /**
+   * A study as plain arrays in the layout of PATworks' file: "beer", "iris",
+   * and from your own copy ({ file }, as in load) every other one that is a
+   * .mat file there; "dorrit" is a tensor and opens only here. A matrix or tensor is
+   * { data, shape }, the last index running fastest; rows count from 1 in
+   * originalRows, as in the file. What a study has not is null.
+   */
+  async loadStudy(name, options = {}) {
+    onlyOptions("datasets.loadStudy()", options, ["file", "fetch"]);
+    return viaPart(exampleStudies, "loadStudy", [name, options], false);
+  },
+  /** 60 infrared spectra of brewed coffee from three countries, as classes (chemotools): 1 MB, fetched by this call and in no offline copy. Its source.notes say what to beware of. */
+  async loadCoffee(options = {}) {
+    onlyOptions("datasets.loadCoffee()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadCoffee", [options], false);
+  },
+  /** 21 synthetic infrared spectra with glucose, made to calibrate for a fermentation (chemotools). Its source.notes say what to beware of. */
+  async loadFermentationTrain(options = {}) {
+    onlyOptions("datasets.loadFermentationTrain()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadFermentationTrain", [options], false);
+  },
+  /** The fermentation itself (chemotools): { spectra, hplc, aligned: false }, with the HPLC samples on times of their own. 6.3 MB, as loadCoffee(). */
+  async loadFermentationTest(options = {}) {
+    onlyOptions("datasets.loadFermentationTest()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadFermentationTest", [options], false);
+  },
+  /**
+   * M. Bjerring's granules from the four files of Granules.zip, by name:
+   * loadBjerringGranules(files) in the script cell. Gives { ambient,
+   * controlled, scansPerVial: 3 }, two datasets with the same vials.
+   */
+  async loadBjerringGranules(files, options = {}) {
+    onlyOptions("datasets.loadBjerringGranules()", options, []);
+    // (Of all the files attached only these are held; one by another name is for the refusal.)
+    return viaPart(exampleStudies, "loadBjerringGranules", [isPlainObject(files) ? Object.fromEntries(Object.entries(files).filter(([name]) => /granules/i.test(name))) : files], false);
+  },
+  /** The same as load("beer"), from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);
+  },
+  /**
+   * The variables of MATLAB's .mat file (version 7 or 6) as plain data, by
+   * name: numbers of any class are { data, shape }, row by row, char is a text
+   * or a list of texts, a cell { cells, shape }, a struct an object. `file` is
+   * the bytes, or { name, bytes }. See mat.js for every kind of value.
+   */
+  async readMAT(file, options = {}) {
+    onlyOptions("datasets.readMAT()", options, []);
+    return viaPart(exampleStudies, "readMAT", [file], false);
   },
   /** A copy with class labels (a list, a function of each row, or the name of a column; see datasetWithClasses). */
   withClasses(dataset, labels, options) {

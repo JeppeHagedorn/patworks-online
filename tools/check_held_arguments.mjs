@@ -16,10 +16,13 @@
 //
 // Exits non-zero on any failure.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { STUDIES } from "../web/example-studies.js";
 import * as pw from "../web/patworks.js";
 import { laterParts } from "./later_parts.mjs";
+import { matFile } from "./mat_writer.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (path) => JSON.parse(readFileSync(root + path, "utf8"));
@@ -209,6 +212,25 @@ const runs = plan.physicalRuns;
 const surface = await pw.doe.fitResponseSurface(factors(), runs, runs.map((r, i) => [r.T / 10 - (r.pH - 5) ** 2 + (i % 3) / 10]));
 await held("doe.optimizeCandidates", "doe.optimizeCandidates()", () => [surface, runs.map((r) => ({ ...r })), { goals: ["maximize"], bounds: [[0, 6]], topK: 2 }], (...args) => pw.doe.optimizeCandidates(...args));
 await held("doe.designSpaceMC", "doe.designSpaceMC()", () => [surface, [[0, 6]], { numSimulations: 100, seed: 3 }], (...args) => pw.doe.designSpaceMC(...args));
+await held("datasets.load", "datasets.load()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.load(...args));
+const iris = () => ["Iris", { fetch: async (url) => new Response(readFileSync(url)) }];
+await held("datasets.load", "datasets.load() of iris", iris, (...args) => pw.datasets.load(...args));
+await held("datasets.loadCoffee", "datasets.loadCoffee()", () => iris().slice(1), (...args) => pw.datasets.loadCoffee(...args));
+await held("datasets.loadFermentationTrain", "datasets.loadFermentationTrain()", () => iris().slice(1), (...args) => pw.datasets.loadFermentationTrain(...args));
+await held("datasets.loadFermentationTest", "datasets.loadFermentationTest()", () => iris().slice(1), (...args) => pw.datasets.loadFermentationTest(...args));
+// (A made-up file in the place of PATworks' tablets.mat, which is not in the repository.)
+const tablets = () => ["Tablets", { file: { name: "tablets.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/made_up_tablets_v7.mat")) } }];
+STUDIES.tablets.sha256 = createHash("sha256").update(tablets()[1].file.bytes).digest("hex");
+await held("datasets.load", "datasets.load() with a file", tablets, (...args) => pw.datasets.load(...args));
+await held("datasets.loadStudy", "datasets.loadStudy()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.loadStudy(...args));
+await held("datasets.loadStudy", "datasets.loadStudy() with a file", tablets, (...args) => pw.datasets.loadStudy(...args));
+/** The objects of PATworks' test with their reference values, which are in the order of the scans. */
+const granules = () => [Object.fromEntries([["ambient_moisture", [2, 2, 2, 5, 5, 5]], ["moisture_controlled", [5, 5, 5, 2, 2, 2]]].flatMap(([state, references]) => [
+  [`Granules_NIR_data_${state}.mat`, new Uint8Array(readFileSync(root + "tools/fixtures/mat/patworks_legacy_objects.mat"))],
+  [`Granules_API_reference_${state}.mat`, { name: "a.mat", bytes: matFile({ [`Granules_API_reference_${state}`]: references }) }],
+]))];
+await held("datasets.loadBjerringGranules", "datasets.loadBjerringGranules()", granules, (...args) => pw.datasets.loadBjerringGranules(...args));
+await held("datasets.readMAT", "datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (...args) => pw.datasets.readMAT(...args));
 await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
 const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
 await held("datasets.importSpectra", "datasets.importSpectra()", () => [{ name: "table.csv", bytes: new TextEncoder().encode(csv) }, { method: "table", metadata: { XAxis: [1, 2, 3], AxisLabel: "Shift" } }], (...args) => pw.datasets.importSpectra(...args));
@@ -234,6 +256,14 @@ console.log("\nThe first call, which loads the file of the function\n");
   const noise = { groups: true, method: "replicates", gain: 0.001 };
   await first("removeCosmicRays()", (fresh) => [scans(fresh), { ...noise }], (fresh) => fresh.removeCosmicRays);
   await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
+  await first("datasets.loadBjerringGranules()", granules, (fresh) => fresh.datasets.loadBjerringGranules);
+  await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
+  await first("datasets.load() of iris", iris, (fresh) => fresh.datasets.load);
+  await first("datasets.loadCoffee()", () => iris().slice(1), (fresh) => fresh.datasets.loadCoffee);
+  await first("datasets.loadFermentationTrain()", () => iris().slice(1), (fresh) => fresh.datasets.loadFermentationTrain);
+  await first("datasets.loadFermentationTest()", () => iris().slice(1), (fresh) => fresh.datasets.loadFermentationTest);
+  await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
+  await first("datasets.loadStudy() with a file", tablets, (fresh) => fresh.datasets.loadStudy);
   await first("estimateDetectorNoise()", (fresh) => [scans(fresh), { threshold: 4 }], (fresh) => fresh.estimateDetectorNoise);
   await first("hampelDespike()", (fresh) => [scans(fresh), { window: 5, threshold: 1 }], (fresh) => fresh.hampelDespike);
   const schema = (fresh) => fresh.doe.factorSchema(["T", "pH"], { bounds: [[20, 60], [3, 7]] });

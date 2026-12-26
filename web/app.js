@@ -2816,18 +2816,18 @@ async function readText(file) {
   return decodeText(new Uint8Array(await file.arrayBuffer()), file.name);
 }
 
-// Binary formats known by name: SPC (.spc) and MRSpectra (.mrspectra, float32
-// values that can happen to be valid UTF-8). Their files reach scripts as
-// bytes whatever their contents. OPUS files are known by their signature
+// Binary formats known by name: SPC (.spc), MRSpectra (.mrspectra) and MATLAB
+// (.mat), whose values can happen to be valid UTF-8. Their files reach scripts
+// as bytes whatever their contents. OPUS files are known by their signature
 // (never valid UTF-8), whatever their name.
-const BINARY_NAME = /\.(spc|mrspectra)$/i;
+const BINARY_NAME = /\.(spc|mrspectra|mat)$/i;
 // Every OPUS file starts with these four bytes.
 const OPUS_SIGNATURE = [0x0a, 0x0a, 0xfe, 0xfe];
 const hasOpusSignature = (bytes) => bytes.length >= 4 && OPUS_SIGNATURE.every((b, k) => bytes[k] === b);
 
 /**
- * A file as the script cell hands it to scripts. SPC and MRSpectra files
- * (BINARY_NAME), and any file that starts with the OPUS signature, are
+ * A file as the script cell hands it to scripts. SPC, MRSpectra and MATLAB
+ * files (BINARY_NAME), and any file that starts with the OPUS signature, are
  * bytes (Uint8Array). Any other file is text when it starts with a
  * UTF-16 byte-order mark or is valid UTF-8 (control characters and all); a
  * file that is neither is bytes if it holds a NUL byte, and otherwise text
