@@ -1443,6 +1443,17 @@ section("one run shows every failure, and only one without any is published", ()
   const inPages = everything.filter((step) => suites.some((file) => step.includes(`tools/${file}`)));
   check(`one of the ${inPages.length} steps with a page suite fails, or all: the others run all the same, in Chromium and in WebKit`, [inPages.length > 20, inPages.filter((step) => inPages.some((other) => !played([step]).ran.includes(other))), inPages.filter((step) => !played(inPages).ran.includes(step))], [true, [], []]);
   check("... but not the upload of what is published, when the suite is one in Chromium", inPages.filter((step) => step.startsWith("test: ") && published(played([step])).length), []);
+  // What was played holds only if a check that fails is a step that fails: none is let through, and nothing after a command takes its place.
+  const letThrough = (workflow) => [
+    ...(workflow.match(/continue-on-error:.*/g) ?? []),
+    ...[...workflow.matchAll(/^ *(?:- )?(?:run: )?(.*\bnode (?:tools|examples)\/.*)$/gm)].map(([, command]) => command).filter((command) => !/^node [\w/]+\.mjs(?: --[\w-]+(?:=(?:"[^"]*"|[\w-]+))?)*$/.test(command)),
+  ];
+  const core = "        run: node tools/check_page_core.mjs\n";
+  check("a check that fails is a step that fails: no step goes on after an error, and no command has another after it", [
+    letThrough(text),
+    [" || true", " | tee core.log", "; echo done"].map((more) => letThrough(text.replace(core, core.replace("\n", `${more}\n`))).length),
+    letThrough(text.replace(core, `        continue-on-error: true\n${core}`)),
+  ], [[], [1, 1, 1], ["continue-on-error: true"]]);
   const build = "test: Build the WebAssembly module";
   check("without a build no page suite runs, and no job in WebKit", [holdUp.includes(build), played([build]).ran.filter((step) => inPages.includes(step) || !step.startsWith("test: "))], [true, []]);
 });
