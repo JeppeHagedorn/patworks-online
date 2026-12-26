@@ -834,7 +834,7 @@ for (const alpha of [0.1, 0.02, 0.005]) await measure(`alpha ${alpha}`, await pw
 - Stage: preprocess
 - Purpose: Subtracts from each spectrum the mean spectrum of its own batch, day or instrument.
 - Use it when: Batches differ by a constant shape that has nothing to do with the response.
-- Not when: The batches differ in the response itself; the step then removes what you want to predict. A new batch has no mean yet: such rows are refused, or centred by the mean of the batch means. With whole batches left out in cross-validation, and one mean for each instrument, name the column of the instruments in groupField.
+- Not when: The batches differ in the response itself; the step then removes what you want to predict. A new batch has no mean yet: such rows are refused, or centred by the mean of the batch means. With whole batches left out in cross-validation, and one mean for each instrument, name the column of the instruments in groupField. That column cannot be the classes that a model behind the step is to predict, unless the mode is "centroid".
 - Also called: batch effect, lot, day, instrument difference, drift, centring
 - Needs: batches, response
 - Script name: groupCenterStep

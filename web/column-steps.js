@@ -5,7 +5,7 @@
 // The arithmetic of LSS and GroupCenter is the engine's, in the extras module.
 // No DOM.
 
-export function functions({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }) {
+export function functions({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, numbersOf, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }) {
   // -------------------------------------- loading space standardization
 
   const LSS = "loadingSpaceStandardizationStep()";
@@ -108,7 +108,8 @@ export function functions({ Dataset, PatworksError, adaptationCall, adaptationFa
           continue;
         }
         try {
-          values[name] = Array.from(findColumn(data, column).values);
+          const found = findColumn(data, column);
+          values[name] = Array.from((numbersOf(data, column) ?? found).values); // (numbers stay numbers when withGroups() has made them the groups)
         } catch (error) {
           if (error.code !== "NO_COLUMN") throw error;
           missing.push(column);

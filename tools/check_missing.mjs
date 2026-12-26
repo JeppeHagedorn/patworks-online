@@ -636,7 +636,7 @@ console.log("\nNo leak: held-out rows and the fits of their fold\n");
   // It builds its own pls(), and no search takes plsda(): the advice names only what the caller can do.
   const advice = async (run) => (await run()).results.find((r) => r.status === "failed").errorMessage;
   const [byPath, byGrid] = [await advice(async () => path), await advice(() => pw.gridSearch(({ first }) => pw.pipeline(...first, pw.pls({ components: 2 })), [{ first: [imputer()] }, { first: [] }], d, { foldIds, refit: false }))];
-  check("its refusal advises the imputer alone; gridSearch's also pls() with em, not plsda()", byPath.includes("fittedImputerStep() as the first step. Rows") && byGrid.includes('first step, or by pls() with missingX: "em" and no step before it') && !/plsda/.test(byPath + byGrid), `${byPath}\n         ${byGrid}`);
+  check("its refusal advises the imputers alone; gridSearch's also pls() with em, not plsda()", byPath.includes("filled by pcaImputerStep() or fittedImputerStep() as the first step. Rows") && byGrid.includes('first step, or by pls() with missingX: "em" and no step before it') && !/plsda/.test(byPath + byGrid), `${byPath}\n         ${byGrid}`);
   // bestCV is a cross-validation of its own when scoreTolerance prefers another count than the best.
   for (const scoreTolerance of [undefined, 1e6]) {
     const r = await pw.plsPathSearch([[imputer()]], [1, 2, 3], d, { foldIds, refit: false, scoreTolerance });

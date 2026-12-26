@@ -251,7 +251,22 @@ console.log("\nWhat is refused, and what is said\n");
   check("behind another step it leaves complete spectra as they are", same((await behind.predict(full)).values, (await plain.predict(full)).values));
   const later = await pw.crossValidate(pw.pipeline(pw.snv(), fill(), pls), full, { foldIds });
   check("and its place is still that of the pipeline", later.emConvergence.every((row) => row.location === "Pipeline step 2" && row.stage === 2 && row.terminationReason === "complete-data"), JSON.stringify(later.emConvergence[0]));
-  await refuses("and gaps before it are refused", () => pw.pipeline(pw.snv(), fill(), pls).fit(gapped), "NON_FINITE", "fittedImputerStep() as the first step");
+  await refuses("and gaps before it are refused, with its place", () => pw.pipeline(pw.snv(), fill(), pls).fit(gapped), "NON_FINITE", "are filled by PCAImputer only as the first step");
+  await refuses("... in fitSteps() too", () => pw.fitSteps([pw.snv(), fill()], gapped), "NON_FINITE", "are filled by PCAImputer only as the first step.");
+  await refuses("where there is no imputer, both are named", () => pw.pipeline(pw.snv(), pls).fit(gapped), "NON_FINITE", "are filled by pcaImputerStep() or fittedImputerStep() as the first step, or by pls()");
+  await refuses("... for new rows too", async () => (await pw.pipeline(pw.snv(), pls).fit(full)).predict(gapped), "NON_FINITE", "are filled by pcaImputerStep() or fittedImputerStep() as the first step");
+  const screened = (await pw.screenPLS({ first: [pw.fittedImputerStep(), pw.snv()] }, [1], gapped, { folds: 3 })).results.find((r) => r.status === "failed").errorMessage;
+  check("... and by screenPLS, which does not take this one, the other alone", screened.includes("are filled by fittedImputerStep() as the first step") && !screened.includes("pcaImputerStep"), screened);
+  // The calibration rows again: what the fit filled by iteration is filled otherwise in rows that are given, so they are not known again.
+  await refuses("diagnostics() of the calibration rows, given again with their gaps: refused, and why", () => fitted.diagnostics(gapped, { cohort: "calibration" }), "NOT_CALIBRATION", "Rows with gaps are filled as new rows when they are given again; leave the dataset out");
+  check("... and without them it is of the rows as they were filled", (await fitted.diagnostics()).rows.length === gapped.rows && (await fitted.diagnostics(undefined, { cohort: "calibration" })).rows.length === gapped.rows);
+  const other = new pw.Dataset({ ...gapped, X: gapped.X.map((v) => (Number.isNaN(v) ? 0 : v)) });
+  await refuses("... of other rows without a gap, without that sentence", () => fitted.diagnostics(other, { cohort: "calibration" }), "NOT_CALIBRATION", "(same ids, order and spectra).");
+  const challenge = (model, calibration) => pw.challengeModel(model, full, "gain", [0.01], { limit: 1, calibration });
+  await refuses("challengeModel() with such calibration rows: the reason is the gaps", () => challenge(fitted, gapped), "NOT_CALIBRATION patworks:validation:CalibrationMismatch", "calibration has gaps (NaN)", "leave calibration out", "fittedImputerStep()");
+  await refuses("... with others it is the rows", () => challenge(fitted, other), "NOT_CALIBRATION patworks:validation:CalibrationMismatch", "calibration must be the rows the model was fitted on");
+  const byMeans = await pw.pipeline(pw.fittedImputerStep(), pls).fit(gapped);
+  check("... and after fittedImputerStep(), which fills them alike, both take them", (await byMeans.diagnostics(gapped, { cohort: "calibration" })).rows.length === gapped.rows && (await challenge(byMeans, gapped)) !== undefined);
   // The routes that hand their steps to the engine in one piece, or keep them in branches.
   const routes = {
     screenPLS: () => pw.screenPLS({ first: [fill()] }, [1, 2], gapped, { folds: 3 }),
@@ -263,6 +278,48 @@ console.log("\nWhat is refused, and what is said\n");
     const said = await refusal(run);
     check(`${name} takes no step of a later family`, /^(UNSUPPORTED_PIPELINE|INVALID_OPTION|INVALID_STEP)/.test(said) && said.includes("PCAImputer"), said);
   }
+}
+
+console.log("\nWhat the documents say of it\n");
+{
+  const text = (path) => readFileSync(new URL(path, root), "utf8").replace(/\s+/g, " ");
+  const [readme, porting] = [text("README.md"), readFileSync(new URL("docs/PORTING.md", root), "utf8").split("\n").find((line) => line.startsWith("| `PCAImputer`"))];
+  // Behind it these take complete spectra only, though the fit had gaps.
+  const model = await imputedPls(500).fit(gapped);
+  const some = gapped.take([0, 1, 2]);
+  const complete = {
+    sampleDiagnostics: (d) => model.sampleDiagnostics(d),
+    studentizedResiduals: (d) => model.studentizedResiduals(d),
+    regressionInfluence: (d) => model.regressionInfluence(d),
+    cooksDistance: (d) => model.cooksDistance(d),
+    modelContributions: (d) => model.modelContributions(d),
+    plsInnerRelations: (d) => model.plsInnerRelations(d),
+    limitOfDetection: (d) => pw.limitOfDetection(model, d),
+    summarizeWorkflow: (d) => pw.summarizeWorkflow(model, d),
+    propagateSpectralUncertainty: (d) => pw.propagateSpectralUncertainty(model, d === gapped ? some : d, { noiseSD: 0.01, numSimulations: 20 }),
+  };
+  const said = {};
+  for (const [name, run] of Object.entries(complete)) said[name] = await refusal(() => run(gapped));
+  const others = Object.entries(said).filter(([, words]) => !words.startsWith("NON_FINITE")).map(([name, words]) => `${name}: ${words}`);
+  check("nine methods refuse rows with gaps behind it", !others.length, others.join(" / "));
+  const unsaid = Object.keys(complete).flatMap((name) => [["README.md", readme.slice(readme.indexOf("### Gaps filled from a PCA"), readme.indexOf("### Steps that read columns"))], ["docs/PORTING.md", porting]].filter(([, words]) => !words.includes(name)).map(([file]) => `${name} in ${file}`));
+  check("... and README.md and docs/PORTING.md name each of them", !unsaid.length, unsaid.join(", "));
+  // The numbers of beer, rounded once.
+  const three = (v) => v.toFixed(3);
+  const errors = reference.cases.map((c) => three(c.rmsecv));
+  check("README.md: the errors on beer are those of the independent calculation", readme.includes(`was ${errors.slice(0, 3).join(", ")} and ${errors[3]} with 1 to 4 components of the imputer, ${three(reference.columnMeans.rmsecv)} with column means`), `${errors.join(", ")}; ${three(reference.columnMeans.rmsecv)}`);
+  // The Library: its example on the beer study, and the most components.
+  const entry = text("docs/library/impute.md");
+  const code = readFileSync(new URL("docs/library/impute.md", root), "utf8").match(/```js\n([^]*?)```/)[1];
+  const printed = [];
+  await new (async () => {}).constructor("pw", "cal", "print", code)(pw, study.role("calibration"), (line) => printed.push(line));
+  const found = printed.map((line) => Number(line.match(/typical error (\S+?),? /)[1]));
+  const [averages, one, two, three_, four_] = found;
+  check(`docs/library/impute.md: on beer ${averages} by averages and ${found.slice(1).join(", ")} with 1 to 4 components, as it says`, entry.includes(`3 components came nearest (a typical error of ${three_} against ${averages} for averages), 1 was a little nearer than averages and 2 no nearer, and 4 did not settle and were worse`) && one < averages && two === averages && three_ < one && four_ > averages && / not settled /.test(printed[4]), printed.join(" / "));
+  const small24 = datasetOf(small.full.slice(0, 24).map((row, i) => [...row, ...row.map((v, j) => v * v + Math.sin(7 * i + 3 * j)), ...row.map((v, j) => Math.cos(5 * i + j * j)), ...row.map((v, j) => Math.sin(i * i + 11 * j))]), small.y.slice(0, 24));
+  const most = cut(small24, 1, 100, [1, 2]);
+  const ran = (await fit(most, { numComponents: 22, maxIterations: 1 })).stepDetails[0].numIterations === 1;
+  check("... and at most two components fewer than samples, one fewer than channels", ran && (await refusal(() => fit(most, { numComponents: 23 }))).includes("= 23, here from 24 calibration rows of 36 variables; got 23") && entry.includes("at least two fewer than the calibration samples, and fewer than the channels"));
 }
 
 finish();

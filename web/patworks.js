@@ -65,7 +65,8 @@ const gapFiller = (plan) => plan.missing && (plan.steps.length || plan.members ?
 /** What a route's caller can do about gaps the template does not take, for the end of a refusal; "" for a route that takes none. */
 function gapAdvice(plan) {
   if (!plan.gaps) return "";
-  const first = `fittedImputerStep() as the first step${plan.members ? " of every member" : ""}`;
+  const late = plan.steps.find((s) => s.missing === "accepts"); // (as the first step it had filled them)
+  const first = `${late ? `${late.as} only` : plan.gaps.steps.join(" or ")} as the first step${plan.members ? " of every member" : ""}`;
   return ` Gaps (NaN) are filled by ${first}${plan.gaps.models.length && !plan.members ? `, or by ${plan.gaps.models.join(" or ")} with missingX: "em" and no step before it` : ""}.`;
 }
 
@@ -791,10 +792,16 @@ function labelColumns(dataset) {
   ];
 }
 
+/** The column that a classifier is to predict, of rows as a step of its pipeline sees them (families.js): { name, op }, `op` the step that must not read it. */
+const withheld = new WeakMap();
+
 /** The column of a dataset called `name` (Dataset.column says where it looks), or NO_COLUMN. */
 function findColumn(dataset, name) {
   if (typeof name !== "string" || name.trim() === "") throw new PatworksError("INVALID_OPTION", `A column is asked for by its name; got ${shown(name)}.`);
   const key = name.normalize("NFC");
+  if (withheld.get(dataset)?.name === key) {
+    throw new PatworksError("INVALID_STEP", `${withheld.get(dataset).op} reads the column "${key}" of every row, and these are the classes that the model is to predict: new rows do not have them, and in a cross-validation they would give the answer away. Name another column.`);
+  }
   const labels = labelsNamed(dataset, key);
   if (labels) {
     // The same column in the table knows its type and unit too. (Not one of numbers for the lots 1.1 and 1.10, which would be one.)
@@ -826,6 +833,9 @@ function saysAlike(labels, column) {
   const read = (label) => (type === "number" ? Number(label.replace(",", ".")) : type === "time" ? readTime(label)?.at : undefined);
   return labels.every((label, i) => String(label) === entryLabel(column, i) || read(String(label)) === values[i]) && (type !== "number" || new Set(labels).size === new Set(values).size);
 }
+
+/** Whether the file that a dataset was read from has decimal commas: its groups and classes are "10,0" then. */
+const decimalComma = (dataset) => [dataset.source, dataset.source?.references].some((source) => source?.decimalMark === ",");
 
 /** The groups or classes of a dataset called `name`, as a column, or undefined. */
 const labelsNamed = (dataset, name) => labelColumns(dataset).find((column) => column.name.normalize("NFC") === String(name).normalize("NFC"));
@@ -3265,7 +3275,7 @@ class FittedPipeline {
         // The calibration rows themselves: same ids in the same order and the same spectra.
         const same = rows === cal.rows && ids.every((id, i) => id === cal.ids[i]) && X.every((v, i) => v === cal.X[i]);
         if (!same) {
-          throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${given.gaps === null ? "" : ". Rows with gaps are new rows; leave the dataset out for the calibration rows with their gaps imputed"}.`);
+          throw new PatworksError("NOT_CALIBRATION", `cohort "calibration" needs the exact rows the model was fitted on (same ids, order and spectra)${given.gaps === null && !dataset.X.some(Number.isNaN) ? "" : ". Rows with gaps are filled as new rows when they are given again; leave the dataset out for the calibration rows as the fit filled them"}.`);
         }
       } else if (given.gaps !== null) {
         // The model as it is now: it may be disposed while the statistics wait for the extras module.
@@ -3655,35 +3665,41 @@ function groupsAcrossFolds(groups, foldIds) {
   return [...foldsOf.values()].filter((folds) => folds.size > 1).length;
 }
 
-/** The names of columns that a template, or a list of templates or steps, draws whole groups by: groupField of the selectors, groups of an ensemble. */
-function columnsDrawnBy(template) {
+/**
+ * The columns by which a template, or a list of templates or steps, takes rows
+ * together: [{ name, drawn }], those it draws whole groups by (groupField of
+ * the selectors, groups of an ensemble), and with drawn false the samples of
+ * an LSS whose designed set is the rows it is fitted on.
+ */
+function columnsNamedBy(template) {
   if (!template) return [];
-  if (Array.isArray(template)) return template.flatMap(columnsDrawnBy);
-  if (template.members) return [...(typeof template.options?.groups === "string" ? [template.options.groups] : []), ...columnsDrawnBy(template.members)];
-  if (template.steps) return columnsDrawnBy(template.steps);
-  const names = [];
+  if (Array.isArray(template)) return template.flatMap(columnsNamedBy);
+  if (template.members) return [...(typeof template.options?.groups === "string" ? [{ name: template.options.groups, drawn: true }] : []), ...columnsNamedBy(template.members)];
+  if (template.steps) return columnsNamedBy(template.steps);
+  const named = [];
   walkSteps([template], (step) => {
-    const { groupField } = canonicalStep(step);
-    if (groupField && declared(step).item === "selector") names.push(groupField);
+    const { op, groupField, sampleIDField, xExternal } = canonicalStep(step);
+    if (groupField && declared(step).item === "selector") named.push({ name: groupField, drawn: true });
+    if (op === "LoadingSpaceStandardization" && !xExternal) named.push({ name: sampleIDField, drawn: false });
   });
-  return names;
+  return named;
 }
 
 /**
  * The columns beside the dataset's groups that say which rows belong
- * together: [{ name, labels, drawn }], those `template` draws by (drawn) and
- * SampleID, which the scans of one sample share. A row without an entry
+ * together: [{ name, labels, drawn }], those `template` names (drawn: it draws
+ * by them) and SampleID, which the scans of one sample share. A row without an entry
  * stands alone; a column that says what the groups say is left out.
  */
 function rowsTogether(dataset, template) {
   const { groups, samples } = dataset;
   if (!samples) return [];
   const own = groups && (dataset.groupName ?? "group").normalize("NFC");
-  const drawn = columnsDrawnBy(template).map((name) => samples.column(name)).filter((column) => column && column.name !== own);
-  const columns = [...new Set([...drawn, tableColumn(dataset, "SampleID")])].filter((column) => column && column.name !== own);
+  const named = columnsNamedBy(template).map(({ name, drawn }) => ({ column: samples.column(name), drawn }));
+  const columns = [...new Set([...named.map(({ column }) => column), tableColumn(dataset, "SampleID")])].filter((column) => column && column.name !== own);
   const codes = groups && stableCodes(groups).join();
   return columns
-    .map((column) => ({ name: column.name, labels: column.values.map((_, i) => entryLabel(column, i) || `\0${i}`), drawn: drawn.includes(column) }))
+    .map((column) => ({ name: column.name, labels: column.values.map((_, i) => entryLabel(column, i) || `\0${i}`), drawn: named.some((one) => one.drawn && one.column === column) }))
     .filter(({ labels }) => !codes || stableCodes(labels).join() !== codes);
 }
 
@@ -7142,7 +7158,7 @@ function resolveMetadataFunction(func, names) {
   if (count === 1 && names.length === 0) return { style: "one", call: func };
   if (count === 2) return { style: "struct", call: func };
   if (count === 0) return { style: names.length === 0 ? "one" : "struct", call: func };
-  throw adaptationFail("patworks:adaptation:FunctionSignature", "A custom func must accept (matrix, metadata), or only the matrix when metadataFields is empty.");
+  throw adaptationFail("patworks:adaptation:FunctionSignature", `A custom func must accept (matrix, metadata), or only the matrix when metadataFields is empty; ${count === 1 ? "this one has one parameter (those from the first with a default value on are not counted)" : `this one has ${count} parameters`}.`);
 }
 
 /** PATworks' applyFunction: only the declared fields of `metadata` reach the function. */
@@ -9878,6 +9894,8 @@ async function nestedFolds(search, dataset, options) {
     }
     checkDrawn(dataset, result.bestEstimator, plan.foldIds);
     checkDrawn(train, result.bestEstimator, innerPlan.foldIds);
+    // (And one it only names, a designed set's samples: known now too.)
+    for (const text of leakWarnings(dataset, plan, result.bestEstimator.template ?? result.bestEstimator)) if (!warnings.includes(text)) warnings.push(text);
     if (k === 0) for (const text of innerPlan.warnings) warnings.push(`Inner folds: ${text}`);
     const predicted = (await result.bestEstimator.predict(test)).values;
     warnings.push(...emWarnings(result.bestEstimator, `outer fold ${k + 1} of ${plan.numFolds}`));
@@ -10477,8 +10495,7 @@ function rowOrder(dataset, name, orderAs) {
   // Labels that are numbers: the table may hold their values, and the file says whether they have a decimal comma.
   const there = column.label && tableColumn(dataset, name);
   const typed = there?.type === "number" && column.values.every((value, i) => Number(String(value).replace(",", ".")) === there.values[i]) ? there : undefined;
-  const comma = [dataset.source, dataset.source?.references].some((source) => source?.decimalMark === ",");
-  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, { typed, comma }));
+  const { rows, equal } = samplesCall(() => orderOf(column, orderAs, dataset.ids, { typed, comma: decimalComma(dataset) }));
   const warnings = (splits) => {
     const tied = splits.flatMap(({ trainIndices, testIndices }, k) => (equal(trainIndices.at(-1), testIndices[0]) ? [{ k, text: [...new Set([trainIndices.at(-1), testIndices[0]].map((row) => entryText(column, row)))].join(", ") }] : []));
     if (!tied.length) return [];
@@ -12350,7 +12367,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...em.warnings],
+      warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings],
       numFolds,
       foldIds: Array.from(foldIds),
       scoring,
@@ -12390,7 +12407,7 @@ async function crossValidateClassesByRefit(template, dataset, split, foldIds, na
   return {
     ...split,
     ...(split.method === "groups" ? { foldNames: names } : {}),
-    warnings: [...leakWarnings(dataset, { split, foldIds, names }), ...em.warnings],
+    warnings: [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings],
     numFolds,
     foldIds: Array.from(foldIds),
     scoring,
@@ -12517,7 +12534,7 @@ export function plsdaPathSearch(...args) {
     return {
       ...split,
       ...(split.method === "groups" ? { foldNames: names } : {}),
-      warnings: foldIds ? leakWarnings(dataset, { split, foldIds, names }) : [],
+      warnings: foldIds ? leakWarnings(dataset, { split, foldIds, names }, candidates) : [],
       numFolds: summary.numFolds,
       foldIds: foldIds ? Array.from(foldIds) : null,
       scoring: summary.scoring,
@@ -13193,7 +13210,7 @@ async function crossValidateNative(template, dataset, options, plan) {
   const em = emLog(core.greatest(foldIds) + 1);
   await refitFolds(template, dataset, foldDesign(foldIds), onFold, foldFailure(dataset, { split, foldIds, names }), null, em);
   const metrics = nativeScores(truth, labels);
-  const warnings = [...leakWarnings(dataset, { split, foldIds, names }), ...em.warnings];
+  const warnings = [...leakWarnings(dataset, { split, foldIds, names }, template), ...em.warnings];
   let simcaCounts = {};
   if (simcaParts) {
     const notAssigned = labels.filter((l) => l === null).length;
@@ -19537,7 +19554,9 @@ async function stepsFactors(fitted, handle, dataset, what) {
  */
 export function groupCenterStep(options = {}) {
   if (declared({ ...options, op: "GroupCenter" }).item === "later") return groupCenterByColumn(options);
-  const { groupField, ...own } = scalerOptions("groupCenterStep()", options, { ...GROUP_CENTER_DEFAULTS, groupField: null }, GROUP_CENTER_CHOICES);
+  // (metadataField: null is no column, as groupField: null.)
+  const given = Object(options) === options && !Array.isArray(options) ? Object.fromEntries(Object.entries(options).filter(([key, value]) => (value ?? null) !== null || key.toLowerCase() !== "metadatafield")) : options;
+  const { groupField, ...own } = scalerOptions("groupCenterStep()", given, { ...GROUP_CENTER_DEFAULTS, groupField: null }, GROUP_CENTER_CHOICES);
   return step("GroupCenter", own);
 }
 
@@ -21172,7 +21191,7 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterEntry, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, withheld }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
@@ -21272,7 +21291,7 @@ const imputePart = familyPart("The imputer of gaps from a PCA", () => import("./
 export const pcaImputerStep = later(imputePart, "pcaImputerStep()", "PCAImputer", { numComponents: [2, whole(1)], maxIterations: [500, whole(1)], tolerance: [1e-8, number({ positive: true })] });
 
 // (The steps that read columns about the samples. What contract.js says of a step brings the extras module that LSS needs.)
-const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
+const columnsPart = laterPart("The steps that read columns about the samples", () => Promise.all([import("./column-steps.js"), familiesPart.get()]).then(([file]) => file), () => ({ Dataset, PatworksError, adaptationCall, adaptationFail, advised, applySteps, centredGroups, columnNumbers, columnSamples, findColumn, fitPreprocessing, metadataColumns, metadataOutput, nuisanceValues, numbersOf, resolveMetadataFunction, sameAxis, sampleCodes, someOf, xengine }));
 
 const columnName = (f, name, value, id) => {
   if (typeof value !== "string" || !value.trim()) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be the name of a column about the samples; got ${shown(value)}.${id ? ` (${id})` : ""}`, id && { id });
@@ -21289,15 +21308,21 @@ function adaptationColumn(what, ids, read) {
     throw id ? Object.assign(adaptationFail(id, `${what} ${error.message}`), { details: { id, ids: error.details.ids } }) : error;
   }
 }
+/** The number that a text is, NaN when it is none. */
+const numeral = (text) => (/^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(text) ? Number(text) : NaN);
 /** The numbers in the column `name` of a dataset, one for every row (`ids`: those of a temperature, if not said). */
 const columnNumbers = (dataset, name, what, ids = ["patworks:adaptation:MissingTemperature", "patworks:adaptation:InvalidTemperature"]) =>
   adaptationColumn(what, ids, () => {
     const column = findColumn(dataset, name);
-    if (column.type !== "number") throw adaptationFail(ids[1], `${what} The column "${name}" holds ${column.type === "time" ? "times" : "text"}, not numbers.`);
+    const { type } = column;
+    // (Groups and classes are text: "20.0" for 20, or "20,0" where the file has it so.)
+    const values = type === "text" ? column.values.map((entry) => (entry === null ? NaN : numeral(decimalComma(dataset) ? entry.replace(",", ".") : entry))) : column.values.slice();
+    const odd = values.findIndex((v, i) => Number.isNaN(v) && type === "text" && column.values[i] !== null);
+    if (type === "time" || odd >= 0) throw adaptationFail(ids[1], `${what} The column "${name}" holds ${type === "time" ? "times" : `text (${shown(column.values[odd])} for ${dataset.ids[odd]})`}, not numbers.`);
     requireEntries(dataset, column);
-    const endless = dataset.ids.filter((_, i) => !Number.isFinite(column.values[i]));
+    const endless = dataset.ids.filter((_, i) => !Number.isFinite(values[i]));
     if (endless.length) throw Object.assign(adaptationFail(ids[1], `${what} The column "${name}" is infinite for ${someOf(endless)}.`), { details: { id: ids[1], ids: endless } });
-    return column.values.slice();
+    return values;
   });
 /** The labels in the column `name` of a designed set. */
 const columnSamples = (dataset, name, what) => adaptationColumn(what, ["patworks:adaptation:MissingSampleIDs", "patworks:adaptation:InvalidSampleIDs"], () => namedLabels(dataset, name, what).slice());
@@ -21358,14 +21383,17 @@ const metadataColumns = (fields) => (Array.isArray(fields) ? Object.fromEntries(
 function metadataStep(o) {
   const f = "metadataFunctionStep()";
   const { metadataFields: fields } = o;
-  const mapped = isPlainObject(fields);
+  // { name: "column" }, not a Map or another object of a class, whose entries are elsewhere.
+  const kind = isPlainObject(fields) ? Object.getPrototypeOf(fields) : fields;
+  const mapped = isPlainObject(fields) && (kind === null || Object.getPrototypeOf(kind) === null);
+  if (!mapped && isPlainObject(fields)) throw adaptationFail("patworks:adaptation:MetadataNames", `metadataFields of ${f} must be the name of a column, a list of names or { name: "column" }; got ${fields?.constructor?.name === "Map" ? "a Map: write Object.fromEntries(map)" : shown(fields)}.`);
   if (mapped) for (const [name, column] of Object.entries(fields)) columnName(f, `metadataFields.${name}`, column);
   try {
     const names = metadataNameList(mapped ? Object.keys(fields) : fields);
     const { name: helper } = resolveMetadataFunction(o.func, names);
-    return { ...o, func: helper ?? o.func, metadataFields: mapped ? fields : names };
+    return { ...o, func: helper ?? o.func, metadataFields: mapped ? { ...fields } : names };
   } catch (error) {
-    if (mapped || !fields?.length || !/:(MetadataNames|FunctionSignature)$/.test(error.details?.id)) throw error;
+    if (mapped || !fields?.length || !/requires exactly|must be valid/.test(error.message)) throw error; // (elsewhere another name for the column does not help)
     throw advised(error, 'A column of another name is given with the one that the function reads: metadataFields: { factor: "Dilution factor" }.');
   }
 }
@@ -21377,13 +21405,14 @@ function metadataStep(o) {
  * fold and in predict(). `func`: "scaleByFactor", "addOffset",
  * "subtractReference" or "divideByReference", which take one number for each
  * spectrum, or your own (spectra, values) => spectra: it gets a dataset with
- * the spectra alone and { name: list with one entry per row }, and returns the
- * dataset with other values, { X, rows, cols } or a list of rows, each made
- * from its own row. `metadataFields`: the columns, by name, or { factor:
- * "Dilution factor" } where the function calls one otherwise; a helper wants
- * "factor", "offset" or "reference". A column that new rows lack is not passed
- * on, but refused for a helper. `preserveFeatures: false` lets your function
- * give another number of values per spectrum, as computed features.
+ * the spectra alone and { name: list with one entry per row } (times as
+ * milliseconds since 1970), and returns the dataset with other values,
+ * { X, rows, cols } or a list of rows, each made from its own row.
+ * `metadataFields`: the columns, by name, or { factor: "Dilution factor" }
+ * where the function calls one otherwise; a helper wants "factor", "offset" or
+ * "reference". A column that new rows lack is not passed on, but refused for a
+ * helper. `preserveFeatures: false` lets your function give another number of
+ * values per spectrum, as computed features.
  * `validate` stands for PATworks' option: a pipeline checks its spectra either
  * way. A recipe holds a helper, not a function of your own.
  */

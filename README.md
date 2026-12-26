@@ -4818,6 +4818,15 @@ EM: column means first, then the PCA of the filled rows and its values in the
 gaps, until these change by less than the tolerance (Walczak and Massart 2001).
 New rows, and calibration rows that are given again, are filled by trimmed score
 regression (Arteaga and Ferrer 2002). Readings that are there stay bit for bit.
+So calibration rows with gaps, given again, are not known as those of the fit:
+`fitted.diagnostics()` without a dataset is of these, `cohort: "calibration"`
+with them is refused and says so, and `challengeModel` wants no `calibration`.
+
+As behind `fittedImputerStep()`, some methods take complete spectra only
+(`NON_FINITE`): `sampleDiagnostics`, `studentizedResiduals`,
+`regressionInfluence`, `cooksDistance`, `modelContributions`,
+`plsInnerRelations`, `limitOfDetection`, `summarizeWorkflow` and
+`propagateSpectralUncertainty`.
 
 An imputation that stopped at its limit is told, never hidden: a warning in the
 fit, per fold in every cross-validation, and per member in an ensemble. A
@@ -4840,7 +4849,7 @@ PATworks (`docs/PORTING.md`).
 
 Does it help? On beer with 100 of the 926 channels cut out of every third calibration
 spectrum, RMSECV after SNV and PLS with 4 components was 1.381, 1.497, 1.508
-and 1.180 with 1 to 4 components of the imputer, 1.234 with column means and
+and 1.179 with 1 to 4 components of the imputer, 1.233 with column means and
 1.186 before anything was cut out: compare numbers of components by
 cross-validation, and with `fittedImputerStep()`. `node tools/check_impute.mjs`.
 
@@ -4874,6 +4883,23 @@ A temperature outside the designed range is refused with the sample's id, or
 said in the warnings (`extrapolation: "warn"`), which `predict`,
 `crossValidate` and a fitted step's `rowWarnings` pass on.
 
+What these three steps have in common about columns:
+
+- A column read as the groups or the classes counts as one too:
+  `{ group: "Temperature" }` gives the same temperatures as a column that is
+  just read. Numbers written as text (`20.0`, `2e1`, and `20,0` in a file with
+  decimal commas) are numbers for a temperature and for a helper.
+- **What a classifier is to predict is no such column.** New rows do not have
+  their class, and in a cross-validation it would give the answer away. So a
+  step before a classifier that reads the column of the classes in every row is
+  refused in the fit (`INVALID_STEP`), also where that column is in the table or
+  is the groups as well. PATworks does not look at this. Before a regression, in `fitSteps`, and
+  for what is learned in the fit alone (`groupField` in mode `"centroid"`, the
+  `sampleIDField` of a design) the column is read as any other.
+- Where the calibration set is itself the design of
+  `loadingSpaceStandardizationStep()`, a cross-validation warns of samples
+  (`sampleIDField`) with rows in more than one fold.
+
 Compared with PATworks: its metadata fields `XExternal`,
 `ExternalTemperature` and `ExternalSampleIDs` are options here, so a recipe
 holds the designed set; the labels of a design that is the calibration itself
@@ -4893,6 +4919,11 @@ finite values (else the samples are named), and as many values as came in, unles
 `preserveFeatures: false` says that they are computed features. A column that the
 data lack is refused for a helper; your own function does without it, as in
 PATworks, and where it then fails, the message says which column was missing.
+Your function gets the numbers of a column of numbers, text of any other, and of
+a column of times the milliseconds since 1970, the time as it is written taken as
+UTC. A column that was read as the groups or classes, and never stood in the
+table, comes as text, `"20"`: take `Number()` of it. A parameter with a default
+value, `(x, values = {}) => ...`, does not count as one that takes columns.
 
 Compared with PATworks: its metadata can be any value, a reference spectrum say;
 here each is a column with one value per row, and what is one for all rows belongs
@@ -4902,17 +4933,20 @@ spectra. A recipe holds a helper and refuses a function of yours, which text can
 hold; for the page and the exported program see above.
 
 `preprocessing.GroupCenter` takes its groups from a column with **`groupField`**
-(PATworks' `MetadataField`) of `groupCenterStep`, and gives then, bit for bit, what
-`withGroups()` of that column and the step without it give; the dataset's groups
-stay free for the folds. What it learned (`groupNames`, `groupCounts`, `groupMeans`,
-`centroid`, `scale`) is in `fitted.stepDetails`. Labels are compared as they are
-written, so numbers in one file and text in another are no error by themselves, as
-PATworks' GroupLabelType is. A route that runs its steps inside the engine
-(`screenPLS`, a branch of `featureUnion`, ...) refuses the option and names
-`withGroups()`, and so do the page and the exported program in their words.
+(PATworks' `MetadataField`) of `groupCenterStep`, and gives then what
+`withGroups()` of that column and the step without it give: bit for bit in the
+fitted step and the predictions of a fitted model; a cross-validation goes
+another way through the engine and can differ in the last digit (2·10⁻¹⁵ at
+most in our trials). The dataset's groups stay free for the folds. What it
+learned (`groupNames`, `groupCounts`, `groupMeans`, `centroid`, `scale`) is in
+`fitted.stepDetails`. Labels are compared as they are written, so numbers in one
+file and text in another are no error by themselves, as PATworks' GroupLabelType
+is. A route that runs its steps inside the engine (`screenPLS`, a branch of
+`featureUnion`, ...) refuses the option, and names `withGroups()` where it takes
+the step without it; so do the page and the exported program in their words.
 
-`propagateSpectralUncertainty` gives every simulated copy of a spectrum the group
-and the columns of that spectrum, so these steps work in it.
+`propagateSpectralUncertainty` gives every simulated copy of a spectrum the group,
+the class and the columns of that spectrum, so these steps work in it.
 
 PATworks' own tests of the steps are held on their spectra at their tolerances
 (LSS: predictions of new rows to 10⁻⁶, found 2·10⁻¹⁶; the function in a
@@ -5822,12 +5856,13 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
 - **Rows that belong together** and lie on both sides of a split are said in
   `warnings`: rows of one group, of one `SampleID` (repeat scans), and of one
   entry of a column that the pipeline itself names (`groupField` of the
-  selectors, `groups` of `predictionEnsemble`). `crossValidate`, the searches,
-  `splitConformal` and `bootstrapPLS` say so (`fitCalibration` of two datasets
-  counts `10.0` in one and `10` in the other as one group, and names both);
-  `nestedValidate` refuses a
-  column that the chosen model names (`NESTED_GROUP_LEAKAGE`), as it refuses
-  split groups.
+  selectors, `groups` of `predictionEnsemble`, `sampleIDField` of
+  `loadingSpaceStandardizationStep` where the calibration set is its design).
+  `crossValidate`, the searches, `splitConformal` and `bootstrapPLS` say so
+  (`fitCalibration` of two datasets counts `10.0` in one and `10` in the other
+  as one group, and names both); `nestedValidate` refuses a column by which the
+  chosen model draws whole groups (`NESTED_GROUP_LEAKAGE`), as it refuses split
+  groups, and says the others.
 - **`makeSplits(data, { method: "time", orderBy: "Time" })`** (`"group-time"`
   too) puts the rows in the order of a column first; without it they count as
   they stand in the file. The splits are still positions in `data`. Equal

@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
 
+const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
 const json = (path) => JSON.parse(readFileSync(new URL(`../crates/patworks-core/tests/fixtures/${path}`, import.meta.url), "utf8"));
 const pw = await loadEngine();
 const { check, within, refusal, finish, step } = familyChecks(pw);
@@ -496,9 +497,14 @@ console.log("\nGroupCenter with a groupField: as the column made the groups, whi
       const [a, b] = [pw.pipeline(byColumn(more), model), pw.pipeline(byGroups(more), model)];
       const [x, y] = [await a.fit(classed(own)), await b.fit(classed(grouped))];
       const [cvA, cvB] = [await pw.crossValidate(a, classed(own), { foldIds }), await pw.crossValidate(b, classed(grouped), { foldIds })];
-      check(`${name}${more.mode ? ", centroid" : ""}: cross-validation and prediction are, bit for bit, those of withGroups("Instrument")`, same(said(cvA.predictions), said(cvB.predictions)) && same(said(await x.predict(later)), said(await y.predict(later.withGroups("Instrument")))));
+      check(`${name}${more.mode ? ", centroid" : ""}: cross-validation and prediction are those of withGroups("Instrument"), here to the last bit`, same(said(cvA.predictions), said(cvB.predictions)) && same(said(await x.predict(later)), said(await y.predict(later.withGroups("Instrument")))));
     }
   }
+  // (withGroups() goes through the engine's own folds, a groupField through a fit for each: with other folds the last digits may differ.)
+  const blocks = list(24, (i) => Math.floor(i / 4) % 3);
+  const centred = await Promise.all([[byColumn, own], [byGroups, grouped]].map(async ([factory, data]) => (await pw.crossValidate(pw.pipeline(factory({ mode: "centroid" }), pw.pls({ components: 2 })), data, { foldIds: blocks })).predictions.values));
+  within("... and in other folds to the last digits", apart(...centred), 1e-12);
+  check("... which are not the same there, and README.md does not promise it", !same(...centred) && readme.includes("a cross-validation goes another way through the engine and can differ in the last digit"));
   const template = pw.pipeline(byColumn(), pw.pls({ components: 2 }));
   const lots = await pw.crossValidate(template, own, { method: "groups" });
   check("whole lots are held out while the instruments are centred", new Set(lots.foldIds).size === 4 && lots.warnings.length === 0, JSON.stringify([Object.keys(lots), lots.warnings]));
@@ -534,6 +540,152 @@ console.log("\nGroupCenter with a groupField: what is refused, and what is said\
   await refuses("one spectrum per group and a pooled scale", () => pw.fitSteps([pw.groupCenterStep({ groupField: "Instrument", pooledScale: true })], seen.take([0, 2, 4])), "INVALID_STEP", "InsufficientRows");
   await refuses("exportModel", () => pw.exportModel(fitted), "UNSUPPORTED_EXPORT patworks:io:UnsupportedExport", "GroupCenter", 'mode: "centroid"');
   for (const [name, run] of [["screenPLS", () => pw.screenPLS({ first: [pw.groupCenterStep({ groupField: "Instrument" })] }, [1, 2], seen, { folds: 3 })], ["a branch of featureUnion()", () => pw.pipeline(pw.featureUnion([["a", pw.groupCenterStep({ groupField: "Instrument" })]]), pls)]]) await refuses(name, run, "UNSUPPORTED_PIPELINE", "GroupCenter", "withGroups()");
+}
+
+// ================================================== a column that is the classes or the groups
+
+console.log("\nA column that is the dataset's classes: read of new rows too, unless a classifier predicts it\n");
+const pls2 = pw.pls({ components: 2 });
+/** Rows as a file with a column Instrument, a temperature and a path length as they are written, read with `options`. */
+const fromFile = (options = {}, { written = String, delimiter = ",", mark = "." } = {}) => {
+  const { X, ids, y } = seen;
+  const number = (v) => String(v).replace(".", mark);
+  const text = [["id", "Instrument", "Vial", "Temperature", "path", "y", ...Array.from(AXIS, number)], ...ids.map((id, i) => [id, letters[i], `v${i >> 1}`, written([20, 40, 60][i % 3]), written(1 + (i % 4)), number(y[i]), ...Array.from(X.slice(i * 60, (i + 1) * 60), number)])];
+  return pw.datasets.fromCSV(text.map((row) => row.join(delimiter)).join("\n"), { samples: true, response: "y", ...options });
+};
+/** What `run` gives, or its error as the one entry of a list: equal to nothing. */
+const tried = (run) => run().catch((error) => [error]);
+const cvOf = (step, data) => tried(async () => (await pw.crossValidate(pw.pipeline(step, pls2), data, { foldIds })).predictions.values);
+const newOf = (step, data) => tried(async () => (await (await pw.pipeline(step, pls2).fit(data)).predict(data.take([1, 5, 9]))).values);
+{
+  const [plain, asClasses] = [fromFile(), fromFile({ classes: "Instrument" })];
+  check("(read as classes, it is in no table of the samples)", asClasses.className === "Instrument" && !asClasses.samples.names.includes("Instrument") && asClasses.column("Instrument").values.join() === letters.join());
+  for (const [name, factory] of [["GroupCenter", () => pw.groupCenterStep({ groupField: "Instrument" })], ["a function", () => own({ func: (x, { Instrument }) => withX(x, (v, i) => (Instrument ? v - { A: 0, B: 0.1, C: 0.3 }[Instrument[i]] : v)), metadataFields: "Instrument" })]]) {
+    const [a, b] = [asClasses, plain].map((data) => [cvOf(factory(), data), newOf(factory(), data)]);
+    check(`${name} before pls(): folds and new rows as of the same file read without classes`, same(await a[0], await b[0]) && same(await a[1], await b[1]));
+  }
+  const grouped = await cvOf(pw.groupCenterStep(), asClasses.withGroups("Instrument"));
+  check('... and as withGroups("Instrument")', same(await cvOf(pw.groupCenterStep({ groupField: "Instrument" }), asClasses), grouped));
+  const level = lss({ numComponents: 3, xExternal: design });
+  const byTemperature = fromFile({ classes: "Temperature" });
+  check("LoadingSpaceStandardization: the temperatures too", same(await cvOf(level, byTemperature), await cvOf(level, plain)) && same(await newOf(level, byTemperature), await newOf(level, plain)));
+  const alone = await pw.fitSteps([pw.groupCenterStep({ groupField: "Instrument" })], asClasses);
+  check("fitSteps(), where nothing is predicted", same(await tried(async () => (await alone.transform(asClasses)).X), alone.transformed.X));
+  const fitted = await pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pls2).fit(asClasses);
+  const copies = await tried(() => pw.propagateSpectralUncertainty(fitted, asClasses.take([0, 2, 4]), { noiseSD: 1e-9, numSimulations: 20 }));
+  within("propagateSpectralUncertainty: every copy has the class of its spectrum", apart(copies.monteCarloMean ?? [], copies.nominalPrediction ?? []), 1e-6);
+}
+{
+  const classes = fromFile({ classes: "Instrument" });
+  const table = new pw.Dataset({ ...seen, classes: letters, className: "Instrument" });
+  const asked = [];
+  const steps = {
+    "GroupCenter": pw.groupCenterStep({ groupField: "Instrument" }),
+    "a function that does without it": own({ func: (x, m) => (asked.push(x.rows), withX(x, (v, i) => v + (m.Instrument?.[i] === "A" ? 1 : 0))), metadataFields: "Instrument" }),
+  };
+  for (const [name, one] of Object.entries(steps)) {
+    for (const [model, last] of [["knn()", pw.knn({ neighbors: 3 })], ["plsda()", pw.plsda({ components: 2 })]]) {
+      const wrong = [];
+      for (const data of [classes, table, table.withGroups("Instrument")]) {
+        const said = [await refusal(() => pw.pipeline(one, last).fit(data)), await refusal(() => pw.crossValidate(pw.pipeline(one, last), data, { foldIds }))];
+        if (!said.every((text) => text.startsWith("INVALID_STEP") && text.includes('"Instrument"') && text.includes("the classes that the model is to predict"))) wrong.push(...said);
+      }
+      check(`${name} before ${model}, which predicts that column: refused in the fit, wherever the data have it`, !wrong.length, wrong.join(" / "));
+    }
+  }
+  check("... before new rows are handed over without it", asked.every((rows) => rows > 12), asked.join());
+  await refuses("LoadingSpaceStandardization by the temperature that is to be predicted", () => pw.pipeline(lss({ numComponents: 3, xExternal: design }), pw.knn({ neighbors: 3 })).fit(fromFile({ classes: "Temperature" })), "INVALID_STEP", "LoadingSpaceStandardization reads", '"Temperature"');
+  const centroid = pw.pipeline(pw.groupCenterStep({ groupField: "Instrument", mode: "centroid" }), pw.knn({ neighbors: 3 }));
+  const bare = new pw.Dataset({ ...seen, samples: null, groups: null });
+  check('GroupCenter with mode "centroid" needs it in the fit alone: before a classifier as before', same(await tried(async () => (await (await centroid.fit(table)).predict(bare)).labels), (await (await pw.pipeline(pw.groupCenterStep({ mode: "centroid" }), pw.knn({ neighbors: 3 })).fit(table.withGroups("Instrument"))).predict(bare)).labels));
+  // New rows read with other classes than those of the fit: what they say is known, and is not the answer.
+  const graded = new pw.Dataset({ ...seen, classes: list(24, (i) => (scores(24, 0)[i][0] > 0.6 ? "high" : "low")), className: "level" });
+  const model = await pw.pipeline(pw.groupCenterStep({ groupField: "Instrument" }), pw.knn({ neighbors: 3 })).fit(graded);
+  check("a classifier of another column takes new rows whose classes are the instruments", same(await tried(async () => (await model.predict(classes)).labels), (await model.predict(graded)).labels));
+}
+
+console.log("\nNumbers that are the groups, the classes or text\n");
+{
+  const steps = { "the temperature": lss({ numComponents: 3, xExternal: design }), "a helper's column": own({ func: "divideByReference", metadataFields: { reference: "path" } }) };
+  const semicolons = (written) => ({ written: (v) => written(v).replace(".", ","), delimiter: ";", mark: "," });
+  for (const [name, one] of Object.entries(steps)) {
+    const column = name === "the temperature" ? "Temperature" : "path";
+    const wanted = await cvOf(one, fromFile());
+    const wrong = [];
+    for (const [how, layout] of Object.entries({ '"20"': {}, '"20.0"': { written: (v) => v.toFixed(1) }, '"2.00e1"': { written: (v) => v.toExponential(2) }, '"20,0"': semicolons((v) => v.toFixed(1)) })) {
+      const data = { "as groups": fromFile({ group: column }, layout), "as classes": fromFile({ classes: column }, layout), "with withGroups()": fromFile({}, layout).withGroups(column), "as groups before others": fromFile({ group: column }, layout).withGroups("Vial") };
+      for (const [read, d] of Object.entries(data)) if (!same(await cvOf(one, d), wanted)) wrong.push(`${how} ${read}`);
+    }
+    check(`${name}, written "20", "20.0", "2.00e1" or "20,0", is the same number as groups and classes`, !wrong.length, wrong.join(", "));
+  }
+  const whole = await tried(() => pw.crossValidate(pw.pipeline(steps["the temperature"], pls2), fromFile({}, { written: (v) => v.toFixed(1) }).withGroups("Temperature"), { method: "groups" }));
+  check("whole levels of the temperature can be held out", whole.foldNames?.join() === "20.0,40.0,60.0" && Number.isFinite(whole.rmse), String(whole));
+  await refuses("a thousands separator is no decimal comma", () => pw.pipeline(steps["the temperature"], pls2).fit(fromFile({ group: "Temperature" }, { written: (v) => `"${v / 10},000"` })), "INVALID_TEMPERATURE patworks:adaptation:InvalidTemperature", 'holds text ("2,000" for s1), not numbers');
+  // A function gets the numbers of the table, also when withGroups() has made them the groups ("2.0" + 1 would be "2.01").
+  let got;
+  const spy = own({ func: (x, { path }) => ((got = path.slice(0, 3)), x), metadataFields: "path" });
+  await pw.fitSteps([spy], fromFile({}, { written: (v) => v.toFixed(1) }).withGroups("path"));
+  check("a function of one's own gets numbers, whether or not they are the groups", got.join() === "1,2,3" && got.every((v) => typeof v === "number"), JSON.stringify(got));
+}
+
+console.log("\nWhat is advised, and only where it helps\n");
+{
+  // Two scans of every vial, one in each fold.
+  const twice = fromFile().withSamples([{ name: "Level", values: list(24, (i) => [20, 40, 60][(i >> 1) % 3]) }]);
+  const scans = new pw.Dataset({ ...twice, samples: [{ name: "Temperature", values: list(24, (i) => [20, 40, 60][(i >> 1) % 3]) }, { name: "Vial", values: list(24, (i) => `v${Math.floor((i >> 1) / 3)}`) }], classes: letters, className: "Instrument" });
+  const halves = list(24, (i) => i % 2);
+  for (const [name, last] of [["pls()", pls2], ["plsda()", pw.plsda({ components: 2 })], ["knn()", pw.knn({ neighbors: 3 })]]) {
+    const warned = async (step) => (await pw.crossValidate(pw.pipeline(step, last), scans, { foldIds: halves })).warnings.filter((w) => w.includes("(Vial)"));
+    const [ours, external] = [await warned(lss({ numComponents: 2, sampleIDField: "Vial" })), await warned(lss({ numComponents: 3, sampleIDField: "Vial", xExternal: changed(design, "Vial", list(24, (i) => i >> 2)) }))];
+    check(`before ${name}: samples of the designed set in several folds are warned of, where that set is the calibration itself`, ours.length === 1 && ours[0].includes("4 of 4 groups (Vial) have rows in more than one fold") && !external.length, JSON.stringify([ours, external]));
+  }
+  const path = await pw.plsdaPathSearch([[lss({ numComponents: 2, sampleIDField: "Vial" })]], [1, 2], scans, { foldIds: halves });
+  const searched = (step) => pw.nestedValidate((train, inner) => pw.gridSearch(() => pw.pipeline(step, pls2), { k: [1] }, train, inner), scans, { foldIds: halves, innerSplits: (train) => train.ids.map((_, i) => Math.floor(i / 6)) });
+  const nested = await searched(lss({ numComponents: 2, sampleIDField: "Vial" }));
+  check("... in nestedValidate, once", nested.warnings.filter((w) => !w.startsWith("Inner folds") && w.includes("(Vial)")).length === 1, JSON.stringify(nested.warnings));
+  check("... in plsdaPathSearch too", path.warnings.some((w) => w.includes("(Vial)")), JSON.stringify(path.warnings));
+
+  const grouped = seen.withGroups("Instrument");
+  const routes = {
+    bootstrapPLS: (step) => pw.bootstrapPLS(pw.pipeline(step, pls2), grouped, { numBootstraps: 50 }),
+    bootstrapPCA: (step) => pw.bootstrapPCA({ components: 2, steps: [step] }, grouped, { numBootstraps: 50 }),
+    multiBlockRegressor: (step) => pw.multiBlockRegressor({ preprocessing: { a: [step] } }).fit({ a: grouped, b: grouped }),
+    domainInvariantPls: (step) => pw.domainInvariantPls({ preprocessing: [step] }).fit(grouped, later.withGroups("Instrument")),
+    screenPLS: (step) => pw.screenPLS({ first: [step] }, [1, 2], grouped, { folds: 3 }),
+    mccvOutlierMap: (step) => pw.mccvOutlierMap(pw.pipeline(step, pls2), grouped, { numResamples: 20 }),
+    intervalPLSSearch: (step) => pw.intervalPLSSearch(grouped, { steps: [step], width: 10 }),
+    batchMonitor: (step) => pw.batchMonitor({ preprocessing: [step], numComponents: 2 }).fit(grouped),
+    preprocess: (step) => pw.preprocess(grouped, [step]),
+    "a branch": (step) => pw.pipeline(pw.featureUnion([["a", step]]), pls2).fit(grouped),
+  };
+  const wrong = [];
+  let ran = 0;
+  for (const [name, run] of Object.entries(routes)) {
+    for (const mode of ["within", "centroid"]) {
+      const [byColumn, byGroups] = [{ groupField: "Instrument" }, {}].map((o) => refusal(() => run(pw.groupCenterStep({ mode, unseenGroup: "centroid", ...o }))));
+      const runs = (await byGroups).startsWith("no error");
+      ran += runs;
+      if (!(await byColumn).includes("GroupCenter") || (await byColumn).includes("withGroups()") !== runs) wrong.push(`${name}, ${mode}: ${await byColumn} / ${await byGroups}`);
+    }
+  }
+  check(`a route that refuses a groupField names withGroups() exactly where the step without it runs there (in ${ran} of 20 cases)`, !wrong.length && ran === 13, wrong.join("\n      "));
+
+  const id = (name) => `INVALID_OPTION patworks:adaptation:${name}`;
+  const advice = "{ factor:";
+  const silent = { "one parameter": [{ func: (x) => x, metadataFields: ["path"] }, "FunctionSignature", "has one parameter"], "a parameter with a default": [{ func: (x, m = {}) => x, metadataFields: ["path"] }, "FunctionSignature", "default value"], "three parameters": [{ func: (a, b, c) => a, metadataFields: ["path"] }, "FunctionSignature", "has 3 parameters"], "the name y": [{ func: (x, m) => x, metadataFields: ["y"] }, "MetadataNames", "reserved"], "a name twice": [{ func: (x, m) => x, metadataFields: ["path", "path"] }, "MetadataNames", "unique"] };
+  for (const [name, [options, which, word]] of Object.entries(silent)) {
+    const said = await refusal(() => own(options));
+    check(`metadataFunctionStep(), ${name}: refused without the advice to rename a column`, said.startsWith(id(which)) && said.includes(word) && !said.includes(advice), said);
+  }
+  await refuses("... a helper and a column of another name: with it", () => own({ func: "scaleByFactor", metadataFields: ["Dilution"] }), id("FunctionSignature"), advice);
+  await refuses("metadataFields as a Map, which was taken as none", () => own({ func: (x, m) => x, metadataFields: new Map([["path", "path"]]) }), id("MetadataNames"), "Object.fromEntries(map)");
+  await refuses("... or a Set", () => own({ func: (x, m) => x, metadataFields: new Set(["path"]) }), id("MetadataNames"), 'a list of names or { name: "column" }');
+  const text = (options) => JSON.stringify(pw.groupCenterStep(options));
+  check("groupCenterStep({ metadataField: null }) is the step without a column, as groupField: null", [{ metadataField: null }, { MetadataField: undefined }, { groupField: null, metadataField: null }].every((o) => text(o) === text({})));
+  const when = seen.withSamples([{ name: "when", type: "time", values: list(24, (i) => `2026-01-${String(i + 1).padStart(2, "0")} 12:00`) }]);
+  let moments = [];
+  await pw.fitSteps([own({ func: (x, m) => ((moments = m.when), x), metadataFields: "when" })], when);
+  check("a column of times reaches the function as milliseconds since 1970, as README.md says", moments[1] === Date.UTC(2026, 0, 2, 12) && readme.includes("a column of times the milliseconds since 1970, the time as it is written taken as UTC"), JSON.stringify(moments.slice(0, 2)));
 }
 
 {

@@ -46,6 +46,8 @@
  *               subset, or new "features", which stand at no wavelength
  *   axis        "kept", or "gone" where no output has a wavelength any more
  *   mixesRows   the output of a row depends on the rows beside it
+ *   asEngines   of a step that one of its options makes "later": what it is
+ *               without that option, for the advice of a refusal; else null
  *
  * A composite has `branches`, and every field that is not in the table is the
  * strongest of its branches' steps: it learns when one of them does.
@@ -53,7 +55,7 @@
  * Only a step with learns "none" and without mixesRows may run once before
  * the folds of a cross-validation (leadingSteps).
  */
-const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", rows: [], columns: [], missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false };
+const DEFAULTS = { item: "plain", module: "start", learns: "none", response: "none", rows: [], columns: [], missing: "refuses", holdsFittedModel: false, nuisance: [], output: "same", axis: "kept", mixesRows: false, asEngines: null };
 
 const is = (value, text) => typeof value === "string" && value.toLowerCase() === text;
 /** Whether an option was given: a list, a matrix ({ rows, ... }) or a dataset counts when it is not empty. */
@@ -156,7 +158,7 @@ export const STEPS = {
     nuisance: ["xExternal", "xReference"],
   },
   // With a column of its own (groupField) it is fitted as the steps of the later families are, which see the columns about the samples.
-  GroupCenter: { item: (s) => (given(centredBy(s)) ? "later" : "prep"), module: "extra", learns: "x", rows: (s) => (given(centredBy(s)) ? [] : group(is(s.mode, "centroid") ? "fit" : "fit+predict")), columns: (s) => (given(centredBy(s)) ? [centredBy(s)] : []) },
+  GroupCenter: { item: (s) => (given(centredBy(s)) ? "later" : "prep"), module: "extra", learns: "x", rows: (s) => (given(centredBy(s)) ? [] : group(is(s.mode, "centroid") ? "fit" : "fit+predict")), columns: (s) => (given(centredBy(s)) ? [centredBy(s)] : []), asEngines: (s) => (given(centredBy(s)) ? declared({ op: "GroupCenter", mode: s.mode }) : null) },
   FittedImputer: { item: "prep", module: "extra", learns: "x", missing: "accepts" },
   // The VIP of a fitted PLS, its variables fixed; SR computes its ratios on the rows it is fitted on.
   VIPSelector: { item: "prep", module: "extra", holdsFittedModel: true, output: "subset" },
@@ -315,8 +317,8 @@ const isFeatures = (s) => s.output === "features";
 /** PCA and the composites (band features are a smoother). */
 const isCompound = (s) => s.item === "pca" || s.item === "composite";
 const shownName = (s) => (s.item === "pca" ? "pca()" : s.op === "ColumnTransformer" ? "columnTransformer()" : s.op === "FeatureUnion" ? "featureUnion()" : s.op);
-/** What makes a GroupCenter with a groupField one of the engine's steps, for the end of a refusal. */
-const asEngines = (s) => (s.op === "GroupCenter" ? " Without groupField it is one of the engine's steps, and reads the dataset's groups, which withGroups() makes of a column." : "");
+/** What makes a GroupCenter with a groupField one of the engine's steps, for the end of a refusal by a route that takes that one (`other`). */
+const withGroups = (other) => (other ? " Without groupField it is one of the engine's steps, and reads the dataset's groups, which withGroups() makes of a column." : "");
 const onlyPlain = (s) => (isSmoother(s) ? s.op : s.as);
 const bare = (s) => s.as.replace(/^patworks\.(preprocessing|featureSelection)\./, "");
 
@@ -459,7 +461,8 @@ const inPreprocess = (s) => (s.response === "numeric" ? "no-response" : "chain")
  *   applies   (step, model, branch) => boolean, on declarations; branch is ""
  *             outside a composite
  *   code, id  of the PatworksError
- *   message   (step, model, where)
+ *   message   (step, model, where, other), `other` whether the route takes
+ *             what `asEngines` of the step says
  *   upstream  whether PATworks refuses it too
  *   opens     the work package that would open it (docs of the port), or null
  *             when the refusal stays (these three may depend on the step and the route)
@@ -720,7 +723,7 @@ export const REFUSALS = {
     ...unsupported,
     reason: "family",
     applies: isLater,
-    message: (s, _, where) => `${where} runs its steps inside the engine, where ${s.as} is not: fit it first with fitSteps(), and give ${where} the spectra it transforms. A search that must refit it is gridSearch() over a pipeline.${asEngines(s)}`,
+    message: (s, _, where, other) => `${where} runs its steps inside the engine, where ${s.as} is not: fit it first with fitSteps(), and give ${where} the spectra it transforms. A search that must refit it is gridSearch() over a pipeline.${withGroups(other)}`,
     upstream: false,
     opens: null,
   },
@@ -728,7 +731,7 @@ export const REFUSALS = {
     ...unsupported,
     reason: "family",
     applies: (s, _, branch) => isLater(s) && branch !== "",
-    message: (s) => `${s.as} does not run in a branch of columnTransformer() or featureUnion() yet: put it before or after that step.${asEngines(s)}`,
+    message: (s, _, __, other) => `${s.as} does not run in a branch of columnTransformer() or featureUnion() yet: put it before or after that step.${withGroups(other)}`,
     upstream: false,
     opens: null,
   },
@@ -890,7 +893,8 @@ function refusalOf(route, steps, m) {
     if (!found) continue;
     const { s, at, branch } = found;
     const field = (key) => valueOf(rule[key], s, route, branch);
-    return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m))}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
+    const other = s.asEngines !== null && !(r.refuse ?? []).some((key) => REFUSALS[key].applies(s.asEngines, m, branch));
+    return { reason: field("reason"), code: field("code"), id: field("id"), message: `${branch ? `Branch "${branch}": ` : ""}${rule.message(s, m, valueOf(r.where, m), other)}`, upstream: field("upstream"), opens: field("opens"), by: rule.by ?? "contract", step: at, branch: branch || null };
   }
   return null;
 }
@@ -918,8 +922,9 @@ function refusalOf(route, steps, m) {
  *             ensemble: in every member), or the model of a pipeline without
  *             steps does, and the route lets them through
  *   gaps      what the route lets fill NaN in any template, for the refusal of
- *             one that fills none: null (nothing), or { models }: a first step,
- *             and the models it takes that impute, as they are written
+ *             one that fills none: null (nothing), or { steps, models }: the
+ *             steps that do it as the first, and the models it takes that
+ *             impute, as they are written
  *   response  what the whole pipeline is fitted on: "labels" for a classifier,
  *             "numeric" when the model or any step needs numbers, else "none"
  *   rows      the per-row fields the steps read
@@ -948,7 +953,7 @@ export function planOf(template, route, about = {}) {
     model: m,
     module: (m.module === "extra" && !(isLatent(m) && loop?.startsWith("engine"))) || steps.some((s) => s.module === "extra") ? "extra" : [m, ...steps].some((s) => s.module === "more") ? "more" : "start",
     missing: r.missing !== undefined && (members ? members.length > 0 && members.every((p) => p.missing && p.steps.length > 0) : (steps[0] ?? (r.missing === true ? m : null))?.missing === "accepts"),
-    gaps: r.missing ? { models: r.missing === true ? IMPUTING.filter(({ op, kind }) => (!r.kinds || r.kinds.includes(kind)) && (!r.models || r.models.includes(op))).map(({ name }) => name) : [] } : null,
+    gaps: r.missing ? { steps: r.refuse?.includes("laterInEngine") ? ["fittedImputerStep()"] : ["pcaImputerStep()", "fittedImputerStep()"], models: r.missing === true ? IMPUTING.filter(({ op, kind }) => (!r.kinds || r.kinds.includes(kind)) && (!r.models || r.models.includes(op))).map(({ name }) => name) : [] } : null,
     response: m.response === "labels" ? "labels" : m.response === "numeric" || steps.some((s) => s.response === "numeric") ? "numeric" : "none",
     rows: [...new Set((members ?? []).flatMap((p) => p.rows).concat(steps.flatMap((s) => s.rows.map((f) => f.field))))],
     prefix: learning < 0 ? steps.length : learning,
