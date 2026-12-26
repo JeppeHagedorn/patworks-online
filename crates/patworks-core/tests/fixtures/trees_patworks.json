@@ -1774,6 +1774,348 @@
     "errorBelow": 0.2
    }
   },
+  "boosting": {
+   "stump": {
+    "file": "tests/TreeModelsTest.m",
+    "test": "gradientBoostingStumpIsBestSingleSplit",
+    "lines": [
+     32,
+     33,
+     34,
+     35,
+     39
+    ],
+    "matlab": [
+     "model = fit(patworks.regression.GradientBoosting(NumTrees=1, LearningRate=1, ...",
+     "MaxDepth=1, MinLeafSize=1), X, y);",
+     "[expected, variable, threshold] = bruteForceStump(X, y);",
+     "testCase.verifyEqual(model.predict(X), expected, AbsTol=1e-12);",
+     "testCase.verifyEqual(model.InitialPrediction, mean(y), AbsTol=1e-12);"
+    ],
+    "rule": {
+     "file": "tests/TreeModelsTest.m",
+     "test": "bruteForceStump(X, y)",
+     "lines": [
+      208,
+      210,
+      211
+     ],
+     "matlab": [
+      "cut = (values(k) + values(k + 1)) / 2;",
+      "sse = sum((y(left) - mean(y(left))).^2) + sum((y(~left) - mean(y(~left))).^2);",
+      "if sse < best - 1e-12"
+     ]
+    },
+    "options": {
+     "numTrees": 1,
+     "learningRate": 1,
+     "maxDepth": 1,
+     "minLeafSize": 1
+    },
+    "tolerance": 1e-12,
+    "expect": {
+     "predicted": [
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879,
+      0.5166967001724879,
+      0.5166967001724879,
+      3.4566571262097083,
+      3.4566571262097083,
+      3.4566571262097083,
+      0.5166967001724879
+     ],
+     "variable": 1,
+     "threshold": 0.4990773137129281,
+     "initialPrediction": 2.0234264185165634
+    }
+   },
+   "stages": {
+    "file": "tests/TreeModelsTest.m",
+    "test": "gradientBoostingReducesLossAndStopsEarly",
+    "lines": [
+     44,
+     45,
+     46,
+     47,
+     49,
+     52
+    ],
+    "matlab": [
+     "model = fit(patworks.regression.GradientBoosting(NumTrees=60, LearningRate=0.2, ...",
+     "MaxDepth=2, Subsample=0.8, Seed=4), X, y);",
+     "testCase.verifyEqual(model.NumTreesFitted, 60);",
+     "testCase.verifyLessThan(model.TrainLoss(end), model.TrainLoss(1));",
+     "testCase.verifyEqual(stages(:, end), model.predict(X), AbsTol=1e-12);",
+     "testCase.verifyEqual(again.predict(X), model.predict(X));"
+    ],
+    "options": {
+     "numTrees": 60,
+     "learningRate": 0.2,
+     "maxDepth": 2,
+     "subsample": 0.8,
+     "seed": 4
+    },
+    "tolerance": 1e-12
+   },
+   "stopped": {
+    "file": "tests/TreeModelsTest.m",
+    "test": "gradientBoostingReducesLossAndStopsEarly",
+    "lines": [
+     53,
+     54,
+     55,
+     57,
+     58
+    ],
+    "matlab": [
+     "stopped = fit(patworks.regression.GradientBoosting(NumTrees=500, LearningRate=0.5, ...",
+     "MaxDepth=3, ValidationFraction=0.25, NumIterationsNoChange=5), X, y);",
+     "testCase.verifyLessThan(stopped.NumTreesFitted, 500);",
+     "testCase.verifyEqual(stopped.NumTreesFitted, best);",
+     "testCase.verifyEqual(nnz(stopped.ValidationRows), round(0.25 * size(X, 1)));"
+    ],
+    "options": {
+     "numTrees": 500,
+     "learningRate": 0.5,
+     "maxDepth": 3,
+     "validationFraction": 0.25,
+     "numIterationsNoChange": 5
+    },
+    "held": 20
+   },
+   "keptTrees": {
+    "file": "tests/AuditModelFixesTest.m",
+    "test": "boostingImportanceCountsOnlyTheKeptTrees",
+    "lines": [
+     211,
+     212,
+     213,
+     214,
+     218,
+     220,
+     225,
+     227
+    ],
+    "matlab": [
+     "x = repelem((1:10).', 2);",
+     "y = repmat([1; -1], 10, 1);",
+     "template = patworks.regression.GradientBoosting(NumTrees=10, LearningRate=0.5, ...",
+     "MaxDepth=32, ValidationFraction=0.25, NumIterationsNoChange=1, Seed=7);",
+     "testCase.assertEqual(fitted.NumTreesFitted, 1);",
+     "testCase.verifyNumElements(fitted.TrainLoss, 2);",
+     "between = sum((levelMean(xFit) - mean(yFit)).^2);",
+     "testCase.verifyEqual(fitted.ImpurityImportance, between, AbsTol=1e-10);"
+    ],
+    "X": [
+     [
+      1.0
+     ],
+     [
+      1.0
+     ],
+     [
+      2.0
+     ],
+     [
+      2.0
+     ],
+     [
+      3.0
+     ],
+     [
+      3.0
+     ],
+     [
+      4.0
+     ],
+     [
+      4.0
+     ],
+     [
+      5.0
+     ],
+     [
+      5.0
+     ],
+     [
+      6.0
+     ],
+     [
+      6.0
+     ],
+     [
+      7.0
+     ],
+     [
+      7.0
+     ],
+     [
+      8.0
+     ],
+     [
+      8.0
+     ],
+     [
+      9.0
+     ],
+     [
+      9.0
+     ],
+     [
+      10.0
+     ],
+     [
+      10.0
+     ]
+    ],
+    "y": [
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0,
+     1.0,
+     -1.0
+    ],
+    "tolerance": 1e-10,
+    "options": {
+     "numTrees": 10,
+     "learningRate": 0.5,
+     "maxDepth": 32,
+     "validationFraction": 0.25,
+     "numIterationsNoChange": 1,
+     "seed": 7
+    }
+   },
+   "score": {
+    "file": "tests/AuditModelFixesTest.m",
+    "test": "scoreAcceptsARowOfResponses",
+    "lines": [
+     401,
+     402,
+     407,
+     410
+    ],
+    "matlab": [
+     "x = (1:4).';",
+     "y = [0; 2; 4; 10];",
+     "stump = fit(patworks.regression.GradientBoosting(NumTrees=1, LearningRate=1, ...",
+     "testCase.verifyEqual(score(stump, x, y), 6/7, AbsTol=1e-12);"
+    ],
+    "X": [
+     [
+      1
+     ],
+     [
+      2
+     ],
+     [
+      3
+     ],
+     [
+      4
+     ]
+    ],
+    "y": [
+     0,
+     2,
+     4,
+     10
+    ],
+    "options": {
+     "numTrees": 1,
+     "learningRate": 1,
+     "maxDepth": 1
+    },
+    "r2": 0.8571428571428571,
+    "tolerance": 1e-12
+   }
+  },
   "refused": [
    {
     "source": {

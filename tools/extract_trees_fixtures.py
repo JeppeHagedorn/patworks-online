@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Copy the cases of PATworks' tests of its random forests into one fixture.
+"""Copy the cases of PATworks' tests of its random forests and its gradient boosting into one fixture.
 
     python3 -I tools/extract_trees_fixtures.py /path/to/patworks
 
-PATworks has no table of numbers for its forests: its tests
-(tests/TreeModelsTest.m, and one of the bins in tests/AuditModelFixesTest.m)
-state data by formula or by a seed, the numbers that follow from them, and
-properties. This script transcribes them. Every case quotes MATLAB lines that
+PATworks has no table of numbers for its forests and its boosting of a response:
+its tests (tests/TreeModelsTest.m, and one of the bins and two of boosting in
+tests/AuditModelFixesTest.m) state data by formula or by a seed, the numbers that
+follow from them, and properties. This script transcribes them. Every case quotes MATLAB lines that
 must occur verbatim in the test (their line numbers are recorded), so an
 upstream change stops the script instead of leaving a stale fixture.
 
@@ -17,8 +17,7 @@ state of these data (which variable matters, limits of an error, what an
 out-of-bag prediction is) does not hang on the draw.
 
 Not transcribed: what only a MATLAB session has (value semantics, the state of
-its random stream, workers), several responses (a dataset here has one), and
-the tests of GradientBoosting.
+its random stream, workers) and several responses (a dataset here has one).
 
 Writes crates/patworks-core/tests/fixtures/trees_patworks.json, read by
 crates/patworks-core/tests/trees.rs and tools/check_trees.mjs.
@@ -107,10 +106,52 @@ def cases(root):
                                 "entropy = fit(patworks.classification.RandomForest(NumTrees=10, ...", 'SplitCriterion="entropy", NJobs=1), X, labels);', "testCase.verifyEqual(entropy.predict(X), labels);")
             | {"options": [{"numTrees": 30}, {"numTrees": 10, "splitCriterion": "entropy"}], "tolerance": 1e-12, "errorBelow": 0.2},
         },
+        "boosting": boosting(src, audit, X, y),
         "refused": [
             {"source": src.pin("valueSemanticsSpectralDataAndErrors", 'testCase.verifyError(@() patworks.regression.RandomForest(NumPredictorsToSample="half"), ...', "'patworks:regression:NumPredictorsToSample');"),
              "options": {"numPredictorsToSample": "half"}, "error": "patworks:regression:NumPredictorsToSample"},
         ],
+    }
+
+
+def stump(X, y):
+    """bruteForceStump() of the test: the best single split over midpoints, the first of equals."""
+    best, variable, threshold = np.inf, None, None
+    sse = lambda v: float(np.sum((v - v.mean()) ** 2))
+    for j in range(X.shape[1]):
+        values = np.unique(X[:, j])
+        for low, high in zip(values, values[1:]):
+            cut = (low + high) / 2
+            left = X[:, j] <= cut
+            if sse(y[left]) + sse(y[~left]) < best - 1e-12:
+                best, variable, threshold = sse(y[left]) + sse(y[~left]), j, cut
+    left = X[:, variable] <= threshold
+    return np.where(left, y[left].mean(), y[~left].mean()), variable, threshold
+
+
+def boosting(src, audit, X, y):
+    """Of a response, on the data of "response" where none are given."""
+    said, variable, threshold = stump(X, y)
+    pairs = np.tile([1.0, -1.0], 10)
+    return {
+        "stump": src.pin("gradientBoostingStumpIsBestSingleSplit", "model = fit(patworks.regression.GradientBoosting(NumTrees=1, LearningRate=1, ...", "MaxDepth=1, MinLeafSize=1), X, y);",
+                         "[expected, variable, threshold] = bruteForceStump(X, y);", "testCase.verifyEqual(model.predict(X), expected, AbsTol=1e-12);", "testCase.verifyEqual(model.InitialPrediction, mean(y), AbsTol=1e-12);")
+        | {"rule": src.pin("bruteForceStump(X, y)", "cut = (values(k) + values(k + 1)) / 2;", "sse = sum((y(left) - mean(y(left))).^2) + sum((y(~left) - mean(y(~left))).^2);", "if sse < best - 1e-12"),
+           "options": {"numTrees": 1, "learningRate": 1, "maxDepth": 1, "minLeafSize": 1}, "tolerance": 1e-12,
+           "expect": {"predicted": said.tolist(), "variable": variable, "threshold": threshold, "initialPrediction": float(y.mean())}},
+        "stages": src.pin("gradientBoostingReducesLossAndStopsEarly", "model = fit(patworks.regression.GradientBoosting(NumTrees=60, LearningRate=0.2, ...", "MaxDepth=2, Subsample=0.8, Seed=4), X, y);",
+                          "testCase.verifyEqual(model.NumTreesFitted, 60);", "testCase.verifyLessThan(model.TrainLoss(end), model.TrainLoss(1));", "testCase.verifyEqual(stages(:, end), model.predict(X), AbsTol=1e-12);",
+                          "testCase.verifyEqual(again.predict(X), model.predict(X));") | {"options": {"numTrees": 60, "learningRate": 0.2, "maxDepth": 2, "subsample": 0.8, "seed": 4}, "tolerance": 1e-12},
+        "stopped": src.pin("gradientBoostingReducesLossAndStopsEarly", "stopped = fit(patworks.regression.GradientBoosting(NumTrees=500, LearningRate=0.5, ...", "MaxDepth=3, ValidationFraction=0.25, NumIterationsNoChange=5), X, y);",
+                           "testCase.verifyLessThan(stopped.NumTreesFitted, 500);", "testCase.verifyEqual(stopped.NumTreesFitted, best);", "testCase.verifyEqual(nnz(stopped.ValidationRows), round(0.25 * size(X, 1)));")
+        | {"options": {"numTrees": 500, "learningRate": 0.5, "maxDepth": 3, "validationFraction": 0.25, "numIterationsNoChange": 5}, "held": 20},
+        "keptTrees": audit.pin("boostingImportanceCountsOnlyTheKeptTrees", "x = repelem((1:10).', 2);", "y = repmat([1; -1], 10, 1);", "template = patworks.regression.GradientBoosting(NumTrees=10, LearningRate=0.5, ...",
+                               "MaxDepth=32, ValidationFraction=0.25, NumIterationsNoChange=1, Seed=7);", "testCase.assertEqual(fitted.NumTreesFitted, 1);", "testCase.verifyNumElements(fitted.TrainLoss, 2);",
+                               "between = sum((levelMean(xFit) - mean(yFit)).^2);", "testCase.verifyEqual(fitted.ImpurityImportance, between, AbsTol=1e-10);")
+        | {"X": [[float(v)] for v in np.repeat(np.arange(1, 11), 2)], "y": pairs.tolist(), "tolerance": 1e-10,
+           "options": {"numTrees": 10, "learningRate": 0.5, "maxDepth": 32, "validationFraction": 0.25, "numIterationsNoChange": 1, "seed": 7}},
+        "score": audit.pin("scoreAcceptsARowOfResponses", "x = (1:4).';", "y = [0; 2; 4; 10];", "stump = fit(patworks.regression.GradientBoosting(NumTrees=1, LearningRate=1, ...", "testCase.verifyEqual(score(stump, x, y), 6/7, AbsTol=1e-12);")
+        | {"X": [[1], [2], [3], [4]], "y": [0, 2, 4, 10], "options": {"numTrees": 1, "learningRate": 1, "maxDepth": 1}, "r2": 6 / 7, "tolerance": 1e-12},
     }
 
 

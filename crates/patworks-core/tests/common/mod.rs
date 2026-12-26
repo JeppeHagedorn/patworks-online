@@ -1,6 +1,7 @@
 //! Helpers shared by the reference tests.
 #![allow(dead_code)]
 
+use patworks_core::json;
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -12,6 +13,27 @@ pub fn load(name: &str) -> Value {
 pub fn load_beer() -> Value {
     let path = format!("{}/../../web/data/beer.json", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// A file of numbers, each the double nearest to its decimals. (serde_json reads
+/// some a unit off in the last place, and the cuts of a tree are compared exactly.) The path starts at this crate.
+pub fn exact(path: &str) -> Value {
+    fn of(value: &json::Value) -> Value {
+        match value {
+            json::Value::Number(v) if v.fract() == 0.0 && v.abs() < 1e15 => Value::from(*v as i64),
+            json::Value::Number(v) => Value::from(*v),
+            json::Value::String(s) => Value::from(s.as_str()),
+            json::Value::Bool(b) => Value::from(*b),
+            json::Value::Null => Value::Null,
+            json::Value::Array(items) => items.iter().map(of).collect(),
+            json::Value::Object(members) => {
+                members.iter().map(|(k, v)| (k.clone(), of(v))).collect()
+            }
+        }
+    }
+    let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    of(&json::Value::parse(&text).unwrap())
 }
 
 /// Number, or NaN for JSON null.

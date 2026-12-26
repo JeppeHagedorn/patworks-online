@@ -1,4 +1,4 @@
-//! Decision trees and forests of them, PATworks'
+//! Decision trees, forests of them and boosting, PATworks'
 //! `+patworks/+internal/+trees`:
 //!
 //! | Module     | PATworks source                                              |
@@ -7,6 +7,8 @@
 //! | [`grow`]   | `growTree.m`: one CART tree (Breiman et al. 1984)             |
 //! | this one   | `predictTree.m`, and the random numbers of a tree             |
 //! | [`forest`] | `fitForest.m`, `regression.RandomForest`, `classification.RandomForest` (Breiman 2001) |
+//! | [`boosting`] | `regression.GradientBoosting`, `classification.GradientBoosting` (Friedman 2001) |
+//! | [`rounded`] | exp and ln that are the same on every machine          |
 //!
 //! Random numbers: PATworks gives every tree a substream of its own of
 //! `RandStream('mrg32k3a', 'Seed', s)`, so that a tree depends on the seed and
@@ -17,8 +19,10 @@
 //! (`RandomState([s, t])`). The draws of a seed are therefore not MATLAB's.
 
 pub mod bins;
+pub mod boosting;
 pub mod forest;
 pub mod grow;
+pub mod rounded;
 
 use crate::matrix::Mat;
 use crate::mt19937::Mt19937;

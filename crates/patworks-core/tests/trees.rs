@@ -15,9 +15,8 @@
 
 mod common;
 
-use common::{flat, matrix, max_abs_diff, number};
+use common::{exact, flat, matrix, max_abs_diff, number};
 use patworks_core::class_metrics::Labels;
-use patworks_core::json;
 use patworks_core::mt19937::Mt19937;
 use patworks_core::trees::bins::Bins;
 use patworks_core::trees::forest::{Forest, ForestOptions, Growing, Tried};
@@ -26,33 +25,12 @@ use patworks_core::trees::{Tree, LEAF};
 use patworks_core::Mat;
 use serde_json::Value;
 
-/// A file of numbers, each the double nearest to its decimals. (serde_json reads
-/// some a unit off in the last place, and thresholds are compared exactly.)
-fn read(path: &str) -> Value {
-    fn exact(value: &json::Value) -> Value {
-        match value {
-            json::Value::Number(v) if v.fract() == 0.0 && v.abs() < 1e15 => Value::from(*v as i64),
-            json::Value::Number(v) => Value::from(*v),
-            json::Value::String(s) => Value::from(s.as_str()),
-            json::Value::Bool(b) => Value::from(*b),
-            json::Value::Null => Value::Null,
-            json::Value::Array(items) => items.iter().map(exact).collect(),
-            json::Value::Object(members) => {
-                members.iter().map(|(k, v)| (k.clone(), exact(v))).collect()
-            }
-        }
-    }
-    let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(path).unwrap();
-    exact(&json::Value::parse(&text).unwrap())
-}
-
 fn load(name: &str) -> Value {
-    read(&format!("tests/fixtures/{name}"))
+    exact(&format!("tests/fixtures/{name}"))
 }
 
 fn load_beer() -> Value {
-    read("../../web/data/beer.json")
+    exact("../../web/data/beer.json")
 }
 
 fn criterion(case: &Value) -> Criterion {
