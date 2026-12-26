@@ -26,7 +26,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { answers, browserName, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
+import { answers, launchBrowser, leftLoaded, loadedAll, root, servePage, web } from "./page_browser.mjs";
 import { applySplitCard, idle, openSpectra } from "./saved_analyses.mjs";
 import { placeOf } from "../web/page-state.js";
 import { CHANGES, movedByResults, pressWhile, underHeader, WIDE_LETTERS } from "./presses.mjs";
@@ -1141,7 +1141,7 @@ section("a message, and the red words of a split", async () => {
 });
 
 section("a message that makes the page need a scroll bar", async () => {
-  // Where a scroll bar takes its width from the page, all that the page watches gets narrower with it: not in the frame that measured the message.
+  // Where a scroll bar takes its width from the page, nothing gets narrower with it, and nothing that the page watches changes twice in a frame.
   const barred = await launchBrowser({ bars: true });
   for (const size of [...SIZES, { width: 375, height: 700 }]) {
     const context = await barred.newContext({ viewport: size, hasTouch: true, serviceWorkers: "block" });
@@ -1158,16 +1158,17 @@ section("a message that makes the page need a scroll bar", async () => {
       const say = (words) => page.evaluate(async (text) => {
         document.getElementById("file-status").textContent = text;
         for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
-        return innerWidth - document.documentElement.clientWidth;
+        const { scrollHeight, clientHeight } = document.documentElement;
+        return [scrollHeight > clientHeight, document.querySelector(".masthead").offsetWidth];
       }, words);
       await say("");
       await page.setViewportSize({ width: size.width, height: 6000 });
       const height = (await page.evaluate(() => document.body.offsetHeight)) + 10; // (the window in which the stage just fits)
       await page.setViewportSize({ width: size.width, height });
       const [before, after] = [await say(""), await say("Opened a file, with a few words about it.")];
-      came.push(browserName !== "chromium" || (before === 0 && after > 0));
+      came.push([before[0], after[0], after[1] - before[1]]);
     }
-    check(`${size.width} px wide: it comes with the message in three stages, and no page logs an error`, [came, own], [[true, true, true], []]);
+    check(`${size.width} px wide: it comes with the message in three stages, nothing gets narrower, and no page logs an error`, [came, own], [Array(3).fill([false, true, 0]), []]);
     await context.close();
   }
   await barred.close();

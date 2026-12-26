@@ -71,11 +71,36 @@ function withFont(family) {
 
 /**
  * In the page: what is watched for its size changed again in the frame that told of it. WebKit reports that as an error of the
- * page; Chromium only tells the page itself, so here it is thrown once more, for the checks that want no page to log an error.
+ * page; Chromium only tells the page itself. Here it is thrown once more, for the checks that want no page to log an error, with
+ * what changed (the size it was told, and has now) and what was told last.
  */
 function asError() {
+  const Own = globalThis.ResizeObserver;
+  const told = new Map();
+  const last = [];
+  const nameOf = (element) => element.id || element.className || element.localName;
+  const size = (element) => {
+    if (!element.getClientRects().length) return "not shown";
+    const { width, height } = getComputedStyle(element);
+    return `${parseFloat(width)} x ${parseFloat(height)}`;
+  };
+  globalThis.ResizeObserver = class extends Own {
+    constructor(tell) {
+      super((entries, observer) => {
+        for (const { target } of entries) {
+          told.set(target, size(target));
+          last.push(`${Math.round(performance.now())} ms ${nameOf(target)} ${told.get(target)}`);
+        }
+        last.splice(0, last.length - 12);
+        tell(entries, observer);
+      });
+    }
+  };
   addEventListener("error", ({ message }) => {
-    if (message.startsWith("ResizeObserver loop")) setTimeout(() => { throw new Error(message); });
+    if (!message.startsWith("ResizeObserver loop")) return;
+    const changed = [...told].filter(([element, before]) => size(element) !== before).map(([element, before]) => `${nameOf(element)}: ${before}, now ${size(element)}`);
+    const seen = `changed: ${changed.join("; ") || "nothing"}. Told last: ${last.join(", ")}. Now ${Math.round(performance.now())} ms, window ${innerWidth} x ${innerHeight}, page ${document.documentElement.clientWidth} x ${document.documentElement.scrollHeight}, ${location.search}${location.hash}`;
+    setTimeout(() => { throw new Error(`Sizes that changed again: ${seen}`); });
   });
 }
 
@@ -105,7 +130,7 @@ export async function launchBrowser({ bars = false } = {}) {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...options) => {
     const context = await newContext(...options);
-    if (browserName !== "webkit") await context.addInitScript(asError);
+    await context.addInitScript(asError);
     context.on("page", (page) => {
       const resize = page.setViewportSize.bind(page);
       page.setViewportSize = async (size) => {

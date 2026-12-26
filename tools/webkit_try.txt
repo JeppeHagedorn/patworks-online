@@ -1,0 +1,7 @@
+# What .github/workflows/webkit-try.yml runs in WebKit, one command a line, when this file changes on a working branch.
+# An error of 26 December 2026 that came once: "ResizeObserver loop completed with undelivered notifications".
+node tools/check_columns_page.mjs --browser=webkit --view=stages
+node tools/check_columns_page.mjs --browser=webkit --view=stages
+node tools/check_columns_page.mjs --browser=webkit --view=stages
+node tools/check_stages.mjs --browser=webkit --only="need a scroll bar"
+node tools/check_page_core.mjs --browser=webkit --view=stages

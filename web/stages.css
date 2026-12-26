@@ -24,9 +24,10 @@
 /* The layout, on a screen only: on paper the stage is printed as it comes, without the list.
    The name and the buttons on top, the stages at the left, the settings at the right, and the cards of the stage between
    them, the plot first. The three at the edges are fixed between their neighbours (top and bottom), so that no height of the
-   window is needed: Safari has several. --head is the height of the header, which stages.js measures. */
+   window is needed: Safari has several. --head is the height of the header, which stages.js measures.
+   Where scroll bars take their width from the page it is kept free: a stage or a message with which one comes or goes makes nothing wider or narrower. */
 @media screen {
-[data-view="stages"] { --head: 63px; --foot: calc(60px + env(safe-area-inset-bottom)); --said: 0px; --edge: 12px; --left: 188px; --right: 336px; scroll-padding: calc(var(--head) + 12px) 0 calc(var(--foot) + var(--said) + 12px); }
+[data-view="stages"] { scrollbar-gutter: stable; --head: 63px; --foot: calc(60px + env(safe-area-inset-bottom)); --said: 0px; --edge: 12px; --left: 188px; --right: 336px; scroll-padding: calc(var(--head) + 12px) 0 calc(var(--foot) + var(--said) + 12px); }
 [data-view="stages"] body { display: block; max-width: none; padding: calc(var(--head) + 8px) var(--right) calc(var(--foot) + var(--said) + 12px) var(--left); }
 [data-view="stages"] .masthead { position: fixed; z-index: 5; inset: 0 0 auto; min-height: 63px; flex-wrap: nowrap; align-items: center; padding: 8px var(--edge); background: var(--surface); border-bottom: 1px solid var(--border); }
 [data-view="stages"] h1 { font-size: 16px; white-space: nowrap; }
