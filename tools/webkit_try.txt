@@ -1,10 +1,9 @@
 # What .github/workflows/webkit-try.yml runs in WebKit, one command a line, when this file changes on a working branch.
-# 26 December 2026: "ResizeObserver loop completed with undelivered notifications", once in twelve runs of the first line; gone?
+# 26 December 2026: "ResizeObserver loop completed with undelivered notifications", once in twelve runs of the first line; not
+# seen in 24 since the message is no longer watched for its size. Now everything of the stages, before main.
 node tools/check_columns_page.mjs --browser=webkit --view=stages
 node tools/check_columns_page.mjs --browser=webkit --view=stages
-node tools/check_columns_page.mjs --browser=webkit --view=stages
-node tools/check_columns_page.mjs --browser=webkit --view=stages
-node tools/check_columns_page.mjs --browser=webkit --view=stages
-node tools/check_columns_page.mjs --browser=webkit --view=stages
-node tools/check_stages.mjs --browser=webkit --only="a message"
+node tools/check_stages.mjs --browser=webkit
 node tools/check_page_core.mjs --browser=webkit --view=stages
+node tools/check_gaps_page.mjs --browser=webkit --view=stages --only="where they stand"
+node tools/check_library_page.mjs --browser=webkit --view=stages --skip="every example"
