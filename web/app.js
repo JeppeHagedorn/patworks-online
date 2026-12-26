@@ -8102,8 +8102,8 @@ function attachDiagnostics() {
 let stages = null;
 let stagesLoading = null;
 let whenSaid = {}; // whatOf() when the line about a file was written
-/** What the cards have that this line can ask to change, by stage: the split in use, or whether batches are kept whole; and how much the copied entries take. */
-const whatOf = () => ({ splits: $("file-status").textContent.includes("change the design under") ? state.batchWhole : study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
+/** What the cards have that this line can ask to change, by stage: the split in use, and where the line is about it whether batches are kept whole; and how much the copied entries take. */
+const whatOf = () => ({ splits: `${study?.info.key} ${$("file-status").textContent.includes("change the design under") && state.batchWhole}`, data: copiedSize(state.exposures, state.curationLog) });
 let saidLoading = false; // it was written while stages.js was loading
 /** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
 function bringUp(target) {

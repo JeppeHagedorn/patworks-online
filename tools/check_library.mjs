@@ -2995,7 +2995,7 @@ const hereFaults = (search) =>
 check("... but not before a method that is here and called so", hereFaults(searchOf(JSON.parse(now.list))));
 /** Where a method that is here answers too, it stands first, and the same kind of method in PATworks is named after it. */
 const besideFaults = (search) =>
-  ["svm regression", "support vector regression"].flatMap((typed) => (({ found, more }) => (found[0]?.n === "LSSVM" && more[0]?.n === "SVR" ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not LSSVM and SVR`]))(search(typed)));
+  ["svm regression", "support vector regression", "svm regressor", "support vector regressor"].flatMap((typed) => (({ found, more }) => (found[0]?.n === "LSSVM" && more[0]?.n === "SVR" ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not LSSVM and SVR`]))(search(typed)));
 check("... and beside a method that is here the one that only PATworks has", besideFaults(searchOf(JSON.parse(now.list))));
 check("... but not to words that stand only in a note about it", ((all) => (all.more.length && all.close.length && !all.elsewhere ? [] : [`"random seed" gives ${JSON.stringify(all.more.map(({ n }) => n))}, elsewhere ${all.elsewhere}`]))(searchOf(JSON.parse(now.list))("random seed")));
 /** The search as it was: every word or nothing. */

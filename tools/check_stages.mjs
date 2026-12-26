@@ -1252,6 +1252,25 @@ section("a message from one page whose advice was followed, or that sends nowher
     await to(page, "stages", "data");
     check(`${size.width} x ${size.height}: a message that says to change the cross-validation comes over the stages until batches are kept whole`, [/change the design under Cross-validation in stage 3 Splits to keep them whole/.test(asks ?? ""), await said(page)], [true, null]);
     await page.context().close();
+    // Another split applied in one page: the model that the message is about is gone, and so is the message.
+    const other = await opened("/", size);
+    await openSpectra(other, join(root, "tools/fixtures/saved/made-up-batches.csv"), "made-up-batches.csv");
+    await other.setInputFiles("#analysis-open", join(root, "tools/fixtures/saved/v4-rows-batches.json"));
+    await other.waitForFunction(() => /^Opened v4-rows-batches/.test(document.getElementById("file-status").textContent) && !document.body.dataset.busy, null, { timeout: 30000 });
+    await other.tap("#split-toggle");
+    await other.waitForSelector("#split-preview");
+    for (const [box, button] of [["#split-replace", "#split-preview"], ["#split-confirm", "#split-apply"]]) {
+      await other.waitForFunction((id) => !document.querySelector(id).hidden, button, { timeout: 30000 });
+      if (await other.isVisible(box)) await other.check(box);
+      if (await other.isVisible("#split-reason")) await other.fill("#split-reason", "for the check");
+      await other.tap(button);
+    }
+    await other.waitForFunction(() => /^Split applied/.test(document.getElementById("split-status").textContent), null, { timeout: 30000 }).catch(() => {});
+    await idle(other);
+    const applied = await other.textContent("#split-status");
+    await to(other, "stages", "data");
+    check(`${size.width} x ${size.height}: ... nor once another split is applied`, [/^Split applied/.test(applied) || applied, await said(other)], [true, null]);
+    await other.context().close();
     // A message that comes after Stages was tapped, while its part of the page still loads.
     const slow = await opened("/?lv=4", size);
     let go;
