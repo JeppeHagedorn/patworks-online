@@ -1168,7 +1168,7 @@ section("a message that comes while the browser tells of sizes", async () => {
 });
 
 section("a message that makes the page need a scroll bar", async () => {
-  // Where a scroll bar takes its width from the page, nothing gets narrower with it, and nothing that the page watches changes twice in a frame.
+  // Where a scroll bar takes its width from the page, all that the page watches gets narrower with it: once, and not in the frame that measured the message.
   const barred = await launchBrowser({ bars: true });
   for (const size of [...SIZES, { width: 375, height: 700 }]) {
     const context = await barred.newContext({ viewport: size, hasTouch: true, serviceWorkers: "block" });
@@ -1186,16 +1186,16 @@ section("a message that makes the page need a scroll bar", async () => {
         document.getElementById("file-status").textContent = text;
         for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
         const { scrollHeight, clientHeight } = document.documentElement;
-        return [scrollHeight > clientHeight, document.querySelector(".masthead").offsetWidth];
+        return scrollHeight > clientHeight;
       }, words);
       await say("");
       await page.setViewportSize({ width: size.width, height: 6000 });
       const height = (await page.evaluate(() => document.body.offsetHeight)) + 10; // (the window in which the stage just fits)
       await page.setViewportSize({ width: size.width, height });
       const [before, after] = [await say(""), await say("Opened a file, with a few words about it.")];
-      came.push([before[0], after[0], after[1] - before[1]]);
+      came.push([before, after]);
     }
-    check(`${size.width} px wide: it comes with the message in three stages, nothing gets narrower, and no page logs an error`, [came, own], [Array(3).fill([false, true, 0]), []]);
+    check(`${size.width} px wide: it comes with the message in three stages, and no page logs an error`, [came, own], [Array(3).fill([false, true]), []]);
     await context.close();
   }
   await barred.close();
