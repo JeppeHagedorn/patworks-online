@@ -1023,6 +1023,8 @@
   "studies.js",
   "families.js",
   "envelope.js",
+  "plots.js",
+  "figure.js",
   "engine-worker.js",
   "script-cell.js",
   "script-worker.js",

@@ -111,6 +111,8 @@ const ASSETS = [
   // ---- trees
   // ---- regression
   // ---- plots
+  "plots.js",
+  "figure.js",
   // ----
   "engine-worker.js",
   "script-cell.js",

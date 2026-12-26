@@ -1,6 +1,6 @@
 # How an entry of the Library is written
 
-Each method of the engine has one entry in this folder, 211 in all when the last was written (wave 11). A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
+Each method of the engine has one entry in this folder. A person writes what a method is for, when to use it, when not, what its options do, and an example. Everything the engine knows is filled in by the build. The files are read by `tools/build_library.mjs`, which refuses what it does not understand, so the form below is exact.
 
     node tools/build_library.mjs                build web/library-list.json and web/library-data.json
     node tools/check_library.mjs SNIPBaseline   run one example on every study it fits, with what it prints, and with whole batches
@@ -78,7 +78,7 @@ It runs in the Script cell on the study, the model and the cross-validation on s
 | `template` | the preprocessing and model on screen, not fitted. Say "the model", not "the model on screen": where that one does not fit, it is another, and the first lines of the script say which |
 | `folds` | the cross-validation on screen. Every cross-validation of the whole of `cal` is given it, so that batches are never split by accident; one of a part of `cal` has folds of its own, in batches where `whole` is true: see `PACLS` |
 | `whole` | true when batches are kept whole. A function with an option `groups` or `groupField`, because it draws or shuffles samples, is then told to keep them together |
-| `print`, `table`, `plot`, `save` | the output of the Script cell |
+| `print`, `table`, `plot`, `save` | the output of the Script cell. `plot(figure)` draws what a function of `pw.plots` gives: a new figure function comes with its entry in `plots.md` |
 
 On the page, `web/example-setup.js` writes the lines before the example, in a function, so that the example can use any other name. `cal` is without the excluded samples, and complete when the study has gaps. Where the model on screen does not fit the routes or models of "Model", the template is SNV and PLS, and the first lines of the script and the entry in the drawer say why; also with PLS-DA on screen, because an example prints errors of numbers. When the study lacks what "Needs" names (a response, classes, batches, new spectra, no negative values), the example runs on built-in data, with the reason. `tools/check_library_page.mjs` runs every example on thirteen kinds of study on screen.
 

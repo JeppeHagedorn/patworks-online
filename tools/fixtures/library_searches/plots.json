@@ -1,0 +1,5 @@
+{
+ "mean spectrum": ["spectra+SpectraPlot"],
+ "plot the spectra": ["spectra+SpectraPlot"],
+ "figure": ["spectra+SpectraPlot"]
+}

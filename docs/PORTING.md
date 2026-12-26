@@ -12,9 +12,9 @@ What each status means:
 - **page view in part**: the page answers some of it; the note says what is missing.
 - **no page view yet**: nothing on the page shows it. The note names the function that gives the numbers, to use from a script, where there is one.
 
-A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
+A page view reproduces the question a PATworks plot answers, not its options or its look. A plot is ported when `pw.plots` answers the same question with the same numbers, from a script and in the Library; its look and MATLAB's linked windows are not. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 156 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 158 ported, 54 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 22 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -448,7 +448,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `outlierMap` | page view | – | – | `index.html#chart-outliers`: PLS and PCR, with both 95 % limits |
 | `permutation` | page view | – | – | `index.html#chart-perm`: histogram with the observed value; the p-value is in the text, the critical value is not drawn |
 | `pipeline` | no page view yet | – | – | the page describes the chain in words only |
-| `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart` |
+| `Plot` | page view | – | – | the object every PATworks plot returns; the page draws with `plot.js#Chart`. A function of `pw.plots` gives plain data in its place: `tables` (its `Data`), `info` and what to draw, which `plot(figure)` draws in the script cell. Names and units come from the data: options that only write another label or place the window (`YLabel`, `Axis`, `Labels`, `Parent`, `Visible`, …) are refused by name, `title` and `subtitle` are taken |
 | `predicted` | page view | – | – | `index.html#chart-predicted`, with RMSE, RPD, R² and bias in the tiles above, and SEP of the test set (`index.html#tile-sep`); no slope or Syx |
 | `preprocessing` | page view in part | – | – | `index.html#view-raw`, `index.html#view-model` switch `index.html#chart-spectra` between the raw spectra and those after the last step; not after each step |
 | `regions` | page view in part | – | – | `index.html#chart-ipls`: the chosen intervals of interval PLS, as bars of RMSECV, not over a spectrum; other selectors are not on the page |
@@ -458,7 +458,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `screening` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `searchPath` | no page view yet | – | – | the numbers: `pw.plsPathSearch`, `pw.gridSearch`, `pw.screenPLS`, `pw.screenPLSDA` |
 | `shapley` | no page view yet | – | – | its numbers, `permutationShapley` and `permutationImportance`, come in wave 12 |
-| `spectra` | page view | – | – | `index.html#chart-spectra`: coloured by the response, the class or a column of the file (*Colour by*); no mean ± SD |
+| `spectra` | ported | – | – | `pw.plots.spectra`: every spectrum, coloured by the response, a part of the study, a class, a batch, a column or values of your own, or the mean of each group with ± 1 SD (n − 1), and ranges to shade; of more than 200 spectra (`maxLines`) so many are drawn, evenly spread, with the mean ± SD of all, where PATworks draws every one. In the page: `index.html#chart-spectra`, coloured by the response, the class or a column of the file (*Colour by*) |
 | `splits` | page view in part | – | – | `index.html#batch-card`: for a study with batches, which batches train and which are held out in every fold, with a batch on both sides outlined; by batch, not by sample; missing: studies without batches (there the fold of each sample is a column of the predictions CSV), repeats and gaps |
 | `stability` | no page view yet | – | – | the numbers: `pw.selectionStability` |
 | `trajectory` | page view in part | – | – | `monitor.html#chart-pred`, `monitor.html#chart-ewma`, `monitor.html#chart-cusum`: one sequence at a time, not one line per batch |
@@ -504,7 +504,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `ScreeningRatioPlot` | no page view yet | – | – | the numbers: `pw.screenPLS`, `pw.screenPLSDA` |
 | `SelectionLink` | page view | – | – | as `plotting.linkSelections`: `index.html#selection-text` |
 | `setupFigure` | page view | – | – | the page draws with `plot.js#Chart` |
-| `SpectraPlot` | page view | – | – | `index.html#chart-spectra` |
+| `SpectraPlot` | ported | – | – | `pw.plots.spectra`, as `plot.spectra`. The mean ± SD behind the lines (`ShowEnvelope`) comes by itself with more than `maxLines` spectra, else as a figure of its own (`summary: "mean"`); the axis falls where that of the data does, and `figure.panels[0].x.domain.reverse()` before `plot(figure)` turns it round (`ReverseX`). In the page: `index.html#chart-spectra` |
 | `Style` | page view | – | – | colours and fonts from `web/style.css`, read by `plot.js#readTheme` |
 | `YResidualsPlot` | page view in part | – | – | as `plot.residuals`: `index.html#chart-residuals`, against the measured value only |
 

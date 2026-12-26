@@ -21217,3 +21217,17 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- regression
 
 // ============================================================ end of later families
+
+// ============================================================ plots (wave 12)
+const plotPart = laterPart("The functions that make figures", () => import("./plots.js"), () => ({ Dataset, PatworksError, onlyOptions, shown, stable }));
+/**
+ * PATworks' plots (patworks.plot, patworks.plotting) as figures: each
+ * plots.<name>(dataset or result, options) gives a promise of plain data, with
+ * what to draw, its tables and `info`. In the script cell plot(figure) draws
+ * it: plot(await pw.plots.spectra(cal, { colorBy: "role" })). What each shows
+ * and takes stands in plots.js, the form of a figure in figure.js.
+ */
+export const plots = Object.freeze({
+  spectra: (...args) => viaPart(plotPart, "spectra", args, false),
+});
+// ============================================================ end of plots
