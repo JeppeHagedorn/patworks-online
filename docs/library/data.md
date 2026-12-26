@@ -18,7 +18,7 @@
 - Title: Dataset
 - Stage: data
 - Purpose: Holds spectra, axis, one or several responses, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
-- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; response("Fat") is the dataset of one, which a model is fitted on, and whereReferences("Fat") keeps the samples that have a value. average() takes the mean of the values there are, for each response by itself.
+- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; pls() fits them together, other models take response("Fat"), the dataset of one, and whereReferences("Fat") keeps the samples that have a value. average() takes the mean of the values there are, for each response by itself.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
 - Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
 - Needs: nothing
@@ -286,7 +286,7 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Stage: data
 - Purpose: Reads one row per sample with wavelengths as column names, and keeps other columns with their samples when you ask for them.
 - Use it when: Your spectra are in one table: a row for each spectrum, the wavelengths as column names, and a column with the reference value. Add a column "role" with calibration or test, and "batch" when samples belong together. This is the shortest way into the page.
-- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names one with response, or several in a list; one model takes one. Workbooks: save the sheet as CSV first. Each id may occur once.
+- Not when: The table has scans of one sample and no batch column: the cross-validation then tests on samples it has seen. Without "role" every row is calibration, and there is no test. Reference values of several substances: the page asks which one to use, a script names one with response, or several in a list, which pls() fits together. Workbooks: save the sheet as CSV first. Each id may occur once.
 - Also called: import, open, file, csv, excel, text, own data, metadata, column, temperature, operator
 - Needs: files
 - On the page: spectra-open
