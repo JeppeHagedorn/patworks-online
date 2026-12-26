@@ -183,8 +183,9 @@ pub fn iterative_target_detection(
         return Err(Error::new(
             "patworks:detection:InsufficientData",
             format!(
-                "{k} background directions and {} targets need at least {} pixels in use and {} bands; there are {} and {}.",
+                "clutterComponents {k} and {} target{} need at least {} pixels in use and {} variables; there are {} and {}.",
                 targets.rows,
+                if targets.rows == 1 { "" } else { "s" },
                 k + 2,
                 k + targets.rows + 1,
                 x.rows,
@@ -427,7 +428,7 @@ fn fit_scene(
     if s[k - 1] <= tolerance {
         return Err(Error::new(
             "patworks:detection:ClutterRank",
-            format!("The spectra of the background have fewer than {k} independent directions: give a smaller ClutterComponents."),
+            format!("The spectra of the background have fewer than {k} independent directions: give a smaller clutterComponents."),
         ));
     }
     let basis = directions(&v, 0..k);
@@ -548,9 +549,13 @@ impl Geometry<'_> {
         let least = svd.s.last().copied().unwrap_or(0.0);
         let tolerance = net.rows.max(net.cols) as f64 * spacing(frobenius(&model.targets));
         if svd.s.len() < net.rows || least <= tolerance {
+            let fewer = match model.clutter_basis.rows {
+                1 => "",
+                _ => ", or give a smaller clutterComponents",
+            };
             return Err(Error::new(
                 "patworks:detection:UnidentifiableTargets",
-                "A target looks like the background, or like the other targets: with these background directions its share cannot be told. Give a smaller ClutterComponents, or leave a target out.",
+                format!("A target looks like the background, or like the other targets, so that its share cannot be told. Leave it out{fewer}."),
             ));
         }
         let mut inverse = Mat::zeros(net.rows, net.cols);

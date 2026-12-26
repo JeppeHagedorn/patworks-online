@@ -100,7 +100,7 @@ pub fn unmix_successive_projection(
         return Err(Error::new(
             "patworks:detection:Rank",
             format!(
-                "Too few pixels or bands for {count} endmembers: {} pixels of {} bands.",
+                "A count of {count} needs at least as many pixels in use, and as many variables; there are {} and {}.",
                 used.len(),
                 x.cols
             ),
@@ -183,10 +183,12 @@ fn pure_pixels(x: &Mat, used: &[usize], count: usize) -> Result<Vec<usize>> {
             peak = best;
         }
         if best <= spacing(peak) * used.len().max(x.cols) as f64 {
-            return Err(Error::new(
-                "patworks:detection:Rank",
-                format!("The image has {j} independent spectra: no {count} endmembers can be found in it."),
-            ));
+            let what = match j {
+                0 => "The spectra of the pixels are 0 throughout: there is no pure one among them.".to_string(),
+                1 => format!("All pixels have the same spectrum, but for its size: {count} pure ones cannot be found."),
+                _ => format!("The image has only {j} independent spectra: {count} pure ones cannot be found."),
+            };
+            return Err(Error::new("patworks:detection:Rank", what));
         }
         left(x.row(row), &directions, &mut rest);
         directions.push(rest.iter().map(|v| v / best).collect());

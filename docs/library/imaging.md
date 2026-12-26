@@ -51,7 +51,7 @@ for (const method of ["sam", "gsam", "ace"]) {
 - Stage: explore
 - Purpose: Picks the most different pixels of a spectral image as its pure materials, and gives the fractions of these in every pixel.
 - Use it when: You have an image, or many spectra of mixtures, and no reference spectra, and each material fills at least one pixel by itself. The pixels chosen come back by number: look at their spectra, and give them to spectralSimilarity or a library to learn what they are. A high residual marks a pixel that these materials do not explain. With reference spectra take spectralSimilarity or CLS instead.
-- Not when: Some material is nowhere pure: a mixture is then taken for it, every fraction is off, and nothing warns you. A saturated or broken pixel is chosen among the first: leave such pixels out with mask. One material too many is only noise; the fractions then often do not settle (converged is false). The fractions are shares of the signal, not of mass. They need signals that add up, such as absorbance: SNV, or any other scaling of each spectrum by itself, undoes that.
+- Not when: Some material is nowhere pure: a mixture is then taken for it, every fraction is off, and nothing warns you. A saturated or broken pixel is chosen among the first: leave such pixels out with mask. One material too many is only noise. The residuals tell: a real one lowers the largest clearly, one too many hardly. The fractions are shares of the signal, not of mass. They need signals that add up, such as absorbance: SNV, or any other scaling of each spectrum by itself, undoes that.
 - Also called: spa, endmember, endmember extraction, pure pixel, unmixing, fraction map, abundance, hyperspectral, imaging, fcls, spectral unmixing, nmf, chemical image
 - Needs: nothing
 - Compare with: MCR, spectralSimilarity, CLS, PCA
@@ -61,7 +61,7 @@ for (const method of ["sam", "gsam", "ace"]) {
 | --- | --- | --- | --- | --- |
 | imageSize | [height, width] of the image, whose pixels are given column by column: checked against the number of spectra and kept with the result | pixels | none | the size of your image |
 | mask | One true or false per pixel: false leaves it out, and its fractions are NaN | | none | false for saturated and empty pixels |
-| maxIterations | Most steps for the fractions, with three materials or more | steps | 500 | 500. When converged is false, first try one material fewer |
+| maxIterations | Most steps for the fractions, with three materials or more. Materials that look alike need more than others: converged is then false, though the fractions are often right already | steps | 500 | 500, and 5000 when converged is false. Take one material fewer only if the largest residual then hardly rises |
 | tolerance | When they stop: no fraction changed by this much | | 1e-8 | 1e-8 |
 | tileSize | Pixels worked on at a time, to bound the memory. The steps stop when all of these have settled, so it changes the fractions by about the tolerance | pixels | 8192 | leave out |
 
@@ -105,7 +105,7 @@ await show("no pixel pure", mixed, measured(mixed));
 - Title: Known materials in an image (target detection)
 - Stage: explore
 - Purpose: Finds the pixels of a spectral image that hold a material of which you have a reference spectrum, also as a small part of the pixel, and calls each one detected, possible, no-call or clutter.
-- Use it when: You look for a contaminant, a polymer or an active substance in an image, most of which holds none of it. The background is learned from the image itself. Scores count in standard deviations of it, so one limit serves every target; a cosine of spectralSimilarity needs one for each. A "no-call" is a pixel that neither the background nor your targets explain: look at its spectrum. Keep the model of a good image and call later ones with it.
+- Use it when: You look for a contaminant, a polymer or an active substance in an image that mostly holds none of it. The background is learned from the image. Scores count in its standard deviations, so one limit serves every target; a cosine of spectralSimilarity needs one for each. A "no-call" is a pixel that neither the background nor your targets explain: look at its spectrum. A large image takes long: fit on a part with all of its background, then call the whole, and later images, with applyTargetDetection.
 - Not when: The target fills much of the image: it is then taken for background. Too many background directions hide a target without a word: in the example four find none of the ten. Too few miss other materials. Try 1, 2 and 3 on pixels you know. The limits of 2.5 and 5 are for screening: count false alarms on images without the target. Dark pixels, whose noise counts for more, become no-calls. The amounts are shares of the signal, not of mass; for those see CLS and PLS.
 - Also called: target detection, itd, els, gls, extended least squares, generalized least squares, hyperspectral, imaging, contaminant, foreign matter, microplastic, find material, identify material, chemical image, anomaly, no-call
 - Needs: pure spectra
@@ -125,7 +125,7 @@ await show("no pixel pure", mixed, measured(mixed));
 | lowThreshold | Score above which a pixel is "possible" and leaves the background | SD of the background | 2.5 | 2.5 |
 | highThreshold | Score above which it is "detected" | SD of the background | 5 | 5 |
 | confidence | Share of the background's residuals that the limit for "no-call" is to hold | | 0.999 | 0.999, as every pixel is judged |
-| maxIterations | Most times that pixels leave the background and it is fitted anew | passes | 10 | 10 |
+| maxIterations | Most times that pixels leave the background and it is fitted anew. A pixel that an earlier pass called possible or no-call stays so, even where its final score or residual is within the limits; applyTargetDetection judges once, and may call it otherwise. The time grows with the passes and the pixels: 128 x 128 pixels of 200 variables took 7 to 12 s on a computer | passes | 10 | 10 |
 
 <!-- expect: ^1 background direction, stable -->
 <!-- expect: target: (9|10) detected, 0 possible, [01] no-call, 0 clutter -->
@@ -163,7 +163,7 @@ print(`an image without the target, 2 background directions\n  ${count(pixelClas
 - Stage: predict
 - Purpose: Calls every pixel of a new spectral image with the background, the targets and the limits that iterativeTargetDetection fitted on an earlier one; nothing is learned from the new image.
 - Use it when: You inspect one image after another, and the calls must not depend on what else is in the picture, or an image is too small, or too full of the target, to give a background of its own; one spectrum is enough. Fit on an image, or on several stacked, that shows the background as it comes, check the limits on images without the target, then keep the model: it is plain data, also for JSON.
-- Not when: The background changed: another product, lamp or camera. The pixels are then no-calls, or targets that are none; fit anew. Preprocess the image as the first one. The variables must be those of the fit: a dataset, or rows with axis and axisUnits, is checked, plain rows without them are only counted.
+- Not when: The background changed (product, lamp, camera): its pixels are then no-calls, or targets that are none; fit anew. The fit had few pixels for each variable: 10 give three times the no-calls of 80; take 40 or more. Preprocess alike. A model with an axis takes only spectra on the same one: a dataset, or rows with axis and axisUnits; one fitted on plain rows only counts the variables. On the image of the fit some calls may differ: the fit keeps what an earlier pass called possible or no-call.
 - Also called: apply target detection, calibrated detector, itd, inspection, screening, hyperspectral, imaging, find material, contaminant, score image, inline
 - Needs: pure spectra
 - Compare with: iterativeTargetDetection, scoreTargetTiles, spectralSimilarity, fitNetAnalyteSignal, detectionPerformance
@@ -174,7 +174,7 @@ print(`an image without the target, 2 background directions\n  ${count(pixelClas
 | imageSize | [height, width] of the image, whose pixels are given column by column: checked against the number of spectra and kept with the result | pixels | none | the size of your image |
 | mask | One true or false per pixel: false leaves it out, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
 | axis | Position of each variable, for spectra given as rows (a dataset has its own). It must be the model's, to the last digit and in its order | that of axisUnits | none | as in the fit |
-| axisUnits | Unit of axis, given together with it | | "" | as in the fit |
+| axisUnits | Unit of axis, given together with it; left out when the axis of the model has none | | "" | as in the fit |
 
 <!-- expect: half of the pixels hold it -->
 <!-- expect: with the target: 18\d detected, 0 possible, 1\d no-call, 0 clutter -->
@@ -226,10 +226,10 @@ show("another background", await pw.applyTargetDetection(kept, image(50, 3), opt
 | --- | --- | --- | --- | --- |
 | imageSize | [height, width] of the image, whose pixels are given column by column | pixels | must be given | the size of your image |
 | tileHeight | Rows of a strip. The calls are the same with any | rows of the image | 32 | 32 |
-| sink | Function (rows, tile) that is called with every strip in turn: rows are its row numbers from 0, tile has imageSize, pixelIndices (the numbers of its pixels in the image) and the results of these. Nothing is returned then. It runs at once for each strip; what it promises is waited for at the end | | none | count or draw what you need of each strip |
+| sink | Function (rows, tile) that is called with every strip in turn: rows are its row numbers from 0, tile has imageSize, pixelIndices (the numbers of its pixels in the image) and the results of these. Nothing is returned then. When it returns a promise, the next strip waits for that: a page of your own draws only then before the last strip is done (a dataset is copied once for it). What a script prints shows at once | | none | count or draw what you need of each strip |
 | mask | One true or false per pixel of the whole image: false leaves it out, and it is called "excluded" | | none | false for the edge, empty and saturated pixels |
 | axis | Position of each variable, for spectra given as rows (a dataset has its own). It must be the model's, to the last digit and in its order | that of axisUnits | none | as in the fit |
-| axisUnits | Unit of axis, given together with it | | "" | as in the fit |
+| axisUnits | Unit of axis, given together with it; left out when the axis of the model has none | | "" | as in the fit |
 
 <!-- expect: rows 20 to 39: 20 detected, the first in row 36, column 10 -->
 <!-- expect: rows 40 to 59: 5 detected -->
@@ -269,7 +269,7 @@ print(`${detected} in the strips, ${atOnce.pixelClass.filter((call) => call === 
 - Title: What stands out in the lines of a camera (RX)
 - Stage: predict
 - Purpose: Gives every pixel of a line-scan image, line by line as they arrive, its distance to the background of the lines before; what is unusual lies far, whatever it is.
-- Use it when: Goods pass under a line-scan camera, you do not know what might be wrong with them, and the background drifts slowly. The distance counts in standard deviations of the background, all directions together. Each score() gives the detector for the next lines. Set updateLimit when something odd may stay in view: without it the detector learns it as background after a few lines.
+- Use it when: Goods pass under a line-scan camera, you do not know what might be wrong with them, and the background drifts slowly. The distance counts in standard deviations of the background, all directions together. Each score() gives the detector for the next lines. It takes several at once with imageSize: [lines, pixels], pixel 0 of every line first, then pixel 1: lines.flat() is the wrong order, and nothing warns you. Set updateLimit when something odd may stay in view: without it the detector learns it as background after a few lines.
 - Not when: You have spectra of what you look for: iterativeTargetDetection finds smaller amounts and says what it found. No limit comes with it: good pixels reach about 6 with 8 projections and 10 with 50, so choose one on lines you know to be good. A small feature counts for less in 8 random projections, in the example 10 instead of 54: take all variables when the lines have pixels enough. regularization is in squared units of the spectra: the default suits absorbance, not counts.
 - Also called: rx, reed xiaoli, anomaly detection, line scan, pushbroom, inline, conveyor, streaming, real time, foreign matter, unknown material, hyperspectral, imaging, mahalanobis
 - Needs: order of time
@@ -287,6 +287,7 @@ print(`${detected} in the strips, ${atOnce.pixelClass.filter((call) => call === 
 
 <!-- expect: ^without a limit: good pixels up to (9|1\d)\.\d; the unknown from 5\d\.\d in its first line, \d\.\d in the 6th -->
 <!-- expect: updateLimit 20: .* 5\d\.\d in the last -->
+<!-- expect: all 60 lines at once: the unknown from 5\d\.\d in its first line -->
 ```js
 // 60 made-up lines of 40 pixels on a slowly changing background. From line 30 on something unknown lies in pixels 11 to 13, for 20 lines.
 let state = 3;
@@ -314,4 +315,8 @@ for (const updateLimit of [Infinity, 20]) {
   });
   print(`${updateLimit === Infinity ? "without a limit" : "updateLimit 20"}: good pixels up to ${largest.good.toFixed(1)}; the unknown from ${largest[30].toFixed(1)} in its first line, ${largest[35].toFixed(1)} in the 6th, ${largest[49].toFixed(1)} in the last`);
 }
+// Several lines at once: pixel 0 of every line first, then pixel 1 of every line, and so on; the distances come in that order too.
+const strip = lines[0].flatMap((_, pixel) => lines.map((line) => line[pixel]));
+const { distances } = (await pw.streamingRx({ numProjections: 50, momentum: 0.05 })).score(strip, { imageSize: [60, 40] });
+print(`all 60 lines at once: the unknown from ${Math.min(...[11, 12, 13].map((pixel) => distances[30 + 60 * pixel])).toFixed(1)} in its first line`);
 ```

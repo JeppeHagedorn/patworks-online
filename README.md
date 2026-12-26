@@ -4819,9 +4819,9 @@ SAM does not. Not compared with MATLAB.
 
 As in PATworks, `"sam"` ignores `clutter`, and a spectrum without a direction
 (all zero, or for ACE equal to the mean of the clutter) scores NaN and is
-listed. New here: spectra on another axis than the targets are refused, and a
-clutter that varies by less than 10⁻¹⁶⁰ of its level, 0/0 in PATworks, is taken
-as any other. `node tools/check_imaging.mjs`.
+listed. New here: targets or a clutter on another axis than the spectra, or in
+another unit, are refused, and a clutter that varies by less than 10⁻¹⁶⁰ of its
+level, 0/0 in PATworks, is taken as any other. `node tools/check_imaging.mjs`.
 
 ### Pure pixels of an image
 
@@ -4837,9 +4837,15 @@ and Vavasis 2014), then least squares with fractions of at least 0 that sum to 1
 by accelerated projected gradient as in PATworks. It holds what PATworks' own
 tests state, at their tolerances. On 48 made-up pixels it takes the same pixels
 and the same number of steps as NumPy, and its fractions are within 10⁻⁷ of the
-exact minimum, found there by trying every set of materials. One material too
-many is noise: the steps then do not settle in 500, and `converged` is false.
-Not compared with MATLAB.
+exact minimum, found there by trying every set of materials. Not compared with
+MATLAB.
+
+`converged` is false after 500 steps for a material too many, which is noise, and
+also for real materials that look alike. Of four of these in a made-up image (each
+with a cosine of 0.88 to the next) the fractions were right to 0.005 by then, and
+settled in 722 steps. Three materials settled at once, off by 0.56 and with a
+largest residual 160 times higher; five lowered it by 3 %. So the residual tells how
+many there are, and `converged` whether to allow more steps.
 
 New here: rows instead of a cube (`imageSize` is checked and given back), rows
 counted from 0, the ids of the chosen pixels, and used pixels with a gap are
@@ -4855,6 +4861,15 @@ found.classifications; // the same per pixel and target; found.scores: { X, rows
 found.model;           // plain data: thresholds, background and scales
 ```
 
+A pixel that an earlier pass called possible or no-call stays so, also where its
+final score or residual is within the limits, as in PATworks. The same image called
+once more with the model (below) can therefore differ in these. A fit takes a while:
+128 x 128 pixels of 200 variables 7 to 12 s on a computer, in 5 passes. For a large
+image fit on a part that shows all of its background, with 40 pixels for each
+variable or more, and call the whole with the model, which took 1 s there. (On
+made-up images a model of 10 pixels for each variable called three times as many
+background pixels of another image no-calls as one of 80.)
+
 `detection.iterativeTargetDetection`, complete: the background's directions
 (uncentred) and the targets fitted together (ELS), by default weighted with the
 covariance of what the background varies in beside them (GLS); scores from the
@@ -4868,8 +4883,9 @@ dense weights and every set of targets, and its numbers to 10⁻⁹. A case of f
 pixels is checked by hand. Not compared with MATLAB.
 
 New here: rows instead of a cube; names from the ids of a dataset of targets; a
-dataset brings its axis, which the model keeps; and refusals name the pixel. Left
-out: the deprecated names of options and result fields.
+dataset brings its axis, which the model keeps, and targets on another axis or in
+another unit are refused; and refusals name the pixel. Left out: the deprecated
+names of options and result fields.
 `node tools/check_imaging.mjs`.
 
 ### The next image, with the same detector
@@ -4886,30 +4902,39 @@ alone, and for the pixels in another order. A second made-up image agrees with
 NumPy and SciPy to 10⁻⁹, call by call. Not compared with MATLAB. A model of a
 dataset, or of rows with `axis` and `axisUnits`, calls only spectra on the same
 axis, as in PATworks; one of plain rows counts the variables, also of a dataset.
+The axis of a dataset may lack a unit: `axis` alone then fits its model.
 `node tools/check_imaging.mjs`.
 
 ### A large image, strip by strip
 
 ```js
 await pw.scoreTargetTiles(found.model, spectra, { imageSize, tileHeight: 32,
-  sink: (rows, tile) => draw(rows, tile.pixelClass) }); // each strip as it is called; without a sink the results of the whole image
+  sink: (rows, tile) => count(rows, tile.pixelClass) }); // each strip as it is called; without a sink the results of the whole image
+const drawn = (rows, tile) => { draw(rows, tile.pixelClass); return new Promise(requestAnimationFrame); };
+await pw.scoreTargetTiles(found.model, spectra, { imageSize, sink: drawn }); // on a page: a frame between the strips, so that they show one by one
 ```
 
 `detection.scoreTargetTiles`, complete: `applyTargetDetection` on a few image rows
 at a time, so that the engine holds one strip. It holds what PATworks' own test
 states, and strips of 1, 3, 10 and 64 rows give every number of the whole image to
 the last digit. New here: a tile names its pixels (`pixelIndices`), the results per
-pixel stay in the order of the spectra instead of maps, and all spectra are checked
-before the first strip is given away. `node tools/check_imaging.mjs`.
+pixel stay in the order of the spectra instead of maps, all spectra are checked
+before the first strip is given away, and a strip waits for the promise that `sink`
+gave for the one before (a dataset is copied at the first one, as it could change
+meanwhile).
+`node tools/check_imaging.mjs`.
 
 ### What stands out in the lines of a camera
 
 ```js
 let detector = await pw.streamingRx({ warmupLines: 20, updateLimit: 8 });
-for (const line of lines) {           // the spectra of one line, one row per pixel; or several with imageSize: [lines, pixels]
+for (const line of lines) {           // the spectra of one line, one row per pixel
   const found = detector.score(line); // found.distances: per pixel, from the background of the lines before
   detector = found.detector;          // for the next line; the one before stays as it was
 }
+// Several lines at once: pixel 0 of every line first, then pixel 1 of every line, and the distances likewise.
+const strip = lines[0].flatMap((_, pixel) => lines.map((line) => line[pixel])); // not lines.flat(): it is accepted, and wrong
+detector.score(strip, { imageSize: [lines.length, lines[0].length] });
 ```
 
 `detection.StreamingRX`, complete: Mahalanobis distances (Reed and Yu 1990) to a

@@ -26,9 +26,9 @@ const beer = pw.datasets.fromJSON(json("web/data/beer.json"));
 const [cal, test] = [beer.role("calibration"), beer.role("test")];
 /** The largest difference of two lists; null and NaN must stand in the same places. */
 const apart = (a, b) => (a.length === b.length ? a.reduce((worst, v, i) => (Number.isNaN(v) ? (b[i] === null ? worst : Infinity) : b[i] === null ? Infinity : Math.max(worst, Math.abs(v - b[i]))), 0) : Infinity);
-/** Spectra as a dataset: `rows` of numbers, on the axis 0, 1, ... */
-const datasetOf = (name, rows, axis = rows[0].map((_, j) => j)) =>
-  new pw.Dataset({ name, axis: Float64Array.from(axis), axisName: "variable", axisUnit: "index", X: Float64Array.from(rows.flat()), y: new Float64Array(rows.length).fill(NaN), ids: rows.map((_, i) => `${name}${i}`), roles: Array(rows.length).fill("calibration"), sourceRows: rows.map((_, i) => i) });
+/** Spectra as a dataset: `rows` of numbers, on the axis 0, 1, ... if not said. */
+const datasetOf = (name, rows, axis = rows[0].map((_, j) => j), axisUnit = "index") =>
+  new pw.Dataset({ name, axis: Float64Array.from(axis), axisName: "variable", axisUnit, X: Float64Array.from(rows.flat()), y: new Float64Array(rows.length).fill(NaN), ids: rows.map((_, i) => `${name}${i}`), roles: Array(rows.length).fill("calibration"), sourceRows: rows.map((_, i) => i) });
 
 console.log(`\nspectralSimilarity(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
 const CODES = { SimilarityWidth: "SHAPE_MISMATCH", SimilarityClutter: "INVALID_OPTION", SingularClutter: "SINGULAR" };
@@ -49,7 +49,7 @@ console.log("\n... and the calculation on the covariance itself, NumPy and SciPy
 const { scene } = reference;
 const position = Array.from({ length: cal.cols }, (_, j) => -1 + (2 * j) / (cal.cols - 1));
 const mean = position.map((_, j) => cal.ids.reduce((sum, _, i) => sum + cal.X[i * cal.cols + j], 0) / cal.rows);
-const library = datasetOf("target", [mean.map((m, j) => m + 0.05 * Math.exp(-(((position[j] - 0.2) / 0.1) ** 2))), Array.from(cal.X.subarray(7 * cal.cols, 8 * cal.cols)), position], cal.axis);
+const library = datasetOf("target", [mean.map((m, j) => m + 0.05 * Math.exp(-(((position[j] - 0.2) / 0.1) ** 2))), Array.from(cal.X.subarray(7 * cal.cols, 8 * cal.cols)), position], cal.axis, cal.axisUnit);
 for (const { data, method, regularization, scores } of reference.similarity) {
   const [X, targets, clutter] = data === "beer" ? [test, library, cal] : [scene.X, scene.targets, scene.clutter];
   const found = await pw.spectralSimilarity(X, targets, { method, clutter, regularization });
@@ -76,6 +76,8 @@ await called("spectralSimilarity()", (d) => pw.spectralSimilarity(d, d.take([0, 
 
   console.log("\nWhat is refused\n");
   const shifted = new pw.Dataset({ ...library, axis: Float64Array.from(library.axis, (v) => v + 1) });
+  const inUnit = (axisUnit) => new pw.Dataset({ ...library, axisUnit });
+  check("targets whose axis has no unit are taken", (await pw.spectralSimilarity(test, inUnit(""))).scores.X.join() === found.scores.X.join());
   const gap = cal.take([0, 1, 2]);
   gap.X[cal.cols + 3] = NaN;
   for (const [what, run, code, says] of [
@@ -85,10 +87,12 @@ await called("spectralSimilarity()", (d) => pw.spectralSimilarity(d, d.take([0, 
     ["a clutter of one spectrum", () => pw.spectralSimilarity([[1, 2]], [[2, 1]], { method: "ace", clutter: [[1, 2]] }), "INVALID_OPTION patworks:detection:SimilarityClutter", "at least two rows"],
     ["a clutter of another width", () => pw.spectralSimilarity([[1, 2]], [[2, 1]], { method: "ace", clutter: [[1, 2, 3], [1, 2, 4]] }), "INVALID_OPTION patworks:detection:SimilarityClutter", "2 x 3"],
     ["targets on another axis", () => pw.spectralSimilarity(test, shifted), "AXIS_MISMATCH", "The targets"],
-    ["a clutter on another axis", () => pw.spectralSimilarity(test, library, { method: "gsam", clutter: shifted }), "AXIS_MISMATCH", "The clutter"],
+    ["... or in another unit", () => pw.spectralSimilarity(test, inUnit("cm-1")), "AXIS_MISMATCH", '"cm-1", the spectra in "nm"'],
+    ["a clutter on another axis", () => pw.spectralSimilarity(test, library, { method: "gsam", clutter: shifted }), "AXIS_MISMATCH", "(clutter) of spectralSimilarity() are"],
+    ["... or in another unit", () => pw.spectralSimilarity(test, library, { method: "gsam", clutter: inUnit("cm-1") }), "AXIS_MISMATCH", "(clutter) of spectralSimilarity() have"],
     ["a sample with a gap, by its id", () => pw.spectralSimilarity(gap, library), "NON_FINITE", cal.ids[1]],
     ["a row with a gap, by its number", () => pw.spectralSimilarity([[1, 2], [1, NaN]], [[2, 1]]), "NON_FINITE", "row 1"],
-    ["no targets", () => pw.spectralSimilarity([[1, 2]], []), "EMPTY", "The targets"],
+    ["no targets", () => pw.spectralSimilarity([[1, 2]], []), "EMPTY", "The targets of spectralSimilarity(): none were given."],
     ["one spectrum that is not in a list of rows", () => pw.spectralSimilarity([[1, 2]], [2, 1]), "SHAPE_MISMATCH", "The targets"],
   ]) {
     const said = await refusal(run);
@@ -134,6 +138,30 @@ for (const { name, count, leftOut, tileSize, pixelIndices, abundances, residual,
   within("... and the fractions the image was made with", Math.max(...rowsOf(found.abundances).flatMap((row, i) => row.map((v, k) => Math.abs(v - image.shares[i][material[k]])))), 1e-7);
 }
 
+console.log("\nReal materials that look alike, or one too many: what the residual tells and converged does not\n");
+{
+  // 200 made-up pixels of 50 variables, a pure one of each material first; every material looks like its neighbour.
+  let state = 7919;
+  const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const noise = () => Array.from({ length: 12 }, random).reduce((a, b) => a + b, -6);
+  const materials = [0, 1, 2, 3].map((k) => Array.from({ length: 50 }, (_, j) => 0.2 + Math.exp(-(((j / 12.5 - k - 0.5) / 1.3) ** 2))));
+  const shares = Array.from({ length: 200 }, (_, i) => {
+    const parts = materials.map(() => -Math.log(random()));
+    return parts.map((v, k) => (i < 4 ? Number(k === i) : v / parts.reduce((a, b) => a + b)));
+  });
+  const X = shares.map((row) => materials[0].map((_, j) => row.reduce((sum, share, k) => sum + share * materials[k][j], 0) + 0.001 * noise()));
+  const dot = (a, b) => a.reduce((sum, v, j) => sum + v * b[j], 0);
+  const [four, more, three, five] = await Promise.all([[4], [4, 5000], [3], [5, 5000]].map(([count, maxIterations = 500]) => pw.unmixSuccessiveProjection(X, count, { maxIterations })));
+  const off = (found) => Math.max(...rowsOf(found.abundances).flatMap((row, i) => row.map((v, k) => Math.abs(v - shares[i][found.pixelIndices[k]]))));
+  const most = (found) => Math.max(...found.residual);
+  const cosine = dot(materials[0], materials[1]) / Math.hypot(...materials[0]) / Math.hypot(...materials[1]);
+  check(`four, each with a cosine of ${cosine.toFixed(2)} to the next: their pure pixels are chosen, and 500 steps do not settle`, cosine.toFixed(2) === "0.88" && four.pixelIndices.toSorted().join() === "0,1,2,3" && !four.converged);
+  within("... though the fractions are right by then", off(four), 0.005);
+  check(`... ${more.iterations} steps settle, and change them by less than 1e-4`, more.converged && more.iterations < 1000 && apart(Array.from(more.abundances.X), Array.from(four.abundances.X)) < 1e-4, more.iterations);
+  check("one of them fewer settles, and is wrong: the fractions by more than 0.5, the largest residual more than 100 times higher", three.converged && off(three) > 0.5 && most(three) > 100 * most(four), `${off(three)} ${most(three) / most(four)}`);
+  check("one too many does not settle in 5000 steps either, and lowers the largest residual by less than 10 %", !five.converged && most(five) > 0.9 * most(four), most(five) / most(four));
+}
+
 await called("unmixSuccessiveProjection()", (d) => pw.unmixSuccessiveProjection(d, 3), { data: pixels });
 {
   const damaged = pixels.take(pixels.ids.map((_, i) => i));
@@ -147,9 +175,11 @@ await called("unmixSuccessiveProjection()", (d) => pw.unmixSuccessiveProjection(
   console.log("\nWhat is refused\n");
   for (const [what, run, code, says] of [
     ["no endmember", () => pw.unmixSuccessiveProjection(pixels, 0), "INVALID_OPTION", "count"],
-    ["more than the image has independent spectra", () => pw.unmixSuccessiveProjection(image.exact, 4), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "3 independent spectra"],
-    ["more than it has bands", () => pw.unmixSuccessiveProjection(pixels, 16), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "48 pixels of 15 bands"],
-    ["no pixel to use", () => pw.unmixSuccessiveProjection(pixels, 1, { mask: Array(48).fill(false) }), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "0 pixels"],
+    ["more than the image has independent spectra", () => pw.unmixSuccessiveProjection(image.exact, 4), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "only 3 independent spectra: 4 pure ones"],
+    ["two of an image with one spectrum", () => pw.unmixSuccessiveProjection(Array(5).fill([1, 2, 3]), 2), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "the same spectrum"],
+    ["one of an image of zeros", () => pw.unmixSuccessiveProjection(Array(5).fill([0, 0, 0]), 1), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "0 throughout"],
+    ["more than it has bands", () => pw.unmixSuccessiveProjection(pixels, 16), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "A count of 16 needs at least as many pixels in use, and as many variables; there are 48 and 15"],
+    ["no pixel to use", () => pw.unmixSuccessiveProjection(pixels, 1, { mask: Array(48).fill(false) }), "COMPONENTS_UNAVAILABLE patworks:detection:Rank", "there are 0 and 15"],
     ["a mask of another length", () => pw.unmixSuccessiveProjection(pixels, 2, { mask: [true] }), "SHAPE_MISMATCH patworks:detection:Mask", "48"],
     ["an empty mask", () => pw.unmixSuccessiveProjection(pixels, 2, { mask: [] }), "SHAPE_MISMATCH patworks:detection:Mask", "48"],
     ["a mask that is no list", () => pw.unmixSuccessiveProjection(pixels, 2, { mask: true }), "INVALID_OPTION", "mask"],
@@ -267,6 +297,11 @@ const byName = (cases, data, name) => cases.find((c) => c.data === data && c.nam
     },
   };
   for (const { name, tolerances } of upstream.targetDetection.tests) await TESTS[name](tolerances);
+  // What an earlier pass found stays, as in PATworks: on this image two pixels with a target, which the last fit takes for background.
+  const kept = await run({ clutterComponents: 2 });
+  const once = await pw.applyTargetDetection(kept, X);
+  const other = kept.pixelClass.flatMap((call, i) => (call === once.pixelClass[i] ? [] : [[i, call, once.pixelClass[i]].join(" ")]));
+  check("a call of an earlier pass stays, and applyTargetDetection() on the same image differs there alone", other.join() === "188 possible clutter,190 possible clutter" && [188, 190].every((i) => kept.scores.X.subarray(2 * i, 2 * i + 2).every((v) => v < 2.5)) && flatOf(once.scores).join() === flatOf(kept.scores).join(), other.join());
   check("the default is els-gls, which weighs what the background varies in", gls.settings.method === "els-gls" && gls.model.whiteningFactors.length > 0 && els.model.whiteningFactors.length === 0);
 }
 
@@ -324,6 +359,10 @@ await called("iterativeTargetDetection()", (d) => pw.iterativeTargetDetection(d,
   check("PATworks' names of the options are taken", JSON.stringify(named.settings) === '{"clutterComponents":1,"method":"els","maxCondition":5,"lowThreshold":2,"highThreshold":4,"confidence":0.99,"maxIterations":3}' && named.model.axisUnits === "nm" && named.model.axis[0] === 9, JSON.stringify(named.settings));
   check("the model is plain data that JSON keeps", JSON.stringify(JSON.parse(JSON.stringify(found.model))) === JSON.stringify(found.model) && Object.isFrozen(found.model));
 
+  const inUnit = (axisUnit) => new pw.Dataset({ ...targets, axisUnit });
+  const plain = { axis: Array.from(first.axis), axisUnits: "index", clutterComponents: 2 };
+  check("rows with their axis take a dataset of targets on the same one, also one without a unit", (await Promise.all([targets, inUnit("")].map((t) => pw.iterativeTargetDetection(images.first.X, t, plain)))).every((one) => calls(one) === calls(found)));
+
   console.log("\nWhat is refused\n");
   const shifted = new pw.Dataset({ ...targets, axis: Float64Array.from(targets.axis, (v) => v + 1) });
   const [gap, dark] = [NaN, 0].map((value) => {
@@ -341,23 +380,30 @@ await called("iterativeTargetDetection()", (d) => pw.iterativeTargetDetection(d,
     ["a threshold of 0", run({ lowThreshold: 0 }), "INVALID_OPTION", "lowThreshold"],
     ["half a background direction", run({ clutterComponents: 1.5 }), "INVALID_OPTION", "clutterComponents"],
     ["no pass", run({ maxIterations: 0 }), "INVALID_OPTION", "maxIterations"],
-    ["more directions than there are bands for", run({ clutterComponents: 8 }), "TOO_FEW_ROWS patworks:detection:InsufficientData", "11 bands"],
+    ["more directions than there are bands for", run({ clutterComponents: 8 }), "TOO_FEW_ROWS patworks:detection:InsufficientData", "clutterComponents 8 and 2 targets need at least 10 pixels in use and 11 variables; there are 192 and 10"],
     ["two pixels", run({}, blend.X.slice(0, 2)), "TOO_FEW_ROWS patworks:detection:InsufficientData", "at least 3 pixels"],
-    ["no pixel to use", run({ mask: blend.X.map(() => false) }), "TOO_FEW_ROWS patworks:detection:InsufficientData", "0"],
-    ["more directions than the background has", run({ clutterComponents: 2 }, Array(5).fill([1, 2, 3, 4]), [[4, 1, 1, 1]]), "COMPONENTS_UNAVAILABLE patworks:detection:ClutterRank", "fewer than 2"],
+    ["no pixel to use", run({ mask: blend.X.map(() => false) }, blend.X, blend.targets.slice(1)), "TOO_FEW_ROWS patworks:detection:InsufficientData", "clutterComponents 1 and 1 target need at least 3 pixels in use and 3 variables; there are 0 and 10"],
+    ["no spectra", run({}, []), "EMPTY", "The spectra of iterativeTargetDetection(): none were given."],
+    ["more directions than the background has", run({ clutterComponents: 2 }, Array(5).fill([1, 2, 3, 4]), [[4, 1, 1, 1]]), "COMPONENTS_UNAVAILABLE patworks:detection:ClutterRank", "fewer than 2 independent directions: give a smaller clutterComponents."],
+    ["a target twice, with one background direction", run({}, blend.X, [blend.targets[0], blend.targets[0]]), "UNIDENTIFIABLE patworks:detection:UnidentifiableTargets", "Leave it out. ("],
+    ["... and with two", run({ clutterComponents: 2 }, blend.X, [blend.targets[0], blend.targets[0]]), "UNIDENTIFIABLE patworks:detection:UnidentifiableTargets", "Leave it out, or give a smaller clutterComponents. ("],
     ["an empty mask", run({ mask: [] }), "SHAPE_MISMATCH patworks:detection:InvalidMask", "192; it has 0"],
     ["an image of another size", run({ imageSize: [12, 15] }), "SHAPE_MISMATCH patworks:detection:Cube", "[12,15]"],
     ["targets of another width", run({}, blend.X, [[1, 2, 3]]), "SHAPE_MISMATCH patworks:detection:BandMismatch", "10 variables and the targets 3"],
     ["targets on another axis", run({}, first, shifted), "AXIS_MISMATCH", "The targets"],
+    ["... also where the axis of the spectra is an option", run(plain, images.first.X, shifted), "AXIS_MISMATCH", "The targets"],
+    ["targets in another unit", run({}, first, inUnit("nm")), "AXIS_MISMATCH", '"nm", the spectra in "index"'],
+    ["... also where the axis of the spectra is an option", run({ ...plain, axisUnits: "cm-1" }, images.first.X, inUnit("nm")), "AXIS_MISMATCH", '"nm", the spectra in "cm-1"'],
     ["one name for two targets", run({ targetNames: ["a"] }), "INVALID_OPTION patworks:detection:InvalidNames", "2 different texts"],
+    ["two names for one target", run({ targetNames: ["a", "b"] }, blend.X, blend.targets.slice(1)), "INVALID_OPTION patworks:detection:InvalidNames", 'one text, as there is one target; got "a", "b"'],
     ["the same name twice", run({ targetNames: ["a", "a"] }), "INVALID_OPTION patworks:detection:InvalidNames", 'got "a", "a"'],
     ["an empty name", run({ targetNames: ["a", " "] }), "INVALID_OPTION patworks:detection:InvalidNames", "targetNames"],
     ["an axis without its unit", run({ axis: blend.X[0].map((_, j) => j) }), "INVALID_OPTION patworks:detection:SpectralAxis", "together"],
     ["an axis that turns", run({ axis: [0, 1, 2, 3, 4, 5, 6, 7, 8, 8], axisUnits: "nm" }), "INVALID_OPTION patworks:detection:SpectralAxis", "10 numbers"],
     ["an axis beside a dataset, which has one", run({ axis: Array.from(first.axis), axisUnits: "nm" }, first, targets), "INVALID_OPTION patworks:detection:SpectralAxis", "from the dataset"],
     ["a pixel with a gap, by its id", run({}, gap, targets), "NON_FINITE", "first0"],
-    ["a pixel that is 0 throughout, by its id", run({}, dark, targets), "ZERO_SPECTRUM patworks:detection:ZeroSpectrum", "first0"],
-    ["a target that is 0 throughout", run({}, blend.X, [blend.targets[0], Array(10).fill(0)]), "ZERO_SPECTRUM patworks:detection:ZeroSpectrum", "The targets"],
+    ["a pixel that is 0 throughout, by its id", run({}, dark, targets), "ZERO_SPECTRUM patworks:detection:ZeroSpectrum", "first0 is 0 throughout, so it has no shape to compare; leave it out (mask)"],
+    ["a target that is 0 throughout", run({}, blend.X, [blend.targets[0], Array(10).fill(0)]), "ZERO_SPECTRUM patworks:detection:ZeroSpectrum", "row 1 (from 0) is 0 throughout, so it has no shape to compare; leave it out (patworks:"],
   ]) {
     const said = await refusal(call);
     check(what, said.startsWith(code) && said.includes(says), said);
@@ -445,6 +491,13 @@ for (const one of reference.targetDetection.filter((c) => c.fresh)) {
   const plain = (await pw.iterativeTargetDetection(images.first.X, images.targets, { clutterComponents: 2 })).model;
   check("a model of plain rows takes a dataset of as many variables", plain.axis === null && (await pw.applyTargetDetection(plain, second)).scores.X.join() === found.scores.X.join());
 
+  const [firstBare, bare] = [first, second].map((d) => new pw.Dataset({ ...d, axisUnit: "" }));
+  const unitless = (await pw.iterativeTargetDetection(firstBare, images.targets, { clutterComponents: 2 })).model;
+  const axis = Array.from(second.axis);
+  const taken = await Promise.all([pw.applyTargetDetection(unitless, bare), pw.applyTargetDetection(unitless, images.second.X, { axis }), pw.scoreTargetTiles(unitless, images.second.X, { axis, imageSize: [images.height, images.width] })])
+    .then((all) => all.every((one) => one.scores.X.join() === found.scores.X.join()), (error) => error.message);
+  check("a model of a dataset without a unit takes such a dataset, and rows with axis alone", unitless.axisUnits === "" && taken === true, taken);
+
   console.log("\nWhat is refused\n");
   const shifted = new pw.Dataset({ ...second, axis: Float64Array.from(second.axis, (v) => v + 1) });
   const other = new pw.Dataset({ ...second, axisUnit: "nm" });
@@ -452,7 +505,11 @@ for (const one of reference.targetDetection.filter((c) => c.fresh)) {
   for (const [what, run, code, says] of [
     ["a dataset on another axis", () => pw.applyTargetDetection(model, shifted), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "0 to 13 index"],
     ["... or in another unit", () => pw.applyTargetDetection(model, other), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "unit"],
-    ["an axis for a model without one", () => pw.applyTargetDetection(plain, images.second.X, { axis: Array.from(second.axis), axisUnits: "index" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "none"],
+    ["an axis for a model without one", () => pw.applyTargetDetection(plain, images.second.X, { axis: Array.from(second.axis), axisUnits: "index" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "leave axis and axisUnits out"],
+    ["rows without an axis, where the model has one", () => pw.applyTargetDetection(model, images.second.X), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "(0 to 13 index), in its unit and order: give axis and axisUnits, or a dataset"],
+    ["... or where that one has no unit", () => pw.applyTargetDetection(unitless, images.second.X), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "(0 to 13, without a unit), in its unit and order: give axis, or a dataset"],
+    ["a unit where the model has none", () => pw.applyTargetDetection(unitless, images.second.X, { axis, axisUnits: "nm" }), "AXIS_MISMATCH patworks:detection:SpectralAxisMismatch", "leave axisUnits out"],
+    ["axis alone where the model has a unit", () => pw.applyTargetDetection(model, images.second.X, { axis }), "INVALID_OPTION patworks:detection:SpectralAxis", "together"],
     ["no model", () => pw.applyTargetDetection(null, second), "INVALID_MODEL patworks:detection:InvalidModel", "iterativeTargetDetection()"],
     ["a model of another kind", changed({ kind: "NetAnalyteSignal" }), "INVALID_MODEL patworks:detection:InvalidModel", "NetAnalyteSignal"],
     ["a later version of the model", changed({ version: 2 }), "INVALID_MODEL patworks:detection:ModelVersion", "version 2"],
@@ -469,6 +526,25 @@ for (const one of reference.targetDetection.filter((c) => c.fresh)) {
     const said = await refusal(run);
     check(what, said.startsWith(code) && said.includes(says), said);
   }
+}
+
+console.log("\nHow many pixels a model for other images needs\n");
+{
+  let state = 77;
+  const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const noise = () => Array.from({ length: 12 }, random).reduce((a, b) => a + b, -6);
+  const material = (centre, width) => Array.from({ length: 40 }, (_, j) => 0.3 + Math.exp(-(((j / 40 - centre) / width) ** 2)));
+  const [one, two, target] = [material(0.3, 0.25), material(0.7, 0.2), material(0.5, 0.04)];
+  const [own, other] = [0, 1].map(() => Array.from({ length: 3200 }, () => {
+    const [level, a] = [0.9 + 0.2 * random(), random()];
+    return one.map((v, j) => level * (a * v + (1 - a) * two[j]) + 0.003 * noise());
+  }));
+  const noCalls = async (pixels) => {
+    const fitted = await pw.iterativeTargetDetection(own.slice(0, pixels), [target], { clutterComponents: 2 });
+    return (await pw.applyTargetDetection(fitted, other)).pixelClass.filter((call) => call === "no-call").length;
+  };
+  const [few, many] = [await noCalls(400), await noCalls(3200)];
+  check(`fitted on 10 pixels for each variable, ${few} of 3200 blank pixels of another image are no-calls; on 80, ${many}: a third or less`, few >= 3 * many && many > 0);
 }
 
 console.log(`\nscoreTargetTiles(): PATworks' own test (${upstream.patworksCommit.slice(0, 7)})\n`);
@@ -495,33 +571,38 @@ console.log("\n... and the whole of the second made-up image\n");
   check("the strips are of 32 rows when nothing is said", heights.join() === "32,32,6", heights);
   const seen = [];
   let ended = 0;
-  const nothing = await pw.scoreTargetTiles(model, second, { imageSize, tileHeight: 4, sink: async (rows, tile) => {
+  const before = []; // how many strips the sink was done with when each came
+  const image = second.take(second.ids.map((_, i) => i));
+  const nothing = await pw.scoreTargetTiles(model, image, { imageSize, tileHeight: 4, sink: async (rows, tile) => {
     seen.push([rows, tile]);
+    before.push(ended);
     await new Promise((done) => setTimeout(done, 5));
+    image.X.fill(1);
     ended++;
   } });
   check("with a sink it gives each strip away and returns nothing", JSON.stringify(nothing) === "{}" && seen.map(([rows]) => rows.join(" ")).join() === "0 1 2 3,4 5 6 7,8 9" && seen.map(([, tile]) => tile.imageSize.join("x")).join() === "4x14,4x14,2x14");
-  check("... and waits for what the sink does", ended === 3, ended);
+  check("... and each strip waits for what the sink does with the one before", ended === 3 && before.join() === "0,1,2", before);
   const numbers = seen.flatMap(([, tile]) => tile.pixelIndices);
-  check("... every pixel once, by its number in the image, with its own values", numbers.toSorted((a, b) => a - b).every((v, i) => v === i) && seen.every(([rows, tile]) => tile.pixelIndices.every((pixel, k) => rows.includes(pixel % images.height) && tile.qResiduals[k] === all.qResiduals[pixel] && tile.pixelClass[k] === all.pixelClass[pixel] && tile.scores.X[2 * k + 1] === all.scores.X[2 * pixel + 1])));
+  check("... every pixel once, by its number in the image, with its own values, though the image is changed during the first wait", numbers.toSorted((a, b) => a - b).every((v, i) => v === i) && seen.every(([rows, tile]) => tile.pixelIndices.every((pixel, k) => rows.includes(pixel % images.height) && tile.qResiduals[k] === all.qResiduals[pixel] && tile.pixelClass[k] === all.pixelClass[pixel] && tile.scores.X[2 * k + 1] === all.scores.X[2 * pixel + 1])));
 
   await called("scoreTargetTiles()", (d) => pw.scoreTargetTiles(model, d, { imageSize: [d.rows, 1], tileHeight: 7 }), { data: second });
   console.log("\nWhat is refused\n");
   const broken = second.take(second.ids.map((_, i) => i));
   broken.X[broken.X.length - 1] = NaN;
-  let calls = 0;
+  let [calls, after] = [0, 0];
   for (const [what, run, code, says] of [
     ["no image size", () => pw.scoreTargetTiles(model, second), "SHAPE_MISMATCH patworks:detection:Cube", "[height, width]"],
     ["half a row", () => pw.scoreTargetTiles(model, second, { imageSize, tileHeight: 0.5 }), "INVALID_OPTION", "tileHeight"],
     ["a sink that is no function", () => pw.scoreTargetTiles(model, second, { imageSize, sink: [] }), "INVALID_OPTION patworks:detection:Sink", "function"],
     ["a mask of another length", () => pw.scoreTargetTiles(model, second, { imageSize, mask: [true] }), "SHAPE_MISMATCH patworks:detection:Mask", "140; it has 1"],
+    ["what the sink refuses later", () => pw.scoreTargetTiles(model, second, { imageSize, tileHeight: 1, sink: async (rows) => { if (rows[0] === 1) throw new pw.PatworksError("FULL", "The disk is full."); if (rows[0] > 1) after++; } }), "FULL", "disk"],
     ["what the sink refuses", () => pw.scoreTargetTiles(model, second, { imageSize, sink: () => { throw new pw.PatworksError("FULL", "The disk is full."); } }), "FULL", "disk"],
     ["a gap in the last row, before the first strip is given away", () => pw.scoreTargetTiles(model, broken, { imageSize, tileHeight: 1, sink: () => calls++ }), "NON_FINITE", second.ids.at(-1)],
   ]) {
     const said = await refusal(run);
     check(what, said.startsWith(code) && said.includes(says), said);
   }
-  check("... it was not", calls === 0);
+  check("... it was not, and no strip follows one that the sink refused", calls === 0 && after === 0, `${calls} ${after}`);
 }
 
 console.log(`\nstreamingRx(): PATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
@@ -592,6 +673,9 @@ for (const { name, bands, options, projection, distances, mean, covariance, lear
     return Array.from(step.distances);
   });
   check("line by line as all at once, to the last digit", JSON.stringify(across(live)) === JSON.stringify(Array.from(distances)) && JSON.stringify(now.covariance) === JSON.stringify(detector.covariance));
+  // As README.md and the Library say it.
+  const together = scan.lines[0].flatMap((_, pixel) => scan.lines.map((line) => line[pixel]));
+  check("... given as the texts say: pixel 0 of every line first, then pixel 1", start.score(together, { imageSize: [scan.lines.length, scan.lines[0].length] }).distances.join() === distances.join());
   const other = await pw.streamingRx({ warmupLines: 5, seed: 381 });
   check("another seed draws another projection, the same seed the same", other.score(lines, { imageSize }).distances.join() !== distances.join() && (await pw.streamingRx({ WarmupLines: 5, Seed: 380, NumProjections: 8, Momentum: 0.1, Regularization: 1e-6, UpdateLimit: "Inf" })).score(lines, { imageSize }).distances.join() === distances.join());
   check("the options are the detector's", JSON.stringify(start.options) === '{"numProjections":8,"momentum":0.1,"warmupLines":5,"regularization":0.000001,"seed":380,"updateLimit":null}' && start.options.updateLimit === Infinity, JSON.stringify(start.options));
@@ -609,7 +693,7 @@ for (const { name, bands, options, projection, distances, mean, covariance, lear
     ["a seed below 0", () => pw.streamingRx({ seed: -1 }), "INVALID_OPTION", "seed"],
     ["a seed of more than 32 bits", () => pw.streamingRx({ seed: 2 ** 32 }), "INVALID_OPTION", "2^32"],
     ["a line of one pixel", () => start.score([[1, 2, 3]]), "SHAPE_MISMATCH patworks:detection:Line", "two pixels"],
-    ["lines that are not full", () => start.score(lines, { imageSize: [16, 11] }), "SHAPE_MISMATCH patworks:detection:Cube", "192"],
+    ["lines that are not full", () => start.score(lines, { imageSize: [16, 11] }), "SHAPE_MISMATCH patworks:detection:Cube", "must be [lines, pixels], whose product is the number of spectra, 192"],
     ["another number of variables later", () => detector.score(scan.lines[0].map((row) => row.slice(1))), "SHAPE_MISMATCH patworks:detection:Bands", "24 variables, these have 23"],
     ["another axis later", () => detector.score(shifted), "AXIS_MISMATCH", "streamingRx()"],
     ["a pixel with a gap, by its id", () => detector.score(gap), "NON_FINITE", "line1"],
@@ -619,6 +703,22 @@ for (const { name, bands, options, projection, distances, mean, covariance, lear
     const said = await refusal(run);
     check(what, said.startsWith(code) && said.includes(says), said);
   }
+}
+
+console.log("\nWhat no result tells, and the texts must\n");
+{
+  const text = (path) => readFileSync(new URL(path, root), "utf8").replace(/\s+(\* )?/g, " ");
+  const entries = readFileSync(new URL("docs/library/imaging.md", root), "utf8").split(/^## /m);
+  const entry = (name) => entries.find((part) => part.startsWith(`${name}\n`));
+  const [readme, api] = [text("README.md"), text("web/patworks.js")];
+  for (const [what, ...places] of [
+    ["when the fractions do not settle: more steps, and the residual tells whether a material is too many", [entry("unmixSuccessiveProjection"), /5000 when converged is false.*only if the largest residual then hardly rises/], [readme, /the residual tells how many there are, and `converged` whether to allow more steps/]],
+    ["a call of an earlier pass stays", [entry("iterativeTargetDetection"), /earlier pass called possible or no-call stays so/], [entry("applyTargetDetection"), /the fit keeps what an earlier pass called/], [readme, /earlier pass called possible or no-call stays so/], [api, /What a pass called possible or no-call stays so/]],
+    ["how long a fit takes, and what to do then", [entry("iterativeTargetDetection"), /128 x 128 pixels of 200 variables/], [entry("iterativeTargetDetection"), /fit on a part with all of its background/], [readme, /128 x 128 pixels of 200 variables/]],
+    ["which spectra a model takes", [entry("applyTargetDetection"), /A model with an axis takes only spectra on the same one.*plain rows only counts/]],
+    ["several lines at once: pixel 0 of every line first, and not lines.flat()", ...[entry("StreamingRX"), readme, api].map((where) => [where, /pixel 0 of every line.*lines\.flat\(\)/s])],
+    ["a page draws between the strips when the sink returns a promise", [entry("scoreTargetTiles"), /returns a promise, the next strip waits/], [readme, /a strip waits for the promise/], [api, /The next strip waits for a promise that sink returns/]],
+  ]) check(what, places.every(([where, says]) => says.test(where)), places.flatMap(([where, says]) => (says.test(where) ? [] : [String(says)])).join(", "));
 }
 
 finish("Detection checks passed.");

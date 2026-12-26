@@ -57,7 +57,7 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
   function spectraOf(value, what, used = null) {
     if (value instanceof Dataset && !used) requireFiniteSpectra(value, what);
     const m = value instanceof Dataset ? { X: value.X, rows: value.rows, cols: value.cols, ids: value.ids.slice(), axis: value.axis, axisUnit: value.axisUnit ?? "" } : { ...matrixInput(value, what), ids: null, axis: null };
-    if (!m.rows || !m.cols) throw new PatworksError("EMPTY", `${what} has no spectra.`);
+    if (!m.rows || !m.cols) throw new PatworksError("EMPTY", `${what}: none were given.`);
     const bad = m.X.findIndex((v, k) => !Number.isFinite(v) && (used?.[Math.floor(k / m.cols)] ?? true));
     if (bad >= 0) {
       const row = Math.floor(bad / m.cols);
@@ -76,21 +76,29 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
     return Uint8Array.from(mask, Number);
   }
 
-  /** [height, width] of an image of `rows` pixels, or null. */
-  function imageSizeOf(size, rows, what) {
+  /** [height, width] of an image of `rows` pixels (`sides`: what a function calls them), or null. */
+  function imageSizeOf(size, rows, what, sides = "[height, width]") {
     if (size === null) return null;
     if (!Array.isArray(size) || size.length !== 2 || !size.every((v) => Number.isInteger(v) && v > 0) || size[0] * size[1] !== rows) {
-      throw regressorFailure("patworks:detection:Cube", `imageSize of ${what} must be [height, width], whose product is the number of spectra, ${rows}; got ${shown(JSON.stringify(size))}`, codes["patworks:detection:Cube"]);
+      throw regressorFailure("patworks:detection:Cube", `imageSize of ${what} must be ${sides}, whose product is the number of spectra, ${rows}; got ${shown(JSON.stringify(size))}`, codes["patworks:detection:Cube"]);
     }
     return size.slice();
   }
 
-  /** Spectra whose shape counts: as spectraOf(), and none that is used may be 0 throughout. */
-  function shapesOf(value, what, used = null) {
+  /** Refuses spectra (`what`: "The targets of ...") that are at other positions of the axis than those of `x`, or in another unit, where both have one. */
+  function onOneAxis(x, other, what) {
+    if (!other?.axis || !x.axis || other.cols !== x.cols) return;
+    if (!sameAxis(other.axis, x.axis)) throw new PatworksError("AXIS_MISMATCH", `${what} are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
+    const [unit, own] = [x.axisUnit.trim(), other.axisUnit.trim()];
+    if (unit && own && unit !== own) throw new PatworksError("AXIS_MISMATCH", `${what} have their axis in ${shown(own)}, the spectra in ${shown(unit)}: give both in one unit.`);
+  }
+
+  /** Spectra whose shape counts: as spectraOf(), and none that is used may be 0 throughout; `advice` for one that is. */
+  function shapesOf(value, what, used = null, advice = "leave it out") {
     const m = spectraOf(value, what, used);
     for (let i = 0; i < m.rows; i++) {
       if ((used?.[i] ?? true) && m.X.subarray(i * m.cols, (i + 1) * m.cols).every((v) => v === 0)) {
-        throw refuse("ZeroSpectrum", `${what}: ${m.ids ? `the row ${m.ids[i]}` : `row ${i} (from 0)`} is 0 throughout, so it has no shape to compare; leave it out${used ? "" : " (mask)"}`);
+        throw refuse("ZeroSpectrum", `${what}: ${m.ids ? `the row ${m.ids[i]}` : `row ${i} (from 0)`} is 0 throughout, so it has no shape to compare; ${advice}`);
       }
     }
     return m;
@@ -99,19 +107,19 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
   /** The pixels of an image and which of them to use, by the options imageSize and mask; `id` of a mask that does not fit. */
   function pixelsOf(spectra, o, name, id = "InvalidMask") {
     const used = maskOf(o.mask, name);
-    const m = shapesOf(spectra, `The spectra of ${name}`, o.mask === null ? null : used);
+    const m = shapesOf(spectra, `The spectra of ${name}`, o.mask === null ? null : used, "leave it out (mask)");
     if (o.mask !== null && used.length !== m.rows) throw refuse(id, `mask of ${name} must have one entry per pixel, ${m.rows}; it has ${used.length}`);
     return { ...m, used, imageSize: imageSizeOf(o.imageSize, m.rows, name) };
   }
 
-  /** The positions of the variables and their unit: those of a dataset, or the options axis and axisUnits; null and "" for none. */
-  function axisOf(m, o, name) {
+  /** The positions of the variables and their unit: those of a dataset, or the options axis and axisUnits; null and "" for none. `unitless`: axis may come alone. */
+  function axisOf(m, o, name, unitless = false) {
     if (m.axis) {
       if (o.axis !== null || o.axisUnits !== "") throw refuse("SpectralAxis", `${name} takes the axis from the dataset; axis and axisUnits are for spectra given as rows`);
-      return { axis: Array.from(m.axis), axisUnits: m.axisUnit };
+      return { axis: Array.from(m.axis), axisUnits: m.axisUnit.trim() };
     }
     const axisUnits = typeof o.axisUnits === "string" ? o.axisUnits.trim() : null;
-    if (axisUnits === null || (o.axis === null) !== (axisUnits === "")) throw refuse("SpectralAxis", `${name} needs axis and axisUnits together: a number per variable, and their unit as text`);
+    if (axisUnits === null || (o.axis === null ? axisUnits !== "" : axisUnits === "" && !unitless)) throw refuse("SpectralAxis", `${name} needs axis and axisUnits together: a number per variable, and their unit as text`);
     if (o.axis === null) return { axis: null, axisUnits };
     const axis = ArrayBuffer.isView(o.axis) || Array.isArray(o.axis) ? Array.from(o.axis) : [];
     const rises = axis[1] > axis[0];
@@ -174,11 +182,15 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
   /** Refuses spectra (pixelsOf()) that are not on the axis of a model. A model without one, as one of plain rows is, counts variables only. */
   function sameVariables(model, x, o, name) {
     if (x.cols !== model.cols) throw refuse("BandMismatch", `The spectra of ${name} have ${x.cols} variables, the model ${model.cols}`);
-    const { axis, axisUnits } = axisOf(x, o, name);
-    if (model.axis === null && x.axis) return;
-    if ((axis === null) !== (model.axis === null) || (axis && !sameAxis(axis, model.axis)) || axisUnits !== model.axisUnits) {
-      const own = model.axis ? `${model.axis[0]} to ${model.axis.at(-1)} ${model.axisUnits}`.trim() : "none";
-      throw refuse("SpectralAxisMismatch", `${name} needs spectra on the axis of the model (${own}), in its unit and order${axis ? "" : ": give axis and axisUnits, or a dataset"}`);
+    // (A dataset may have an axis without a unit, and so its model.)
+    const unitless = model.axis !== null && !model.axisUnits;
+    const { axis, axisUnits } = axisOf(x, o, name, unitless);
+    if (model.axis === null) {
+      if (axis && !x.axis) throw refuse("SpectralAxisMismatch", `The model of ${name} was fitted on rows without an axis, so it cannot compare one: leave axis and axisUnits out`);
+    } else if (!axis || !sameAxis(axis, model.axis) || axisUnits !== model.axisUnits) {
+      const own = `${model.axis[0]} to ${model.axis.at(-1)}${unitless ? ", without a unit" : ` ${model.axisUnits}`}`;
+      const advice = !axis ? `: give axis${unitless ? "" : " and axisUnits"}, or a dataset` : unitless && !x.axis && axisUnits ? ": leave axisUnits out" : "";
+      throw refuse("SpectralAxisMismatch", `${name} needs spectra on the axis of the model (${own}), in its unit and order${advice}`);
     }
   }
 
@@ -210,7 +222,7 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
       const name = "score() of streamingRx()";
       const { imageSize } = checked(name, given, { imageSize: [null] });
       const { X, rows, cols, ids, axis, axisUnit = "" } = spectraOf(lines, `The lines of ${name}`);
-      const size = imageSizeOf(imageSize, rows, name) ?? [1, rows];
+      const size = imageSizeOf(imageSize, rows, name, "[lines, pixels]") ?? [1, rows];
       if (size[1] < 2) throw refuse("Line", `${name} needs at least two pixels in a line; got ${size[1]}${imageSize === null ? " (for more lines at once give imageSize)" : ""}`);
       const { options: o, projection, mean, covariance, linesSeen } = this;
       if (projection && projection.rows !== cols) throw refuse("Bands", `The lines before had ${projection.rows} variables, these have ${cols}: another camera or range needs a new streamingRx()`);
@@ -241,9 +253,8 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
       const t = spectraOf(targets, "The targets of spectralSimilarity()");
       // (As in PATworks, "sam" does not look at the background spectra.)
       const c = method === "sam" || clutter === null ? null : spectraOf(clutter, "clutter of spectralSimilarity()");
-      for (const [other, what] of [[t, "The targets"], [c, "The clutter"]]) {
-        if (other?.axis && x.axis && other.cols === x.cols && !sameAxis(other.axis, x.axis)) throw new PatworksError("AXIS_MISMATCH", `${what} of spectralSimilarity() are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
-      }
+      onOneAxis(x, t, "The targets of spectralSimilarity()");
+      onOneAxis(x, c, "The background spectra (clutter) of spectralSimilarity()");
       const none = new Float64Array(0);
       const found = call(() => engine().SimilarityResult.of(x.X, x.rows, x.cols, t.X, t.rows, t.cols, method, c?.X ?? none, c?.rows ?? 0, c?.cols ?? 0, regularization));
       try {
@@ -293,12 +304,12 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
       const x = pixelsOf(spectra, o, name);
       const t = shapesOf(targets, `The targets of ${name}`);
       if (t.cols !== x.cols) throw refuse("BandMismatch", `The spectra of ${name} have ${x.cols} variables and the targets ${t.cols}: they must be on the same axis`);
-      if (t.axis && x.axis && !sameAxis(t.axis, x.axis)) throw new PatworksError("AXIS_MISMATCH", `The targets of ${name} are at other positions of the axis than the spectra: interpolate them to one axis first (pw.interpolateAxis()).`);
+      const where = axisOf(x, o, name);
+      onOneAxis({ cols: x.cols, axis: where.axis, axisUnit: where.axisUnits }, t, `The targets of ${name}`);
       const targetNames = o.targetNames === null ? (t.ids ?? Array.from({ length: t.rows }, (_, j) => `Target ${j + 1}`)) : Array.isArray(o.targetNames) ? o.targetNames.slice() : [o.targetNames];
       if (!namesFit(targetNames, t.rows)) {
-        throw refuse("InvalidNames", `targetNames of ${name} must be ${t.rows} different texts, one per target; got ${targetNames.map(shown).join(", ")}`);
+        throw refuse("InvalidNames", `targetNames of ${name} must be ${t.rows === 1 ? "one text, as there is one target" : `${t.rows} different texts, one per target`}; got ${targetNames.map(shown).join(", ")}`);
       }
-      const where = axisOf(x, o, name);
       const found = call(() => engine().TargetResult.of(x.X, x.rows, x.cols, t.X, t.rows, t.cols, x.used, clutterComponents, method === "els-gls", maxCondition, lowThreshold, highThreshold, confidence, maxIterations));
       const { model, modelClutterMask, history, ...end } = JSON.parse(found.fitted());
       return {
@@ -335,10 +346,10 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
       const x = pixelsOf(spectra, o, name, "Mask");
       if (!x.imageSize) throw refuse("Cube", `${name} needs imageSize, [height, width] of the image`);
       sameVariables(m, x, o, name);
-      const { X, rows, cols, used, imageSize: [height, width] } = x;
+      const { rows, cols, used, imageSize: [height, width] } = x;
+      let { X } = x;
       const targets = m.targetNames.length;
       const all = sink ? null : { pixelClass: Array(rows), classifications: Array(rows), contributions: { X: new Float64Array(rows * targets), rows, cols: targets }, scores: { X: new Float64Array(rows * targets), rows, cols: targets }, qResiduals: new Float64Array(rows), clutterMask: Array(rows) };
-      const later = [];
       for (let first = 0; first < height; first += tileHeight) {
         const lines = Array.from({ length: Math.min(tileHeight, height - first) }, (_, k) => first + k);
         // The pixels of the strip, down its first column, then down the second.
@@ -346,19 +357,21 @@ export function functions({ Dataset, PatworksError, choice, engine, fromInfinity
         const strip = new Float64Array(pixels.length * cols);
         pixels.forEach((pixel, k) => strip.set(X.subarray(pixel * cols, (pixel + 1) * cols), k * cols));
         const found = callsOf(call(() => engine().TargetResult.apply(strip, pixels.length, cols, used.length ? Uint8Array.from(pixels, (pixel) => used[pixel]) : used, ...m.engine)), pixels.length, targets);
-        // (A strip is given out at once, so that nothing is read of the caller's after a wait.)
-        if (sink) later.push(sink(lines, { imageSize: [lines.length, width], pixelIndices: pixels, ...found }));
-        else {
+        if (sink) {
+          const waits = sink(lines, { imageSize: [lines.length, width], pixelIndices: pixels, ...found });
+          if (typeof waits?.then === "function") {
+            // The caller may change a dataset during a wait: the first one takes a copy (rows were copied when they were read).
+            if (X === spectra.X && first + tileHeight < height) X = X.slice();
+            await waits;
+          }
+        } else {
           pixels.forEach((pixel, k) => {
             for (const field of ["pixelClass", "classifications", "qResiduals", "clutterMask"]) all[field][pixel] = found[field][k];
             for (const field of ["contributions", "scores"]) all[field].X.set(found[field].X.subarray(k * targets, (k + 1) * targets), pixel * targets);
           });
         }
       }
-      if (sink) {
-        await Promise.all(later);
-        return {};
-      }
+      if (sink) return {};
       return { imageSize: x.imageSize, ids: x.ids, targetNames: m.targetNames.slice(), ...all, qLimit: m.qLimit };
     },
 

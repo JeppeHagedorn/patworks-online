@@ -21245,8 +21245,10 @@ export async function unmixSuccessiveProjection(...args) {
  * (patworks.detection.iterativeTargetDetection): every spectrum as
  * clutterComponents (1) directions of the image's own background plus `targets`
  * in amounts of at least 0, refitted without the pixels that stand out until
- * none does. `spectra` as for unmixSuccessiveProjection(); every spectrum counts
- * by its shape alone. Options: imageSize, mask, targetNames, axis and axisUnits
+ * none does. What a pass called possible or no-call stays so, also where the last
+ * fit would not: applyTargetDetection() on the same image can differ there.
+ * `spectra` as for unmixSuccessiveProjection(); every spectrum counts by its
+ * shape alone. Options: imageSize, mask, targetNames, axis and axisUnits
  * (for rows; a dataset has its own), method ("els-gls" or "els"), maxCondition
  * (10), lowThreshold (2.5) and highThreshold (5) in SDs of the background,
  * confidence (0.999) of the residual's limit, maxIterations (10). Returns {
@@ -21272,7 +21274,8 @@ export async function applyTargetDetection(...args) {
  * large image (patworks.detection.scoreTargetTiles): the engine holds one strip.
  * imageSize is needed. Returns the same fields; or with `sink`, a function
  * (rows, tile) that is called with every strip, {}: tile has the fields of its
- * pixels, imageSize, and pixelIndices in the image.
+ * pixels, imageSize, and pixelIndices in the image. The next strip waits for a
+ * promise that sink returns, so that a page can draw in between.
  */
 export async function scoreTargetTiles(...args) {
   return viaPart(imagingPart, "scoreTargetTiles", args, false);
@@ -21282,7 +21285,9 @@ export async function scoreTargetTiles(...args) {
  * target known (patworks.detection.StreamingRX): a detector whose score(lines,
  * { imageSize }) gives { distances, ids, imageSize, detector }, every pixel's
  * Mahalanobis distance to the background of the lines before, and the detector
- * for the next lines; the one it is called on stays as it is. Options:
+ * for the next lines; the one it is called on stays as it is. A list of rows is
+ * one line; for more give imageSize [lines, pixels] and the pixels down the
+ * columns, pixel 0 of every line, then pixel 1 (not lines.flat()). Options:
  * numProjections (8), warmupLines (10; their distances are NaN), momentum (0.1),
  * updateLimit (Infinity), regularization (1e-6), seed (380).
  */

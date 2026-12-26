@@ -1,10 +1,10 @@
 {
  "files": {
   "patworks_extra.js": "b7b0990153dab80836107c0c22a07a62f9b275bbacecb60f6ba7f41e9c50830b",
-  "patworks_extra_bg.wasm": "b12c469f2bac3cad1b7be38988cbc7bb3f5336ac59610adea746da48b2e6294b",
+  "patworks_extra_bg.wasm": "d82dd7883efe9a262193d359ed55c4fc7725ee70349de487d8bdf576e5c40eaf",
   "patworks_more.js": "034a406c8e0d410d4f9bee0c185ecd17be828088f0b6f17a6336b26e34b8f787",
-  "patworks_more_bg.wasm": "bb41d010d9dc1c68f59f4748b46a96ec5644fd6559321863b1fd8d203aef7990",
+  "patworks_more_bg.wasm": "b1e13182d5201bcfa9fc8884591e52a69f3f1c0b35022983f123d114fe1ff4b2",
   "patworks_wasm.js": "4b101bc1bcb02bb4c250da93360b19fd22fd8701c11a9a715d623d1f4e7f8598",
-  "patworks_wasm_bg.wasm": "251ebc052bb55af02c4ab7eb2e9255471c9d6c4a582ed93eb3d33d461ecc47d0"
+  "patworks_wasm_bg.wasm": "026e591166920c4eda9d26e2189e5f2018c911cae309952b3a0865372a4d1154"
  }
 }
