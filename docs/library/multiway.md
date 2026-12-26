@@ -6,7 +6,7 @@
 - Stage: studies
 - Purpose: Splits a stack of landscapes, such as fluorescence excitation-emission maps, into a few components with one profile per dimension.
 - Use it when: Each sample is a table and every substance keeps its shape in it: excitation by emission, or retention time by spectrum. The components are then the substances themselves, with their spectra and relative amounts, also when bands overlap and nobody knows the pure ones. Fit one, two, three components: core consistency near 100 % says that the last one still belongs, a fall to below about 50 %, often far below zero, that it is one too many.
-- Not when: Peaks move from sample to sample, or scatter runs through the landscape: that is no such pattern, so remove scatter first and set the cells to NaN with missingX "em". Amounts are relative until you calibrate them. More components always fit better, so the fit alone does not say how many. A search can end in a poor place or take thousands of iterations: try some random starts, and read the warning. No option keeps profiles above zero.
+- Not when: Peaks move between samples, or scatter runs through the landscape: set scatter to NaN, with missingX "em". Amounts are relative until you calibrate them: every profile has length one and a positive largest value, and the component with the largest amounts comes first. A profile with both signs can still be mirrored in two dimensions. More components always fit better, so the fit does not say how many. A search can end badly or take thousands of iterations: try random starts, read the warning. No option keeps profiles above zero.
 - Also called: candecomp, cp, canonical polyadic, trilinear, three-way, tensor, cube, eem, excitation emission, fluorescence, landscape, second-order advantage, core consistency, corcondia, harshman, bro, unmixing
 - Needs: blocks
 - Compare with: NPLS, Tucker, MultiwayPCA, MCR
@@ -21,7 +21,7 @@
 | seed (only with initialization: "random") | Another seed is another start | | any whole number |
 | maxIterations | Most iterations of the search; when they are used up there is a warning | iterations | 200, for overlapping bands thousands |
 | tolerance | The search ends when the sum of squared residuals changes by less than this part of it | | 1e-8 |
-| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model | | "em" for cut-out scatter |
+| missingX | What to do with NaN: "error" refuses it, "em" fits the cells that are there and fills the others from the model. A channel without a single value cannot be filled: leave it out of the array (there is a warning) | | "em" for cut-out scatter |
 
 <!-- expect: 1 component: \d+\.\d % left, core consistency 100 % -->
 <!-- expect: 3 components: \d\.\d % left, core consistency (9\d|100) % -->
@@ -116,7 +116,7 @@ print(`a new batch as the others: ${await left(model, [batch()])}; one with a ne
 - Stage: model
 - Purpose: Predicts reference values from a stack of landscapes or batch courses, with one short profile per dimension instead of a long unfolded spectrum.
 - Use it when: Each sample is a table, such as excitation by emission or time by wavelength, you have a reference value for each, and what matters keeps its shape in the table. Each component then has far fewer numbers to learn than PLS on the unfolded rows, so it can do with fewer samples and gives profiles that can be read. Several responses can be fitted together. Compare both by cross-validation.
-- Not when: Peaks move from sample to sample, or the pattern is no product of one profile per dimension: PLS on the unfolded rows then follows it better. New samples may hold only what the calibration samples held: a substance that is new to them disturbs the prediction, as in PLS. Dimensions are centred over the samples but never scaled. Gaps must be filled first. More components always fit better; choose their number by cross-validation.
+- Not when: Peaks move from sample to sample, or the pattern is no product of one profile per dimension: PLS on the unfolded rows then follows it better. New samples may hold only what the calibration samples held: a substance that is new to them disturbs the prediction, as in PLS. Dimensions are centred over the samples but never scaled. Gaps must be filled first, and only they: with imputedValues of parafac(), not with its reconstruct(), which replaces measured values too. More components always fit better; choose their number by cross-validation.
 - Also called: n-pls, multilinear pls, trilinear pls, multiway pls, three-way calibration, second-order calibration, tensor, cube, eem, fluorescence, batch process, pls2, several responses, bro, de jong
 - Needs: blocks
 - Compare with: PLS, PARAFAC, MultiwayPCA
@@ -169,8 +169,8 @@ model.factors.slice(1).forEach(({ X, cols, labels }, mode) => {
 - Title: Maximum likelihood PCA
 - Stage: explore
 - Purpose: PCA in which every single value counts by how precise it is, so noisy channels and doubtful values pull less.
-- Use it when: The noise differs strongly between values and you know how much: it grows with the signal, a detector is weak at its edge, or some spectra are averages of fewer scans. Standard deviations come from repeat scans or from what is known of the detector. New spectra are projected by their own precision, and a value to be ignored gets a very large standard deviation.
-- Not when: The noise is about the same everywhere: that is ordinary PCA without centring, only slower. Guessed standard deviations can do harm. It never centres: subtract the mean yourself, if at all. From standard deviations that differ more than about tenfold it can end in a poorer model than the best there is, and nothing warns you; compare with fewer components, or limit the smallest and largest ones.
+- Use it when: The noise differs strongly between values and you know how much: it grows with the signal, a detector is weak at its edge, or some spectra are averages of fewer scans. Standard deviations come from repeat scans or from what is known of the detector. New spectra are projected by their own precision. A value to be ignored, or a missing one, gets the mean of its variable and a very large standard deviation; another number there, such as 0 or -999, can end in a wrong model.
+- Not when: The noise is about the same everywhere: that is ordinary PCA without centring, only slower. Guessed standard deviations can do harm. It never centres: subtract the mean yourself, if at all. Where many standard deviations differ more than about tenfold it can end in a poorer model than the best there is, and nothing warns you; compare with fewer components, or limit the smallest and largest ones.
 - Also called: mlpca, weighted pca, wentzell, heteroscedastic noise, measurement errors, uncertainty, known noise, weights, signal dependent noise
 - Needs: repeats
 - Compare with: PCA

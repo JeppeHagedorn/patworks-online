@@ -162,8 +162,20 @@ impl Decomposed {
 
     /// The end of a fit: `matrix` is the (completed) data without the mean.
     fn finish(self, matrix: &Mat, ranks: &[usize], end: Ended) -> Result<TensorModel> {
+        let rest = others(end.sample_mode, ranks.len());
+        let most: usize = rest.iter().map(|&m| ranks[m]).product();
+        if ranks[end.sample_mode] > most {
+            return Err(Error::new(
+                "patworks:multiway:DegenerateTensor",
+                format!(
+                    "The rank of the samples is {}, but the other ranks make only {most} different patterns ({}), so some would repeat others. Give the samples a rank of at most {most}, or the other modes higher ones.",
+                    ranks[end.sample_mode],
+                    sizes_text(&rest.iter().map(|&m| ranks[m]).collect::<Vec<_>>())
+                ),
+            ));
+        }
         let mut patterns = (self.core.clone(), ranks.to_vec());
-        for mode in others(end.sample_mode, ranks.len()) {
+        for mode in rest {
             patterns = mode_product(&patterns.0, &patterns.1, &self.factors[mode], mode);
         }
         let basis_rows = unfold_mode(&patterns.0, &patterns.1, end.sample_mode);

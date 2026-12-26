@@ -4820,27 +4820,38 @@ leaves the labels aside. All arrays that a model gives (`mean`,
 `featureBasis`, `core`, a reconstruction) have this form and the order of
 modes of the data. New samples need the other modes of the fit, in size and,
 where both have labels, by label (`AXIS_MISMATCH`). A missing value is NaN
-(null is refused) and needs `missingX: "em"`; new samples must be complete.
-`dispose()` frees the model.
+(null is refused) and needs `missingX: "em"`; new samples must be complete. A
+channel without a value in any sample cannot be filled from the others: a
+warning names it. `dispose()` frees the model.
 
 `multiway.PARAFAC` and `multiway.Tucker`, with every option of PATworks: starts
 from singular vectors or random numbers, HOSVD and HOOI, gaps filled during
 the fit, the samples in any mode, four modes and more. PATworks' PARAFAC has no
 constraints (nonnegative profiles, say), so there are none here.
 
+To compare two fits: in PARAFAC every profile has length one and a positive
+largest entry, the amounts (`trainingScores`, the matrix of the samples in
+`factors`) have the size, and the components stand by the length of their
+amounts, the largest first. A profile with both signs can still come out
+mirrored in two modes. `coreConsistency` first gives every component the same
+size in all modes, as the N-way toolbox does (`corcond.m`), so it does not
+depend on which mode the samples are.
+
 Evidence. What PATworks' own tests state of the two holds at their tolerances
 (48 cases; `tools/extract_multiway_fixtures.py`). A calculation in NumPy and
 SciPy, written from the definitions (`tools/make_multiway_reference.py`), finds
 the same: exact recovery of arrays made of profiles; on a noisy landscape the
 least sum of squares of ten random starts, with its profiles, and the same sum
-after every sweep from both starts; the subspaces of HOSVD and HOOI; with 12 %
+after every sweep from both starts; the same core consistency, also where it
+differs by how the sizes are shared; the subspaces of HOSVD and HOOI; with 12 %
 of the cells missing, the least squares over the observed cells alone. Limits
-and observed differences are in `crates/patworks-core/tests/multiway_models.rs`.
-Tried once by hand on the measured fluorescence landscapes that come with
-PATworks (Dorrit; not copied here), with the scatter cut out as NaN: four
-components follow the four analytes (r 0.97 to 1.00), core consistency is 99 %,
-and with a fifth far below zero. With the scatter left in, only two do.
-Not compared with MATLAB. `node tools/check_multiway.mjs`.
+and observed differences are in
+`crates/patworks-core/tests/multiway_models.rs`. Tried once by hand on the
+measured fluorescence landscapes that come with PATworks (Dorrit; not copied
+here), with the scatter cut out as NaN: four components follow the four
+analytes (r 0.97 to 1.00), core consistency is above 99 %, and with a fifth far
+below zero. With the scatter left in, only two do. Not compared with MATLAB.
+`node tools/check_multiway.mjs`.
 
 N-PLS predicts reference values from such an array:
 
@@ -4858,12 +4869,25 @@ await pw.pipeline(pw.npls({ featureShape: [12, 25] })).fit(dataset);  // samples
 several responses, three modes or more, the samples in any mode. `factors` has
 the scores and one matrix of weights per other mode, `core` the least-squares
 core of these. Samples whose array is not complete, or without a reference
-value, are refused: PATworks does so too. With `featureShape` a sample is one
-row, and `pw.npls()` is a model for every route that takes one (`pipeline`,
-`crossValidate`, `gridSearch`, `permutationTest` and so on) with the one
-response of a dataset. The first size of `featureShape` is the one that runs
-fastest, as in PATworks: rows made by flattening emission x excitation, the
-excitation fastest, have `[excitation, emission]`.
+value, are refused: PATworks does so too. Fill the gaps, and only them:
+
+```js
+const filler = await pw.parafac({ numComponents: 3, missingX: "em", maxIterations: 2000 }).fit(cube);
+filler.missingIndices.forEach((at, k) => { cube.data[at] = filler.imputedValues[k]; });
+```
+
+Its `reconstruct()` is the model at every place, so it would replace the
+measured values too, and with them whatever PARAFAC did not describe. Values
+filled before a cross-validation know the samples that it leaves out: its error
+can come out too low. The names of the responses, where both have some, must
+be those of the fit in `diagnostics()` and `score()` (`AXIS_MISMATCH`).
+
+With `featureShape` a sample is one row, and `pw.npls()` is a model for every
+route that takes one (`pipeline`, `crossValidate`, `gridSearch`,
+`permutationTest` and so on) with the one response of a dataset. The first size
+of `featureShape` is the one that runs fastest, as in PATworks: rows made by
+flattening emission x excitation, the excitation fastest, have
+`[excitation, emission]`.
 
 `crossValidate(array, Y, ...)` of the model itself is for arrays and several
 responses. It takes the split options, `foldIds` or `splits` (any design of
@@ -4891,19 +4915,27 @@ await mlpca.diagnostics(newX, newStandardDeviations);     // scores, reconstruct
 
 Nothing is centred. Equal standard deviations give the uncentered singular
 value decomposition. It is not a pipeline step, in PATworks neither: a pipeline
-has no place for the standard deviations. PATworks' tests of it hold at their
-tolerances (25 cases). In NumPy and SciPy (`tools/make_mlpca_reference.py`) the
-sum of squares is minimised directly over all scores and loadings; where the
-standard deviations are one number per row times one per column the optimum is
-known in closed form; and the sum after every iteration comes from a second
-program. The three matrices tried end at the least sum found, to 1e-8 of it.
-That is not so for every matrix. PATworks starts twice, from the singular
-vectors of the data and, if that begins lower, of the data over their standard
-deviations, and says that this does not certify the best model. Tried once with
-16 x 7 values: with standard deviations within a factor of ten the best of
-eight random starts was reached every time (50 of 50); spread over a factor of
-300 it was missed 11 times of 25, and over a factor of 3000 18 times of 25.
-Limits and observed differences are in
+has no place for the standard deviations.
+
+A missing value is refused (NaN, and null as JSON writes it). Put the mean of
+its variable in its place, with a standard deviation far above the others and
+above the values themselves. The number is where the search starts, and it
+counts by its distance from the model over that standard deviation: with 0 or
+-999 some of the tables tried ended in a poor model, without a warning; with
+the mean none did.
+
+PATworks' tests of it hold at their tolerances (25 cases). In NumPy and SciPy
+(`tools/make_mlpca_reference.py`) the sum of squares is minimised directly over
+all scores and loadings; where the standard deviations are one number per row
+times one per column the optimum is known in closed form; and the sum after
+every iteration comes from a second program. The three matrices tried end at
+the least sum found, to 1e-8 of it. That is not so for every matrix. PATworks
+starts twice, from the singular vectors of the data and, if that begins lower,
+of the data over their standard deviations, and says that this does not certify
+the best model. Tried once with 16 x 7 values: with standard deviations within
+a factor of ten the best of eight random starts was reached every time (50 of
+50); spread over a factor of 300 it was missed 11 times of 25, and over a
+factor of 3000 18 times of 25. Limits and observed differences are in
 `crates/patworks-core/tests/mlpca_models.rs`. Not compared with MATLAB.
 
 Differences from PATworks:

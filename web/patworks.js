@@ -21251,7 +21251,7 @@ export const mlpca = arrayModel("mlpca", "MLPCA", { numComponents: [2, whole(1)]
 const shapeRule = (f, name, value) => {
   if (value === null) return;
   const sizes = ArrayBuffer.isView(value) ? Array.from(value) : value;
-  if (!(Array.isArray(sizes) && sizes.length > 1 && sizes.every((v) => Number.isSafeInteger(v) && v > 0))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a list of two or more whole numbers of at least 1, one per dimension of a sample, such as [20, 8]; got ${shown(value)}.`);
+  if (!(Array.isArray(sizes) && sizes.length > 1 && sizes.every((v) => Number.isSafeInteger(v) && v > 0))) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a list of two or more whole numbers of at least 1, one per dimension of a sample and the one that runs fastest first, such as [12, 25] for the rows of an array of shape [samples, 25, 12]; got ${shown(value)}.`);
   return sizes;
 };
 const nplsStep = later(multiwayPart, "npls()", "NPLS", { numComponents: [2, whole(1)], sampleMode: [1, whole(1)], center: [true, yesNo], featureShape: [null, shapeRule], maxIterations: [200, whole(1)], tolerance: [1e-8, number({ positive: true, below: 1 })], seed: [2300, seedRule], maxBytes: [512 * 1024 ** 2, number({ positive: true })] });
@@ -21259,7 +21259,9 @@ const nplsStep = later(multiwayPart, "npls()", "NPLS", { numComponents: [2, whol
  * N-PLS (patworks.multiway.NPLS): PLS of one or several responses on an array,
  * with one weight profile per mode: await pw.npls({ numComponents: 3
  * }).fit(array, Y), and crossValidate(array, Y, options). In a pipeline() each
- * spectrum is read as an array of `featureShape`. See multiway.js.
+ * spectrum is read as an array of `featureShape`: its sizes, the one that runs
+ * fastest first, so [12, 25] for the rows of an array of shape [n, 25, 12].
+ * `shape` itself has that one last. See multiway.js.
  */
 export const npls = (options) => {
   const step = nplsStep(options);

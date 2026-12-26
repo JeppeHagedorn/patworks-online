@@ -355,10 +355,24 @@ fn fit_with_gaps(data: &[f64], shape: &[usize], options: &ParafacOptions) -> Res
 /// The core consistency of Bro and Kiers (2003), per cent: the least-squares
 /// core `G` of the data on the fitted profiles, beside the core of the
 /// trilinear model, which is one where all its places are equal and zero
-/// elsewhere: `100 (1 - sum((G - T)^2) / R)`.
+/// elsewhere: `100 (1 - sum((G - T)^2) / R)`. The places off the diagonal
+/// depend on how the size of a component is shared among its profiles; every
+/// one gets the same part, as in the N-way toolbox (`corcond.m`), so that the
+/// value is the same whichever mode the samples are.
 fn core_consistency(matrix: &Mat, model: &TensorModel) -> f64 {
     let (data, shape) = fold_mode(matrix, &model.sizes, model.sample_mode);
-    let inverses: Vec<Mat> = model.factors.iter().map(pinv).collect();
+    let mut factors = model.factors.clone();
+    for r in 0..model.basis_rows.rows {
+        let lengths: Vec<f64> = factors.iter().map(|f| norm(&f.column(r))).collect();
+        // Their geometric mean.
+        let part = (lengths.iter().map(|l| l.ln()).sum::<f64>() / lengths.len() as f64).exp();
+        for (factor, length) in factors.iter_mut().zip(lengths) {
+            if length > 0.0 {
+                scale_column(factor, r, part / length);
+            }
+        }
+    }
+    let inverses: Vec<Mat> = factors.iter().map(pinv).collect();
     let (core, ranks) = contract(&data, &shape, &inverses);
     let rank = ranks[0];
     // The step from one place on the diagonal to the next.

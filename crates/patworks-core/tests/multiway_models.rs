@@ -5,8 +5,9 @@
 //! - an independent calculation in NumPy and SciPy (`multiway_reference.json`,
 //!   tools/make_multiway_reference.py): the least sum of squares and its
 //!   components, found from random starts and with all profiles as unknowns at
-//!   once; the sums of squares after every sweep; the core consistency. The
-//!   limits are at the comparisons, with what was observed.
+//!   once; the sums of squares after every sweep; the core consistency, also
+//!   where it depends on how the sizes of the components are shared. The limits
+//!   are at the comparisons, with what was observed.
 
 mod common;
 
@@ -393,6 +394,29 @@ fn parafac_finds_the_optimum_of_an_independent_search() {
             case["coreConsistency"].as_f64().unwrap(),
             1e-4,
         );
+    }
+}
+
+/// On data that are not quite trilinear, with a weak component, the value
+/// depends on how the sizes of the components are shared among the modes. It
+/// must not depend on which mode is called the samples.
+#[test]
+fn core_consistency_is_the_same_whichever_mode_the_samples_are() {
+    let fixture = load("multiway_reference.json");
+    let case = &fixture["parafac"]["shared"];
+    let x = array(&case["array"]);
+    let wanted = case["coreConsistency"].as_f64().unwrap();
+    for mode in 1..=3 {
+        let mut options = to_the_end(&case["options"]);
+        options["sampleMode"] = mode.into();
+        let what = format!("shared sizes, samples in mode {mode}");
+        let model = fit("parafac", &x, &options).unwrap();
+        let end = *model.objective_history.last().unwrap();
+        close(&what, end, case["objective"].as_f64().unwrap(), 1e-9);
+        close(&what, model.core_consistency.unwrap(), wanted, 1e-4);
+        // With all of the size in the scores it would be another number.
+        let other = case["oneMode"][mode - 1].as_f64().unwrap();
+        assert!((other - wanted).abs() > 5.0, "{what}: {other}");
     }
 }
 

@@ -107,7 +107,7 @@ fn check(x: &Mat, s: &Mat) -> Result<()> {
     }
     if let Some(k) = x.data.iter().position(|v| !v.is_finite()) {
         return data(format!(
-            "The value in row {}, column {} is missing or infinite. Put any number in its place with a standard deviation far above the others, and it does not count.",
+            "The value in row {}, column {} is not a finite number. If it is missing, put the mean of its variable in its place, with a standard deviation far above the others and above the values themselves: then it hardly counts. Another number, such as 0 or -999, can lead the search to a poor model.",
             k / x.cols + 1,
             k % x.cols + 1
         ));

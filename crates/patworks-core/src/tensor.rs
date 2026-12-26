@@ -418,7 +418,7 @@ fn projection_rows(basis_rows: &Mat) -> Result<Mat> {
     if svd.s.len() < basis.cols || svd.s.iter().any(|s| !(*s > limit) || !s.is_finite()) {
         return Err(Error::new(
             "patworks:multiway:DegenerateTensor",
-            "Two or more of the fitted patterns are the same, or one is empty, so the amounts of a sample cannot be told apart. Ask for fewer components.",
+            "Two or more of the fitted patterns are the same, or one is empty, so the amounts of a sample cannot be told apart. Ask for fewer of them: a lower numComponents, or lower ranks.",
         ));
     }
     let mut left = svd.u; // P x R

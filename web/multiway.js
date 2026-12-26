@@ -71,6 +71,12 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     return { data, shape, labels };
   }
 
+  /** A matrix as a script gives it. What is no number in a list stays a gap, which the engine refuses: null, as JSON writes NaN, would be 0 in a typed array. */
+  function matrixOf(given, what) {
+    const own = (list) => (Array.isArray(list) ? list.map((v) => (typeof v === "number" ? v : NaN)) : list);
+    return matrixInput(Array.isArray(given) ? given.map(own) : given && { X: own(given.X), rows: given.rows, cols: given.cols }, what);
+  }
+
   const sizesOf = (t) => Float64Array.from(t.shape);
   /** The first difference of two lists of labels of one length; -1 where one is null, or they are of another length. */
   const firstOther = (own, other) => (own && other && own.length === other.length ? own.findIndex((label, k) => label !== other[k]) : -1);
@@ -117,6 +123,25 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
   }
   const COMPLETE = " New samples must be complete.";
 
+  /** A warning for each mode that has entries without any value, in no sample: a model cannot fill these. */
+  function neverSeen(data, { modeSizes, labels }) {
+    const seen = modeSizes.map((n) => new Uint8Array(n));
+    data.forEach((v, index) => {
+      if (Number.isNaN(v)) return;
+      for (let mode = modeSizes.length - 1, rest = index; mode >= 0; mode--) {
+        seen[mode][rest % modeSizes[mode]] = 1;
+        rest = Math.floor(rest / modeSizes[mode]);
+      }
+    });
+    return seen.flatMap((own, mode) => {
+      const empty = Array.from(own.keys()).filter((k) => !own[k]);
+      if (!empty.length) return [];
+      const [one, first] = [empty.length === 1, empty[0]];
+      const label = labels[mode] ? ` (${shown(labels[mode][first])})` : "";
+      return [`Mode ${mode + 1} has ${one ? `no value at all at entry ${first + 1}${label}` : `${empty.length} entries without any value, the first of them entry ${first + 1}${label}`}. Nothing says what belongs there: what the model gives is left over from the start of the search. Leave ${one ? "it" : "them"} out of the array.`];
+    });
+  }
+
   /** What every fitted model of an array can do; a model of its own adds to it. */
   class ArrayModel {
     constructor(op, options, handle, form) {
@@ -128,7 +153,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
 
     /** The array that scores stand for (as transform() gives them, or rows). */
     async inverseTransform(scores) {
-      const { X, rows, cols } = matrixInput(scores, "inverseTransform()");
+      const { X, rows, cols } = matrixOf(scores, "inverseTransform()");
       const data = call("TRANSFORM_FAILED", () => engineOf(this).inverseTransform(X, rows, cols));
       return formOf(this).array(data, rows, scores.labels?.length === rows ? Array.from(scores.labels) : null);
     }
@@ -150,7 +175,12 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       const { modeSizes, coreConsistency, ...ended } = JSON.parse(handle.details());
       const form = new ArrayForm(modeSizes, options.sampleMode, labels);
       super(op, options, handle, form);
-      /** One matrix per mode, row-major: its entries x components, with the labels of the entries. */
+      /**
+       * One matrix per mode, row-major: its entries x components, with the
+       * labels of the entries. In PARAFAC every profile has length one and a
+       * positive largest entry, the samples' matrix has the size (the scores),
+       * and the components stand by the size of their scores, largest first.
+       */
       this.factors = modeSizes.map((_, mode) => form.factor(handle.factor(mode), mode));
       this.trainingScores = form.factor(handle.trainingScores(), form.sample);
       if (op === "Tucker") this.core = { data: handle.core(), shape: options.ranks.slice() };
@@ -166,7 +196,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       this.numMissing = this.missingIndices.length;
       this.missingFraction = this.numMissing / data.length;
       /** What to know of the fit, in words. */
-      this.warnings = [];
+      this.warnings = this.numMissing ? neverSeen(data, form) : [];
       if (ended.terminationReason === "maximum-iterations") this.warnings.push(`The fit still improved after ${ended.numIterations} iteration${ended.numIterations === 1 ? "" : "s"}, the most that maxIterations allows; a larger one lets it go on.`);
     }
 
@@ -243,9 +273,10 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
     if (k >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: sample ${k + 1} is ${shown(own[k])} in the array and ${shown(ids[k])} in the responses.`);
     return own ?? ids;
   }
+  const FILL_FIRST = ' Fill the gaps, and only them: fit pw.parafac({ numComponents, missingX: "em" }) to the array and put its imputedValues[k] at place missingIndices[k] of data. Its reconstruct() would replace the measured values too. In a cross-validation the filled values know the samples left out, so its error can come out too low.';
   /** What a fit or a cross-validation is given, checked: the array, which of its modes the samples are, the responses and the names of the samples. */
   function trainingData(options, array, Y, what) {
-    const t = arrayOf(array, what, { filling: ' Fill them first: parafac() with missingX: "em" does, in its reconstruct().' });
+    const t = arrayOf(array, what, { filling: FILL_FIRST });
     const sample = asRows(options, t) ? 0 : options.sampleMode - 1;
     const y = responsesOf(Y, what, t.shape[sample] ?? 1);
     return { t, sample, y, ids: sameSamples(t.labels[sample] ?? null, y, what) };
@@ -272,10 +303,12 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
   const responseNames = ({ names, cols }) => names?.slice() ?? Array.from({ length: cols }, (_, j) => (cols === 1 ? "y" : `y${j + 1}`));
 
   class FittedNpls extends ArrayModel {
+    /** The names of the responses as the fit was given them, or null. */
+    #given;
     constructor(options, handle, { t, y, ids }) {
       const { modeSizes, weights, yLoadings, scoreCoefficients, yMean, ...ended } = JSON.parse(handle.details());
-      // Samples given as rows have no labels of the modes that featureShape makes of them.
-      const whole = t.shape.length === modeSizes.length && t.shape.every((n, mode) => n === modeSizes[mode]);
+      // Samples given as rows have no labels of the modes that featureShape makes of them. (Sizes of 1 at the end do not count.)
+      const whole = t.shape.length >= modeSizes.length && t.shape.every((n, mode) => n === (modeSizes[mode] ?? 1));
       const form = new ArrayForm(modeSizes, options.sampleMode, whole ? t.labels : []);
       super("NPLS", options, handle, form);
       form.labels[form.sample] = ids;
@@ -283,6 +316,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       const table = (rows, labels, width = cols) => ({ X: Float64Array.from(rows.flat()), rows: rows.length, cols: width, labels });
       /** The names of the responses. */
       this.responseNames = responseNames(y);
+      this.#given = y.names;
       this.trainingScores = { X: handle.trainingScores(), rows: modeSizes[form.sample], cols, labels: ids };
       /** One matrix per mode, row-major: its entries x components. That of the samples has the scores, the others the weights, each of length one. */
       this.factors = modeSizes.map((_, mode) => (mode === form.sample ? this.trainingScores : table(weights[mode - (mode > form.sample)], form.labels[mode])));
@@ -307,6 +341,14 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       if (asRows(this, t) && (t.shape[1] ?? 1) === size) return { t, count: t.shape[0], names: t.labels[0] };
       form.check(t, what);
       return { t, count: t.shape[form.sample] ?? 1, names: form.names(t) };
+    }
+
+    /** The reference values of `count` new samples: their names must be those of the fit, in its order, where both have some. */
+    #references(Y, what, count) {
+      const y = responsesOf(Y, what, count);
+      const at = firstOther(this.#given, y.names);
+      if (at >= 0) throw new PatworksError("AXIS_MISMATCH", `${what}: response ${at + 1} is ${shown(y.names[at])}, but ${shown(this.#given[at])} in the fit. Give the reference values the responses of the fit, in its order.`);
+      return y;
     }
 
     #responses(data, count, names) {
@@ -335,7 +377,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
      */
     async diagnostics(array, Y) {
       const { t, count, names: own } = this.#samples(array, "diagnostics()");
-      const y = Y === undefined || Y === null ? null : responsesOf(Y, "diagnostics()", count);
+      const y = Y === undefined || Y === null ? null : this.#references(Y, "diagnostics()", count);
       const names = y ? sameSamples(own, y, "diagnostics()") : own;
       const all = call("DIAGNOSTICS_FAILED", () => engineOf(this).diagnostics(t.data, sizesOf(t), y?.data ?? new Float64Array(0), y?.rows ?? 0));
       const cols = this.numComponentsFitted;
@@ -359,7 +401,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
       onlyOptions("score()", options, ["weights", "sampleWeights"]);
       const { count, names } = this.#samples(array, "score()");
       const weights = rowWeights(oneWeightsOption(options).weights, count);
-      const y = responsesOf(Y, "score()", count);
+      const y = this.#references(Y, "score()", count);
       sameSamples(names, y, "score()");
       if (y.rows !== count || y.cols !== this.numResponses) throw regressorFailure("patworks:multiway:Responses", `score(): the model gives ${count} x ${this.numResponses} predictions, and the reference values are ${y.rows} x ${y.cols}.`, "SHAPE_MISMATCH");
       const { data } = await this.predict(array);
@@ -502,8 +544,8 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
   /** A matrix and the standard deviation of each of its values, as a script gives them, with the names that a dataset has. */
   function uncertain(X, errors, what) {
     if (errors === undefined || errors === null) throw regressorFailure("patworks:multiway:Uncertainties", `${what} needs the standard deviation of every value after the matrix: a matrix of the same size.`, "INVALID_OPTION");
-    const x = matrixInput(X, `The matrix of ${what}`);
-    const s = matrixInput(errors, `The standard deviations of ${what}`);
+    const x = matrixOf(X, `The matrix of ${what}`);
+    const s = matrixOf(errors, `The standard deviations of ${what}`);
     const names = (list, n) => (list?.length === n ? Array.from(list) : null);
     return { given: [x.X, Float64Array.of(x.rows, x.cols), s.X, Float64Array.of(s.rows, s.cols)], rows: x.rows, cols: x.cols, ids: names(X.ids, x.rows), axis: names(X.axis, x.cols) };
   }
@@ -546,7 +588,7 @@ export function functions({ FittedRegressor, PatworksError, engine, engineCall, 
 
     /** The rows that scores stand for: { X, rows, cols }. */
     async inverseTransform(scores) {
-      const { X, rows, cols } = matrixInput(scores, "inverseTransform()");
+      const { X, rows, cols } = matrixOf(scores, "inverseTransform()");
       return { X: call("TRANSFORM_FAILED", () => this.#engine.inverseTransform(X, rows, cols)), rows, cols: this.loadings.rows };
     }
 

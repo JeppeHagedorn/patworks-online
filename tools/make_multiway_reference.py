@@ -24,7 +24,11 @@ equations.
            (the polar method on MATLAB's generator, column by column, mode by
            mode), with the default stopping rule.
   core     The core consistency of the profiles of a path, from the core that
-           lstsq finds on the whole Kronecker product.
+           lstsq finds on the whole Kronecker product, every component with the
+           same size in all modes (Bro's corcond.m of the N-way toolbox).
+  shared   The same of an array that is not quite trilinear, with one weak
+           component: there the value depends on how the sizes are shared.
+           `oneMode` has what comes out with all of the size in one mode.
 
 The array: 12 samples x 15 emission x 11 excitation channels, three
 fluorophores with overlapping bands, noise of 1 % of the largest value.
@@ -106,12 +110,38 @@ def path(x, rank, samples=0, center=False, start="svd", seed=2300, iterations=20
     return {"history": history, "converged": converged, "factors": [f.tolist() for f in factors], "coreConsistency": consistency(x, factors)}
 
 
-def consistency(x, factors):
+def shares(factors, holder=None):
+    """The same components, each with the same size in every mode, or with all of it in the mode `holder`."""
+    size = np.sqrt((np.einsum("ir,jr,kr->rijk", *factors) ** 2).sum(axis=(1, 2, 3)))
+    return [f / np.linalg.norm(f, axis=0) * (np.cbrt(size) if holder is None else size if m == holder else 1) for m, f in enumerate(factors)]
+
+
+def consistency(x, factors, holder=None):
+    factors = shares(factors, holder)
     rank = factors[0].shape[1]
     core = np.linalg.lstsq(np.kron(np.kron(factors[0], factors[1]), factors[2]), x.ravel(), rcond=None)[0].reshape(rank, rank, rank)
     ideal = np.zeros((rank, rank, rank))
     ideal[np.arange(rank), np.arange(rank), np.arange(rank)] = 1
     return 100 * (1 - ((core - ideal) ** 2).sum() / rank)
+
+
+def shaded(seed=0):
+    """Landscapes of three fluorophores, the third weak, whose own absorption takes some of the exciting light; four decimals."""
+    r = np.random.default_rng(seed)
+    a = r.random((12, 3)) * [1, 0.5, 0.1]
+    b, c = [np.column_stack([np.exp(-(((np.arange(n) - r.uniform(1, n - 2)) / r.uniform(*width)) ** 2)) for _ in range(3)]) for n, width in ((12, (1.5, 3.5)), (8, (1.2, 3)))]
+    x = built([a, b, c]) * np.exp(-0.3 * np.einsum("ir,kr->ik", a, c))[:, None, :]
+    x = np.round(x + 0.002 * r.standard_normal(x.shape), 4)
+    fitted = path(x, 3, iterations=5000, tolerance=1e-13)
+    assert fitted["converged"]
+    factors = [np.array(f) for f in fitted["factors"]]
+    return {
+        "array": {"data": x.ravel().tolist(), "shape": list(x.shape)},
+        "options": {"numComponents": 3},
+        "objective": fitted["history"][-1],
+        "coreConsistency": fitted["coreConsistency"],
+        "oneMode": [consistency(x, factors, m) for m in range(3)],
+    }
 
 
 def cut(theta, shape, rank):
@@ -277,6 +307,7 @@ def main() -> None:
                 {"turned": True, "options": {"numComponents": 3, "sampleMode": 2, "tolerance": 1e-6}, **path(turned, 3, samples=1, tolerance=1e-6)},
             ],
             "gaps": [{"options": {"numComponents": k, "center": center}, **optimum(x, k, r, center=center, seen=seen)} for k, center in ((3, False), (2, True))],
+            "shared": shaded(),
         },
         "tucker": {
             "complete": [
@@ -300,6 +331,7 @@ def main() -> None:
         print("  path", entry["options"], len(entry["history"]) - 1, "sweeps, core consistency", round(entry["coreConsistency"], 1))
     for entry in out["parafac"]["gaps"]:
         print("  with gaps", entry["options"], f"objective {entry['objective']:.6g}, gradient {entry['gradient']:.1e}")
+    print("  sizes shared", round(out["parafac"]["shared"]["coreConsistency"], 1), "and in one mode", [round(v, 1) for v in out["parafac"]["shared"]["oneMode"]])
     for entry in out["tucker"]["complete"]:
         print("  Tucker", entry["options"], f"hosvd {entry['hosvd']['objective']:.8g}, hooi {entry['hooi']['objective']:.8g}, {len(entry['hooi']['history']) - 1} sweeps")
     print("  Tucker with gaps", [len(e["history"]) - 1 for e in out["tucker"]["gaps"]], out["tucker"]["least"]["objective"], out["tucker"]["least"]["gradient"])
