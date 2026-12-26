@@ -49,7 +49,7 @@ export const STUDIES = {
   },
   coffee: {
     ...CHEMOTOOLS,
-    what: "infrared spectra of 60 brewed coffees from Ethiopia, Brazil and Vietnam",
+    what: "60 infrared spectra of brewed coffee, 20 of each of three coffees: from Ethiopia, Brazil and Vietnam",
     file: "coffee_spectra.csv", bytes: 2206147, sha256: "540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212",
     others: [{ file: "coffee_labels.csv", bytes: 487, sha256: "6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56" }],
   },
@@ -366,7 +366,7 @@ const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))}
 export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha256Hex, viewOf }) {
   /** What opens a study, for the end of a refusal of `asked`, load or loadStudy: a copy of its file, but for beer. */
   function howToRead(name, asked) {
-    if (name === "beer") return `It is on this page, and await pw.datasets.${asked}("beer") takes no file`;
+    if (name === "beer") return `Beer is on this page, and await pw.datasets.${asked}("beer") takes no file`;
     const { file } = STUDIES[name];
     if (file.endsWith(".csv")) return `pw.datasets.fromCSV(files["${file}"]) reads the spectra`;
     const rows = asked === "load" && name in ROWS;

@@ -5951,7 +5951,7 @@ it is, how large, and in which folder of which repository (also in
 | Name | What it is | Why it is not here |
 | --- | --- | --- |
 | `barley` | near-infrared, 308 spectra with protein, 80 without | no terms for passing it on |
-| `coffee` | infrared, 60 coffees of 3 countries | not decided (MIT) |
+| `coffee` | 60 infrared spectra, 20 of each of 3 coffees | not decided (MIT) |
 | `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
 | `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
 | `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not decided (MIT) |
@@ -6144,8 +6144,9 @@ PATworks, in the job of the glucose study, which holds up no publication: 346 ar
 texts are compared with SciPy, and 18 string arrays with a second reading in Python
 (`tools/make_own_studies_reference.py`). mat-io, run by hand when this was built, reads
 the same 18. The 111 files that SciPy's own tests come with, many of them, by their names,
-from MATLAB 6.5 to 7.4, were read by hand too: 73 give the same values as in SciPy, and the
-others are of a version or byte order that is refused here, damaged, or hold strings.
+from MATLAB 6.5 to 7.4, were read by hand too: 59 give the same values as in SciPy, 14 hold
+only what is not read here (sparse, complex, function handles), and the others are of a
+version or byte order that is refused here, damaged, or hold strings.
 
 ## Batches: grouped validation and scoring
 

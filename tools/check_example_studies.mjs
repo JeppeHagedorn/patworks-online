@@ -388,7 +388,7 @@ console.log("\nFrom a file of your own\n");
     [ARRAYS.beer.sha256, labels.sha256] = [before[0], ARRAYS.beer.sha256];
     const asLabels = await named("load");
     labels.sha256 = before[1];
-    check("PATworks' beer.mat is named too, and needs no file", asBeer.map(({ code, message }, k) => (code === "STUDY_FILE" && message === `b.mat belongs to the beer study; the tablets study is in tablets.mat. It is on this page, and await pw.datasets.${["load", "loadStudy"][k]}("beer") takes no file.` ? "" : message)));
+    check("PATworks' beer.mat is named too, and needs no file", asBeer.map(({ code, message }, k) => (code === "STUDY_FILE" && message === `b.mat belongs to the beer study; the tablets study is in tablets.mat. Beer is on this page, and await pw.datasets.${["load", "loadStudy"][k]}("beer") takes no file.` ? "" : message)));
     check("and so is the second file of a study", asLabels.code === "STUDY_FILE" && asLabels.message.startsWith("b.mat belongs to the coffee study") ? "" : asLabels.message);
   }
   const { crypto: here } = globalThis;
