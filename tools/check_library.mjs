@@ -186,6 +186,7 @@ const NOT_SHOWN = {
   "exportModel.allowTrainingData": "no model of this port needs it (tools/check_export.mjs)",
   "bootstrapPCA.maxMemoryMB": "a limit on memory, which no small study reaches (tools/check_uncertainty.mjs)",
   "bootstrapPLS.maxMemoryMB": "as for bootstrapPCA",
+  "orthomax.maxIterations": "the search ends in fewer than 500 rounds on a small study (tools/check_projection.mjs)",
   "TSNE.maxMemoryMB": "as for bootstrapPCA (tools/check_maps.mjs)",
   "kernelTwoSampleTest.maxKernelBytes": "as for bootstrapPCA (tools/check_adaptation.mjs)",
   "challengeModel.response": "1 is the only value that is taken",
