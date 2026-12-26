@@ -5242,6 +5242,16 @@ the step without it; so do the page and the exported program in their words.
 `propagateSpectralUncertainty` gives every simulated copy of a spectrum the group,
 the class and the columns of that spectrum, so these steps work in it.
 
+**Several responses.** These steps and `pcaImputerStep()` learn none of them, so a
+dataset with several passes through as one with a single response does: alone,
+before a `pls()` of all of them, in `crossValidate`, the searches,
+`nestedValidate`, `permutationTest` and recipes, with `missingY: "omit"` too,
+where they still learn from every row. Your function gets one missing reference
+per row, however many there are. A model or route that works with one response
+says so as without these steps. `node tools/check_columns_responses.mjs` makes
+each of these results by hand, step and model apart in every fold, and compares
+them bit for bit.
+
 PATworks' own tests of the steps are held on their spectra at their tolerances
 (LSS: predictions of new rows to 10⁻⁶, found 2·10⁻¹⁶; the function in a
 search to 10⁻¹⁰, found 4·10⁻¹⁵; group centres exactly), and disturbed

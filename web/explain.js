@@ -290,7 +290,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
         return await gateway.predicted(dataset);
       } catch (error) {
         if (!how || !(error instanceof PatworksError)) throw error;
-        if (measured && work.predictionRows + measured.rows <= maximum) await gateway.predicted(withSpectra(measured, measured.X.slice()));
+        if (measured && work.predictionRows + measured.rows <= maximum) await gateway.predicted(withSpectra(measured, measured.X.slice(), gateway));
         error.message = `With ${how}: ${error.message}`;
         throw error;
       }
@@ -382,10 +382,15 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     return new Dataset({ name, axis, axisName, axisUnit, responseName: "", responseUnit: "", X: spectra, y: new Float64Array(ids.length).fill(NaN), ids, source: null, ...rows });
   }
 
-  /** `dataset` with other values: its batches and columns stay, and the model does not see what it should say. */
-  function withSpectra(dataset, spectra) {
-    const { ids, roles, sourceRows, groups, groupName, samples, source } = dataset;
-    return unlabelled(dataset, spectra, ids, { roles, sourceRows, groups, groupName, samples, source });
+  /**
+   * `dataset` with other values: its batches and columns stay, and the model does
+   * not see what it should say. Before a regression the classes are a column
+   * about the samples as any other, which a step may read.
+   */
+  function withSpectra(dataset, spectra, { model, outputKind }) {
+    const { ids, roles, sourceRows, groups, groupName, classes, className, samples, source } = dataset;
+    const known = outputKind === "response" && typeof model !== "function" ? { classes, className } : {};
+    return unlabelled(dataset, spectra, ids, { roles, sourceRows, groups, groupName, ...known, samples, source });
   }
 
   /** A result that the engine finds too large for a number, in its words. */
@@ -429,14 +434,14 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     const metric = scorer(scoring, direction, gateway.outputKind === "class-label", truth, w);
     const orders = listsOf(engine().explainRowOrders(blockCodes(rowBlocks, dataset), numRepeats, seed), rows);
 
-    const baseline = await metric.score(await predict(withSpectra(dataset, X.slice())), "the spectra as they are");
+    const baseline = await metric.score(await predict(withSpectra(dataset, X.slice(), gateway)), "the spectra as they are");
     const permuted = new Float64Array(total);
     let done = 0;
     for (const [g, group] of groups.entries()) {
       for (const [r, order] of orders.entries()) {
         const changed = X.slice();
         for (let i = 0; i < rows; i++) for (const c of group) changed[i * cols + c] = X[order[i] * cols + c];
-        permuted[done] = await metric.score(await predict(withSpectra(dataset, changed), `${names[g]} shuffled (repeat ${r + 1})`), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
+        permuted[done] = await metric.score(await predict(withSpectra(dataset, changed, gateway), `${names[g]} shuffled (repeat ${r + 1})`), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
         done++;
         if (onProgress) await onProgress({ stage: "permutations", done, total });
       }
@@ -637,7 +642,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
 
     const predicted = new Float64Array(grid.length * rows);
     for (const [k, value] of grid.entries()) {
-      predicted.set(await predict(withSpectra(dataset, changed(dataset, feature, () => value)), `the variable at ${value}`, dataset), k * rows);
+      predicted.set(await predict(withSpectra(dataset, changed(dataset, feature, () => value), gateway), `the variable at ${value}`, dataset), k * rows);
       if (onProgress) await onProgress({ stage: "grid", done: k + 1, total: grid.length });
     }
     return {
@@ -685,7 +690,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       const bins = engine().explainBins(values, edges);
       const ends = [];
       for (const end of [0, 1]) {
-        ends.push(await predict(withSpectra(dataset, changed(dataset, feature, (row) => edges[bins[row] + end])), `the variable at the ${end ? "upper" : "lower"} edge of its bin`, dataset));
+        ends.push(await predict(withSpectra(dataset, changed(dataset, feature, (row) => edges[bins[row] + end]), gateway), `the variable at the ${end ? "upper" : "lower"} edge of its bin`, dataset));
         if (onProgress) await onProgress({ stage: "edges", done: end + 1, total: 2 });
       }
       table = listsOf(summed(() => engine().explainLocalEffects(edges, bins, ends[0], ends[1])), edges.length - 1);

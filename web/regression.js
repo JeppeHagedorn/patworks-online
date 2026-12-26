@@ -36,7 +36,8 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
      * The predictions of `dataset` with their standard deviations and the
      * limits that hold a new measurement with probability `coverage` (0.95) if
      * the model is right: { ids, values, sd, lower, upper, coverage, quantile,
-     * includeNoise }. includeNoise: false is for the mean of many repeated
+     * includeNoise }, and the warnings of the steps before it where they have
+     * some. includeNoise: false is for the mean of many repeated
      * reference values instead of a single one.
      */
     async predictInterval(dataset, options = {}) {
@@ -48,7 +49,8 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
       const n = dataset.rows;
       const out = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predictInterval(X, n, coverage, includeNoise)));
       const [values, sd, lower, upper] = [0, 1, 2, 3].map((k) => out.slice(k * n, (k + 1) * n));
-      return { ids: dataset.ids.slice(), values, sd, lower, upper, coverage, quantile: out[4 * n], includeNoise };
+      const warnings = this.preprocessor?.rowWarnings ?? [];
+      return { ids: dataset.ids.slice(), values, sd, lower, upper, coverage, quantile: out[4 * n], includeNoise, ...(warnings.length ? { warnings: warnings.slice() } : {}) };
     }
 
     /**

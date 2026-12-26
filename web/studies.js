@@ -1518,7 +1518,7 @@ export function functions({ adaptationCall, adaptationFail, adaptationLabelCodes
    * ids, inner fold ids, the choice and the search result) and the split.
    * Spectra may contain NaN (missing values): `train` then holds the gaps, in
    * search and in innerSplits. gridSearch and randomSearch accept them for
-   * candidates with fittedImputerStep() first, or pls() with missingX: "em" and
+   * candidates with pcaImputerStep() or fittedImputerStep() first, or pls() with missingX: "em" and
    * no step before it; a design made from the spectra (Kennard-Stone, duplex)
    * must handle or refuse them. The model an inner search chose is kept, with a
    * warning, when its imputation stopped at the limit in the outer fit.

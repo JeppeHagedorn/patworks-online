@@ -30,9 +30,9 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
    * The rows that a step of a family (`op`) is applied to, as it sees them:
    * `X` and `axis` as they reach it, with the groups, the classes and the
    * columns of samples they have. What is to be predicted is not there: `y` is
-   * NaN, one per row however many responses the dataset has, and before a classifier the column called `answer` (answerNames of the rows
-   * it was fitted to) is refused, whether it is these rows' classes or in
-   * their table. (`answer` null: no classifier follows.)
+   * NaN, one per row however many responses the dataset has, and before a
+   * classifier the column called `answer` (answerNames of the rows it was
+   * fitted to) is refused, whether it is these rows' classes or in their table. (`answer` null: no classifier follows.)
    */
   function asApplied(dataset, X, axis, { answer, op }) {
     const seen = new Dataset({ ...withY(dataset, unknown(dataset)), X, axis, ...(answer?.includes((dataset.className ?? "class").normalize("NFC")) ? { classes: null } : {}) });
@@ -271,7 +271,8 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       }
       const { labels, ...more } = result;
       requirePredicted(this.modelType, labels, dataset, (k) => Number.isInteger(k) && k < this.classes.length); // (below 0: no class)
-      return new ClassPredictions({ ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType, labels: Array.from(labels, (k) => (k < 0 ? null : this.classes[k])), ...more });
+      const warnings = this.preprocessor?.rowWarnings ?? []; // (what a step before it says of these rows)
+      return new ClassPredictions({ ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType, ...(warnings.length ? { warnings: warnings.slice() } : {}), labels: Array.from(labels, (k) => (k < 0 ? null : this.classes[k])), ...more });
     }
 
     async diagnostics() {
