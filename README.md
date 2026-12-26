@@ -4792,7 +4792,8 @@ if a download fails or a worker is stopped at any point:
   with these hashes (`STAMPED`), and a worker marked so refuses a `build.json`
   without them: one of protocol 17 or before, still in a cache of the server
   beside files of the new version. A worker without the mark takes it.
-- A copy is deleted only once a newer one is complete. There are at most two.
+- A copy is deleted only once a newer one is complete. There are at most two,
+  or three for a moment in a browser without Web Locks (Safari before 15.4).
 - The worker of a new version takes over only with a complete copy of its
   own. Otherwise the earlier one stays, with its copy, and the next visit
   tries again; the line under *Open analysis…* says why the copy could not be
@@ -8131,12 +8132,12 @@ node tools/check_glucose.mjs
   `tools/fixtures/sw_protocols.json`: a file added and forgotten in one of
   them fails by name. A name is found in any quotes, but one put
   together while the page runs cannot be found in the text; such a file is still caught by being in `web/`.
-  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 5,200
+  It also runs `web/sw.js` itself (`tools/worker_orders.mjs`) through 8,000
   orders of refresh, install, activate, two pages, a version published in
   between, a file renamed or gone, a version taken back, a server that still
   gives some files of the version before, failing answers, no
-  storage left, no network and workers stopped at any step, after the
-  worker of protocol 17 and after its own kind, and looks at the caches after
+  storage left, no network, no Web Locks and workers stopped at any step, after the
+  workers published with protocols 17, 19 and 20 and after its own kind, and looks at the caches after
   each step. The worker of 17 and `sw.js` without any one of its rules fail
   there. No browser; it needs the repository's history.
 - `tools/check_offline_page.mjs` publishes new versions under an open page in

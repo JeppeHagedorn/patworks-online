@@ -64,9 +64,11 @@ class Ask {
  * browser has them; `slow`: the first worker is a slow one, so that much of
  * what it began ends after the next version is there; `full`: how often a
  * file finds no storage left; `stale`: how often the server still gives a
- * file of the version before. Gives { faults: [what went wrong], steps }.
+ * file of the version before; `instant`: many steps fall into one millisecond
+ * of the clock, as they do on a fast device. Gives { faults: [what went
+ * wrong], steps }.
  */
-export async function runOrder({ versions, seed, clock = false, locks: hasLocks = true, slow = false, full = 0, stale = 0 }) {
+export async function runOrder({ versions, seed, clock = false, locks: hasLocks = true, slow = false, full = 0, stale = 0, instant = false }) {
   // ---------------------------------------------------------------- draws
   let x = seed * 2654435761 + 1;
   const draw = () => {
@@ -167,7 +169,7 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
       };
       const crypto = { subtle: { digest: (_, bytes) => step(run, () => new Uint8Array(sha256(Buffer.from(bytes))).buffer) } };
       // (No timer: a stalled answer is not among the orders tried here.)
-      new Function("self", "caches", "fetch", "navigator", "crypto", "Response", "Request", "Date", "setTimeout", "clearTimeout", text)(self, store, fetched, navigator || {}, crypto, Answer, Ask, Clock, () => 0, () => {});
+      new Function("self", "caches", "fetch", "navigator", "crypto", "Response", "Request", "Date", "setTimeout", "clearTimeout", "Math", text)(self, store, fetched, navigator || {}, crypto, Answer, Ask, Clock, () => 0, () => {}, Object.create(Math, { random: { value: draw } }));
     };
     /** Send it an event; it starts for that if it is not running. Gives how what it waits for ends; never, if it is stopped. */
     worker.send = (type, event) => {
@@ -306,7 +308,7 @@ export async function runOrder({ versions, seed, clock = false, locks: hasLocks 
     let at = draw() * steps.reduce((sum, [run]) => sum + run.speed, 0);
     const next = steps.findIndex(([run]) => (at -= run.speed) < 0);
     const [[, run]] = steps.splice(Math.max(next, 0), 1);
-    now += 1 + Math.floor(draw() * 400);
+    now += instant ? Number(draw() < 0.02) : 1 + Math.floor(draw() * 400);
     run();
     await settle();
     maybeActivate();
