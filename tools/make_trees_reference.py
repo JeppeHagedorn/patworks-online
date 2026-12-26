@@ -25,6 +25,10 @@ shares code with the Rust port.
            beer, where hundreds of wavelengths part a few samples alike and
            rounding decides. MATLAB's sum() may round in another order than
            cumsum; the order is a choice made here and in the port.
+           Entropy takes ln(c) of the counts rounded to the nearest double (from
+           Python's decimal module), the port too: with np.log or log() of a
+           platform, a unit off for some counts, another of two equal splits can
+           come first.
   forests  the same with the random draws of the port: tree t from NumPy's
            RandomState([seed, t]), rows by ceil(n u), the variables of a node by
            the first steps of a Fisher-Yates shuffle, orders by sorting uniform
@@ -38,6 +42,7 @@ shares code with the Rust port.
 """
 import json
 import pathlib
+from decimal import Context, Decimal
 
 import numpy as np
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -145,7 +150,10 @@ def binned(X, num_bins):
 
 
 total = lambda v: float(np.cumsum(v)[-1])
-x_log_x = lambda c: c * np.log(np.maximum(c, 1))
+# ln(c) rounded to the nearest double (np.log is a unit off for some, and which of two
+# splits that part the classes alike comes first is a matter of rounding).
+LOGS = np.array([0.0] + [float(Decimal(c).ln(Context(prec=50))) for c in range(1, 2001)])
+x_log_x = lambda c: c * LOGS[np.asarray(c, dtype=int)]
 
 
 def draw_variables(p, count, stream):

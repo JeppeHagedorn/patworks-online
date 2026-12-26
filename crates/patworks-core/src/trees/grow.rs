@@ -19,7 +19,8 @@
 //! The sums are made as PATworks makes them, row by row within a bin and then
 //! bin by bin. That matters where many variables part the rows in the same way,
 //! as neighbouring wavelengths do: their gains are equal but for rounding, and
-//! rounding then says which is the first.
+//! rounding then says which is the first. For entropy that takes logarithms
+//! that are the same everywhere ([`CountLogs`]).
 
 use super::bins::Bins;
 use super::{Tree, LEAF};
@@ -78,8 +79,38 @@ pub struct Grower {
     swaps: Vec<usize>,
     tried: Vec<u32>,
     aside: Vec<u32>,
-    /// `c * ln(c)` of every count (0 of 0 and 1).
-    x_log_x: Vec<f64>,
+    logs: CountLogs,
+}
+
+/// `c * ln(c)` of the counts from 0 (0 of 0 and 1), with ln(c) rounded to the
+/// nearest double. The logarithm of a platform is a unit off in the last place
+/// for some counts, for others in the browser than on this machine: enough to
+/// choose another of two splits that part the classes in the same way, one the
+/// other way round.
+#[derive(Default)]
+struct CountLogs {
+    of: Vec<f64>,
+    /// ln of the last count, in units of 2^-120.
+    last: u128,
+}
+
+impl CountLogs {
+    /// Up to `count`: ln(c) - ln(c - 1) = 2 (z + z^3/3 + z^5/5 + ...), z = 1 / (2c - 1).
+    fn reach(&mut self, count: usize) {
+        const ONE: u128 = 1 << 120;
+        for c in self.of.len()..=count {
+            if c > 1 {
+                let below = 2 * c as u128 - 1;
+                let (mut power, mut k) = (2 * ONE / below, 1);
+                while power > 0 {
+                    self.last += power / k;
+                    power /= below * below;
+                    k += 2;
+                }
+            }
+            self.of.push(c as f64 * (self.last as f64 / ONE as f64));
+        }
+    }
 }
 
 impl Grower {
@@ -97,7 +128,7 @@ impl Grower {
             swaps: Vec::new(),
             tried: Vec::new(),
             aside: Vec::new(),
-            x_log_x: Vec::new(),
+            logs: CountLogs::default(),
         }
     }
 
@@ -127,9 +158,7 @@ impl Grower {
             depth: vec![0],
         };
         if settings.criterion == Criterion::Entropy {
-            for c in self.x_log_x.len()..=rows.len() {
-                self.x_log_x.push(c as f64 * (c.max(1) as f64).ln());
-            }
+            self.logs.reach(rows.len());
         }
         // The rows of node k are rows[spans[k]]; a split parts them in place, each side in its order.
         let mut spans = vec![(0, rows.len())];
@@ -294,7 +323,7 @@ impl Grower {
             totals[class[row as usize] as usize] += 1;
         }
         let gini = settings.criterion == Criterion::Gini;
-        let logs = &self.x_log_x;
+        let logs = &self.logs.of;
         let squares =
             |counts: &[u32]| -> f64 { counts.iter().map(|c| f64::from(*c) * f64::from(*c)).sum() };
         let log_sum = |counts: &[u32]| -> f64 { counts.iter().map(|c| logs[*c as usize]).sum() };
@@ -349,5 +378,24 @@ impl Grower {
             }
         }
         (best.gain > 1e-10 * rows).then_some(best)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{LN_10, LN_2};
+
+    #[test]
+    fn the_logarithms_of_counts_are_rounded_to_the_nearest_double() {
+        let mut logs = CountLogs::default();
+        logs.reach(7);
+        logs.reach(20_000);
+        assert_eq!(logs.of[..3], [0.0, 0.0, 2.0 * LN_2]);
+        assert_eq!(logs.of[10], 10.0 * LN_10);
+        for (c, own) in logs.of.iter().enumerate().skip(2) {
+            let platform = c as f64 * (c as f64).ln();
+            assert!((own - platform).abs() <= 4.0 * f64::EPSILON * own, "{c}");
+        }
     }
 }
