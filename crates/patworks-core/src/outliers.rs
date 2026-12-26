@@ -319,7 +319,7 @@ fn residual_thetas(residual: &Mat, x: &Mat) -> Option<([f64; 3], i32)> {
 }
 
 /// Jackson-Mudholkar limit from theta1..3 (see `jackson_mudholkar`).
-fn jackson_mudholkar_thetas([t1, t2, t3]: [f64; 3], confidence: f64) -> f64 {
+pub(crate) fn jackson_mudholkar_thetas([t1, t2, t3]: [f64; 3], confidence: f64) -> f64 {
     let z = norm_ppf(confidence);
     let h0 = 1.0 - (2.0 * t1 * t3) / (3.0 * t2 * t2);
     if h0.abs() < 1e-6 {
@@ -336,7 +336,7 @@ fn jackson_mudholkar_thetas([t1, t2, t3]: [f64; 3], confidence: f64) -> f64 {
 }
 
 /// Box's scaled chi-square limit from theta1, theta2.
-fn box_limit([t1, t2, _]: [f64; 3], confidence: f64) -> f64 {
+pub(crate) fn box_limit([t1, t2, _]: [f64; 3], confidence: f64) -> f64 {
     t2 / t1 * chi2_quantile(confidence, t1 * t1 / t2)
 }
 

@@ -25,6 +25,7 @@ mod envelope;
 // ---- maps: TSNE, UMAP, trustworthiness
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA
 // ---- imaging: spectral similarity, target detection, streaming RX, pure pixels
+mod imaging;
 // ---- trees: RandomForest, GradientBoosting
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
 

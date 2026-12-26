@@ -1,0 +1,18 @@
+{
+ "spectral angle mapper": ["spectralSimilarity"],
+ "adaptive cosine estimator": ["spectralSimilarity"],
+ "identify material": ["spectralSimilarity"],
+ "endmember extraction": ["unmixSuccessiveProjection"],
+ "pure pixels": ["unmixSuccessiveProjection"],
+ "fraction map": ["unmixSuccessiveProjection"],
+ "target detection": ["iterativeTargetDetection"],
+ "microplastic": ["iterativeTargetDetection"],
+ "foreign matter image": ["iterativeTargetDetection"],
+ "apply target detection": ["applyTargetDetection"],
+ "calibrated detector": ["applyTargetDetection"],
+ "large image": ["scoreTargetTiles"],
+ "image strips": ["scoreTargetTiles"],
+ "line scan camera": ["StreamingRX"],
+ "reed xiaoli": ["StreamingRX"],
+ "anomaly detection": ["StreamingRX"]
+}

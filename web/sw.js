@@ -108,6 +108,7 @@ const ASSETS = [
   // ---- maps
   // ---- multiway
   // ---- imaging
+  "imaging.js",
   // ---- trees
   // ---- regression
   // ---- plots

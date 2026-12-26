@@ -191,6 +191,7 @@ const NOT_SHOWN = {
   "challengeModel.minCoverage": "a share, of which this check tries only whole numbers, and 1 is all",
   "pairedClassifierComparison.modelNames": "names, which the result gives back and uses nowhere else",
   "pairedModelComparison.modelNames": "as for pairedClassifierComparison",
+  "unmixSuccessiveProjection.tileSize": "how many pixels are worked on at a time, more than an example has (tools/check_imaging.mjs tries fewer)",
   "propagateSpectralUncertainty.maxBatchRows": "how many spectra are predicted at a time, not what comes out",
   "writeValidationReport.includePlots": "no figure is drawn, as the entry says",
   "exportModel.allowNonconvergedEM": "needs a model whose gaps were filled and did not converge (tools/check_missing.mjs)",

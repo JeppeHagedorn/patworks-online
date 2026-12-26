@@ -119,7 +119,7 @@ section("controls", async () => {
     "another model": [[pw.snv()], /^Its model is MLR, which has no control on this page\.$/, pw.mlr()],
   };
   for (const [name, [steps, wanted, model]] of Object.entries(cases)) check(`refused, with the reason: ${name}`, says(refusal(steps, model), wanted));
-  check("the ways to write a unit", [["cm-1", "cm⁻¹", "cm^-1", "1/cm", "CM-1", "cm^{-1}"].map(unitKey), ["nm", "nanometers", "Nanometres"].map(unitKey), unitKey("µm") === unitKey("micrometer")].map((v) => (Array.isArray(v) ? new Set(v).size : v)), [1, 1, true]);
+  check("the ways to write a unit", [["cm-1", "cm⁻¹", "cm^-1", "1/cm", "CM-1", "cm^{-1}"].map(unitKey), ["nm", "nanometers", "Nanometres"].map(unitKey), ["\u00b5m", "\u03bcm", "um", "micrometer", "Micrometres", "micron", "microns"].map(unitKey)].map((v) => (Array.isArray(v) ? new Set(v).size : v)), [1, 1, 1]);
 });
 
 // ---------------------------------------------------------------- the page

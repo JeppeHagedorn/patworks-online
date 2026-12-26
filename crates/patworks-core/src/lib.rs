@@ -228,6 +228,10 @@ pub mod predictor_envelope;
 // ---- multiway
 
 // ---- imaging
+pub mod spectral_similarity;
+pub mod streaming_rx;
+pub mod target_detection;
+pub mod unmixing;
 
 // ---- trees
 

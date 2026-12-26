@@ -14,9 +14,9 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 164 ported, 46 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 170 ported, 46 partly ported, 0 in progress, 27 planned, 12 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 381).
 
-The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
+The 381 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
 **Changed in b882c28 (release 1.2.0) and not taken over yet.** The port was held to 432f9a3 before; 004e1f4, which it is held to now, differs from b882c28 in three dates and a status note alone. What b882c28 changed, one line per piece of work; a line goes with the commit that takes it over:
 
@@ -326,12 +326,13 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
-| `applyTargetDetection / scoreTargetTiles` | waiting for a real need | low | moderate | imaging: they apply a model of `iterativeTargetDetection`, which waits too |
+| `applyTargetDetection` | ported | low | moderate | JS `pw.applyTargetDetection` (`web/imaging.js`): the model or the whole result of `pw.iterativeTargetDetection`, also read from JSON; Mask, Axis and AxisUnits. Results saved by PATworks before its models had a FormatVersion are not read |
 | `fitNetAnalyteSignal / applyNetAnalyteSignal` | ported | medium | easy | JS `pw.fitNetAnalyteSignal` (a plain-data model, axis recorded from datasets), `pw.applyNetAnalyteSignal` |
-| `iterativeTargetDetection` | waiting for a real need | low | moderate | imaging: labels the pixels of a spectral image |
-| `spectralSimilarity` | waiting for a real need | medium | easy | compares any spectra with a library by angle (SAM), not only pixels, and is small; `pw.spectralDistance` covers distances between spectra. GSAM and ACE need background spectra |
-| `StreamingRX` | waiting for a real need | low | easy | imaging: scores the lines of a line-scan camera as they arrive |
-| `unmixSuccessiveProjection` | waiting for a real need | low | moderate | imaging: finds pure pixels. `pw.mcr` resolves mixtures without an image |
+| `iterativeTargetDetection` | ported | low | moderate | JS `pw.iterativeTargetDetection` (`web/imaging.js`): one row per pixel with imageSize; Mask, TargetNames, Axis and AxisUnits, ClutterComponents, Method, MaxCondition, LowThreshold, HighThreshold, Confidence, MaxIterations. The model is plain data. The deprecated aliases (QConfidence, XAxis, TerminationReason) are left out |
+| `scoreTargetTiles` | ported | low | moderate | JS `pw.scoreTargetTiles` (`web/imaging.js`): imageSize, TileHeight, Sink (rows from 0, and a tile with the numbers of its pixels), Mask, Axis and AxisUnits. Results per pixel, in the order of the spectra, instead of maps |
+| `spectralSimilarity` | ported | medium | easy | JS `pw.spectralSimilarity` (`web/imaging.js`): SAM, GSAM and ACE of any spectra against any targets, Clutter, Regularization; Center, UndefinedSamples and UndefinedTargets in the result. `pw.spectralDistance` covers distances between spectra |
+| `StreamingRX` | ported | low | easy | JS `pw.streamingRx` (`web/imaging.js`): NumProjections, WarmupLines, Momentum, UpdateLimit, Regularization, Seed; `score(lines, { imageSize })` gives the distances and the next detector, with Mean, Covariance, Projection and LinesSeen. The projection of a seed is drawn as MATLAB documents its generator, not compared with it |
+| `unmixSuccessiveProjection` | ported | low | moderate | JS `pw.unmixSuccessiveProjection` (`web/imaging.js`): one row per pixel, column by column of the image, with imageSize; Mask, MaxIterations, Tolerance, TileSize. Pixel numbers from 0. `pw.mcr` resolves mixtures without pure pixels |
 
 ## multiway
 
@@ -495,7 +496,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `plotRegressionResiduals` | page view | – | – | `index.html#chart-residuals`: cross-validation, excluded and test samples |
 | `plotResidualControlChart` | page view | – | – | `monitor.html#chart-ewma`, `monitor.html#chart-cusum` |
 | `plotSpectralRegistration` | no page view yet | – | – | the numbers: `pw.spectralRegistration` |
-| `plotTargetDetection` | no page view yet | – | – | target detection waits for a real need |
+| `plotTargetDetection` | no page view yet | – | – | the engine has the results (`pw.iterativeTargetDetection`); the map of the calls is not drawn yet |
 | `PredictedVsActualPlot` | page view | – | – | `index.html#chart-predicted` |
 | `QQPlot` | no page view yet | – | – | nor a function for its numbers |
 | `RegressionInfluencePlot` | page view in part | – | – | `index.html#chart-diagnostics`: studentized residual against leverage, with Cook's distance above 4/N marked and its values in the table; no Cook's distance plot |

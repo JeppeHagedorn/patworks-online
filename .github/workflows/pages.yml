@@ -206,6 +206,8 @@ jobs:
       # ---- maps
       # ---- multiway
       # ---- imaging
+      - name: Similarity to target spectra, pure pixels, target detection and line-scan anomalies against PATworks' tests, NumPy and SciPy
+        run: node tools/check_imaging.mjs
       # ---- trees
       # ---- regression
       # ---- plots

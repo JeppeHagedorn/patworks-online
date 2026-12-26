@@ -9,8 +9,8 @@ COMMIT (or --commit REV), not from the working folder, and nothing is written
 there. For every public function and class with options (the names are those
 of tools/fixtures/upstream_functions.json) it reads the `arguments` block: of
 the function itself, or of the constructor of a class. An option is a line
-"options.Name ... = value"; the value is kept as MATLAB writes it, without a
-comment. Not MATLAB: nothing is run or computed.
+"options.Name ... = value", or "opts.Name ... = value"; the value is kept as
+MATLAB writes it, without a comment. Not MATLAB: nothing is run or computed.
 
 Writes tools/fixtures/library_defaults.json, which tools/check_library.mjs
 compares with the defaults of the Library. --check writes nothing and fails
@@ -73,7 +73,7 @@ def uncommented(line):
 
 def default_of(line):
     """(Name, value) of an option's line; value None for one without a default."""
-    declared = re.match(r"options\.(\w+)(.*)$", line, re.S)
+    declared = re.match(r"(?:options|opts)\.(\w+)(.*)$", line, re.S)
     if not declared:
         return None
     name, rest = declared.groups()

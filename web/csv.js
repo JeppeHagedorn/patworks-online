@@ -243,6 +243,10 @@ export function nameAndUnit(header) {
   return match ? { name: match[1].trim() || header.trim(), unit: match[2].trim() } : { name: header.trim(), unit: "" };
 }
 
+/** A unit as it is compared: "cm⁻¹", "cm^-1" and "1/cm" are one, and so are "nm" and "nanometers", or "µm", "um" and "microns". */
+export const unitKey = (unit) =>
+  String(unit ?? "").normalize("NFKC").toLowerCase().replace(/[\u2212\u2013]/g, "-").replace(/[\s^{}()]/g, "").replace(/^1\/cm$/, "cm-1").replace(/^nanomet(er|re)s?$/, "nm").replace(/^(micromet(er|re)s?|microns?|um)$/, "\u03bcm");
+
 function checkAxis(axis, names) {
   if (axis.length < 2) return;
   const step = Math.sign(axis[1] - axis[0]);

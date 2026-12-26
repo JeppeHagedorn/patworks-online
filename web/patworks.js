@@ -21212,6 +21212,89 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- multiway
 
 // ---- imaging
+const imagingPart = familyPart("The functions for spectral images", () => import("./imaging.js"), () => ({ choice, fromInfinity, matrixInput, number, sameAxis, wave7Options, whole }));
+/**
+ * The cosine of the angle between every spectrum and every target spectrum
+ * (patworks.detection.spectralSimilarity): 1 the same shape, 0 unrelated, -1
+ * opposite, whatever the intensity. `spectra` and `targets`: datasets, { X,
+ * rows, cols } or arrays of rows. method: "sam" (spectral angle mapper),
+ * "gsam" (after whitening with the covariance of the background spectra
+ * `clutter`) or "ace" (their mean subtracted too); regularization (0.01): the
+ * ridge, as a fraction of the largest variance of the clutter. Returns {
+ * method, scores { X, rows, cols } (spectra x targets), ids, targetIds, center,
+ * undefinedSamples, undefinedTargets }; one without a shape scores NaN.
+ */
+export async function spectralSimilarity(...args) {
+  return viaPart(imagingPart, "spectralSimilarity", args, false);
+}
+/**
+ * The `count` pure pixels of an image and the fractions of these in every
+ * pixel (patworks.detection.unmixSuccessiveProjection): successive projection,
+ * then least squares with fractions of at least 0 that sum to 1. `spectra`: one
+ * row per pixel (a dataset, { X, rows, cols } or rows), column by column of the
+ * image as PATworks unfolds it; imageSize [height, width] is checked and kept.
+ * mask: one true or false per pixel, the pixels to use. maxIterations (500) and
+ * tolerance (1e-8) of the fractions, per block of tileSize (8192) pixels.
+ * Returns { endmembers, pixelIndices (rows from 0), pixelIds, abundances,
+ * residual, converged, iterations, ids, imageSize }.
+ */
+export async function unmixSuccessiveProjection(...args) {
+  return viaPart(imagingPart, "unmixSuccessiveProjection", args, false);
+}
+/**
+ * The pixels of an image that hold a known material
+ * (patworks.detection.iterativeTargetDetection): every spectrum as
+ * clutterComponents (1) directions of the image's own background plus `targets`
+ * in amounts of at least 0, refitted without the pixels that stand out until
+ * none does. What a pass called possible or no-call stays so, also where the last
+ * fit would not: applyTargetDetection() on the same image can differ there.
+ * `spectra` as for unmixSuccessiveProjection(); every spectrum counts by its
+ * shape alone. Options: imageSize, mask, targetNames, axis and axisUnits
+ * (for rows; a dataset has its own), method ("els-gls" or "els"), maxCondition
+ * (10), lowThreshold (2.5) and highThreshold (5) in SDs of the background,
+ * confidence (0.999) of the residual's limit, maxIterations (10). Returns {
+ * pixelClass and classifications ("clutter", "possible", "detected", "no-call",
+ * "excluded"), scores, contributions, qResiduals, qLimit, clutterMask, model,
+ * history, converged, stopReason, ... }: see docs/library/imaging.md.
+ */
+export async function iterativeTargetDetection(...args) {
+  return viaPart(imagingPart, "iterativeTargetDetection", args, false);
+}
+/**
+ * Another image with the model of an iterativeTargetDetection() (its result,
+ * or its `model`, also read from JSON), nothing refitted
+ * (patworks.detection.applyTargetDetection): every pixel is called by itself.
+ * Options: imageSize, mask, axis and axisUnits as there; the axis must be the
+ * model's. Returns the same fields of the pixels, qLimit and targetNames.
+ */
+export async function applyTargetDetection(...args) {
+  return viaPart(imagingPart, "applyTargetDetection", args, false);
+}
+/**
+ * applyTargetDetection() a strip of tileHeight (32) image rows at a time, for a
+ * large image (patworks.detection.scoreTargetTiles): the engine holds one strip.
+ * imageSize is needed. Returns the same fields; or with `sink`, a function
+ * (rows, tile) that is called with every strip, {}: tile has the fields of its
+ * pixels, imageSize, and pixelIndices in the image. The next strip waits for a
+ * promise that sink returns, so that a page can draw in between.
+ */
+export async function scoreTargetTiles(...args) {
+  return viaPart(imagingPart, "scoreTargetTiles", args, false);
+}
+/**
+ * What stands out in the lines of a line-scan camera while they arrive, with no
+ * target known (patworks.detection.StreamingRX): a detector whose score(lines,
+ * { imageSize }) gives { distances, ids, imageSize, detector }, every pixel's
+ * Mahalanobis distance to the background of the lines before, and the detector
+ * for the next lines; the one it is called on stays as it is. A list of rows is
+ * one line; for more give imageSize [lines, pixels] and the pixels down the
+ * columns, pixel 0 of every line, then pixel 1 (not lines.flat()). Options:
+ * numProjections (8), warmupLines (10; their distances are NaN), momentum (0.1),
+ * updateLimit (Infinity), regularization (1e-6), seed (380).
+ */
+export async function streamingRx(...args) {
+  return viaPart(imagingPart, "streamingRx", args, false);
+}
 
 // ---- trees
 

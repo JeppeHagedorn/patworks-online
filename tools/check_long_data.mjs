@@ -226,6 +226,10 @@ const SHORT = {
   // ---- maps
   // ---- multiway
   // ---- imaging
+  "imaging.js": {
+    "m.engine": "the matrices, vectors and limits of a target model: seven arrays",
+    "apply: x.rows": "a method of the engine, not Function.apply", "apply: pixels.length": "a method of the engine, not Function.apply",
+  },
   // ---- trees
   // ---- regression
   // ---- plots
