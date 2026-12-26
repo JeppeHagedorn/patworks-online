@@ -6,11 +6,13 @@
 //! | [`smo`]        | `+internal/+kernel/smoSolve.m`: SMO with second-order working sets, for one or two equality constraints |
 //! | [`platt`]      | `+classification/+internal/svmBinaryFit.m`: Platt's SMO |
 //! | [`svr`]        | `+regression/SVR.m`, `+internal/svrDualFit.m`          |
+//! | [`one_class`]  | `+outliers/OneClassSVM.m`                              |
 //!
 //! The kernels are those of [`crate::regressors::kernel`]
 //! (`+internal/+kernel/kernelMatrix.m` and `medianScale.m`). No solver draws
 //! random numbers.
 
+pub mod one_class;
 pub mod platt;
 pub mod smo;
 pub mod svr;

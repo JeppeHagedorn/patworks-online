@@ -16,6 +16,7 @@ mod common;
 
 use common::{assert_close, flat, load, load_beer, matrix, max_abs_diff};
 use patworks_core::regressors::kernel::{kernel_matrix_svm, KernelKind, KernelSpec};
+use patworks_core::svm::one_class::{OneClass, OneClassOptions};
 use patworks_core::svm::platt::{self, PlattSettings};
 use patworks_core::svm::smo::{self, Formulation, Problem, SmoSettings, Solution};
 use patworks_core::svm::svr::{Svr, SvrOptions, Tube};
@@ -737,6 +738,204 @@ fn svr_refusals() {
     let wide = Mat::new(1, 2, vec![1.0, 2.0]).unwrap();
     assert_eq!(
         model.predict(&wide).unwrap_err().id,
+        "patworks:estimator:FeatureMismatch"
+    );
+}
+
+fn one_class_options(value: &Value) -> OneClassOptions {
+    OneClassOptions {
+        nu: value["nu"].as_f64().unwrap_or(0.05),
+        machine: machine(value),
+    }
+}
+
+/// One class: multipliers in [0, 1] that sum to nu n; a row at 0 inside or on
+/// the boundary, one at 1 outside or on it, one between on it.
+fn worst_of_the_boundary(model: &OneClass, x: &Mat, nu: f64) -> f64 {
+    let alpha = every(x.rows, &model.support, &model.coefficients);
+    let decision = model.decision(x).unwrap();
+    let mut worst = (alpha.iter().sum::<f64>() - nu * x.rows as f64).abs();
+    for (a, f) in alpha.iter().zip(&decision) {
+        assert!((0.0..=1.0).contains(a));
+        if *a < 1.0 {
+            worst = worst.max(-f);
+        }
+        if *a > 0.0 {
+            worst = worst.max(*f);
+        }
+    }
+    worst
+}
+
+fn check_one_class(name: &str, x: &Mat, new: &Mat, case: &Value) {
+    let options = one_class_options(&case["options"]);
+    let model = OneClass::fit(x, &options).unwrap();
+    let report = &model.convergence;
+    let of = |key: &str| case[key].as_f64().unwrap();
+    assert!(report.converged && report.kkt_residual < 1e-10, "{name}");
+    assert!(
+        worst_of_the_boundary(&model, x, options.nu) < 1e-9,
+        "{name}"
+    );
+    let width = model.inputs.kernel_scale.unwrap() / of("kernelScale");
+    assert!((width - 1.0).abs() < 1e-12, "{name}: width");
+    let relative = report.dual_objective / of("dualObjective") - 1.0;
+    assert!(relative.abs() < OBJECTIVE, "{name}: {relative:e}");
+    let alpha = every(x.rows, &model.support, &model.coefficients);
+    // The multipliers of nearly equal rows may trade places; what they give may not.
+    assert_close(name, &alpha, &flat(&case["coefficients"]), 1e-6, 0.0);
+    assert_eq!(report.bounded as f64, of("bounded"), "{name}");
+    assert!((model.rho - of("rho")).abs() < DECISION, "{name}");
+    let fitted = model.decision(x).unwrap();
+    assert_close(name, &fitted, &flat(&case["fitted"]), DECISION, 0.0);
+    let decision = model.decision(new).unwrap();
+    assert_close(name, &decision, &flat(&case["decision"]), DECISION, 0.0);
+}
+
+#[test]
+fn one_class_against_libsvm() {
+    let reference = load("svm_reference.json");
+    let cloud = &reference["cloud"];
+    let (x, new) = (matrix(&cloud["X"]), matrix(&cloud["Xnew"]));
+    for (k, case) in cloud["cases"].as_array().unwrap().iter().enumerate() {
+        check_one_class(&format!("cloud {k}"), &x, &new, case);
+    }
+    let beer = load_beer();
+    let x = matrix(&beer["calibration"]["X"]);
+    let new = matrix(&beer["test"]["X"]);
+    let cases = reference["beer"]["oneClass"].as_array().unwrap();
+    for (k, case) in cases.iter().enumerate() {
+        check_one_class(&format!("beer {k}"), &x, &new, case);
+    }
+}
+
+/// Two rows, x = -1 and 1, the Gaussian kernel of width 1, not scaled: the
+/// kernel value between them is k = exp(-2).
+#[test]
+fn one_class_by_hand() {
+    let x = Mat::new(2, 1, vec![-1.0, 1.0]).unwrap();
+    let k = (-2.0f64).exp();
+    let fit = |nu| {
+        let machine = MachineOptions {
+            kernel_scale: Some(1.0),
+            scale: false,
+            tolerance: 1e-12,
+            ..MachineOptions::default()
+        };
+        OneClass::fit(&x, &OneClassOptions { nu, machine }).unwrap()
+    };
+    // nu = 0.5: the multipliers sum to 1 and share it, as the rows are alike.
+    let model = fit(0.5);
+    assert_close("half", &model.coefficients, &[0.5, 0.5], 1e-12, 0.0);
+    assert!((model.rho - (1.0 + k) / 2.0).abs() < 1e-12);
+    let middle = Mat::new(1, 1, vec![0.0]).unwrap();
+    let expected = (-0.5f64).exp() - (1.0 + k) / 2.0;
+    let f = model.decision(&middle).unwrap()[0];
+    assert!((f - expected).abs() < 1e-12);
+    assert!((model.anomaly(f) + expected / model.rho).abs() < 1e-12);
+    // nu = 1: both are 1, whatever the kernel; rho is the highest that the
+    // conditions allow, so the rows are on the boundary.
+    let model = fit(1.0);
+    assert_eq!(model.coefficients, [1.0, 1.0]);
+    assert_eq!(model.convergence.bounded, 2);
+    assert!((model.rho - (1.0 + k)).abs() < 1e-15);
+    assert_close("all", &model.decision(&x).unwrap(), &[0.0; 2], 1e-15, 0.0);
+}
+
+/// What PATworks' test asks of a cloud of 200 rows in two variables, on one
+/// drawn with NumPy: the nu-property, about nu of the rows flagged, the
+/// conditions; and distant rows outside, the centre inside.
+#[test]
+fn one_class_flags_about_nu_of_the_calibration() {
+    let cloud = &load("svm_reference.json")["cloud"];
+    let x = matrix(&cloud["X"]);
+    let n = x.rows as f64;
+    for nu in [0.05, 0.1, 0.2] {
+        let machine = MachineOptions {
+            tolerance: 1e-6,
+            ..MachineOptions::default()
+        };
+        let model = OneClass::fit(&x, &OneClassOptions { nu, machine }).unwrap();
+        let sum: f64 = model.coefficients.iter().sum();
+        assert!(model.convergence.converged);
+        assert!((sum / (nu * n) - 1.0).abs() <= 1e-10);
+        assert!(model.convergence.bounded as f64 / n <= nu);
+        assert!(model.coefficients.len() as f64 / n >= nu - 1e-12);
+        let decision = model.decision(&x).unwrap();
+        let outside = decision.iter().filter(|f| model.anomaly(**f) > 0.0).count() as f64 / n;
+        assert!(
+            outside <= nu + 0.05 && outside >= nu / 3.0,
+            "{nu}: {outside}"
+        );
+        assert!(worst_of_the_boundary(&model, &x, nu) < 1e-5);
+        let far = Mat::new(2, 2, vec![10.0, 10.0, -8.0, 0.0]).unwrap();
+        for f in model.decision(&far).unwrap() {
+            assert!(model.anomaly(f) > 0.0);
+        }
+    }
+    let default = OneClassOptions {
+        nu: 0.1,
+        ..OneClassOptions::default()
+    };
+    let model = OneClass::fit(&x, &default).unwrap();
+    let centre = Mat::new(1, 2, vec![0.0, 0.0]).unwrap();
+    assert!(model.anomaly(model.decision(&centre).unwrap()[0]) <= 0.0);
+}
+
+#[test]
+fn one_class_constant_channels_memory_and_refusals() {
+    let case = &load("svm_patworks.json")["constantChannels"];
+    let x = matrix(&case["X"]);
+    let constant = flat(&case["constant"]);
+    let row = |i: usize| [x.row(i), &constant].concat();
+    let wide: Vec<f64> = (0..x.rows).flat_map(row).collect();
+    let wide = Mat::new(x.rows, x.cols + constant.len(), wide).unwrap();
+    let options = OneClassOptions::default();
+    let model = OneClass::fit(&wide, &options).unwrap();
+    assert!(model.inputs.x_scale[3..].iter().all(|s| *s == 1.0));
+    let alone = OneClass::fit(&x, &options).unwrap();
+    let values = model.decision(&wide).unwrap();
+    assert_close("constant", &values, &alone.decision(&x).unwrap(), 1e-9, 0.0);
+
+    let cloud = matrix(&load("svm_reference.json")["cloud"]["X"]);
+    let tight = |cache_size_mb| {
+        let machine = MachineOptions {
+            tolerance: 1e-10,
+            cache_size_mb,
+            ..MachineOptions::default()
+        };
+        OneClass::fit(&cloud, &OneClassOptions { nu: 0.1, machine }).unwrap()
+    };
+    let (whole, small) = (tight(128.0), tight(1e-2));
+    // The whole memory is the solver's here (SVR gives it a third): 6 columns.
+    assert_eq!(whole.convergence.kernel_cache_bytes, 8 * 200 * 200);
+    assert_eq!(small.convergence.kernel_cache_bytes, 8 * 200 * 6);
+    let (a, b) = (whole.decision(&cloud), small.decision(&cloud));
+    assert_close("memory", &a.unwrap(), &b.unwrap(), 1e-8, 0.0);
+
+    let id = |x: &Mat, change: &dyn Fn(&mut OneClassOptions)| {
+        let mut options = OneClassOptions::default();
+        change(&mut options);
+        OneClass::fit(x, &options).unwrap_err().id
+    };
+    let positive = "MATLAB:validators:mustBePositive";
+    assert_eq!(id(&x, &|o| o.nu = 0.0), positive);
+    assert_eq!(id(&x, &|o| o.nu = 1.1), positive);
+    assert_eq!(
+        id(&x, &|o| o.machine.kernel_scale = Some(0.0)),
+        "patworks:outliers:KernelScale"
+    );
+    let one = x.select_rows(&[0]);
+    assert_eq!(id(&one, &|_| ()), "patworks:outliers:TooFewSamples");
+    let huge = Mat::new(3, 1, vec![1e200, -3e200, 2e200]).unwrap();
+    let linear = |o: &mut OneClassOptions| {
+        o.machine.kernel = KernelKind::Linear;
+        o.machine.scale = false;
+    };
+    assert_eq!(id(&huge, &linear), "patworks:outliers:NumericalRange");
+    let narrow = x.select_columns(0, 2);
+    assert_eq!(
+        alone.decision(&narrow).unwrap_err().id,
         "patworks:estimator:FeatureMismatch"
     );
 }

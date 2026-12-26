@@ -5,8 +5,8 @@
 - Title: support vector regression
 - Stage: model
 - Purpose: Regression for curved relations that lets small errors be and counts large ones by their size, not its square.
-- Use it when: The relation is curved, or a few reference values may be wrong: each sample can pull at the model only as hard as boxConstraint allows. Put PCA in front, with about as many scores as PLS needs components, then tune boxConstraint and the kernel by cross-validation. On beer, on 6 scores after SNV, the error in cross-validation was about a tenth lower than that of PLS at its best.
-- Not when: You give it whole spectra and take the defaults: on beer that was much worse than PLS. Three numbers are to be tuned together (boxConstraint, epsilon, kernelScale), and the best of many tries looks better than it is, so keep samples aside to judge it. Far outside the calibration the rbf kernel falls back to one constant, without a warning. It gives no uncertainty for a prediction. PLS is quicker, easier to explain and the usual first choice.
+- Use it when: The relation is curved, or a few reference values may be wrong: each sample can pull at the model only as hard as boxConstraint allows. Put PCA in front, with about as many scores as PLS needs components, then tune boxConstraint and the kernel by cross-validation.
+- Not when: You give it whole spectra with the defaults: much worse than PLS on beer. Three numbers must be tuned together (boxConstraint, epsilon, kernelScale), and the best of many tries looks better than it is: on 6 scores of beer the RMSECV was a tenth lower than that of PLS at its best, the error on the test samples a tenth higher. Keep samples aside to judge it. Far outside the calibration the rbf kernel gives one constant, without a warning. PLS is quicker and easier to explain.
 - Also called: support vector machine regression, svm, svm regressor, support vector regressor, svr, epsilon svr, nu svr, nonlinear, nonlinear model, rbf, kernel, robust regression, machine learning
 - Needs: response
 - Compare with: LSSVM, PLS, KernelPLS, HuberPLS
@@ -48,4 +48,51 @@ for (const kernel of ["linear", "rbf"]) {
 const { details, warnings } = await pw.pipeline(pw.snv(), pw.pca({ numComponents }), pw.svr({ boxConstraint: 10 })).fit(cal);
 print(`rbf, penalty 10: ${details.coefficients.length} of ${cal.rows} samples carry the model; the errors of the others are at most ${details.fittedEpsilon.toPrecision(3)}`);
 warnings.forEach((warning) => print(warning));
+```
+
+## OneClassSVM
+
+- Title: boundary around the calibration
+- Stage: explore
+- Purpose: Draws a boundary around the calibration spectra, of any shape, and says which samples are outside.
+- Use it when: Good samples form several groups or a bent cloud (products, process states), so that one T² limit is too wide between them. Put PCA in front, with few scores, and choose the width of the kernel so that good samples that were left out stay inside. The score says how far out a sample is.
+- Not when: You count on nu. With the automatic width 7 of the 40 calibration samples of beer were outside, not 2, and 7 good ones when they were left out; three times as wide, 2 and 3. Whole spectra are worse: 30 of 40. It sees only what the scores show: a foreign band that Q finds can stay inside, so look at Q as well. For one round cloud T² and Q do the same and say why. Nothing cross-validates it, as it predicts no value.
+- Also called: one class svm, ocsvm, support vector data description, svdd, novelty detection, outlier detection, anomaly, abnormal samples, svm, unsupervised, applicability domain
+- Needs: response
+- Compare with: HotellingT2, QResiduals, SIMCA, BatchMonitor
+- Evidence: svm_reference.json#beer.oneClass; svm_reference.json#cloud.cases
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| nu | Share of the calibration samples that may lie outside; at least this share makes the boundary. With a narrow kernel many more lie on the boundary itself, and some of those count as outside | share, above 0 to 1 | 0.05 |
+| kernel | "rbf" follows any shape; the others draw a boundary that is open or passes through, and are rarely of use here | | "rbf" |
+| kernelScale | Width of the kernel: how far apart two samples may be and still count as alike. "auto" is 0.7 times the median distance between two calibration samples. Larger is smoother and wider | units of what reaches the model, in SDs with scale: true | 3 times the automatic width (details.fittedKernelScale) |
+| degree (only with kernel: "polynomial") | Degree of the polynomial | | 2 |
+| coef0 | Constant in "polynomial" and "sigmoid"; the other kernels have none | | 1 |
+| scale | Divides each variable by its SD first. On scores this makes small components count as much as large ones | | true |
+| tolerance | When the solver stops. Samples on the boundary itself fall on either side by less than this | | 0.001 |
+| maxIterations | Most steps of the solver. You are warned when it stops there (details.convergence) | steps | 100000 |
+| cacheSizeMB | Memory for the kernel. Less is slower with thousands of samples; the result is the same within the tolerance | MB | 128 |
+
+<!-- expect: automatic width \d+\.\d+, nu 0\.05: \d+ of \d+ calibration samples outside; when left out, \d+ -->
+<!-- expect: 3 times as wide, nu 0\.05: \d+ of \d+ calibration samples outside; when left out, \d+ -->
+```js
+// After SNV, on the scores of a PCA: how many calibration samples are outside of the boundary they make, and how many when they are left out.
+// Here all are taken for good samples, so few should be. When many of those left out are, the boundary is too narrow.
+const { foldIds } = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 1 })), cal, folds);
+const rows = (test) => foldIds.map((_, i) => i).filter((i) => test(foldIds[i]));
+const parts = [...new Set(foldIds)].map((fold) => [rows((f) => f !== fold), rows((f) => f === fold)].map((part) => cal.take(part)));
+const most = Math.min(cal.cols, ...parts.map(([rest]) => rest.rows)) - 1; // the smallest training set, less one
+const numComponents = Math.max(1, Math.min(4, most));
+const fit = (samples, options) => pw.pipeline(pw.snv(), pw.pca({ numComponents }), pw.oneClassSvm(options)).fit(samples);
+const outside = ({ ids, labels }) => ids.filter((_, i) => labels[i] === -1);
+const width = (await fit(cal, {})).details.fittedKernelScale;
+for (const [name, kernelScale] of [[`automatic width ${width.toFixed(2)}`, width], ["3 times as wide", 3 * width]]) {
+  for (const nu of [0.05, 0.2]) {
+    const own = outside(await (await fit(cal, { nu, kernelScale })).predict(cal));
+    const left = [];
+    for (const [rest, part] of parts) left.push(...outside(await (await fit(rest, { nu, kernelScale })).predict(part)));
+    print(`${name}, nu ${nu}: ${own.length} of ${cal.rows} calibration samples outside; when left out, ${left.length}${left.length && left.length < 6 ? ` (${left.join(", ")})` : ""}`);
+  }
+}
 ```

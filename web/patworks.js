@@ -2955,7 +2955,7 @@ function errorOption(what, options) {
 
 /** What a prediction holds per row: the field and its number of values per row. */
 const ROW_VALUES = {
-  values: () => 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components, decision: (r) => r.decisionColumns,
+  values: () => 1, labels: () => 1, strict: () => 1, nearest: () => 1, membership: () => 1, rejected: () => 1, ambiguous: () => 1, scores: (r) => r.components ?? 1, decision: (r) => r.decisionColumns,
   probabilities: (r) => r.classes.length, squaredMahalanobis: (r) => r.classes.length, q: (r) => r.classes.length, t2: (r) => r.classes.length, reducedQ: (r) => r.classes.length, reducedT2: (r) => r.classes.length,
 };
 
@@ -16750,10 +16750,10 @@ const finiteNumber = (factory, name, value, { positive = false, nonNegative = fa
   }
 };
 /** KernelScale: "auto" or a positive finite number (patworks:regression:KernelScale). */
-const kernelWidth = (value) => {
+const kernelWidth = (value, id = "patworks:regression:KernelScale") => {
   if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
   if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
-  throw regressorFailure("patworks:regression:KernelScale", `KernelScale must be "auto" or a positive finite number; got ${shown(value)}.`);
+  throw regressorFailure(id, `KernelScale must be "auto" or a positive finite number; got ${shown(value)}.`);
 };
 
 /** A step that is preprocessing (not a model) for a view, a block or a prefix. */
@@ -21158,7 +21158,7 @@ function later(part, name, op, options, check) {
   };
   LATER[op] = { part, factory };
   const { kind } = declaredModel({ op });
-  if (kind === "regression") REGRESSOR_FACTORIES[op] = factory;
+  if (kind === "regression" || kind === "detector") REGRESSOR_FACTORIES[op] = factory;
   if (kind === "classifier") {
     NATIVE_FACTORIES[op] = factory;
     NATIVE_CLASSIFIERS.push(op);
@@ -21210,6 +21210,15 @@ const machineOptions = {
  * has diagnostics(dataset) and, in `details`, the solution.
  */
 export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("epsilon", "nu")], boxConstraint: [1, number({ positive: true })], epsilon: [0.1, number({ nonNegative: true })], nu: [0.5, share], ...machineOptions });
+/**
+ * A boundary around the calibration spectra (patworks.outliers.OneClassSVM),
+ * for normal samples that form no single cloud: predict() says for each sample
+ * whether it is inside (1) or outside (-1), with a score that is above 0
+ * outside. `nu` (0.05): the share of the calibration samples to leave outside;
+ * the other options are those of svr(). The reference values are not used, so
+ * nothing cross-validates it. For whole spectra put pca() in front.
+ */
+export const oneClassSvm = later(svmPart, "oneClassSvm()", "OneClassSVM", { nu: [0.05, share], ...machineOptions, kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:outliers:KernelScale")] });
 
 // ---- projection
 

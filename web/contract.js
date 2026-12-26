@@ -321,7 +321,8 @@ export function leadingSteps(steps) {
 /**
  * One entry per model.
  *
- *   kind       "regression" or "classifier"
+ *   kind       "regression", "classifier" or "detector" (a boundary around
+ *              the spectra: inside or outside, so there is no value to score)
  *   module     where its fitting code is: "start", "extra" or "more"
  *   response   "numeric", "labels" or "none" (a mixture model with a fixed library)
  *   responses  how many response columns it takes
@@ -338,6 +339,7 @@ const classifier = { kind: "classifier", module: "extra", response: "labels", re
 /** The models of the later families: refitted in every fold. */
 const laterRegressor = { ...extraModel, module: "more" };
 const laterClassifier = { ...classifier, module: "more" };
+const laterDetector = { ...laterRegressor, kind: "detector", response: "none" };
 const imputes = (m) => m.missingX === "em";
 /** `value` of a model that does not impute. */
 const unlessImputing = (value) => (m) => (imputes(m) ? null : value);
@@ -369,6 +371,7 @@ export const MODELS = {
   // ---- impute
   // ---- svm
   SVR: laterRegressor,
+  OneClassSVM: laterDetector,
   // ---- projection
   // ---- maps
   // ---- multiway
@@ -388,6 +391,7 @@ MODELS.PredictionEnsemble = { kind: "ensemble", module: "extra", response: "nume
 
 const isLatent = (m) => LATENT.includes(m.op);
 const isClass = (m) => m.kind === "classifier";
+const isDetector = (m) => m.kind === "detector";
 
 /** The declaration of a model step (or of none), its options applied. */
 export function declaredModel(step) {
@@ -736,6 +740,9 @@ const invalidTemplate = { code: "INVALID_OPTION", id: "patworks:regression:Inval
 /** Searches and permutation tests of classifiers need the class scorers. */
 const classSearch = (m) => (isClass(m) ? "A17" : null);
 const REGRESSORS = ["regression", "ensemble"];
+/** What a route that scores values or classes says of a detector. */
+const nothingToScore = (m, where) => `${where} scores predicted values or classes, and ${m.op} only says whether a sample is inside its boundary. Fit it on samples known to be good, then look at predict() for others that are good or bad.`;
+const scored = { kinds: [...REGRESSORS, "classifier"], notTaken: { code: "UNSUPPORTED_MODEL", id: null, message: (m) => nothingToScore(m, "crossValidate()") } };
 /** The wave-7 regressors and the ensembles are refitted by the workflows' loop, which says so. */
 const refitWhere = (m) => (CALIBRATED.includes(m.op) || isClass(m) ? "crossValidate()" : "a cross-validation");
 /** The searches cut windows of the wavelengths after the steps. */
@@ -764,13 +771,13 @@ const INTERVALS = ["laterInEngine", "fittedInIntervals", "featuresInIntervals", 
 export const ROUTES = {
   build: { refuse: BUILD, where: "a pipeline" },
   fit: { missing: true, refuse: FIT },
-  crossValidate: { refits: true, missing: true, refuse: ["fittedInFolds", "fittedInRefit", ...FIT], where: refitWhere, loop: crossValidateLoop },
-  "crossValidate(splits)": { refits: true, missing: true, refuse: ["fittedInRefit", ...FIT], where: "crossValidate()", loop: crossValidateLoop },
+  crossValidate: { refits: true, missing: true, ...scored, refuse: ["fittedInFolds", "fittedInRefit", ...FIT], where: refitWhere, loop: crossValidateLoop },
+  "crossValidate(splits)": { refits: true, missing: true, ...scored, refuse: ["fittedInRefit", ...FIT], where: "crossValidate()", loop: crossValidateLoop },
   gridSearch: {
     refits: true,
     missing: true,
     kinds: REGRESSORS,
-    notTaken: { code: "INVALID_ESTIMATOR", id: null, opens: classSearch, message: (_, { k, got }) => `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },
+    notTaken: { code: "INVALID_ESTIMATOR", id: null, opens: classSearch, message: (m, { k, got }) => isDetector(m) ? nothingToScore(m, "gridSearch()") : `The factory must return a regression pipeline template (pw.pipeline(...) ending with ${REGRESSION_MODELS}) or pw.predictionEnsemble(...); for candidate ${k} it returned ${got}.` },
     refuse: ["fittedInSearch", "fittedInRefit", ...FIT],
     where: "a cross-validation",
     loop: searchLoop,
@@ -785,7 +792,7 @@ export const ROUTES = {
       code: (m) => (isClass(m) ? "UNSUPPORTED_PIPELINE" : "INVALID_OPTION"),
       id: null,
       opens: classSearch,
-      message: (m, { got }) => `permutationTest needs a workflow: a regression pipeline template (ending with ${REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${got}${isClass(m) ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
+      message: (m, { got }) => isDetector(m) ? nothingToScore(m, "permutationTest()") : `permutationTest needs a workflow: a regression pipeline template (ending with ${REGRESSION_MODELS}), a predictionEnsemble(), or (dataset) => number | { score, scoring }; got ${got}${isClass(m) ? " (it permutes the reference values; classification pipelines are not taken)" : ""}.`,
     },
     refuse: ["fittedInSearch", "fittedInRefit", ...FIT],
     where: "a cross-validation",
@@ -806,7 +813,9 @@ export const ROUTES = {
             ? "splitConformal needs a regression pipeline (pls(), pcr(), mlr(), cls(), pacls(), knnRegression() or a wave-7 regressor such as kernelPls() last), not a classifier."
             : m.kind === "ensemble"
               ? "splitConformal takes pipeline templates here; a predictionEnsemble() is not supported yet (a port limitation: PATworks wraps any regressor)."
-              : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...))."
+              : isDetector(m)
+                ? `splitConformal puts an interval around a predicted value, and ${m.op} predicts none.`
+                : "Supply an unfitted value estimator: a pipeline template (pw.pipeline(...))."
         } (patworks:regression:ConformalEstimator)`,
     },
     refuse: ["fittedInTemplate", ...FIT],
@@ -920,7 +929,7 @@ export function planOf(template, route, about = {}) {
   const taken = Array.isArray(template) || ((!r.kinds || r.kinds.includes(m.kind)) && (!r.models || r.models.includes(m.op)));
   const refusal = taken
     ? ((members?.find((p) => p.refusal?.by === "contract") ?? members?.find((p) => p.refusal))?.refusal ?? refusalOf(route, steps, m))
-    : { reason: "model", code: valueOf(r.notTaken.code, m), id: r.notTaken.id, message: r.notTaken.message(m, about), upstream: !r.notTaken.opens?.(m), opens: r.notTaken.opens?.(m) ?? null, by: "contract", step: null, branch: null };
+    : { reason: "model", code: valueOf(r.notTaken.code, m), id: r.notTaken.id, message: r.notTaken.message(m, about), upstream: !(r.notTaken.opens?.(m) || isDetector(m)), opens: r.notTaken.opens?.(m) ?? null, by: "contract", step: null, branch: null };
   const learning = steps.findIndex((s) => s.learns !== "none" || s.mixesRows);
   const loop = r.loop?.(everyStep(steps).map(({ s }) => s), m);
   return {

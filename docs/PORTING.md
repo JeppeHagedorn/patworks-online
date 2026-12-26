@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 156 ported, 55 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 157 ported, 55 partly ported, 0 in progress, 25 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -168,7 +168,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath (JS `fitted.predictPath()`), score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; `fitted.sampleDiagnostics()`; MissingX "em" in the fit, "tsr" and "pmp" in predict (`plsda({ missingX, maxIterations, tolerance })`); missing: single precision, diagnostics() (scores and Q; refused) |
 | `RandomForest` | waiting for a real need | low | hard | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS-DA for full spectra. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `SIMCA` | ported | high | moderate | class PCAs, Q (Jackson–Mudholkar, moment fallback, floor) and T² limits, the four rules, strict and most-probable labels, diagnostics, per-class components; JS `pw.simca()` in pipelines, crossValidate and evaluate (membership report); a strict label not assigned is `null` (PATworks: `""`, with numeric classes turned into text), scored as text as `SIMCA.score` does, in crossValidate too (where PATworks' crossValidate would raise InvalidLabels for numeric classes); crossValidate counts notAssigned, ambiguous and rejected; no NJobs (classes fitted in turn) |
-| `SVMDA` | planned, wave 14 | medium | moderate | package A14. Only the class probabilities draw random numbers (their inner folds); the machines are checked by their optimality conditions |
+| `SVMDA` | planned, wave 14 | medium | moderate | package A14. Its two solvers are in the engine, checked; to come: pairs of classes, weights, the nu form and probabilities (random folds) |
 
 ## modelSelection
 
@@ -260,7 +260,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `QResiduals` | ported | core | easy | Jackson-Mudholkar, Box chi-square and percentile limits, PATworks' eigenvalue cutoff and scaling in extreme units; JS `fitted.diagnostics()`, whose `warnings` name an undefined limit (T² and DModX too); page outlier panel |
 | `CooksDistance` | ported | high | easy | conditional and refit, Components, Threshold; MLR, PCR, PLS (one or more responses); JS `fitted.cooksDistance()` |
 | `mccvOutlierMap` | ported | high | moderate | JS `pw.mccvOutlierMap` (a component count or a pipeline of any steps and pls/pcr/mlr; groups); splits from mt19937ar, not PATworks' mrg32k3a substreams (other splits for the same seed); steps that read the rows' groups get those of each split (PATworks passes the metadata of all rows, so such splits fail there); no NJobs, Metadata |
-| `OneClassSVM` | planned, wave 14 | low | hard | package A14. No random numbers, checked by its optimality conditions |
+| `OneClassSVM` | ported | low | hard | the end of a pipeline, `pw.oneClassSvm()`: every option; `predict()` gives `labels` (1 inside, -1 outside) and `scores` (predictResiduals, scoreSamples), `decisionFunction()` f, `criticalValue` the limit 0, `details` the solution. fitPredict and fitPredictResiduals are fit and then predict. Refused by the functions that score a predicted value (crossValidate, gridSearch, permutationTest, nestedValidate, splitConformal, ensembles: "no-value" below), which PATworks does not refuse |
 | `scoreEllipse` | ported | medium | easy | one or two components, points; JS `pw.scoreEllipse()`; curve may start at another point (eigenvector signs) |
 | `StudentizedResiduals` | ported | high | easy | PLS, one or more responses; JS `fitted.studentizedResiduals()` |
 
@@ -555,6 +555,7 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 - missing: the step fills missing values, which the steps around it do not take
 - chain: the route runs the start module's plain steps, and this one is fitted in the engine's chain
 - family: the route hands its steps to the engine in one piece, and a step of a later family is fitted between the engine's
+- no-value: the model says inside or outside of a boundary, and the route needs a predicted value or class to score
 
 | Where | Steps | Before | Reason | In PATworks | Opens with |
 |---|---|---|---|---|---|
@@ -595,5 +596,6 @@ Refused pairs of a step and a route, from `web/contract.js`. "build" is `pw.pipe
 | normalizationReport | SplineBaseline, IModPolyBaseline, SNIPBaseline, TopHatBaseline, GaussianSmoother, LOWESSSmoother, PSplineSmoother, ModifiedSincFilter, WaveletDenoiser, SIMCADerivative, EISC, EISC(constituents), OPLEC, SpectralBandFeatures, BackgroundFit, BEADS, VSN, FoldPLSSelector, IntervalPLSSelector, CARSSelector, CARSSelector(groups), MCUVESelector, SPASelector, CovSelSelector, RecursivePLSSelector, VIPSelector, SRSelector, OSC, OPLSFilter, DirectOrthogonalization, EPO, GLSW, GLSW(grouped), GroupCenter(within), GroupCenter(centroid), FittedImputer, PCA, ColumnTransformer, FeatureUnion, FeatureUnion(y), FeatureUnion(VIPSelector) | its own model or none | chain | runs | stays refused |
 | multiBlockRegressor | CARSSelector(groups), GLSW(grouped), GroupCenter(within), GroupCenter(centroid) | its own model or none | rows | runs | A5 |
 | domainInvariantPls | GroupCenter(within) | its own model or none | rows | runs | A5 |
+| crossValidate, crossValidate(splits), gridSearch, permutationTest, splitConformal, predictionEnsemble, multiBlockRegressor | any or none | OneClassSVM | no-value | runs | stays refused |
 
 <!-- end of refusals -->

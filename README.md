@@ -4830,6 +4830,36 @@ PATworks can return a model of zeros that is marked as not converged.
 `warnings` says when the solver stopped early and when the tube holds every
 sample. `node tools/check_svm.mjs`.
 
+```js
+// A boundary around the calibration spectra: no reference values, no classes.
+const detector = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.oneClassSvm({ nu: 0.05 })).fit(cal);
+const { ids, labels, scores } = await detector.predict(test);  // labels: 1 inside, -1 outside; scores: above 0 outside
+await detector.decisionFunction(test);  // { ids, values }: PATworks' f, above 0 inside
+detector.details;                       // rho, supportIndices, coefficients, fittedKernelScale, convergence
+```
+
+`outliers.OneClassSVM`, complete, as the last step of a pipeline and in recipes;
+a fit whose kernel values overflow is refused as for SVR.
+Evidence as for SVR: the dual optimum of libsvm to 2·10⁻¹⁴ of its size and its
+decision values to 3·10⁻⁹, on beer and on a drawn cloud, for five values of nu
+and two kernels; the optimality conditions; two samples by hand; the properties
+that PATworks' tests ask for (the shares of samples outside and on the boundary,
+far samples outside). Not compared with MATLAB.
+
+Two things to know. Samples on the boundary itself fall on either side of it by
+less than the tolerance, so more than nu of the calibration can count as
+outside: 7 of 40 on beer with the example above, where 2 were asked for. A wider
+kernel has fewer of them. And it predicts no value or class, so crossValidate,
+gridSearch, permutationTest, nestedValidate, splitConformal and ensembles refuse
+it with that reason, where PATworks scores its 1 and -1 as if they were
+predicted values. Leave samples out by hand to see how many good ones fall
+outside, as the example of its Library entry does.
+
+Both add 45 kB to the third module (16 kB gzipped) and 11 kB of bindings. The
+solvers of `classification.SVMDA` (Platt's, and this one for its nu form) are in
+`crates/patworks-core/src/svm`, checked in the same way; the classifier itself
+is not here yet.
+
 <!-- ---- projection -->
 <!-- ---- maps -->
 <!-- ---- multiway -->

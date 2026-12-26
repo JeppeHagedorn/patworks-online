@@ -4,6 +4,7 @@ use super::{num, numbers, object, rows_of_x};
 use crate::{js_error, matrix_of, whole, JsError};
 use patworks_core::json::Value;
 use patworks_core::regressors::kernel::KernelKind;
+use patworks_core::svm::one_class::{OneClass, OneClassOptions};
 use patworks_core::svm::svr::{Svr, SvrOptions, Tube};
 use patworks_core::svm::{Convergence, Inputs, MachineOptions};
 use wasm_bindgen::prelude::*;
@@ -136,6 +137,64 @@ impl SvrModel {
         if let Some((coef, intercept)) = &m.linear {
             members.extend([("coef", numbers(coef)), ("intercept", num(*intercept))]);
         }
+        object(members)
+    }
+}
+
+/// A fitted OneClassSVM.
+#[wasm_bindgen]
+pub struct OneClassModel(OneClass);
+
+#[wasm_bindgen]
+impl OneClassModel {
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(
+        x: &[f64],
+        rows: f64,
+        cols: f64,
+        nu: f64,
+        kernel: &str,
+        kernel_scale: f64,
+        degree: f64,
+        coef0: f64,
+        scale: bool,
+        tolerance: f64,
+        max_iterations: f64,
+        cache_size_mb: f64,
+    ) -> Result<OneClassModel, JsError> {
+        let options = OneClassOptions {
+            nu,
+            machine: machine_options(
+                kernel,
+                kernel_scale,
+                degree,
+                coef0,
+                scale,
+                tolerance,
+                max_iterations,
+                cache_size_mb,
+            )?,
+        };
+        OneClass::fit(&matrix_of(x, rows, cols)?, &options)
+            .map(OneClassModel)
+            .map_err(js_error)
+    }
+
+    /// The decision value of each row: above 0 inside.
+    pub fn decision(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        self.0.decision(&rows_of_x(x, rows)?).map_err(js_error)
+    }
+
+    /// The anomaly score of each decision value: above 0 outside.
+    pub fn anomaly(&self, decision: &[f64]) -> Vec<f64> {
+        decision.iter().map(|f| self.0.anomaly(*f)).collect()
+    }
+
+    /// The fitted properties as JSON (PATworks' names, camelCase).
+    pub fn details(&self) -> String {
+        let m = &self.0;
+        let mut members = learned(&m.inputs, &m.support, &m.coefficients, &m.convergence);
+        members.push(("rho", num(m.rho)));
         object(members)
     }
 }

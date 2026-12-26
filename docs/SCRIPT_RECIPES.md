@@ -2247,3 +2247,40 @@ const at45 = (M) => chemistry.map((_, i) => M[i * p + 45]);
 print(`weight in the band ${mean(w.slice(43, 48)).toFixed(3)}, elsewhere ${mean(w.slice(0, 30)).toFixed(3)}`);
 print(`band height against chemistry: r = ${r(at45(X), chemistry).toFixed(4)} raw, ${r(at45((await step.transform(spectra)).X), chemistry).toFixed(4)} after VSN`);
 ```
+
+## Support vector machines: a curved relation, and a boundary around the calibration
+
+`pw.svr()` on the scores of a PCA, its penalty chosen by cross-validation, beside PLS at its best on the same folds. Both RMSECV are the best of several tries, so only samples kept aside can decide: here SVR has the lower RMSECV, and PLS the lower error on the test samples. Then `pw.oneClassSvm()`, which needs no reference values: with the automatic width of the kernel the boundary is so narrow that five good test samples lie outside; three times as wide, none does, and with a bent baseline added all do.
+
+<!-- expect: PLS: 7 components, RMSECV 1\.0892, RMSEP 0\.7758 -->
+<!-- expect: SVR: penalty 100, RMSECV 0\.9659, RMSEP 0\.8771 -->
+<!-- expect: three times as wide: 2 of 40 calibration, 0 of 20 test samples outside; 20 of 20 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = await pw.datasets.load("beer");
+const cal = beer.role("calibration"), test = beer.role("test");
+const folds = { method: "venetian", folds: 5 };
+const rmsep = async (fitted) => (await pw.evaluate(test, await fitted.predict(test))).rmse.toFixed(4);
+
+// 1) PLS with the number of components of the lowest RMSECV, and SVR on six scores with the best of four penalties
+const cv = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 10 })), cal, folds);
+const pls = await pw.pipeline(pw.snv(), pw.pls({ components: cv.bestComponents })).fit(cal);
+print(`PLS: ${cv.bestComponents} components, RMSECV ${Math.min(...cv.rmsecv).toFixed(4)}, RMSEP ${await rmsep(pls)}`);
+const search = await pw.gridSearch(
+  ({ boxConstraint }) => pw.pipeline(pw.snv(), pw.pca({ numComponents: 6 }), pw.svr({ boxConstraint })),
+  { boxConstraint: [1, 10, 100, 1000] }, cal, folds,
+);
+print(`SVR: penalty ${search.bestParameters.boxConstraint}, RMSECV ${search.bestScore.toFixed(4)}, RMSEP ${await rmsep(search.bestEstimator)}`);
+
+// 2) A boundary around the calibration spectra: which samples are outside?
+const fit = (options) => pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.oneClassSvm(options)).fit(cal);
+const outside = async (detector, data) => (await detector.predict(data)).labels.filter((label) => label === -1).length;
+const [low, high] = [cal.axis[0], cal.axis[cal.cols - 1]];
+const tilted = new pw.Dataset({ ...test, X: test.X.map((v, i) => v + 0.6 * ((test.axis[i % test.cols] - low) / (high - low)) ** 2) });
+const narrow = await fit({ nu: 0.05 });
+const width = narrow.details.fittedKernelScale;
+for (const [name, detector] of [["automatic width", narrow], ["three times as wide", await fit({ nu: 0.05, kernelScale: 3 * width })]]) {
+  print(`${name}: ${await outside(detector, cal)} of ${cal.rows} calibration, ${await outside(detector, test)} of ${test.rows} test samples outside; ${await outside(detector, tilted)} of ${tilted.rows} with a bent baseline added`);
+}
+```
