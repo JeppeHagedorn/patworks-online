@@ -170,6 +170,29 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
   const mixture = await pw.fitCLS(cal, undefined, { pureSpectra: [cal.X.slice(0, cal.cols), cal.X.slice(cal.cols, 2 * cal.cols)], algorithm: "ls" });
   const { concentrations } = await mixture.predict(test);
   check("a mixture model: one of its concentrations, by response", alike(await values(mixture, { response: 1 }), concentrations.X.filter((_, i) => i % 2 === 1)) && (await refusal(() => values(mixture))).includes("patworks:explain:TargetRequired"));
+  const named = async (model) => (await pw.predictionGateway(model)).provenance.modelClass;
+  check("a model that wraps another has a name of its own", (await named(conformal)) === "SplitConformalRegressor" && (await named(corrected)) === "BiasCorrectedRegressor" && (await named(members)) === "PredictionEnsemble" && (await named(mixture)) === "CLS", (await Promise.all([conformal, corrected, members, mixture].map(named))).join());
+  // What predict() of a later classifier may give, two classes and two rows: PATworks explains the scores that it gives beside the labels, whatever else is there.
+  const [scores, probabilities] = [[0.9, -0.9, -0.8, 0.8], [0.7, 0.3, 0.2, 0.8]].map((v) => Float64Array.from(v));
+  const classScore = async (output) => {
+    const gateway = await pw.predictionGateway({ modelType: "other", classes: ["a", "b"], predict: async () => ({ labels: ["a", "b"], ...output }) }, { classLabel: "a" });
+    return gateway.predict(datasetOf([[1], [2]])).then(({ values }) => values.join(), (error) => error.code);
+  };
+  const [decided, scored, both, shares] = [await classScore({ decision: scores, scores: probabilities, probabilities }), await classScore({ scores }), await classScore({ scores, probabilities }), await classScore({ probabilities })];
+  check("a classifier's own score: its decision, else its scores, else its probabilities", decided === "0.9,-0.8" && scored === decided && both === decided && shares === "0.7,0.2", [decided, scored, both, shares].join(" | "));
+  {
+    // Two classes and one component: beyond the two centroids the margin is the distance between them, whatever the spectrum. (What docs/library/explain.md and README.md warn of.)
+    const two = new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v > 11 ? "high" : "low")), className: "strength" });
+    const flat = async (components) => {
+      const gateway = await pw.predictionGateway(await pw.pipeline(pw.snv(), pw.plsda({ components })).fit(two), { classLabel: "high" });
+      const { values: own } = await gateway.predict(two);
+      const most = Math.max(...own.map(Math.abs));
+      const curves = (await Promise.all([120, 420, 720].map((feature) => pw.partialDependence(gateway, two, { feature, numGridPoints: 5 })))).flatMap(({ ice }) => ice);
+      return [own.filter((v) => Math.abs(v) > most - 1e-12).length, curves.filter((curve) => Math.max(...curve) - Math.min(...curve) < 1e-12).length, curves.length];
+    };
+    const [one, more] = [await flat(1), await flat(2)];
+    check("the margin of plsda() with two classes: with one component a ceiling where most curves are flat, with two none", one[0] > 20 && one[1] > one[2] / 2 && more[0] === 1 && more[1] === 0, `${one} | ${more}`);
+  }
   const strict = await pw.pipeline(pw.simca({ components: 1 })).fit(strong);
   const labels = await (await pw.predictionGateway(strict, { predictionType: "labels" })).predict(strong);
   check("the labels of simca(), null where no class or several take the row", labels.labels.includes(null) && alike(labels.labels, (await strict.predict(strong)).labels) && !("values" in labels));
@@ -183,6 +206,8 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
   };
   await refused("a template, with what to do", () => pw.predictionGateway(pw.pipeline(pw.pls({ components: 2 }))), "NOT_FITTED", "await template.fit(calibration)");
   await refused("nothing at all", () => pw.predictionGateway(), "NOT_FITTED", "patworks:explain:UnfittedModel");
+  await refused("a gateway, whose copy would forget that its number is the score of a class", () => pw.predictionGateway(gateway), "patworks:explain:UnfittedModel", "class-score", "pw.predictionGateway(gateway.model");
+  await refused("labels of a conformal model, by the name of the model", () => pw.predictionGateway(conformal, { predictionType: "labels" }), "patworks:explain:ClassificationRequired", "this model is SplitConformalRegressor");
   const gone = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
   gone.dispose();
   await refused("a disposed model", () => pw.predictionGateway(gone), "STALE_HANDLE");
@@ -210,6 +235,16 @@ const fitted = await pw.pipeline(pw.snv(), pw.pls({ components: 4 })).fit(cal);
 }
 const ready = await pw.predictionGateway(fitted);
 await called("predict() of a gateway", (d) => ready.predict(d), { data: test });
+
+// A model that predicts spectra with gaps, one with a gap, and what each explaining function says of it: PATworks refuses it too.
+const gapsTaken = await pw.pipeline(pw.pls({ components: 3, missingX: "em" })).fit(cal);
+const gapped = new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 7 ? NaN : v)) });
+const GAPS = ["NON_FINITE", test.ids[0], "needs them all", "also of a model that fills gaps", "pw.fittedImputer().fit(calibration)"];
+{
+  const filled = await (await pw.fittedImputer().fit(cal)).transform(gapped);
+  const [{ values }, found] = [await (await pw.predictionGateway(gapsTaken)).predict(gapped), await pw.partialDependence(gapsTaken, filled, { feature: 35, grid: [0.5] })];
+  check("a spectrum with a gap: predict() of the gateway takes it, and the others once it is filled as they say", values.every(Number.isFinite) && found.ice.flatMap((row) => Array.from(row)).every(Number.isFinite));
+}
 
 // ------------------------------------------------------- permutationImportance
 
@@ -306,6 +341,19 @@ console.log("\npermutationImportance: what a caller sees\n");
   const labels = await pw.permutationImportance(classifier, classed, { predictionType: "labels", variableGroups: [[0, 1, 2]], numRepeats: 2 });
   const own = (await classifier.predict(classed)).labels;
   check("labels of simca(): a row of no class counts as wrong", own.includes(null) && labels.baselineScore === own.filter((v, i) => v === classed.classes[i]).length / classed.rows && labels.scoring === "accuracy", `${labels.baselineScore}`);
+  // PATworks takes true and false as labels all the way, as 1 and 0.
+  const strongOnes = (d) => Array.from({ length: d.rows }, (_, i) => d.X[i * d.cols + 100] > 0.5);
+  const truth = strongOnes(test).map((v, i) => (i % 5 ? v : !v));
+  const scoresOf = (model, reference, scoring) => pw.permutationImportance(model, test, { predictionType: "labels", variableGroups: [[100]], numRepeats: 3, scoring, reference }).then(({ baselineScore, permutedScores }) => [baselineScore, ...permutedScores[0]], (error) => [error.message]);
+  for (const scoring of ["accuracy", "balancedAccuracy", "mcc"]) {
+    const [logical, numbers] = [await scoresOf(strongOnes, truth, scoring), await scoresOf((d) => strongOnes(d).map(Number), truth.map(Number), scoring)];
+    check(`true and false as labels: ${scoring} is that of 1 and 0`, logical[0] > 0 && logical[0] < 1 && alike(logical, numbers), `${logical} | ${numbers}`);
+  }
+  const [unassigned] = await scoresOf((d) => strongOnes(d).map((v, i) => (i === 1 ? null : v)), truth, "auto");
+  check("... and a row of no class counts as wrong", unassigned === 15 / 20, String(unassigned));
+  let given = null;
+  await pw.permutationImportance(strongOnes, test, { predictionType: "labels", variableGroups: [[100]], numRepeats: 1, reference: truth, scoring: (y, p) => ((given = [y, p]), 1), direction: "maximize" });
+  check("... and a scoring function of the caller's gets them as they are", given.every((labels) => labels.every((v) => typeof v === "boolean")));
   const batches = new pw.Dataset({ ...test, groups: test.ids.map((_, i) => (i % 2 ? "b" : "a")), groupName: "batch" });
   const [byGroups, byName, byList] = await Promise.all([true, "batch", batches.groups].map((rowBlocks) => pw.permutationImportance(fitted, batches, { variableGroups: [[0]], numRepeats: 2, rowBlocks })));
   check("rowBlocks: the groups of the dataset, a column by its name or a list", JSON.stringify(byGroups) === JSON.stringify(byList) && JSON.stringify(byName) === JSON.stringify(byList) && byList.rowPermutations.every((order) => order.every((from, row) => (from - row) % 2 === 0)));
@@ -335,7 +383,11 @@ console.log("\npermutationImportance: what a caller sees\n");
   await refused("a row without a reference value, by its name", { variableGroups: [[0]] }, ["NON_FINITE patworks:explain:Response", test.ids[3]], { data: new pw.Dataset({ ...test, y: test.y.map((v, i) => (i === 3 ? NaN : v)) }) });
   await refused("the score of a class with nothing to compare it with", { variableGroups: [[0]], classLabel: "alpha" }, ["patworks:explain:Response", "reference"], { model: classifier, data: classed });
   await refused("labels without classes to compare them with", { variableGroups: [[0]], predictionType: "labels" }, ["INVALID_LABELS", "withClasses"], { model: (d) => d.ids, data: test });
-  await refused("a gap in a spectrum", { variableGroups: [[0]] }, ["NON_FINITE", test.ids[0]], { data: new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 7 ? NaN : v)) }) });
+  for (const [what, model, reference, other] of [["1 and 0", strongOnes, truth.map(Number), "1"], ["texts, with a row of no class,", (d) => strongOnes(d).map((v, i) => (i ? String(v) : null)), truth, '"']]) {
+    await refused(`true and false beside ${what} as labels`, { variableGroups: [[0]], predictionType: "labels", reference }, ["INVALID_LABELS", "labels of one kind", `beside ${other}`, "patworks:metrics:InvalidLabels"], { model });
+  }
+  await refused("other wavelengths than those of the model, before the budget is looked at", { maxEvaluations: 1 }, ["AXIS_MISMATCH patworks:explain:FeatureWidth"], { data: test.window(400, 1000) });
+  await refused("a gap in a spectrum, and what to do", { variableGroups: [[0]] }, GAPS, { data: gapped, model: gapsTaken });
   await refused("options of a gateway given again", { variableGroups: [[0]], response: 0 }, ["patworks:explain:GatewayOptions"], { model: again && (await pw.predictionGateway(fitted)) });
   await refused("labels asked of a gateway of numbers", { variableGroups: [[0]], predictionType: "labels" }, ["patworks:explain:GatewayOptions"], { model: await pw.predictionGateway(fitted) });
   await refused("a score that does not exist, and for which spectra", { variableGroups: [[0]], scoring: "syx", reference: test.y.map(() => 1) }, ["INVALID_SCORE patworks:explain:Metric", "the spectra as they are"]);
@@ -440,12 +492,16 @@ console.log("\npermutationShapley: what a caller sees\n");
   await refused("groups that leave variables out: how many and which first", { variableGroups: bands.slice(1) }, ["patworks:explain:GroupPartition", "350 of 926", "column 0 (400)"]);
   await refused("more predictions than allowed, and how they come about", { maxEvaluations: 100 }, ["TOO_LARGE patworks:explain:Budget", "3853 predictions", "3 spectra × 64 permutations × 2 steps × 10 spectra of the background", "allows 100"]);
   await refused("a background on another axis", {}, ["AXIS_MISMATCH patworks:explain:FeatureWidth", "the background has 301 variables, 400 to 1000 nm"], { background: base.window(400, 1000) });
+  await refused("spectra on another axis than the model, before the budget is looked at", { variableGroups: [{ start: 400, end: 700 }, { start: 702, end: 1000 }], maxEvaluations: 1 }, ["AXIS_MISMATCH patworks:explain:FeatureWidth", "The model was fitted on 926 variables"], { data: some.window(400, 1000), background: base.window(400, 1000) });
   await refused("no background", {}, ["INVALID_OPTION", "background"], { background: null });
   await refused("a background without spectra", {}, ["EMPTY", "background"], { background: cal.take([]) });
   await refused("labels, and what to do", { variableGroups: [Array.from({ length: 30 }, (_, k) => k)] }, ["patworks:explain:ContinuousRequired", "classLabel"], { model: await pw.predictionGateway(classifier, { predictionType: "labels" }), data: classed.take([0]), background: classed.take([1]) });
   await refused("a classifier without a class", {}, ["patworks:explain:ClassRequired"], { model: classifier });
   for (const numPermutations of [0, 2.5]) await refused(`numPermutations ${numPermutations}`, { numPermutations }, ["INVALID_OPTION", "numPermutations"]);
   await refused("a gap in the background", {}, ["NON_FINITE", "the background", "C1"], { background: new pw.Dataset({ ...base, X: base.X.map((v, k) => (k === 7 ? NaN : v)) }) });
+  await refused("a gap in a spectrum to explain, and what to do", {}, ["the spectra to explain", ...GAPS], { data: gapped.take([0]), model: gapsTaken });
+  const infinite = await refusal(() => pw.permutationShapley(fitted, some, new pw.Dataset({ ...base, X: base.X.map((v, k) => (k === 7 ? Infinity : v)) }), { variableGroups: bands }));
+  check("refused: a value that is infinite, which no imputer fills", infinite.startsWith("NON_FINITE") && !infinite.includes("fittedImputer"), infinite);
   await refused("a mixture that the model cannot take, by what it is made of", {}, ["NON_FINITE patworks:explain:Prediction", "T1 in C2 (permutation 1, step 1)"], { model: (d) => d.ids.map((id) => (id === "T1 in C2 (permutation 1, step 1)" ? NaN : 1)) });
   const byBatch = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `batch ${i % 4}`), groupName: "batch" });
   const centred = await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 2 })).fit(byBatch);
@@ -515,10 +571,14 @@ const inBatches = new pw.Dataset({ ...cal, groups: cal.ids.map((_, i) => `batch 
 const centred = await pw.pipeline(pw.groupCenterStep(), pw.pls({ components: 2 })).fit(inBatches);
 /** What both effects refuse, by a function that calls one of them and the option that holds its values. */
 async function refusedEffects(call, count, list) {
-  const refused = async (what, options, words, { model = fitted, data = test } = {}) => {
+  const refused = async (what, options, words, { model = fitted, data = test, never = "none of this" } = {}) => {
     const text = await refusal(() => call(model, data, options));
-    check(`refused: ${what}`, words.every((word) => text.includes(word)), text);
+    check(`refused: ${what}`, words.every((word) => text.includes(word)) && !text.includes(never), text);
   };
+  await refused("a value that is not on the axis, looked for with indexOf(), and how to find the one near it", { feature: test.axis.indexOf(1401) }, ["got -1, which indexOf() gives for a value that is not on the axis", "within 2 nm of it: dataset.axis.findIndex((v) => Math.abs(v - 1326) <= 2)"]);
+  const found = test.axis.findIndex((v) => Math.abs(v - 1401) <= 2);
+  check("... which finds it", found >= 0 && Math.abs(test.axis[found] - 1401) <= 2, `column ${found}`);
+  await refused("a second variable of one", { feature: 1 }, ["from 0 to 0; got 1. (patworks:explain:Feature)"], { model: (d) => d.ids.map(() => 1), data: datasetOf([[1], [2]]) });
   for (const feature of [926, -1, 1.5, "35", [35], null]) await refused(`feature ${JSON.stringify(feature)}`, { feature }, ["INVALID_OPTION patworks:explain:Feature", "from 0 to 925", "dataset.axis.indexOf(1326)"]);
   await refused("a variable of a band, with the band and what to do", { feature: 401, variableGroups: [[0, 1], { start: 1200, end: 1300 }] }, ["patworks:explain:GroupedFeature", "Column 401 (1202)", "group 2", "51 variables", "permutationImportance()"]);
   await refused("groups that overlap", { feature: 9, variableGroups: [[0, 1], [1]] }, ["patworks:explain:Groups", "in group 1 too"]);
@@ -529,11 +589,16 @@ async function refusedEffects(call, count, list) {
   }
   await refused("labels, and what to do", { feature: 0 }, ["patworks:explain:ContinuousRequired", "no curve", "classLabel"], { model: await pw.predictionGateway((d) => d.ids, { predictionType: "labels" }) });
   await refused("a budget that is no whole number", { maxEvaluations: 0.5 }, ["INVALID_OPTION patworks:explain:Budget"]);
-  await refused("other wavelengths than those of the model", {}, ["AXIS_MISMATCH patworks:explain:FeatureWidth"], { data: test.window(400, 1000) });
-  await refused("a gap in a spectrum", {}, ["NON_FINITE", test.ids[0]], { data: new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 7 ? NaN : v)) }) });
+  // What has nothing to do with the changed variable is not said to come with it.
+  const never = "With the variable";
+  await refused("other wavelengths than those of the model, before the budget is looked at", { maxEvaluations: 1 }, ["AXIS_MISMATCH patworks:explain:FeatureWidth"], { data: test.window(400, 1000), never });
+  await refused("two responses and none chosen", {}, ["patworks:explain:TargetRequired: The model predicts 2 responses"], { model: (d) => new Float64Array(2 * d.rows), never });
+  await refused("a prediction that is no number for a spectrum as it was measured", {}, [`patworks:explain:Prediction: The prediction of ${test.ids[4]} is NaN`], { model: (d) => d.ids.map((id) => (id === test.ids[4] ? NaN : 1)), never });
+  await refused("a model that needs the batches, for spectra without", {}, ["INVALID_STEP: Provide one known group ID per row"], { model: centred, never });
+  await refused("a gap in a spectrum, and what to do", {}, GAPS, { data: gapped, model: gapsTaken });
   await refused("no spectra", {}, ["EMPTY"], { data: test.take([]) });
   await refused("no dataset", {}, ["INVALID_OPTION", "dataset"], { data: test.X });
-  await refused("a prediction that is no number, by the name of the spectrum and what was changed in it", {}, ["NON_FINITE patworks:explain:Prediction", ": With the variable at ", test.ids[4]], { model: (d) => d.ids.map((id) => (id === test.ids[4] ? NaN : 1)) });
+  await refused("a prediction that is no number, by the name of the spectrum and what was changed in it", {}, ["NON_FINITE patworks:explain:Prediction", ": With the variable at ", test.ids[4]], { model: (d) => d.ids.map((id, i) => (id === test.ids[4] && d.X[i * d.cols] !== test.X[4 * test.cols] ? NaN : 1)) });
   await refused("an onProgress that is no function", { onProgress: true }, ["INVALID_OPTION", "onProgress"]);
   await refused("a seed, as nothing is drawn", { seed: 1 }, ["INVALID_OPTION", "seed"]);
 }
@@ -569,6 +634,13 @@ async function effectHolds(call, options, reports) {
   await refusedEffects(call, "numGridPoints", "grid");
   const text = await refusal(() => call(fitted, test, { maxEvaluations: 299 }));
   check("refused: more predictions than allowed, and how they come about", ["TOO_LARGE patworks:explain:Budget", "300 predictions", "20 spectra with 15 values", "allows 299", "numGridPoints"].every((word) => text.includes(word)), text);
+  // A model that refuses a changed copy is asked once for the spectra as measured, but never for more than allowed.
+  const asked = async (maxEvaluations) => {
+    let rows = 0;
+    const said = await refusal(() => call((d) => ((rows += d.rows), d.ids.map(() => NaN)), test, { grid: [0.5], maxEvaluations }));
+    return [rows, said.includes("With the variable at 0.5")].join();
+  };
+  check("a refused copy costs one more question at most, and none beyond maxEvaluations", (await asked(40)) === "40,false" && (await asked(39)) === "20,true", `${await asked(40)} | ${await asked(39)}`);
 }
 await called("partialDependence()", (d) => pw.partialDependence(fitted, d, { feature: 35, grid: [0.4, 0.6] }), { data: test });
 
@@ -634,6 +706,9 @@ console.log("\naccumulatedLocalEffects: what a caller sees\n");
   // 17 of 91 spectra have one value, from where the edge at 0.7 of them falls: in rounded numbers that is just before it, and an empty bin more.
   const tied = await call((d) => Array.from(d.X), datasetOf(Array.from({ length: 91 }, (_, k) => [k < 80 ? Math.min(k, 63) : k])));
   check("many spectra with one value make no empty bin", !tied.hasGaps && tied.binCounts.length === 9, tied.binCounts.join());
+  // 101 different values in 20 bins: every edge is a value of a spectrum. In rounded numbers (PATworks: 1 + 100 * 0.55) one lies just above it, and that spectrum falls into the bin before.
+  const even = await call((d) => Array.from(d.X), datasetOf(Array.from({ length: 101 }, (_, i) => [i / 7])), { numBins: 20 });
+  check("an edge at the value of a spectrum is that value: 5 spectra in each of 20 bins, and the last one", even.binCounts.join() === `${"5,".repeat(19)}6` && even.edges.every((v, k) => v === (5 * k) / 7), even.binCounts.join());
   const ownBatch = await call(centred, inBatches, { feature: 35, numBins: 1 });
   const at = async (value) => (await centred.predict(new pw.Dataset({ ...inBatches, X: inBatches.X.map((v, k) => (k % cal.cols === 35 ? value : v)) }))).values;
   const [from, to] = [await at(ownBatch.edges[0]), await at(ownBatch.edges[1])];
