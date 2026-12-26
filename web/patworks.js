@@ -20453,7 +20453,8 @@ Object.assign(datasets, {
    * options.spectra lists (axis 1..p when those names are not all numbers).
    * Ids from the "SampleID" column (options.sampleId names another, "" for
    * none: "1", "2", ...); the response only from the column
-   * options.response names; roles only from the column options.role names
+   * options.response names, or several from the columns that it lists, with
+   * options.responseUnit one unit for all or one for each; roles only from the column options.role names
    * (calibration or test; a Role column is otherwise a sample column, as in
    * PATworks); groups from the column options.group names. Every other column (options.metadata lists them)
    * is kept as a column of dataset.samples (number, text or time: csv.js
@@ -20467,29 +20468,14 @@ Object.assign(datasets, {
    * By default ("error") such rows are DUPLICATE_ID.
    */
   fromTable(text, options = {}) {
-    if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
-    for (const key of Object.keys(options)) {
-      if (!TABLE_OPTIONS.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of fromTable; the options are ${TABLE_OPTIONS.join(", ")}.`);
-    }
-    checkImportOptions({ name: options.name, axisName: options.axisName, axisUnit: options.axisUnit, responseUnit: options.responseUnit });
-    if (options.sampleId !== undefined && typeof options.sampleId !== "string") throw new PatworksError("INVALID_OPTION", 'sampleId must be a column name, or "" for none.');
-    checkRepeatedIds(options);
-    for (const key of ["role", "group"]) {
-      if (options[key] !== undefined && options[key] !== null && (typeof options[key] !== "string" || (key === "group" && options[key] === ""))) throw new PatworksError("INVALID_OPTION", `${key} must be a column name${key === "role" ? ", or null for none" : ""}.`);
-    }
+    checkTableOptions("fromTable", options, TABLE_OPTIONS);
     if (options.delimiter !== undefined && ![",", ";", "\t"].includes(options.delimiter)) throw new PatworksError("INVALID_OPTION", 'delimiter must be ",", ";" or "\\t".');
     if (typeof text !== "string") {
       throw new PatworksError("NO_TEXT", `fromTable needs the text of a table; it was given ${text === undefined ? "undefined (is the file attached, under that exact name?)" : text === null ? "null" : ArrayBuffer.isView(text) || text instanceof ArrayBuffer ? "bytes (an Excel workbook? Read it with fromXLSX)" : typeof text}.`);
     }
     try {
       const fields = readTidyTable(text, { ...options, group: options.group ?? null });
-      if (fields.axis.length < 2) throw new PatworksError("NO_AXIS", `The spectrum has ${fields.axis.length} column; at least two are needed.`);
-      const step = Math.sign(fields.axis[1] - fields.axis[0]);
-      for (let k = 1; k < fields.axis.length; k++) {
-        if (step === 0 || Math.sign(fields.axis[k] - fields.axis[k - 1]) !== step) {
-          throw new PatworksError("AXIS_NOT_MONOTONIC", `The axis must be strictly increasing or decreasing; it is not at column "${fields.source.spectraColumns[k]}" (${fields.axis[k - 1]}, ${fields.axis[k]}).`);
-        }
-      }
+      checkTableAxis(fields);
       return new Dataset(fields);
     } catch (error) {
       throw readerError(error, "fromTable");
@@ -20515,13 +20501,14 @@ function checkRepeatedIds({ repeatedIds }) {
 
 const XLSX_OPTIONS = [...TABLE_OPTIONS.filter((key) => key !== "delimiter"), "sheet"];
 
-/** fromTable's option checks, for fromXLSX. */
+/** The option checks of fromTable and fromXLSX. */
 function checkTableOptions(method, options, allowed) {
   if (options === null || typeof options !== "object") throw new PatworksError("INVALID_OPTION", "options must be an object.");
   for (const key of Object.keys(options)) {
     if (!allowed.includes(key)) throw new PatworksError("INVALID_OPTION", `"${key}" is not an option of ${method}; the options are ${allowed.join(", ")}.`);
   }
-  checkImportOptions({ name: options.name, axisName: options.axisName, axisUnit: options.axisUnit, responseUnit: options.responseUnit });
+  const { name, axisName, axisUnit, responseUnit } = options;
+  checkImportOptions({ name, axisName, axisUnit, responseUnit: [responseUnit].flat().find((unit) => typeof unit !== "string") });
   if (options.sampleId !== undefined && typeof options.sampleId !== "string") throw new PatworksError("INVALID_OPTION", 'sampleId must be a column name, or "" for none.');
   checkRepeatedIds(options);
   for (const key of ["role", "group"]) {
@@ -20536,7 +20523,7 @@ function checkSheetOption(sheet) {
   }
 }
 
-/** fromTable's checks of the axis a table gave. */
+/** Their checks of the axis a table gave. */
 function checkTableAxis(fields) {
   if (fields.axis.length < 2) throw new PatworksError("NO_AXIS", `The spectrum has ${fields.axis.length} column; at least two are needed.`);
   const step = Math.sign(fields.axis[1] - fields.axis[0]);

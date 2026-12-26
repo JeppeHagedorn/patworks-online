@@ -110,9 +110,14 @@ for (const entry of manifest.cases) {
     if (!same(actual, e[key])) problems.push(`${key} ${JSON.stringify(actual)}, expected ${JSON.stringify(e[key])}`);
   };
   if (entry.reader === "table") {
-    problems.push(differ(d.y, e.y ? e.y.map(decode) : new Array(d.rows).fill(NaN), "y"));
-    if ((e.responseName ?? (e.y ? undefined : "")) !== undefined && d.responseName !== (e.responseName ?? "")) problems.push(`response "${d.responseName}", expected "${e.responseName ?? ""}"`);
-    if (d.responseUnit !== (e.responseUnit ?? "")) problems.push(`response unit "${d.responseUnit}"`);
+    if (e.Y) {
+      problems.push(differ(d.Y, e.Y.flat().map(decode), "Y"));
+      if (!same([d.responseNames, d.responseUnits, d.source.responseColumn, d.source.responseColumns], [e.responseNames, e.responseUnits, null, e.responseNames])) problems.push(`responses ${JSON.stringify([d.responseNames, d.responseUnits, d.source.responseColumns])}`);
+    } else {
+      problems.push(differ(d.y, e.y ? e.y.map(decode) : new Array(d.rows).fill(NaN), "y"));
+      if ((e.responseName ?? (e.y ? undefined : "")) !== undefined && d.responseName !== (e.responseName ?? "")) problems.push(`response "${d.responseName}", expected "${e.responseName ?? ""}"`);
+      if (d.responseUnit !== (e.responseUnit ?? "")) problems.push(`response unit "${d.responseUnit}"`);
+    }
     if (!same(d.roles, e.roles ?? d.ids.map(() => "calibration"))) problems.push(`roles ${JSON.stringify(d.roles)}`);
     if (!same(d.groups, e.groups ?? null) || d.groupName !== (e.groupName ?? null)) problems.push(`groups ${JSON.stringify(d.groups)} ${d.groupName}`);
     per("samples", (r) => r.samples);

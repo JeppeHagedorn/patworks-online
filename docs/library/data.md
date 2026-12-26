@@ -271,14 +271,14 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Read a table or workbook
 - Stage: data
 - Purpose: Reads CSV, TSV and Excel files with one spectrum per row, repeat scans of one sample too, and keeps every other column with its sample.
-- Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values, or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
+- Use it when: In a script: the data are in an Excel workbook (datasets.fromXLSX), a table has several reference values (name them in a list: response: ["Fat", "Moisture"]), or a sample was scanned several times under one id. repeatedIds: "number" keeps the scans apart as S1#1 and S1#2, with S1 in the column SampleID to average or to keep them together by.
 - Not when: You want to open the file in the page: Open spectra takes no workbook and no repeated ids. Save the sheet as CSV with one row for each spectrum. Nothing is guessed here: without response: "Fat" there are no reference values, and without role or group no test samples and no batches. The first row must hold the wavelengths as numbers, not as "1100 nm".
-- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples
+- Also called: import, open, file, csv, xlsx, excel, text, metadata, column, repeated ids, replicates, duplicate samples, several responses, several reference columns
 - Needs: files
 - On the page: spectra-open
 - Script name: datasets.fromTable
 - Compare with: fromCSV, SpectralData, withReferences
-- Evidence: check_xlsx.mjs[PATworks' own tests of readTable and importSpectra] the tables of its tests, as CSV and as workbook; check_readers.mjs[x ${d.cols}, every value)] tables written by another program
+- Evidence: check_xlsx.mjs[PATworks' own tests of readTable and importSpectra] the tables of its tests, as CSV and as workbook; check_readers.mjs[x ${d.cols}, every value)] tables written by another program, some with several responses
 
 ## fromCSV
 

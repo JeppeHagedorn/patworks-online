@@ -5568,7 +5568,8 @@ cal.source.spectra[cal.sourceRows[0]].samples;  // { Batch: "lot1", Day: 1 }
   some name of the header can only be a decimal comma). Ids come from the
   `SampleID` column (`{ sampleId: "Code" }` names another, `""` numbers the
   rows 1, 2, ...); the response only from `{ response }` (with
-  `{ responseUnit }`); roles only from the column `{ role: "Role" }` names
+  `{ responseUnit }`), or several from a list of columns, with one unit for
+  all or a list of one for each; roles only from the column `{ role: "Role" }` names
   (values as in a spectra CSV; without it every row is calibration and a
   `Role` column is a sample column like any other, as in PATworks); groups
   from `{ group }`. Every other column (`{ metadata: [...] }` to choose) is kept
@@ -8815,9 +8816,7 @@ identifiers. Indices and fold numbers are 0-based.
   index error), and the limits above on dimensions, label length and
   nesting depth have no PATworks counterpart. Tidy tables: CSV, TSV and TXT text (`fromTable`)
   and `.xlsx`/`.xlsm` workbooks (`fromXLSX`), no legacy `.xls` and no MATLAB
-  `table` input, one response (`response` with
-  several names is `INVALID_OPTION`: read the table once per response),
-  unique non-empty ids (PATworks allows repeated `SampleID`s; here
+  `table` input, unique non-empty ids (PATworks allows repeated `SampleID`s; here
   `DUPLICATE_ID`), `{ role }` and `{ group }` name columns that become the
   dataset's roles (calibration/test, `UNKNOWN_ROLE` otherwise) and groups
   (PATworks has no such options: `d.role` reads `Samples.Role`), columns with an empty header are ignored
