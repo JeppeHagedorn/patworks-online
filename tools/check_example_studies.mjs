@@ -666,7 +666,7 @@ console.log("\nFrom a file of your own\n");
   check("the file of another study is named as that", other.code === "STUDY_FILE" && other.message.startsWith("a.mat belongs to the barley study; the tablets study is in tablets.mat.") ? "" : other.message);
   const own = await inPlaceOf("iris", madeUp(), () => refusal(() => pw.datasets.load("tablets", { file: { name: "a.mat", bytes: madeUp() } })));
   check("... and one of this page as that", own.message.endsWith('a.mat belongs to the iris study; the tablets study is in tablets.mat. await pw.datasets.load("iris") gives it without a file.') ? "" : own.message);
-  const train = await refusal(() => pw.datasets.load("tablets", { file: { name: "a.csv", bytes: gunzipSync(readFileSync(STUDIES.fermentationTrain.here[0].url)) } }));
+  const train = await refusal(() => pw.datasets.load("tablets", { file: { name: "a.csv", bytes: readFileSync(STUDIES.fermentationTrain.here[0].url) } }));
   check("... and one with a function of its own as that", train.message.endsWith("a.csv belongs to the fermentationTrain study; the tablets study is in tablets.mat. await pw.datasets.loadFermentationTrain() gives it without a file.") ? "" : train.message);
   {
     // (The two that are not the first file of a study in the catalogue, with a made-up file in their place.)

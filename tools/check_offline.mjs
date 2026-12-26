@@ -99,7 +99,7 @@ function faults(files, protocols) {
     twice: listed.filter((path, k) => listed.indexOf(path) !== k),
     dangling: [...names].flatMap(([path, list]) => list.filter((name) => !files.has(name)).map((name) => `${path} names ${name}`)),
     namedUnlisted: [...names].flatMap(([path, list]) => list.filter((name) => files.has(name) && name !== "sw.js" && !assets.has(name) && !(onDemand(name) && laterParts.includes(path))).map((name) => `${path} names ${name}`)),
-    unused: [...assets].filter((path) => !reached.has(path) && !(path.endsWith("_LICENSE.txt") && [...reached].some((other) => files.get(other).includes(path)))),
+    unused: [...assets].filter((path) => !reached.has(path) && !(path.endsWith("_LICENSE.txt") && [...reached].some((other) => other !== "sw.js" && files.get(other).includes(path)))),
     otherList: JSON.stringify(protocols[protocol]) !== JSON.stringify(listed),
     notNewest: protocol !== recorded.at(-1),
     sameAsBefore: recorded.filter((n, k) => k > 0 && same(n, recorded[k - 1])),
