@@ -139,7 +139,7 @@ export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, uni
     if (!none.length) return "";
     const [those, them] = none.length > 1 ? ["those ranges", "them"] : ["that range", "it"];
     const how = recipe
-      ? `this recipe has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there`
+      ? `the recipe in use has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there`
       : `exclude ${those} (Drag: Exclude in Spectra, or Exclude by id or range) if the model should not use ${them}`;
     return ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; ${how}.`;
   };

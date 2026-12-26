@@ -607,7 +607,7 @@ section("gaps, without a page", async () => {
   const [both, withRecipe] = [gapWords(...ranges), gapWords(ranges[0], { ...ranges[1], recipe: true })];
   const NAMED = ` 1200 to 1258 nm has no value in any spectrum; exclude that range ${BY} if the model should not use it. 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum; exclude those ranges ${BY} if the model should not use them.`;
   check("ranges that only test spectra have are named, in the question and in both lines of what became of the gaps", [both.question, both.filled, both.own].map((said) => said.endsWith(NAMED)), [true, true, true]);
-  const WAY = (those, them) => `; this recipe has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there.`;
+  const WAY = (those, them) => `; the recipe in use has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there.`;
   const INSTEAD = ` 1200 to 1258 nm has no value in any spectrum${WAY("that range", "it")} 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum${WAY("those ranges", "them")}`;
   check("... and with a recipe in use, whether it fills them itself or not, what works then: no control that would refuse", [withRecipe.filled, withRecipe.own].map((said) => [said.endsWith(INSTEAD), said.includes(BY)]), [[true, false], [true, false]]);
 });
