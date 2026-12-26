@@ -9,7 +9,7 @@
 // one response are in contract.js.
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
+export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }) {
   /** What predictions of several responses can do. (It inherits from Predictions, so that a copy of an argument keeps it.) */
   const severalPredictions = Object.create(Predictions.prototype, {
     response: {
@@ -110,6 +110,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
       setLayout(this, prepared);
       this.calibration = { X: this.imputation?.numMissing ? gappedModels.get(model).completed : Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
       recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
+      keepRows(this, dataset); // exportModel's check of the whole pipeline
     }
 
     /**
@@ -117,7 +118,7 @@ export function functions({ ClassifierPipeline, Dataset, FittedPipeline, MODELS,
      * { ids, values, rows, cols, responseNames, responseUnits }, values row by
      * row. `.response("Fat")` gives those of one.
      */
-    async predict(dataset, options = {}) {
+    predict(dataset, options = {}) {
       return FittedPipeline.prototype.predict.call(this, dataset, options);
     }
 

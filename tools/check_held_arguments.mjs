@@ -271,6 +271,11 @@ console.log("\nThe first call, which loads the file of the function\n");
     });
     await first(`exportBundle()${what}`, async (fresh) => [await exported(fresh), scans(fresh).take(every(4, 1)), { modelID: "a", ...more(fresh) }], (fresh) => fresh.exportBundle, refit);
   }
+  const together = (fresh) => omitting(fresh).fit((fitOn = twoResponses(scans(fresh))));
+  await first("exportBundle() of several responses", async (fresh) => [await together(fresh), scans(fresh).take(every(4, 1)), { calibration: fitOn.whereReferences() }], (fresh) => fresh.exportBundle, (args) => {
+    Object.assign(args[0], { responseNames: ["changed", "too"] });
+    refit(args);
+  });
   // studies.js
   const wave = source.y.map((v, i) => v + Math.sin(i));
   await first("screenPLS()", (fresh) => [{ scatter: [null, fresh.snv()] }, [1, 2], scans(fresh), { foldIds: folds() }], (fresh) => fresh.screenPLS);

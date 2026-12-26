@@ -5785,19 +5785,24 @@ const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["
 
   Both need every reference, as in PATworks. A search whose model predicts
   other responses than the data have is refused.
-- **Recipes.** `recipe()` writes the responses with their units
+- **Recipes and export.** `recipe()` writes the responses with their units
   (`input.responses`, and `response` null), and `openRecipe()` reads them; the
   recipe says that it needs a version which knows them
   (`requires: ["several-responses"]`), so an older one refuses it instead of
-  fitting one response:
+  fitting one response. `exportModel()` and `exportBundle()` write the model as
+  Python: `predict(row)` returns a list with a number for each response, in the
+  order of `report.responseNames`, and `verify.py` compares every one:
 
   ```js
   const opened = pw.openRecipe(JSON.stringify(pw.recipe({ study: complete, window: [1100, 2498], template })));
   const cal = complete.window(...opened.window).role("calibration");
   const again = await opened.template.fit(cal.response(opened.recipe.input.responses.map((r) => r.name)));
+  const { files, report } = await pw.exportBundle(again, complete.window(...opened.window).role("test"));
+  report.numOutputs; report.responseNames;                    // 3, ["Moisture", "Protein", "Fat"]
   ```
 
-  The page does not show a model of several responses, nor one with
+  The names are in the report alone, not in the files: tell them to whoever gets
+  the folder. The page does not show a model of several responses, nor one with
   `missingY: "omit"`, and says so when it is given such a recipe.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
@@ -7894,16 +7899,18 @@ const { files, manifest } = await pw.exportBundle(fitted, test, { calibration: c
 ```
 
 `import beer_model; beer_model.predict(row)` takes one raw spectrum on the
-training axis and returns a list with one number; `predict_many(rows)` takes
-several. `python3 verify.py`, in the bundle's folder, repeats every probe and
-fails when a number differs by more than `absTol` + `relTol` x |expected|
-(1e-10 each by default) or a flag differs at all.
+training axis and returns a list with one number, or one for each response of a
+model of [several](#several-responses), in the order of `report.responseNames`;
+`predict_many(rows)` takes several rows. `python3 verify.py`, in the bundle's
+folder, repeats every probe and fails when a number differs by more than
+`absTol` + `relTol` x |expected| (1e-10 each by default) or a flag differs at
+all.
 
 | Option | Meaning |
 | --- | --- |
 | `filename` (exportModel) | `<identifier>.py`; names of the modules the source imports and Python keywords are refused |
 | `language` | `"python"`; `"java"` is refused as not ported |
-| `calibration` | the pipeline's own calibration rows, in order: adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
+| `calibration` | the pipeline's own calibration rows, in order (after `missingY: "omit"` those with every reference, `cal.whereReferences()`): adds `assess(row)` with T², Q, leverage, their limits, three flags and `outside_domain` (any of the three). PLS and PCR only |
 | `limitMethod` | the T² and Q limits of `assess`: `"parametric"` (default), those `fitted.diagnostics()` and the page apply to a new spectrum, or `"percentile"`, from the calibration rows' own distances. Needs `calibration` |
 | `confidence` | the confidence of the three limits (0.95). Needs `calibration` |
 | `modelID` (exportBundle) | text for the manifest |
@@ -7969,7 +7976,7 @@ passes; Inf never does, and `nonfinite.tsv` lets `verify.py` prove it.
 
 **The probes.** Any rows on the training axis (a dataset or an array of
 rows). Before a bundle is returned, its arithmetic is run on every probe and
-compared as `verify.py` will: the prediction and, with `calibration`, T², Q,
+compared as `verify.py` will: every prediction and, with `calibration`, T², Q,
 leverage and their flags. A difference beyond the tolerance is refused as
 `INVALID_PROBES`, and so is a probe on a limit to rounding, whose flag could
 turn either way: within 1e-9 of the limit, for Q plus (64 x 2.2e-16)² times
@@ -7984,8 +7991,8 @@ Probes change neither the source nor the limits.
 **What leaves the device's memory.** Fitted numbers (coefficients, means,
 filter weights, the scatter reference, loadings, limits) and the probes you
 pass, whose values are written out in `reference.tsv`; use rows you may
-share. No calibration row, reference value, id, name or group is in any
-file. Names and units are data, never code: the Python is fixed text with
+share. No calibration row, reference value, id, name (also of a response) or group is
+in any file. Names and units are data, never code: the Python is fixed text with
 numbers filled in, and only `manifest.json` carries text of yours
 (`modelID`, the axis unit), JSON-quoted. A mean or a loading can still tell
 something about the calibration set; for a set of one or two rows, a lot.
@@ -10002,7 +10009,7 @@ identifiers. Indices and fold numbers are 0-based.
 <!-- wave 8 models: end -->
 <!-- wave 9 export: start -->
 - `exportModel` / `exportBundle`:
-  - Python only, PLS, PCR and MLR only, one response. Java, PCA, SVR, SVM,
+  - Python only, PLS, PCR and MLR only (several responses for PLS). Java, PCA, SVR, SVM,
     LS-SVM, EMSC, EISC, PQN and the other row steps PATworks exports are
     refused by name.
   - The source is returned as text and the bundle as a map of file names to

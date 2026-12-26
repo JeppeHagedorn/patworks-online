@@ -19,6 +19,9 @@
 //    source, that probes change neither source nor limits, that a model or
 //    bundle whose arithmetic would differ from the engine's is refused, and
 //    that a damaged bundle fails;
+//    and a pls() of several responses, whose program gives a list of outputs:
+//    ExportBundleTest's own two, and three against the NumPy reference
+//    responses_reference.json (tools/make_responses_reference.py);
 // 4. the file of the two functions (web/model-export.js): it loads with the
 //    first call, which holds what it was given, and LOAD_FAILED without it.
 //
@@ -74,6 +77,11 @@ function dataset(X, y, axis = X[0].map((_, j) => j + 1), more = {}) {
     X: Float64Array.from(X.flat()), y: Float64Array.from(y ?? X.map(() => 0)), ids: X.map((_, i) => `s${i + 1}`),
     roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), source: {}, ...more,
   });
+}
+/** `one` with the responses `names` in the place of its own: `Y` row by row. */
+function several(one, Y, names, units = names.map(() => "")) {
+  const { y, responseName, responseUnit, ...rest } = one;
+  return new one.constructor({ ...rest, Y: Float64Array.from(Y), responseNames: names, responseUnits: units });
 }
 const make = ({ op, ...options }) => ({ pls: pw.pls, pcr: pw.pcr, mlr: pw.mlr }[op] ?? ((o) => pw.step(op, o)))(options);
 
@@ -734,6 +742,78 @@ console.log("Damaged bundles");
   fails("editing the manifest relaxes nothing", { ...damage((v) => (v[at] = String(Number(v[at]) + 1))), "manifest.json": files["manifest.json"].replace(/"AbsTol": [^,]+/, '"AbsTol": 10') }, "output 1");
 }
 
+console.log("Several responses");
+{
+  // ExportBundleTest.m, portableRowsMatchTheNativePredictor, with its two responses
+  const { X, y, probes, modelID, absTol } = patworks.bundle;
+  const cal = several(dataset(X, y), X.flatMap((_, i) => [(i + 1) / 13, Math.sin((i + 1) / 5)]), ["private one", "private two"], ["g/L", ""]);
+  const fitted = await pw.pipeline(pw.pls({ components: 2 })).fit(cal);
+  const { files, manifest, report } = await pw.exportBundle(fitted, probes, { modelID });
+  const values = files["reference.tsv"].trim().split("\n").slice(4).map((l) => l.split("\t").map(Number));
+  check("two outputs in the report and the manifest", report.numOutputs === 2 && manifest.NumOutputs === 2 && files["README.md"].includes("with 4 finite inputs for 2 outputs.") && JSON.stringify(values.map((r) => r.slice(0, 4))) === JSON.stringify(probes));
+  close("... which are the engine's", values.flatMap((r) => r.slice(4)), (await fitted.predict(dataset(probes))).values, absTol, 0);
+  passes("two responses", files, ["PASS reference.tsv (2 rows)"]);
+  check("their names are in the report alone", report.responseNames.join() === "private one,private two" && !Object.values(files).some((text) => /private|g\/L/.test(text)));
+  const turned = await pw.exportModel(await pw.pipeline(pw.pls({ components: 2 })).fit(cal.response([1, 0])));
+  close("the outputs are in the order of the model's responses", call(turned.source, probes.map((r) => ["predict", list(r)])).flatMap((o) => o.value.reverse()), values.flatMap((r) => r.slice(4)), 1e-12, 1e-12);
+
+  // NumPy
+  const n = JSON.parse(readFileSync(fixtures + "responses_reference.json", "utf8"));
+  const q = n.responseNames.length;
+  const inRows = (flat) => Array.from({ length: flat.length / n.channels }, (_, i) => flat.slice(i * n.channels, (i + 1) * n.channels));
+  const three = several(dataset(inRows(n.X), null), n.Y, n.responseNames, n.responseUnits);
+  const test = inRows(n.XTest);
+  /** Each response against its own largest value. */
+  const near = (what, got, expected) => {
+    const by = Array.from({ length: q }, (_, j) => Math.max(...expected.filter((_, k) => k % q === j).map(Math.abs)));
+    const far = Math.max(...expected.map((v, k) => Math.abs(got[k] - v) / by[k % q]));
+    check(`${what} (${far.toExponential(1)} of each)`, got.length === expected.length && far <= n.tolerance);
+  };
+  for (const { name, scale, path, t2, q: residual } of n.cases) {
+    const model = await pw.pipeline(...(name === "snv" ? [pw.snv()] : []), pw.pls({ components: n.components, scale })).fit(three);
+    const bundle = await pw.exportBundle(model, test, { calibration: three });
+    passes(`three responses, ${name}`, bundle.files, [`PASS reference.tsv (${test.length} rows)`]);
+    const out = call(bundle.files["Calibration.py"], test.map((r) => ["assess", list(r)])).map((o) => o.value);
+    near(`${name}: Python predictions equal NumPy's`, out.flatMap((o) => o.output), path.at(-1));
+    close(`${name}: Python t2 equals NumPy's`, out.map((o) => o.t2), t2);
+    close(`${name}: Python q equals NumPy's`, out.map((o) => o.q), residual);
+    if (name !== "scaled") continue;
+    const lines = bundle.files["reference.tsv"].split("\n");
+    const row = lines[4].split("\t");
+    [row[n.channels], row[n.channels + 1]] = [row[n.channels + 1], row[n.channels]];
+    fails("two outputs exchanged", { ...bundle.files, "reference.tsv": lines.with(4, row.join("\t")).join("\n") }, "output 1");
+    const again = await pw.exportModel(model, { calibration: three });
+    check("exportModel and exportBundle give the same source", again.source === bundle.files["Calibration.py"]);
+    await refused("the rows of another fit", () => pw.exportModel(model, { calibration: three.take([1, 0, ...Array.from(three.ids.keys()).slice(2)]) }), "NOT_CALIBRATION", "patworks:diagnostics:InfluenceCalibrationOnly");
+  }
+  const lacking = new pw.Dataset({ ...three, Y: three.Y.slice() });
+  for (const [i, j] of n.missingReferences) lacking.Y[i * q + j] = NaN;
+  const steps = pw.pipeline(pw.standardScale(), pw.pls({ components: n.omitted.length, missingY: "omit" }));
+  const some = await steps.fit(lacking);
+  const known = await pw.exportModel(some, { calibration: lacking.whereReferences() });
+  near("a scaler of all rows, a model of those with every reference: NumPy", call(known.source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value), n.omitted.at(-1));
+  check("... whose limits come from the rows of the model", known.report.domain.calibrationRows === some.trainIds.length - some.numOmittedRows && some.numOmittedRows > 0);
+  const all = await pw.exportModel(some, { calibration: lacking }).catch((error) => error);
+  check("... and it says so when it is given all", all.code === "NOT_CALIBRATION" && all.message === `The model left out ${some.numOmittedRows} of the ${lacking.rows} rows it was fitted on, for want of a reference value (fitted.omittedIds), and its limits come from the others: give those alone as calibration, data.whereReferences(). (patworks:io:ExportCalibration)`, String(all.message));
+
+  const gaps = test.map((r, i) => r.map((v, j) => ((i + j) % 11 === 0 ? NaN : v)));
+  const filled = await pw.pipeline(pw.fittedImputerStep(), pw.pls({ components: 3 })).fit(three);
+  const withGaps = await pw.exportBundle(filled, gaps, { calibration: three });
+  passes("three responses, spectra with gaps", withGaps.files, [`PASS reference.tsv (${test.length} rows)`, "PASS nonfinite.tsv (3 rows)"]);
+  const holed = new pw.Dataset({ ...three, X: three.X.map((v, k) => (k % 97 === 5 ? NaN : v)) });
+  const em = await pw.pipeline(pw.pls({ components: 2, missingX: "em" })).fit(holed);
+  const completed = await pw.exportModel(em, { calibration: holed });
+  near('missingX: "em" is exported as the model it is', call(completed.source, test.map((r) => ["predict", list(r)])).flatMap((o) => o.value), Array.from((await em.predict(dataset(test))).values));
+  check("... and says so", completed.report.em.length === 1 && completed.report.em[0].missingX === "em" && completed.report.numOutputs === 3);
+  three.X[0] += 1;
+  await refused("spectra edited since the fit", () => pw.exportModel(filled), "NOT_CALIBRATION", "patworks:io:ExportCalibration");
+  three.X[0] -= 1;
+  const waits = pw.exportModel(filled);
+  filled.dispose();
+  check("a pipeline disposed after the call is exported", (await waits).report.numOutputs === 3);
+  await refused("... and refused by the next", () => pw.exportModel(filled), "STALE_HANDLE");
+}
+
 console.log("The calls");
 {
   const { fitted, cal } = bundles.RawPLS;
@@ -806,7 +886,12 @@ check("web/model-export.js is not among the files that patworks.js starts with",
     const its = await first();
     return { ...its, fitted: await its.fresh.pipeline(its.fresh.fittedImputerStep(), its.fresh.pls({ components: 2 })).fit(its.cal) };
   };
-  for (const [name, make] of [["SNV + PLS", first], ["a pipeline that starts with an imputer", imputing]]) {
+  const together = (step) => async () => {
+    const { fresh, cal } = await first();
+    const two = several(cal, Array.from(cal.y).flatMap((v, i) => [v, Math.sin(i)]), ["a", "b"]);
+    return { fresh, cal, fitted: await fresh.pipeline(fresh[step](), fresh.pls({ components: 2 })).fit(two) };
+  };
+  for (const [name, make] of [["SNV + PLS", first], ["a pipeline that starts with an imputer", imputing], ["two responses", together("snv")], ["two responses after an imputer", together("fittedImputerStep")]]) {
     const answers = { first: [], later: [] };
     const whole = [];
     for (const [when, before] of [["first", () => {}], ["later", (its) => its.fresh.exportModel(its.fitted)]]) {

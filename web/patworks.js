@@ -3105,7 +3105,7 @@ class Predictions {
 }
 
 /** Several responses predicted together: the class of their predictions, and how evaluate() scores them. */
-const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
+const severalPart = laterPart("The functions for several responses", () => import("./responses.js"), () => ({ ClassifierPipeline, Dataset, FittedPipeline, MODELS, PatworksError, Predictions, checkAxis, checkComponents, checkDataset, checkInput, checkModelData, core, crossValidateOptions, cvCode, cvScorer, declared, emLog, emStages, engineCall, errorOption, estimatorRows, evaluate, exportsWaiting, extraPart, filterWarnings, fitPreprocessing, foldDesign, frozenCopy, gappedModels, groupSpellingWarnings, heldOut, heldOutRows, imputationOf, keepRows, keepsGaps, laterFiles, leakWarnings, METRIC_NAMES, missingFitOptions, modelError, modelsCall, modelWithGaps, NO_CURVE, onceHere, oneBeside, onlyOptions, pipeline, planOf, pooledRMSE, predictedValues, recordCalibrationDigest, refitFailure, refitFolds, resolvePlan, responsePositions, rowBlock, rowsApart, scoredCV, scoreResponse, setLayout, SPLIT_KEYS, splitDesign, splitError, splitOnly, unstable, viaCopies, withGaps, workflowFolds, xengine }));
 
 /** Predictions of the rows `ids` of `dataset` by a model that was fitted without them: of its response, or of its several (whose part is then here). */
 const heldOut = (ids, values, dataset) => (dataset.responseNames.length > 1 ? severalPart.now.predictionsOf(ids, values, dataset) : new Predictions(ids, values, dataset.responseName, dataset.responseUnit));
@@ -3320,11 +3320,6 @@ function checkComponents({ op, components }, rows, cols) {
 
 class FittedPipeline {
   constructor(steps, model, dataset, prepared) {
-    if (steps instanceof FittedPipeline) {
-      // A copy of one, with its engine handles (exportCopy).
-      Object.assign(this, stable({ ...steps }));
-      return;
-    }
     const last = steps[steps.length - 1];
     // Components of the model: null for mlr(), which has none.
     const components = last.components ?? null;
@@ -3385,7 +3380,7 @@ class FittedPipeline {
     // The preprocessed calibration rows, their gaps imputed: the outlier limits come from them.
     this.calibration = { X: this.imputation?.numMissing ? gappedModels.get(model).completed : Float64Array.from(prepared.X), rows: dataset.rows, ids: dataset.ids.slice() };
     recordCalibrationDigest(this, steps, dataset); // normalizationReport's fitOn check
-    exportRows.set(this, { dataset, X: dataset.X, mark: rowsMark(dataset.X) }); // exportModel's check of the whole pipeline
+    keepRows(this, dataset); // exportModel's check of the whole pipeline
   }
 
   /** The rows given to fit() that the model left out for want of a reference value (missingY: "omit"): those of trainIds that calibration lacks. */
@@ -20606,10 +20601,10 @@ Object.assign(datasets, {
 // exportModel and exportBundle are in model-export.js, which loads with the
 // first call; what a fit and its dispose() do for them is here.
 
-const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, oneResponseModel, onlyOptions, rowsMark, sameAxis, shown, stable, startsWithImputer, withExtrasModel }));
+const exportPart = laterPart("The functions that export a model", () => import("./model-export.js"), () => ({ Dataset, FittedPipeline, PatworksError, Pipeline, checkConfidence, emStages, emWarnings, engine, exportRows, matrixInput, modelInput, onlyOptions, rowsMark, sameAxis, severalPart, shown, stable, startsWithImputer, withExtrasModel }));
 
 /**
- * The dataset each live FittedPipeline was fitted on, for the export's check
+ * The dataset each live FittedPipeline, or that of several responses, was fitted on, for the export's check
  * of the whole pipeline on its unprocessed rows: a reference, not a copy,
  * dropped by dispose(), with a mark that shows whether the rows were changed
  * since (sums of the values and of their squares; every fit pays for it: 6
@@ -20617,6 +20612,7 @@ const exportPart = laterPart("The functions that export a model", () => import("
  * for a fit of SNV, a derivative and 10 LV).
  */
 const exportRows = new WeakMap();
+const keepRows = (fitted, dataset) => exportRows.set(fitted, { dataset, X: dataset.X, mark: rowsMark(dataset.X) });
 
 function rowsMark(X) {
   let [sum, squares, gaps] = [0, 0, 0];
@@ -20640,7 +20636,7 @@ const exportsWaiting = new WeakMap();
  * `fitted` meanwhile.
  */
 function exportCopy(fitted) {
-  const copy = new FittedPipeline(fitted);
+  const copy = Object.assign(Object.create(Object.getPrototypeOf(fitted)), stable({ ...fitted }));
   const own = exportRows.get(fitted);
   if (own) {
     const dataset = stable(own.dataset);
@@ -20678,7 +20674,7 @@ async function viaExportPart(name, ...args) {
   if (exportPart.now) return exportPart.now[name](...args);
   const [fitted] = args;
   const copies = args.map((value) => stable(value));
-  if (!(fitted instanceof FittedPipeline)) return (await exportPart.get())[name](...copies); // (which refuses it)
+  if (!(fitted instanceof FittedPipeline || severalPart.now?.isFitted(fitted))) return (await exportPart.get())[name](...copies); // (which refuses it)
   const [held, release] = exportCopy(fitted);
   copies[0] = held;
   try {
