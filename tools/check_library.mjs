@@ -192,7 +192,8 @@ const NOT_SHOWN = {
   "pairedClassifierComparison.modelNames": "names, which the result gives back and uses nowhere else",
   "pairedModelComparison.modelNames": "as for pairedClassifierComparison",
   "propagateSpectralUncertainty.maxBatchRows": "how many spectra are predicted at a time, not what comes out",
-  "writeValidationReport.includePlots": "no figure is drawn, as the entry says",
+  "writePairedModelReport.includePlots": "no figure is drawn, as the entry says",
+  "writeSpectralPrecisionReport.includePlots": "no figure is drawn, as the entry says",
   "exportModel.allowNonconvergedEM": "needs a model whose gaps were filled and did not converge (tools/check_missing.mjs)",
   "randomSearch.allowNonconvergedEM": "the same",
   "screenPLS.maxPipelines": "shown for screeningPlan; so many models take hours",
@@ -1031,7 +1032,7 @@ const inBatches = { response: synthetic(pw, { rows: 32, batches: 8, test: 4 }), 
 const FEW = { "7 equal batches": [5, 5, 5, 5, 5, 5, 5], "6 equal batches": [5, 5, 5, 5, 5, 5], "4 equal batches": [6, 6, 6, 6], "3 batches": [10, 10, 10], "2 batches": [12, 12], "batches of unequal size": [5, 4, 6, 3, 7, 5, 4], "one large batch": [20, 3, 3, 3], "a large and a small batch": [20, 3], "a batch of two scans": [9, 2], "four single scans": [20, 1, 1, 1, 1], "one pair for the model": [20, 2, 2, 1], "a single scan first": [1, 5, 5], "3 pairs": [2, 2, 2] };
 const SMALL = ["a large and a small batch", "a batch of two scans", "four single scans", "one pair for the model", "a single scan first", "3 pairs"];
 /** Examples that give an interval, a p-value or an error from samples drawn or judged one by one. Where the folds on screen divide batches, they say that it is too good. */
-const WARNS = ["nestedValidate", "pairedClassifierComparison", "pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest", "detectionPerformance", "SplitConformalRegressor"];
+const WARNS = ["nestedValidate", "pairedClassifierComparison", "pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writePairedModelReport", "kernelTwoSampleTest", "detectionPerformance", "SplitConformalRegressor"];
 const TOO_GOOD = /batch.*(?:too (?:low|narrow|good))/;
 /** Examples that divide the batches into parts themselves, and so must say what they do with a single one. */
 const ALONE = ["BiasCorrectedRegressor", "correctBias", "DomainInvariantPLS", "DynamicOrthogonalProjection", "PACLS", "SBC", "CanonicalCorrelationTransfer", "LoadingSpaceStandardization", "TransferOrthogonalProjection", "scoreEllipse", "latentDiagnostics"];
@@ -3173,8 +3174,8 @@ const planted = {
   "one sample of a kind divided into two halves": async () => (await studyFaults(await entryFrom("detectionPerformance", "if (!both(cohort)) print", "if (!cohort.length) print"))).faults,
   "a threshold printed as Infinity": async () => (await studyFaults(await entryFrom("detectionPerformance", /\$\{Number\.isFinite\(threshold\) \? .*? : none\}/, "threshold ${threshold.toFixed(3)}"))).faults,
   "a useless score said to find none within the limit": async () => (await studyFaults(await entryFrom("detectionPerformance", 'maxFalsePositiveRate ? "no threshold with so few finds one" :', 'true ? "no threshold with so few finds one" :'))).faults,
-  "one page saved under two names": async () => (await studyFaults(await entryFrom("writeValidationReport", 'const parts = written["files"];', 'const parts = { "report.html": written.html, ...written["files"] };'))).faults,
-  ...Object.fromEntries(["pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest", "SplitConformalRegressor"].map((name) => [`no word that the folds divide batches in ${name}`, async () => onBatches(name, /\n *if \(!whole && new Set\(cal\.groups\)\.size > 1\) print\(.*/, "")])),
+  "one page saved under two names": async () => (await studyFaults(await entryFrom("writePairedModelReport", 'const parts = written["files"];', 'const parts = { "report.html": written.html, ...written["files"] };'))).faults,
+  ...Object.fromEntries(["pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writePairedModelReport", "kernelTwoSampleTest", "SplitConformalRegressor"].map((name) => [`no word that the folds divide batches in ${name}`, async () => onBatches(name, /\n *if \(!whole && new Set\(cal\.groups\)\.size > 1\) print\(.*/, "")])),
   "no word of samples taken one by one in detectionPerformance": async () => onBatches("detectionPerformance", "!byBatch && new Set(cal.groups).size > 1", "whole && !byBatch"),
   "a shift of two channels where they lie wide apart": async () => (await studyFaults(await entryFrom("challengeModel", "(2 * Math.min(...ends)) / 3", "2 * Math.abs(cal.axis[1] - cal.axis[0])"))).faults.filter((fault) => fault.includes("wavenumbers")),
   "a size written as 2e+2": async () => (await studyFaults(await entryFrom("challengeModel", "+worst.severity.toPrecision(3)", "worst.severity.toPrecision(2)"))).faults.filter((fault) => fault.includes("does not print")),

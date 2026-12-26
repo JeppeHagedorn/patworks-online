@@ -21223,4 +21223,11 @@ export function assessMethodPerformance(...args) {
   return viaPart(performancePart, "assessMethodPerformance", args, false);
 }
 
+// ---- reports
+const reportPart = laterPart("The reports", () => import("./reports.js"), () => ({ PatworksError, REPORT_STYLE, escapeHTML, onlyOptions, shown, sprintfG }));
+/** The result of assessMethodPerformance() as one page to save, its tables inside it as CSV files: (assessment, { title }) => { name, html, files, tables, notShown, ... }. See reports.js. */
+export function writeMethodPerformanceReport(...args) {
+  return viaPart(reportPart, "writeMethodPerformanceReport", args, false);
+}
+
 // ============================================================ end of later families

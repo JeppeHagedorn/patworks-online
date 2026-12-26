@@ -113,6 +113,8 @@ const ASSETS = [
   // ---- plots
   // ---- performance
   "method-performance.js",
+  // ---- reports
+  "reports.js",
   // ----
   "engine-worker.js",
   "script-cell.js",

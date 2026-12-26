@@ -177,6 +177,8 @@ export const CALLS = {
   compareChallenges: "const a = await pw.challengeModel(await template.fit(cal), cal, \"gain\", [0.9, 1, 1.1], { limit: 1 }); await pw.compareChallenges(a, a, {})",
   propagateSpectralUncertainty: "await pw.propagateSpectralUncertainty(await template.fit(cal), cal, {})",
   writePairedModelReport: "pw.writePairedModelReport({}, {})",
+  writeSpectralPrecisionReport: "pw.writeSpectralPrecisionReport({}, {})",
+  writeMethodPerformanceReport: "await pw.writeMethodPerformanceReport({}, {})",
   classificationScore: "pw.classificationScore(cal.classes, cal.classes, { metric: \"accuracy\" })",
   classificationReport: "pw.classificationReport(cal.classes, cal.classes, {})",
   detectionPerformance: "await pw.detectionPerformance(cal.classes.map((c) => c === cal.classes[0]), Array.from(cal.y), {})",

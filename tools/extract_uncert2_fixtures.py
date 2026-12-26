@@ -25,9 +25,10 @@ Sources (tests/ of PATworks, commit 004e1f4):
                               smoother, which PATworks refits the same way)
 Not transcribed: the PNG plots (not ported), the report folder handling
 (content here, no files: ReportFolderNotEmpty has no counterpart),
-writeValidationReport, writeModelReport and writeMethodPerformanceReport
-(not ported), and the SpectralWindow cases of ReferenceRunTest (MATLAB's
-smoothdata LOESS is not ported).
+writeValidationReport and writeModelReport (not ported),
+writeMethodPerformanceReport (tools/check_reports.mjs), and the
+SpectralWindow cases of ReferenceRunTest (MATLAB's smoothdata LOESS is not
+ported).
 
 Writes crates/patworks-core/tests/fixtures/uncert2_patworks.json, read by
 tools/check_uncert2.mjs and crates/patworks-core/tests/uncert2_reference.rs.

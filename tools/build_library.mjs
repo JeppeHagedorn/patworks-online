@@ -48,7 +48,7 @@ export const FAMILIES = [
   "data", "diagnostics", "model-selection", "preprocessing", "compose", "selection", "regression", "classification",
   // The later families (docs/ADDING_A_FAMILY.md), a file each; one that is not there yet has no entries.
   "envelope", "robust", "explain", "impute", "svm", "projection", "maps", "multiway", "imaging", "trees", "more-regression", "plots",
-  "validation", "monitoring", "studies",
+  "validation", "monitoring", "studies", "reports",
 ];
 export const STAGES = ["data", "explore", "splits", "preprocess", "select", "model", "compare", "validate", "predict", "studies"];
 /** The words of `Needs`. The page looks for the first kind in the study; an example makes the last kind itself. */

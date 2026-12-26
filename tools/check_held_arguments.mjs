@@ -280,6 +280,9 @@ console.log("\nThe first call, which loads the file of the function\n");
   // (A second call holds its arguments because the function never waits: tools/check_performance.mjs.)
   const tested = () => [1, 1.2, 2, 2.3, 3, 3.1].map((Result, i) => ({ Reference: 1 + (i >> 1), Result, Preparation: `p${i >> 1}`, Day: day(i) }));
   await first("assessMethodPerformance()", () => [tested(), { biasLimit: 1, slopeLimits: [0.9, 1.1], independentUnit: "ReportID", numSimulations: 20 }], (fresh) => fresh.assessMethodPerformance, later);
+  // reports.js
+  const assessed = await pw.assessMethodPerformance(tested(), { biasLimit: 1 });
+  await first("writeMethodPerformanceReport()", () => [structuredClone(assessed), { title: "a" }], (fresh) => fresh.writeMethodPerformanceReport);
   await first("alignMeasurements()", () => [taken(), [2, 4].map(assay), 7200, { lag: 60, causal: true, values: hours.map((hour) => [hour, hour ** 2]) }], (fresh) => fresh.alignMeasurements, later);
 }
 
