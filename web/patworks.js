@@ -21216,4 +21216,11 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 
 // ---- regression
 
+// ---- performance
+const performancePart = familyPart("The assessment of a method's performance", () => import("./method-performance.js"), () => ({ sprintfG }));
+/** Accuracy, precision and range of an analytical method against the limits you give: (study, { units, independentUnit, scope, biasLimit, ... }) => { conclusion, criteria, levels, precision, ... }. See method-performance.js. */
+export function assessMethodPerformance(...args) {
+  return viaPart(performancePart, "assessMethodPerformance", args, false);
+}
+
 // ============================================================ end of later families

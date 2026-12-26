@@ -506,6 +506,70 @@ const { rmse } = await pw.crossValidate(template, cal, folds);
 print(`predictions scatter by ${total.toFixed(4)}: noise ${noiseRMSD.toFixed(4)}, shift ${shiftRMSD.toFixed(4)}, baseline ${baselineRMSD.toFixed(4)}, gain ${multiplicativeRMSD.toFixed(4)}; RMSECV ${rmse.toFixed(4)}`);
 ```
 
+## assessMethodPerformance
+
+- Title: Performance of a finished method
+- Stage: validate
+- Purpose: Judges accuracy, precision, straight line and detection limits of an analytical method from a study with repeats, each against the limit you set.
+- Use it when: A method is finished and you must show what its results are worth over their range, as ICH Q2 asks. Give one row per scan with Result and Reference, by Lab, Day and Preparation, and all scans that make one result the same ReportID. A label means one thing in the whole study: "Day 1" of two laboratories is two days, so call them A1 and B1. "insufficient evidence" is no failure: the interval is wider than the limits, and more laboratories, days or preparations would narrow it.
+- Not when: The results come from samples that made the model, or that chose it: take new ones. No limit is proposed; one that is set after the numbers were seen proves nothing. Say in independentUnit what repeats independently: with "ReportID" while laboratories differ, the interval of the bias is several times too narrow. The verdict holds at the levels that were tested, and a slope of 1 can hide a curve: look at the bias of each level.
+- Also called: ich q2, q2(r2), method validation, analytical procedure, accuracy, precision, linearity, range, repeatability, intermediate precision, reproducibility, recovery, gage r&r, gauge r&r, round robin, ring trial, laboratories, system suitability, acceptance criteria, deming regression, anova
+- Needs: repeats
+- Compare with: assessSpectralPrecision, limitOfDetection, pairedModelComparison, SplitConformalRegressor
+- Evidence: performance_patworks.json#assessments; performance_reference.json#assessment
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| units | The unit of Result and Reference, for the tables | | your unit |
+| signalUnits | The unit of the column Signal | | leave out, or "AU" |
+| columnMap | Which of your columns is which, such as { Result: "PAT", Reference: "HPLC" } | | the names of your file |
+| independentUnit | The column that says which results are independent: the highest thing that repeats. Without it no interval of the bias is given | | "Lab" with three or more, else "Day" |
+| scope | The precision that is judged, of a result under the same conditions ("repeatability"), on another day ("intermediate") or in another laboratory ("reproducibility"); "scan" leaves the preparation out | | "intermediate" |
+| scansPerResult | How many scans of one preparation make one result in routine use | scans | as in your procedure |
+| biasLimit | How far the mean of a level may lie from the reference; its interval must be inside | result | what the use of the result allows |
+| errorLimit | How far a single new report may be off; needs independent reports | result | leave out |
+| projectedErrorLimit | The same from the bias and the SD at the scope; both are taken as known, so few repeats make it look too good | result | what the use of the result allows |
+| precisionLimit | The largest SD at the scope; the upper end of its interval must be below | result | a third of the error that is allowed |
+| linearityLimit | How far the mean of a level may lie from the straight line | result | half of biasLimit |
+| slopeLimits | Lowest and highest slope | | leave out |
+| interceptLimits | Lowest and highest intercept | result | leave out |
+| checkLimit | How far a system check (Role "system-check") may be off | result | with such rows, their tolerance |
+| confidence | Level of the intervals | | 0.95 |
+| coverage | Share of single results that errorLimit and projectedErrorLimit speak of | | 0.95 |
+| precisionByLevel | Also the precision of each level by itself | | true where the scatter grows with the content |
+| numSimulations | Simulated studies for the intervals of the SDs; 0 gives none | | 1000 for a report |
+| varianceRatio | Error variance of the result divided by that of the reference, for a line that allows errors in both (Deming) | | leave out |
+
+<!-- expect: laboratories as independent: insufficient evidence; bias at 120 mg between -?\d\.\d\d and \d\.\d\d -->
+<!-- expect: every preparation as independent: within supplied criteria at tested levels; bias at 120 mg between \d\.\d\d and \d\.\d\d, too narrow -->
+<!-- expect: SD of a result: repeatability \d\.\d\d, intermediate \d\.\d\d, reproducibility \d\.\d\d mg -->
+```js
+// A made-up study: 3 levels in 4 laboratories, on 3 days each, with 2 preparations of 2 scans. Put your own here: rows like these, or the text of a CSV file.
+let k = 0;
+const noise = (sd) => { const v = 43758.5453 * Math.sin(++k); return sd * Math.sqrt(12) * (v - Math.floor(v) - 0.5); }; // as good as random, and the same every time
+const study = [];
+for (const lab of ["A", "B", "C", "D"]) {
+  const ofLab = noise(0.4);
+  for (const day of [1, 2, 3]) {
+    const ofDay = noise(0.3);
+    for (const level of [80, 100, 120]) for (const portion of ["a", "b"]) {
+      const [id, ofPortion] = [[lab, day, level, portion].join("-"), noise(0.3)];
+      const Result = 1.01 * level - 0.8 + ofLab + ofDay + ofPortion; // without the scan's own error
+      for (const scan of [1, 2]) study.push({ Reference: level, Result: Result + noise(0.2), ReportID: id, Preparation: id, Day: lab + day, Lab: lab });
+    }
+  }
+}
+const limits = { biasLimit: 1, projectedErrorLimit: 2, precisionLimit: 1 }; // what the use of the results allows, set before the study
+const options = { units: "mg", scope: "intermediate", scansPerResult: 2, ...limits };
+const byLab = await pw.assessMethodPerformance(study, { ...options, independentUnit: "Lab" });
+const byReport = await pw.assessMethodPerformance(study, { ...options, independentUnit: "ReportID" });
+const said = ({ conclusion, levels }) => `${conclusion}; bias at 120 mg between ${levels.at(-1).biasLower.toFixed(2)} and ${levels.at(-1).biasUpper.toFixed(2)}`;
+print(`laboratories as independent: ${said(byLab)}`);
+print(`every preparation as independent: ${said(byReport)}, too narrow: the laboratories differ`);
+print(`SD of a result: ${byLab.precision.slice(1).map(({ scope, sd }) => `${scope} ${sd.toFixed(2)}`).join(", ")} mg`);
+table(byLab.criteria.map((c) => ({ criterion: c.characteristic, "at (mg)": Number.isNaN(c.reference) ? "all" : c.reference, from: +c.evidenceLower.toFixed(2), to: +c.evidenceUpper.toFixed(2), limit: c.limitUpper, status: c.status })));
+```
+
 ## writeValidationReport
 
 - Title: Reports as files

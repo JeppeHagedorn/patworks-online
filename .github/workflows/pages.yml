@@ -209,6 +209,9 @@ jobs:
       # ---- trees
       # ---- regression
       # ---- plots
+      # ---- performance
+      - name: The performance of a method against PATworks' tests and NumPy, and what is refused
+        run: node tools/check_performance.mjs
       # wave 10: composite steps, and the screen for classes
       - name: PCA, ColumnTransformer, FeatureUnion and band features as steps, against PATworks, NumPy and every fold by hand
         run: node tools/check_compose.mjs

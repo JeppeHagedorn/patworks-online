@@ -1307,6 +1307,28 @@ const SAYS = {
       },
     },
   ],
+  assessMethodPerformance: {
+    says: /with "ReportID" while laboratories differ, the interval of the bias is several times too narrow/,
+    was: [/with "ReportID" while laboratories differ, the interval of the bias is several times too narrow/, 'with "Lab" while laboratories differ, the interval of the bias is too narrow'],
+    shown: async () => {
+      // 60 studies in 6 laboratories, which are off by an SD of 1, with 20 results each, off by one of 0.2 more, and no bias: in how many does the interval hold 0?
+      const held = { Lab: 0, ReportID: 0 };
+      let ratio = Infinity;
+      for (let seed = 1; seed <= 60; seed++) {
+        const draws = noisyRows(1, 126, () => 0, 7919 * seed)[0].map((v) => 100 * v);
+        const Lab = Array.from({ length: 120 }, (_, i) => i % 6);
+        const study = { Reference: Lab.map(() => 10), Result: Lab.map((lab, i) => 10 + draws[lab] + 0.2 * draws[6 + i]), Lab };
+        const width = {};
+        for (const independentUnit of ["Lab", "ReportID"]) {
+          const [{ biasLower, biasUpper }] = (await pw.assessMethodPerformance(study, { independentUnit, numSimulations: 0 })).levels;
+          width[independentUnit] = biasUpper - biasLower;
+          if (biasLower <= 0 && biasUpper >= 0) held[independentUnit]++;
+        }
+        ratio = Math.min(ratio, width.Lab / width.ReportID);
+      }
+      return held.Lab >= 54 && held.ReportID < 30 && ratio > 3;
+    },
+  },
   assessSpectralPrecision: {
     says: /Every new preparation needs a label of its own, or its scatter counts as that of the scans.*Scans of one preparation share its label/,
     was: [/Every new preparation needs.*?share its label\./, "Give one label to all scans without a new preparation, or the scan part swallows the other."],

@@ -171,6 +171,7 @@ export const CALLS = {
   screenPLSDA: "await pw.screenPLSDA({ scatter: [pw.snv()] }, cal, [1, 2], {})",
   selectAssayBatch: "await pw.selectAssayBatch(cal, fresh, fresh.ids, {})",
   selectionStability: "await pw.selectionStability(pw.vipSelector, cal, { numResamples: 5 })",
+  assessMethodPerformance: "await pw.assessMethodPerformance({ Result: [1, 1.1, 2, 2.2], Reference: [1, 1, 2, 2], Preparation: [\"a\", \"a\", \"b\", \"b\"] }, {})",
   assessSpectralPrecision: "await pw.assessSpectralPrecision(cal, { Material: cal.ids.map(() => \"m\"), Preparation: cal.ids.map((_, i) => `p${i >> 1}`) }, { numSimulations: 0 })",
   challengeModel: "await pw.challengeModel(await template.fit(cal), cal, \"gain\", [0.9, 1, 1.1], { limit: 1 })",
   compareChallenges: "const a = await pw.challengeModel(await template.fit(cal), cal, \"gain\", [0.9, 1, 1.1], { limit: 1 }); await pw.compareChallenges(a, a, {})",

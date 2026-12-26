@@ -17,12 +17,20 @@ A study is written as its columns, with PATworks' names: numbers for Result,
 Reference and Signal (null: missing), text for the IDs. `expect` holds what the
 test asserts of the part named before the dot, with its absolute tolerance.
 
+`assessments` holds what the tests assert of the study as a whole: criteria,
+levels, the conclusion, what is refused. There `expect` is a list of [where,
+how, value, tolerance]: `criteria.status` is that column of the table, `design.
+missingResults` one number; how: "is", "any", "all", "sorted", "rows" (their
+number), or "refused" with PATworks' identifier. The study "demonstration" is
+that of demoMethodPerformance.m, which the check makes by its formula.
+
 Not here: unbalancedCrossedDesignMatchesExplicitPairCalculation, whose results
 are drawn by MATLAB's randn. tools/make_performance_reference.py makes the same
 calculation on the same layout with results of its own.
 
 Writes crates/patworks-core/tests/fixtures/performance_patworks.json, read by
-crates/patworks-core/tests/performance.rs.
+crates/patworks-core/tests/performance.rs (`cases`) and by
+tools/check_performance.mjs (both).
 """
 import json
 import math
@@ -311,6 +319,107 @@ def cases(root):
     return out
 
 
+def assessments(root):
+    main, flow = (Source(root, f"{name}.m") for name in ("MethodPerformanceTest", "MethodPerformanceWorkflowTest"))
+    nan = math.nan
+    curve, fixture = curvature_study(), fixture_study()
+    second = fixture["Reference"] == 2
+    numbered = {**curve, "ReportID": ids(range(21, 41)), "Result": curve["Result"] + 1, "Condition": ["moving"] * 20}
+    both = {name: [*({**curve, "Condition": ["static"] * 20}[name]), *numbered[name]] for name in curve}
+    missing_first = fixture["Result"].copy()
+    missing_first[0] = nan
+    last = {"Role": ["validation"] * 15 + ["system-check"], "ReportID": fixture["ReportID"][:-1] + ["30"], "Preparation": fixture["Preparation"][:-1] + [None]}
+    blanks = {"Reference": [0.0, 0, 0, 1, 1, 2, 2, 3, 3, 5, 5, 5], "Result": [0.0, 0, 0, 1, 1.1, 2, 2, 3, 3, 5.05, 5.4, nan], "Signal": [-1.0, 0, 1, 2, 2, 4, 4, 6, 6, 10, 10, 10],
+              "Role": ["blank"] * 3 + ["low-level"] * 2 + ["validation"] * 4 + ["system-check"] * 3, "ReportID": ids(range(1, 13))}
+    inside, outside, unclear = "within criterion", "outside criterion", "insufficient evidence"
+    given = {"units": "mg/mL"}
+    quiet = {"numSimulations": 0}
+
+    def case(name, source, study, options, *expect):
+        return {"name": name, "source": source, "study": study, "options": options, "expect": [list(e) for e in expect]}
+
+    return [
+        case("a curved line passes no limit it exceeds",
+             main.pin("curvatureSurvivesPerfectAgreement", 'a = assess(d,IndependentUnit="ReportID",LinearityLimit=.2,BiasLimit=.2);', 't.verifyTrue(any(a.Criteria.Status=="outside criterion"));'),
+             curve, given | {"independentUnit": "ReportID", "linearityLimit": .2, "biasLimit": .2}, ("criteria.status", "any", outside)),
+        case("one laboratory cannot meet a limit of reproducibility",
+             main.pin("singleLabCannotSupportReproducibility", 'a = assess(d(d.Lab==1,:),Scope="reproducibility",PrecisionLimit=100);',
+                      't.verifyEqual(a.Criteria.Status(a.Criteria.Characteristic=="Precision"),"insufficient evidence");'),
+             nested_study(False), given | {"scope": "reproducibility", "precisionLimit": 100}, ("criteria.characteristic", "is", ["Precision"]), ("criteria.status", "is", [unclear])),
+        case("three scans are one report",
+             main.pin("unequalScanCountsGiveEqualWeightToReports", "t.verifyEqual(sort(a.Reports.Scans),[1;3]);"),
+             {"Reference": [10.0] * 4, "Result": [12.0, 12.0, 12.0, 8.0], "ReportID": ["a", "a", "a", "b"]}, given | {"independentUnit": "ReportID"}, ("reports.scans", "sorted", [1, 3])),
+        case("a decimal target is kept exactly, and has its precision at the level",
+             main.pin("repeatedDecimalTargetRetainsExactLevelAndScans", "a = assess(d,PrecisionByLevel=true,NumSimulations=0);", "t.verifyEqual(a.Reports.Reference,target);", "t.verifyEqual(a.Levels.Reference,target);",
+                      't.verifyEqual(a.PrecisionByLevel.SD(a.PrecisionByLevel.Scope=="scan"), ...', "std(result),AbsTol=1e-10);"),
+             {"Reference": [.9] * 30, "Result": np.arange(1.0, 31.0), "ReportID": ["1"] * 30, "Preparation": ["1"] * 30}, given | quiet | {"precisionByLevel": True},
+             ("reports.reference", "is", [.9]), ("levels.reference", "is", [.9]), ("precisionByLevel[scope=scan].sd", "is", [np.arange(1.0, 31.0).std(ddof=1)], 1e-10)),
+        case("one laboratory decides nothing about single reports",
+             main.pin("noInventedIndependentResults", 'a = assess(d,IndependentUnit="Lab",ErrorLimit=.5);', "t.verifyTrue(all(isnan(a.Levels.FutureLower)));", 't.verifyTrue(all(a.Criteria.Status=="insufficient evidence"));'),
+             {**curve, "Lab": ["1"] * 20}, given | {"independentUnit": "Lab", "errorLimit": .5}, ("levels.futureLower", "all", nan), ("criteria.status", "all", unclear)),
+        case("missing results are counted",
+             main.pin("missingAndZeroReference", "t.verifyEqual(a.Design.MissingResults,1);"), {"Reference": [0.0, 0.0, nan], "Result": [.1, .2, nan]}, given, ("design.missingResults", "is", 1)),
+        case("without a limit there is no verdict",
+             main.pin("noCriteriaProducesNoVerdict", 't.verifyEqual(a.Conclusion,"no criteria supplied");'), curve, given, ("conclusion", "is", "no criteria supplied"), ("criteria", "rows", 0)),
+        case("the slope of the signal has its units",
+             main.pin("signalAndAgreementAreDifferent", "d.Signal = 3*d.Reference+4;", 't.verifyEqual(a.Sensitivity.Units,"AU / mg/mL");'),
+             {**curve, "Signal": 3 * curve["Reference"] + 4}, given | {"signalUnits": "AU", "independentUnit": "ReportID", "varianceRatio": 1}, ("sensitivity.units", "is", ["AU / mg/mL"])),
+        case("system checks against their limit",
+             main.pin("blankLowLevelAndSystemChecks", 'a = assess(d,CheckLimit=.1,IndependentUnit="ReportID");', 't.verifyEqual(a.SystemChecks.Status,["within criterion";"outside criterion";"insufficient evidence"]);'),
+             blanks, given | {"checkLimit": .1, "independentUnit": "ReportID"}, ("systemChecks.status", "is", [inside, outside, unclear])),
+        case("two scans of one name are refused",
+             main.pin("duplicateScansRejected", "d = curvatureStudy(); d.ScanID = ones(height(d),1);", "t.verifyError(@()assess(d),'patworks:validation:ScanID');"),
+             {**curve, "ScanID": ["1"] * 20}, given, ("", "refused", "patworks:validation:ScanID")),
+        case("one report of several references is refused",
+             main.pin("inconsistentReportReferencesRejected", "d = curvatureStudy(); d.ReportID(:) = 1;", "t.verifyError(@()assess(d),'patworks:validation:MixedReport');"),
+             {**curve, "ReportID": ["1"] * 20}, given, ("", "refused", "patworks:validation:MixedReport")),
+        case("each condition by itself",
+             main.pin("conditionSpecificEvidence", 'e = d; d.Condition(:) = "static"; e.Condition(:) = "moving";', "e.ReportID = e.ReportID+height(d); e.Result = e.Result+1;", "t.verifyEqual(sort(a.Agreement.Bias),[0;1],AbsTol=1e-12);"),
+             both, given | {"independentUnit": "ReportID"}, ("agreement.bias", "sorted", [0, 1], 1e-12)),
+        case("an ID column of the user's own is kept",
+             flow.pin("independentIDColumnSurvivesNormalization", 'd.IndependentID = "sample-"+d.ReportID;', "t.verifyEqual(a.Levels.IndependentUnits,[4;4]);", "t.verifyEqual(a.Observations.IndependentID,d.IndependentID);"),
+             {**fixture, "IndependentID": [f"sample-{r}" for r in fixture["ReportID"]]}, quiet | {"independentUnit": "IndependentID"},
+             ("levels.independentUnits", "is", [4, 4]), ("observations.independentId", "is", [f"sample-{r}" for r in fixture["ReportID"]])),
+        case("one simulated study gives no interval",
+             flow.pin("oneSimulationCannotGivePrecisionUncertainty", "t.verifyError(@()patworks.validation.assessMethodPerformance(fixtureStudy(),NumSimulations=1), ...", "'patworks:validation:Simulations');"),
+             fixture, {"numSimulations": 1}, ("", "refused", "patworks:validation:Simulations")),
+        case("a level without results cannot disappear from the decision",
+             flow.pin("entirelyMissingLevelCannotDisappearFromDecision", 'a = patworks.validation.assessMethodPerformance(d,IndependentUnit="ReportID",BiasLimit=5,NumSimulations=0);',
+                      't.verifyEqual(a.TestedLevels.Status(2),"insufficient evidence");', 't.verifyEqual(a.Conclusion,"insufficient evidence");'),
+             {**fixture, "Result": np.where(second, nan, fixture["Result"])}, quiet | {"independentUnit": "ReportID", "biasLimit": 5}, ("testedLevels[1].status", "is", unclear), ("conclusion", "is", unclear)),
+        case("the levels that fail are named, and each has its precision",
+             flow.pin("criteriaLocateTheAffectedLevels", "d.Result(d.Reference==2) = d.Result(d.Reference==2)+1;", "BiasLimit=.45,PrecisionByLevel=true,NumSimulations=0);",
+                      't.verifyEqual(a.TestedLevels.Status,["within criterion";"outside criterion"]);', "t.verifyEqual(height(a.PrecisionByLevel),8);", "t.verifyEqual(a.PrecisionByLevel.Reference,repelem([1;2],4));"),
+             {**fixture, "Result": fixture["Result"] + second}, quiet | {"independentUnit": "ReportID", "biasLimit": .45, "precisionByLevel": True},
+             ("testedLevels.status", "is", [inside, outside]), ("precisionByLevel", "rows", 8), ("precisionByLevel.reference", "is", [1] * 4 + [2] * 4)),
+        case("the demonstration study",
+             flow.pin("demoReproducesIllustrativeCurvature", "t.verifyEqual(result.Assessment.Agreement.Slope,1,AbsTol=1e-10);", "t.verifyEqual(result.Assessment.Agreement.MaxDeparture,.36,AbsTol=1e-10);",
+                      "t.verifyEqual(result.Assessment.SystemSuitability.Outside,1);"),
+             "demonstration", {"independentUnit": "Lab", "checkLimit": .25}, ("agreement.slope", "is", [1], 1e-10), ("agreement.maxDeparture", "is", [.36], 1e-10), ("systemSuitability.outside", "is", [1])),
+        case("an incomplete report is missing",
+             flow.pin("missingMemberLeavesReportIncomplete", "d = fixtureStudy(); d.Result(1) = NaN;", "t.verifyTrue(isnan(a.Reports.Result(1)));", "t.verifyEqual(a.Reports.UsableScans(1),1);"),
+             {**fixture, "Result": missing_first}, quiet, ("reports[0].result", "is", nan), ("reports[0].usableScans", "is", 1)),
+        case("columns of other names, from a file",
+             flow.pin("exportFromMappedCSV", 'd = renamevars(fixtureStudy(),["Result","Reference"],["PAT","HPLC"]);', "a = patworks.validation.assessMethodPerformance(file,ColumnMap=struct('Result',\"PAT\",'Reference',\"HPLC\"));",
+                      "t.verifyEqual(a.Agreement.Reports,8);"),
+             {"PAT": fixture["Result"], "HPLC": fixture["Reference"], "Preparation": fixture["Preparation"], "ReportID": fixture["ReportID"]}, {"columnMap": {"Result": "PAT", "Reference": "HPLC"}}, ("agreement.reports", "is", [8])),
+        case("a limit for system checks that were not made",
+             flow.pin("emptyCheckEvidenceIsExplicit", "a = patworks.validation.assessMethodPerformance(fixtureStudy(),CheckLimit=.2,NumSimulations=0);", 't.verifyEqual(a.SystemSuitability.Status,"insufficient evidence");'),
+             fixture, quiet | {"checkLimit": .2}, ("systemSuitability.status", "is", [unclear])),
+        case("a system check needs no preparation",
+             flow.pin("roleSpecificIDsCanBeAbsent", 'd.Role(end) = "system-check"; d.ReportID(end) = 30;', "d.Preparation(end) = missing;", "t.verifyEqual(height(a.SystemChecks),1);"),
+             {**fixture, **last}, quiet | {"checkLimit": 1}, ("systemChecks", "rows", 1)),
+    ]
+
+
+def projected(root):
+    """projectedIntervalTracksReportingProtocol compares two calls: the interval with one scan per result is twice as wide as with four."""
+    flow = Source(root, "MethodPerformanceWorkflowTest.m")
+    source = flow.pin("projectedIntervalTracksReportingProtocol", 'a = patworks.validation.assessMethodPerformance(d,ScansPerResult=1,Scope="scan", ...', 'b = patworks.validation.assessMethodPerformance(d,ScansPerResult=4,Scope="scan", ...',
+                      "2*(b.Levels.ProjectedUpper-b.Levels.ProjectedLower),AbsTol=1e-10);", "t.verifyEqual(b.Levels.Bias,a.Levels.Bias,AbsTol=1e-12);", "t.verifyTrue(all(isnan(a.Levels.FutureUpper)));")
+    return {"source": source, "study": fixture_study(), "options": {"scope": "scan", "projectedErrorLimit": .2, "numSimulations": 0}, "scansPerResult": [1, 4], "widthTolerance": 1e-10, "biasTolerance": 1e-12}
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -319,12 +428,16 @@ def main() -> None:
         "patworksCommit": commit,
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "cases": plain(cases(root)),
+        "assessments": plain(assessments(root)),
+        "projected": plain(projected(root)),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/performance_patworks.json"
     # One line per case: the studies are columns of numbers.
-    lines = ",\n  ".join(json.dumps(case) for case in out.pop("cases"))
-    target.write_text(json.dumps(out, indent=1)[:-2] + f',\n "cases": [\n  {lines}\n ]\n}}\n')
-    print(f"wrote {target.name}: {len(json.loads(target.read_text())['cases'])} cases; PATworks {commit[:7]}")
+    lists = [(name, ",\n  ".join(json.dumps(case) for case in out.pop(name))) for name in ("cases", "assessments")]
+    last = json.dumps(out.pop("projected"))
+    target.write_text(json.dumps(out, indent=1)[:-2] + "".join(f',\n "{name}": [\n  {lines}\n ]' for name, lines in lists) + f',\n "projected": {last}\n}}\n')
+    written = json.loads(target.read_text())
+    print(f"wrote {target.name}: {len(written['cases'])} cases, {len(written['assessments'])} assessments; PATworks {commit[:7]}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
     python3 -I tools/make_performance_reference.py      (a few seconds)
 
 Writes crates/patworks-core/tests/fixtures/performance_reference.json, read by
-crates/patworks-core/tests/performance.rs. Nothing here shares code with the
+crates/patworks-core/tests/performance.rs and tools/check_performance.mjs. Nothing here shares code with the
 Rust port. It is written from what PATworks' help text says each number is,
 and takes another way to it where there is one:
 
@@ -24,6 +24,12 @@ and takes another way to it where there is one:
               scipy.optimize.nnls on all of them (the port groups the scans and
               never lists a pair). What can be estimated: a combination that
               does not raise the rank of the equations
+  the whole   the demonstration study scan by scan (tools/check_performance.mjs
+              makes the same rows by formula): reports averaged with
+              numpy.bincount, the interval of a result from scipy.stats.norm,
+              the verdict of every criterion as two questions, is all of the
+              interval inside the limits, is any of it, with limits that it
+              passes and limits that it fails
   their bounds  where preparations lie far apart, no component comes near 0
               and the refitted variances have a known law: the scan variance
               s2 chi2(f)/f on f = preparations * (scans - 1), and, with as many
@@ -270,6 +276,51 @@ def far_apart():
             "scanVariance": within, "scanInterval": bounds(within, preparations * (scans - 1)), "repeatabilityVariance": between, "repeatabilityInterval": bounds(between, preparations - 1)}
 
 
+def assessed():
+    """demoMethodPerformance as PATworks runs it, blanks, low levels and system checks included: what each criterion rests on, and the verdicts."""
+    curvature = [.36, -.18, -.36, -.18, .36]
+    grid = [(level, lab, day, prep, scan) for level in range(5) for lab in range(4) for day in range(3) for prep in range(2) for scan in range(3)]
+    reference = np.array([10.0 + 5 * level for level, *_ in grid])
+    result = reference + np.array([curvature[level] + .16 * (scan - 1) + .22 * (prep - .5) + .24 * (day - 1) + .3 * (lab - 1.5) for level, lab, day, prep, scan in grid])
+    preparation = [f"{level}-{lab}-{day}-{prep}" for level, lab, day, prep, _ in grid]
+    parts = precision("the demonstration study", result, [str(v) for v in reference], {"Preparation": preparation, "Day": [f"L{lab}D{day}" for _, lab, day, *_ in grid], "Lab": [f"L{lab}" for _, lab, *_ in grid]}, scans=3)
+    _, first, number = np.unique(preparation, return_index=True, return_inverse=True)
+    means = np.bincount(number, result) / np.bincount(number)
+    fit, levels = agreement({"reference": reference[first], "result": means, "units": [f"L{grid[k][1]}" for k in first], "confidence": .95, "coverage": .95, "errorLimit": None, "varianceRatio": None})
+    half = stats.norm.isf(.025) * math.sqrt(parts["scopes"][2])
+    for row in levels:
+        row["projectedInterval"] = around(row["bias"], half)
+
+    def verdict(interval, limits, whole):
+        if not np.all(np.isfinite(interval)):
+            return "insufficient evidence"
+        apart = interval[1] < limits[0] or interval[0] > limits[1]
+        inside = not apart and np.array_equal(np.clip(interval, *limits), interval)
+        return "within criterion" if inside else "outside criterion" if apart or whole else "insufficient evidence"
+
+    def judge(limits):
+        rows = []
+        for name, key, whole in (("Bias", "biasInterval", False), ("Individual error", "futureInterval", True), ("Projected error", "projectedInterval", True)):
+            if name in limits:
+                rows += [(name, row["reference"], row[key], [-limits[name], limits[name]], whole) for row in levels]
+        rows += [("Linearity", NAN, [fit["maxDeparture"]] * 2, [0, limits["Linearity"]], False)]
+        rows += [(name, NAN, fit[f"{name.lower()}Interval"], limits[name], False) for name in ("Slope", "Intercept") if name in limits]
+        table = [{"characteristic": name, "reference": at, "interval": interval, "limits": bounds, "status": verdict(interval, bounds, whole)} for name, at, interval, bounds, whole in rows]
+        states = {row["status"] for row in table}
+        worst = next((s for s in ("outside criterion", "insufficient evidence") if s in states), None)
+        return {"limits": limits, "criteria": table, "conclusion": worst or "within supplied criteria at tested levels"}
+
+    blanks, low = np.array([-.12, .08, -.08, .12]), np.array([-.11, -.06, .06, .11])
+    standards = np.concatenate([reference[first], np.ones(4)]), np.concatenate([3 * reference[first], 3 + np.array([-.06, -.03, .03, .06])])
+    slope, sd = np.polyfit(*standards, 1)[0], blanks.std(ddof=1)
+    return {
+        "reports": len(first), "variance": parts["variance"], "scopes": parts["scopes"], "levels": levels, "agreement": fit,
+        "slope": slope, "blankSD": sd, "estimatedDL": 3.3 * sd / slope, "estimatedQL": 10 * sd / slope, "lowBias": low.mean(), "lowRMSE": math.sqrt((low**2).mean()),
+        "strict": judge({"Projected error": .9, "Bias": .3, "Linearity": .2}), "wide": judge({"Projected error": .9, "Bias": 1.0, "Linearity": .4, "Slope": [.9, 1.1], "Intercept": [-1.0, 1.0]}),
+        "unclear": judge({"Projected error": .9, "Bias": .9, "Linearity": .4, "Slope": [.9, 1.1], "Intercept": [-1.0, 1.0]}), "single": judge({"Individual error": 5.0, "Linearity": .4}),
+    }
+
+
 def plain(value):
     """JSON values; NaN is null."""
     if isinstance(value, dict):
@@ -283,13 +334,15 @@ def plain(value):
 
 def main():
     out = {"_source": "tools/make_performance_reference.py", "agreement": [demonstration(), unequal(), independent(), falling()], "signals": signals(),
-           "precision": [unbalanced_crossed(), five_factors(), no_repeats()], "bounds": far_apart()}
+           "precision": [unbalanced_crossed(), five_factors(), no_repeats()], "bounds": far_apart(), "assessment": assessed()}
     target = ROOT / "crates/patworks-core/tests/fixtures/performance_reference.json"
     target.write_text(json.dumps(plain(out)) + "\n")
     print(f"wrote {target.name} ({target.stat().st_size} bytes)")
     for case in out["agreement"]:
         a = case["agreement"]
         print(f"  {case['name']}: {a['reports']} reports, slope {a['slope']:.6f} {a['slopeInterval']}, lack of fit p {a['lackOfFitP']}")
+    whole = out["assessment"]
+    print("  the demonstration study as a whole: " + ", ".join(f"{name}: {whole[name]['conclusion']}" for name in ("strict", "wide", "unclear", "single")))
     for case in out["precision"]:
         print(f"  {case['name']}: groups {case['groups']}, variances {case['variance']}, scopes {case['scopes']}")
 
