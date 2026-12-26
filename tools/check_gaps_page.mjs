@@ -604,7 +604,7 @@ section("gaps, without a page", async () => {
     ["ends only", of({ ends: [0, 2], count: 0, spectra: 0, longest: null }), "no value at the last 2 points of the axis in any spectrum. They can be left out, like a smaller window."],
   ]) check(`the question: ${what}`, gapWords(gaps, { rows: 60, unit: "nm" }).question, wanted);
   const ranges = [of({ nowhere: [[1200, 1258]] }), { rows: 60, unit: "nm", untaught: [[1300, 1300], [1310, 1320]] }];
-  const [both, withRecipe] = [gapWords(...ranges), gapWords(ranges[0], { ...ranges[1], recipe: true })];
+  const [both, withRecipe] = [gapWords(...ranges), gapWords(ranges[0], { ...ranges[1], recipe: "Preprocessing" })];
   const NAMED = ` 1200 to 1258 nm has no value in any spectrum; exclude that range ${BY} if the model should not use it. 1300 nm, 1310 to 1320 nm have no value in any calibration spectrum; exclude those ranges ${BY} if the model should not use them.`;
   check("ranges that only test spectra have are named, in the question and in both lines of what became of the gaps", [both.question, both.filled, both.own].map((said) => said.endsWith(NAMED)), [true, true, true]);
   const WAY = (those, them) => `; the recipe in use has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there.`;

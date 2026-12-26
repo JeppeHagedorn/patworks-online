@@ -125,11 +125,11 @@ const LONG_GAP = 10;
  * What the page says of the gaps of `rows` spectra: `question` (after the
  * file's name and "has"), `filled`, once they are, and `own`, for a model whose
  * first step fills them itself. `unit`: of the axis; `untaught`: onlyInTest();
- * `recipe`: one is in use, and takes no exclusions. (Not "under Curation": that
- * card is not on screen before the first exclusion. "under Preprocessing" gets
- * its stage from placedText in page-state.js.)
+ * `recipe`: with one in use, which takes no exclusions, the place where the
+ * controls are chosen instead. (Not "under Curation": that card is not on
+ * screen before the first exclusion.)
  */
-export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [], recipe = false }) {
+export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, unit = "", untaught = [], recipe = "" }) {
   const at = (from, to) => `${[...new Set([from, to])].map((v) => Number(v.toPrecision(8))).join(" to ")}${unit ? ` ${unit}` : ""}`;
   const points = (n) => `${n} point${n === 1 ? "" : "s"}`;
   const sides = [ends[0] ? `the first ${ends[0] === 1 ? "point" : points(ends[0])}` : "", ends[1] ? `the last ${ends[1] === 1 ? "point" : points(ends[1])}` : ""].filter(Boolean).join(" and ");
@@ -139,7 +139,7 @@ export function gapWords({ ends, count, spectra, longest, nowhere }, { rows, uni
     if (!none.length) return "";
     const [those, them] = none.length > 1 ? ["those ranges", "them"] : ["that range", "it"];
     const how = recipe
-      ? `the recipe in use has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under Preprocessing) and exclude ${them} there`
+      ? `the recipe in use has its own choice of variables: if the model should not use ${those}, narrow the window, or use the controls instead (under ${recipe}) and exclude ${them} there`
       : `exclude ${those} (Drag: Exclude in Spectra, or Exclude by id or range) if the model should not use ${them}`;
     return ` ${none.slice(0, 5).join(", ")}${none.length > 5 ? ", …" : ""} ${none.length > 1 ? "have" : "has"} no value in any ${any}; ${how}.`;
   };

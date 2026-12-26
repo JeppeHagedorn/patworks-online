@@ -23,7 +23,7 @@ import { LIMITS as JCAMP_LIMITS } from "./jcamp.js";
 import { LIMITS as SPC_LIMITS } from "./spc.js";
 import { LIMITS as OPUS_LIMITS } from "./opus.js";
 import { LIMITS as MRSPECTRA_LIMITS } from "./mrspectra.js";
-import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, placeOf, placedText, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
+import { beforeBatches, computing, curationRecords, hasTest, info, onBusy, operations, outdated, placeOf, putBeforeBatches, putComputing, putOperations, putResult, putSplitBusy, putStudy, putStudyDataset, refreshBusy, result, splitBusy, state, study, studyDataset, studyRecords } from "./page-state.js";
 import { COPIED_BUDGET, HIDDEN_HOW, SPLIT_NAMES, SPLIT_SEEN, baseKeyOf, byOrder, cleanCurationEntry, cleanEntry, cleanRanges, cleanReason, cleanSplit, cleanTime, contentOf, copiedSize, curationIdentity, exposureIdentity, fileKeyOf, hexOf, hmacHex, importLog, isOwn, isSplitKey, isTransferKey, lockedHere, mergeCurationLogs, mergeLogs, nextSeq, ownExposures, ownSignatures, provenanceText, readJson, readRaw, replayCuration, sameModelKey, sameRange, secret, seenExposures, sha256Hex, sha256Sync, shortTime, signEntry, splitDigest, splitKeyOf } from "./log-entries.js";
 import { ELSEWHERE, NEWER_SCHEMA_STEP, QUOTA_CHARS, RECORD_SCHEMA, asideKey, combine, commitLogs, commitNow, connectRecords, dropOwedBlind, failedWrites, flushOwedBlind, generations, hasLocks, heldElsewhere, heldRecord, holdRecord, holdWrites, isElsewhere, isHiddenState, keepUnstored, legacyKey, markOutdated, megabytes, oweBlind, owedBlind, putHoldWrites, putRefusedForSpace, putRoomWanted, readRecord, readStore, recordCache, recordKey, resolveBlind, retryHeldElsewhere, roomWanted, saveExposures, saveLogs, storageSituation, withStudyLock, writeMerged } from "./records.js";
 import { bringCount, canFit, checkOpening, connectLockedModel, firstDesign, heldBack, holding, isHeldBack, keepAgain, keepDesign, keepHow, keepRecipe, keepWaiting, keptCount, keptDesign, leaveOpenedText, lockAmong, modelToOpen, openShownModel, opened, openedKey, openedText, opening, putHolding, putKeptCount, putOpenedKey, readDesigns, recipeOfKey, shownEntries, testHidden } from "./locked-model.js";
@@ -2296,7 +2296,7 @@ function gapSource(source, own) {
   const { axis } = study;
   const opened = `${read}${gaps.ends[0] || gaps.ends[1] ? `.window(${axis[0]}, ${axis[axis.length - 1]})` : ""}`;
   const itself = own && !info().split;
-  const said = `// ${oneLine(gapsText(displayed().recipe, itself))}`;
+  const said = `// ${oneLine(gapsText(displayed().recipe, undefined, itself))}`;
   if (itself) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   if (!gaps.count) return [...source.slice(0, -1), said, `const data = ${opened}.window(${window});`];
   return [...source.slice(0, -1), `const opened = ${opened};`, said, `const complete = await (await pw.fittedImputer({ strategy: "interpolate" }).fit(opened)).transform(opened);`, `const data = complete.window(${window});`];
@@ -6220,7 +6220,7 @@ function ledeText(recipe) {
   const nTest = study.test.y.length;
   return (
     `${i.name}: ${study.cal.y.length + nTest} spectra of ${study.axis.length} points, ${study.cal.y.length} calibration${nTest ? ` and ${nTest} test` : ""}; ` +
-    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${placedText(gapsText(recipe))}` : ""} Computed in your browser; nothing is uploaded.`
+    `${hasResponse() ? `${i.responseName}${i.unit ? ` in ${i.unit}` : ""}` : "no numeric response"}${study.cal.classes ? `${hasResponse() ? "; " : ", "}classes in the column "${i.className ?? "class"}"` : ""}.${i.gaps ? ` ${gapsText(recipe, placeOf("Preprocessing"))}` : ""} Computed in your browser; nothing is uploaded.`
   );
 }
 let textsWithBatches = false;
@@ -6415,10 +6415,10 @@ async function switchStudy(next, dataset, nextInfo, { keep = false, onSwitched =
   return fitted;
 }
 
-/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that of `recipe` fills them itself). */
-function gapsText(recipe = displayed().recipe, own = recipeFillsGaps(recipe)) {
+/** What became of the gaps of the study on screen, in words: filled at opening, or left to the model (`own`: that of `recipe` fills them itself); `place`: where the controls are chosen, for a text beside the cards. */
+function gapsText(recipe = displayed().recipe, place = "Preprocessing", own = recipeFillsGaps(recipe)) {
   const { gaps, axisUnit: unit } = info();
-  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), recipe })[own ? "own" : "filled"];
+  return gapWords(gaps, { rows: studyDataset.rows, unit, untaught: onlyInTest(studyDataset, gaps.cells), recipe: recipe ? place : "" })[own ? "own" : "filled"];
 }
 
 /**
@@ -8099,7 +8099,7 @@ let stages = null;
 let stagesLoading = null;
 let whenSaid = {}; // whatOf() when the line about a file was written
 /** What the cards have that this line can ask to change, by stage: the split in use, or whether batches are kept whole; and how much the copied entries take. */
-const whatOf = () => ({ splits: $("file-status").textContent.includes("under Cross-validation") ? state.batchWhole : study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
+const whatOf = () => ({ splits: $("file-status").textContent.includes("change the design under") ? state.batchWhole : study?.info.key, data: copiedSize(state.exposures, state.curationLog) });
 let saidLoading = false; // it was written while stages.js was loading
 /** Show an element and give it the keyboard; in stages its stage comes first, if it is in another. */
 function bringUp(target) {
