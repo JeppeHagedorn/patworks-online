@@ -1,5 +1,5 @@
-// Support vector machines (pw.svr(), pw.oneClassSvm()): what a fitted one can
-// do. patworks.js loads this file with the first fit; the engine
+// Support vector machines (pw.svr(), pw.svmda(), pw.oneClassSvm()): what a
+// fitted one can do. patworks.js loads this file with the first fit; the engine
 // (crates/patworks-core/src/svm, in the module of the later families) has the
 // arithmetic. No DOM.
 
@@ -16,7 +16,15 @@ function unfinished({ converged, iterations, stopReason, kktResidual }, { tolera
   return `The solver found no step that helps after ${iterations} of them: ${left}. ${kernel === "sigmoid" ? 'The sigmoid kernel allows that; try kernel: "rbf".' : "Raise the tolerance."}`;
 }
 
-export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, errorOption, onlyOptions, regressorRows, rowsApart, scoreResponse }) {
+export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, errorOption, families, onlyOptions, preparedRows, regressorError, regressorRows, rowsApart, scoreResponse, shown }) {
+  const codes = {
+    "patworks:outliers:TooFewSamples": "TOO_FEW_ROWS",
+    "patworks:classification:ClassWeights": "INVALID_OPTION",
+    "patworks:classification:InfeasibleNu": "INVALID_OPTION",
+    "patworks:classification:KernelRange": "NUMERICAL_RANGE",
+    "patworks:classification:NumericalRange": "NUMERICAL_RANGE",
+  };
+
   class FittedSvr extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
@@ -52,6 +60,71 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
         epsilon: fittedEpsilon,
         converged,
         convergence: { ...convergence },
+      };
+    }
+  }
+
+  /** A machine for each pair of classes. `details.classPairs` names them, in the order of `details.binaryModels` and of the columns of `pairwiseMargins`. */
+  class FittedSvmda extends families.FittedLaterClassifier {
+    constructor(steps, model, dataset, prepared) {
+      super(steps, model, dataset, prepared);
+      const { classPairs, binaryModels } = this.details;
+      const last = steps[steps.length - 1];
+      const unsettled = binaryModels.map(({ convergence }, t) => ({ ...convergence, pair: classPairs[t].map(shown).join(" and ") })).filter(({ converged }) => !converged);
+      if (unsettled.length) {
+        const worst = unsettled.reduce((a, b) => (b.kktResidual > a.kktResidual ? b : a));
+        const others = unsettled.length - 1;
+        const where = classPairs.length === 1 ? "" : `Between ${worst.pair}${others ? ` (and ${others} other ${others === 1 ? "pair" : "pairs"} of classes)` : ""}: `;
+        this.warnings.push(`${where}${unfinished(worst, { ...last, boxConstraint: last.type === "c" && last.boxConstraint })}`);
+      }
+      const single = last.probability ? this.classes.filter((name) => dataset.classes.filter((c) => c === name).length === 1) : [];
+      if (single.length) this.warnings.push(`The probabilities of ${single.map(shown).join(", ")} mean nothing: with one calibration sample of a class, none is left to learn it from while that one is judged. The labels do not depend on them.`);
+    }
+
+    /** What the machines say of rows as they see them. */
+    #said(X, rows) {
+      const count = this.classes.length;
+      let flat;
+      try {
+        flat = rows ? this.model.classify(X, rows) : new Float64Array(0);
+      } catch (error) {
+        throw regressorError(error, "PREDICT_FAILED", undefined, codes);
+      }
+      let at = 0;
+      const next = (width) => flat.slice(at, (at += width * rows));
+      const [labels, scores, votes, pairwiseMargins] = [1, count, count, (count * (count - 1)) / 2].map(next);
+      return { labels, scores, votes, pairwiseMargins, probabilities: this.details.probabilityA ? next(count) : null };
+    }
+
+    /**
+     * For predict(): beside `labels` the `decision` (PATworks'
+     * decisionFunction: the votes of a class, with a part below 1/3 that
+     * decides between equal ones; rows x classes, row-major), and of a model
+     * made with probability: true `probabilities` (its predictProba, as wide).
+     */
+    classify(X, rows) {
+      const { labels, scores, probabilities } = this.#said(X, rows);
+      return { labels, decision: scores, decisionColumns: this.classes.length, ...(probabilities && { probabilities }) };
+    }
+
+    /**
+     * PATworks' diagnostics(X): for each row of `dataset` the `votes` and
+     * `scores` (rows x classes), `pairwiseMargins` (rows x pairs of classes,
+     * above 0 for the first of the pair, between -1 and 1 inside its margin)
+     * and `probabilities` (null without probability: true), all row-major.
+     */
+    async diagnostics(dataset) {
+      if (!(dataset instanceof Dataset)) throw new PatworksError("INVALID_OPTION", "diagnostics() of an svmda() pipeline needs the samples to look at: diagnostics(dataset).");
+      const { labels, ...said } = this.#said(preparedRows(this, dataset), dataset.rows);
+      const { classPairs, converged } = this.details;
+      return {
+        ids: dataset.ids.slice(),
+        classes: this.classes.slice(),
+        classPairs: classPairs.map((pair) => pair.slice()),
+        labels: Array.from(labels, (k) => this.classes[k]),
+        ...said,
+        scoreDefinition: "pair votes plus bounded margin tie-break; not probabilities",
+        converged,
       };
     }
   }
@@ -108,11 +181,15 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
   }
 
   return {
-    codes: { "patworks:outliers:TooFewSamples": "TOO_FEW_ROWS" },
+    codes,
     models: {
       OneClassSVM: {
         fit: (step, { X, rows, cols }) => engine().OneClassModel.fit(X, rows, cols, step.nu, ...shared(step)),
         Fitted: FittedOneClassSvm,
+      },
+      SVMDA: {
+        fit: (step, { X, rows, cols, labels }) => engine().SvmdaModel.fit(X, rows, cols, labels, step.type, step.boxConstraint, step.nu, JSON.stringify(step.classWeights), step.probability ? step.seed : NaN, step.solver, ...shared(step)),
+        Fitted: FittedSvmda,
       },
       SVR: {
         fit: (step, { X, y, rows, cols }) => engine().SvrModel.fit(X, y, rows, cols, step.type, step.boxConstraint, step.epsilon, step.nu, ...shared(step)),

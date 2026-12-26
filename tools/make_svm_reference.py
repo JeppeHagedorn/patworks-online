@@ -26,14 +26,25 @@ response) is written here anew from the help text of PATworks, with NumPy.
              tanh(x'z / s^2 + c); libsvm: exp(-g |x-z|^2), (g x'z + c)^d, so
              g = 1/(2 s^2) or 1/s^2. "auto": the median distance between
              calibration rows divided by sqrt(2).
+  classes    each pair of classes is a problem of its own; then votes, the
+             tie-break and the labels by the formulas of the help text.
+             scikit-learn's SVC on all classes at once (one machine per pair,
+             class_weight) must give the same decision values and labels.
+  chances    the inner folds are drawn as the port says it does, from NumPy's
+             MT19937 (the port's draws are not MATLAB's). Platt's sigmoid is
+             the minimum of its loss, found by SciPy. The probabilities of
+             three classes are the solution of the linear equations of Wu, Lin
+             and Weng (2004), and also what their iteration has when it stops
+             at 0.005 / classes, as PATworks' does.
   data       beer (web/data/beer.json: 40 calibration and 20 test rows, 926
              variables) and data drawn here with NumPy's default_rng, in the
-             shapes of PATworks' tests (two clouds, a noisy sine, one cloud).
+             shapes of PATworks' tests (two clouds, three clouds, a noisy sine, one cloud).
 """
 import json
 import pathlib
 
 import numpy as np
+from scipy.optimize import minimize
 from scipy.spatial.distance import cdist, pdist
 from sklearn import __version__ as sklearn_version
 from sklearn.svm import SVC, SVR, NuSVC, NuSVR, OneClassSVM
@@ -102,24 +113,35 @@ def exact(K, b, limit, target, sides=None, size=None):
 # ---------------------------------------------------------------- two classes
 
 
-def c_classifier(X, y, C, options):
-    """min 0.5 a'Qa - sum(a), 0 <= a <= C (one per row), y'a = 0."""
+def c_solution(X, y, C, options):
+    """min 0.5 a'Qa - sum(a), 0 <= a <= C (one per row), y'a = 0: a y, the offset and the objective."""
     cost = np.ones(len(y)) * C
     model = SVC(C=1.0, **libsvm(**options)).fit(X, y, sample_weight=cost)
     signed = full(len(y), model.support_, model.dual_coef_[0])
     K = kernel(X, X, **options)
     signed, bias, _ = exact(K, signed, cost, y)
     a = signed * y
+    if not in_box(a, 0, cost).any():
+        # Every multiplier at an end of its box: any offset between two values is optimal. libsvm takes the middle.
+        ends = y - K @ signed
+        lower, upper = ((y > 0) == (a <= 0)), ((y > 0) != (a <= 0))
+        assert ends[lower].max() < ends[upper].min()
+        bias = (ends[lower].max() + ends[upper].min()) / 2
     f = K @ signed + bias
     margin = y * f
     assert abs(signed.sum()) < 1e-9 and (a >= 0).all() and (a <= cost).all()
     assert (margin[a <= 0] > 1 - CLOSE).all() and (margin[a >= cost] < 1 + CLOSE).all()
-    assert np.abs(margin[in_box(a, 0, cost)] - 1).max() < CLOSE
-    return {"objective": 0.5 * signed @ K @ signed - a.sum(), "decision": f.tolist(), "bias": bias}
+    assert np.abs(margin[in_box(a, 0, cost)] - 1).max(initial=0) < CLOSE
+    return signed, bias, 0.5 * signed @ K @ signed - a.sum()
 
 
-def nu_classifier(X, y, nu, options):
-    """As libsvm: min 0.5 a'Qa, 0 <= a <= 1, sum = nu n / 2 in each class; the function divided by the margin."""
+def c_classifier(X, y, C, options):
+    signed, bias, objective = c_solution(X, y, C, options)
+    return {"objective": objective, "decision": (kernel(X, X, **options) @ signed + bias).tolist(), "bias": bias}
+
+
+def nu_solution(X, y, nu, options):
+    """As libsvm: min 0.5 a'Qa, 0 <= a <= 1, sum = nu n / 2 in each class: a y, the offset, the objective and the margin."""
     model = NuSVC(nu=nu, **libsvm(**options)).fit(X, y)
     signed = full(len(y), model.support_, model.dual_coef_[0])
     a = signed * y
@@ -138,7 +160,153 @@ def nu_classifier(X, y, nu, options):
     margin = y * f
     assert abs(signed.sum()) < 1e-9 and abs(a.sum() - nu * len(y)) < 1e-9
     assert np.abs(margin[in_box(a, 0, 1)] - r).max() < CLOSE and (margin[a <= 0] > r - CLOSE).all() and (margin[a >= 1] < r + CLOSE).all()
-    return {"objective": 0.5 * signed @ K @ signed, "margin": r, "decision": (f / r).tolist()}
+    return signed, bias, 0.5 * signed @ K @ signed, r
+
+
+def nu_classifier(X, y, nu, options):
+    signed, bias, objective, r = nu_solution(X, y, nu, options)
+    return {"objective": objective, "margin": r, "decision": ((kernel(X, X, **options) @ signed + bias) / r).tolist()}
+
+
+# --------------------------------------------------------------- more classes
+
+
+def machine(X, y, cost, nu, options):
+    """One pair of classes: a y, the offset, the dual objective (to be maximised) and the margin, of the function with margin 1."""
+    if nu is None:
+        signed, bias, objective = c_solution(X, y, cost, options)
+        return signed, bias, -objective, None
+    signed, bias, objective, r = nu_solution(X, y, nu, options)
+    return signed / r, bias / r, -objective / r**2, r
+
+
+def shuffled(draws, count):
+    """The order that sorts `count` uniform draws, as the port reads MATLAB's randperm."""
+    return np.argsort(draws.random_sample(count), kind="stable")
+
+
+def inner_folds(codes, pairs, seed):
+    """At most five folds for each pair: the rows of either class shuffled and dealt out in turn."""
+    draws = np.random.RandomState(seed or 5489)  # MATLAB's seed 0
+    out = []
+    for pair in pairs:
+        sides = codes[np.isin(codes, pair)]
+        folds, dealt = np.zeros(len(sides), int), 0
+        for side in pair:
+            members = np.flatnonzero(sides == side)[shuffled(draws, (sides == side).sum())]
+            folds[members] = (dealt + np.arange(len(members))) % min(5, len(sides))
+            dealt += len(members)
+        out.append(folds)
+    return out
+
+
+def held_out(X, y, cost, nu, options, folds):
+    """The decision values, and whether every machine has one optimal offset only (a multiplier inside its box)."""
+    f, one = np.zeros(len(y)), True
+    for fold in range(folds.max() + 1):
+        held, kept = folds == fold, folds != fold
+        sizes = (y[kept] > 0).sum(), (y[kept] < 0).sum()
+        if min(sizes) == 0:
+            f[held] = -1 if sizes[0] == 0 else 1
+            continue
+        most = None if nu is None else min(nu, 2 * min(sizes) / sum(sizes))
+        signed, bias, _, margin = machine(X[kept], y[kept], cost[kept], most, options)
+        one &= bool(in_box(np.abs(signed), 0, cost[kept] if nu is None else 1 / margin).any())
+        f[held] = kernel(X[held], X[kept], **options) @ signed + bias
+    return f, one
+
+
+def sigmoid(f, y):
+    """(A, B) of least -sum(t log p + (1 - t) log(1 - p)), p = 1 / (1 + exp(A f + B)), for Platt's targets t."""
+    n, m = (y > 0).sum(), (y < 0).sum()
+    target = np.where(y > 0, (n + 1) / (n + 2), 1 / (m + 2))
+    log1pexp = lambda v: np.logaddexp(0, v)
+    loss = lambda ab: (target * log1pexp(ab[0] * f + ab[1]) + (1 - target) * log1pexp(-ab[0] * f - ab[1])).sum()
+    p = lambda ab: 1 / (1 + np.exp(ab[0] * f + ab[1]))
+    slope = lambda ab: np.array([((target - p(ab)) * f).sum(), (target - p(ab)).sum()])
+    bend = lambda ab: np.array([[(f * f * p(ab) * (1 - p(ab))).sum(), (f * p(ab) * (1 - p(ab))).sum()], [(f * p(ab) * (1 - p(ab))).sum(), (p(ab) * (1 - p(ab))).sum()]])
+    ab = minimize(loss, [0, np.log((m + 1) / (n + 1))], jac=slope, hess=bend, method="trust-exact", options={"gtol": 1e-7}).x
+    for _ in range(3):  # Newton, down to rounding
+        ab = ab - np.linalg.solve(bend(ab), slope(ab))
+    assert np.abs(slope(ab)).max() < 1e-10
+    return ab
+
+
+def coupled(r, pairs, count):
+    """One row's class probabilities from r = P(first | pair): of the linear equations, and of the iteration (Wu, Lin and Weng 2004, Algorithm 2)."""
+    R = np.zeros((count, count))
+    for value, (i, j) in zip(np.clip(r, 1e-7, 1 - 1e-7), pairs):
+        R[i, j], R[j, i] = value, 1 - value
+    if count == 2:
+        return [R[0, 1], R[1, 0]], [R[0, 1], R[1, 0]]
+    Q = np.where(np.eye(count, dtype=bool), (R**2).sum(axis=0), -R.T * R)
+    border = np.block([[Q, np.ones((count, 1))], [np.ones((1, count)), np.zeros((1, 1))]])
+    exact = np.linalg.solve(border, np.r_[np.zeros(count), 1])[:count]
+    p = np.full(count, 1 / count)
+    for _ in range(max(100, count)):
+        if np.abs(Q @ p - p @ Q @ p).max() < 0.005 / count:
+            break
+        for t in range(count):
+            p[t] = (p @ Q @ p - (Q[t] @ p - Q[t, t] * p[t])) / Q[t, t]
+            p /= p.sum()
+    return exact.tolist(), p.tolist()
+
+
+def vector_classifier(X, labels, Xnew, C=1.0, weights=None, nu=None, kind="linear", scale=True, width="auto", degree=3, coef0=1.0, seed=None):
+    mean, sd = standardised(X, scale)
+    Z, Znew = (X - mean) / sd, (Xnew - mean) / sd
+    names, codes = np.unique(labels, return_inverse=True)
+    count, sizes = len(names), np.bincount(codes)
+    s = None if kind == "linear" else median_width(Z) if width == "auto" else width
+    options = {"kind": kind, "s": s, "degree": degree, "coef0": coef0}
+    given = np.ones(count) if weights is None else len(codes) / (count * sizes) if isinstance(weights, str) else np.array(weights, float)
+    pairs = [(i, j) for i in range(count) for j in range(i + 1, count)]
+    machines, columns, chances = [], [], []
+    folds = inner_folds(codes, pairs, seed) if seed is not None else None
+    for t, pair in enumerate(pairs):
+        rows = np.flatnonzero(np.isin(codes, pair))
+        y = np.where(codes[rows] == pair[0], 1.0, -1.0)
+        cost = C * given[codes[rows]]
+        signed, bias, dual, margin = machine(Z[rows], y, cost, nu, options)
+        bound = cost if nu is None else np.full(len(rows), 1 / margin)
+        f = kernel(Znew, Z[rows], **options) @ signed + bias
+        columns.append(f)
+        one = {"dualObjective": dual, "oneOffset": bool(in_box(np.abs(signed), 0, bound).any()), "coefficients": full(len(codes), rows, signed).tolist(), "bias": bias, "bounded": int((np.abs(signed) >= bound * (1 - 1e-12)).sum())}
+        one |= {} if nu is None else {"margin": margin}
+        if seed is not None:
+            out_of_fold, certain = held_out(Z[rows], y, cost, nu, options, folds[t])
+            a, b = sigmoid(out_of_fold, y)
+            one |= {"sigmoid": [a, b], "folds": folds[t].tolist(), "oneOffsetInFolds": certain}
+            chances.append(1 / (1 + np.exp(a * f + b)))
+        machines.append(one)
+    f = np.array(columns).T
+    votes, ties = np.zeros((len(Xnew), count)), np.zeros((len(Xnew), count))
+    for t, (i, j) in enumerate(pairs):
+        votes[:, i] += f[:, t] >= 0
+        votes[:, j] += f[:, t] < 0
+        ties[:, i] += f[:, t] / (1 + np.abs(f[:, t]))
+        ties[:, j] -= f[:, t] / (1 + np.abs(f[:, t]))
+    scores = votes + ties / (3 * len(pairs))
+    # All classes at once by libsvm. (Of equal votes it takes the first class, so those rows are left out.)
+    shared = {"decision_function_shape": "ovo"} | libsvm(**options)
+    whole = SVC(C=C, class_weight=dict(enumerate(given)), **shared) if nu is None else NuSVC(nu=nu, **shared)
+    whole.fit(Z, codes)
+    theirs = whole.decision_function(Znew)
+    theirs = -theirs[:, None] if count == 2 else theirs
+    assert np.abs(theirs - f).max() < 20 * SINGLE * max(1, np.abs(f).max()), "one machine per pair is not what libsvm does"
+    single = np.sort(votes, axis=1)[:, -1] > np.sort(votes, axis=1)[:, -2]
+    assert single.sum() > len(single) / 2 and (whole.predict(Znew) == scores.argmax(axis=1))[single].all()
+    out = {
+        "options": {"kernel": kind, "scale": scale} | ({"boxConstraint": C} if nu is None else {"type": "nu", "nu": nu})
+        | ({} if weights is None else {"classWeights": weights}) | ({} if width == "auto" else {"kernelScale": width})
+        | ({"degree": degree, "coef0": coef0} if kind == "polynomial" else {}) | ({} if seed is None else {"probability": True, "seed": seed}),
+        "kernelScale": s, "weights": given.tolist(), "machines": machines,
+        "margins": f.tolist(), "votes": votes.tolist(), "scores": scores.tolist(), "labels": names[scores.argmax(axis=1)].tolist(),
+    }
+    if seed is not None:
+        both = [coupled(row, pairs, count) for row in np.array(chances).T]
+        out |= {"equations": [a for a, _ in both], "probabilities": [b for _, b in both]}
+    return out
 
 
 # ----------------------------------------------------------------- regression
@@ -223,6 +391,15 @@ def main() -> None:
     cloud = rng.standard_normal((200, 2)).round(6)
     around = np.array([[0, 0], [1, 1], [3, 3], [-4, 1], [0.5, -2]], float)
 
+    # Three clouds of unequal size, their rows mixed; and beer in three classes by extract.
+    centres = np.array([[-2, 0], [2, 0], [0, 2.5]])
+    among = rng.permutation(np.repeat([0, 1, 2], [10, 20, 15]))
+    three = (0.9 * rng.standard_normal((45, 2)) + centres[among]).round(6)
+    named3 = np.array(["a", "b", "c"])[among]
+    between = (1.6 * rng.standard_normal((12, 2)) + [0, 0.8]).round(6)
+    extract = np.where(y < 10.6, "low", np.where(y < 11.5, "medium", "high"))
+    in_two = named3 != "c"
+
     rbf = {"kind": "rbf", "s": 1.0}
     machines = [("rbf", rbf, 1.0), ("linear", {"kind": "linear"}, 2.0), ("a cubic polynomial", {"kind": "polynomial", "s": 2.0, "degree": 3, "coef0": 1.0}, 1.0)]
     costs = np.where(labels > 0, 0.4, 2.0) * np.tile([1.0, 0.5, 1.5], 20)
@@ -234,6 +411,21 @@ def main() -> None:
             "cost": [{"name": name, "kernel": named(o), "bound": [C] * 60, **c_classifier(clouds, labels, C, o)} for name, o, C in machines]
             + [{"name": "rbf, a bound for each row", "kernel": named(rbf), "bound": costs.tolist(), **c_classifier(clouds, labels, costs, rbf)}],
             "nu": [{"nu": nu, "kernel": named(rbf), **nu_classifier(clouds, labels, nu, rbf)} for nu in (0.2, 0.4, 0.6)],
+        },
+        "threeClouds": {
+            "X": three.tolist(), "labels": named3.tolist(), "Xnew": between.tolist(),
+            "cases": [
+                vector_classifier(three, named3, between),
+                vector_classifier(three, named3, between, kind="rbf", C=2.0, weights="balanced", seed=2300),
+                vector_classifier(three, named3, between, kind="rbf", width=1.5, scale=False, weights=[2.0, 0.5, 1.0]),
+                vector_classifier(three, named3, between, kind="polynomial", degree=2, C=0.5),
+                vector_classifier(three, named3, between, kind="rbf", nu=0.3, seed=7),
+                vector_classifier(three, named3, between, nu=0.5),
+            ],
+        },
+        "twoClouds": {
+            "X": three[in_two].tolist(), "labels": named3[in_two].tolist(), "Xnew": between.tolist(),
+            "cases": [vector_classifier(three[in_two], named3[in_two], between, C=0.3, seed=0)],
         },
         "wave": {
             "X": x.tolist(), "y": wave.tolist(), "Xnew": grid.tolist(),
@@ -252,6 +444,8 @@ def main() -> None:
                 regression(X, y, Xnew, type="nu", nu=0.3),
                 regression(X, y, Xnew, kind="linear", C=0.01),
             ],
+            "extract": extract.tolist(),
+            "classes": [vector_classifier(X, extract, Xnew, C=0.05), vector_classifier(X, extract, Xnew, kind="rbf", C=5.0, seed=2300)],
             "oneClass": [one_class(X, Xnew, 0.1), one_class(X, Xnew, 0.25, scale=False)],
         },
         "cloud": {

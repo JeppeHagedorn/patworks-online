@@ -2284,3 +2284,48 @@ for (const [name, detector] of [["automatic width", narrow], ["three times as wi
   print(`${name}: ${await outside(detector, cal)} of ${cal.rows} calibration, ${await outside(detector, test)} of ${test.rows} test samples outside; ${await outside(detector, tilted)} of ${tilted.rows} with a bent baseline added`);
 }
 ```
+
+## Support vector classification: three classes that touch
+
+The low/medium/high extract classes once more, on the scores of a PCA, where they touch each other. `pw.svmda()` draws a boundary between each two of them, straight or curved, at three prices for samples on the wrong side; each is judged on the same folds, and with them LDA and PLS-DA. The winner of so many tries need not be the best on samples kept aside: here the straight boundary at the lowest price is. Then what a fitted one gives for the test beers: the votes of the three machines, the probabilities, and the samples whose most probable class is not their label.
+
+<!-- expect: chosen by cross-validation: rbf, price 10: 29 of 40, then 14 of 20 test beers -->
+<!-- expect: linear, price 1: 26 of 40, then 16 of 20 -->
+<!-- expect: LDA 26 of 40, then 12 of 20; PLS-DA at best 19 of 40, then 7 of 20 -->
+<!-- expect: another class is more probable than the label for 1 of 20 -->
+
+```js
+const pw = await import("./patworks.js"); await pw.load();
+const beer = pw.datasets.withClasses(await pw.datasets.load("beer"),
+  (row) => (row.reference < 10.6 ? "low" : row.reference < 11.5 ? "medium" : "high"), { name: "extract class" });
+const cal = beer.role("calibration"), test = beer.role("test");
+const right = ({ labels }, data) => labels.filter((label, i) => label === data.classes[i]).length;
+const judge = async (...steps) => {
+  const template = pw.pipeline(pw.snv(), ...steps);
+  const inside = right((await pw.crossValidate(template, cal, { method: "venetian", folds: 5 })).predictions, cal);
+  const fitted = await template.fit(cal);
+  return { inside, kept: right(await fitted.predict(test), test), fitted };
+};
+const said = ({ inside, kept }) => `${inside} of ${cal.rows}, then ${kept} of ${test.rows}`;
+
+// 1) Every setting on the same folds; the test beers choose nothing
+const scores = pw.pca({ numComponents: 5 });
+const tries = [];
+for (const kernel of ["linear", "rbf"]) for (const boxConstraint of [1, 10, 100]) {
+  tries.push({ name: `${kernel}, price ${boxConstraint}`, ...(await judge(scores, pw.svmda({ kernel, boxConstraint, probability: true }))) });
+}
+table(tries.map(({ name, inside, kept }) => ({ setting: name, "right in cross-validation": inside, "right of the test beers": kept })));
+const best = tries.reduce((a, b) => (b.inside > a.inside ? b : a));
+print(`chosen by cross-validation: ${best.name}: ${said(best)} test beers`);
+print(`${tries[0].name}: ${said(tries[0])}`);
+const pls = [];
+for (let components = 1; components <= 6; components++) pls.push(await judge(pw.plsda({ components })));
+print(`LDA ${said(await judge(scores, pw.discriminantAnalysis()))}; PLS-DA at best ${said(pls.reduce((a, b) => (b.inside > a.inside ? b : a)))}`);
+
+// 2) What stands behind each label
+const { ids, classes, labels, votes, probabilities } = await best.fitted.diagnostics(test);
+const of = (flat, i) => [...flat.slice(classes.length * i, classes.length * (i + 1))];
+table(ids.map((id, i) => ({ id, true: test.classes[i], label: labels[i], ...Object.fromEntries(classes.map((name, k) => [name, `${of(votes, i)[k]} votes, p ${of(probabilities, i)[k].toFixed(2)}`])) })));
+const other = labels.filter((label, i) => classes[of(probabilities, i).indexOf(Math.max(...of(probabilities, i)))] !== label).length;
+print(`another class is more probable than the label for ${other} of ${test.rows}`);
+```

@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 157 ported, 55 partly ported, 0 in progress, 25 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 158 ported, 55 partly ported, 0 in progress, 24 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -168,7 +168,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `PLSDA` | partly ported | high | easy | indicator PLS2 (algorithms 1 and 2, Scale), centroids, predict, predictProba, decisionFunction, predictClassPath (JS `fitted.predictPath()`), score; JS `pw.plsda()` in pipelines, crossValidate and plsdaPathSearch, labels as `dataset.classes`; `fitted.sampleDiagnostics()`; MissingX "em" in the fit, "tsr" and "pmp" in predict (`plsda({ missingX, maxIterations, tolerance })`); missing: single precision, diagnostics() (scores and Q; refused) |
 | `RandomForest` | waiting for a real need | low | hard | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS-DA for full spectra. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
 | `SIMCA` | ported | high | moderate | class PCAs, Q (Jackson–Mudholkar, moment fallback, floor) and T² limits, the four rules, strict and most-probable labels, diagnostics, per-class components; JS `pw.simca()` in pipelines, crossValidate and evaluate (membership report); a strict label not assigned is `null` (PATworks: `""`, with numeric classes turned into text), scored as text as `SIMCA.score` does, in crossValidate too (where PATworks' crossValidate would raise InvalidLabels for numeric classes); crossValidate counts notAssigned, ambiguous and rejected; no NJobs (classes fitted in turn) |
-| `SVMDA` | planned, wave 14 | medium | moderate | package A14. Its two solvers are in the engine, checked; to come: pairs of classes, weights, the nu form and probabilities (random folds) |
+| `SVMDA` | ported | medium | moderate | pipeline model `pw.svmda()`: every option but NJobs (one thread); one machine for each pair of classes, votes, class weights, the c and the nu form, probabilities; `diagnostics(dataset)` gives votes, scores and the decision value of every pair; the inner folds of the probabilities use other draws than MATLAB for the same seed; gridSearch and permutationTest of a template take no classifier yet (A17) |
 
 ## modelSelection
 

@@ -4,8 +4,8 @@
     python3 -I tools/extract_svm_fixtures.py /path/to/patworks
 
 PATworks has no table of numbers for these models: its tests
-(tests/SVMFamilyTest.m, AuditModelFixesTest.m, ConstantChannelScalingTest.m)
-state data by formula, a solution known in closed form, the formulas of the
+(tests/SVMFamilyTest.m, NativeClassifiersTest.m, NativeModelIntegrationTest.m,
+AuditModelFixesTest.m, ConstantChannelScalingTest.m) state data by formula, a solution known in closed form, the formulas of the
 kernels, properties and errors. This script transcribes those whose data are
 formulas. Every case quotes MATLAB lines that must occur verbatim in the test
 (their line numbers are recorded), so an upstream change stops the script
@@ -149,10 +149,133 @@ def constant_channels(src):
     }
 
 
+def median_heuristic(X):
+    """median(pairDistances(X)) / sqrt(2), one pair of rows at a time as in the test."""
+    distances = [np.linalg.norm(X[i] - X[j]) for i in range(len(X)) for j in range(i + 1, len(X))]
+    return np.median(distances) / np.sqrt(2)
+
+
+def three_classes():
+    t = np.linspace(-0.25, 0.25, 12)
+    level = np.full(12, 3.0)
+    X = np.vstack([np.column_stack([-3 + t, 0 * t]), np.column_stack([3 + t, 0 * t]), np.column_stack([t, level])])
+    return X, np.repeat([-3, 7, 21], 12)
+
+
+def classifiers(native, family, constants, integration):
+    """SVMDA: what the tests state for data given by formula. In the order of the tests."""
+    line = [[-2.0], [-1.0], [1.0], [2.0]]
+    X3, y3 = three_classes()
+    Z3 = (X3 - X3.mean(axis=0)) / X3.std(axis=0, ddof=1)
+    rows = np.arange(1.0, 601)
+    many = np.column_stack([np.sin(rows / 7), np.cos(rows / 11), np.mod(rows, 13) / 13])
+    used = many[np.round(np.linspace(1, 600, 500)).astype(int) - 1]
+    t = np.linspace(-0.5, 0.5, 18)
+    searched = np.vstack([np.column_stack([-2 + t, t**2]), np.column_stack([2 + t, t**2])])
+    data = native.pin("function [X,y]=threeClasses()", "t=linspace(-.25,.25,12).';", "X=[[-3+t,zeros(12,1)];[3+t,zeros(12,1)];[t,3+zeros(12,1)]];",
+                      "y=[repmat(-3,12,1);repmat(7,12,1);repmat(21,12,1)];")
+    return {
+        "linear": {
+            "source": native.pin("svmLinearSolutionHasAnalyticalWeightAndZeroGap", "Scale=false,BoxConstraint=10,Tolerance=1e-7,NJobs=1);",
+                                 "fitted=model.fit([-2;-1;1;2],[1;1;2;2]);", "testCase.verifyEqual(fitted.PairwiseWeights,-1,AbsTol=1e-7);",
+                                 "testCase.verifyEqual(fitted.PairwiseIntercept,0,AbsTol=1e-7);", "testCase.verifyEqual(fitted.predict([-3;3]),[1;2]);",
+                                 "testCase.verifyLessThan(fitted.Convergence{1}.DualityGap,1e-6);", "testCase.verifyLessThan(fitted.Convergence{1}.KKTResidual,1e-6);"),
+            "X": line, "labels": [1, 1, 2, 2], "options": {"kernel": "linear", "scale": False, "boxConstraint": 10, "tolerance": 1e-7},
+            "Xnew": [[-3], [3]], "expect": {"weight": -1, "intercept": 0, "tol": 1e-7, "labels": [1, 2], "gap": 1e-6, "kkt": 1e-6},
+        },
+        "centred": {
+            "source": native.pin("linearSvmUsesTrainingCenterWithoutInterceptCancellation", "X=[-1;1];y=[1;2];queries=[-.5;-1/1024;0;1/1024;.5];offset=1e12;",
+                                 "BoxConstraint=.1,Tolerance=1e-7,NJobs=1).fit(X,y);",
+                                 "testCase.verifyEqual(actual.PairwiseMargins,expected.PairwiseMargins,AbsTol=1e-14);"),
+            "X": [[-1], [1]], "labels": [1, 2], "options": {"scale": True, "boxConstraint": 0.1, "tolerance": 1e-7},
+            "Xnew": [[-0.5], [-1 / 1024], [0], [1 / 1024], [0.5]], "offset": 1e12, "tol": 1e-14,
+        },
+        "tinyCost": {
+            "source": native.pin("svmTinyBoxConstraintStillSolvesBoundedDual", "cost=1e-12;", 'BoxConstraint=cost,Tolerance=1e-7,NJobs=1).fit([-1;1],["a";"b"]);',
+                                 "testCase.verifyEqual(model.PairwiseWeights,-2*cost,RelTol=1e-10);",
+                                 "testCase.verifyEqual(model.BinaryModels{1}.Alpha,[cost;cost],RelTol=1e-10);",
+                                 "testCase.verifyLessThan(model.Convergence{1}.DualityGap,1e-22);"),
+            "X": [[-1], [1]], "labels": ["a", "b"], "options": {"scale": False, "boxConstraint": 1e-12, "tolerance": 1e-7},
+            "expect": {"weight": -2e-12, "alpha": [1e-12, 1e-12], "relTol": 1e-10, "gap": 1e-22},
+        },
+        "unequalWeights": {
+            "source": native.pin("svmUnequalClassBoundsRetainSmallFreeMultipliers", 'ClassWeights=[1e12 1],Tolerance=1e-7,NJobs=1).fit([-2;-1;1],["a";"a";"b"]);',
+                                 "testCase.verifyEqual(model.PairwiseWeights,-1,AbsTol=1e-7);", "testCase.verifyEqual(model.PairwiseIntercept,0,AbsTol=1e-7);",
+                                 "testCase.verifyLessThan(model.Convergence{1}.KKTResidual,1e-7);", "testCase.verifyLessThan(model.Convergence{1}.DualityGap,1e-6);"),
+            "X": [[-2], [-1], [1]], "labels": ["a", "a", "b"], "options": {"scale": False, "classWeights": [1e12, 1], "tolerance": 1e-7},
+            "expect": {"weight": -1, "intercept": 0, "tol": 1e-7, "gap": 1e-6, "kkt": 1e-7},
+        },
+        "translated": {
+            "source": native.pin("svmRbfIsInvariantToLargeCommonTranslation", 'X=[0;1;2;3];y=["a";"a";"b";"b"];',
+                                 "Scale=false,BoxConstraint=10,Tolerance=1e-7,NJobs=1).fit(1e9+X,y);",
+                                 "testCase.verifyEqual(shifted.decisionFunction(1e9+X),first.decisionFunction(X),AbsTol=1e-8);"),
+            "X": [[0], [1], [2], [3]], "labels": ["a", "a", "b", "b"], "options": {"kernel": "rbf", "scale": False, "boxConstraint": 10, "tolerance": 1e-7},
+            "offset": 1e9, "tol": 1e-8,
+        },
+        "exclusiveOr": {
+            "source": native.pin("svmRbfSeparatesNonlinearExclusiveOr", 'X=[-1 -1;-1 1;1 -1;1 1]; y=["same";"different";"different";"same"];',
+                                 "Scale=false,KernelScale=1,BoxConstraint=10, ...", "testCase.verifyEqual(model.predict(X),y);"),
+            "X": [[-1, -1], [-1, 1], [1, -1], [1, 1]], "labels": ["same", "different", "different", "same"],
+            "options": {"kernel": "rbf", "scale": False, "kernelScale": 1, "boxConstraint": 10, "tolerance": 1e-7},
+        },
+        "duplicates": {
+            "source": native.pin("svmDuplicateOppositeLabelsUseEndpointUpdates", "Tolerance=1e-7,NJobs=1).fit(zeros(6,2),[1;1;1;2;2;2]);", "report=model.diagnostics(zeros(2,2));",
+                                 "testCase.verifyLessThan(model.Convergence{1}.EqualityResidual,1e-10);", "testCase.verifyLessThan(model.Convergence{1}.DualityGap,1e-6);"),
+            "X": [[0, 0]] * 6, "labels": [1, 1, 1, 2, 2, 2], "options": {"scale": False, "tolerance": 1e-7}, "expect": {"equality": 1e-10, "gap": 1e-6},
+        },
+        "threeClasses": {
+            "source": data | {
+                "fit": native.pin("svmMulticlassRetainsOriginalLabelsAndCalibrationScaling", "testCase.verifyEqual(labels,y);", "testCase.verifyEqual(model.Classes,[-3;7;21]);",
+                                  "testCase.verifyEqual(model.XMean,mean(X,1),AbsTol=1e-14);"),
+                "width": native.pin("svmAutoKernelScaleIsTheMedianHeuristic", "median(pairDistances(Z))/sqrt(2),RelTol=1e-10);",
+                                    "testCase.verifyEqual(fixed.decisionFunction(X),model.decisionFunction(X),AbsTol=1e-12);",
+                                    "testCase.verifyError(@()patworks.classification.SVMDA(KernelScale=-1), ..."),
+                "cache": native.pin("svmKernelCacheBudgetDoesNotChangeSolution", "Tolerance=1e-6,CacheSizeMB=8,NJobs=1).fit(X,y);", "Tolerance=1e-6,CacheSizeMB=.001,NJobs=1).fit(X,y);",
+                                    "testCase.verifyEqual(bounded.decisionFunction(X),reference.decisionFunction(X),AbsTol=1e-7);"),
+                "optimality": native.pin("function verifyCacheOptimality(testCase,model)", "testCase.verifyLessThan(cellfun(@(s)s.EqualityResidual,model.Convergence),1e-10);",
+                                         "testCase.verifyLessThanOrEqual(cellfun(@(s)s.DualityGap,model.Convergence),30*model.Tolerance);"),
+                "limit": native.pin("svmIterationLimitIsReportedTruthfully", "model=patworks.classification.SVMDA(MaxIterations=1,NJobs=1).fit(X,y);", "testCase.verifyFalse(model.Converged);"),
+                "folds": native.pin("classifiersWorkAsPipelineFinalStepsAndCrossValidate", "pipeline=patworks.Pipeline({patworks.preprocessing.StandardScaler(), ...",
+                                    "FoldIDs=repmat((1:3).',12,1),NJobs=1);", "testCase.verifyEqual(result.OutOfFoldPredictions,y);", "testCase.verifyEqual(result.MeanScore,1,AbsTol=1e-14);"),
+            },
+            "X": X3.tolist(), "labels": y3.tolist(), "expect": {"mean": X3.mean(axis=0).tolist(), "kernelScale": median_heuristic(Z3), "kernelScaleRelTol": 1e-10, "cacheTol": 1e-7},
+        },
+        "manyRows": {
+            "source": native.pin("svmAutoKernelScaleSubsamplesLargeCalibrationSets", "rows=(1:600).';", "X=[sin(rows/7) cos(rows/11) mod(rows,13)/13];", "y=1+(X(:,1)>0);",
+                                 "MaxIterations=50,NJobs=1).fit(X,y);", "used=X(round(linspace(1,600,500)),:);", "median(pairDistances(used))/sqrt(2),RelTol=1e-10);",
+                                 "NJobs=1).fit(ones(4,2),[1;1;2;2]);", "testCase.verifyEqual(constant.FittedKernelScale,1);"),
+            "rows": 600, "options": {"kernel": "rbf", "scale": False, "maxIterations": 50}, "expect": {"kernelScale": median_heuristic(used), "relTol": 1e-10},
+        },
+        "coupling": {
+            "source": family.pin("pairwiseCouplingRecoversConsistentProbabilities", "p = [0.5 0.3 0.2; 0.1 0.6 0.3];", "R = p(:, pairs(:, 1)) ./ (p(:, pairs(:, 1)) + p(:, pairs(:, 2)));",
+                                 "testCase.verifyEqual(P, p, AbsTol=5e-3);"),
+            "p": [[0.5, 0.3, 0.2], [0.1, 0.6, 0.3]], "tol": 5e-3,
+        },
+        "constantChannels": {
+            "source": constants.pin("supportVectorClassifiersIgnoreConstantChannels", "labels = double(y > median(y));",
+                                    'models = {fit(patworks.classification.SVMDA(Kernel="rbf"), [X, dead], labels), ...',
+                                    "testCase.verifyEqual(models{1}.predict([X, dead + 1e-9]), reference.predict(X));"),
+        },
+        "search": {
+            "source": integration.pin("nativeClassifierSearchRefitsWinningFactory", "t=linspace(-.5,.5,18).';", "X=[[-2+t,t.^2];[2+t,t.^2]];",
+                                      'y=[repmat("low",18,1);repmat("high",18,1)];', "candidates=struct('C',{.1,1});", "candidates,X,y,FoldIDs=repmat((1:3).',12,1), ...",
+                                      "testCase.verifyEqual(search.BestEstimator.predict(X),y);", "testCase.verifyEqual(search.BestEstimator.Steps{2}.NumSamples,36);"),
+            "X": searched.tolist(), "labels": ["low"] * 18 + ["high"] * 18, "costs": [0.1, 1], "folds": 3,
+        },
+        "refused": {
+            "source": [family.pin("nuSvcRejectsInfeasibleNuAndCSettings", 'y(1:15) = "a";   % 15 a, 5 b: nu at most 2*5/20 = 0.5', "'patworks:classification:InfeasibleNu');",
+                                  "'patworks:classification:ClassWeights');", "'patworks:classification:Solver');"),
+                       family.pin("predictProbaNeedsAProbabilityModel", "testCase.verifyError(@() model.predictProba(X), 'patworks:classification:NoProbabilityModel');"),
+                       native.pin("svmRejectsUnfittedAndMismatchedFeatures", "testCase.verifyError(@()model.fit([1;2],[1;1]),'patworks:classification:Classes');")],
+            "sizes": [15, 5], "nu": 0.6, "limit": 0.5,
+        },
+    }
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
-    family = Source(root, "SVMFamilyTest.m")
+    family, constants = Source(root, "SVMFamilyTest.m"), Source(root, "ConstantChannelScalingTest.m")
     out = {
         "source": "https://github.com/JeppeHagedorn/patworks",
         "patworksCommit": commit,
@@ -161,7 +284,8 @@ def main() -> None:
         "kernels": kernel_cases(family),
         "spectra": spectra(family),
         "line": line_in_the_tube(family, Source(root, "AuditModelFixesTest.m")),
-        "constantChannels": constant_channels(Source(root, "ConstantChannelScalingTest.m")),
+        "constantChannels": constant_channels(constants),
+        "classifiers": classifiers(Source(root, "NativeClassifiersTest.m"), family, constants, Source(root, "NativeModelIntegrationTest.m")),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/svm_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

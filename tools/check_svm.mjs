@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// The support vector machines (pw.svr(), pw.oneClassSvm(); crates/patworks-core/src/svm in the
-// engine's third module, web/svm.js) through the public API.
+// The support vector machines (pw.svr(), pw.svmda(), pw.oneClassSvm(); crates/patworks-core/src/svm
+// in the engine's third module, web/svm.js) through the public API.
 //
 //   node tools/check_svm.mjs
 //
@@ -11,7 +11,7 @@
 // convex, so the optimality conditions, computed here from the predictions
 // alone, hold at the optimum and nowhere else. The solvers themselves, the
 // cases worked out by hand and the nu-property are in
-// crates/patworks-core/tests/svm.rs. Then what every model of a pipeline must
+// crates/patworks-core/tests/svm.rs and svmda.rs. Then what every model of a pipeline must
 // do (tools/family_checks.mjs), and what is said when a fit is no use.
 
 import { readFileSync } from "node:fs";
@@ -148,6 +148,184 @@ console.log("\nWhat is said\n");
   for (const options of [{ type: "c" }, { boxConstraint: 0 }, { epsilon: -0.1 }, { nu: 0 }, { nu: 1.2 }, { kernel: "gauss" }, { degree: 1.5 }, { coef0: Infinity }, { scale: 1 }, { tolerance: 0 }, { maxIterations: 0 }, { cacheSizeMB: -1 }]) {
     const said = await refusal(() => pw.svr(options));
     check(`svr(${named(options)}) is refused by the option's name`, said.startsWith("INVALID_OPTION") && said.includes(Object.keys(options)[0]), said);
+  }
+}
+
+/** `X` with class names and no reference values. */
+const classedOf = (X, classes) => new pw.Dataset({ ...datasetOf(X, X.map(() => NaN)), classes: classes.map(String) });
+/** Column `k` of `flat`, `cols` wide. */
+const column = (flat, cols, k) => flat.filter((_, i) => i % cols === k);
+
+/**
+ * SVMDA: how far from optimal the machine of pair `t` is, from its decision
+ * values f on the calibration rows. With s = 1 for the first class of the pair
+ * and -1 for the second, a row has multiplier 0 beyond the margin (s f above 1),
+ * all of its price inside it, and anything between on its edge; they balance.
+ */
+function offTheMargin(fitted, { pairwiseMargins, classPairs }, classes, t) {
+  const { supportIndices, coefficients, upperBounds } = fitted.details.binaryModels[t];
+  const own = new Map(supportIndices.map((i, k) => [i, [coefficients[k], upperBounds[k]]]));
+  let worst = Math.abs(coefficients.reduce((sum, v) => sum + v, 0));
+  classes.forEach((name, i) => {
+    const side = [1, -1][classPairs[t].indexOf(name)] ?? 0;
+    const [b, most] = own.get(i) ?? [0, Infinity];
+    const inside = 1 - side * pairwiseMargins[i * classPairs.length + t];
+    if (b * side < 0 || Math.abs(b) > most || (!side && b)) worst = Infinity;
+    if (side && Math.abs(b) < most * (1 - 1e-14)) worst = Math.max(worst, inside); // (all of it, but for rounding)
+    if (side && b) worst = Math.max(worst, -inside);
+  });
+  return worst;
+}
+
+console.log("\nSVMDA against libsvm\n");
+const extract = new pw.Dataset({ ...cal, classes: reference.beer.extract });
+{
+  const { threeClouds, twoClouds } = reference;
+  const drawn = (d) => [d.cases, classedOf(d.X, d.labels), classedOf(d.Xnew, d.Xnew.map(() => "?"))];
+  const sets = [[...drawn(threeClouds), "three clouds"], [...drawn(twoClouds), "two clouds"], [reference.beer.classes, extract, test, "beer"]];
+  for (const [cases, data, fresh, what] of sets) {
+    for (const c of cases) {
+      const template = (more) => pw.pipeline(pw.svmda({ ...c.options, tolerance: 1e-10, ...more }));
+      // libsvm's solver: where every multiplier is at an end of its range many offsets are optimal, and both take the middle of them.
+      const fitted = await template({ solver: "wss2" }).fit(data);
+      const { binaryModels, classWeights } = fitted.details;
+      const own = await fitted.diagnostics(data);
+      const said = await fitted.diagnostics(fresh);
+      const at = `${what}, ${c.options.kernel}, ${c.options.type ?? "c"}`;
+      // (The value of the nu form is that of the problem before its division by the margin.)
+      const value = (objective, margin) => objective * (margin ?? 1) ** 2;
+      const objective = ({ binaryModels: machines }) => machines.reduce((worst, { convergence }, t) => Math.max(worst, Math.abs(value(convergence.dualObjective, convergence.margin) / value(c.machines[t].dualObjective, c.machines[t].margin) - 1)), 0);
+      within(`${at}: the dual objective of every pair, relative`, objective(fitted.details), 1e-12);
+      within(`${at}: the optimality conditions of every pair`, Math.max(...binaryModels.map((_, t) => offTheMargin(fitted, own, data.classes, t))), 1e-8);
+      within(`${at}: decision values of the pairs and scores of the classes`, Math.max(apart(said.pairwiseMargins, c.margins.flat()), apart(said.scores, c.scores.flat())), 1e-7);
+      check(`${at}: votes, labels and weights`, String(said.votes) === String(c.votes.flat()) && String(said.labels) === String(c.labels) && apart(classWeights, c.weights) < 1e-14, `${said.labels} / ${c.labels}`);
+      if (c.probabilities) {
+        within(`${at}: the sigmoids of its inner folds`, apart([...fitted.details.probabilityA, ...fitted.details.probabilityB], [0, 1].flatMap((k) => c.machines.map(({ sigmoid }) => sigmoid[k]))), 2e-5);
+        within(`${at}: probabilities`, apart(said.probabilities, c.probabilities.flat()), 1e-5);
+      } else check(`${at}: no probabilities unasked`, said.probabilities === null && !("probabilities" in (await fitted.predict(fresh))));
+      if (c.options.type === "nu") continue;
+      // Platt's solver, the default: another way to the same optimum.
+      const platt = await template().fit(data);
+      const mine = await platt.diagnostics(data);
+      within(`${at}, Platt's solver: the dual objective, the optimality conditions`, Math.max(1e4 * objective(platt.details), ...binaryModels.map((_, t) => offTheMargin(platt, mine, data.classes, t))), 1e-8);
+      const settled = c.machines.map((machine, t) => (machine.oneOffset ? t : -1)).filter((t) => t >= 0);
+      const theirs = (await platt.diagnostics(fresh)).pairwiseMargins;
+      within(`${at}, Platt's solver: decision values of ${settled.length} of ${c.machines.length} pairs, whose offset is one`, Math.max(0, ...settled.map((t) => apart(column(theirs, c.machines.length, t), c.margins.map((row) => row[t])))), 1e-7);
+      check("... and each pair says which solver it had", platt.details.binaryModels.every(({ convergence }) => convergence.solver === "platt") && binaryModels.every(({ convergence }) => convergence.solver === "smo-wss2"));
+    }
+  }
+}
+
+console.log("\nPATworks' own tests of SVMDA\n");
+{
+  const { linear, tinyCost, unequalWeights, exclusiveOr, threeClasses, search, refused } = upstream.classifiers;
+  const fit = (c, more) => pw.pipeline(pw.svmda({ ...c.options, ...more })).fit(classedOf(c.X, c.labels));
+  {
+    const { details, ...fitted } = await fit(linear).then(async (f) => ({ details: f.details, labels: (await f.predict(classedOf(linear.Xnew, ["?", "?"]))).labels }));
+    const { convergence } = details.binaryModels[0];
+    within("two points on each side of 0: weight -1, intercept 0", Math.max(Math.abs(details.pairwiseWeights[0][0] - linear.expect.weight), Math.abs(details.pairwiseIntercept[0] - linear.expect.intercept)), linear.expect.tol);
+    check("... the labels of -3 and 3, the gap between the two problems and the largest violation", String(fitted.labels) === String(linear.expect.labels) && convergence.dualityGap < linear.expect.gap && convergence.kktResidual < linear.expect.kkt, JSON.stringify(convergence));
+    const tiny = (await fit(tinyCost)).details;
+    within("a price of 1e-12: the weight, relative", Math.abs(tiny.pairwiseWeights[0][0] / tinyCost.expect.weight - 1), tinyCost.expect.relTol);
+    const unequal = (await fit(unequalWeights)).details;
+    within("class weights 1e12 and 1: weight and intercept", Math.max(Math.abs(unequal.pairwiseWeights[0][0] - unequalWeights.expect.weight), Math.abs(unequal.pairwiseIntercept[0] - unequalWeights.expect.intercept)), unequalWeights.expect.tol);
+    const crossed = classedOf(exclusiveOr.X, exclusiveOr.labels);
+    check("rbf separates what no line does", String((await (await fit(exclusiveOr)).predict(crossed)).labels) === String(exclusiveOr.labels));
+  }
+  const three = classedOf(threeClasses.X, threeClasses.labels);
+  const cv = await pw.crossValidate(pw.pipeline(pw.svmda()), three, { foldIds: three.ids.map((_, i) => i % 3) });
+  check("three classes far apart: all right in cross-validation, in every fold", cv.score === 1 && cv.foldScores.every((v) => v === 1) && String(cv.predictions.labels) === String(three.classes), `${cv.score} ${cv.foldScores}`);
+  // The search of its test, setting by setting: gridSearch() does not take classifiers yet.
+  const two = classedOf(search.X, search.labels);
+  const found = [];
+  for (const boxConstraint of search.costs) found.push((await pw.crossValidate(pw.pipeline(pw.standardScale(), pw.svmda({ boxConstraint })), two, { foldIds: two.ids.map((_, i) => i % search.folds) })).score);
+  check("prices 0.1 and 1 behind standardScale(): both name every sample left out", String(found) === "1,1", String(found));
+  const uneven = classedOf(Array.from({ length: refused.sizes[0] + refused.sizes[1] }, (_, i) => [i, i % 3]), Array.from({ length: refused.sizes[0] + refused.sizes[1] }, (_, i) => (i < refused.sizes[0] ? "a" : "b")));
+  const many = await refusal(() => pw.pipeline(pw.svmda({ type: "nu", nu: refused.nu })).fit(uneven));
+  check(`nu ${refused.nu} for classes of ${refused.sizes}: refused, with the most that can be`, many.startsWith("INVALID_OPTION patworks:classification:InfeasibleNu") && many.includes(String(refused.limit)), many);
+  for (const [options, id] of [[{ type: "nu", classWeights: "balanced" }, "ClassWeights"], [{ type: "nu", solver: "platt" }, "Solver"], [{ kernelScale: 0 }, "KernelScale"], [{ classWeights: [1, 0] }, "ClassWeights"], [{ classWeights: "even" }, "ClassWeights"]]) {
+    const said = await refusal(() => pw.svmda(options));
+    check(`svmda(${JSON.stringify(options)}) is refused, patworks:classification:${id}`, said.startsWith(`INVALID_OPTION patworks:classification:${id}: `), said);
+  }
+}
+
+await model("SVMDA", pw.svmda, { data: extract, steps: () => [pw.snv(), pw.pca({ numComponents: 5 })], settings: [{ boxConstraint: 10 }, { kernel: "rbf", classWeights: [1, 2, 0.5], probability: true }, { type: "nu", nu: 0.3, kernel: "polynomial", degree: 2 }] });
+
+console.log("\nSVMDA: what is said, and what a fitted one gives\n");
+{
+  const scores = await (await pw.fitSteps([pw.snv(), pw.pca({ numComponents: 5 })], extract)).transform(extract);
+  const fitted = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 5 }), pw.svmda({ kernel: "rbf", probability: true })).fit(extract);
+  const [p, d] = [await fitted.predict(extract), await fitted.diagnostics(extract)];
+  check("diagnostics() says what predict() says", String(p.labels) === String(d.labels) && String(p.decision) === String(d.scores) && String(p.probabilities) === String(d.probabilities) && p.decisionColumns === 3 && String(d.classPairs) === "high,low,high,medium,low,medium", JSON.stringify(d.classPairs));
+  const highest = (flat, i) => d.classes[[0, 1, 2].reduce((a, b) => (flat[3 * i + b] > flat[3 * i + a] ? b : a))];
+  check("the label is the class of the highest score, whose whole part is its votes", d.labels.every((label, i) => label === highest(d.scores, i)) && d.votes.every((v, k) => Math.abs(d.scores[k] - v) < 1 / 3 + 1e-12) && extract.ids.every((_, i) => d.votes[3 * i] + d.votes[3 * i + 1] + d.votes[3 * i + 2] === 3));
+  within("probabilities add up to 1", Math.max(...extract.ids.map((_, i) => Math.abs(d.probabilities[3 * i] + d.probabilities[3 * i + 1] + d.probabilities[3 * i + 2] - 1))), 1e-10);
+  const plain = await pw.pipeline(pw.svmda({ kernel: "rbf" })).fit(scores);
+  check("asking for probabilities changes no label and no score", String((await plain.predict(scores)).labels) === String(p.labels) && apart((await plain.predict(scores)).decision, p.decision) < 1e-12);
+  const other = await pw.pipeline(pw.svmda({ kernel: "rbf", probability: true, seed: 1 })).fit(scores);
+  const again = await pw.pipeline(pw.svmda({ kernel: "rbf", probability: true })).fit(scores);
+  check("another seed other inner folds, the same seed the same probabilities", apart((await other.predict(scores)).probabilities, p.probabilities) > 1e-6 && apart((await again.predict(scores)).probabilities, p.probabilities) < 1e-12);
+
+  const linear = await pw.pipeline(pw.svmda()).fit(scores);
+  const { pairwiseWeights, pairwiseIntercept } = linear.details;
+  const margins = (await linear.diagnostics(scores)).pairwiseMargins;
+  within("linear: weights and intercepts give the decision values", Math.max(...pairwiseWeights.map((w, t) => apart(column(margins, 3, t), scores.ids.map((_, i) => w.reduce((sum, v, j) => sum + v * scores.X[i * scores.cols + j], pairwiseIntercept[t]))))), 1e-10);
+
+  const list = [1, 2, 0.5];
+  const step = pw.svmda({ classWeights: list });
+  list[0] = 9;
+  check("the caller's list of weights may change afterwards", String(step.classWeights) === "1,2,0.5" && Object.isFrozen(step.classWeights));
+  check("classWeights []: none, as in PATworks", pw.svmda({ classWeights: [] }).classWeights === null);
+  const short = await refusal(() => pw.pipeline(pw.svmda({ classWeights: [1, 2] })).fit(scores));
+  check("two weights for three classes are refused", short.startsWith("INVALID_OPTION patworks:classification:ClassWeights"), short);
+
+  const cut = await pw.pipeline(pw.svmda({ maxIterations: 1, tolerance: 1e-9 })).fit(scores);
+  check("too few steps: the last one is kept, said so, with the pair of classes", !cut.details.converged && cut.warnings.length === 1 && /^Between "(high|low)" and "(low|medium)" \(and 2 other pairs of classes\): /.test(cut.warnings[0]) && /stopped at its limit of 1 /.test(cut.warnings[0]), cut.warnings.join(" "));
+  const lone = scores.take([0, ...scores.classes.flatMap((name, i) => (name === scores.classes[0] ? [] : [i]))]);
+  const one = await pw.pipeline(pw.svmda({ probability: true })).fit(lone);
+  check("a class of one sample: its probabilities mean nothing, said so", one.warnings.length === 1 && one.warnings[0].includes(scores.classes[0]) && /mean nothing/.test(one.warnings[0]), one.warnings.join(" "));
+  check("... and without probabilities nothing is said", (await pw.pipeline(pw.svmda()).fit(lone)).warnings.length === 0);
+  const same = await refusal(() => pw.pipeline(pw.svmda()).fit(new pw.Dataset({ ...scores, classes: scores.classes.map(() => "a") })));
+  check("one class is refused", /^[A-Z_]+ patworks:classification:Classes/.test(same), same);
+  const none = await refusal(() => pw.pipeline(pw.svmda()).fit(cal));
+  check("data without classes are refused", /class/i.test(none) && !none.startsWith("no error"), none);
+  const huge = await refusal(() => pw.pipeline(pw.svmda({ scale: false })).fit(new pw.Dataset({ ...extract, X: extract.X.map((v) => v * 1e200) })));
+  check("spectra beyond the range of numbers are refused", huge.startsWith("NUMERICAL_RANGE patworks:classification:NumericalRange") || huge.startsWith("NUMERICAL_RANGE patworks:classification:KernelRange"), huge);
+  const nothing = await refusal(() => fitted.diagnostics());
+  check("diagnostics() without samples is refused", nothing.startsWith("INVALID_OPTION"), nothing);
+  const empty = await fitted.predict(extract.take([]));
+  check("no rows, no labels", empty.labels.length === 0 && empty.decision.length === 0 && empty.probabilities.length === 0);
+  const gap = new pw.Dataset({ ...extract, X: Float64Array.from(extract.X, (v, i) => (i === 3 * extract.cols + 1 ? NaN : v)) });
+  const apartFrom = await fitted.predict(gap, { onError: "row" });
+  check('onError: "row": the sample with a gap is named, the others as without it', apartFrom.failed.length === 1 && apartFrom.failed[0].id === extract.ids[3] && apartFrom.labels.every((label, i) => (i === 3 ? label === null : label === p.labels[i])), JSON.stringify(apartFrom.failed));
+
+  // A permutation test of the classes: the workflow makes them from the reference values, which are shuffled.
+  const coded = new pw.Dataset({ ...extract, y: Float64Array.from(extract.classes, (name) => d.classes.indexOf(name)) });
+  const workflow = async (data) => (await pw.crossValidate(pw.pipeline(pw.snv(), pw.pca({ numComponents: 5 }), pw.svmda({ boxConstraint: 10 })), new pw.Dataset({ ...data, classes: Array.from(data.y, (k) => d.classes[k]) }), { method: "venetian", folds: 5 })).score;
+  const chance = await pw.permutationTest(workflow, coded, { numPermutations: 19, direction: "maximize" });
+  check(`permutationTest() of a workflow that shuffles the classes: ${chance.observedStatistic.toFixed(2)} right against ${Math.max(...chance.nullStatistics).toFixed(2)} at most by chance, p ${chance.pValue}`, chance.pValue === 0.05 && new Set(chance.nullStatistics).size > 5, String(chance.nullStatistics));
+
+  // What the Library says of beer: three classes by the extract, 40 samples to learn from and 20 to judge.
+  const judge = new pw.Dataset({ ...test, classes: Array.from(test.y, (v) => (v < 10.6 ? "low" : v < 11.5 ? "medium" : "high")) });
+  const on = (...steps) => pw.pipeline(pw.snv(), ...steps);
+  const five = pw.pca({ numComponents: 5 });
+  const right = ({ labels }, data) => labels.filter((label, i) => label === data.classes[i]).length;
+  const inside = async (template) => right((await pw.crossValidate(template, extract, { method: "venetian", folds: 5 })).predictions, extract);
+  const kept = async (template) => right(await (await template.fit(extract)).predict(judge), judge);
+  const machines = ["linear", "rbf"].flatMap((kernel) => [1, 10, 100].map((boxConstraint) => on(five, pw.svmda({ kernel, boxConstraint }))));
+  const counts = [];
+  for (const template of machines) counts.push([await inside(template), await kept(template)]);
+  const others = [await kept(on(five, pw.discriminantAnalysis())), ...(await Promise.all([1, 2, 3, 4, 5, 6].map((components) => kept(on(pw.plsda({ components }))))))];
+  check("on 5 scores of beer: straight 26, 27, 28 of 40 left out and 16, 15, 15 of 20 test samples, rbf 24, 29, 28 and 11, 14, 13; LDA 12, PLS-DA 7 or 8 of the test samples", JSON.stringify([counts, others]) === "[[[26,16],[27,15],[28,15],[24,11],[29,14],[28,13]],[12,8,7,7,8,8,8]]", JSON.stringify([counts, others]));
+  const chances = [];
+  for (const seed of [2300, 1, 2, 3, 4]) chances.push(await (await on(five, pw.svmda({ kernel: "rbf", boxConstraint: 10, probability: true, seed })).fit(extract)).predict(judge));
+  const swing = Math.max(...chances.flatMap((a) => chances.map((b) => apart(a.probabilities, b.probabilities))));
+  const astray = chances.map(({ labels, probabilities }) => labels.filter((label, i) => label !== highest(probabilities, i)).length);
+  check(`its probabilities move with the seed by up to ${swing.toFixed(2)}; the most probable class is not the label of ${astray} test samples`, Math.abs(swing - 0.165) < 0.005 && Math.min(...astray) === 1 && Math.max(...astray) === 2);
+
+  for (const options of [{ type: "epsilon" }, { boxConstraint: 0 }, { nu: 0 }, { nu: 1.2 }, { kernel: "gauss" }, { degree: 1.5 }, { coef0: Infinity }, { scale: 1 }, { probability: 1 }, { seed: -1 }, { seed: 1.5 }, { solver: "smo" }, { tolerance: 0 }, { maxIterations: 0 }, { cacheSizeMB: -1 }]) {
+    const said = await refusal(() => pw.svmda(options));
+    check(`svmda(${named(options)}) is refused by the option's name`, said.startsWith("INVALID_OPTION") && said.includes(Object.keys(options)[0]), said);
   }
 }
 

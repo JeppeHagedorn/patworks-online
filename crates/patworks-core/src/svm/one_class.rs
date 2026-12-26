@@ -119,9 +119,12 @@ impl OneClass {
     /// `f(x)`: above 0 inside the boundary, below 0 outside.
     pub fn decision(&self, x: &Mat) -> Result<Vec<f64>> {
         check_features(x, self.inputs.x_mean.len())?;
-        let values = self
-            .inputs
-            .expand(x, &self.support_vectors, &self.coefficients, -self.rho);
+        let values = self.inputs.expand(
+            &self.inputs.seen(x),
+            &self.support_vectors,
+            &self.coefficients,
+            -self.rho,
+        );
         if !values.iter().all(|v| v.is_finite()) {
             return Err(out_of_range());
         }

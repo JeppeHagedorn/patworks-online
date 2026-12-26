@@ -2,9 +2,11 @@
 
 use super::{num, numbers, object, rows_of_x};
 use crate::{js_error, matrix_of, whole, JsError};
+use patworks_core::class_metrics::Labels;
 use patworks_core::json::Value;
 use patworks_core::regressors::kernel::KernelKind;
 use patworks_core::svm::one_class::{OneClass, OneClassOptions};
+use patworks_core::svm::svmda::{ClassWeights, Penalty, SolverChoice, Svmda, SvmdaOptions};
 use patworks_core::svm::svr::{Svr, SvrOptions, Tube};
 use patworks_core::svm::{Convergence, Inputs, MachineOptions};
 use wasm_bindgen::prelude::*;
@@ -33,9 +35,19 @@ fn machine_options(
     })
 }
 
+/// A JSON object, inside another.
+fn members_of(members: Vec<(&str, Value)>) -> Value {
+    Value::Object(
+        members
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+    )
+}
+
 /// PATworks' `Convergence`, in camelCase.
-fn convergence(c: &Convergence) -> Value {
-    let members = [
+fn convergence(c: &Convergence, solver: &str) -> Vec<(&'static str, Value)> {
+    vec![
         ("converged", Value::Bool(c.converged)),
         ("kktResidual", num(c.kkt_residual)),
         ("iterations", num(c.iterations as f64)),
@@ -44,9 +56,24 @@ fn convergence(c: &Convergence) -> Value {
         ("supportVectorCount", num(c.support_vectors as f64)),
         ("boundedSupportVectorCount", num(c.bounded as f64)),
         ("kernelCacheBytes", num(c.kernel_cache_bytes as f64)),
-        ("solver", Value::String("smo-wss2".to_string())),
-    ];
-    Value::Object(members.map(|(k, v)| (k.to_string(), v)).into())
+        ("solver", Value::String(solver.to_string())),
+    ]
+}
+
+fn places(rows: &[usize]) -> Value {
+    Value::Array(rows.iter().map(|i| num(*i as f64)).collect())
+}
+
+/// What the kernel sees of a row.
+fn seen(inputs: &Inputs) -> Vec<(&'static str, Value)> {
+    vec![
+        ("xMean", numbers(&inputs.x_mean)),
+        ("xScale", numbers(&inputs.x_scale)),
+        (
+            "fittedKernelScale",
+            inputs.kernel_scale.map_or(Value::Null, num),
+        ),
+    ]
 }
 
 /// What every machine learned of its calibration rows. `support`: their places.
@@ -56,19 +83,14 @@ fn learned(
     coefficients: &[f64],
     report: &Convergence,
 ) -> Vec<(&'static str, Value)> {
-    let places: Vec<f64> = support.iter().map(|i| *i as f64).collect();
-    vec![
-        ("xMean", numbers(&inputs.x_mean)),
-        ("xScale", numbers(&inputs.x_scale)),
-        (
-            "fittedKernelScale",
-            inputs.kernel_scale.map_or(Value::Null, num),
-        ),
-        ("supportIndices", numbers(&places)),
+    let mut members = seen(inputs);
+    members.extend([
+        ("supportIndices", places(support)),
         ("coefficients", numbers(coefficients)),
         ("converged", Value::Bool(report.converged)),
-        ("convergence", convergence(report)),
-    ]
+        ("convergence", members_of(convergence(report, "smo-wss2"))),
+    ]);
+    members
 }
 
 /// A fitted SVR.
@@ -195,6 +217,160 @@ impl OneClassModel {
         let m = &self.0;
         let mut members = learned(&m.inputs, &m.support, &m.coefficients, &m.convergence);
         members.push(("rho", num(m.rho)));
+        object(members)
+    }
+}
+
+/// A fitted SVMDA.
+#[wasm_bindgen]
+pub struct SvmdaModel(Svmda);
+
+#[wasm_bindgen]
+impl SvmdaModel {
+    /// Fit on rows x cols spectra and a class label per row (JSON). `kind`: "c"
+    /// or "nu"; `class_weights` (JSON): null, "balanced" or one number per
+    /// class; `seed`: of the inner folds of the probabilities, NaN for none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fit(
+        x: &[f64],
+        rows: f64,
+        cols: f64,
+        labels: &str,
+        kind: &str,
+        box_constraint: f64,
+        nu: f64,
+        class_weights: &str,
+        seed: f64,
+        solver: &str,
+        kernel: &str,
+        kernel_scale: f64,
+        degree: f64,
+        coef0: f64,
+        scale: bool,
+        tolerance: f64,
+        max_iterations: f64,
+        cache_size_mb: f64,
+    ) -> Result<SvmdaModel, JsError> {
+        let json = |text: &str| Value::parse(text).map_err(js_error);
+        let weights = match json(class_weights)? {
+            Value::Array(list) => ClassWeights::Each(
+                list.iter()
+                    .map(|v| v.as_f64().unwrap_or(f64::NAN))
+                    .collect(),
+            ),
+            Value::String(_) => ClassWeights::Balanced,
+            _ => ClassWeights::Equal,
+        };
+        let options = SvmdaOptions {
+            penalty: if kind == "nu" {
+                Penalty::Nu(nu)
+            } else {
+                Penalty::Cost {
+                    box_constraint,
+                    weights,
+                }
+            },
+            solver: match solver {
+                "platt" => SolverChoice::Platt,
+                "wss2" => SolverChoice::Wss2,
+                _ => SolverChoice::Auto,
+            },
+            probability: (!seed.is_nan()).then_some(seed as u32),
+            machine: machine_options(
+                kernel,
+                kernel_scale,
+                degree,
+                coef0,
+                scale,
+                tolerance,
+                max_iterations,
+                cache_size_mb,
+            )?,
+        };
+        let labels = Labels::from_json(&json(labels)?).map_err(js_error)?;
+        Svmda::fit(&matrix_of(x, rows, cols)?, &labels, &options)
+            .map(SvmdaModel)
+            .map_err(js_error)
+    }
+
+    /// The sorted classes as a JSON list.
+    #[wasm_bindgen(getter)]
+    pub fn classes(&self) -> String {
+        self.0.classes.to_json().to_json()
+    }
+
+    /// What the machines say of rows, one list after the other, each row by
+    /// row: the place of the class (1 value a row), scores and votes (one per
+    /// class), decision values (one per pair of classes) and, of a model fitted
+    /// with them, probabilities (one per class).
+    pub fn classify(&self, x: &[f64], rows: usize) -> Result<Vec<f64>, JsError> {
+        let said = self.0.diagnose(&rows_of_x(x, rows)?).map_err(js_error)?;
+        let mut out: Vec<f64> = said.labels.iter().map(|k| *k as f64).collect();
+        let more = [said.scores, said.votes, said.margins];
+        for list in more.into_iter().chain(said.probabilities) {
+            out.extend(list.data);
+        }
+        Ok(out)
+    }
+
+    /// The fitted properties as JSON (PATworks' names, camelCase), the pairs in
+    /// the order (1, 2), (1, 3), ..., (2, 3), ....
+    pub fn details(&self) -> String {
+        let m = &self.0;
+        let each = |of: &dyn Fn(&patworks_core::svm::svmda::PairMachine) -> Value| {
+            Value::Array(m.machines.iter().map(of).collect())
+        };
+        let with = |name, value: Option<f64>| value.map(|v| (name, num(v)));
+        let mut members = seen(&m.inputs);
+        members.extend([
+            ("classWeights", numbers(&m.weights)),
+            (
+                "classPairs",
+                each(&|p| m.classes.select(&[p.classes.0, p.classes.1]).to_json()),
+            ),
+            ("converged", Value::Bool(m.converged())),
+            (
+                "binaryModels",
+                each(&|p| {
+                    let solver = if p.primal.is_some() {
+                        "platt"
+                    } else {
+                        "smo-wss2"
+                    };
+                    let mut report = convergence(&p.convergence, solver);
+                    report.push(("equalityResidual", num(p.equality_residual)));
+                    report.extend(with("primalObjective", p.primal.map(|v| v.0)));
+                    report.extend(with("dualityGap", p.primal.map(|v| v.1)));
+                    report.extend(with("sweeps", p.primal.map(|v| v.2 as f64)));
+                    report.extend(with("margin", p.margin));
+                    members_of(vec![
+                        ("supportIndices", places(&p.support)),
+                        ("coefficients", numbers(&p.coefficients)),
+                        ("upperBounds", numbers(&p.upper_bounds)),
+                        ("bias", num(p.bias)),
+                        ("convergence", members_of(report)),
+                    ])
+                }),
+            ),
+        ]);
+        if m.machines.iter().all(|p| p.linear.is_some()) {
+            let linear = |of: &dyn Fn(&(Vec<f64>, f64)) -> Value| {
+                each(&|p| p.linear.as_ref().map_or(Value::Null, of))
+            };
+            members.extend([
+                ("pairwiseWeights", linear(&|(weight, _)| numbers(weight))),
+                ("pairwiseIntercept", linear(&|(_, offset)| num(*offset))),
+            ]);
+        }
+        if m.machines.iter().all(|p| p.sigmoid.is_some()) {
+            let sigmoid = |of: &dyn Fn((f64, f64)) -> f64| {
+                each(&|p| p.sigmoid.map_or(Value::Null, |ab| num(of(ab))))
+            };
+            members.extend([
+                ("probabilityA", sigmoid(&|ab| ab.0)),
+                ("probabilityB", sigmoid(&|ab| ab.1)),
+            ]);
+        }
         object(members)
     }
 }

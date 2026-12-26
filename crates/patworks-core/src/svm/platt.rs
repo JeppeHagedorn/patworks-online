@@ -49,16 +49,18 @@ pub struct BinaryMachine {
     pub kernel_cache_bytes: usize,
 }
 
+/// How near its upper bound `cost` a multiplier counts as at it.
+pub(super) fn slack(cost: f64) -> f64 {
+    (8.0 * spacing(cost)).min(cost / 8.0)
+}
+
 /// Train on rows `x` with labels `y` (+1 or -1) and upper bounds `cost`.
 pub fn fit(x: &Mat, y: &[f64], cost: &[f64], settings: &PlattSettings) -> Result<BinaryMachine> {
     let n = x.rows;
     let mut search = Search {
         y,
         cost,
-        slack: cost
-            .iter()
-            .map(|c| (8.0 * spacing(*c)).min(c / 8.0))
-            .collect(),
+        slack: cost.iter().map(|c| slack(*c)).collect(),
         kernel: KernelColumns::new(x, &settings.kernel, settings.cache_size_mb, 0),
         alpha: vec![0.0; n],
         errors: y.iter().map(|v| -v).collect(),
@@ -170,7 +172,7 @@ pub fn fit(x: &Mat, y: &[f64], cost: &[f64], settings: &PlattSettings) -> Result
 struct Search<'a> {
     y: &'a [f64],
     cost: &'a [f64],
-    /// How near the upper bound counts as at it.
+    /// [`slack`] of each row.
     slack: Vec<f64>,
     kernel: KernelColumns<'a>,
     alpha: Vec<f64>,

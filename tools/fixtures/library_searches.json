@@ -175,5 +175,7 @@
  "audit trail": ["summarizeWorkflow","Curation","recipe"],
  "augment data": ["Augmenter","AddNoise"],
  "envelope regression": ["PredictorEnvelope"],
- "svr nonlinear": ["SVR"]
+ "svr nonlinear": ["SVR"],
+ "svm classification": ["SVMDA"],
+ "support vector classifier": ["SVMDA"]
 }

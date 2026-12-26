@@ -371,6 +371,7 @@ export const MODELS = {
   // ---- impute
   // ---- svm
   SVR: laterRegressor,
+  SVMDA: laterClassifier,
   OneClassSVM: laterDetector,
   // ---- projection
   // ---- maps

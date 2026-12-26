@@ -188,9 +188,12 @@ impl Svr {
 
     pub fn predict(&self, x: &Mat) -> Result<Vec<f64>> {
         check_features(x, self.inputs.x_mean.len())?;
-        let mut values =
-            self.inputs
-                .expand(x, &self.support_vectors, &self.coefficients, self.bias);
+        let mut values = self.inputs.expand(
+            &self.inputs.seen(x),
+            &self.support_vectors,
+            &self.coefficients,
+            self.bias,
+        );
         if !values.iter().all(|v| v.is_finite()) {
             return Err(Error::new(
                 "patworks:regression:KernelRange",

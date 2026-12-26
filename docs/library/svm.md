@@ -50,6 +50,70 @@ print(`rbf, penalty 10: ${details.coefficients.length} of ${cal.rows} samples ca
 warnings.forEach((warning) => print(warning));
 ```
 
+## SVMDA
+
+- Title: support vector classification
+- Stage: model
+- Purpose: Draws the boundary between two classes from the samples next to it alone, with the widest margin, for each pair of classes.
+- Use it when: The classes touch or are bent around each other, so that their means and spreads say too little. Samples deep inside their class do not count, so a class may be long or lie in several groups. Put PCA in front, then tune boxConstraint and the kernel by cross-validation. On beer with three classes that touch, a straight boundary on 5 scores named 15 or 16 of 20 test samples correctly, LDA 12 and PLS-DA 7 or 8.
+- Not when: LDA or PLS-DA does as well: they say why, and have less to tune. The best of many tries looks better than it is: on beer the winner of the cross-validation (rbf, 29 of 40) named 14 of 20 test samples, the default settings 16. A sample of no known class still gets one; where that can happen, use SIMCA. Probabilities are rough with few samples: on beer another seed moved them by up to 0.16, and the most probable class of one or two test samples was not their label.
+- Also called: svm, svm classification, svm classifier, svc, svm-da, support vector machine, support vector classifier, c-svc, nu-svc, one vs one, kernel, rbf, machine learning, classification, class probabilities
+- Needs: classes
+- Compare with: DiscriminantAnalysis, PLSDA, KNN classification, SIMCA
+- Evidence: svm_reference.json#beer.classes; svm_reference.json#threeClouds.cases; svm_patworks.json#classifiers.threeClasses
+
+| Option | What it does | Unit | Start with |
+| --- | --- | --- | --- |
+| type | What the margin costs: "c" a price for each sample inside it or on the wrong side, "nu" the share of such samples | | "c" |
+| boxConstraint (only with type: "c") | That price. Larger follows the calibration more closely, wrong labels too | | 1, 10 and 100; go on where the last is best |
+| classWeights (only with type: "c") | Multiplies the price for each class: null leaves it, "balanced" makes a small class count as much as a large one, or one number for each class in the order of the alphabet | | null; "balanced" when a class is small and matters as much |
+| nu (only with type: "nu") | At most this share of the samples of a pair lies inside the margin, and at least this share draws the boundary. At most twice the share of the smaller class | share, above 0 to 1 | 0.5 |
+| kernel | "linear" gives a straight boundary; "rbf" one of any smooth shape; "polynomial" one of the given degree; "sigmoid" is rarely of use for spectra | | "linear" and "rbf", to see if a curve helps |
+| kernelScale | Width of the kernel: how far apart two samples may be and still count as alike. "auto" is 0.7 times the median distance between two calibration samples. Larger is smoother | units of what reaches the model, in SDs with scale: true | "auto", then half and twice that width (details.fittedKernelScale) |
+| degree (only with kernel: "polynomial") | Degree of the polynomial | | 2 |
+| coef0 | Constant in "polynomial" and "sigmoid"; the other kernels have none | | 1 |
+| probability | Adds class probabilities to predict(). They are learned from samples left out of five further fits of every machine, so fitting takes longer; the labels stay the same, and the most probable class can be another | | false |
+| seed (only with probability: true) | Which samples are left out together | | 2300 |
+| solver | How the solution is found; the labels are the same within the tolerance. "platt" is for type "c" alone | | "auto" |
+| scale | Divides each variable by its SD first. On scores this makes small components count as much as large ones | | true; false for whole spectra after SNV |
+| tolerance | When the solver stops: the largest error left in its conditions | | 0.001 |
+| maxIterations | Most steps of the solver for a pair of classes. You are warned when it stops there (details.binaryModels) | steps | 100000 |
+| cacheSizeMB | Memory for the kernel. Less is slower with thousands of samples; the result is the same within the tolerance | MB | 128 |
+
+<!-- expect: \d+ spectra; the largest class for all of them: \d+ right; PLS-DA: \d+ at best with 1 to \d components? -->
+<!-- expect: SVMDA on \d PCA scores?, rbf: price 1 \d+ right, 10 \d+, 100 \d+|cannot be judged on these folds: one of the training sets holds a single class -->
+```js
+// After SNV: SVMDA on the scores of a PCA, straight and curved, at three prices, beside LDA and PLS-DA, in cross-validation.
+// The highest of so many tries is a little too good. Change the scores, the prices and, in svmda(), kernelScale.
+const validated = (...steps) => pw.crossValidate(pw.pipeline(pw.snv(), ...steps), cal, folds);
+const right = async (...steps) => (await validated(...steps)).predictions.labels.filter((label, i) => label === cal.classes[i]).length;
+const { foldIds } = await validated(pw.plsda({ components: 1 }));
+const largest = Math.max(...foldIds.map((fold) => foldIds.filter((other) => other === fold).length));
+const most = Math.max(1, Math.min(5, cal.cols - 1, cal.rows - largest - 1)); // the smallest training set, less one
+const pls = [];
+for (let k = 1; k <= most; k++) pls.push(await right(pw.plsda({ components: k })));
+const common = Math.max(...cal.classes.map((name) => cal.classes.filter((other) => other === name).length));
+print(`${cal.rows} spectra; the largest class for all of them: ${common} right; PLS-DA: ${Math.max(...pls)} at best with 1 to ${most} component${most > 1 ? "s" : ""}`);
+const lacking = [...new Set(cal.classes)].filter((name) => new Set(foldIds.filter((_, i) => cal.classes[i] === name)).size < 2); // classes that lie whole in one fold
+if (lacking.length) print(`${lacking.join(", ")}: all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two ${whole ? "batches" : "samples"} of a class, in different folds.`);
+const scores = pw.pca({ numComponents: most, solver: "auto" });
+if (foldIds.some((fold) => new Set(cal.classes.filter((_, i) => foldIds[i] !== fold)).size < 2)) print("LDA and SVMDA cannot be judged on these folds: one of the training sets holds a single class");
+else {
+  print(`LDA on ${most} PCA score${most > 1 ? "s" : ""}: ${await right(scores, pw.discriminantAnalysis())} right`);
+  for (const kernel of ["linear", "rbf"]) {
+    const counts = [];
+    for (const boxConstraint of [1, 10, 100]) counts.push(await right(scores, pw.svmda({ kernel, boxConstraint })));
+    print(`SVMDA on ${most} PCA score${most > 1 ? "s" : ""}, ${kernel}: price 1 ${counts[0]} right, 10 ${counts[1]}, 100 ${counts[2]}`);
+  }
+}
+if (new Set(cal.classes).size > 1) {
+  const { details, warnings } = await pw.pipeline(pw.snv(), scores, pw.svmda({ kernel: "rbf", boxConstraint: 10 })).fit(cal);
+  const used = new Set(details.binaryModels.flatMap(({ supportIndices }) => supportIndices));
+  print(`rbf, price 10: ${used.size} of ${cal.rows} spectra draw the boundaries between ${details.classPairs.map((pair) => pair.join(" and ")).join(", ")}`);
+  warnings.forEach((warning) => print(warning));
+}
+```
+
 ## OneClassSVM
 
 - Title: boundary around the calibration

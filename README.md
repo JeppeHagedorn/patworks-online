@@ -4855,10 +4855,60 @@ it with that reason, where PATworks scores its 1 and -1 as if they were
 predicted values. Leave samples out by hand to see how many good ones fall
 outside, as the example of its Library entry does.
 
-Both add 45 kB to the third module (16 kB gzipped) and 11 kB of bindings. The
-solvers of `classification.SVMDA` (Platt's, and this one for its nu form) are in
-`crates/patworks-core/src/svm`, checked in the same way; the classifier itself
-is not here yet.
+```js
+// Classes: cal.classes holds a name for each spectrum. boxConstraint: the price of a sample on the wrong side of the margin.
+const classifier = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 5 }), pw.svmda({ boxConstraint: 10, classWeights: "balanced" })).fit(cal);
+const { labels, decision, classes } = await classifier.predict(test);  // decision: rows x classes, votes with a part that decides between equal ones
+await classifier.diagnostics(test);  // votes, scores, the decision value of every pair of classes, probabilities
+classifier.details;                  // classPairs, binaryModels (supportIndices, coefficients, bias, convergence); pairwiseWeights and pairwiseIntercept with kernel: "linear"
+pw.svmda({ probability: true });     // predict() gives probabilities too, from inner folds drawn with seed (2300)
+```
+
+`classification.SVMDA`: a machine for each pair of classes, which vote; where two
+classes have as many votes, their summed decision values decide, held within a
+third of a vote. `classWeights` multiplies the price for each class; PATworks'
+SVMDA has no priors. `solver: "auto"` is PATworks' own of Platt (1999) for
+`type: "c"` and the one of SVR for `type: "nu"`; `"wss2"` takes the latter for
+both. Probabilities: a sigmoid for each pair (Platt; Lin, Lin and Weng 2007),
+fitted to the decision values of rows left out in five inner folds, and coupled
+as Wu, Lin and Weng (2004) do in their second method. They do not decide the
+label, and can disagree with it.
+
+It works in fit, predict, crossValidate, evaluate and recipes. gridSearch,
+randomSearch, nestedValidate and permutationTest of a template take regression
+models only, and say so, as for every classifier here. Until they do, compare
+settings with crossValidate on the same folds, and test against chance with a
+workflow function that makes the classes from the shuffled reference values
+(both in `tools/check_svm.mjs`).
+
+Evidence: for every pair of classes the dual optimum of libsvm (scikit-learn's
+SVC and NuSVC) to 2·10⁻¹⁴ of its size, its decision values to 2·10⁻¹⁰, its votes
+and labels, on beer in three classes and on drawn clouds, for the c and the nu
+form, three kernels and class weights, with both solvers; the optimality
+conditions of every solution; the sigmoids to 2·10⁻⁷ and the probabilities to
+3·10⁻⁸ of what SciPy gives for the same inner folds; two samples, votes, a
+sigmoid and couplings worked out by hand; and PATworks' own tests where their
+data are formulas. Not compared with MATLAB.
+
+Differences from PATworks: the inner folds are made in the same way but with
+other draws than MATLAB for the same seed (`mt19937ar` in place of a substream
+of `mrg32k3a` for each pair), so probabilities differ a little from its own;
+labels and scores have no random part. There is no
+`predictProba`: a model without `probability: true` gives no probabilities, where
+PATworks raises NoProbabilityModel. A machine in `details` names its samples
+(`supportIndices`, places in the calibration) where PATworks keeps their spectra.
+`NJobs` is not there. `warnings` says when
+the machine of a pair stopped early, and when a class with one sample makes the
+probabilities meaningless. A kernel that overflows is refused.
+
+One thing to know. With a small price every sample that draws a boundary can pay
+all of it. Then a whole range of offsets is optimal, and the two solvers may
+stop at different ones, both right, and give a sample near the boundary
+different labels: `"wss2"` takes the middle, as libsvm does.
+
+The three add 132 kB to the third module (56 kB gzipped) and 17 kB of bindings.
+88 kB came with SVMDA, in part for reading class names, which later classifiers
+of that module share.
 
 <!-- ---- projection -->
 <!-- ---- maps -->

@@ -651,6 +651,7 @@ const ON_BEER = {
   SPORT: ["derivative alone: RMSECV 0.8328 with 4 components, 0.5163 at best of 6", "SNV 1 + derivative 3: RMSECV 0.5639"],
   modelContributions: ["put at 1016", "a band of 1 % of the height of the spectrum: T² 2.38 (limit 11.70), Q 0.0832 (limit 0.0970): no alarm", "a band of 2 % of the height of the spectrum: T² 2.05 (limit 11.70), Q 0.129 (limit 0.0970): Q above the limit", "43 % of Q lies within the band, its largest share at 2250", "compared with the usual share at each wavelength, the largest is at 1014"],
   DiscriminantAnalysis: ["40 spectra; the largest class for all of them: 14 right", "4 components: PLS-DA 18 right, LDA on PCA scores 26, QDA on PCA scores 24", "LDA on whole spectra (926 of 926 channels): 40 right in the calibration, 24 in cross-validation"],
+  SVMDA: ["40 spectra; the largest class for all of them: 14 right; PLS-DA: 19 at best with 1 to 5 components", "LDA on 5 PCA scores: 26 right", "linear: price 1 26 right, 10 27, 100 28", "rbf: price 1 24 right, 10 29, 100 28", "31 of 40 spectra draw the boundaries"],
   "KNN classification": ["PLS-DA: 19 at best with 1 to 4 components", "1 nearest: 17 right on whole spectra, 25 on 4 PCA scores", "9 nearest: 14 right on whole spectra, 22 on 4 PCA scores"],
   IndexSelector: ["40 spectra, reference values with an SD of 2.4383", "1 channel, at 1326: MLR 0.4424", "4 channels, at 630, 1094, 1556, 2020: MLR 2.5308", "all 926: PLS 1.3141 at best, with 9 components"],
   intervalSteps: ["all 400 to 2250: 1.1864 with SNV, 1.3557 without", "1144 to 1328: 0.1805 with SNV, 0.2110 without", "1330 to 1514: 0.9606 with SNV, 0.3040 without", "the lowest of 20 numbers"],
@@ -678,7 +679,7 @@ const ON_BEER = {
 /** What each example that judges classes says of a class that lies whole in one fold; `unit` is what it takes two of. */
 const UNSEEN = "all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two";
 const unseen = (names, unit) => ({
-  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [name, [`${names}: ${UNSEEN} ${unit} of a class`]])),
+  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SVMDA", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [name, [`${names}: ${UNSEEN} ${unit} of a class`]])),
   screenPLSDA: [`no screen. ${names}: ${UNSEEN} ${unit} of a class`],
 });
 /** What an example must print on a study that leaves it little to show, so that it says so. */
@@ -686,7 +687,7 @@ const ON_LITTLE = {
   "beer, one class of a single sample": { ...unseen("special", "samples"), SIMCA: [`special: ${UNSEEN} samples of a class`, "these folds cannot judge it"] },
   // (here the question is whether a sample is of class A; the others are in two batches)
   "whole: each class one batch": { ...unseen("class A, class B, class C", "batches"), detectionPerformance: [`no threshold. class A: ${UNSEEN} batches of a class`] },
-  "whole: each of two classes one batch": { ...unseen("class A, class B", "batches"), detectionPerformance: [`no threshold. class A, class B: ${UNSEEN} batches of a class`], DiscriminantAnalysis: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class", "20 right in the calibration, unknown in cross-validation"] },
+  "whole: each of two classes one batch": { ...unseen("class A, class B", "batches"), detectionPerformance: [`no threshold. class A, class B: ${UNSEEN} batches of a class`], DiscriminantAnalysis: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class", "20 right in the calibration, unknown in cross-validation"], SVMDA: [`class A, class B: ${UNSEEN} batches of a class`, "one of the training sets holds a single class"] },
   "24x3 filter instrument": { ColumnTransformer: ["whose derivative is 0"] },
   "24x4 filter instrument": { ColumnTransformer: ["whose derivative is 0"], modelContributions: ["Q is 0: the model has as many components"] },
   "24x5 filter instrument": { ColumnTransformer: ["a derivative in the second half"] },
@@ -2972,8 +2973,6 @@ const KINDLY = {
   "gaussian process model": "GaussianProcess regression",
   "gradient boosting classification": "GradientBoosting classification",
   "gradient boosting regressor": "GradientBoosting regression",
-  "svm classification": "SVMDA classification",
-  "svm classifier": "SVMDA classification",
   "autoencoder model": "Autoencoder decomposition",
   "regression with random forest": "RandomForest regression",
   "gaussian process": "GaussianProcess regression",
@@ -2990,11 +2989,11 @@ const kindFaults = (list, search = searchOf(list)) =>
 check(`... also as these methods are usually called, for ${Object.keys(KINDLY).length} searches`, kindFaults(JSON.parse(now.list)));
 /** A method that is here, with its kind: what is only there does not come before it. */
 const hereFaults = (search) =>
-  Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA", "svm regression": "SVR", "support vector regression": "SVR", "svm regressor": "LSSVM", "support vector regressor": "SVR", "one class svm": "OneClassSVM", "one class svm outliers": "OneClassSVM" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
+  Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA", "svm regression": "SVR", "support vector regression": "SVR", "svm regressor": "LSSVM", "support vector regressor": "SVR", "one class svm": "OneClassSVM", "one class svm outliers": "OneClassSVM", "svm classification": "SVMDA", "svm classifier": "SVMDA" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
 check("... but not before a method that is here and called so", hereFaults(searchOf(JSON.parse(now.list))));
 /** Where a method that is here answers too, it stands first, and the same kind of method in PATworks is named after it. */
 const besideFaults = (search) =>
-  Object.entries({ svm: ["LSSVM", "SVMDA"], "support vector machine": ["SVR", "SVMDA"] }).flatMap(([typed, [here, there]]) => (({ found, more }) => (found[0]?.n === here && more[0]?.n === there ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not ${here} and ${there}`]))(search(typed)));
+  Object.entries({ "nonlinear regression": ["SVR", "GaussianProcess"], boosting: ["SPORT", "GradientBoosting"] }).flatMap(([typed, [here, there]]) => (({ found, more }) => (found[0]?.n === here && more[0]?.n === there ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not ${here} and ${there}`]))(search(typed)));
 check("... and beside a method that is here the one that only PATworks has", besideFaults(searchOf(JSON.parse(now.list))));
 check("... but not to words that stand only in a note about it", ((all) => (all.more.length && all.close.length && !all.elsewhere ? [] : [`"random seed" gives ${JSON.stringify(all.more.map(({ n }) => n))}, elsewhere ${all.elsewhere}`]))(searchOf(JSON.parse(now.list))("random seed")));
 /** The search as it was: every word or nothing. */
@@ -3126,7 +3125,7 @@ const planted = {
   "a search on the folds on screen beside one on the joined folds (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "await search(rows, outer)", "await search(rows, folds)")),
   "one of many batches left out at a time inside nestedValidate": async () => onBatches("nestedValidate", "whole ? five(train.groups) : inner", "inner"),
   "a place of T² when only Q is above its limit": async () => explainedFaults(await entryFrom("modelContributions", 'if (alarm.includes("T²")) print', "print")),
-  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
+  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SVMDA", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
   "a score called useless where the folds are at fault": async () => onBatches("detectionPerformance", "else if (lacking.length) print", "else if (false) print"),
   "a kind that lies whole in one fold of single samples": async () => (await studyFaults(await entryFrom("detectionPerformance", "else if (lacking.length) print", "else if (false) print"))).faults.filter((fault) => fault.includes("in one fold: it prints not")),
   "an example of classes that nobody asks about one that is missing": async () => unseenFaults({ name: "another classifier", fields: { Needs: "classes" }, code: "await pw.crossValidate(template, cal, folds);" }),

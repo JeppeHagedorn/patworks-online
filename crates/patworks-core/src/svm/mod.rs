@@ -7,14 +7,16 @@
 //! | [`platt`]      | `+classification/+internal/svmBinaryFit.m`: Platt's SMO |
 //! | [`svr`]        | `+regression/SVR.m`, `+internal/svrDualFit.m`          |
 //! | [`one_class`]  | `+outliers/OneClassSVM.m`                              |
+//! | [`svmda`]      | `+classification/SVMDA.m`, `svcDualFit.m`, `plattSigmoidFit.m`, `plattProbability.m` and `pairwiseCoupling.m` of its `+internal` |
 //!
 //! The kernels are those of [`crate::regressors::kernel`]
 //! (`+internal/+kernel/kernelMatrix.m` and `medianScale.m`). No solver draws
-//! random numbers.
+//! random numbers; the inner folds of SVMDA's probabilities are drawn.
 
 pub mod one_class;
 pub mod platt;
 pub mod smo;
+pub mod svmda;
 pub mod svr;
 
 use crate::error::{Error, Result};
@@ -22,7 +24,8 @@ use crate::matrix::{dot, Mat};
 use crate::regressors::kernel::{kernel_matrix_svm, median_scale, KernelKind, KernelSpec};
 use crate::regressors::linalg::{column_means, column_scales, standardize};
 
-/// The options that SVR and OneClassSVM share, with PATworks' defaults.
+/// The options that the models share, with PATworks' defaults (SVMDA's kernel
+/// is linear).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MachineOptions {
     pub kernel: KernelKind,
@@ -126,11 +129,15 @@ impl Inputs {
         (inputs, z)
     }
 
-    /// `K(x, support) * coefficients + offset` for rows in the units of the
-    /// calibration, in blocks whose kernel values fit in the memory given
+    /// Rows in the units of the calibration as the kernel sees them.
+    fn seen(&self, x: &Mat) -> Mat {
+        standardize(x, &self.x_mean, &self.x_scale)
+    }
+
+    /// `K(z, support) * coefficients + offset` for rows [`seen`](Self::seen),
+    /// in blocks whose kernel values fit in the memory given
     /// (`kernelPredict.m`).
-    fn expand(&self, x: &Mat, support: &Mat, coefficients: &[f64], offset: f64) -> Vec<f64> {
-        let z = standardize(x, &self.x_mean, &self.x_scale);
+    fn expand(&self, z: &Mat, support: &Mat, coefficients: &[f64], offset: f64) -> Vec<f64> {
         let bytes = self.cache_size_mb * 1024.0 * 1024.0;
         let batch = (bytes / (8.0 * support.rows.max(1) as f64)).floor() as usize;
         let rows: Vec<usize> = (0..z.rows).collect();

@@ -21211,6 +21211,41 @@ const machineOptions = {
  */
 export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("epsilon", "nu")], boxConstraint: [1, number({ positive: true })], epsilon: [0.1, number({ nonNegative: true })], nu: [0.5, share], ...machineOptions });
 /**
+ * Support vector classification (patworks.classification.SVMDA), for a few
+ * classes that no straight line separates, or that differ where they meet: one
+ * machine for each pair of classes draws the boundary with the widest margin,
+ * from the samples next to it alone, and each machine has a vote. `kernel`
+ * ("linear"; "rbf" bends the boundary) and the other options as in svr();
+ * `boxConstraint` (1): the price of a sample on the wrong side of the margin,
+ * times `classWeights` (null: 1; "balanced": the inverse of the size of the
+ * class; or a number for each class, in sorted order); `type: "nu"` sets the
+ * share `nu` (0.5) of such samples instead. `probability: true` adds class
+ * probabilities, from inner folds drawn with `seed` (2300; other draws than
+ * MATLAB's). `solver`: "auto", "platt" or "wss2". A fitted one has
+ * diagnostics(dataset), with the votes and the margin of every pair.
+ */
+export const svmda = later(
+  svmPart,
+  "svmda()",
+  "SVMDA",
+  {
+    type: ["c", choice("c", "nu")], boxConstraint: [1, number({ positive: true })], nu: [0.5, share], ...machineOptions,
+    kernel: ["linear", machineOptions.kernel[1]], kernelScale: ["auto", (f, name, value) => kernelWidth(value, "patworks:classification:KernelScale")],
+    classWeights: [null, (f, name, value) => {
+      if (value === null || value === "balanced") return value;
+      if (!(Array.isArray(value) && value.every((v) => Number.isFinite(v) && v > 0))) throw regressorFailure("patworks:classification:ClassWeights", `${name} of ${f} must be null, "balanced" or a positive number for each class, in sorted order; got ${shown(value)}.`);
+      return Object.freeze(value.slice());
+    }],
+    probability: [false, yesNo], seed: [2300, (f, name, value) => wholeNumber(value, `${name} of ${f}`, 0, 4294967295)], solver: ["auto", choice("auto", "platt", "wss2")],
+  },
+  ({ classWeights, ...o }) => {
+    const weights = classWeights?.length ? classWeights : null; // ([]: PATworks' way to write none)
+    if (o.type === "nu" && weights) throw regressorFailure("patworks:classification:ClassWeights", 'classWeights of svmda() go with type "c": the type "nu" has no price for each class.');
+    if (o.type === "nu" && o.solver === "platt") throw regressorFailure("patworks:classification:Solver", 'type "nu" of svmda() needs solver "wss2" (or "auto").');
+    return { ...o, classWeights: weights };
+  },
+);
+/**
  * A boundary around the calibration spectra (patworks.outliers.OneClassSVM),
  * for normal samples that form no single cloud: predict() says for each sample
  * whether it is inside (1) or outside (-1), with a score that is above 0
