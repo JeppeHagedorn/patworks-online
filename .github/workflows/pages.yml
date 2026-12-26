@@ -202,6 +202,8 @@ jobs:
       # ---- explain
       # ---- impute
       # ---- svm
+      - name: The support vector machines against libsvm, their optimality conditions and PATworks' tests
+        run: node tools/check_svm.mjs
       # ---- projection
       # ---- maps
       # ---- multiway

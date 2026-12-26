@@ -4796,6 +4796,40 @@ then fits any response exactly. `node tools/check_envelope.mjs`.
 <!-- ---- explain -->
 <!-- ---- impute -->
 <!-- ---- svm -->
+### Support vector machines
+
+```js
+// SVR on six scores. epsilon: half the width of the tube, in standard deviations of the response.
+const fitted = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 6 }), pw.svr({ boxConstraint: 10, epsilon: 0.1 })).fit(cal);
+await fitted.predict(test);      // also in crossValidate, gridSearch, nestedValidate, permutationTest, splitConformal, recipe
+await fitted.diagnostics(test);  // predictions, residuals, metrics; supportIds, dualCoefficients, bias, epsilon, convergence
+fitted.details;                  // fittedKernelScale, supportIndices, coefficients, bias, fittedEpsilon, convergence; coef and intercept with kernel: "linear"
+pw.svr({ type: "nu", nu: 0.3 }); // the share of samples outside the tube sets its width
+```
+
+`regression.SVR` for one response: both types, the four kernels, PATworks'
+solver (`smoSolve`: second-order working sets of Fan, Chen and Lin 2005, no
+shrinking) with its start, order of steps and stopping rule. No random numbers.
+
+Evidence: the optimum of the dual problem is one number, and at a tolerance of
+10⁻¹⁰ it agrees with that of libsvm (scikit-learn,
+`tools/make_svm_reference.py`) to 2·10⁻¹⁴ of its size, on beer and on drawn
+data, for the epsilon and the nu form and three kernels. The predictions agree
+to 3·10⁻¹⁰; for that, libsvm's multipliers inside the box were solved for again
+in double precision, as it keeps its kernel in single. Every solution holds the
+optimality conditions; two samples are worked out by hand; PATworks' own tests
+hold where their data are formulas (the others draw them with a generator of
+MATLAB's, so the same properties are checked on data drawn here). With the
+sigmoid kernel the problem can have several optima: there the kernel's formula
+and the optimality conditions are checked, not libsvm's solution. Not compared
+with MATLAB.
+
+Differences from PATworks: one response, as a dataset has one. A fit whose
+kernel values overflow is refused (`patworks:regression:NumericalRange`), where
+PATworks can return a model of zeros that is marked as not converged.
+`warnings` says when the solver stopped early and when the tube holds every
+sample. `node tools/check_svm.mjs`.
+
 <!-- ---- projection -->
 <!-- ---- maps -->
 <!-- ---- multiway -->
@@ -9388,7 +9422,7 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression() and predictorEnvelope() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression(), predictorEnvelope() and svr() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions

@@ -5,6 +5,7 @@
 //! |----------------|--------------------------------------------------------|
 //! | [`smo`]        | `+internal/+kernel/smoSolve.m`: SMO with second-order working sets, for one or two equality constraints |
 //! | [`platt`]      | `+classification/+internal/svmBinaryFit.m`: Platt's SMO |
+//! | [`svr`]        | `+regression/SVR.m`, `+internal/svrDualFit.m`          |
 //!
 //! The kernels are those of [`crate::regressors::kernel`]
 //! (`+internal/+kernel/kernelMatrix.m` and `medianScale.m`). No solver draws
@@ -12,9 +13,164 @@
 
 pub mod platt;
 pub mod smo;
+pub mod svr;
 
+use crate::error::{Error, Result};
 use crate::matrix::{dot, Mat};
-use crate::regressors::kernel::{kernel_matrix_svm, KernelKind, KernelSpec};
+use crate::regressors::kernel::{kernel_matrix_svm, median_scale, KernelKind, KernelSpec};
+use crate::regressors::linalg::{column_means, column_scales, standardize};
+
+/// The options that SVR and OneClassSVM share, with PATworks' defaults.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachineOptions {
+    pub kernel: KernelKind,
+    /// `None` is "auto": the median distance between calibration rows / sqrt(2).
+    pub kernel_scale: Option<f64>,
+    pub degree: i32,
+    pub coef0: f64,
+    /// Autoscale the variables.
+    pub scale: bool,
+    pub tolerance: f64,
+    /// Pair updates at most.
+    pub max_iterations: usize,
+    /// Memory for kernel values, in MB.
+    pub cache_size_mb: f64,
+}
+
+impl Default for MachineOptions {
+    fn default() -> Self {
+        MachineOptions {
+            kernel: KernelKind::Rbf,
+            kernel_scale: None,
+            degree: 3,
+            coef0: 1.0,
+            scale: true,
+            tolerance: 1e-3,
+            max_iterations: 100_000,
+            cache_size_mb: 128.0,
+        }
+    }
+}
+
+impl MachineOptions {
+    /// `width`: the id for a wrong `kernel_scale`.
+    fn check(&self, width: &'static str) -> Result<()> {
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        if self.kernel_scale.is_some_and(|s| !positive(s)) {
+            return Err(Error::new(
+                width,
+                "KernelScale must be \"auto\" or a positive finite number.",
+            ));
+        }
+        if !self.coef0.is_finite() {
+            return Err(Error::new(
+                "MATLAB:validators:mustBeFinite",
+                "Coef0 must be finite.",
+            ));
+        }
+        for (name, good) in [
+            ("Degree", self.degree > 0),
+            ("Tolerance", positive(self.tolerance)),
+            ("MaxIterations", self.max_iterations > 0),
+            ("CacheSizeMB", positive(self.cache_size_mb)),
+        ] {
+            if !good {
+                return Err(Error::new(
+                    "MATLAB:validators:mustBePositive",
+                    format!("{name} must be a positive finite number."),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How a fit saw its calibration rows, to see new rows the same way.
+#[derive(Clone, Debug)]
+pub struct Inputs {
+    pub x_mean: Vec<f64>,
+    pub x_scale: Vec<f64>,
+    /// `None` for the linear kernel, which has no width.
+    pub kernel_scale: Option<f64>,
+    kernel: KernelSpec,
+    cache_size_mb: f64,
+}
+
+impl Inputs {
+    /// Learn from `x`; also the standardised rows.
+    fn learn(x: &Mat, options: &MachineOptions) -> (Inputs, Mat) {
+        let (x_mean, x_scale) = if options.scale {
+            let means = column_means(x);
+            let scales = column_scales(x, &means);
+            (means, scales)
+        } else {
+            (vec![0.0; x.cols], vec![1.0; x.cols])
+        };
+        let z = standardize(x, &x_mean, &x_scale);
+        let kernel_scale = (options.kernel != KernelKind::Linear)
+            .then(|| options.kernel_scale.unwrap_or_else(|| median_scale(&z)));
+        let inputs = Inputs {
+            x_mean,
+            x_scale,
+            kernel_scale,
+            kernel: KernelSpec {
+                kind: options.kernel,
+                scale: kernel_scale.unwrap_or(1.0),
+                degree: options.degree,
+                offset: options.coef0,
+            },
+            cache_size_mb: options.cache_size_mb,
+        };
+        (inputs, z)
+    }
+
+    /// `K(x, support) * coefficients + offset` for rows in the units of the
+    /// calibration, in blocks whose kernel values fit in the memory given
+    /// (`kernelPredict.m`).
+    fn expand(&self, x: &Mat, support: &Mat, coefficients: &[f64], offset: f64) -> Vec<f64> {
+        let z = standardize(x, &self.x_mean, &self.x_scale);
+        let bytes = self.cache_size_mb * 1024.0 * 1024.0;
+        let batch = (bytes / (8.0 * support.rows.max(1) as f64)).floor() as usize;
+        let rows: Vec<usize> = (0..z.rows).collect();
+        let mut out = Vec::with_capacity(z.rows);
+        for block in rows.chunks(batch.max(1)) {
+            let k = kernel_matrix_svm(&z.select_rows(block), support, &self.kernel);
+            out.extend((0..k.rows).map(|i| dot(k.row(i), coefficients) + offset));
+        }
+        out
+    }
+}
+
+/// How the solver ended (`Convergence`).
+#[derive(Clone, Debug)]
+pub struct Convergence {
+    pub converged: bool,
+    /// Largest violation of the optimality conditions.
+    pub kkt_residual: f64,
+    pub iterations: usize,
+    pub stop_reason: &'static str,
+    /// The dual objective, to be maximised.
+    pub dual_objective: f64,
+    pub support_vectors: usize,
+    /// Support vectors at the upper bound.
+    pub bounded: usize,
+    pub kernel_cache_bytes: usize,
+}
+
+impl Convergence {
+    fn of(solution: &smo::Solution, support_vectors: usize, bounded: usize) -> Convergence {
+        Convergence {
+            converged: solution.converged,
+            kkt_residual: solution.maximal_violation,
+            iterations: solution.iterations,
+            stop_reason: solution.stop_reason,
+            dual_objective: -solution.objective,
+            support_vectors,
+            bounded,
+            kernel_cache_bytes: solution.kernel_cache_bytes,
+        }
+    }
+}
 
 /// Kernel values `k(x, x)` of every row (`kernelDiagonal.m`).
 fn kernel_diagonal(x: &Mat, spec: &KernelSpec) -> Vec<f64> {

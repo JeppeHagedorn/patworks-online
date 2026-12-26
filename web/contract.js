@@ -368,6 +368,7 @@ export const MODELS = {
   // ---- explain
   // ---- impute
   // ---- svm
+  SVR: laterRegressor,
   // ---- projection
   // ---- maps
   // ---- multiway

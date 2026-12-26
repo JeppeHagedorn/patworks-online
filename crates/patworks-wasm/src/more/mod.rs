@@ -21,6 +21,7 @@ mod envelope;
 // ---- explain: partial dependence, accumulated local effects, permutation importance, Shapley values
 // ---- impute: PCAImputer and column steps
 // ---- svm: SVR, SVMDA, OneClassSVM
+mod svm;
 // ---- projection: orthomax, RotatedPCA, RotatedPredictor, SparsePCA, KernelPCA
 // ---- maps: TSNE, UMAP, trustworthiness
 // ---- multiway: PARAFAC, Tucker, NPLS, MLPCA

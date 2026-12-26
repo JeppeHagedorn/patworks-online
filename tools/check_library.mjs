@@ -2991,11 +2991,11 @@ const kindFaults = (list, search = searchOf(list)) =>
 check(`... also as these methods are usually called, for ${Object.keys(KINDLY).length} searches`, kindFaults(JSON.parse(now.list)));
 /** A method that is here, with its kind: what is only there does not come before it. */
 const hereFaults = (search) =>
-  Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
+  Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA", "svm regression": "SVR", "support vector regression": "SVR", "svm regressor": "LSSVM", "support vector regressor": "SVR" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
 check("... but not before a method that is here and called so", hereFaults(searchOf(JSON.parse(now.list))));
 /** Where a method that is here answers too, it stands first, and the same kind of method in PATworks is named after it. */
 const besideFaults = (search) =>
-  ["svm regression", "support vector regression", "svm regressor", "support vector regressor"].flatMap((typed) => (({ found, more }) => (found[0]?.n === "LSSVM" && more[0]?.n === "SVR" ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not LSSVM and SVR`]))(search(typed)));
+  Object.entries({ svm: ["LSSVM", "OneClassSVM"], "support vector machine": ["SVR", "SVMDA"] }).flatMap(([typed, [here, there]]) => (({ found, more }) => (found[0]?.n === here && more[0]?.n === there ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not ${here} and ${there}`]))(search(typed)));
 check("... and beside a method that is here the one that only PATworks has", besideFaults(searchOf(JSON.parse(now.list))));
 check("... but not to words that stand only in a note about it", ((all) => (all.more.length && all.close.length && !all.elsewhere ? [] : [`"random seed" gives ${JSON.stringify(all.more.map(({ n }) => n))}, elsewhere ${all.elsewhere}`]))(searchOf(JSON.parse(now.list))("random seed")));
 /** The search as it was: every word or nothing. */

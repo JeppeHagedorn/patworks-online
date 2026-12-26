@@ -14,10 +14,12 @@
 
 mod common;
 
-use common::{assert_close, flat, load, matrix, max_abs_diff};
+use common::{assert_close, flat, load, load_beer, matrix, max_abs_diff};
 use patworks_core::regressors::kernel::{kernel_matrix_svm, KernelKind, KernelSpec};
 use patworks_core::svm::platt::{self, PlattSettings};
 use patworks_core::svm::smo::{self, Formulation, Problem, SmoSettings, Solution};
+use patworks_core::svm::svr::{Svr, SvrOptions, Tube};
+use patworks_core::svm::MachineOptions;
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -355,4 +357,386 @@ fn a_kernel_beyond_numeric_range() {
     };
     let solution = solve_standard(&x, &y, &[1.0; 4], &settings);
     assert!(!solution.gradient.iter().all(|v| v.is_finite()) || !solution.converged);
+}
+
+/// The options of a case, with the names of the JavaScript API.
+fn machine(value: &Value) -> MachineOptions {
+    let defaults = MachineOptions::default();
+    MachineOptions {
+        kernel: value["kernel"]
+            .as_str()
+            .map_or(defaults.kernel, |k| KernelKind::parse(k, true).unwrap()),
+        kernel_scale: value["kernelScale"].as_f64(),
+        degree: value["degree"].as_i64().map_or(3, |d| d as i32),
+        coef0: value["coef0"].as_f64().unwrap_or(1.0),
+        scale: value["scale"].as_bool().unwrap_or(true),
+        tolerance: value["tolerance"].as_f64().unwrap_or(1e-10),
+        ..defaults
+    }
+}
+
+fn svr_options(value: &Value) -> SvrOptions {
+    SvrOptions {
+        tube: match value["type"].as_str() {
+            Some("nu") => Tube::Nu(value["nu"].as_f64().unwrap()),
+            _ => Tube::Epsilon(value["epsilon"].as_f64().unwrap_or(0.1)),
+        },
+        box_constraint: value["boxConstraint"].as_f64().unwrap_or(1.0),
+        machine: machine(value),
+    }
+}
+
+/// The multipliers of a model on every calibration row.
+fn every(n: usize, support: &[usize], coefficients: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; n];
+    for (i, b) in support.iter().zip(coefficients) {
+        out[*i] = *b;
+    }
+    out
+}
+
+/// SVR, in standard deviations of the response: no multipliers on both sides
+/// of a row, a sum of 0, a row inside the tube only at 0, on its edge between
+/// 0 and C, outside only at C.
+fn worst_of_the_tube(model: &Svr, x: &Mat, y: &[f64], options: &SvrOptions) -> f64 {
+    let c = options.box_constraint;
+    let epsilon = model.fitted_epsilon / model.y_scale;
+    let fitted = model.predict(x).unwrap();
+    let sum: f64 = model.coefficients.iter().sum();
+    let mut worst = sum.abs();
+    for i in 0..y.len() {
+        let (a, s) = (model.alpha[i], model.alpha_star[i]);
+        assert!((0.0..=c).contains(&a) && (0.0..=c).contains(&s));
+        let r = (y[i] - fitted[i]) / model.y_scale;
+        for (a, above) in [(a, r - epsilon), (s, -r - epsilon)] {
+            if a < c {
+                worst = worst.max(above);
+            }
+            if a > 0.0 {
+                worst = worst.max(-above);
+            }
+        }
+        if epsilon > 1e-6 {
+            assert!(a * s <= 1e-12, "row {i}: {a} {s}");
+        }
+    }
+    worst
+}
+
+fn check_svr(name: &str, x: &Mat, y: &[f64], new: &Mat, case: &Value) {
+    let options = svr_options(&case["options"]);
+    let model = Svr::fit(x, y, &options).unwrap();
+    let report = &model.convergence;
+    assert!(report.converged && report.kkt_residual < 1e-10, "{name}");
+    assert!(worst_of_the_tube(&model, x, y, &options) < 1e-9, "{name}");
+    let of = |key: &str| case[key].as_f64();
+    assert_eq!(
+        model.inputs.kernel_scale.is_some(),
+        of("kernelScale").is_some()
+    );
+    if let (Some(s), Some(expected)) = (model.inputs.kernel_scale, of("kernelScale")) {
+        assert!((s / expected - 1.0).abs() < 1e-12, "{name}: width");
+    }
+    let optimum = of("dualObjective").unwrap();
+    assert!(
+        (report.dual_objective / optimum - 1.0).abs() < OBJECTIVE,
+        "{name}"
+    );
+    let b = every(x.rows, &model.support, &model.coefficients);
+    let expected = flat(&case["coefficients"]);
+    assert_close(name, &b, &expected, 1e-7, 0.0);
+    assert_eq!(report.bounded as f64, of("bounded").unwrap(), "{name}");
+    assert_eq!(
+        report.support_vectors,
+        expected.iter().filter(|b| **b != 0.0).count()
+    );
+    assert!(
+        (model.bias - of("bias").unwrap()).abs() < DECISION,
+        "{name}"
+    );
+    assert!((model.fitted_epsilon - of("fittedEpsilon").unwrap()).abs() < DECISION);
+    let fitted = model.predict(x).unwrap();
+    assert_close(name, &fitted, &flat(&case["fitted"]), DECISION, 0.0);
+    let predicted = model.predict(new).unwrap();
+    assert_close(name, &predicted, &flat(&case["predictions"]), DECISION, 0.0);
+    if let Some((weight, intercept)) = &model.linear {
+        let norm = weight.iter().map(|w| w * w).sum::<f64>().sqrt();
+        assert!((norm - of("slopeNorm").unwrap()).abs() < DECISION * norm);
+        assert!((intercept - of("intercept").unwrap()).abs() < 1e-7);
+        for (i, value) in predicted.iter().enumerate() {
+            let line: f64 = new.row(i).iter().zip(weight).map(|(x, w)| x * w).sum();
+            assert!((line + intercept - value).abs() < 1e-9);
+        }
+    } else {
+        assert!(of("slopeNorm").is_none());
+    }
+}
+
+#[test]
+fn svr_against_libsvm() {
+    let reference = load("svm_reference.json");
+    let wave = &reference["wave"];
+    let (x, y, new) = (matrix(&wave["X"]), flat(&wave["y"]), matrix(&wave["Xnew"]));
+    for (k, case) in wave["cases"].as_array().unwrap().iter().enumerate() {
+        check_svr(&format!("wave {k}"), &x, &y, &new, case);
+    }
+    let beer = load_beer();
+    let (x, y, new) = (
+        matrix(&beer["calibration"]["X"]),
+        flat(&beer["calibration"]["y"]),
+        matrix(&beer["test"]["X"]),
+    );
+    let cases = reference["beer"]["regression"].as_array().unwrap();
+    for (k, case) in cases.iter().enumerate() {
+        check_svr(&format!("beer {k}"), &x, &y, &new, case);
+    }
+}
+
+/// Two rows, x = -1 and 1 with y = -1 and 1, linear kernel, not scaled. With
+/// the response in its standard deviation sqrt(2), z = -/+ 1/sqrt(2), and the
+/// dual is 2 t^2 - 2 t / sqrt(2) + 2 epsilon t for coefficients (-t, t), so
+/// t = (1/sqrt(2) - epsilon) / 2: the line passes epsilon inside both rows.
+#[test]
+fn svr_by_hand() {
+    let (x, y) = (Mat::new(2, 1, vec![-1.0, 1.0]).unwrap(), [-1.0, 1.0]);
+    let root = 2.0f64.sqrt();
+    let fit = |tube, box_constraint| {
+        let machine = MachineOptions {
+            kernel: KernelKind::Linear,
+            scale: false,
+            tolerance: 1e-12,
+            ..MachineOptions::default()
+        };
+        let options = SvrOptions {
+            tube,
+            box_constraint,
+            machine,
+        };
+        Svr::fit(&x, &y, &options).unwrap()
+    };
+    let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-12, "{a} {b}");
+    let t = |epsilon: f64| (1.0 / root - epsilon) / 2.0;
+
+    let model = fit(Tube::Epsilon(0.1), 1.0);
+    assert_close("t", &model.coefficients, &[-t(0.1), t(0.1)], 1e-12, 0.0);
+    let (slope, intercept) = model.linear.clone().unwrap();
+    close(slope[0], 1.0 - 0.1 * root);
+    close(intercept, 0.0);
+    close(model.fitted_epsilon, 0.1 * root);
+    let value = 2.0 * t(0.1) * t(0.1);
+    close(model.convergence.dual_objective, value);
+
+    // A penalty below t: both rows at the bound and outside the tube.
+    let model = fit(Tube::Epsilon(0.1), 0.2);
+    assert_close("C", &model.coefficients, &[-0.2, 0.2], 0.0, 0.0);
+    close(model.linear.unwrap().0[0], 0.4 * root);
+    assert_eq!(model.convergence.bounded, 2);
+
+    // A tube wider than the response: a flat line, and no support vectors.
+    let model = fit(Tube::Epsilon(1.0), 1.0);
+    assert!(model.support.is_empty());
+    assert_eq!(model.predict(&x).unwrap(), [0.0, 0.0]);
+
+    // nu = 0.2: both sums are C nu n / 2 = 0.2, so t = 0.2 and the tube is
+    // what the line leaves: 1/sqrt(2) - 0.4.
+    let model = fit(Tube::Nu(0.2), 1.0);
+    assert_close("nu", &model.coefficients, &[-0.2, 0.2], 1e-12, 0.0);
+    close(model.fitted_epsilon, (1.0 / root - 0.4) * root);
+}
+
+/// The nu-property (Schölkopf et al. 2000): at most a share nu of the rows is
+/// outside the tube, at least nu are support vectors.
+#[test]
+fn nu_svr_has_the_nu_property() {
+    let wave = &load("svm_reference.json")["wave"];
+    let (x, y) = (matrix(&wave["X"]), flat(&wave["y"]));
+    let n = y.len() as f64;
+    for nu in [0.1, 0.2, 0.35, 0.5, 0.8] {
+        let options = SvrOptions {
+            tube: Tube::Nu(nu),
+            machine: MachineOptions {
+                kernel_scale: Some(0.5),
+                scale: false,
+                tolerance: 1e-6,
+                ..MachineOptions::default()
+            },
+            ..SvrOptions::default()
+        };
+        let model = Svr::fit(&x, &y, &options).unwrap();
+        assert!(model.convergence.converged && model.fitted_epsilon > 0.0);
+        let outside = y
+            .iter()
+            .zip(model.predict(&x).unwrap())
+            .filter(|(y, f)| (*y - f).abs() > model.fitted_epsilon * (1.0 + 1e-3))
+            .count();
+        assert!(outside as f64 / n <= nu, "nu {nu}: {outside} outside");
+        assert!(model.support.len() as f64 / n >= nu, "nu {nu}");
+    }
+}
+
+/// The sigmoid kernel is no inner product, so its dual problem can have several
+/// optima and libsvm may end at another one: the conditions of one are checked.
+#[test]
+fn sigmoid_kernel_ends_where_the_conditions_hold() {
+    let wave = &load("svm_reference.json")["wave"];
+    let (x, y) = (matrix(&wave["X"]), flat(&wave["y"]));
+    for (scale, coef0) in [(None, 1.0), (None, 0.0), (Some(2.0), -0.5)] {
+        for tube in [Tube::Epsilon(0.1), Tube::Nu(0.4)] {
+            let options = SvrOptions {
+                tube,
+                box_constraint: 2.0,
+                machine: MachineOptions {
+                    kernel: KernelKind::Sigmoid,
+                    kernel_scale: scale,
+                    coef0,
+                    tolerance: 1e-9,
+                    ..MachineOptions::default()
+                },
+            };
+            let model = Svr::fit(&x, &y, &options).unwrap();
+            assert!(model.convergence.converged, "{scale:?} {coef0} {tube:?}");
+            assert!(worst_of_the_tube(&model, &x, &y, &options) < 1e-8);
+        }
+    }
+}
+
+#[test]
+fn svr_cases_of_patworks_tests() {
+    let fixture = load("svm_patworks.json");
+    let line = &fixture["line"];
+    let (x, y) = (matrix(&line["X"]), flat(&line["y"]));
+    let model = Svr::fit(&x, &y, &svr_options(&line["options"])).unwrap();
+    let expect = &line["expect"];
+    let of = |key: &str| expect[key].as_f64().unwrap();
+    let epsilon = model.fitted_epsilon;
+    assert!(model.convergence.converged);
+    assert!((epsilon / of("fittedEpsilon") - 1.0).abs() <= of("fittedEpsilonRelTol"));
+    let fitted = model.predict(&x).unwrap();
+    assert!(max_abs_diff(&fitted, &y) <= epsilon + of("residualTol"));
+    let (slope, intercept) = model.linear.clone().unwrap();
+    assert!((slope[0] - of("slope")).abs() <= 2.0 * epsilon);
+    assert!((intercept - of("intercept")).abs() <= 2.0 * epsilon);
+    let straight: Vec<f64> = x.data.iter().map(|x| x * slope[0] + intercept).collect();
+    assert_close("line", &fitted, &straight, of("linearTol"), 0.0);
+    // The flattest line that stays in the tube over [-1, 1]: 2 - epsilon.
+    assert!((slope[0] - (of("slope") - epsilon)).abs() < 1e-6);
+
+    let case = &fixture["constantChannels"];
+    let (x, y, new) = (matrix(&case["X"]), flat(&case["y"]), matrix(&case["Xnew"]));
+    let constant = flat(&case["constant"]);
+    let wider = |m: &Mat, move_by: f64| {
+        let row = |i: usize| {
+            let more = constant.iter().map(|v| v + move_by);
+            m.row(i).iter().copied().chain(more).collect::<Vec<f64>>()
+        };
+        let data: Vec<f64> = (0..m.rows).flat_map(row).collect();
+        Mat::new(m.rows, m.cols + constant.len(), data).unwrap()
+    };
+    let options = svr_options(&case["options"]);
+    let alone = Svr::fit(&x, &y, &options).unwrap();
+    let model = Svr::fit(&wider(&x, 0.0), &y, &options).unwrap();
+    assert!(model.inputs.x_scale[3..].iter().all(|s| *s == 1.0));
+    assert_close(
+        "constant channels",
+        &model
+            .predict(&wider(&new, case["moved"].as_f64().unwrap()))
+            .unwrap(),
+        &alone.predict(&new).unwrap(),
+        case["tol"].as_f64().unwrap(),
+        0.0,
+    );
+}
+
+/// The units of the spectra and of the response do not matter, a constant
+/// response is predicted as it is, and less memory gives the same model.
+#[test]
+fn svr_units_and_memory() {
+    let wave = &load("svm_reference.json")["wave"];
+    let (x, y) = (matrix(&wave["X"]), flat(&wave["y"]));
+    let options = SvrOptions {
+        machine: MachineOptions {
+            tolerance: 1e-10,
+            ..MachineOptions::default()
+        },
+        ..SvrOptions::default()
+    };
+    let fit = |x: &Mat, y: &[f64], options: &SvrOptions| Svr::fit(x, y, options).unwrap();
+    let base = fit(&x, &y, &options).predict(&x).unwrap();
+    let mut moved = x.clone();
+    moved.data.iter_mut().for_each(|v| *v = 1000.0 * *v + 5.0);
+    let scaled: Vec<f64> = y.iter().map(|v| -40.0 * v + 300.0).collect();
+    let back: Vec<f64> = fit(&moved, &scaled, &options)
+        .predict(&moved)
+        .unwrap()
+        .iter()
+        .map(|v| (v - 300.0) / -40.0)
+        .collect();
+    assert_close("units", &back, &base, 1e-8, 0.0);
+
+    let small = SvrOptions {
+        machine: MachineOptions {
+            cache_size_mb: 1e-3,
+            ..options.machine.clone()
+        },
+        ..options.clone()
+    };
+    let model = fit(&x, &y, &small);
+    assert_eq!(model.convergence.kernel_cache_bytes, 8 * 40 * 2);
+    assert_close("memory", &model.predict(&x).unwrap(), &base, 1e-8, 0.0);
+
+    let level = fit(&x, &[7.25; 40], &options);
+    assert!(level.support.is_empty());
+    assert_eq!(level.predict(&x).unwrap(), [7.25; 40]);
+}
+
+#[test]
+fn svr_refusals() {
+    let x = Mat::new(3, 1, vec![0.0, 1.0, 3.0]).unwrap();
+    let y = [1.0, 2.0, 2.5];
+    let id = |x: &Mat, y: &[f64], change: &dyn Fn(&mut SvrOptions)| {
+        let mut options = SvrOptions::default();
+        change(&mut options);
+        Svr::fit(x, y, &options).unwrap_err().id
+    };
+    let same = |_: &mut SvrOptions| {};
+    let positive = "MATLAB:validators:mustBePositive";
+    assert_eq!(id(&x, &y, &|o| o.box_constraint = 0.0), positive);
+    assert_eq!(id(&x, &y, &|o| o.tube = Tube::Epsilon(-0.1)), positive);
+    assert_eq!(id(&x, &y, &|o| o.tube = Tube::Nu(0.0)), positive);
+    assert_eq!(id(&x, &y, &|o| o.tube = Tube::Nu(1.5)), positive);
+    assert_eq!(id(&x, &y, &|o| o.machine.tolerance = 0.0), positive);
+    assert_eq!(id(&x, &y, &|o| o.machine.degree = 0), positive);
+    assert_eq!(
+        id(&x, &y, &|o| o.machine.kernel_scale = Some(-1.0)),
+        "patworks:regression:KernelScale"
+    );
+    assert_eq!(
+        id(&x.select_rows(&[0]), &y[..1], &same),
+        "patworks:regression:TooFewSamples"
+    );
+    assert_eq!(
+        id(&x, &[1.0, f64::NAN, 2.0], &same),
+        "MATLAB:validators:mustBeFinite"
+    );
+    assert_eq!(id(&x, &[], &same), "patworks:regression:ResponseSize");
+    let huge = Mat::new(3, 1, vec![1e200, -3e200, 2e200]).unwrap();
+    let linear = |o: &mut SvrOptions| {
+        o.machine.kernel = KernelKind::Linear;
+        o.machine.scale = false;
+    };
+    assert_eq!(id(&huge, &y, &linear), "patworks:regression:NumericalRange");
+    // Fitted on ordinary numbers, asked for a row far beyond them.
+    let mut options = SvrOptions::default();
+    options.machine.kernel = KernelKind::Polynomial;
+    let model = Svr::fit(&x, &y, &options).unwrap();
+    let far = Mat::new(1, 1, vec![1e200]).unwrap();
+    assert_eq!(
+        model.predict(&far).unwrap_err().id,
+        "patworks:regression:KernelRange"
+    );
+    let wide = Mat::new(1, 2, vec![1.0, 2.0]).unwrap();
+    assert_eq!(
+        model.predict(&wide).unwrap_err().id,
+        "patworks:estimator:FeatureMismatch"
+    );
 }

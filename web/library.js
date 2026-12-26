@@ -46,7 +46,7 @@ function near(a, b) {
 /** What the kind of a method is called too: "random forest classifier", "autoencoder model". */
 const KINDS = { regression: "regressor model", classification: "classifier model", outliers: "model", decomposition: "model", multiway: "model" };
 /** Other names of methods that only PATworks has: they count as its name. */
-const ALSO = { SVR: "svm support vector machine", SVMDA: "support vector machine", OneClassSVM: "support vector machine", MLP: "neural network deep learning", CNN1D: "neural network deep learning" };
+const ALSO = { SVMDA: "support vector machine", OneClassSVM: "support vector machine", MLP: "neural network deep learning", CNN1D: "neural network deep learning" };
 const FEW = 3; // with fewer entries that have every word, those that have some of them are given too
 const CLOSEST = 12; // how many of these
 /**

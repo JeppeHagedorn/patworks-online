@@ -21186,6 +21186,30 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- impute
 
 // ---- svm
+const svmPart = familyPart("Support vector machines", () => import("./svm.js"), () => ({ scoreResponse }));
+/** A share: above 0 and at most 1. */
+const share = (f, name, value) => {
+  if (!(typeof value === "number" && value > 0 && value <= 1)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be above 0 and at most 1; got ${shown(value)}.`);
+};
+/** The options that all the machines share. */
+const machineOptions = {
+  kernel: ["rbf", choice("linear", "rbf", "polynomial", "sigmoid")], kernelScale: ["auto", (f, name, value) => kernelWidth(value)], degree: [3, whole(1)], coef0: [1, number()],
+  scale: [true, yesNo], tolerance: [1e-3, number({ positive: true })], maxIterations: [100000, whole(1)], cacheSizeMB: [128, number({ positive: true })],
+};
+/**
+ * Support vector regression (patworks.regression.SVR), for a relation that
+ * bends or references of which a few are wrong: errors within a tube cost
+ * nothing, larger ones their distance from it, not its square. `epsilon`
+ * (0.1): half the width of the tube, in standard deviations of the response,
+ * or with `type: "nu"` the share `nu` (0.5) of samples that sets it;
+ * `boxConstraint` (1): the price of an error; `kernel` ("rbf", "linear",
+ * "polynomial", "sigmoid") with `kernelScale` ("auto": the median distance
+ * between samples / √2), `degree` (3) and `coef0` (1); `scale` (true).
+ * `tolerance` (1e-3), `maxIterations` (100000) and `cacheSizeMB` (128) are the
+ * solver's. For whole spectra put pca() scores in front. A fitted one
+ * has diagnostics(dataset) and, in `details`, the solution.
+ */
+export const svr = later(svmPart, "svr()", "SVR", { type: ["epsilon", choice("epsilon", "nu")], boxConstraint: [1, number({ positive: true })], epsilon: [0.1, number({ nonNegative: true })], nu: [0.5, share], ...machineOptions });
 
 // ---- projection
 

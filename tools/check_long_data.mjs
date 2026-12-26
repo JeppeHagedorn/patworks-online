@@ -222,6 +222,7 @@ const SHORT = {
   // ---- explain
   // ---- impute
   // ---- svm
+  "svm.js": { "shared(step)": "the options of a machine" },
   // ---- projection
   // ---- maps
   // ---- multiway
