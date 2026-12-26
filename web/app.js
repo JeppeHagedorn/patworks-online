@@ -6524,9 +6524,9 @@ async function openSpectra(file, sink = null, again = null) {
   }
   if (sink) return sink.open({ dataset, digest, name: file.name, fileName: file.name, plan: null, files: { [file.name]: text }, notes: note ? [note] : [] });
   await released();
-  const clash = await splitClash(dataset, answer.key ?? key, { text });
+  const clash = splitClash(dataset, answer.key ?? key, { text });
   if (clash) {
-    status.textContent = `${file.name} was not opened: ${clash}`;
+    status.textContent = `${file.name} was not opened: ${await clash()}`;
     return;
   }
   answer.keep?.();
@@ -6925,8 +6925,8 @@ async function openSpectraSet(list, kinds, heads = new Map(), sink = null, again
     return sink.open({ dataset, digest, name: what, fileName: null, plan, files: Object.fromEntries([...read].map(([name, entry]) => [name, entry.value])), notes });
   }
   await released();
-  const clash = await splitClash(dataset, answer.key ?? key, { text: files[plan.table], table: true });
-  if (clash) return refuseSet(clash);
+  const clash = splitClash(dataset, answer.key ?? key, { text: files[plan.table], table: true });
+  if (clash) return refuseSet(await clash());
   answer.keep?.();
   for (const [name, entry] of read) attachedFiles.set(name, entry.value);
   const notes = windows1252.length ? [windows1252Note(windows1252)] : [];
@@ -7349,10 +7349,10 @@ async function readWith(keys, side) {
   const names = await import("./columns-card.js").then(({ columnsOfStudy }) => keys.map((key) => columnsOfStudy(key, side.text, side.table))).catch(() => [""]);
   return [...new Set(names)].sort().map((name) => `with ${name || "other columns"}`).join(", and ");
 }
-/** Why a file read so cannot be opened, or "". */
-async function splitClash(dataset, key, side) {
+/** Can a file read so not be opened: null, or a function that says why. (At once: after a press, a file that opens goes before a split that waits too.) */
+function splitClash(dataset, key, side) {
   const held = heldSplit({ study: studyFromDataset(dataset), dataset, info: { key } });
-  return held?.clash ? `different test samples of this file are hidden ${await readWith(held.by, side)}, and no one split hides them all. With those columns, lock and show the test results first. Nothing changed.` : "";
+  return held?.clash ? async () => `different test samples of this file are hidden ${await readWith(held.by, side)}, and no one split hides them all. With those columns, lock and show the test results first. Nothing changed.` : null;
 }
 const openedSplit = () => (info().split?.held ? " A split chosen in this page for this file hides its test results with other columns, so it is in use here too." : "");
 /** Why the split in use cannot be given up: for another one, or for the file's roles (`restoring`). `by`: as heldSplit() gives them. */
