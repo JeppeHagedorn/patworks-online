@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { ROWS, STUDIES } from "../web/example-studies.js";
 import { atStart, laterParts, saidBy, without } from "./later_parts.mjs";
+import { matFile } from "./mat_writer.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const upstream = JSON.parse(readFileSync(`${root}tools/fixtures/example_studies_patworks.json`, "utf8"));
@@ -89,21 +90,43 @@ console.log("\nFrom a file of your own\n");
 {
   const sha256 = (data) => createHash("sha256").update(data).digest("hex");
   const madeUp = () => new Uint8Array(readFileSync(`${root}tools/fixtures/mat/made_up_tablets_v7.mat`));
-  /** `run` with the made-up file in the place of a study's in the catalogue. */
-  const inPlaceOf = async (name, run) => {
+  /** `run` with a made-up file in the place of a study's in the catalogue. */
+  const inPlaceOf = async (name, bytes, run) => {
     const before = STUDIES[name].sha256;
-    STUDIES[name].sha256 = sha256(madeUp());
+    STUDIES[name].sha256 = sha256(bytes);
     try {
       return await run();
     } finally {
       STUDIES[name].sha256 = before;
     }
   };
+  /** A dataset in plain lists, and what its source says of the file. */
+  const plain = (d) => ({
+    name: d.name,
+    shape: [d.rows, d.cols],
+    axis: [...d.axis],
+    labels: [d.axisName, d.axisUnit, d.responseName, d.responseUnit],
+    X: [...d.X],
+    y: [...d.y].map((value) => (Number.isNaN(value) ? "NaN" : value)),
+    roles: d.roles,
+    ids: d.ids,
+    sourceRows: d.sourceRows,
+    groups: d.groups && [d.groupName, ...d.groups],
+    classes: d.classes,
+    columns: Object.fromEntries(d.samples.columns.map((column) => [column.name, [column.type, column.unit, ...column.values]])),
+    known: ["file", "sha256", "credit", "citation", "sourceURL", "terms", "description", "signalLabel"].map((key) => d.source[key]),
+  });
+  const known = (name, bytes, signal) => [`${name}.mat`, sha256(bytes), ...["credit", "citation", "sourceURL", "terms", "what"].map((key) => STUDIES[name][key]), signal];
+  const compare = (what, d, want) => {
+    const here = plain(d);
+    for (const key of Object.keys(want)) check(`${what}, by load.m: ${key}`, JSON.stringify(here[key]) === JSON.stringify(want[key]) ? "" : JSON.stringify(here[key]));
+    check(`${what}: the split, and what to beware of, are in its source`, typeof d.source.split === "string" && d.source.notes?.length === 3 ? "" : JSON.stringify(d.source));
+  };
   asked = 0;
-  await inPlaceOf("tablets", async () => {
+  await inPlaceOf("tablets", madeUp(), async () => {
     const d = await pw.datasets.load("Tablets", { file: { name: "tablets.mat", bytes: madeUp() }, ...disk });
     // By load.m, lines 73 to 96: five blocks under each other, the standards being rows 2 and 4 of the calibration.
-    const want = {
+    compare("tablets", d, {
       name: "tablets",
       shape: [14, 3],
       axis: [600, 602, 604],
@@ -121,29 +144,13 @@ console.log("\nFrom a file of your own\n");
         Weight: ["number", "mg", 301, 302, 303, 304, 401, 402, 403, 401, 402, 403, 302, 304, 302, 304],
         Hardness: ["number", "kp", 1, 2, 3, 4, 11, 12, 13, 11, 12, 13, 2, 4, 2, 4],
       },
-      known: ["tablets.mat", sha256(madeUp()), STUDIES.tablets.credit, STUDIES.tablets.citation, STUDIES.tablets.sourceURL, STUDIES.tablets.terms, STUDIES.tablets.what, "Absorbance", 0.5, 150],
-    };
-    const { source: s } = d;
-    const here = {
-      name: d.name,
-      shape: [d.rows, d.cols],
-      axis: [...d.axis],
-      labels: [d.axisName, d.axisUnit, d.responseName, d.responseUnit],
-      X: [...d.X],
-      y: [...d.y],
-      roles: d.roles,
-      ids: d.ids,
-      sourceRows: d.sourceRows,
-      groups: d.groups,
-      classes: d.classes,
-      columns: Object.fromEntries(d.samples.columns.map((column) => [column.name, [column.type, column.unit, ...column.values]])),
-      known: [s.file, s.sha256, s.credit, s.citation, s.sourceURL, s.terms, s.description, s.signalLabel, s.referenceUncertainty, s.nominalAssay],
-    };
-    for (const key of Object.keys(want)) check(`tablets, by load.m: ${key}`, JSON.stringify(here[key]) === JSON.stringify(want[key]) ? "" : JSON.stringify(here[key]));
-    check("the split, and what to beware of, are in its source", [typeof s.split === "string" ? "" : "no split", s.notes?.length === 3 && s.notes[0].includes('withGroups("SampleID")') ? "" : `notes: ${s.notes}`]);
+      known: known("tablets", madeUp(), "Absorbance"),
+    });
+    check("tablets: the uncertainty of the reference values, and the assay aimed at", d.source.referenceUncertainty === 0.5 && d.source.nominalAssay === 150 ? "" : JSON.stringify(d.source));
     check("one role at a time, and one instrument, as the texts say", [
       d.role("test").where("Instrument", 2).ids.join() === "Test_1#2,Test_2#2,Test_3#2" ? "" : "role() and where()",
       d.withGroups("SampleID").groupNames().length === 7 ? "" : "withGroups()",
+      d.source.notes[0].includes('withGroups("SampleID")') ? "" : "no note about it",
       pw.datasets.fromCSV(pw.datasets.toCSV(d.role("calibration"))).rows === 4 ? "" : "a role as CSV",
       (await refusal(() => pw.datasets.fromCSV(pw.datasets.toCSV(d)))).code === "UNKNOWN_ROLE" ? "" : "transfer is read from a CSV file: a note says it is not",
     ]);
@@ -153,6 +160,68 @@ console.log("\nFrom a file of your own\n");
     bytes.fill(0);
     check("the bytes alone will do, and changing them after the call changes nothing", JSON.stringify(await waiting) === text ? "" : "it does");
   });
+  // The other studies: files with a few made-up numbers and the fields of PATworks' (their texts in cells; strings are tried with the tablets).
+  const list = (...cells) => ({ cells, shape: [cells.length, 1] });
+  const barley = {
+    X: [[1, 2], [3, 4], [5, 6]], y: [10, 11, 12], XUnassayed: [[7, 8], [9, 10]], XAxis: [[1100, 1102]], XAxisUnits: "nm", ResponseNames: "protein", ResponseUnits: "%",
+    SampleIDs: list("01-G (P )", "02-F (  )", "01-G (P )"), GrowthLocation: list("Greenhouse", "Field", "Greenhouse"), OriginalRows: [1, 2, 3],
+  };
+  const opened = (name, study) => {
+    const bytes = matFile({ study });
+    return inPlaceOf(name, bytes, async () => [await pw.datasets.load(name, { file: bytes, ...disk }), bytes]);
+  };
+  {
+    // By load.m, lines 107 to 116: the rows with a reference value, then those without; no place of growth is known of these.
+    const [d, bytes] = await opened("barley", barley);
+    const want = {
+      name: "barley",
+      shape: [5, 2],
+      axis: [1100, 1102],
+      labels: ["Wavelength", "nm", "protein", "%"],
+      X: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+      y: [10, 11, 12, "NaN", "NaN"],
+      roles: ["calibration", "calibration", "calibration", "unassayed", "unassayed"],
+      ids: ["01-G (P )#1", "02-F (  )", "01-G (P )#2", "U1", "U2"],
+      sourceRows: [0, 1, 2, 0, 1],
+      groups: null,
+      classes: null,
+      columns: { SampleID: ["text", "", "01-G (P )", "02-F (  )", "01-G (P )", "U1", "U2"], GrowthLocation: ["text", "", "Greenhouse", "Field", "Greenhouse", null, null] },
+      known: known("barley", bytes, "Absorbance"),
+    };
+    compare("barley", d, want);
+    check("barley: a role and a place, whole samples as groups, as its notes say", [
+      d.role("calibration").where("GrowthLocation", "Greenhouse").rows === 2 ? "" : "role() and where()",
+      d.role("calibration").withGroups("SampleID").groupNames().length === 2 ? "" : "withGroups()",
+      (await refusal(() => pw.datasets.fromCSV(pw.datasets.toCSV(d)))).code === "UNKNOWN_ROLE" ? "" : "unassayed is read from a CSV file: a note says it is not",
+    ]);
+    const { GrowthLocation: _, ...straw } = barley;
+    const [s, its] = await opened("straw", { ...straw, ResponseNames: "sugar_release", ResponseUnits: "g/g" });
+    compare("straw", s, { ...want, name: "straw", labels: ["Wavelength", "nm", "sugar_release", "g/g"], columns: { SampleID: want.columns.SampleID }, known: known("straw", its, "Absorbance") });
+  }
+  {
+    // By load.m, lines 117 to 126 and 152 to 167: rows 1 and 4 are one spectrum, in two sets, and rows 2 and 6 another.
+    const [one, two] = [[1, 2, 3], [4, 5, 6]];
+    const [d, bytes] = await opened("glucose", {
+      X: [one, two, [7, 8, 9], one, [1, 1, 1], two], y: [1, 5, 2, 4, 9, 5], XAxis: [[357, 358, 359]], XAxisUnits: "cm^-1", ResponseNames: "glucose", ResponseUnits: "g/L",
+      BatchID: [2, 3, 1, 1, 4, 3], SampleIDs: list("bio8001_20190227-1", "Bio8125 ny_20200111-1", "bio8001_20190228-2", "bio8001_20190227-1", "BIO9_1", "Bio8125 ny_20200111-1"), OriginalRows: [1, 2, 3, 4, 5, 6],
+    });
+    compare("glucose", d, {
+      name: "glucose",
+      shape: [4, 3],
+      axis: [357, 358, 359],
+      labels: ["Wavenumber", "cm^-1", "glucose", "g/L"],
+      X: [...one, ...two, 7, 8, 9, 1, 1, 1],
+      y: [2.5, 5, 2, 9],
+      roles: Array(4).fill("calibration"),
+      ids: ["bio8001_20190227-1", "Bio8125 ny_20200111-1", "bio8001_20190228-2", "BIO9_1"],
+      sourceRows: [0, 1, 2, 4],
+      groups: ["Batch", "bio8001", "bio8125", "bio8001", "bio9"],
+      classes: null,
+      columns: { SampleID: ["text", "", "bio8001_20190227-1", "Bio8125 ny_20200111-1", "bio8001_20190228-2", "BIO9_1"], Set: ["number", "", 2, 3, 1, 4], NumReferences: ["number", "", 2, 2, 1, 1] },
+      known: known("glucose", bytes, "Raman intensity"),
+    });
+    check("glucose: both reference values of each mean, their rows in the file and their sets", JSON.stringify(d.source.averagedReferences) === JSON.stringify([{ id: "bio8001_20190227-1", rows: [1, 4], references: [1, 4], sets: [2, 1] }, { id: "Bio8125 ny_20200111-1", rows: [2, 6], references: [5, 5], sets: [3, 3] }]) ? "" : JSON.stringify(d.source.averagedReferences));
+  }
   check("nothing is fetched for it", asked ? `${asked} files` : "");
 
   const page = new TextEncoder().encode("\n\n<!DOCTYPE html>\n<html lang=\"en\">");
@@ -167,7 +236,7 @@ console.log("\nFrom a file of your own\n");
     ["an empty name", "tablets", { name: "", bytes: madeUp() }, "INVALID_OPTION", "non-empty"],
     ["the study of this page", "beer", madeUp(), "STUDY_FILE", "is on this page"],
     ["one that is no table", "dorrit", madeUp(), "MULTIWAY", "three dimensions"],
-    ["one that load() does not open from a file", "barley", madeUp(), "STUDY_FILE", 'readMAT(files["barley.mat"])'],
+    ["one that load() does not open from a file", "iris", madeUp(), "STUDY_FILE", 'readMAT(files["iris.mat"])'],
     ["one of CSV files", "coffee", madeUp(), "STUDY_FILE", 'fromCSV(files["coffee_spectra.csv"])'],
     ["a name of no study", "unknown", madeUp(), "UNKNOWN_STUDY", "no study called"],
   ]) {
@@ -176,7 +245,7 @@ console.log("\nFrom a file of your own\n");
   }
   const { details } = await refusal(() => pw.datasets.load("tablets", { file: { name: "mine.mat", bytes: madeUp() } }));
   check("the details of such a refusal: the file it should be, and the one it is", details.study === "tablets" && details.file === "tablets.mat" && details.sha256 === upstream.studies.tablets.sha256 && details.folder === upstream.studies.tablets.folder && details.given.file === "mine.mat" && details.given.bytes === madeUp().length && details.given.sha256 === sha256(madeUp()) ? "" : JSON.stringify(details));
-  const other = await inPlaceOf("barley", () => refusal(() => pw.datasets.load("tablets", { file: { name: "a.mat", bytes: madeUp() } })));
+  const other = await inPlaceOf("barley", madeUp(), () => refusal(() => pw.datasets.load("tablets", { file: { name: "a.mat", bytes: madeUp() } })));
   check("the file of another study is named as that", other.code === "STUDY_FILE" && other.message.startsWith("a.mat holds the barley study; the tablets study is in tablets.mat.") ? "" : other.message);
   const { crypto: here } = globalThis;
   Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true });

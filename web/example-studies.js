@@ -145,6 +145,23 @@ function stacked(blocks) {
 /** Column k of a matrix of readMAT(), at all its rows or at some (from 0). */
 const columnOf = ({ data, shape: [rows, cols] }, k, at = Array.from({ length: rows }, (_, i) => i)) => at.map((i) => data[i * cols + k]);
 
+/** The texts of a string array of MATLAB or of a cell. */
+const textsOf = ({ data, cells }) => data ?? cells;
+
+/** The axis of a study, and its name by the unit, as in load.m. */
+const axisOf = ({ XAxis, XAxisUnits: unit }) => ({ axis: XAxis.data, axisName: /cm/i.test(unit) && /-1|⁻¹/.test(unit) ? "Wavenumber" : "Wavelength", axisUnit: unit });
+
+/** Barley and straw: the rows with a reference value, and under them those without one. */
+function assayedOrNot(study) {
+  const without = study.XUnassayed.shape[0];
+  const { names, ...rows } = stacked([
+    { X: study.X, y: study.y.data, ids: textsOf(study.SampleIDs), role: "calibration" },
+    { X: study.XUnassayed, y: Array(without).fill(NaN), ids: Array.from({ length: without }, (_, i) => `U${i + 1}`), role: "unassayed" },
+  ]);
+  return { ...rows, ...axisOf(study), responseName: study.ResponseNames, responseUnit: study.ResponseUnits, samples: [{ name: "SampleID", values: names }] };
+}
+const WITHOUT_REFERENCE = 'The rows without a reference value have the role "unassayed" and NaN as their response: a calibration takes data.role("calibration").';
+
 /**
  * The studies as datasets: from the variable `study` of their file, as
  * readMAT() gives it, the fields of the Dataset, in the order of rows and with
@@ -152,10 +169,73 @@ const columnOf = ({ data, shape: [rows, cols] }, k, at = Array.from({ length: ro
  * study beside its file.
  */
 export const ROWS = {
+  barley(study) {
+    const { samples, ...fields } = assayedOrNot(study);
+    const where = textsOf(study.GrowthLocation);
+    return {
+      ...fields,
+      samples: [...samples, { name: "GrowthLocation", values: fields.ids.map((_, i) => where[i] ?? null) }],
+      source: {
+        split: "calibration: 308 spectra with their protein; unassayed: 80 others, without",
+        signalLabel: "Absorbance",
+        notes: [
+          WITHOUT_REFERENCE,
+          '10 samples were measured twice, which gives two rows with one SampleID: validate by sample, with withGroups("SampleID").',
+          'Only scripts know the role "unassayed": a CSV file and the page have calibration and test.',
+        ],
+      },
+    };
+  },
+  glucose(study, Dataset) {
+    const [file, set] = [textsOf(study.SampleIDs), study.BatchID.data];
+    const { names, ...rows } = stacked([{ X: study.X, y: study.y.data, ids: file, role: "calibration" }]);
+    // Each spectrum once: the file has 58 of them twice, bit for bit the same, and most of those with two reference values.
+    const once = new Dataset({
+      ...rows,
+      ...axisOf(study),
+      responseName: study.ResponseNames,
+      responseUnit: study.ResponseUnits,
+      groups: file.map((id) => id.replace(/^([A-Za-z]+\d+).*$/, "$1").toLowerCase()),
+      groupName: "Batch",
+      samples: [{ name: "SampleID", values: names }, { name: "Set", values: set }],
+    }).average();
+    const entries = (name) => once.samples.column(name).values;
+    const places = new Map(once.ids.map((id) => [id, []]));
+    file.forEach((id, row) => places.get(id).push(row));
+    return {
+      ...once,
+      samples: [{ name: "SampleID", values: entries("SampleID") }, { name: "Set", values: entries("Set") }, { name: "NumReferences", values: entries("NumReplicates") }],
+      source: {
+        split: "none in the file: hold whole batches out, such as those of the sets 4 and 5, which share none with the others",
+        signalLabel: "Raman intensity",
+        // (`rows` count from 1, as MATLAB counts those of the file.)
+        averagedReferences: [...places].filter(([, at]) => at.length > 1).map(([id, at]) => ({ id, rows: at.map((row) => row + 1), references: at.map((row) => study.y.data[row]), sets: at.map((row) => set[row]) })),
+        notes: [
+          'A bioreactor was measured day after day, so the groups are the batches: validate with { method: "groups" }. The column Set is no batch: the sets 1 and 2 hold spectra of the same batches, and leaving one of them out tests on batches that the model has seen.',
+          "The file has 58 spectra twice, 54 of them with two different reference values. Each is here once, with the mean of its two; NumReferences is then 2, and averagedReferences has both.",
+          "A spectrum that the file has in two sets is in the lower one here.",
+        ],
+      },
+    };
+  },
+  straw(study) {
+    return {
+      ...assayedOrNot(study),
+      source: {
+        split: "calibration: 909 spectra with their sugar release; unassayed: 203 others, without",
+        signalLabel: "Absorbance",
+        notes: [
+          WITHOUT_REFERENCE,
+          '3 samples have two rows with one SampleID: validate by sample, with withGroups("SampleID").',
+          'Only scripts know the role "unassayed": a CSV file and the page have calibration and test.',
+        ],
+      },
+    };
+  },
   tablets(study) {
     const { TransferStandards: pairs } = study;
     const standards = Array.from(pairs.CalibrationRowsInX.data, (row) => row - 1);
-    const [ids, testIds] = [study.SampleIDs.data, study.TestSampleIDs.data];
+    const [ids, testIds] = [study.SampleIDs, study.TestSampleIDs].map(textsOf);
     const pairIds = standards.map((row) => ids[row]);
     const blocks = [
       { X: study.X, y: study.y.data, ids, role: "calibration", instrument: 1 },
@@ -172,9 +252,7 @@ export const ROWS = {
     };
     return {
       ...rows,
-      axis: Float64Array.from(study.XAxis.data),
-      axisName: "Wavelength",
-      axisUnit: study.XAxisUnits,
+      ...axisOf(study),
       responseName: "API",
       responseUnit: "mg",
       samples: [
@@ -254,7 +332,7 @@ export function functions({ Dataset, PatworksError, isPlainObject, sha256Hex, vi
       if (/^\s*<(!doctype|html)/i.test(new TextDecoder().decode(held.subarray(0, 200)))) refuse(`${it} is a web page and not ${file} itself. On the page of the file at GitHub, take "Download raw file".`);
       refuse(`${it} is not PATworks' ${file}: it has ${held.length} bytes and the SHA-256 ${hash.slice(0, 12)}..., that file has ${bytes} and ${sha256.slice(0, 12)}... What is known of the study here holds for that file alone, which is in the folder ${folder} of PATworks' repository. ${READ_AS_IT_IS}`);
     }
-    const { source, ...fields } = ROWS[name]((await variablesOf(it, held)).study);
+    const { source, ...fields } = ROWS[name]((await variablesOf(it, held)).study, Dataset);
     const { credit, citation, sourceURL, terms } = study;
     return new Dataset({ name, ...fields, source: { file, sha256, credit, citation, sourceURL, terms, description: what, ...source } });
   }

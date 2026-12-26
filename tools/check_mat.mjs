@@ -22,11 +22,11 @@
 // Exits non-zero on any failure. No WebAssembly is needed.
 
 import { readFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { MAT_LIMITS } from "../web/mat.js";
 import { atStart, saidBy, without } from "./later_parts.mjs";
+import { CELL, CHAR, DOUBLE, STRUCT, UINT8, ascii, doubles, element, header, join, matrix, packed, raw } from "./mat_writer.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = `${root}tools/fixtures/mat/`;
@@ -185,27 +185,7 @@ for (const name of Object.keys(manifest.files)) {
 // ------------------------------------------------ 4. harm, and the limits
 
 console.log("\n4. Files made to do harm, and the limits\n");
-const join = (...parts) => {
-  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
-  let at = 0;
-  for (const part of parts) {
-    out.set(part, at);
-    at += part.length;
-  }
-  return out;
-};
-const raw = (array) => new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
-const ascii = (text) => new TextEncoder().encode(text);
-const element = (type, bytes) => join(raw(new Uint32Array([type, bytes.length])), bytes, new Uint8Array(-bytes.length & 7));
-const matrix = (kind, dims, name, ...parts) => element(14, join(element(6, raw(new Uint32Array([kind, 0]))), element(5, raw(new Int32Array(dims))), element(1, ascii(name)), ...parts));
-const packed = (bytes) => {
-  const small = new Uint8Array(deflateSync(bytes, { level: 9 }));
-  return join(raw(new Uint32Array([15, small.length])), small);
-};
-const header = (text = "MATLAB 5.0 MAT-file, made by tools/check_mat.mjs", offset = 0n, end = [0, 1, 73, 77]) => join(ascii(text.padEnd(116)), raw(new BigUint64Array([offset])), new Uint8Array(end));
 const file = (...variables) => join(header(), ...variables);
-const doubles = (values) => element(9, raw(new Float64Array(values)));
-const [CELL, STRUCT, CHAR, DOUBLE, UINT8] = [1, 2, 4, 6, 9];
 const one = matrix(DOUBLE, [1, 1], "x", doubles([1]));
 const EMPTY = element(14, new Uint8Array(0));
 const nested = (depth) => (depth ? matrix(CELL, [1, 1], "", nested(depth - 1)) : matrix(DOUBLE, [1, 1], "", doubles([7])));

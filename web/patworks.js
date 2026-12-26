@@ -985,9 +985,9 @@ const exampleStudies = laterPart("The file for example studies and MAT files", (
 
 export const datasets = {
   /**
-   * The study on this page: "beer", in any case. The tablets open from your
-   * own copy of PATworks' file: load("tablets", { file }), its bytes or
-   * { name, bytes } (STUDY_FILE for another file). For the other studies the
+   * The study on this page: "beer", in any case. "tablets", "barley", "straw"
+   * and "glucose" open from your own copy of PATworks' file: load("tablets",
+   * { file }), its bytes or { name, bytes } (STUDY_FILE for another file). For the other studies the
    * refusal says why they are not here and which files they are
    * (STUDY_NOT_HOSTED, MULTIWAY; also in `details`): see example-studies.js.
    */

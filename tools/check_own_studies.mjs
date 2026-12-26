@@ -5,10 +5,11 @@
 //   - pw.datasets.readMAT() gives every array and text in them as SciPy reads
 //     it, and every string as it was looked up in Python
 //     (tools/make_own_studies_reference.py, from the same copy);
-//   - pw.datasets.load("tablets", { file }) gives the rows, roles, columns and
-//     axis that the same script works out from PATworks' load.m, and what its
-//     tests say of them (SpectralDataTest.m, AxisAndBugFixesTest.m,
-//     PublicStudiesTest.m); a file of another study is refused by its name.
+//   - pw.datasets.load(name, { file }) of the tablets, barley, straw and glucose
+//     gives the rows, roles, columns and axis that the same script works out
+//     from PATworks' load.m, and what its tests say of them
+//     (SpectralDataTest.m, AxisAndBugFixesTest.m, PublicStudiesTest.m); a file
+//     of another study is refused by its name.
 // Four of these files were written by MATLAB (barley, glucose, straw, tablets).
 // Only names and "ok" are printed, never a value.
 //
@@ -87,8 +88,10 @@ const parts = (d, texts, numbers, labels, info) => ({
   Role: known(d.roles),
   ...Object.fromEntries([...texts, ...numbers].map((name) => [name, known(d.column(name).values)])),
   labels: known(labels),
-  Info: known(Float64Array.from(info)),
+  ...(info ? { Info: known(Float64Array.from(info)) } : {}),
 });
+const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+const range = (first, step, length) => Float64Array.from({ length }, (_, k) => first + step * k);
 const differing = (here, want) => [...new Set([...Object.keys(here), ...Object.keys(want)])].filter((key) => JSON.stringify(here[key]) !== JSON.stringify(want[key])).map((key) => `${key} differs`);
 {
   const d = await own("tablets");
@@ -97,17 +100,57 @@ const differing = (here, want) => [...new Set([...Object.keys(here), ...Object.k
   const [cal, test, transfer] = ["calibration", "test", "transfer"].map((role) => d.role(role));
   const [first, second] = [1, 2].map((instrument) => test.where("Instrument", instrument));
   const pairs = transfer.where("Instrument", 1);
-  const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
   const sampleIds = (rows) => rows.column("SampleID").values;
   check("tablets: what PATworks' tests say", [
     d.rows === 195 + 2 * 460 + 2 * 40 && cal.rows === 195 && second.rows === 460 && transfer.rows === 80 ? "" : "the numbers of rows",
-    same(d.axis, Float64Array.from({ length: 650 }, (_, k) => 600 + 2 * k)) ? "" : "the axis is not 600:2:1898",
+    same(d.axis, range(600, 2, 650)) ? "" : "the axis is not 600:2:1898",
     d.source.referenceUncertainty === 1.3 && d.source.signalLabel === "Absorbance" ? "" : "Info",
     same(sampleIds(first), sampleIds(second)) ? "" : "the test tablets of the two instruments",
     same(pairs.X, cal.X.subarray(155 * 650)) && same(sampleIds(pairs), sampleIds(cal).slice(155)) ? "" : "transfer rows of instrument 1 are not rows 156 to 195 of the calibration",
   ]);
   const { code, message } = await own("tablets", "barley").catch((error) => error);
   check("tablets: the file of another study is refused by its name", code === "STUDY_FILE" && message.startsWith("barley.mat holds the barley study") ? "" : message);
+}
+
+const labels = (d) => [d.axisName, d.axisUnit, d.responseName, d.responseUnit, d.source.signalLabel];
+for (const [name, assayed, others, axis, repeated] of [["barley", 308, 80, range(1100, 2, 700), 10], ["straw", 909, 203, range(400, 2, 1049), 3]]) {
+  const d = await own(name);
+  const columns = name === "barley" ? ["SampleID", "GrowthLocation"] : ["SampleID"];
+  check(`${name}: ${d.rows} rows of ${d.cols} channels, their reference values, ${columns.join(", ")} and Role`, differing(parts(d, columns, [], labels(d)), datasets[name]));
+  const [cal, rest] = ["calibration", "unassayed"].map((role) => d.role(role));
+  check(`${name}: what PATworks' tests and catalogue say`, [
+    cal.rows === assayed && rest.rows === others && d.rows === assayed + others ? "" : "the numbers of rows",
+    same(d.axis, axis) ? "" : "the axis",
+    cal.y.every(Number.isFinite) && rest.y.every(Number.isNaN) ? "" : "which rows have a reference value",
+    name !== "barley" || ["Greenhouse", "Outdoor", "Field"].every((place) => cal.where("GrowthLocation", place).rows > 0) ? "" : "GrowthLocation",
+    assayed - cal.withGroups("SampleID").groupNames().length === repeated ? "" : `not ${repeated} samples measured twice, as a note says`,
+  ]);
+}
+{
+  const d = await own("glucose");
+  const twice = d.source.averagedReferences;
+  check(`glucose: ${d.rows} rows of ${d.cols} channels, their reference values, SampleID, Batch, Set and NumReferences, and what was averaged`, differing({
+    ...parts(d, ["SampleID", "Batch"], ["Set", "NumReferences"], labels(d)),
+    AveragedIDs: known(twice.map(({ id }) => id)),
+    AveragedReferences: known(twice.flatMap(({ rows, references, sets }) => [...rows, ...references, ...sets]), [twice.length, 6]),
+  }, datasets.glucose));
+  const sets = d.column("Set").values;
+  const inSets = (...some) => new Set(d.groups.filter((_, i) => some.includes(sets[i]))).size;
+  const counted = (values, ...some) => some.map((one) => values.filter((value) => value === one).length).join();
+  const sum = d.y.reduce((total, value) => total + value, 0);
+  const one = twice.find(({ rows }) => rows[0] === 235);
+  check("glucose: what PATworks' tests say", [
+    d.rows === 728 && d.cols === 2729 && same(d.axis, range(357, 1, 2729)) ? "" : "the numbers of rows and channels, or the axis",
+    d.groupNames().length === 37 && d.groups.every((batch, i) => batch === d.ids[i].toLowerCase().slice(0, 7)) ? "" : "the batches",
+    counted(d.groups, "bio8125", "bio8164", "bio8287") === "16,7,35" ? "" : "the sizes of three batches",
+    counted(sets, 1, 2, 3, 4, 5) === "306,141,122,128,31" && [1, 2, 3, 4, 5].map((set) => inSets(set)).join() === "22,21,4,9,2" ? "" : "the sets",
+    inSets(1, 2) === 22 && inSets(1, 2, 3) === 26 && inSets(4, 5) === 11 ? "" : "the batches that sets share, as a note says",
+    Math.abs(sum - 13644.2) < 1e-8 && Math.abs(Math.min(...d.y) - 0.1) < 1e-12 && Math.abs(Math.max(...d.y) - 47.8) < 1e-12 ? "" : "the sum and the range of the reference values",
+    counted(d.column("NumReferences").values, 1, 2) === "670,58" && twice.length === 58 ? "" : "the averaged reference values",
+    twice.filter(({ references: [a, b] }) => a !== b).length === 54 && twice.filter(({ sets: [a, b] }) => a !== b).length === 24 ? "" : "how many pairs differ",
+    twice.every(({ id, sets: [a, b] }) => sets[d.ids.indexOf(id)] === Math.min(a, b)) ? "" : "a spectrum of two sets is not in the lower one",
+    one && same(one.rows, [235, 254]) && Math.abs(d.row(one.id).reference - 23.85) < 1e-12 ? "" : "the mean of rows 235 and 254",
+  ]);
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nYour own copies are read as they are.");

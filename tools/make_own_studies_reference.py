@@ -16,14 +16,16 @@ as well, and the strings are looked up in it here. Where the package mat-io is
 installed (PyPI, 1.0.2), what it reads is compared with that too, and the last
 line says so.
 
-`datasets`: the tablets as PATworks' patworks.datasets.load gives them, written
-from load.m and not from the code of this repository.
+`datasets`: the tablets, barley, straw and glucose as PATworks'
+patworks.datasets.load gives them, written from load.m and not from the code of
+this repository.
 """
 import hashlib
 import importlib.util
 import io
 import json
 import pathlib
+import re
 import sys
 
 import numpy as np
@@ -103,11 +105,8 @@ def walk(v, path, strings, into):
         into[path] = of_numbers(v)
 
 
-def tablets(s, strings):
+def tablets(s, text):
     """load("tablets") of load.m, lines 73-96: the rows, the columns of Samples, the axis and Info."""
-    def text(field):
-        return strings[int(s[field].ravel()[0]["_ObjectMetadata"].ravel()[4])][0].ravel(order="F")
-
     transfer = s["TransferStandards"][0, 0]
     rows = transfer["CalibrationRowsInX"].ravel().astype(int) - 1
     blocks = [s["X"], s["XTest"], s["XTest2"], transfer["Primary"], transfer["Secondary"]]
@@ -129,6 +128,48 @@ def tablets(s, strings):
     }
 
 
+def assayed_or_not(s, text):
+    """load("barley") and load("straw"), lines 107-116: the assayed rows, then the others with NaN and the ids U1, U2, ..."""
+    known, unknown = len(s["X"]), len(s["XUnassayed"])
+    out = {
+        "X": of_numbers(np.vstack([s["X"], s["XUnassayed"]])),
+        "Y": of_numbers(np.concatenate([s["y"].ravel(), np.full(unknown, np.nan)])),
+        "Axis": of_numbers(s["XAxis"].ravel()),
+        "SampleID": of_texts([*text("SampleIDs"), *(f"U{k}" for k in range(1, unknown + 1))]),
+        "Role": of_texts(["calibration"] * known + ["unassayed"] * unknown),
+        "labels": of_texts(["Wavelength", text("XAxisUnits")[0], text("ResponseNames")[0], text("ResponseUnits")[0], "Absorbance"]),
+    }
+    if "GrowthLocation" in s.dtype.names:
+        out["GrowthLocation"] = of_texts([*text("GrowthLocation"), *[None] * unknown])
+    return out
+
+
+def glucose(s, text):
+    """load("glucose"), lines 117-126 and 152-167: each SampleID once, at the place of its first row, with the mean of its references."""
+    ids, y, sets = list(text("SampleIDs")), s["y"].ravel(), s["BatchID"].ravel().astype(float)
+    rows = {}
+    for row, name in enumerate(ids):
+        rows.setdefault(name, []).append(row)
+    first = [at[0] for at in rows.values()]
+    twice = [(name, at) for name, at in rows.items() if len(at) == 2]
+    assert max(map(len, rows.values())) == 2 and all(np.array_equal(s["X"][a], s["X"][b]) for _, (a, b) in twice)
+    units = text("XAxisUnits")[0]
+    return {
+        "X": of_numbers(s["X"][first]),
+        "Y": of_numbers(np.array([y[at].mean() for at in rows.values()])),
+        "Axis": of_numbers(s["XAxis"].ravel()),
+        "SampleID": of_texts(list(rows)),
+        "Role": of_texts(["calibration"] * len(rows)),  # (load.m gives none; here every row has one)
+        "Batch": of_texts([re.sub(r"^([A-Za-z]+[0-9]+).*$", r"\1", name).lower() for name in rows]),
+        "Set": of_numbers(sets[first]),
+        "NumReferences": of_numbers(np.array([len(at) for at in rows.values()], dtype=float)),
+        "labels": of_texts(["Wavenumber" if "cm" in units.lower() and "-1" in units else "Wavelength", units, text("ResponseNames")[0], text("ResponseUnits")[0], "Raman intensity"]),
+        "AveragedIDs": of_texts([name for name, _ in twice]),
+        "AveragedReferences": of_numbers(np.array([[a + 1, b + 1, y[a], y[b], sets[a], sets[b]] for _, (a, b) in twice])),
+    }
+
+
+AS_DATASET = {"tablets": tablets, "barley": assayed_or_not, "straw": assayed_or_not, "glucose": glucose}
 files = {}
 datasets = {}
 matio = importlib.util.find_spec("matio") and __import__("matio")
@@ -141,8 +182,9 @@ for name in NAMES:
     for key, v in read.items():
         if not key.startswith("__"):
             walk(v, key, strings, values)
-    if name == "tablets":
-        datasets[name] = tablets(read["study"][0, 0], strings)
+    if name in AS_DATASET:
+        study = read["study"][0, 0]
+        datasets[name] = AS_DATASET[name](study, lambda field: strings[int(study[field].ravel()[0]["_ObjectMetadata"].ravel()[4])][0].ravel(order="F"))
     files[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "strings": len(strings), "values": values}
     if matio and strings:
         other = matio.load_from_mat(str(FOLDER / f"{name}.mat"))["study"][0, 0]

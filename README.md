@@ -5972,7 +5972,7 @@ PATworks' catalogue (`tools/extract_example_studies_fixtures.py`: files, sizes,
 SHA-256, sources, citations), tries every name, and finds none of the files in
 this repository.
 
-The tablets open from your own copy of PATworks' `tablets.mat`, with the rows, roles
+Four of them open from your own copy of PATworks' file, with the rows, roles
 and columns that its `load.m` gives them. Attach the file to the script cell:
 
 ```js
@@ -5982,21 +5982,40 @@ const second = d.role("test").where("Instrument", 2);     // 460 other tablets, 
 const pairs = d.role("transfer");                         // 40 tablets on both instruments
 ```
 
-It has 1195 rows, API in mg as the response, and the columns `SampleID`, `Instrument`,
-`Weight` and `Hardness`. Ids are unique here, so a tablet with several rows has
-`Test_1#1` and `Test_1#2`; `SampleID` has `Test_1` for both. The transfer spectra of
-instrument 1 are calibration spectra once more: use one role at a time, or validate by
-tablet, with `withGroups("SampleID")` and `{ method: "groups" }`. `d.source` has the
-citation, the uncertainty of the reference values and these notes.
+| Name | Rows | Response | Roles | Columns |
+| --- | --- | --- | --- | --- |
+| `tablets` | 1195 | API, mg | calibration 195, test 2 x 460, transfer 2 x 40 | `SampleID`, `Instrument`, `Weight`, `Hardness` |
+| `barley` | 388 | protein, % | calibration 308, unassayed 80 | `SampleID`, `GrowthLocation` |
+| `straw` | 1112 | sugar release, g/g | calibration 909, unassayed 203 | `SampleID` |
+| `glucose` | 728 | glucose, g/L | calibration; groups: 37 batches (`Batch`) | `SampleID`, `Set`, `NumReferences` |
+
+`d.source` has the citation and, in `notes`, what to beware of:
+
+- **tablets**: the transfer spectra of instrument 1 are calibration spectra once more.
+  Use one role at a time, or validate by tablet, with `withGroups("SampleID")` and
+  `{ method: "groups" }`. `source.referenceUncertainty` is that of the reference
+  values, 1.3 mg.
+- **barley, straw**: rows without a reference value have the role `unassayed` and `NaN`
+  as their response; a calibration takes `d.role("calibration")`. 10 barley and 3 straw
+  samples have two rows: `withGroups("SampleID")` again.
+- **glucose**: validate with `{ method: "groups" }`, by batch. `Set` is no batch: the
+  sets 1 and 2 hold the same batches. PATworks' file has 58 of the spectra twice, mostly with
+  two different reference values. As in PATworks each is here once, with the mean of
+  the two; `source.averagedReferences` lists both and their rows in the file, counted from 1.
+
+Ids are unique here, so a sample with several rows has `Test_1#1` and `Test_1#2`;
+`SampleID` has `Test_1` for both, as in PATworks. Glucose has groups and all rows of
+it the role calibration, which PATworks leaves out. A CSV file knows no other role
+than calibration and test: write one role at a time.
 
 The file has to be PATworks', bit for bit: its SHA-256 is compared, in place of
 PATworks' checks of the content. Any other file is `STUDY_FILE`, which says if it is
 the file of another study, or the web page about the file. The code was written from
-`load.m`; the check runs on a small made-up file of the same layout, and
-`node tools/check_own_studies.mjs` compares all rows of the real one with a
-Python version of `load.m` and with what PATworks' tests say of it.
+`load.m`; the check runs on small made-up files of the same layouts, and
+`node tools/check_own_studies.mjs` compares all rows of the real ones with a
+Python version of `load.m` and with what PATworks' tests say of them.
 
-The other files open as they are: `await pw.datasets.readMAT(files["barley.mat"])`
+The other files open as they are: `await pw.datasets.readMAT(files["corn.mat"])`
 for a `.mat` file (below), or `pw.datasets.fromCSV(files["coffee_spectra.csv"])` for
 the spectra of a CSV file.
 
@@ -8241,8 +8260,8 @@ node tools/check_glucose.mjs
   with what SciPy reads in them, and strings with what mat-io reads; then damaged
   and harmful ones (see *MATLAB files*).
 - `tools/check_own_studies.mjs` reads PATworks' eight `.mat` files from a copy of
-  PATworks, which it is given, and opens the tablets as a dataset: none of these
-  files is needed for the other checks.
+  PATworks, which it is given, and opens the tablets, barley, straw and glucose as
+  datasets: none of these files is needed for the other checks.
 - `tools/check_samples.mjs` follows the information about the samples
   (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
   that gives a dataset back, row by row, and holds `stack` to PATworks' own
