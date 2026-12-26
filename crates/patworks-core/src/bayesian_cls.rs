@@ -109,7 +109,10 @@ pub struct Posterior {
     pub sd: Vec<f64>,
     pub lower: Vec<f64>,
     pub upper: Vec<f64>,
-    /// The most probable draw; unconstrained: the most probable amounts.
+    /// The draw with the largest density where the chain walks; unconstrained:
+    /// the most probable amounts. On the simplex that density, of the logs of
+    /// the amounts over the last one, is zero at the edge, so a component that
+    /// is absent has a small amount here, where the most probable one is 0.
     pub map: Vec<f64>,
     /// K x K, by rows.
     pub correlation: Vec<f64>,
@@ -120,7 +123,8 @@ pub struct Posterior {
     pub acceptance: f64,
     /// The residual at the start is below what the arithmetic tells from none.
     pub no_residual: bool,
-    /// The pure spectra depend on each other: amounts without limits are not known apart.
+    /// The pure spectra depend on each other, on the simplex with the sum known:
+    /// some amounts are not known apart.
     pub dependent: bool,
     /// (num_draws num_chains) x K, chain after chain; empty unless kept.
     pub draws: Vec<f64>,
@@ -323,7 +327,6 @@ struct Sample {
     acceptance: f64,
     map: Vec<f64>,
     noise: f64,
-    dependent: bool,
 }
 
 impl Model<'_> {
@@ -364,6 +367,7 @@ impl Model<'_> {
         let largest = (0..k).map(|i| g.data[i * k + i]).fold(0.0, f64::max);
         let small = 1e-6 * (square / largest).sqrt();
         let start = start(&g, h, o.constraint, small);
+        let dependent = dependent(&g, o.constraint == Constraint::Simplex);
         let conjugate = o.prior_precision > 0.0 && o.constraint != Constraint::Simplex;
         let prior_dims = if conjugate { k } else { 0 };
         let of = if conjugate { &self.g } else { &g };
@@ -397,7 +401,7 @@ impl Model<'_> {
         let positive = o.constraint == Constraint::Nonnegative;
         let bare = |v: &f64| if positive && *v <= small { 0.0 } else { *v };
         let bare: Vec<f64> = start.iter().map(bare).collect();
-        Ok(summary(sample, o, k, residual(&bare) <= least))
+        Ok(summary(sample, o, k, residual(&bare) <= least, dependent))
     }
 }
 
@@ -482,6 +486,32 @@ fn round(k: usize, factor: f64) -> Mat {
     out
 }
 
+/// `cholesky_upper`, where every pivot is more than the rounding of `size`.
+fn settled(g: &Mat, size: impl Fn(usize) -> f64) -> Option<Mat> {
+    let k = g.rows;
+    cholesky_upper(g).filter(|r| (0..k).all(|i| r.data[i * k + i].powi(2) > 1e-13 * size(i)))
+}
+
+/// Whether some amounts can trade places without a change of the spectrum, by
+/// the products `g` of the pure spectra (and the prior). With a known sum that
+/// takes a mixture of the others whose amounts sum to one: the differences
+/// from the last pure spectrum depend on each other.
+fn dependent(g: &Mat, sum_known: bool) -> bool {
+    let k = g.rows;
+    let at = |i: usize, j: usize| g.data[i * k + j];
+    if !sum_known {
+        return settled(g, |i| at(i, i)).is_none();
+    }
+    let last = k - 1;
+    let mut apart = Mat::zeros(last, last);
+    for i in 0..last {
+        for j in 0..last {
+            apart.data[i * last + j] = at(i, j) - at(i, last) - at(last, j) + at(last, last);
+        }
+    }
+    settled(&apart, |i| at(i, i).max(at(last, last))).is_none()
+}
+
 fn unconstrained(
     target: &Target,
     freedom: f64,
@@ -491,9 +521,7 @@ fn unconstrained(
     let (g, h) = (target.g, target.h);
     let k = h.len();
     // A pivot of rounding alone is none, whatever its sign.
-    let factor = cholesky_upper(g)
-        .filter(|r| (0..k).all(|i| r.data[i * k + i].powi(2) > 1e-13 * g.data[i * k + i]));
-    let dependent = factor.is_none();
+    let factor = settled(g, |i| g.data[i * k + i]);
     let (centre, shape) = match factor {
         Some(r) => (solve_r(&r, &solve_rt(&r, h)), spread(&r, 1.0)),
         None => {
@@ -550,7 +578,6 @@ fn unconstrained(
         acceptance: 1.0,
         map: centre,
         noise: noise / (o.num_chains * o.num_draws) as f64,
-        dependent,
     })
 }
 
@@ -706,11 +733,16 @@ fn constrained(
         acceptance: accepted_all as f64 / total,
         map,
         noise: noise / total,
-        dependent: false,
     }
 }
 
-fn summary(sample: Sample, o: &BayesOptions, k: usize, no_residual: bool) -> Posterior {
+fn summary(
+    sample: Sample,
+    o: &BayesOptions,
+    k: usize,
+    no_residual: bool,
+    dependent: bool,
+) -> Posterior {
     let total = o.num_draws * o.num_chains;
     let draws = Mat {
         rows: total,
@@ -770,7 +802,7 @@ fn summary(sample: Sample, o: &BayesOptions, k: usize, no_residual: bool) -> Pos
         convergence,
         acceptance: sample.acceptance,
         no_residual,
-        dependent: sample.dependent,
+        dependent,
         draws: if o.keep_draws { draws.data } else { Vec::new() },
     }
 }

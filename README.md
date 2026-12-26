@@ -4812,7 +4812,7 @@ await fitted.predictInterval(test, { coverage: 0.95 });    // { ids, values, sd,
 await fitted.predictInterval(test, { includeNoise: false }); // of the mean of many repeated references, not of one
 await fitted.diagnostics(test);                            // residuals, also over their SDs, metrics, settings
 fitted.details;                                            // lengthScale, signalSD, noiseSD, logMarginalLikelihood, optimization, ...
-fitted.warnings;                                           // a search that did not settle, noise at its lower limit, too many length scales
+fitted.warnings;                                           // a search that did not settle, almost no noise, too many length scales
 ```
 
 `regression.GaussianProcess` (Rasmussen and Williams 2006) for one response:
@@ -4873,6 +4873,8 @@ that agrees with 50-digit arithmetic to 10⁻¹¹, where the equations that PATw
 solves, in NumPy, are off by up to 0.18 % Plato.
 The first round of "teacher" counts the constant difference between the views in
 full, so a `maxDisagreement` below it takes no pair at all: a warning says so.
+A fit with 600 pairs of 1700 channels takes 6 s ("teacher" 2 s), under Node on a
+shared server.
 
 ### Variables that two views agree on
 
@@ -4898,6 +4900,14 @@ made-up second instrument and on small data agree with a descent written again
 in NumPy, the loss of every step and the predictions of both views to 10⁻¹¹
 (limits 10⁻⁹ and 10⁻⁷). Not compared with MATLAB. More variables than the
 spectra have directions are refused with both numbers, as there.
+
+A fit with 600 pairs of 1700 channels takes 7 s, under Node on a shared server.
+Nearly all of it goes into the principal components: many of the 24 lie in the
+noise, where the quick routes of `pw.pca()` do not hold their error limits. Here
+the large components are taken out first and the others found in the rest (with
+the full SVD the same fit took 43 s). On noisy spectra the values agree with the
+full SVD to 10⁻¹² and the vectors to 10⁻⁹; where no cut is safe the full SVD is
+used. A smaller `numBasis` is faster.
 
 ### Amounts of pure spectra, with their limits
 
@@ -4944,11 +4954,25 @@ amount.
 
 Kept as PATworks has it: the noise that is expected beforehand is that of the
 starting point, the least-squares amounts moved to the nearest allowed ones.
-With a few channels and pure spectra much alike that point fits badly, and the
-limits come out far too wide (two beers in 3 channels: the noise 15 times too
-large; in 10 channels 1.3 times; in 58 and more not). More components take more
+Where the pure spectra are much alike that point can fit badly, and the limits
+come out far too wide, with no warning. With "simplex" this takes a few channels
+(two beers in 3 channels: the noise 15 times too large; in 10 channels 1.3
+times). With "nonnegative" it takes an amount near zero: where noise makes its
+least-squares amount negative it is set to zero and the others are not fitted
+again. Of 60 spectra of one beer, with a second one as a pure spectrum too, the
+worst had the noise 5 times too large in 58 channels, 4 times in 103 and 1.1
+times in 926. `map` of "simplex" is the draw with the largest density of the logs
+of the amounts, which is zero at the edge: something absent gets a small positive
+`map` (0.011 in one test, at a posterior SD of 0.009), where the most probable
+amount is 0. More components take more
 draws: with the default ones and "simplex" the chains settled for 100 of 100
 made-up spectra of two components, 99 of three, 98 of five and none of ten.
+
+Where a pure spectrum is a mixture of the others only sums of amounts are known.
+`warnings` says so with every constraint, and that one must be left out: the
+chains of "nonnegative" and "simplex" hardly move along what is not known (with
+"simplex" 30,000 steps each did not settle them in one test). A spectrum takes 5 to 11 ms with 2 to 5
+components, a thousand 5 to 10 s, under Node on a shared server.
 
 <!-- ---- plots -->
 <!-- ---- -->

@@ -21308,7 +21308,8 @@ export function pairedBarlowRegressor(options = {}) {
  * from `seed` (2300). `priorAlpha` (1): Dirichlet prior of the fractions, one
  * number or one for each; `priorPrecision` (0): pulls the amounts to zero.
  * Resolves to { posteriorMean, posteriorMedian, posteriorSD, credibleLower,
- * credibleUpper, map } as { X, rows, cols }, posteriorCorrelation (a matrix
+ * credibleUpper, map } as { X, rows, cols } (map with "simplex": the likeliest
+ * draw in the logs of the amounts, so never 0), posteriorCorrelation (a matrix
  * for each spectrum), noiseSigmaMean, diagnostics { ess, splitRHat, mcse,
  * acceptanceRate, numDrawsPerChain, numChains }, with keepDraws: true draws
  * (for each spectrum, chain after chain), and warnings.

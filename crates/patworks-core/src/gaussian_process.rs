@@ -357,6 +357,9 @@ impl GaussianProcess {
     /// The covariances of every row of `x` with the calibration rows, one row
     /// after another, so that none depends on those beside it.
     fn each_row(&self, x: &Mat, mut take: impl FnMut(&mut [f64])) -> Result<()> {
+        if x.rows == 0 {
+            return Ok(()); // (and no columns to count)
+        }
         check_features(x, self.x_mean.len())?;
         let z = standardize(x, &self.x_mean, &self.x_scale);
         let signal = self.theta[self.theta.len() - 2].exp();

@@ -512,6 +512,47 @@ fn edges() {
     assert_close("half each", &p.mean[..2], &[0.15, 0.15], 0.02, 0.0);
     assert!(p.correlation[1] < -0.9);
 
+    // Whether that is said, by what the pure spectra are, the limits and the prior.
+    let row = |a: f64, b: f64, c: f64| -> Vec<f64> {
+        let at = |k: usize, j: usize| pure.data[60 * k + j];
+        (0..60)
+            .map(|j| a * at(0, j) + b * at(1, j) + c * at(2, j))
+            .collect()
+    };
+    let [free, positive, sum] = [
+        Constraint::Unconstrained,
+        Constraint::Nonnegative,
+        Constraint::Simplex,
+    ];
+    let with = |extra: Vec<f64>, constraint, prior_precision| {
+        let pure = Mat {
+            rows: 4,
+            cols: 60,
+            data: [pure.data.as_slice(), &extra].concat(),
+        };
+        let o = BayesOptions {
+            constraint,
+            prior_precision,
+            ..few()
+        };
+        bayesian_cls(&x, &pure, &o).unwrap()[0].dependent
+    };
+    for constraint in [free, positive, sum] {
+        assert!(with(row(0.4, 0.6, 0.0), constraint, 0.0), "{constraint:?}");
+        // One percent of something else is enough to tell them apart, as a prior is.
+        let mut other = row(0.4, 0.6, 0.0);
+        other[30] += 0.01;
+        assert!(!with(other, constraint, 0.0), "{constraint:?}");
+        assert!(
+            !with(row(0.4, 0.6, 0.0), constraint, 0.01),
+            "{constraint:?}"
+        );
+    }
+    // Twice a pure spectrum is no mixture of the others where the sum is known.
+    let doubled = || row(2.0, 0.0, 0.0);
+    assert!(with(doubled(), free, 0.0) && with(doubled(), positive, 0.0));
+    assert!(!with(doubled(), sum, 0.0));
+
     // What is refused, by its identifier.
     let refused = |x: &Mat, pure: &Mat, o: BayesOptions, id: &str, words: &str| {
         let e = bayesian_cls(x, pure, &o)

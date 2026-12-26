@@ -157,7 +157,22 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
   {
     const line = Array.from({ length: 12 }, (_, i) => [i / 11]);
     const exact = await gp().fit(datasetOf(line, line.map(([x]) => Math.sin(5 * x))));
-    check("references without any noise: said that the SDs may be too small", exact.warnings.some((w) => /free of error/.test(w)), exact.warnings.join(" "));
+    const free = (fitted) => fitted.warnings.some((w) => /free of error/.test(w));
+    check("references without any noise: said that the SDs may be too small", free(exact), exact.warnings.join(" "));
+    // The slope of the likelihood vanishes near no noise, so a search may end a little above minNoiseSD, with a model that passes through every sample all the same.
+    const eight = datasetOf([[-0.35, -0.76, 2.46, 0.56], [-1.57, 0.3, 0.06, 0.16], [-0.25, -0.43, -0.1, 0.59], [0.73, 0.61, -0.07, 0.8], [-0.58, 0.99, -0.08, 1.19], [-0.54, -1.4, 1.8, -0.1], [0.07, 0.1, 0.45, -0.41], [-2.07, 1.04, -2.03, 0.83]], [-0.23, 0.62, 0.51, 0.23, -0.3, 0.11, -0.43, 2.31]);
+    let [through, above, said] = [0, 0, 0];
+    for (const seed of [2300, 1, 2, 3, 4, 5]) {
+      const fitted = await gp({ seed }).fit(eight);
+      const { noiseSD, yScale } = fitted.details;
+      if (apart((await fitted.predict(eight)).values, eight.y) < 1e-5 * yScale) through++;
+      if (noiseSD > 1.01e-4 * yScale) above++;
+      if (free(fitted)) said++;
+    }
+    check(`six fits of 8 samples pass through all of them, ${above} with the noise a little above its lower limit: said of each`, through === 6 && above > 0 && said === 6, `${through}, ${above}, ${said}`);
+    const repeats = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.gaussianProcess({ minNoiseSD: 0.3 })).fit(cal);
+    const missed = Math.sqrt((await repeats.diagnostics(cal)).squaredResiduals.reduce((a, b) => a + b) / cal.rows);
+    check("the error of repeat analyses as minNoiseSD: the noise is that, the model misses its samples, and nothing is said", relative(repeats.details.noiseSD, 0.3 * repeats.details.yScale) < 1e-9 && missed > 0.3 && repeats.warnings.length === 0, `${missed} ${repeats.warnings.join(" ")}`);
     const twice = await gp({ optimize: false, noiseSD: 1e-12 }).fit(datasetOf([[0], [0], [1], [2]], [1, 2, 3, 5]));
     check("two equal spectra and no noise: what was added is said, and is in details.jitter", twice.details.jitter > 0 && twice.warnings.some((w) => /was added/.test(w)), twice.warnings.join(" "));
     const same = await gp().fit(datasetOf(line, line.map(() => 3)));
@@ -170,6 +185,10 @@ const KERNELS = ["squaredexponential", "matern32", "matern52"];
     const [other, none, unknown] = [await refusal(() => fitted.predictInterval(datasetOf(line), { alpha: 0.1 })), await refusal(() => fitted.diagnostics()), await refusal(() => fitted.diagnostics(datasetOf(line)))];
     check("another option is refused by name", /alpha/.test(other), other);
     check("diagnostics() without samples or references says what it needs", /diagnostics\(dataset\)/.test(none) && unknown.startsWith("NON_FINITE"), `${none} / ${unknown}`);
+    const empty = await fitted.predictInterval(datasetOf(line).take([]));
+    check("of no samples the intervals are empty, as predict() is", empty.values.length === 0 && empty.upper.length === 0 && empty.ids.length === 0 && relative(empty.quantile, 1.959963984540054) < 1e-9, JSON.stringify(empty));
+    const without = await refusal(() => fitted.predictInterval());
+    check("predictInterval() without samples says what it needs", without.startsWith("INVALID_OPTION") && /the data of predictInterval\(\) must be a dataset/.test(without), without);
     fitted.dispose();
     const gone = await refusal(() => fitted.predictInterval(datasetOf(line)));
     check("after dispose() it says so", gone.startsWith("STALE_HANDLE"), gone);
@@ -275,6 +294,14 @@ const norm = (v) => Math.sqrt(v.reduce((sum, b) => sum + b * b, 0));
     check("an infinite reference is refused, and the sample named", infinite.startsWith("NON_FINITE") && infinite.includes(cal.ids[1]), infinite);
     check("references that are all the same are refused", /one value only/.test(single), single);
     check("a wrong number of references is refused", /each of the 40 pairs/.test(count), count);
+    for (const template of [pw.consistencyRegressor(), pw.pairedBarlowRegressor()]) {
+      for (const [blank, words] of [["", 'is "", not a number'], [" ", 'is " ", not a number'], ["n.a.", 'is "n.a.", not a number'], [false, "is a boolean, not a number"]]) {
+        const said = await refusal(() => template.fitPaired(cal, second, Array.from(few, (v) => (Number.isNaN(v) ? blank : v))));
+        check(`${template.method}: ${JSON.stringify(blank)} as a reference is refused, not taken as 0`, said.startsWith("INVALID_OPTION patworks:regression:Labels") && said.includes(`y[1], of ${cal.ids[1]}, ${words}`), said);
+      }
+      const nulls = await template.fitPaired(cal, second, Array.from(few, (v) => (Number.isNaN(v) ? null : v)));
+      check("... and null is a pair without one", nulls.details.labeledCount === 14);
+    }
     const strict = await pw.consistencyRegressor({ method: "teacher", maxDisagreement: 1e-6 }).fitPaired(gapped, second);
     check("a maxDisagreement below the constant difference of the views: said that no pair was used", strict.warnings.length === 1 && /round 1 .* for no pair/.test(strict.warnings[0]), strict.warnings.join(" "));
     const full = await pw.consistencyRegressor({ method: "teacher" }).fitPaired(cal, second);
@@ -415,8 +442,15 @@ const norm = (v) => Math.sqrt(v.reduce((sum, b) => sum + b * b, 0));
     const settled = (await pw.bayesianCLS(X, S)).warnings;
     check("a clean run has no warnings", settled.length === 0, settled.join(" "));
     check("mixtures without noise are named", (await pw.bayesianCLS(bare, S)).warnings.some((w) => /all 4 spectra to the last digits/.test(w)));
-    const twice = await pw.bayesianCLS(X, [S[0], S[0], S[1]], { constraint: "unconstrained" });
-    check("pure spectra that depend on each other are named", /depend on each other/.test(twice.warnings[0]), twice.warnings.join(" "));
+    for (const constraint of ["unconstrained", "nonnegative", "simplex"]) {
+      const twice = await pw.bayesianCLS(X, [S[0], S[0], S[1]], { constraint });
+      const said = twice.warnings.join(" ");
+      check(`${constraint}: pure spectra that depend on each other are named, and more draws are not the advice`, /depend on each other.*Leave one of them out/.test(twice.warnings[0]) && !/constraint: |Use more numDraws/.test(said), said);
+    }
+    const priorAlpha = [1, 2];
+    const kept = await pw.bayesianCLS(X, S, { priorAlpha });
+    priorAlpha[0] = 77;
+    check("options holds a copy of the caller's list, which cannot be changed", kept.options.priorAlpha.join() === "1,2" && Object.isFrozen(kept.options.priorAlpha), kept.options.priorAlpha.join());
     const short = await pw.bayesianCLS(mixtures, pure, { numDraws: 50, numWarmup: 0, numChains: 1 });
     check("chains that have not settled are named, with the spectra", short.warnings.some((w) => /have not settled for/.test(w)), short.warnings.join(" "));
     for (const [given, words] of [

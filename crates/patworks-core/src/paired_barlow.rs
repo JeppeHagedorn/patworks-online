@@ -29,9 +29,10 @@ use crate::consistency::{linear, pairs};
 use crate::error::{Error, Result};
 use crate::gaussian_process::{backward, factor, forward};
 use crate::linear::spacing;
-use crate::matrix::{norm, Mat};
+use crate::matrix::{dot, norm, Mat};
 use crate::pca::{decompose, Route};
 use crate::regressors::linalg::{a_v, at_v, column_means, matmul, std_vec, transpose};
+use crate::svd::svd_partial;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarlowOptions {
@@ -203,6 +204,91 @@ fn less(x: &mut Mat, means: &[f64]) {
     }
 }
 
+/// Leading singular values and right singular vectors.
+#[doc(hidden)]
+pub struct Leading {
+    pub s: Vec<f64>,
+    pub v: Mat,
+    /// Whether the full SVD was needed.
+    pub exact: bool,
+}
+
+/// Largest error of a kept subspace that [`leading`] leaves to a cross-product.
+const MAX_BOUND: f64 = 1e-10;
+
+/// The `count` leading ones of `x`. With 24 of them the last lie in the noise,
+/// whose singular values are close together: the cross-product of the spectra,
+/// good to `eps s_1^2`, does not tell them apart, and the full SVD takes most of
+/// the time of a fit. So the components that the cross-product does settle are
+/// taken out first, and the others found in what is left, where the largest
+/// value is far smaller. An error d of the first subspace changes the
+/// cross-product of the rest by `s_1^2 d^2` only. A last SVD, of `x` in all the
+/// directions found, gives the values and the vectors. Where no cut is settled:
+/// the full SVD.
+#[doc(hidden)]
+pub fn leading(x: &Mat, count: usize) -> Leading {
+    let of = |route| {
+        let all = decompose(x, count, route);
+        Leading {
+            exact: all.route == Route::Exact,
+            s: all.s,
+            v: all.v,
+        }
+    };
+    let rank = x.rows.min(x.cols);
+    if rank < 64 || 4 * count > rank {
+        return of(Route::Auto); // small: exact, and fast
+    }
+    let top = decompose(x, count + 1, Route::Top);
+    let s = &top.s;
+    // (The bound of `pca::decompose`; negative, infinite or NaN where there is no gap.)
+    let settled = |cut: &usize| {
+        let gap = (s[cut - 1] - s[*cut]) * (s[cut - 1] + s[*cut]);
+        let bound = f64::EPSILON * s[0] * s[0] / gap;
+        bound > 0.0 && bound <= MAX_BOUND
+    };
+    if settled(&count) {
+        return Leading {
+            s: s[..count].to_vec(),
+            v: top.v.select_columns(0, count),
+            exact: false,
+        };
+    }
+    let Some(cut) = (1..count).rev().find(settled) else {
+        return of(Route::Exact);
+    };
+    let first = top.v.select_columns(0, cut);
+    let mut rest = x.clone();
+    take_out(&mut rest, &matmul(x, &first), &first);
+    let mut others = leading(&rest, count - cut);
+    let along = matmul(&transpose(&first), &others.v);
+    take_out(&mut others.v, &first, &transpose(&along));
+    let columns: Vec<Vec<f64>> = (0..cut)
+        .map(|j| first.column(j))
+        .chain((0..count - cut).map(|j| others.v.column(j)))
+        .collect();
+    let directions = Mat::from_columns(x.cols, &columns);
+    let within = svd_partial(&matmul(x, &directions), count);
+    if !within.v.is_finite() || !within.s.iter().all(|s| s.is_finite()) {
+        return of(Route::Exact);
+    }
+    Leading {
+        s: within.s,
+        v: matmul(&directions, &within.v),
+        exact: others.exact,
+    }
+}
+
+/// `x - a b'`.
+fn take_out(x: &mut Mat, a: &Mat, b: &Mat) {
+    let rows = x.data.chunks_exact_mut(b.rows);
+    for (row, a) in rows.zip(a.data.chunks_exact(a.cols)) {
+        for (v, b) in row.iter_mut().zip(b.data.chunks_exact(b.cols)) {
+            *v -= dot(a, b);
+        }
+    }
+}
+
 impl PairedBarlow {
     /// `first` and `second`: the two views, row for row; `y`: NaN where a pair
     /// has no reference value.
@@ -232,10 +318,10 @@ impl PairedBarlow {
         };
         let center = column_means(&stacked);
         less(&mut stacked, &center);
-        let svd = decompose(&stacked, o.num_basis.min(2 * n).min(p), Route::Auto);
-        let largest = svd.s.first().copied().unwrap_or(0.0);
+        let basis = leading(&stacked, o.num_basis.min(2 * n).min(p));
+        let largest = basis.s.first().copied().unwrap_or(0.0);
         let floor = p.max(2 * n) as f64 * spacing(largest);
-        let r = svd
+        let r = basis
             .s
             .iter()
             .take(o.num_basis)
@@ -251,10 +337,12 @@ impl PairedBarlow {
             ));
         }
         // Scores of unit variance.
-        let mut projection = svd.v.select_columns(0, r);
+        let mut projection = basis.v.select_columns(0, r);
         let root = ((2 * n - 1) as f64).sqrt();
         for row in projection.data.chunks_exact_mut(r) {
-            row.iter_mut().zip(&svd.s).for_each(|(v, s)| *v *= root / s);
+            row.iter_mut()
+                .zip(&basis.s)
+                .for_each(|(v, s)| *v *= root / s);
         }
         let scores = matmul(&stacked, &projection);
         drop(stacked);

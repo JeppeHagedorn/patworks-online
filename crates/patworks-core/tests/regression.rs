@@ -13,7 +13,8 @@ use patworks_core::consistency::{
     synthetic_pairs, Consistency, ConsistencyMethod, ConsistencyOptions,
 };
 use patworks_core::gaussian_process::{GaussianProcess, GpKernel, GpOptions, Likelihood};
-use patworks_core::paired_barlow::{Barlow, BarlowOptions, PairedBarlow};
+use patworks_core::paired_barlow::{leading, Barlow, BarlowOptions, PairedBarlow};
+use patworks_core::pca::{decompose, Route};
 use patworks_core::Mat;
 use serde_json::Value;
 
@@ -918,4 +919,43 @@ fn paired_barlow_edges() {
     // One identical view twice: the correlations are 1 from the start, and only the references move the encoder.
     let same = PairedBarlow::fit(&x, &x, &y, &options(1)).unwrap();
     assert!(same.converged && same.loss.last() < same.loss.first());
+}
+
+/// The components of noisy spectra, many of them in the noise, without the full
+/// SVD: as that finds them. Tall and wide, a large and a small mean.
+#[test]
+fn paired_barlow_components_without_the_full_svd() {
+    let mut state = patworks_core::augment::RandomState::new(4);
+    for (n, p, noise, size) in [
+        (150, 320, 1e-3, 1.0),
+        (300, 130, 1e-4, 1e3),
+        (150, 200, 1e-2, 1e-4),
+    ] {
+        let amounts: Vec<f64> = (0..8 * n).map(|_| state.standard_normal()).collect();
+        let band = |k: usize, j: usize| ((j * (k + 1)) as f64 / 17.0 + k as f64).sin();
+        let data = (0..n * p).map(|at| {
+            let (i, j) = (at / p, at % p);
+            let clean: f64 = (0..8)
+                .map(|k| amounts[8 * i + k] * band(k, j) / (1 << k) as f64)
+                .sum();
+            size * (clean + noise * state.standard_normal())
+        });
+        let x = Mat::new(n, p, data.collect()).unwrap();
+        let found = leading(&x, 24);
+        assert!(!found.exact, "{n} x {p}: the full SVD was taken");
+        let full = decompose(&x, 24, Route::Exact);
+        let values = found
+            .s
+            .iter()
+            .zip(&full.s)
+            .map(|(a, b)| (a / b - 1.0).abs());
+        worst("singular values", values.fold(0.0, f64::max), 1e-12);
+        let vectors = (0..24).map(|k| {
+            let (a, b) = (found.v.column(k), full.v.column(k));
+            let along: f64 = a.iter().zip(&b).map(|(a, b)| a * b).sum();
+            let rest = a.iter().zip(&b).map(|(a, b)| (a - along * b).powi(2));
+            rest.sum::<f64>().sqrt()
+        });
+        worst("singular vectors", vectors.fold(0.0, f64::max), 1e-9);
+    }
 }

@@ -10,10 +10,13 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
   /** "auto" as the engine takes it. */
   const start = (value) => (value === "auto" ? NaN : value);
 
+  /** The noise SD, over the SD of the response, below which a Gaussian process passes through its calibration samples. */
+  const ALMOST_NONE = 1e-3;
+
   class FittedGaussianProcess extends FittedRegressor {
     constructor(steps, model, dataset, prepared) {
       super(steps, model, dataset, prepared);
-      const { ard, maxIterations, minNoiseSD, optimize } = steps[steps.length - 1];
+      const { ard, maxIterations, optimize } = steps[steps.length - 1];
       const { converged, jitter, lengthScale, noiseSD, optimization, logMarginalLikelihood, yScale } = this.details;
       if (!converged) {
         const best = optimization.reduce((a, b) => (b.value < a.value ? b : a));
@@ -24,7 +27,8 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
         );
       }
       if (ard && optimize && lengthScale.length + 2 >= dataset.rows) this.warnings.push(`ard: true gives each of the ${lengthScale.length} variables a length scale of its own, which ${dataset.rows} samples cannot settle: the model may fit chance. Put pca() with a few components in front, or use ard: false.`);
-      if (optimize && noiseSD <= minNoiseSD * yScale * (1 + 1e-9)) this.warnings.push(`The search took the reference values as free of error (the noise SD is at its lower limit, minNoiseSD ${minNoiseSD} of the response's SD): the model passes through all of them, and the SDs of predictions may be too small. Repeat analyses tell what the noise is; give it as minNoiseSD, or as noiseSD with optimize: false.`);
+      // (Not whether it ended at minNoiseSD: that may be the error that repeat analyses gave, and the slope vanishes a little above it.)
+      if (optimize && noiseSD < ALMOST_NONE * yScale) this.warnings.push(`The search took the reference values as almost free of error (a noise SD of ${noiseSD.toPrecision(2)}, ${(noiseSD / yScale).toPrecision(2)} of the response's SD): the model passes through practically all of them, and the SDs of predictions may be too small. If repeat analyses show a larger error, give that as minNoiseSD, or as noiseSD with optimize: false.`);
       if (jitter) this.warnings.push(`Two or more calibration spectra are the same to rounding for this kernel, so ${jitter.toPrecision(2)} (in squared SDs of the response) was added to the noise variance to solve for the model. A larger noiseSD or minNoiseSD avoids it.`);
     }
 
@@ -39,6 +43,7 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
       onlyOptions("predictInterval()", options, ["coverage", "includeNoise"], ["includeNoise"]);
       const { coverage = 0.95, includeNoise = true } = options;
       if (!(typeof coverage === "number" && coverage > 0 && coverage < 1)) throw new PatworksError("INVALID_OPTION", `coverage must lie between 0 and 1, 0.95 for 95 %; got ${shown(coverage)}.`);
+      checkDataset(dataset, "the data of predictInterval()");
       const X = regressorRows(this, dataset);
       const n = dataset.rows;
       const out = Float64Array.from(engineCall("PREDICT_FAILED", () => this.model.predictInterval(X, n, coverage, includeNoise)));
@@ -87,7 +92,7 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     }
 
     predictions(dataset, offset) {
-      checkDataset(dataset, "predict()");
+      checkDataset(dataset, "the data of predict()");
       const X = regressorRows(this, dataset);
       const values = Float64Array.from(dataset.rows ? engineCall("PREDICT_FAILED", () => this.model.predict(X, dataset.rows)) : []);
       return new Predictions(dataset.ids.slice(), offset ? values.map((v) => v + offset) : values, this.responseName, this.responseUnit);
@@ -142,7 +147,12 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     requireFiniteSpectra(second, "the second view");
     const labels = (message) => regressorFailure("patworks:regression:Labels", message, "NON_FINITE");
     if (typeof y !== "object" || y === null || y.length !== first.rows) throw labels(`y needs one reference value for each of the ${first.rows} pairs, NaN where there is none.`);
-    const reference = Float64Array.from(y, (v) => (v === null || v === undefined ? NaN : v));
+    // (A blank cell of a table is "", which would count as 0.)
+    const reference = Float64Array.from(y, (v, i) => {
+      if (typeof v === "number") return v;
+      if (v === null || v === undefined) return NaN;
+      throw regressorFailure("patworks:regression:Labels", `y[${i}], of ${first.ids[i]}, is ${typeof v === "string" ? shown(v) : `a ${typeof v}`}, not a number (use NaN or null for a pair without a reference value).`, "INVALID_OPTION");
+    });
     const infinite = first.ids.filter((_, i) => Math.abs(reference[i]) === Infinity);
     if (infinite.length) throw labels(`The reference value of ${infinite.slice(0, 5).join(", ")} is infinite; write NaN for a pair without one.`);
     const known = new Set(reference.filter(Number.isFinite));
@@ -168,6 +178,7 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     const alphas = [o.priorAlpha].flat();
     if (!alphas.length || !alphas.every((v) => Number.isFinite(v) && v > 0)) throw new PatworksError("INVALID_OPTION", `priorAlpha of ${f} must be a positive number, or a list of one for each component; got ${shown(o.priorAlpha)}.`);
     finiteNumber(f, "priorPrecision", o.priorPrecision, { nonNegative: true });
+    if (typeof o.priorAlpha !== "number") o.priorAlpha = Object.freeze(alphas); // a copy: the list is the caller's
     regressorFlag(f, "keepDraws", o.keepDraws);
     wholeNumber(o.seed, "seed", 0, 4294967295);
     return o;
@@ -214,9 +225,10 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
       const rows = each.flatMap((d, i) => (holds(d) ? [ids ? ids[i] : `row ${i + 1}`] : []));
       if (rows.length) said.push(words(rows.length === each.length ? (rows.length > 1 ? `all ${rows.length} spectra` : "the spectrum") : `${rows.slice(0, 5).join(", ")}${rows.length > 5 ? ` and ${rows.length - 5} more` : ""}`));
     };
-    if (each[0].dependent) said.push("The pure spectra depend on each other: one is a mixture of the others to rounding. Only some sums of the amounts are known, and the intervals of the single ones run into the thousands. Leave one out, or use constraint: \"simplex\" or \"nonnegative\".");
+    const { dependent } = each[0]; // (of the pure spectra, so the same for all)
+    if (dependent) said.push(`The pure spectra depend on each other: one is a mixture of the others to rounding. Only some sums of the amounts are known, not the single ones${o.constraint === "unconstrained" ? ", whose limits run into the thousands" : ", and the chains hardly move along what is not known: means and limits can be far off, with more draws too"}. Leave one of them out.`);
     about((d) => d.noResidual, (rows) => `The pure spectra reproduce ${rows} to the last digits, as made-up spectra without noise: the intervals say how the computer rounds, not how good a measurement is.`);
-    about((d) => d.splitRHat.some((v) => v > 1.05) || d.ess.some((v) => v < 100), (rows) => `The chains have not settled for ${rows} (split R-hat above 1.05, or fewer than 100 effective draws): the limits may shift with another seed. Use more numDraws and numWarmup${o.constraint === "unconstrained" ? "" : ", or fewer or less similar pure spectra"}.`);
+    about((d) => d.splitRHat.some((v) => v > 1.05) || d.ess.some((v) => v < 100), (rows) => `The chains have not settled for ${rows} (split R-hat above 1.05, or fewer than 100 effective draws): the limits may shift with another seed. ${dependent ? "That follows from the pure spectra, see above" : `Use more numDraws and numWarmup${o.constraint === "unconstrained" ? "" : ", or fewer or less similar pure spectra"}`}.`);
     return said;
   }
 
