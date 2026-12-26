@@ -4864,7 +4864,11 @@ machine was busier. An iPad was not measured.
 | 500 trees | 0.15 s, 0.03 s | 2.8 s, 0.2 s |
 | 10-fold cross-validation, 100 trees | 0.3 s, 0.1 s | 5.1 s, 0.8 s |
 
-(The classes were easy to part: 5 to 8 nodes a tree, 223 for the number.)
+(The classes were easy to part: 5 to 8 nodes a tree, 223 for the number.) On 786
+spectra of 2729 points a forest for a number took 6 s and its cross-validation in
+5 folds 26 s. `numPredictorsToSample` is what counts there: with a tenth of the
+variables in place of a third it is well over twice as fast, and on beer the
+error was no larger.
 
 `fit(dataset, { onProgress })` is called ten times a second with
 `{ stage: "trees", done, total }`; the Stop button of the Script cell ends a run
