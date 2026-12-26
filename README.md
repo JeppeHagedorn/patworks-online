@@ -9388,7 +9388,7 @@ identifiers. Indices and fold numbers are 0-based.
   OPLSFilter, DO, EISC without `constituentSpectra`, OPLEC) is refused up
   front with `patworks:preprocessing:MissingResponse`, the error PATworks'
   first fit raises.
-- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls() and knnRegression() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
+- **splitConformal wraps pls(), pcr(), mlr(), huberPls(), kernelPls(), locallyWeightedPls(), lssvm(), sport(), cls(), pacls(), knnRegression() and predictorEnvelope() pipelines, one response** (a `predictionEnsemble()` is refused; PATworks wraps any regressor). `GroupField` is `groups:
   true` (the dataset's groups); `SampleMetadataFields` and arbitrary MATLAB
   estimators are not ported; `predict` returns the intervals with the point
   predictions (`predictInterval` is the same call; the point predictions

@@ -79,6 +79,7 @@ console.log("\nThe seeded places\n");
     "web/sw.js": (f) => `  // ---- ${f}`,
     ".github/workflows/pages.yml": (f) => `      # ---- ${f}`,
     "README.md": (f) => `<!-- ---- ${f} -->`,
+    "tools/check_long_data.mjs": (f) => `  // ---- ${f}`,
   };
   for (const [file, mark] of Object.entries(places)) {
     const lines = readFileSync(root + file, "utf8").split("\n");

@@ -138,11 +138,18 @@ export function familyChecks(pw, at = web) {
       check("nestedValidate: each outer fold is predicted by its chosen model, fitted without it", outer.length > 1 && outer.every(Boolean), outer.join(" "));
     }
 
-    const file = JSON.stringify(pw.recipe({ study: data, window: [data.axis[0], data.axis[data.cols - 1]], template: template() }));
-    const opened = pw.openRecipe(file);
-    // (An opened recipe spells out the defaults of the engine's own steps: here only this one must be the same letter for letter.)
-    const own = ({ steps }) => JSON.stringify(steps.filter((s) => s.op === name));
-    check("a recipe, saved and opened, has the same step and gives the same results", own(opened.template) === own(template()) && own(template()) !== "[]" && alike(said(await (await opened.template.fit(data)).predict(data)), all));
+    const wrong = [];
+    for (const s of settings) {
+      const file = JSON.stringify(pw.recipe({ study: data, window: [data.axis[0], data.axis[data.cols - 1]], template: make(s) }));
+      const opened = pw.openRecipe(file);
+      // (An opened recipe spells out the defaults of the engine's own steps: here only this one must be the same letter for letter.)
+      const own = ({ steps }) => JSON.stringify(steps.filter((step) => step.op === name));
+      const results = async (t) => said(await (await t.fit(data)).predict(data));
+      if (JSON.stringify(opened.recipe) !== file) wrong.push(`${JSON.stringify(s)}: not the same text`);
+      if (own(opened.template) !== own(make(s)) || own(make(s)) === "[]") wrong.push(`${JSON.stringify(s)}: not the same options`);
+      if (!alike(await results(opened.template), await results(make(s)))) wrong.push(`${JSON.stringify(s)}: not the same results`);
+    }
+    check("a recipe, saved and opened, has the same text, the same step and gives the same results", !wrong.length, wrong.join("; "));
 
     const given = new pw.Dataset({ ...data, X: Float64Array.from(data.X), y: Float64Array.from(data.y), classes: data.classes?.slice() });
     const coming = template().fit(given);

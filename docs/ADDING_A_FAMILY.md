@@ -27,6 +27,7 @@ Since wave 12 every new family has files of its own: its engine code is in the t
 - What a part file takes from `patworks.js` is in `familyNeeds()`; what only yours needs, name in a third argument of `familyPart`: `() => ({ applySteps })`.
 - `web/contract.js`, twice: a step under STEPS (`RobustPCA: { ...laterStep, output: "features", axis: "gone" }`; the fields are explained above the table: learns `"none"`, `"x"` or `"y"`, output, axis, rows), a model under MODELS (`PredictorEnvelope: laterRegressor` or `laterClassifier`). `learns` decides about leaks: say less than the truth and a fold is fitted on its own test rows.
 - `node tools/new_protocol.mjs web/<family>.js`: the offline list.
+- `tools/check_long_data.mjs`, only where a call in your file spreads a list among its arguments: what the list holds, as it must be short (`Math.max(...values)` overflows the stack in Safari from 65,536 values).
 - `.github/workflows/pages.yml`: the step that runs your check. `README.md`: one section, with evidence, differences from PATworks and the check. `docs/PORTING.md`: the row, then `node tools/check_porting.mjs --write`.
 
 Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nestedValidate`, `permutationTest`, `recipe`, `openRecipe`, ensembles and `splitConformal` read these tables.
