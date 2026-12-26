@@ -12,8 +12,9 @@
 //      changed, a result or a typed error, never another exception or a hang;
 //   4. files made to do harm, and each limit, at it and beyond it;
 //   5. what is refused, and that the message says what to do;
-//   6. that the reader waits for the first file, and that the page takes .mat
-//      files into the script cell as bytes.
+//   6. that the reader waits for the first file, that the page takes .mat
+//      files into the script cell as bytes and says so beside the code, and that
+//      the ids of samples are where the Library says.
 // No MATLAB has read or written any of these files here. The four files of
 // PATworks' studies that MATLAB wrote are read by tools/check_own_studies.mjs.
 //
@@ -26,7 +27,7 @@ import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { MAT_LIMITS } from "../web/mat.js";
 import { atStart, saidBy, without } from "./later_parts.mjs";
-import { CELL, CHAR, DOUBLE, STRUCT, UINT8, ascii, doubles, element, header, join, matrix, packed, raw } from "./mat_writer.mjs";
+import { CELL, CHAR, DOUBLE, STRUCT, UINT8, ascii, doubles, element, header, join, matFile, matrix, packed, raw } from "./mat_writer.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = `${root}tools/fixtures/mat/`;
@@ -214,9 +215,13 @@ await harm("cells by a size of many factors", file(matrix(CELL, Array(32).fill(2
 await harm("structs that are not there", file(matrix(STRUCT, [1000000, 1000], "s", element(5, raw(new Int32Array([8]))), element(1, ascii("a\0\0\0\0\0\0\0")), EMPTY)), "INVALID_MAT", "ends before");
 await harm("structs by a size of many factors", file(matrix(STRUCT, Array(32).fill(2147483647), "s", element(5, raw(new Int32Array([8]))), element(1, ascii("a\0\0\0\0\0\0\0")), EMPTY)), "INVALID_MAT", "ends before");
 await harm("a name of a field that is cut off", file(matrix(STRUCT, [1, 1], "s", element(5, raw(new Int32Array([4]))), element(1, ascii("a\0\0\0bc")), EMPTY, EMPTY)), "INVALID_MAT", "names of fields");
+await harm("200,000 fields of one name", file(matrix(STRUCT, [1, 1], "s", element(5, raw(new Int32Array([2]))), element(1, ascii("a\0".repeat(200000))), new Uint8Array(1.6e6).map((_, i) => (i % 8 ? 0 : 14)))), "read", ({ s }) => (Object.keys(s).length === 200000 && "_199999_a" in s ? "" : "other fields"), { mb: 700 });
+await harm("a name that is taken when a field is counted", file(matrix(STRUCT, [1, 1], "s", element(5, raw(new Int32Array([8]))), element(1, ascii("a\0\0\0\0\0\0\0_1_a\0\0\0\0a\0\0\0\0\0\0\0")), EMPTY, EMPTY, EMPTY)), "read", ({ s }) => (Object.keys(s).join() === "a,_1_a,_2_a" ? "" : Object.keys(s).join()));
 await harm("a short element of more than its four bytes", file(matrix(CHAR, [1, 5], "t", raw(new Uint32Array([(5 << 16) | 2, 0x64636261])), raw(new Uint32Array([0x65, 0])))), "INVALID_MAT", "an element that is none");
 await harm("numbers that are not there", file(matrix(DOUBLE, [100000, 100000], "x", doubles([1]))), "INVALID_MAT", "holds 1 numbers where its size, 100000 x 100000, needs 10000000000");
 await harm("letters that are not there", file(matrix(CHAR, [1000000, 1000], "t", element(4, raw(new Uint16Array([65]))))), "TOO_LARGE");
+await harm("a size of more blanks than there is room for", file(matrix(CHAR, [1000000, 1000], "t", element(4, new Uint8Array(0)))), "TOO_LARGE");
+await harm("a text with a size and no element for its letters", file(matrix(CHAR, [1, 2], "t")), "INVALID_MAT", "the variable t ends before");
 await harm("rows of text without a letter", file(matrix(CHAR, [2147483647, 0], "t", element(4, new Uint8Array(0)))), "TOO_LARGE");
 await harm("a negative size", file(matrix(DOUBLE, [-1, -1], "x", doubles([1]))), "INVALID_MAT", "no size that can be");
 await harm("one dimension", file(matrix(DOUBLE, [1], "x", doubles([1]))), "INVALID_MAT", "no size that can be");
@@ -352,11 +357,11 @@ await harm(`a string ${MAT_LIMITS.depth} deep`, objectFile(objectPart(), oneCell
 
 console.log("\n5. What is refused\n");
 const AGAIN = 'save("name.mat", "X", "y", "-v7")';
-for (const [name, said] of [["version4.mat", "version 4"], ["bigendian.mat", "opposite order"], ["version73.mat", "version 7.3"]]) {
+for (const [name, said] of [["version4.mat", "version 4"], ["version4_sun.mat", "version 4"], ["bigendian.mat", "opposite order"], ["version73.mat", "version 7.3"]]) {
   const { code, message } = await outcome({ name, bytes: bytesOf(name) });
   check(`${name}: ${code}`, code === manifest.refused[name] && message.startsWith(`${name} `) && message.includes(said) && message.includes(AGAIN) ? "" : message);
 }
-check("each file of the folder has its place in this check", Object.keys(manifest.refused).length === 3 ? "" : Object.keys(manifest.refused));
+check("each file of the folder has its place in this check", Object.keys(manifest.refused).length === 4 ? "" : Object.keys(manifest.refused));
 const signature = new Uint8Array([0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]);
 for (const [what, input, code, said] of [
   ["HDF5 from its first byte", join(signature, new Uint8Array(200)), "MAT_UNSUPPORTED", "version 7.3"],
@@ -415,6 +420,16 @@ check("without mat.js the refusal says so, and the names of the studies still an
 {
   const binary = /const BINARY_NAME = (\/.*\/i);/.exec(readFileSync(`${root}web/app.js`, "utf8"))?.[1] ?? "";
   const accept = /id="script-files-input"[^>]*accept="([^"]*)"/.exec(readFileSync(`${root}web/index.html`, "utf8"))?.[1].split(",") ?? [];
+  const app = readFileSync(`${root}web/app.js`, "utf8");
+  const endings = binary.match(/[a-z]{2,}/g) ?? [];
+  const [above, over] = [/((?:\/\/.*\n)+)const BINARY_NAME/.exec(app)?.[1] ?? "", /\/\*\*(?:(?!\*\/)[^])*\*\/\nasync function readAttachment/.exec(app)?.[0] ?? ""];
+  check("the comments beside them name every such file", [...endings.map((ending) => (above.includes(`(.${ending}`) ? "" : `.${ending} is not above BINARY_NAME`)), ...["SPC", "MRSpectra", "MATLAB"].map((kind) => (over.includes(kind) ? "" : `${kind} is not above readAttachment()`)), endings.length === 3 ? "" : `${endings}`]);
+  const library = readFileSync(`${root}docs/library/data.md`, "utf8");
+  const [cell, rows, string] = [(await read(matFile({ ids: { cells: ["S1", "S2"], shape: [2, 1] } }))).ids, (await read(matFile({ ids: ["S1", "S2"] }))).ids, whole["strings_v7.mat"].column];
+  check("the ids of samples are where the Library says, for each way to keep them", [
+    [cell.cells, rows, string.data].every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === "string")) && !("data" in cell) ? "" : JSON.stringify([cell, rows, string]),
+    library.includes("the ids of samples are a plain list if they are rows of letters, in .cells if they are a cell, and in .data if they are strings") ? "" : "it says otherwise",
+  ]);
   check("the script cell takes .mat files, and gives them as bytes", [/\bmat\b/.test(binary) ? "" : `BINARY_NAME is ${binary}`, accept.includes(".mat") ? "" : `its input accepts ${accept}`]);
 }
 

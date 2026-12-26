@@ -158,7 +158,7 @@ show("dark subtracted, a white for each sample", pw.divideByReference(light, net
 - Title: Read a MATLAB file
 - Stage: data
 - Purpose: Reads the variables of a .mat file: numbers, texts, cells and structs, by name.
-- Use it when: The spectra were saved in MATLAB or Octave, or come from a public data set as .mat. Attach the file to the script cell. The result has every variable by name: the numbers of a matrix are in .data, row after row, and its size is in .shape; the ids of samples, if they are strings, are in .data too. Look at that first, then say which matrix holds the spectra, which the wavelengths and which the reference values.
+- Use it when: The spectra were saved in MATLAB or Octave, or come from a public data set as .mat. Attach the file to the script cell. The result has every variable by name: the numbers of a matrix are in .data, row after row, and its size is in .shape; the ids of samples are a plain list if they are rows of letters, in .cells if they are a cell, and in .data if they are strings. Look at that first, then say which matrix holds the spectra, which the wavelengths and which the reference values.
 - Not when: The file is of version 7.3, which MATLAB needs above 2 GB and some people have as their default: save it again with "-v7". Tables, dates and categories of MATLAB are not read; they come as { unsupported: "table" }, and the rest of the file opens. In MATLAB, table2array(T) and string(c) turn them into what is read. Nothing tells spectra in columns from spectra in rows: with as many samples as wavelengths, draw one before you go on.
 - Also called: import, open, file, mat, matlab, matlab file, octave, scipy, workspace, eigenvector, pls toolbox, dataset object, struct
 - Needs: files

@@ -6109,9 +6109,9 @@ print(X.shape); // [60, 926]: X.data has row after row
 | In MATLAB | Here |
 | --- | --- |
 | numbers of any class, logical | `{ data, shape }`, also for one number: `data` is a `Float64Array`, the last index running fastest (MATLAB's order is the reverse); logical ones have `logical: true` |
-| `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end |
+| `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end; where a file has the size and no letters, blanks |
 | cell | `{ cells, shape }`, in the same order |
-| struct | an object; an array of them is `{ items, shape }` |
+| struct | an object; an array of them is `{ items, shape }`; where a file has several fields `a`, they are `a`, `_1_a`, `_2_a` |
 | `"text"` (string) | a text; several are `{ data: [texts], shape }`, row by row; a missing one is `null` |
 | object of the old kind, such as PLS_Toolbox's `dataset` | `{ class, fields }`: its data, nothing of it is run |
 | table, datetime, categorical, function handle, sparse, complex, 64-bit integers that a number here cannot hold | `{ unsupported: "table" }` and so on, so that the rest of the file opens |
@@ -6143,7 +6143,9 @@ not be added here. `node tools/check_own_studies.mjs` reads all eight from a cop
 PATworks, in the job of the glucose study, which holds up no publication: 346 arrays and
 texts are compared with SciPy, and 18 string arrays with a second reading in Python
 (`tools/make_own_studies_reference.py`). mat-io, run by hand when this was built, reads
-the same 18.
+the same 18. The 111 files that SciPy's own tests come with, many of them, by their names,
+from MATLAB 6.5 to 7.4, were read by hand too: 73 give the same values as in SciPy, and the
+others are of a version or byte order that is refused here, damaged, or hold strings.
 
 ## Batches: grouped validation and scoring
 
