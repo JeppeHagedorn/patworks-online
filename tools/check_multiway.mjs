@@ -393,7 +393,7 @@ const named = { ...measured, labels };
     check(`${name} with center: true cannot, and says so, with the way out`, off(centred) > 0.1 && centred.converged && centred.warnings.length === 1 && /^8 cells have no value in any sample, the first of them at entry 1 \(300\) of mode 2, entry 1 of mode 3\. With center: true .* With center: false the model fills them/.test(centred.warnings[0]), centred.warnings.join(" | "));
   }
   const one = await models["tucker()"]().fit(without((at) => at % (j * k) === 4 * k + 6));
-  check("... of a single cell too", /^One cell has no value in any sample \(entry 5 \(340\) of mode 2, entry 7 of mode 3\)\. .*fills it from the other cells\.$/.test(one.warnings.join(" | ")), one.warnings.join(" | "));
+  check("... of a single cell too", /^One cell has no value in any sample \(entry 5 \(340\) of mode 2, entry 7 of mode 3\)\. .*fills it from the other cells, as long as it has fewer components than the sizes of the modes allow\.$/.test(one.warnings.join(" | ")), one.warnings.join(" | "));
   const some = await models["tucker()"]().fit(without((at) => at % (j * k) === 4 * k + 6 && at > j * k));
   check("... and has none for a cell that one sample has", some.warnings.length === 0, some.warnings.join(" | "));
   // The samples in another mode; and a channel without a value, whose cells are not counted again.

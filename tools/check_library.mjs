@@ -229,6 +229,8 @@ const SHOWN_BY = {
       ]),
     ),
   ),
+  // The example prints what every start comes to.
+  "PARAFAC.seed": "const fitted = await pw.parafac({ numComponents: 2, maxIterations: 3 }).fit({ data: Float64Array.from({ length: 120 }, (_, i) => Math.sin(i * i)), shape: [5, 6, 4] }); print(JSON.stringify(fitted.factors));",
   "estimateDetectorNoise.method": "await pw.estimateDetectorNoise(cal);",
   // The model of the example loses no channel in a shift, and gets no noise.
   "challengeModel.edgePolicy": 'await pw.challengeModel(await template.fit(cal), cal, "shift", [0, 1], { limit: 1 });',
@@ -333,13 +335,15 @@ async function valueFaults(name, js, code, options, given) {
   if (!options.some(({ c, low }) => c || low)) return { ...count, faults };
   const ask = asker(pw, js, code, given);
   for (const { n, c, low, d } of options) {
-    // What the engine says of a value, alone or as a list of one ("one per view", "one or two"),
+    // What the engine says of a value, alone or as a list of one or two ("one per view", "one or two", the sizes of a sample),
     // or as a list as long as the default where that is one (BEADS: three weights).
     const wrong = async (value) => {
       const told = await ask({ [n]: value });
       if (told === null || !about(told, n)) return {};
       const listed = await ask({ [n]: [value] });
       if (listed === null || !about(listed, n)) return {};
+      const paired = await ask({ [n]: [value, value] });
+      if (paired === null || !about(paired, n)) return {};
       if (Array.isArray(d) && d.length > 1) {
         const filled = await ask({ [n]: d.map(() => value) });
         if (filled === null || !about(filled, n)) return {};
