@@ -13,8 +13,9 @@
 // turned spectra, and what another seed changes. The tables of
 // sampleDiagnostics() and latentDiagnostics(). Then what every step and every
 // model of a pipeline must do (tools/family_checks.mjs), and what is said when
-// options or data do not do. crates/patworks-core/tests/robust.rs asks more of
-// the parts (FAST-MCD, spans, several responses).
+// options or data do not do. The numbers that README.md and the Library give of
+// the two are those measured here ("written so in"). crates/patworks-core/tests/robust.rs
+// asks more of the parts (FAST-MCD, spans, several responses).
 
 import { readFileSync } from "node:fs";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
@@ -38,6 +39,59 @@ const apart = (a, b) => (a.length === b.length ? a.reduce((worst, v, i) => Math.
 /** The largest difference as a share of the largest value. */
 const share = (a, b) => apart(a, b) / b.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 const placesOf = (d, ids) => ids.map((id) => d.ids.indexOf(id));
+/** What the documentation says, its lines joined: `written()` holds a sentence or a row of a table in it against what was measured here. */
+const documents = Object.fromEntries([["README.md"], ["docs/library/robust.md"]].map(([path]) => [path, readFileSync(new URL(path, root), "utf8").replace(/\s+/g, " ")]));
+const written = (words, path = "README.md") => check(`... written so in ${path}`, documents[path].includes(words), `it does not say ${JSON.stringify(words)}`);
+/**
+ * Good samples only, normally distributed: `k` directions and noise, and a
+ * reference value of all of them. The share outside at alpha 0.75 and at 1, for
+ * each [rows, times] of `plan`. `fit(dataset, options)` gives a fitted model.
+ */
+const goodOutside = async (seed, k, plan, fit) => {
+  let state = seed;
+  const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
+  const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+  const sds = [3, 2, 2, 2, 2].slice(0, k);
+  const shares = [];
+  for (const [rows, times, response] of plan) {
+    const outside = [0, 0];
+    for (let time = 0; time < times; time++) {
+      const directions = sds.map(() => Array.from({ length: 60 }, normal));
+      const spectrum = (at) => directions[0].map((_, j) => at.reduce((sum, a, m) => sum + a * directions[m][j], 0) + 0.3 * normal());
+      const draw = () => sds.map((sd) => sd * normal());
+      let good;
+      if (response) {
+        const places = Array.from({ length: rows }, draw);
+        good = datasetOf(places.map(spectrum), places.map((at) => at.reduce((sum, a) => sum + a, 0) + 0.5 * normal()));
+      } else good = datasetOf(Array.from({ length: rows }, () => spectrum(draw())));
+      for (const [at, alpha] of [0.75, 1].entries()) {
+        const model = await fit(good, { numComponents: k, alpha, seed: time });
+        outside[at] += model.outliers.length / (rows * times);
+        model.dispose();
+      }
+    }
+    shares.push(outside);
+  }
+  return shares;
+};
+/** goodOutside() for 1, 2, 3 and 5 components with 20 and 40 samples (`times` each) and with 400 (`few`): held against `limits` with 2 components, and against the documents. */
+const goodSamples = async (what, seed, [times, few, response], limits, fit) => {
+  const counts = [1, 2, 3, 5];
+  const percent = (v) => `${(100 * v).toFixed(1)} %`;
+  const table = [[], []];
+  for (const k of counts) {
+    const plan = [[20, times, response], [40, times, response], ...(k === 2 || k === 5 ? [[400, few, response]] : [])];
+    const shares = await goodOutside(seed, k, plan, fit);
+    for (const [at, [rows, n]] of plan.entries()) {
+      const [robust, plain] = shares[at];
+      const [least, most] = k === 2 ? limits[at] : [0.03, rows > 40 ? 0.07 : 0.4];
+      check(`${n} times ${rows} good samples, ${k} component${k > 1 ? "s" : ""}: ${percent(robust)} outside, ${percent(plain)} with nothing trimmed`, robust > least && robust < most && plain > 0.015 && plain < 0.055);
+      table[at]?.push(robust);
+    }
+  }
+  for (const [at, rows] of [20, 40].entries()) written(`| ${what}, ${rows} samples | ${table[at].map((v) => `${Math.round(100 * v)} %`).join(" | ")} |`);
+  return table.map((row) => [row[1], row[3]].map((v) => Math.round(100 * v)));
+};
 
 console.log(`\nPATworks' own tests (${upstream.patworksCommit.slice(0, 7)})\n`);
 for (const { name, X, y, options, expect, error } of upstream.models) {
@@ -128,27 +182,15 @@ console.log("\nPlanted outliers, shifted and turned spectra, other seeds\n");
     for (const [seed, expected] of outliers.entries()) same += placesOf(d, (await pw.robustPca({ numComponents: k, seed }).fit(d)).outliers).join() === expected.join();
     const sets = new Set(outliers.map(String));
     check(`${data}, ${k} components, seeds 0 to 9: ${sets.size === 1 ? "one set" : `${sets.size} sets`} of outliers, NumPy's for every seed`, same === outliers.length, `${same} of ${outliers.length}`);
+    const [least, most] = [Math.min, Math.max].map((of) => of(...outliers.map((rows) => rows.length)));
+    if (data === "beer") written(least === most ? `with ${k} components, seeds 0 to 9 name the same ${least} samples` : `with ${k} components ${least} or ${most}.`);
     const [pairs, all] = [(d.rows * (d.rows - 1)) / 2, new Set()];
     for (const seed of outliers.keys()) all.add((await pw.robustPca({ numComponents: k, numTrials: pairs, seed }).fit(d)).outliers.join());
     check(`... and with numTrials ${pairs}, every pair of samples, one set`, all.size === 1, `${all.size} sets`);
   }
-  // Good samples only: two directions and noise, normally distributed. The limits have no correction for few samples.
-  let state = 12345;
-  const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
-  const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
-  for (const [rows, times, least, most] of [[20, 60, 0.18, 0.24], [40, 60, 0.09, 0.13], [400, 10, 0.03, 0.07]]) {
-    const outside = [0, 0];
-    for (let time = 0; time < times; time++) {
-      const directions = Array.from({ length: 2 }, () => Array.from({ length: 60 }, normal));
-      const good = datasetOf(Array.from({ length: rows }, () => {
-        const [a, b] = [3 * normal(), 2 * normal()];
-        return directions[0].map((v, j) => a * v + b * directions[1][j] + 0.3 * normal());
-      }));
-      for (const [at, alpha] of [0.75, 1].entries()) outside[at] += (await pw.robustPca({ numComponents: 2, alpha, seed: time }).fit(good)).outliers.length / (rows * times);
-    }
-    const said = outside.map((v) => `${(100 * v).toFixed(1)} %`);
-    check(`${times} times ${rows} good samples: ${said[0]} outside, ${said[1]} with nothing trimmed`, outside[0] > least && outside[0] < most && outside[1] < 0.07);
-  }
+  // Good samples only: the limits have no correction for few samples.
+  const [twenty, forty] = await goodSamples("robust PCA", 12345, [60, 10, false], [[0.18, 0.24], [0.09, 0.13], [0.03, 0.07]], (d, options) => pw.robustPca(options).fit(d));
+  written(`of 20 simulated good ones ${twenty[0]} % were outside with 2 components and ${twenty[1]} % with 5, of 40 ${forty[0]} and ${forty[1]} %`, "docs/library/robust.md");
 }
 
 await step("RobustPCA", pw.robustPca, { data: cal, settings: [{ numComponents: 2 }, { numComponents: 4, alpha: 0.6 }, { numComponents: 3, seed: 5 }], steps: () => [pw.snv()], before: pw.mlr() });
@@ -179,13 +221,46 @@ console.log("\nThe step and the model, and what is refused\n");
   check("a missing value is refused, and the sample named", gap.startsWith("NON_FINITE") && gap.includes(cal.ids[4]), gap);
   const none = await refusal(() => pw.robustPca().fit([1, 2]));
   check("something that is no dataset is refused", none.startsWith("INVALID_OPTION"), none);
+  // A study without a test part: nothing in, nothing out, as pw.pca() does.
+  const none0 = cal.take([]);
+  const nothing = async (what, run, [rows, ...lists]) => {
+    const said = await run().then((r) => [r[rows]?.length ?? r[rows], ...lists.map((name) => r[name].length)].join(), (error) => `${error.code}: ${error.message}`);
+    check(`${what} of a dataset without rows gives none`, said === ["", ...lists].map(() => 0).join(), said);
+  };
+  await nothing("transform()", () => model.transform(none0), ["ids", "scores"]);
+  await nothing("reconstruct()", () => model.reconstruct(none0), ["rows", "X"]);
+  await nothing("diagnostics()", () => model.diagnostics(none0), ["ids", "scores", "reconstruction", "residuals", "scoreDistance", "inliers"]);
+  await nothing("predict() of a pipeline with robustPca()", () => fitted.predict(none0), ["ids", "values"]);
+  await nothing("transform() of pw.fitSteps()", () => alone.transform(none0), ["rows", "X"]);
+  const whole = await refusal(async () => model.inverseTransform(await model.transform(test)));
+  check("inverseTransform() of all that transform() gave is refused, and told what to give", whole.startsWith("INVALID_OPTION") && whole.includes("inverseTransform(t.scores, t.columns)"), whole);
+  for (const [what, given] of [["nothing", undefined], ["a number", 3], ["text", "123"]]) {
+    const said = await refusal(() => model.inverseTransform(given));
+    check(`inverseTransform() of ${what} is refused`, said.startsWith("INVALID_OPTION") && /needs scores/.test(said), said);
+  }
+  const hole = await refusal(() => model.inverseTransform([[1, null, 2]]));
+  check("... and of a score that is no number", hole.startsWith("NON_FINITE"), hole);
+  const wrongTest = await refusal(() => model.latentDiagnostics(cal, { test: 5 }));
+  check("latentDiagnostics() of what is no dataset is refused in words", wrongTest.startsWith("INVALID_OPTION") && /must be a dataset/.test(wrongTest), wrongTest);
+  const noReference = await refusal(() => model.latentDiagnostics(none0));
+  check("... and without a reference row", noReference.startsWith("TOO_FEW_ROWS") && /at least one/.test(noReference), noReference);
   model.dispose();
   const gone = await refusal(() => model.transform(test));
   check("dispose() ends it", gone.startsWith("STALE_HANDLE"), gone);
-  for (const options of [{ numComponents: 0 }, { alpha: 0.49 }, { alpha: "0.75" }, { confidence: 0.5 }, { confidence: 1 }, { numTrials: 1.5 }, { seed: -1 }, { useMCD: 1 }]) {
+  for (const options of [{ numComponents: 0 }, { alpha: 0.49 }, { alpha: "0.75" }, { confidence: 0.5 }, { confidence: 1 }, { numTrials: 1.5 }, { numTrials: 1000001 }, { numTrials: 1e8 }, { seed: -1 }, { useMCD: 1 }]) {
     const text = await refusal(() => pw.robustPca(options));
     check(`${JSON.stringify(options)} is refused by the option's name`, text.startsWith("INVALID_OPTION") && text.includes(Object.keys(options)[0]), text);
   }
+  {
+    // Of every start of the search only the ten best are kept, so more of them take time and no memory.
+    const { memory } = await (await import(new URL("web/pkg/patworks_more.js", root).href)).default(); // (the exports of the module that is loaded)
+    const before = memory.buffer.byteLength;
+    const many = await pw.robustPca({ numComponents: 10, numTrials: 40000 }).fit(cal);
+    many.dispose();
+    const more = (memory.buffer.byteLength - before) / 1e6;
+    check(`numTrials 40000 with 10 components takes ${more.toFixed(1)} MB more`, more < 5);
+  }
+  check("a million random directions is the most", pw.robustPca({ numTrials: 1e6 }).numTrials === 1e6 && /from 1 to 1000000/.test(await refusal(() => pw.robustPca({ numTrials: 1e8 }))));
   const named = pw.robustPca({ NumComponents: 3, UseMCD: false, Cutoff: 0.9, RandomState: 4 });
   check("PATworks' names of the options, the old ones too", named.numComponents === 3 && named.useMCD === false && named.confidence === 0.9 && named.seed === 4);
   const few = cal.take([0, 1, 2, 3, 4, 5, 6]);
@@ -193,6 +268,11 @@ console.log("\nThe step and the model, and what is refused\n");
   check("more components than half the samples are refused in words", tooMany.startsWith("COMPONENTS_UNAVAILABLE patworks:robust:TooManyComponents") && /Use 3 or fewer/.test(tooMany), tooMany);
   const lone = await refusal(() => pw.robustPca({ numComponents: 1 }).fit(cal.take([0])));
   check("one sample is refused", lone.startsWith("TOO_FEW_ROWS patworks:robust:TooFewSamples"), lone);
+  // (The mean of 7 or 10 equal numbers is rounded: what is left of them is no component.)
+  for (const rows of [5, 7, 10]) for (const alpha of [0.75, 1]) {
+    const one = await refusal(() => pw.robustPca({ numComponents: 1, alpha }).fit(datasetOf(Array.from({ length: rows }, () => [0.1, 0.3, 0.7, 1.1, 2.3]))));
+    check(`${rows} samples that are one, alpha ${alpha}: refused`, one.startsWith("FIT_FAILED patworks:robust:ZeroRank"), one);
+  }
   const same = await refusal(() => pw.robustPca({ numComponents: 1, useMCD: false }).fit(changed(cal, (v, i, j) => cal.X[(i < 35 ? 0 : i) * cal.cols + j])));
   check("35 of 40 samples that are one: refused, and told what helps", same.startsWith("FIT_FAILED patworks:robust:DegenerateSubset") && /larger alpha/.test(same), same);
 }
@@ -324,30 +404,53 @@ console.log("\nRobust PLS: planted samples, what it costs, shifted and reordered
     const errors = [errorOf((await robust.predict(fresh)).values), errorOf((await plain.predict(fresh)).values)];
     check(`${name} at 1100 to 1328 nm, 2 components: all ${planted.length} outside and ${robust.outliers.length - found[0]} others, with nothing trimmed ${found[1]}; RMSEP ${errors[0].toFixed(3)} and ${errors[1].toFixed(3)}, ${least.toFixed(3)} by pw.pls() without them`, found[0] === planted.length && found[1] < planted.length && errors[0] < 0.8 * errors[1], `${found}; ${errors}`);
   }
+  {
+    // The same wrong values in whole spectra: it misses them, and predicts worse than PLS on the same data.
+    const bad = misread(cal);
+    const [ratios, wholes] = [[], []];
+    for (const [name, steps, numComponents] of [["as measured", [], 2], ["as measured", [], 3], ["as measured", [], 4], ["after SNV", [pw.snv()], 4]]) {
+      const f = await pw.pipeline(...steps, pw.robustPls({ numComponents })).fit(bad);
+      const found = count(bad, wrong, f);
+      const errors = [errorOf((await f.predict(test)).values), errorOf(await predicted(bad, test, ...steps, pw.pls({ components: numComponents }))), errorOf(await predicted(bad, test, ...steps, pw.huberPls({ components: numComponents })))];
+      const row = `| ${name}, ${numComponents} components | ${found} | ${f.outliers.length - found} | ${errors.map((v) => v.toFixed(2)).join(" | ")} |`;
+      check(`whole spectra ${name}, 4 wrong reference values, ${numComponents} components: ${found} found, RMSEP ${errors.map((v) => v.toFixed(3)).join(", ")} by robust PLS, pw.pls() and pw.huberPls()`, found < 2 && errors[0] > 1.5 * errors[1] && errors[2] < 1.2 * errors[1]);
+      written(row);
+      if (!steps.length) (ratios.push(errors[0] / errors[1]), wholes.push(found));
+    }
+    written(`on those of the beers it found ${Math.min(...wholes)} or ${Math.max(...wholes)} of the same 4 wrong values, with ${Math.min(...ratios).toFixed(1)} to ${Math.max(...ratios).toFixed(1)} times the error of PLS`, "docs/library/robust.md");
+    const all = [];
+    for (const steps of [[], [pw.snv()]]) for (const numComponents of [2, 3, 4]) {
+      const f = await pw.pipeline(...steps, pw.robustPls({ numComponents, numTrials: 780 })).fit(bad);
+      const errors = [errorOf((await f.predict(test)).values), errorOf(await predicted(bad, test, ...steps, pw.pls({ components: numComponents }))), errorOf(await predicted(bad, test, ...steps, pw.huberPls({ components: numComponents })))];
+      all.push([count(bad, wrong, f), errors[0] > Math.max(errors[1], errors[2])]);
+    }
+    const [fewest, most] = [Math.min, Math.max].map((of) => of(...all.map(([found]) => found)));
+    check(`... with every pair of samples ${fewest} to ${most} of the 4 are found in six such fits, and both others predict better every time`, all.every(([, worse]) => worse) && most < 4);
+    written(`With every pair of samples it finds ${fewest} to ${most} of the 4 and still predicts worse than both.`);
+  }
+  {
+    // The unit of the references alone: another fit, where pw.pls() gives the same.
+    const fits = [];
+    for (const by of [1, 0.01]) {
+      const d = withY(cal, cal.y.map((v) => v * by));
+      const f = await robustPls({ numComponents: 3, numTrials: 780 }).fit(d);
+      const back = (values) => errorOf(values.map((v) => v / by));
+      fits.push({ outside: placesOf(d, f.outliers), robust: back((await f.predict(test)).values), plain: back(await predicted(d, test, pw.pls({ components: 3 }))) });
+    }
+    const [percent, fraction] = fits;
+    const same = percent.outside.filter((i) => fraction.outside.includes(i)).length;
+    check(`the references as a fraction and not in %: ${percent.outside.length} and ${fraction.outside.length} outside, ${same} the same, RMSEP ${percent.robust.toFixed(3)} and ${fraction.robust.toFixed(3)} %; pw.pls() ${percent.plain.toFixed(3)} both times`, same < percent.outside.length && Math.abs(percent.robust - fraction.robust) > 0.1 && Math.abs(percent.plain - fraction.plain) < 1e-9);
+    written(`${percent.outside.length} samples lie outside with the extract in % and ${fraction.outside.length} with it as a fraction, ${same} of them the same, and the RMSEP is ${percent.robust.toFixed(2)} and ${fraction.robust.toFixed(2)} %; \`pw.pls()\` has ${percent.plain.toFixed(2)} both times.`);
+    written("so another unit of the reference values (% or fraction) puts other samples outside", "docs/library/robust.md");
+  }
   // What it costs: the weakest and the strongest beers do not agree with the others on whole spectra, and without them no PLS predicts such beers.
   const f = await pw.pipeline(pw.snv(), pw.robustPls({ numComponents: 4 })).fit(cal);
   const inside = cal.take([...cal.ids.keys()].filter((i) => f.inliers[i]));
   const errors = [(await f.predict(test)).values, await predicted(inside, test, pw.snv(), pw.pls({ components: 4 })), await predicted(cal, test, pw.snv(), pw.pls({ components: 4 }))].map(errorOf);
   check(`whole spectra after SNV, 4 components, nothing planted: ${f.outliers.length} outside, among them the weakest and the strongest beer; RMSEP ${errors[0].toFixed(3)}, pw.pls() on the ${inside.rows} others ${errors[1].toFixed(3)}, on all ${errors[2].toFixed(3)}`, [0, 39].every((i) => f.outliers.includes(cal.ids[i])) && Math.abs(errors[0] - errors[1]) < 0.2 && errors[0] > 2 * errors[2], errors.join(", "));
-  // Good samples only, as for robust PCA: the limits have no correction for few samples.
-  let state = 54321;
-  const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
-  const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
-  for (const [rows, times, least, most] of [[20, 40, 0.1, 0.18], [40, 40, 0.06, 0.12], [400, 5, 0.03, 0.07]]) {
-    const outside = [0, 0];
-    for (let time = 0; time < times; time++) {
-      const directions = Array.from({ length: 2 }, () => Array.from({ length: 60 }, normal));
-      const places = Array.from({ length: rows }, () => [3 * normal(), 2 * normal()]);
-      const good = datasetOf(places.map(([a, b]) => directions[0].map((v, j) => a * v + b * directions[1][j] + 0.3 * normal())), places.map(([a, b]) => a + b + 0.5 * normal()));
-      for (const [at, alpha] of [0.75, 1].entries()) {
-        const model = await robustPls({ numComponents: 2, alpha, seed: time }).fit(good);
-        outside[at] += model.outliers.length / (rows * times);
-        model.dispose();
-      }
-    }
-    const said = outside.map((v) => `${(100 * v).toFixed(1)} %`);
-    check(`${times} times ${rows} good samples: ${said[0]} outside, ${said[1]} with nothing trimmed`, outside[0] > least && outside[0] < most && outside[1] < 0.07, said.join(", "));
-  }
+  // Good samples only, as for robust PCA.
+  const [twenty] = await goodSamples("robust PLS", 54321, [40, 5, true], [[0.1, 0.18], [0.06, 0.12], [0.03, 0.07]], (d, options) => robustPls(options).fit(d));
+  written(`of 20 good ones ${twenty[0]} % lay outside with 2 components, ${twenty[1]} % with 5`, "docs/library/robust.md");
   const [data] = plsDataOf("beer with both");
   const options = { numComponents: 3 };
   const base = await robustPls(options).fit(data);
@@ -406,6 +509,20 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
   check("transform(), inverseTransform() and reconstruct() belong together", columns === 3 && names.join() === "rsimpls0,rsimpls1,rsimpls2" && apart(back.X, rebuilt.X) === 0 && apart(rebuilt.X, d.reconstruction) < 1e-12);
   const tooWide = await refusal(() => fitted.inverseTransform([[1, 2, 3, 4]]));
   check("... no more scores than components", tooWide.startsWith("SHAPE_MISMATCH patworks:regression:ScoreSize"), tooWide);
+  const whole = await refusal(async () => fitted.inverseTransform(await fitted.transform(test)));
+  check("... nor all that transform() gave", whole.startsWith("INVALID_OPTION") && whole.includes("inverseTransform(t.scores, t.columns)"), whole);
+  const none = cal.take([]);
+  const emptied = await Promise.all([fitted.diagnostics(none), fitted.transform(none), fitted.reconstruct(none)]).then(([d, t, r]) => [d.ids, d.predictions, d.scores, d.residuals, d.response ?? [], t.scores, r.X].map((list) => list.length).join() + r.rows, (error) => `${error.code}: ${error.message}`);
+  check("diagnostics(), transform() and reconstruct() of a dataset without rows give none", emptied === "0,0,0,0,0,0,00", emptied);
+  const noScore = await fitted.score(none).catch((error) => `${error.code}: ${error.message}`);
+  check("... and score() no number, as that of pls()", Number.isNaN(noScore), noScore);
+  for (const [what, run] of [
+    ["sampleDiagnostics() without data", () => fitted.sampleDiagnostics()], ["diagnostics() without data", () => fitted.diagnostics()], ["transform() without data", () => fitted.transform()], ["reconstruct() without data", () => fitted.reconstruct()], ["score() without data", () => fitted.score()],
+    ["latentDiagnostics() with a number as test", () => fitted.latentDiagnostics(cal, { test: 5 })], ["latentDiagnostics() with null as validation", () => fitted.latentDiagnostics(cal, { validation: null })], ["latentDiagnostics() of a list", () => fitted.latentDiagnostics([1, 2])],
+  ]) {
+    const said = await refusal(run);
+    check(`${what}: refused in words`, said.startsWith("INVALID_OPTION") && /must be a dataset/.test(said), said);
+  }
   fitted.dispose();
   for (const [what, run] of [["predict()", () => fitted.predict(test)], ["latentDiagnostics()", () => fitted.latentDiagnostics()], ["inverseTransform()", () => fitted.inverseTransform([[1, 2, 3]])]]) {
     const gone = await refusal(run);
@@ -414,7 +531,7 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
   const robustPca = await pw.robustPca({ numComponents: 3 }).fit(cal);
   const [along, ends] = [await robustPca.latentDiagnostics(undefined, { test }), await robustPca.diagnostics(test)];
   check("latentDiagnostics() of robust PCA ends at the squares of its distances", along.kind === "robust-pca" && along.componentLabel === "PC" && along.test.t2.every((row, i) => Math.abs(row[2] / ends.scoreDistance[i] ** 2 - 1) < 1e-9) && along.test.q.every((row, i) => Math.abs(row[2] / ends.orthogonalDistance[i] ** 2 - 1) < 1e-9));
-  for (const options of [{ numComponents: 0 }, { robustComponents: 0 }, { robustComponents: 2.5 }, { alpha: 0.49 }, { confidence: 1 }, { numTrials: 0 }, { seed: 0.5 }, { useMCD: true }]) {
+  for (const options of [{ numComponents: 0 }, { robustComponents: 0 }, { robustComponents: 2.5 }, { alpha: 0.49 }, { confidence: 1 }, { numTrials: 0 }, { numTrials: 5e9 }, { seed: 0.5 }, { useMCD: true }]) {
     const text = await refusal(() => pw.robustPls(options));
     check(`${JSON.stringify(options)} is refused by the option's name`, text.startsWith("INVALID_OPTION") && text.includes(Object.keys(options)[0]), text);
   }
@@ -427,6 +544,37 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
   await say("three samples", "TOO_FEW_ROWS patworks:robust:TooFewSamples", cal.take([0, 1, 2]), { numComponents: 1 }, /at least four/);
   await say("four components of seven samples", "COMPONENTS_UNAVAILABLE patworks:robust:TooManyComponents", cal.take([0, 1, 2, 3, 4, 5, 6]), { numComponents: 4 }, /or fewer/);
   await say("fewer robust components than components", "COMPONENTS_UNAVAILABLE patworks:robust:TooManyComponents", cal, { numComponents: 3, robustComponents: 2 }, /robustComponents/);
+  // Blanks beside spiked samples: 30 + 10 agree in nothing but the blanks.
+  const spiked = (blanks, others, blank = () => 0) => {
+    let state = 77;
+    const uniform = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const normal = () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform());
+    const y = [...Array.from({ length: blanks }, () => blank(normal)), ...Array.from({ length: others }, (_, i) => 5 + 5 * i)];
+    return datasetOf(y.map((c) => {
+      const [water, slope] = [1 + 0.05 * normal(), 0.05 * normal()];
+      return Array.from({ length: 80 }, (_, j) => water * Math.exp(-(((j - 30) / 12) ** 2)) + (slope * j) / 80 + 0.01 * c * Math.exp(-(((j - 55) / 6) ** 2)) + 0.0005 * normal());
+    }), y);
+  };
+  for (const [blanks, others] of [[30, 10], [32, 8], [40, 10]]) await say(`${blanks} blanks and ${others} spiked samples`, "FIT_FAILED patworks:robust:NoPredictiveCovariance", spiked(blanks, others), { numComponents: 2 }, new RegExp(`The \\d+ of ${blanks + others} samples .* all have the reference value 0: .*larger alpha`));
+  const everyFold = await refusal(() => pw.crossValidate(robustPls({ numComponents: 2 }), spiked(30, 10), { folds: 5 }));
+  check("... in crossValidate() too, where every fold would have predicted 0", everyFold.startsWith("FIT_FAILED patworks:robust:NoPredictiveCovariance"), everyFold);
+  {
+    const data = spiked(30, 10);
+    const f = await robustPls({ numComponents: 2, alpha: 0.9 }).fit(data);
+    const { values } = await f.predict(data);
+    check("... and with the larger alpha it says (0.9) the strongest is predicted near its 50", Math.abs(values[39] - 50) < 5, values[39]);
+    // Blanks that were measured, 0 to within 0.01: no value is the same, and the fit is as useless. It is said.
+    const measured = await robustPls({ numComponents: 2 }).fit(spiked(30, 10, (normal) => 0.01 * normal()));
+    check("blanks that differ a little: the fit warns that the spiked samples lie beyond the references it rests on", measured.warnings.some((w) => Number(/^(\d+) of 40 calibration samples have reference values outside .* the range of the samples that the final regression rests on/.exec(w)?.[1]) >= 10), measured.warnings.join(" / "));
+    const clean = await pw.pipeline(pw.selectRange({ start: 1100, end: 1328 }), pw.robustPls({ numComponents: 2 })).fit(cal);
+    check("... and the beers at 1100 to 1328 nm have no such warning", !clean.warnings.some((w) => /have reference values outside/.test(w)), clean.warnings.join(" / "));
+  }
+  for (const [rows, numComponents, taken] of [[40, 2, 10], [40, 11, 12], [12, 2, 6], [12, 6, 6]]) {
+    const { details } = await robustPls({ numComponents }).fit(cal.take(Array.from({ length: rows }, (_, i) => i)));
+    check(`robustComponents left out: ${taken} for ${numComponents} components of ${rows} samples`, details.robustComponentsFitted === taken, details.robustComponentsFitted);
+  }
+  written("Left out: 10, or numComponents + 1 if that is more, but at most as many as the data have and half the number of samples.", "docs/library/robust.md");
+  check("README.md names robustPls() where it says what the third module holds", /A third module, [^|]*?holds the families[^|]*?`pw\.robustPca\(\)`, `pw\.robustPls\(\)`[^|]*?\) and loads/.test(documents["README.md"]));
   await say("one reference value for all", "FIT_FAILED patworks:robust:NoPredictiveCovariance", withY(cal, cal.y.map(() => 12)), { numComponents: 2 }, /./);
 }
 

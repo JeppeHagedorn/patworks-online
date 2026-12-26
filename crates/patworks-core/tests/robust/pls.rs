@@ -1046,3 +1046,143 @@ fn what_is_refused() {
     );
     assert!(model.inverse_transform(&Mat::zeros(1, 1)).is_ok());
 }
+
+/// Three quarters or more with one reference value, as of blanks beside spiked
+/// samples: what agrees with one another says nothing of the reference. The
+/// covariance is then rounding, and so is the size PATworks measures it by; it
+/// goes on, and predicts one value for everything, or what the rounding makes
+/// of it. Refused here; and a fit that is not refused predicts.
+#[test]
+fn references_that_do_not_vary_are_refused() {
+    let nothing = "patworks:robust:NoPredictiveCovariance";
+    let peak = |at: f64, width: f64| -> Vec<f64> {
+        (0..80)
+            .map(|j| (-((j as f64 - at) / width).powi(2)).exp())
+            .collect()
+    };
+    let (water, band) = (peak(30.0, 12.0), peak(55.0, 6.0));
+    let made = |blanks: usize, spiked: usize, blank: f64, seed: u32| -> (Mat, Mat) {
+        let mut normal = Normal::new(seed);
+        let n = blanks + spiked;
+        let (level, mut x) = (normal.matrix(n, 1), normal.matrix(n, 80));
+        let y: Vec<f64> = (0..n)
+            .map(|i| match i.checked_sub(blanks) {
+                None => blank,
+                Some(k) => blank + 5.0 * (k + 1) as f64,
+            })
+            .collect();
+        for i in 0..n {
+            for (j, v) in x.row_mut(i).iter_mut().enumerate() {
+                *v = 5e-4 * *v
+                    + (1.0 + 0.05 * level.data[i]) * water[j]
+                    + 0.01 * (y[i] - blank) * band[j];
+            }
+        }
+        (x, column(y))
+    };
+    for seed in 1..=8 {
+        // (0.1 + 0.2 is not 0.3: references that were computed differ by rounding.)
+        for (blanks, spiked, blank) in [(30, 10, 0.0), (32, 8, 12.1), (40, 10, 0.3)] {
+            let (x, mut y) = made(blanks, spiked, blank, seed);
+            if blank == 0.3 {
+                y.data[4] = 0.1 + 0.2;
+                assert_ne!(y.data[4], y.data[5]);
+            }
+            for a in [1, 2] {
+                let error = RobustPls::fit(&x, &y, &with(a, seed)).unwrap_err();
+                let name = format!("{blanks} + {spiked}, {a}, {seed}: {}", error.message);
+                assert_eq!(error.id, nothing, "{name}");
+                let value = format!("the reference value {blank}:");
+                assert!(error.message.contains(&value), "{name}");
+                let of = format!(" of {} samples", blanks + spiked);
+                assert!(error.message.contains(&of), "{name}");
+            }
+            let all = RobustPls::fit(&x, &y, &all_kept(2)).unwrap();
+            let off = relative(&all.predict(&x).unwrap().data, &y.data);
+            assert!(off < 0.2, "{off}");
+        }
+    }
+    // Whatever the shares are: refused, or the samples of the regression have
+    // references that differ.
+    let (mut refused, mut fitted) = (0, 0);
+    for seed in 1..=6 {
+        for blanks in [16, 20, 24, 26, 28, 29, 30, 31, 34] {
+            let (x, y) = made(blanks, 40 - blanks, 0.0, seed);
+            match RobustPls::fit(&x, &y, &with(2, seed)) {
+                Err(error) => {
+                    assert_eq!(error.id, nothing, "{blanks} {seed}: {}", error.message);
+                    assert!(blanks >= 20, "{blanks} {seed}");
+                    refused += 1;
+                }
+                Ok(model) => {
+                    let of = |i: usize| (model.weights[i], y.data[i]);
+                    assert!((0..40).any(|i| of(i).0 && of(i).1 > 0.0));
+                    let predicted = model.predict(&x).unwrap().data;
+                    assert!(max_abs_diff(&predicted, &[predicted[0]; 40]) > 0.1);
+                    fitted += 1;
+                }
+            }
+        }
+    }
+    println!("{refused} refused, {fitted} fitted");
+    assert!(refused >= 12 && fitted >= 12);
+
+    // Of two responses, one that the samples of the regression do not vary in.
+    let (x, y) = made(34, 6, 0.0, 3);
+    let water_too: Vec<f64> = (0..40)
+        .map(|i| x.get(i, 30) * 100.0 + 0.1 * (i as f64).sin())
+        .collect();
+    let both = Mat::from_columns(40, &[water_too.clone(), y.data.clone()]);
+    let error = RobustPls::fit(&x, &both, &with(2, 0)).unwrap_err();
+    assert_eq!(error.id, nothing);
+    assert!(error.message.contains("of response 2"), "{}", error.message);
+    // One that no sample varies in is a constant, as in PATworks.
+    let both = Mat::from_columns(40, &[water_too, vec![7.0; 40]]);
+    let model = RobustPls::fit(&x, &both, &with(2, 0)).unwrap();
+    let second = model.predict(&x).unwrap().column(1);
+    assert!(max_abs_diff(&second, &[7.0; 40]) < 1e-10);
+}
+
+/// `max(A, min(rank, max(A + q, 10), n / 2))` components for the covariances.
+#[test]
+fn how_many_robust_components_are_taken() {
+    let (x, y, _, _) = data(&Value::Null, "beer");
+    for (n, a, taken) in [
+        (40, 2, 10),
+        (40, 11, 12),
+        (14, 2, 7),
+        (12, 2, 6),
+        (12, 6, 6),
+    ] {
+        let model = RobustPls::fit(&rows(&x, 0, n), &rows(&y, 0, n), &with(a, 0));
+        let model = model.unwrap_or_else(|e| panic!("{n} {a}: {}", e.message));
+        assert_eq!(model.robust_components, taken, "{n} {a}");
+    }
+}
+
+/// The unit of the references alone, and another order of the samples, change
+/// which samples agree: spectra and references are searched together. (PLS
+/// knows neither.) What does not change it is above.
+#[test]
+fn another_unit_of_the_references_is_another_fit() {
+    let (x, y, _, _) = data(&Value::Null, "beer");
+    // Every pair of samples is looked at, so it is not the draws.
+    let every = RobustPlsOptions {
+        num_trials: 780,
+        ..with(3, 0)
+    };
+    let fit = |x: &Mat, y: &Mat| RobustPls::fit(x, y, &every).unwrap();
+    let base = outside(&fit(&x, &y).inliers);
+    let fraction = scaled(y.clone(), &[0.01]);
+    assert_ne!(outside(&fit(&x, &fraction).inliers), base);
+    let together = outside(&fit(&scaled(x.clone(), &vec![0.01; x.cols]), &fraction).inliers);
+    assert_eq!(together, base);
+    let turned: Vec<usize> = (0..40).rev().collect();
+    let other = fit(&x.select_rows(&turned), &y.select_rows(&turned));
+    let back: Vec<usize> = outside(&other.inliers)
+        .iter()
+        .map(|i| 39 - i)
+        .rev()
+        .collect();
+    assert_ne!(back, base);
+}

@@ -23,6 +23,9 @@ export function functions({
     }
   };
 
+  /** What the engine makes of `rows` rows; of none it is no number at all (it could not tell how many variables they have). */
+  const ofRows = (rows, run) => Float64Array.from(rows ? run() : []);
+
   const fitted = ({ numComponents, alpha, confidence, numTrials, seed, useMCD }, { X, rows, cols }) => engine().RobustPcaModel.fit(X, rows, cols, numComponents, alpha, confidence, numTrials, seed, useMCD);
   const namesOf = (count) => Array.from({ length: count }, (_, a) => `robpca${a}`);
   /** What a fit learned, its rows by their ids: the details of the step, and what the model's own properties are made of. */
@@ -33,16 +36,20 @@ export function functions({
     return { ...rest, outliers: ids.filter((_, i) => !inside.has(i)), hSubsets: { initial: said(initial), refined: said(refined), reweighted: said(reweighted) } };
   };
 
+  const isList = (value) => Array.isArray(value) || (ArrayBuffer.isView(value) && !(value instanceof DataView));
   /** The rows of scores that an inverseTransform() got, checked: [the numbers row by row, their columns]. */
   const givenScores = (scores, columns, most, id) => {
-    const nested = Array.isArray(scores) && typeof scores[0] === "object";
+    if (!isList(scores)) {
+      throw new PatworksError("INVALID_OPTION", `inverseTransform() needs scores: a list of rows, or the numbers row by row with their number of columns${scores?.scores ? ". From what transform() gave, give its scores and its columns: inverseTransform(t.scores, t.columns)" : `; got ${shown(scores)}`}.`);
+    }
+    const nested = isList(scores[0]);
     const width = columns ?? (nested ? scores[0].length : most);
-    const flat = Float64Array.from(nested ? scores.flatMap((row) => Array.from(row)) : (scores ?? []));
-    if (!(Number.isInteger(width) && width > 0 && width <= most) || flat.length % width || (nested && scores.some((row) => row.length !== width))) {
+    const flat = nested ? Array.from(scores).flatMap((row) => (isList(row) ? Array.from(row) : [row])) : Array.from(scores);
+    if (!(Number.isInteger(width) && width > 0 && width <= most) || flat.length % width || (nested && scores.some((row) => row?.length !== width))) {
       throw regressorFailure(id, `inverseTransform() needs rows of equally many scores, at most ${most} each; got ${flat.length} numbers in rows of ${shown(width)}.`, "SHAPE_MISMATCH");
     }
-    if (flat.some((v) => !Number.isFinite(v))) throw new PatworksError("NON_FINITE", "inverseTransform() needs scores that are finite numbers.");
-    return [flat, width];
+    if (!flat.every(Number.isFinite)) throw new PatworksError("NON_FINITE", "inverseTransform() needs scores that are finite numbers.");
+    return [Float64Array.from(flat), width];
   };
 
   /** Matrices and columns one after the other: `take(count)` gives the next ones. */
@@ -62,7 +69,9 @@ export function functions({
     const { test, validation, components, confidence = 0.95 } = options;
     checkConfidence(confidence);
     const counts = Uint32Array.from(componentCounts("components", components));
-    const cohorts = [reference ? { ids: reference.ids, X: rowsOf(reference) } : own, ...[test, validation].map((d) => (d === undefined ? { ids: [], X: [] } : { ids: d.ids, X: rowsOf(d) }))];
+    const of = (dataset) => ({ X: rowsOf(dataset), ids: dataset.ids }); // (rowsOf() refuses what is no dataset)
+    const cohorts = [(reference ?? null) === null ? own : of(reference), ...[test, validation].map((d) => (d === undefined ? { ids: [], X: [] } : of(d)))];
+    if (!cohorts[0].ids.length) throw new PatworksError("TOO_FEW_ROWS", "The reference rows of latentDiagnostics() set the limits: give at least one, or none at all for the calibration samples.");
     const X = new Float64Array(cohorts.reduce((sum, c) => sum + c.X.length, 0));
     cohorts.reduce((at, c) => (X.set(c.X, at), at + c.X.length), 0);
     const path = call("DIAGNOSTICS_FAILED", reference, () => model.latentDiagnostics(X, Uint32Array.from(cohorts, (c) => c.ids.length), counts, confidence));
@@ -123,7 +132,7 @@ export function functions({
     /** The scores of the rows of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
     async transform(dataset) {
       const X = this.#rows(dataset, "transform()");
-      const scores = Float64Array.from(call("PREDICT_FAILED", dataset, () => this.#live().transform(X, dataset.rows)));
+      const scores = ofRows(dataset.rows, () => call("PREDICT_FAILED", dataset, () => this.#live().transform(X, dataset.rows)));
       return { ids: dataset.ids.slice(), scores, columns: this.numComponents, names: namesOf(this.numComponents) };
     }
 
@@ -138,7 +147,7 @@ export function functions({
     async reconstruct(dataset) {
       const X = this.#rows(dataset, "reconstruct()");
       const model = this.#live();
-      return new Dataset({ ...dataset, X: Float64Array.from(call("PREDICT_FAILED", dataset, () => model.inverseTransform(model.transform(X, dataset.rows), this.numComponents))) });
+      return new Dataset({ ...dataset, X: ofRows(dataset.rows, () => call("PREDICT_FAILED", dataset, () => model.inverseTransform(model.transform(X, dataset.rows), this.numComponents))) });
     }
 
     /**
@@ -149,7 +158,7 @@ export function functions({
      */
     async diagnostics(dataset) {
       const X = this.#rows(dataset, "diagnostics()");
-      const all = call("DIAGNOSTICS_FAILED", dataset, () => this.#live().diagnostics(X, dataset.rows));
+      const all = ofRows(dataset.rows, () => call("DIAGNOSTICS_FAILED", dataset, () => this.#live().diagnostics(X, dataset.rows)));
       const [n, k, p] = [dataset.rows, this.numComponents, this.axis.length];
       const [scores, reconstruction, residuals, scoreDistance, orthogonalDistance, within] = [n * k, n * p, n * p, n, n, n].map(reader(all));
       const { scoreCutoff, orthogonalCutoff } = this;
@@ -179,6 +188,12 @@ export function functions({
     }
   }
 
+  /** The rows of `dataset` as a fitted robustPls() pipeline takes them, for `what`. */
+  const rowsFor = (fitted, dataset, what) => {
+    checkDataset(dataset, `The data of ${what}`);
+    return regressorRows(fitted, dataset);
+  };
+
   /** What a robustPls() pipeline is after its fit. */
   class FittedRobustPls extends FittedRegressor {
     #calibration;
@@ -200,14 +215,18 @@ export function functions({
       const { numComponents, alpha } = steps[steps.length - 1];
       const { numComponentsFitted } = details;
       if (numComponentsFitted < numComponents) this.warnings.push(`Only ${numComponentsFitted} of ${numComponents} components were fitted: they explain all covariance between spectra and response.`);
+      const used = dataset.y.filter((_, i) => this.trainingWeights[i]);
+      const [low, high] = used.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
+      const beyond = dataset.y.reduce((count, v) => count + (v < low || v > high), 0);
+      if (beyond >= Math.max(3, dataset.rows / 10)) this.warnings.push(`${beyond} of ${dataset.rows} calibration samples have reference values outside ${Number(low.toPrecision(6))} to ${Number(high.toPrecision(6))}, the range of the samples that the final regression rests on. If they are right, the model leaves out an end of the range and predicts badly there: compare with pls() by cross-validation.`);
       if (alpha < 1 && this.outliers.length > dataset.rows / 4) this.warnings.push(`${this.outliers.length} of ${dataset.rows} calibration samples lie outside the limits. With few samples, or many components for them, the limits are too narrow for good samples too: compare with alpha 1 and with fewer components.`);
     }
 
     /** The scores of `dataset`: { ids, scores (rows x columns, row-major), columns, names }. */
     async transform(dataset) {
-      const X = regressorRows(this, dataset);
+      const X = rowsFor(this, dataset, "transform()");
       const columns = this.details.numComponentsFitted;
-      const scores = Float64Array.from(call("PREDICT_FAILED", dataset, () => (dataset.rows ? this.model.transform(X, dataset.rows) : [])));
+      const scores = ofRows(dataset.rows, () => call("PREDICT_FAILED", dataset, () => this.model.transform(X, dataset.rows)));
       return { ids: dataset.ids.slice(), scores, columns, names: Array.from({ length: columns }, (_, a) => `rsimpls${a}`) };
     }
 
@@ -221,9 +240,9 @@ export function functions({
 
     /** The rows of `dataset` as the model describes them, after the pipeline's steps: { ids, X, rows, cols }. */
     async reconstruct(dataset) {
-      const X = regressorRows(this, dataset);
-      const back = call("PREDICT_FAILED", dataset, () => (dataset.rows ? this.model.inverseTransform(this.model.transform(X, dataset.rows), this.details.numComponentsFitted) : []));
-      return { ids: dataset.ids.slice(), X: Float64Array.from(back), rows: dataset.rows, cols: this.details.xMean.length };
+      const X = rowsFor(this, dataset, "reconstruct()");
+      const back = ofRows(dataset.rows, () => call("PREDICT_FAILED", dataset, () => this.model.inverseTransform(this.model.transform(X, dataset.rows), this.details.numComponentsFitted)));
+      return { ids: dataset.ids.slice(), X: back, rows: dataset.rows, cols: this.details.xMean.length };
     }
 
     /**
@@ -237,10 +256,10 @@ export function functions({
      * that has none. Each row is judged by itself.
      */
     async diagnostics(dataset) {
-      const X = regressorRows(this, dataset);
+      const X = rowsFor(this, dataset, "diagnostics()");
       const [n, k, p] = [dataset.rows, this.details.numComponentsFitted, this.details.xMean.length];
       const y = Float64Array.from(dataset.y, (v) => (Number.isFinite(v) ? v : NaN));
-      const take = reader(call("DIAGNOSTICS_FAILED", dataset, () => this.model.diagnostics(X, n, y)));
+      const take = reader(ofRows(n, () => call("DIAGNOSTICS_FAILED", dataset, () => this.model.diagnostics(X, n, y))));
       const [scores, reconstruction, residuals, predictions, scoreDistance, orthogonalDistance, near] = [n * k, n * p, n * p, n, n, n, n].map(take);
       const { scoreCutoff, orthogonalCutoff, responseCutoff } = this.details;
       let response = null;
@@ -254,8 +273,9 @@ export function functions({
     /** R² of the predictions of `dataset` (RobustPLS.score). `sampleWeights`: one nonnegative weight for every row. */
     async score(dataset, options = {}) {
       onlyOptions("score()", options, ["sampleWeights"]);
-      const X = regressorRows(this, dataset);
+      const X = rowsFor(this, dataset, "score()");
       requireFinite(dataset, { response: true });
+      if (!dataset.rows) return NaN; // as of one row, and as pls() gives
       return call("DIAGNOSTICS_FAILED", dataset, () => engine().RobustPlsModel.score(dataset.y, this.model.predict(X, dataset.rows), Float64Array.from(options.sampleWeights ?? [])));
     }
 
@@ -278,6 +298,7 @@ export function functions({
       onlyOptions("sampleDiagnostics()", options, ["confidence", "trainingRows"]);
       const { confidence = 0.95, trainingRows } = options;
       checkConfidence(confidence);
+      checkDataset(dataset, "The data of sampleDiagnostics()");
       requireFinite(dataset); // (takes no gaps, whatever fills them)
       const X = regressorRows(this, dataset);
       const { training, order, n } = trainingOrder(dataset, trainingRows);
@@ -314,7 +335,7 @@ export function functions({
      */
     async latentDiagnostics(reference, options = {}) {
       if (!this.model) throw new PatworksError("STALE_HANDLE", "This fitted model was disposed.");
-      return alongComponents(this.model, this.#calibration, (dataset) => regressorRows(this, dataset), reference, options);
+      return alongComponents(this.model, this.#calibration, (dataset) => rowsFor(this, dataset, "latentDiagnostics()"), reference, options);
     }
   }
 
@@ -326,7 +347,7 @@ export function functions({
           const model = fitted(step, input);
           try {
             const { scoreDistance, orthogonalDistance, ...details } = learned(model, input.dataset.ids);
-            return { transform: (X, rows) => model.transform(X, rows), transformed: model.scores, names: namesOf(step.numComponents), details, free: () => model.free() };
+            return { transform: (X, rows) => ofRows(rows, () => model.transform(X, rows)), transformed: model.scores, names: namesOf(step.numComponents), details, free: () => model.free() };
           } catch (error) {
             model.free();
             throw error;

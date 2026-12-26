@@ -22,6 +22,8 @@ use crate::variable_selection::randperm_k;
 
 /// Rows of the first part of the search, at most.
 const STAGE_ROWS: usize = 1500;
+/// The best starts of the search that are continued to the end.
+const FINALISTS: usize = 10;
 /// The level of FAST-MCD's reweighting, whatever limits the caller draws.
 const REWEIGHTING: f64 = 0.975;
 
@@ -314,8 +316,14 @@ fn concentrate(x: &Mat, h: usize, num_trials: usize, stream: &mut Mt19937) -> (V
     let part = stage.as_ref().unwrap_or(x);
     let ns = part.rows;
 
-    let mut found: Vec<Moments> = Vec::with_capacity(num_trials);
-    let mut objectives: Vec<f64> = Vec::with_capacity(num_trials);
+    // The best starts by their objective, the earlier one first among equals.
+    // Only these go on, so no more are kept, however many are tried.
+    let mut best: Vec<(f64, Moments)> = Vec::with_capacity(FINALISTS + 1);
+    let mut offer = |objective: f64, state: Moments| {
+        let place = best.iter().position(|(other, _)| objective < *other);
+        best.insert(place.unwrap_or(best.len()), (objective, state));
+        best.truncate(FINALISTS);
+    };
     for _ in 0..num_trials {
         let mut start = randperm_k(stream, ns, (p + 1).min(ns));
         let mut state = Moments::of(part, &start);
@@ -334,8 +342,7 @@ fn concentrate(x: &Mat, h: usize, num_trials: usize, stream: &mut Mt19937) -> (V
                 sort_usize(&mut start);
                 return (start, true);
             }
-            found.push(state);
-            objectives.push(f64::NEG_INFINITY);
+            offer(f64::NEG_INFINITY, state);
             continue;
         }
         let mut objective = f64::INFINITY;
@@ -351,15 +358,13 @@ fn concentrate(x: &Mat, h: usize, num_trials: usize, stream: &mut Mt19937) -> (V
                 }
             }
         }
-        found.push(state);
-        objectives.push(objective);
+        offer(objective, state);
     }
 
-    let ranking = order_by_f64_keys(&objectives);
     let mut lowest = f64::INFINITY;
     let mut subset: Option<Vec<usize>> = None;
-    for &candidate in ranking.iter().take(10) {
-        let mut state = found[candidate].clone();
+    for (_, start) in &best {
+        let mut state = start.clone();
         let mut current: Option<Vec<usize>> = None;
         let mut previous = f64::INFINITY;
         for _ in 0..100 {
@@ -384,7 +389,7 @@ fn concentrate(x: &Mat, h: usize, num_trials: usize, stream: &mut Mt19937) -> (V
         }
     }
     // (With finite data every start improves on nothing, so there is one.)
-    let subset = subset.unwrap_or_else(|| next_subset(x, &found[ranking[0]], h));
+    let subset = subset.unwrap_or_else(|| next_subset(x, &best[0].1, h));
     (subset, false)
 }
 

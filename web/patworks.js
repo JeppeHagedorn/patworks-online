@@ -21187,7 +21187,7 @@ const inRange = (ok, range) => (f, name, value) => {
 const robustOptions = {
   alpha: [0.75, inRange((v) => v >= 0.5 && v <= 1, "from 0.5 to 1")],
   confidence: [0.975, inRange((v) => v > 0.5 && v < 1, "above 0.5 and below 1"), "Cutoff"],
-  numTrials: [250, whole(1)],
+  numTrials: [250, inRange((v) => Number.isInteger(v) && v >= 1 && v <= 1e6, "a whole number from 1 to 1000000")], // (the time grows with it: a million takes a minute on 40 spectra)
   seed: [0, inRange((v) => Number.isInteger(v) && v >= 0 && v <= 4294967295, "a whole number from 0 to 4294967295"), "RandomState"],
 };
 const robustPcaStep = later(robustPart, "robustPca()", "RobustPCA", { numComponents: [2, whole(1)], ...robustOptions, useMCD: [true, yesNo] });
@@ -21212,11 +21212,11 @@ export const robustPca = (options) => {
  * the samples that agree with one another, then `numComponents` (2) components
  * and a robust regression on their scores. `robustComponents` (null: chosen
  * from the data): the components of spectra and response together from which
- * the covariance comes. `alpha` (0.75): the share of samples it rests on, at
- * least 0.5; 1 is ordinary PLS. `confidence` (0.975), `numTrials` (250) and
- * `seed` (0) as for robustPca(). A fitted one says which samples lie outside,
- * and has transform(), diagnostics(), sampleDiagnostics() and
- * latentDiagnostics().
+ * the covariance comes, so the unit of the reference values counts. `alpha`
+ * (0.75): the share of samples it rests on, at least 0.5; 1 is ordinary PLS.
+ * `confidence` (0.975), `numTrials` (250) and `seed` (0) as for robustPca(). A
+ * fitted one says which samples lie outside, and has transform(),
+ * diagnostics(), sampleDiagnostics() and latentDiagnostics().
  */
 export const robustPls = later(robustPart, "robustPls()", "RobustPLS", { numComponents: [2, whole(1)], robustComponents: [null, (f, name, value) => (value === null ? null : whole(1)(f, name, value))], ...robustOptions });
 

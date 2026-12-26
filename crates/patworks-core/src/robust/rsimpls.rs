@@ -28,11 +28,14 @@
 //! F, and only its products are used), so that thousands of wavelengths take
 //! memory for the spectra and no more. The random subsets of a seed are not
 //! MATLAB's ([`crate::robust::mcd`]).
+//!
+//! And in one thing it does: where the samples that a step rests on all have
+//! one reference value (three quarters blanks, say), the fit is refused.
+//! PATworks returns a model that predicts that value for everything.
 
 use super::mcd::{fast_mcd, mahalanobis, mahalanobis_within, mcd_consistency};
 use super::robpca::{
-    centered_rank, one_row, orthogonal_cutoff, robpca, rows_of, sign_of_largest, RobustPcaOptions,
-    Route,
+    centered_rank, orthogonal_cutoff, robpca, rows_of, sign_of_largest, RobustPcaOptions, Route,
 };
 use super::span::{
     consistent_span, largest, minus, orthogonal_distance, orthogonal_span, projection_error, Span,
@@ -228,6 +231,38 @@ fn less(a: &Mat, b: &Mat) -> Mat {
     let mut out = a.clone();
     out.data.iter_mut().zip(&b.data).for_each(|(v, w)| *v -= w);
     out
+}
+
+/// Whether response `k` has one value in `rows`, up to the rounding of a
+/// residual: what a constant predicts exactly.
+fn one_value(y: &Mat, rows: &[usize], k: usize) -> bool {
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &i in rows {
+        low = low.min(y.get(i, k));
+        high = high.max(y.get(i, k));
+    }
+    high - low <= 1e4 * f64::EPSILON * high.abs().max(low.abs())
+}
+
+/// The refusal of a fit that rests on `rows`, all with one value of response
+/// `k`. (PATworks goes on: the covariance is then rounding, but so is the size
+/// it is measured by, and the model predicts that value for every sample, or
+/// what the rounding makes of it.)
+fn nothing_to_learn(y: &Mat, rows: &[usize], k: usize) -> Error {
+    let value = y.get(rows[0], k);
+    let which = if y.cols > 1 {
+        format!(" of response {}", k + 1)
+    } else {
+        String::new()
+    };
+    failed(
+        "patworks:robust:NoPredictiveCovariance",
+        format!(
+            "The {} of {} samples that agree with one another, on which robust PLS rests, all have the reference value {value}{which}: it would predict {value} for every sample. Give a larger alpha, so that more of the others count (at 1 all do), or take a model that leaves no sample out.",
+            rows.len(),
+            y.rows
+        ),
+    )
 }
 
 /// The 2-norm.
@@ -668,7 +703,9 @@ fn rsimpls(
             ),
         ));
     }
-    if one_row(y) {
+    let all: Vec<usize> = (0..n).collect();
+    let varies: Vec<bool> = (0..q).map(|k| !one_value(y, &all, k)).collect();
+    if !varies.contains(&true) {
         return Err(failed(
             "patworks:robust:NoPredictiveCovariance",
             format!("The reference values of the {n} calibration samples are all the same: there is nothing to predict."),
@@ -680,6 +717,9 @@ fn rsimpls(
     let both = beside(x, y);
     let joint_rank = centered_rank(&both);
     let joint = Joint::of(&both, p, joint_rank, options, stream)?;
+    if (0..q).all(|k| one_value(y, &joint.rows, k)) {
+        return Err(nothing_to_learn(y, &joint.rows, 0));
+    }
     let mut x_mean = joint.center[..p].to_vec();
 
     // 2. SIMPLS.
@@ -719,6 +759,9 @@ fn rsimpls(
                 kept.len()
             ),
         ));
+    }
+    if let Some(k) = (0..q).find(|&k| varies[k] && one_value(y, &kept, k)) {
+        return Err(nothing_to_learn(y, &kept, k));
     }
     let of_kept = scores.select_rows(&kept);
     let mut design = vec![vec![1.0; kept.len()]];

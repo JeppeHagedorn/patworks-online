@@ -61,7 +61,7 @@
 //! | [`smoothers`] | `+preprocessing` baselines, smoothers, SIMCADerivative, EISC, OPLEC, SpectralBandFeatures |
 //! | [`background_fit`], [`beads`], [`vsn`] | `+preprocessing/{BackgroundFit,BEADS,VSN}.m`, `+internal/beads{PCG,Filter}.m`, `+internal/*VariableSorting.m`, steps of [`smoothers`] |
 //! | [`regressors`] | HuberPLS, KernelPLS, LocallyWeightedPLS, LSSVM, SBC, SPORT, DomainInvariantPLS |
-//! | [`robust`] | `+decomposition/RobustPCA.m` with `+internal/+robust` (ROBPCA, FAST-MCD) |
+//! | [`robust`] | `+decomposition/RobustPCA.m` and `+regression/RobustPLS.m` with `+internal/+robust` (ROBPCA, FAST-MCD, RSIMPLS), and their part of `sampleDiagnostics` and `latentDiagnostics` |
 //! | [`augment`] | `+patworks/+augmentation` (seven augmenters, `internal.RandomState`) |
 //! | [`multiway`] | `+patworks/+multiway/MultiwayPCA.m`                      |
 //! | [`doe`]   | `+patworks/+doe/{modelMatrix,diagnostics,ResponseSurfaceModel,desirability,asca}.m` |

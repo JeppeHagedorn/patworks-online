@@ -278,13 +278,19 @@ fn by_route(
         ));
     }
     let trimmed = options.alpha < 1.0;
+    let nothing = || {
+        Error::new(
+            "patworks:robust:ZeroRank",
+            format!("The {n} calibration samples are all the same: there is nothing to find components in."),
+        )
+    };
+    if one_row(x) {
+        return Err(nothing());
+    }
     let center0 = x.column_means();
     let Coordinates { rank, z, v } = Coordinates::of(x, &center0, options, exact);
     if rank == 0 {
-        return Err(Error::new(
-            "patworks:robust:ZeroRank",
-            format!("The {n} calibration samples are all the same: there is nothing to find components in."),
-        ));
+        return Err(nothing());
     }
     if k > rank {
         return Err(too_many(format!(
@@ -460,7 +466,7 @@ const LARGE: usize = 64;
 
 /// Whether every row is the first one. (Their mean is rounded, so what is left
 /// after centring need not be 0.)
-pub(super) fn one_row(x: &Mat) -> bool {
+fn one_row(x: &Mat) -> bool {
     (1..x.rows).all(|i| x.row(i) == x.row(0))
 }
 

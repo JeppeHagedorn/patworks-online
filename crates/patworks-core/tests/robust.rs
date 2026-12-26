@@ -1344,3 +1344,22 @@ fn what_is_refused() {
     }
     assert_eq!(id(&same, with(1, 0)), "patworks:robust:DegenerateSubset");
 }
+
+/// The mean of equal numbers need not be that number: what is left after
+/// centring is rounding, not a component.
+#[test]
+fn samples_that_are_all_the_same_are_refused() {
+    let row = [0.1, 0.3, 0.7, 1.1, 2.3];
+    for n in 2..=12 {
+        for (alpha, use_mcd) in [(1.0, true), (0.75, true), (0.75, false)] {
+            let options = RobustPcaOptions {
+                alpha,
+                use_mcd,
+                ..with(1, 0)
+            };
+            let same = Mat::new(n, 5, row.repeat(n)).unwrap();
+            let error = RobustPca::fit(&same, &options).map(|m| m.explained_variance);
+            assert_eq!(error.unwrap_err().id, "patworks:robust:ZeroRank", "{n}");
+        }
+    }
+}
