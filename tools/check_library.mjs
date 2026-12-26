@@ -679,7 +679,7 @@ const ON_BEER = {
 /** What each example that judges classes says of a class that lies whole in one fold; `unit` is what it takes two of. */
 const UNSEEN = "all spectra of such a class lie in one fold, and the model that judges them has never seen it, so none can be right. It takes at least two";
 const unseen = (names, unit) => ({
-  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [name, [`${names}: ${UNSEEN} ${unit} of a class`]])),
+  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "RandomForest classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [name, [`${names}: ${UNSEEN} ${unit} of a class`]])),
   screenPLSDA: [`no screen. ${names}: ${UNSEEN} ${unit} of a class`],
 });
 /** What an example must print on a study that leaves it little to show, so that it says so. */
@@ -2955,7 +2955,7 @@ const strangerFaults = (list, search = searchOf(list)) =>
   queries.filter(([typed, wanted]) => ((all) => all.found.length || !all.close.some(({ n }) => wanted.includes(n)))(search(`${typed} xqzwv`))).map(([typed]) => `"${typed} xqzwv" shows ${search(`${typed} xqzwv`).close.map(({ n }) => n).join(", ") || "nothing"}`);
 check("... and a word that no entry has does not empty the list", strangerFaults(JSON.parse(now.list)));
 check("... but such a word alone finds nothing", ((all) => [...all.found, ...all.more, ...all.close].map(({ n }) => n))(searchOf(JSON.parse(now.list))("xqzwv")));
-/** What only PATworks has, by its name in words ("random forest"), also with its kind ("random forest regression"): the search says that it is known there, whatever else has one of the words. */
+/** What only PATworks has, by its name in words ("gaussian process"), also with its kind ("gaussian process regression"): the search says that it is known there, whatever else has one of the words. */
 const theirs = JSON.parse(now.list).rest.map((row) => [row, row.n.replace(/([a-z])([A-Z])|([A-Z])([A-Z][a-z])/g, "$1$3 $2$4").replace(/[+/].*/, "").trim()]);
 const elsewhereFaults = (list, search = searchOf(list)) =>
   theirs.flatMap(([{ n, m }, name]) =>
@@ -3136,7 +3136,7 @@ const planted = {
   "a search on the folds on screen beside one on the joined folds (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "await search(rows, outer)", "await search(rows, folds)")),
   "one of many batches left out at a time inside nestedValidate": async () => onBatches("nestedValidate", "whole ? five(train.groups) : inner", "inner"),
   "a place of T² when only Q is above its limit": async () => explainedFaults(await entryFrom("modelContributions", 'if (alarm.includes("T²")) print', "print")),
-  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
+  ...Object.fromEntries(["DiscriminantAnalysis", "KNN classification", "RandomForest classification", "SIMCA", "plsdaPathSearch", "pairedClassifierComparison"].map((name) => [`a class that no training set holds, without a word (${name})`, async () => onBatches(name, "if (lacking.length) print", "if (false) print")])),
   "a score called useless where the folds are at fault": async () => onBatches("detectionPerformance", "else if (lacking.length) print", "else if (false) print"),
   "a kind that lies whole in one fold of single samples": async () => (await studyFaults(await entryFrom("detectionPerformance", "else if (lacking.length) print", "else if (false) print"))).faults.filter((fault) => fault.includes("in one fold: it prints not")),
   "an example of classes that nobody asks about one that is missing": async () => unseenFaults({ name: "another classifier", fields: { Needs: "classes" }, code: "await pw.crossValidate(template, cal, folds);" }),

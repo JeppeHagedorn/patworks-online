@@ -1,5 +1,5 @@
-// Random forests (pw.randomForestRegressor()): what a fitted one can do beside
-// predicting. patworks.js loads this file with
+// Random forests (pw.randomForestRegressor(), pw.randomForestClassifier()):
+// what a fitted one can do beside predicting. patworks.js loads this file with
 // the first fit; the engine (crates/patworks-core/src/trees, in the module of
 // the later families) has the arithmetic. No DOM.
 
@@ -65,7 +65,7 @@ function withTrees(Fitted, PatworksError) {
   return FittedForest;
 }
 
-export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, regressorRows, scoreResponse }) {
+export function functions({ Dataset, FittedRegressor, PatworksError, engine, engineCall, families, regressorRows, scoreResponse }) {
   /** The engine's model of a step, all its trees grown at once unless `watched`: then patworks.js grows them bit by bit. */
   function planted(Model, step, { X, y, labels, rows, cols }, watched) {
     const model = Model.plant(X, labels ?? y, rows, cols, JSON.stringify(step));
@@ -102,6 +102,7 @@ export function functions({ Dataset, FittedRegressor, PatworksError, engine, eng
   return {
     codes: { "patworks:regression:TooFewSamples": "TOO_FEW_ROWS" },
     models: {
+      RandomForestClassifier: { fit: (step, input, watched) => planted(engine().ForestClassifier, step, input, watched), grows: "trees", Fitted: withTrees(families.FittedLaterClassifier, PatworksError) },
       RandomForestRegressor: { fit: (step, input, watched) => planted(engine().ForestRegressor, step, input, watched), grows: "trees", Fitted: FittedForestRegressor },
     },
   };

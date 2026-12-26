@@ -56,7 +56,7 @@ const CLOSEST = 12; // how many of these
  * `loose`: nothing matched as it was typed, and these are close to it.
  * `close`: where none or few have every word, entries that have some, the
  * closest first. `elsewhere`: no entry has every word, but a row of `more` is
- * called so, also with its kind ("random forest", "random forest regression"),
+ * called so, also with its kind ("gaussian process", "gaussian process regression"),
  * and no entry is ("CLS regression"): that is the answer, before what is `close`.
  */
 export function searchOf({ e, rest }) {

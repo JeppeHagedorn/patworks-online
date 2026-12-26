@@ -557,15 +557,15 @@ section("the drawer", async () => {
       const [rows, name, words] = [document.querySelector("#library .rows"), document.querySelector("#library .rows dt"), document.querySelector("#library .rows dd")];
       return [document.querySelector("#library .count").textContent, rows.firstElementChild.localName, name?.checkVisibility() && name.textContent, words?.getBoundingClientRect().bottom < innerHeight / 2, rows.querySelector("p")?.textContent ?? null];
     });
-    for (const [typed, name] of [["random forest", "RandomForest"], ["one class SVM", "OneClassSVM"], ["robust PCA", "RobustPCA"], ["gradient boosting", "GradientBoosting"], ["random forest regression", "RandomForest"], ["gaussian process regression", "GaussianProcess"], ["svm classification", "SVMDA"], ["one class svm outliers", "OneClassSVM"], ["gradient boosting classifier", "GradientBoosting"]]) {
+    for (const [typed, name] of [["gaussian process", "GaussianProcess"], ["one class SVM", "OneClassSVM"], ["robust PCA", "RobustPCA"], ["gradient boosting", "GradientBoosting"], ["gaussian process regression", "GaussianProcess"], ["gaussian process model", "GaussianProcess"], ["svm classification", "SVMDA"], ["one class svm outliers", "OneClassSVM"], ["gradient boosting classifier", "GradientBoosting"]]) {
       await look(page, typed);
       check(`${at}: "${typed}": what PATworks has comes first, in sight, and the methods here with some of the words after it`, [await answer(), (await shownRows(page)).length > 0], [[`No method here is found for “${typed}”, but PATworks has:`, "details", name, true, "Methods here with some of these words:"], true]);
     }
     await page.press("#library input", "Enter");
     check(`${at}: ... and Search on the keyboard goes there`, await page.evaluate(() => document.activeElement === document.querySelector("#library .rows summary")), true);
-    await look(page, "random forest");
+    await look(page, "gaussian process");
     await drawer(page).getByRole("button", { name: "Data", exact: true }).tap();
-    check(`${at}: ... also with a stage chosen that has none of them`, [(await answer()).slice(0, 4), await drawer(page).getByRole("button", { name: "Show them" }).count(), await drawerFaults(page)], [["No method here is found for “random forest”, but PATworks has:", "details", "RandomForest", true], 0, []]);
+    check(`${at}: ... also with a stage chosen that has none of them`, [(await answer()).slice(0, 4), await drawer(page).getByRole("button", { name: "Show them" }).count(), await drawerFaults(page)], [["No method here is found for “gaussian process”, but PATworks has:", "details", "GaussianProcess", true], 0, []]);
     await drawer(page).getByRole("button", { name: "All", exact: true }).tap();
     await look(page, "random seed");
     check(`${at}: words that stand only in a note about what PATworks has: the methods here come first`, await page.evaluate(() => [document.querySelector("#library .count").textContent, document.querySelector("#library .rows").firstElementChild.className, document.querySelector("#library .rows").lastElementChild.localName]), ["No method has every word of “random seed”. These have some of them:", "item", "details"]);

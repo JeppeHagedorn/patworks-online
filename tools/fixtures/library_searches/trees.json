@@ -1,6 +1,8 @@
 {
  "random forest": ["RandomForest regression"],
- "decision tree": ["RandomForest regression"],
+ "decision tree": ["RandomForest regression", "RandomForest classification"],
  "variable importance": ["RandomForest regression"],
- "out of bag error": ["RandomForest regression"]
+ "out of bag error": ["RandomForest regression", "RandomForest classification"],
+ "random forest classifier": ["RandomForest classification"],
+ "entropy": ["RandomForest classification"]
 }

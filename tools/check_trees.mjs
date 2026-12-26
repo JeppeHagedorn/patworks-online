@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Random forests (pw.randomForestRegressor(); crates/patworks-core/src/trees
-// in the engine's third module, web/trees.js) through the public API.
+// Random forests (pw.randomForestRegressor(), pw.randomForestClassifier();
+// crates/patworks-core/src/trees in the engine's third module, web/trees.js)
+// through the public API.
 //
 //   node tools/check_trees.mjs
 //
@@ -50,6 +51,7 @@ const outOfBag = (fitted, X, width = 1) => {
   });
 };
 const forest = (options) => pw.pipeline(pw.randomForestRegressor(options));
+const classForest = (options) => pw.pipeline(pw.randomForestClassifier(options));
 
 console.log(`\nPATworks' own tests (${patworksCommit.slice(0, 7)})\n`);
 {
@@ -84,6 +86,17 @@ console.log(`\nPATworks' own tests (${patworksCommit.slice(0, 7)})\n`);
   const cuts = few.binEdges();
   check("with 4 bins every threshold is one of the 3 edges of its variable", cuts.length === 5 && cuts.every((c) => c.length === 3) && few.trees().every((t) => t.variable.every((v, k) => v < 0 || cuts[v].includes(t.threshold[k]))));
 }
+{
+  const { X, labels, outOfBag: own } = cases.classes;
+  const data = datasetOf(X, { classes: labels });
+  const [fitted, entropy] = await Promise.all(own.options.map((o) => classForest(o).fit(data)));
+  const { labels: predicted, probabilities } = await fitted.predict(data);
+  check("the classes in order; the calibration samples get their own, with entropy too", same(fitted.classes, ["a", "b", "c"]) && same(predicted, labels) && same((await entropy.predict(data)).labels, labels));
+  const sums = labels.map((_, i) => probabilities[3 * i] + probabilities[3 * i + 1] + probabilities[3 * i + 2]);
+  within("the class shares of a sample add up to one", apart(sums, sums.map(() => 1)), own.tolerance);
+  within("out-of-bag shares are the means over the trees that left a sample out", apart(fitted.details.oobProbabilities, outOfBag(fitted, X, 3)), own.tolerance);
+  check(`the out-of-bag error is below ${own.errorBelow}`, fitted.details.oobError < own.errorBelow, String(fitted.details.oobError));
+}
 for (const { options, error } of cases.refused) {
   const text = await refusal(() => pw.randomForestRegressor(options));
   check(`${JSON.stringify(options)} is refused (${error})`, text.startsWith("INVALID_OPTION") && text.includes("numPredictorsToSample") && text.includes(error), text);
@@ -114,6 +127,22 @@ for (const c of reference.forests.filter(({ options }) => !options.criterion)) {
   near("how far apart the trees are", (await fitted.diagnostics(fresh)).treeStd, c.treeStd);
   kept.push({ c, fitted });
 }
+for (const c of reference.forests.filter(({ options }) => options.criterion)) {
+  const named = c.target.map((k) => ["high", "low", "middle"][k]);
+  const [data, fresh] = c.data === "beer" ? [new pw.Dataset({ ...cal, classes: named, className: "class" }), test] : [datasetOf(c.X, { classes: named }), datasetOf(c.new)];
+  const fitted = await classForest(optionsOf(c.options)).fit(data);
+  const { details: d } = fitted;
+  const near = (what, a, b) => within(`${c.name}: ${what}`, apart(a, b) / scale(b), 1e-9);
+  check(`${c.name}: the same samples drawn, the same number of nodes`, same(fitted.inBag().map((v) => [...v]), c.inBag) && same(fitted.trees().map((t) => t.variable.length), c.nodes));
+  const p = await fitted.predict(fresh);
+  near("class shares", p.probabilities, c.predicted.flat());
+  const largest = (row) => (row[0] === null ? null : fitted.classes[top(row)]);
+  check(`${c.name}: the class is the first of the largest share, for new samples and out of bag`, same(p.labels, c.predicted.map(largest)) && same(d.oobLabels, c.oob.map(largest)));
+  near("out-of-bag shares", d.oobProbabilities, c.oob.flat());
+  near("impurity importance", d.impurityImportance, c.impurityImportance);
+  near("permutation importance", d.oobPermutationImportance, c.permutationImportance);
+  near("out-of-bag error", [d.oobError], [c.oobError]);
+}
 
 console.log("\nWhat a fitted forest gives\n");
 {
@@ -140,16 +169,20 @@ console.log("\nProgress and stop\n");
 /** `make(options)`: a pipeline; `answer(fitted)`: its results to compare. */
 async function watched(make, data, answer) {
   const events = [];
-  const total = 1500;
+  const total = 100;
+  // (A clock that goes on 40 ms at each look: what is told does not depend on the machine.)
+  const { now } = performance;
+  let clock = 0;
+  performance.now = () => (clock += 40);
   const changed = new pw.Dataset({ ...data, X: Float64Array.from(data.X), y: Float64Array.from(data.y), classes: data.classes?.slice() });
   const coming = make({ numTrees: total }).fit(changed, { onProgress: async (event) => void events.push(event) });
   changed.X.fill(1);
   changed.y.fill(1);
   changed.classes?.reverse();
-  const fitted = await coming;
+  const fitted = await coming.finally(() => (performance.now = now));
   const plain = await make({ numTrees: total }).fit(data);
   check("a watched fit gives the same forest, whatever happens to the data meanwhile", same(await answer(fitted), await answer(plain)));
-  check(`onProgress is told how many of the trees are grown (${events.length} times)`, events.length > 1 && events.every((e, k) => e.stage === "trees" && e.total === total && e.done > (events[k - 1]?.done ?? 0)) && events.at(-1).done === total, JSON.stringify(events.slice(-2)));
+  check(`onProgress is told every 100 ms and at the end how many of the trees are grown (${events.length} times)`, events.length === 34 && events.every(({ stage, done, total: of }, k) => stage === "trees" && of === total && done === Math.min(3 * (k + 1), total)), JSON.stringify(events.slice(-2)));
   const stop = new Error("enough");
   let calls = 0;
   const error = await make({ numTrees: 1e6 }).fit(data, { onProgress: () => { if (++calls === 2) throw stop; } }).then(() => null, (e) => e);
@@ -160,7 +193,10 @@ async function watched(make, data, answer) {
   check("so is another option of fit()", other.startsWith("INVALID_OPTION") && other.includes("progress"), other);
 }
 await watched((o) => pw.pipeline(pw.snv(), pw.randomForestRegressor(o)), cal, async (fitted) => (await fitted.predict(test)).values);
+const thirds = new pw.Dataset({ ...cal, classes: Array.from(cal.y, (v) => (v < 9 ? "low" : v < 13 ? "middle" : "high")), className: "third" });
+await watched((o) => pw.pipeline(pw.snv(), pw.randomForestClassifier(o)), thirds, async (fitted) => (await fitted.predict(test)).probabilities);
 
+await model("RandomForestClassifier", pw.randomForestClassifier, { data: thirds, settings: [{ numTrees: 12 }, { numTrees: 5, splitCriterion: "entropy", numPredictorsToSample: "all", minLeafSize: 3, seed: 9 }, { numTrees: 8, numPredictorsToSample: 20, maxDepth: 2, maxNumSplits: 2, numBins: 6, permutationImportance: true }] });
 await model("RandomForestRegressor", pw.randomForestRegressor, { data: cal, settings: [{ numTrees: 12 }, { numTrees: 5, numPredictorsToSample: "all", minLeafSize: 2, seed: 9 }, { numTrees: 8, numPredictorsToSample: 20, maxDepth: 2, maxNumSplits: 2, numBins: 6, permutationImportance: true }] });
 
 console.log("\nWhat is said\n");
@@ -183,6 +219,14 @@ await refuses(pw.randomForestRegressor, [{ numTrees: 0 }, { numTrees: 2.5 }, { n
   check("with a hundred it has nothing to say", !many.warnings.length && many.details.numOutOfBag === cal.rows, many.warnings.join(" "));
   const one = await refusal(() => forest().fit(cal.take([3])));
   check("one sample is refused", one.startsWith("TOO_FEW_ROWS patworks:regression:TooFewSamples"), one);
+}
+await refuses(pw.randomForestClassifier, [{ splitCriterion: "deviance" }, { numPredictorsToSample: "half" }, { minLeafSize: 0 }]);
+{
+  const alone = new pw.Dataset({ ...cal, classes: Array(cal.rows).fill("one"), className: "class" });
+  const one = await classForest({ numTrees: 4 }).fit(alone);
+  check("a single class is taken, as in PATworks: every sample gets it", (await one.predict(test)).labels.every((v) => v === "one") && one.details.oobError === 0);
+  const lost = await refusal(() => classForest().fit(cal));
+  check("data without classes are refused", lost.includes("class") && !lost.startsWith("no error"), lost);
 }
 
 finish("Checks of the random forests passed.");

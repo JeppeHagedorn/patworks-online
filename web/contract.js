@@ -380,6 +380,7 @@ export const MODELS = {
   // ---- imaging
   // ---- trees
   RandomForestRegressor: laterRegressor,
+  RandomForestClassifier: laterClassifier,
   // ---- regression
 };
 

@@ -12173,9 +12173,9 @@ class ClassifierPipeline {
   /** Fit on the rows of `dataset` (its spectra and class labels). */
   fit(...args) {
     const plan = resolvePlan(this, "fit");
-    const run = async function (dataset) {
+    const run = async function (dataset, options) {
       const last = this.steps[this.steps.length - 1];
-      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan);
+      if (last.op !== "plsda") return fitNativeClassifier(this.steps, dataset, plan, options);
       const classes = requireClasses(dataset, "plsda()");
       checkInput(plan, dataset);
       const prepared = fitPreprocessing(this.steps.slice(0, -1), dataset, plan.response);
@@ -12870,16 +12870,18 @@ function preparedRows(fitted, dataset) {
 const rowLists = (flat, rows, map = (v) => v) => Array.from({ length: rows }, (_, i) => Array.from(flat.subarray(i * (flat.length / rows), (i + 1) * (flat.length / rows)), map));
 
 /** Fit a simca(), knn() or discriminantAnalysis() pipeline (ClassifierPipeline.fit). */
-function fitNativeClassifier(steps, dataset, plan) {
+function fitNativeClassifier(steps, dataset, plan, options) {
   const last = steps[steps.length - 1];
+  const later = LATER[last.op]?.part.now;
+  const watch = watchedFit(later, last, options);
+  if (watch) [steps, dataset] = stable([steps, dataset]);
   const classes = requireClasses(dataset, `${last.op}()`);
   checkInput(plan, dataset);
   const prepared = fitPreprocessing(steps.slice(0, -1), dataset, plan.response);
   let model;
-  const later = LATER[last.op]?.part.now;
   try {
     const [X, n, p, labels] = [prepared.X, dataset.rows, prepared.cols, labelJSON(classes)];
-    if (later) model = later.models[last.op].fit(last, { ...laterInput(dataset, prepared), classes, labels });
+    if (later) model = later.models[last.op].fit(last, { ...laterInput(dataset, prepared), classes, labels }, watch);
     else if (last.op === "simca") {
       model = xengine().SimcaModel.fit(X, n, p, labels, Float64Array.from([last.components].flat()), last.scale, last.confidence, last.rule);
     } else if (last.op === "knn") {
@@ -12891,7 +12893,8 @@ function fitNativeClassifier(steps, dataset, plan) {
     prepared.handle?.free();
     throw nativeError(error, "FIT_FAILED", later?.codes);
   }
-  return new (later ? later.models[last.op].Fitted ?? familiesPart.now.FittedLaterClassifier : FittedNativeClassifier)(steps, model, dataset, prepared);
+  const fitted = () => new (later ? later.models[last.op].Fitted ?? familiesPart.now.FittedLaterClassifier : FittedNativeClassifier)(steps, model, dataset, prepared);
+  return watch ? watch(model, prepared.handle, fitted) : fitted();
 }
 
 /** A fitted simca(), knn() or discriminantAnalysis() pipeline. */
@@ -21251,6 +21254,16 @@ const forestOptions = (minLeafSize, kind) => ({
  * fit(dataset, { onProgress }) tells how many trees are grown.
  */
 export const randomForestRegressor = later(treesPart, "randomForestRegressor()", "RandomForestRegressor", forestOptions(5, "regression"), noLimit);
+/**
+ * The same for classes (patworks.classification.RandomForest): each tree gives
+ * a sample the shares of the classes in the leaf it falls into, the forest
+ * their mean, and the class with the largest. Options as above, with
+ * `minLeafSize` 1, "auto" the square root of the number of variables, and
+ * `splitCriterion` "gini" or "entropy". predict() gives `probabilities` too;
+ * `details` has oobError (the share of wrong classes), oobLabels,
+ * oobProbabilities and the importances.
+ */
+export const randomForestClassifier = later(treesPart, "randomForestClassifier()", "RandomForestClassifier", { ...forestOptions(1, "classification"), splitCriterion: ["gini", choice("gini", "entropy")] }, noLimit);
 
 // ---- regression
 

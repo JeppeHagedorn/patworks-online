@@ -175,6 +175,7 @@ await held("exportModel", "exportModel()", () => [plain, { calibration: study() 
 await held("exportBundle", "exportBundle()", () => [plain, study(every(4, 0)), { calibration: study() }], pw.exportBundle);
 const grownAndPredicted = async (forest, d, options) => { const fitted = await forest.fit(d, options); return [fitted, await fitted.predict(probe)]; };
 await held("RegressorPipeline.fit", "fit() with onProgress of randomForestRegressor()", () => [pw.pipeline(pw.snv(), pw.randomForestRegressor({ numTrees: 20, numPredictorsToSample: 5 })), study(), { onProgress: () => {} }], grownAndPredicted);
+await held("fitNativeClassifier", "fit() with onProgress of randomForestClassifier()", () => [pw.pipeline(pw.snv(), pw.randomForestClassifier({ numTrees: 20, numPredictorsToSample: 5 })), study(), { onProgress: () => {} }], grownAndPredicted);
 
 console.log("\nNew rows, designs and files\n");
 const { augmentation: A } = pw;

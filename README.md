@@ -4811,17 +4811,25 @@ await fitted.predict(test);      // also in crossValidate, gridSearch, nestedVal
 fitted.details;                  // oobError (RMSE), oobR2, oobPredictions, impurityImportance, oobPermutationImportance (in the order of outputAxis or features)
 await fitted.diagnostics(test);  // predictions, treeStd (how far apart the trees are), residuals, metrics
 fitted.trees();                  // every tree, node by node; also inBag() and binEdges()
+
+// For classes: labels, and the share of the votes for every class.
+const forest = await pw.pipeline(pw.snv(), pw.randomForestClassifier({ splitCriterion: "gini" })).fit(classes);
+(await forest.predict(test)).probabilities; // also in crossValidate and recipe; gridSearch and permutationTest take no classifier
+forest.details;                  // oobError (share of wrong classes), oobLabels, oobProbabilities, both importances
 ```
 
-`regression.RandomForest` (Breiman 2001) with all its options but `NJobs`: there
-is one thread. PATworks refuses several responses too. `null` (or `Infinity`)
-stands for its `Inf`.
+`regression.RandomForest` and `classification.RandomForest` (Breiman 2001) with
+all their options but `NJobs`: there is one thread. PATworks refuses several
+responses too. `null` (or `Infinity`) stands for its `Inf`. A tree gives a sample
+the shares of the classes in its leaf; their mean is what is called the votes
+here, and of equal ones the first class of the alphabet wins, as in PATworks.
 
 How a tree grows is PATworks' (`+internal/+trees`), rule by rule: at most
 `numBins` cuts for each variable, at the ranks of its values; node after node in
-the order they are made; the largest fall of the squared error, and of equal
-ones the variable tried first and then the lower cut. That last rule matters for
-spectra, where many wavelengths part a few samples in the same way.
+the order they are made; the largest fall of the squared error (Gini or entropy
+for classes), and of equal ones the variable tried first and then the lower cut.
+That last rule matters for spectra, where many wavelengths part a few samples in
+the same way.
 
 The draws are not MATLAB's: PATworks takes a substream of `mrg32k3a` for each
 tree, and how MATLAB seeds it is not published. Here tree t has the Mersenne
@@ -4841,18 +4849,22 @@ forests with the same draws in NumPy (`RandomState([seed, t])`) have the same
 trees, and their predictions, out-of-bag results and importances agree to 10⁻¹⁵
 of their size. Over 8 seeds the mean error, out of bag and on new samples, is
 within the scatter of 20 forests of scikit-learn's trees (beer: 1.51 and 1.46 out
-of bag, 1.10 and 1.10 on the test samples). PATworks' own tests hold. Not compared
-with MATLAB.
+of bag, 1.10 and 1.10 on the test samples; three drawn classes: 17 % and 18 %
+wrong out of bag, 18 % and 18 % of new samples). PATworks' own tests hold. Not
+compared with MATLAB.
 
-Time in Node, on a machine that was busy (an iPad was not measured):
+Time in Node, for a number and for three classes; up to twice as long when the
+machine was busier. An iPad was not measured.
 
 | | beer, 40 × 926 | 700 × 600 |
 | --- | --- | --- |
-| 100 trees | 0.1 s | 1 s |
-| with the permutation importance | 0.1 s | 2 s |
-| each split chosen among all variables | 0.2 s | 4 s |
-| 500 trees | 0.4 s | 6 s |
-| 10-fold cross-validation, 100 trees | 0.6 s | 11 s |
+| 100 trees | 0.05 s, 0.01 s | 0.7 s, 0.1 s |
+| with the permutation importance | 0.05 s, 0.01 s | 1.3 s, 0.1 s |
+| each split chosen among all variables | 0.1 s, 0.1 s | 2.1 s, 0.6 s |
+| 500 trees | 0.15 s, 0.03 s | 2.8 s, 0.2 s |
+| 10-fold cross-validation, 100 trees | 0.3 s, 0.1 s | 5.1 s, 0.8 s |
+
+(The classes were easy to part: 5 to 8 nodes a tree, 223 for the number.)
 
 `fit(dataset, { onProgress })` is called ten times a second with
 `{ stage: "trees", done, total }`; the Stop button of the Script cell ends a run
