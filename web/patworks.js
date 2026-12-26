@@ -396,6 +396,17 @@ const responseOf = (dataset) => (dataset.responseNames.length > 1 ? ["", ""] : [
 /** The values of `rows` and `columns` (positions) in Y, which has q columns. */
 const partOfY = (Y, q, rows, columns) => Float64Array.from({ length: rows.length * columns.length }, (_, k) => Y[rows[Math.floor(k / columns.length)] * q + columns[k % columns.length]]);
 
+/** Y as the field that a dataset like this one has it in. */
+const inPlace = ({ responseNames }, Y) => (responseNames.length > 1 ? { Y } : { y: Y });
+
+/** `row` with the `reference` of row i; with several responses `references`, by name, and a `reference` that throws as y does. */
+function withReference(dataset, i, row) {
+  const { Y, responseNames: names } = dataset;
+  if (names.length === 1) return { ...row, reference: Y[i] };
+  Object.defineProperty(row, "reference", { get: () => dataset.y, enumerable: false });
+  return Object.assign(row, { references: Object.fromEntries(names.map((name, j) => [name, Y[i * names.length + j]])) });
+}
+
 const nameKey = (name) => String(name).normalize("NFC");
 
 /** The positions of the responses `which` (a name, a position from 0, or a list of them), of all when it is not given. */
@@ -563,13 +574,12 @@ export class Dataset {
       }
     }
     const p = this.cols;
-    const q = this.responseNames.length;
     const X = new Float64Array(positions.length * p);
     positions.forEach((row, k) => X.set(this.X.subarray(row * p, (row + 1) * p), k * p));
     return new Dataset({
       ...this,
       X,
-      ...(q > 1 ? { Y: partOfY(this.Y, q, positions, [...this.responseNames.keys()]) } : { y: Float64Array.from(positions, (row) => this.y[row]) }),
+      ...inPlace(this, partOfY(this.Y, this.responseNames.length, positions, [...this.responseNames.keys()])),
       ids: positions.map((row) => this.ids[row]),
       roles: positions.map((row) => this.roles[row]),
       groups: this.groups ? positions.map((row) => this.groups[row]) : null,
@@ -687,7 +697,7 @@ export class Dataset {
   /**
    * One row for each entry of the column `by`, in the order of their first
    * rows: the mean (or statistic: "median") of the spectra, channel by
-   * channel (a gap gives a gap), and of the reference values that are there.
+   * channel (a gap gives a gap), and of the values of each response that are there.
    * The new id is that entry; everything else is the first row's, and the
    * column NumReplicates counts the rows (it is summed when it is there
    * already). MIXED_ROLES when one entry has calibration and test rows.
@@ -716,7 +726,8 @@ export class Dataset {
     groups.forEach((rows, k) => {
       for (let j = 0; j < p; j++) X[k * p + j] = centre(rows.map((row) => this.X[row * p + j]), median);
     });
-    const y = Float64Array.from(groups, (rows) => centre(rows.map((row) => this.y[row]).filter((v) => !Number.isNaN(v)), median));
+    const q = this.responseNames.length;
+    const Y = Float64Array.from({ length: groups.length * q }, (_, k) => centre(groups[Math.floor(k / q)].map((row) => this.Y[row * q + (k % q)]).filter((v) => !Number.isNaN(v)), median));
     const first = groups.map(([row]) => row);
     const before = tableColumn(this, "NumReplicates");
     if (before && before.type !== "number") throw new PatworksError("INVALID_OPTION", "The column NumReplicates counts averaged rows, and here it does not hold numbers; rename it first.");
@@ -727,7 +738,7 @@ export class Dataset {
     return new Dataset({
       ...this,
       X,
-      y,
+      ...inPlace(this, Y),
       ids,
       roles: first.map((row) => this.roles[row]),
       groups: g ? first.map((row) => g[row]) : null,
@@ -826,17 +837,17 @@ export class Dataset {
     return new Dataset({ ...this, axis: this.axis.slice(first, last), X });
   }
 
-  /** One row: id, role, source row, reference value and spectrum. */
+  /** One row: id, role, source row, spectrum and reference value (of several responses `references`: { Fat: 3.1, ... }). */
   row(id) {
     const i = this.ids.indexOf(id);
     if (i < 0) throw new PatworksError("UNKNOWN_ID", `No row has the id "${id}".`);
-    return {
+    return withReference(this, i, {
       id,
       role: this.roles[i],
       sourceRow: this.sourceRows[i],
-      reference: this.y[i],
+      reference: undefined, // (its place)
       spectrum: this.X.slice(i * this.cols, (i + 1) * this.cols),
-    };
+    });
   }
 
   /**
@@ -1158,8 +1169,9 @@ export const datasets = {
    * The rows of several datasets on one axis, in order: e.g. spectra read
    * from JCAMP-DX files and from SPC files, stacked into one dataset. The
    * axes must be identical, value for value and in the same unit
-   * (AXIS_MISMATCH otherwise: spectra are never resampled); responses (name
-   * and unit) must agree, and either all or none must have groups, under one
+   * (AXIS_MISMATCH otherwise: spectra are never resampled); the response (name
+   * and unit) must agree, or, where a dataset has several, they are matched by
+   * name, NaN where one lacks it; either all or none must have groups, under one
    * group name (GROUP_MISMATCH unless options.groupName names them). Axis
    * names may differ: the first is kept unless options.axisName is given,
    * and all are in source.axisNames. Ids must stay unique (DUPLICATE_ID).
@@ -1211,7 +1223,8 @@ export const datasets = {
    * made of where they are headed as it is (Dose is written, and as "group");
    * one that would read as another column, with or without its unit, gets a
    * new name ("Batch_1", "Moist_1 (mg)"). Read them back with fromCSV(text,
-   * { samples: [names] }).
+   * { samples: [names] }), and several responses, one column each, with
+   * { response: dataset.responseNames }.
    */
   toCSV(dataset, options = {}) {
     if (typeof options === "number") options = {}; // list.map(pw.datasets.toCSV): the position in the list
@@ -1219,18 +1232,18 @@ export const datasets = {
     const quote = (text) => (/[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
     // A unit goes in brackets; a name that itself ends in brackets gets an
     // empty unit, so that it reads back unchanged.
-    const unit = dataset.responseUnit;
-    const response = !dataset.responseName
-      ? ""
-      : unit
-        ? `${dataset.responseName} ${/[()]/.test(unit) ? `[${unit}]` : `(${unit})`}`
-        : /[)\]]\s*$/.test(dataset.responseName) || /^(group|batch|run|lot|class|classe|category|label)$/i.test(dataset.responseName.trim())
-          ? `${dataset.responseName} ()` // read back as this name, not as a group or class column
-          : dataset.responseName;
+    const responses = dataset.responseNames.filter(Boolean).map((name, j) => {
+      const unit = dataset.responseUnits[j];
+      return unit
+        ? `${name} ${/[()]/.test(unit) ? `[${unit}]` : `(${unit})`}`
+        : /[)\]]\s*$/.test(name) || /^(group|batch|run|lot|class|classe|category|label)$/i.test(name.trim())
+          ? `${name} ()` // read back as this name, not as a group or class column
+          : name;
+    });
     const groupHeader = dataset.groups ? [dataset.groupName && /^(group|batch|run|lot)$/i.test(dataset.groupName) ? dataset.groupName : "group"] : [];
     // Class labels go in a column fromCSV reads as such (its name if it is one of class, classe, category, label).
     const classHeader = dataset.classes ? [dataset.className && /^(class|classe|category|label)$/i.test(dataset.className.trim()) ? dataset.className.trim() : "class"] : [];
-    const fixed = [...groupHeader, ...classHeader, ...(response ? [response] : [])];
+    const fixed = [...groupHeader, ...classHeader, ...responses];
     // A header is found with and without its unit: "Moist" is "Moist (%)" too.
     const bare = (name) => nameAndUnit(name).name.toLowerCase();
     const taken = new Set(["id", "role", ...fixed].flatMap((name) => [name.toLowerCase(), bare(name)]));
@@ -1253,8 +1266,8 @@ export const datasets = {
     for (let i = 0; i < dataset.rows; i++) {
       const cell = (v) => (Number.isNaN(v) ? "" : String(v)); // Infinity and -Infinity are written as such
       const values = Array.from(dataset.X.subarray(i * dataset.cols, (i + 1) * dataset.cols), cell);
-      const y = cell(dataset.y[i]);
-      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(entryText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...(response ? [y] : []), ...values].join(","));
+      const y = responses.map((_, j) => cell(dataset.Y[i * responses.length + j]));
+      lines.push([quote(dataset.ids[i]), dataset.roles[i], ...samples.map((column) => quote(entryText(column, i))), ...(dataset.groups ? [quote(dataset.groups[i])] : []), ...(dataset.classes ? [quote(String(dataset.classes[i]))] : []), ...y, ...values].join(","));
     }
     return lines.join("\n") + "\n";
   },
@@ -1514,6 +1527,7 @@ function stackDatasets(list, options) {
   }
   checkImportOptions(options);
   const first = list[0];
+  const several = list.some((d) => d.responseNames.length > 1);
   for (const other of list.slice(1)) {
     if (!sameAxis(other.axis, first.axis) || other.axisUnit !== first.axisUnit) {
       throw new PatworksError(
@@ -1522,7 +1536,7 @@ function stackDatasets(list, options) {
         { dataset: other.name },
       );
     }
-    if (other.responseName !== first.responseName || other.responseUnit !== first.responseUnit) {
+    if (!several && (other.responseName !== first.responseName || other.responseUnit !== first.responseUnit)) {
       throw new PatworksError("RESPONSE_MISMATCH", `${other.name} has the response "${other.responseName}" (${other.responseUnit || "no unit"}), ${first.name} "${first.responseName}" (${first.responseUnit || "no unit"}): stack datasets of one response, or join the reference values afterwards.`);
     }
     if (Boolean(other.groups) !== Boolean(first.groups)) {
@@ -1574,10 +1588,9 @@ function stackDatasets(list, options) {
     axis: first.axis,
     axisName: options.axisName ?? first.axisName,
     axisUnit: first.axisUnit,
-    responseName: first.responseName,
-    responseUnit: first.responseUnit,
+    ...(several ? stackedReferences(list) : { responseName: first.responseName, responseUnit: first.responseUnit }),
     X,
-    y: Float64Array.from(list.flatMap((d) => Array.from(d.y))),
+    ...(several ? {} : { y: Float64Array.from(list.flatMap((d) => Array.from(d.y))) }),
     ids,
     roles: list.flatMap((d) => d.roles),
     groups: first.groups ? list.flatMap((d) => d.groups) : null,
@@ -1594,6 +1607,27 @@ function stackDatasets(list, options) {
       ...(notes.length ? { notes } : {}),
     },
   });
+}
+
+/** The responses of stacked datasets, matched by name; NaN where one lacks it. An empty unit agrees with any, and a response without a name is "y" (PATworks). */
+function stackedReferences(list) {
+  const found = new Map();
+  for (const { name: dataset, Y, responseNames, responseUnits } of list) {
+    if (!responseNames[0] && Y.every(Number.isNaN)) continue; // it has no references
+    responseNames.forEach((given, j) => {
+      const name = given || "y";
+      const [key, unit] = [nameKey(name), responseUnits[j]];
+      const one = found.get(key);
+      if (one?.unit && unit && one.unit !== unit) throw new PatworksError("UNIT_MISMATCH", `${name} is in "${one.unit}" in ${one.dataset} and in "${unit}" in ${dataset}: bring it to one unit first.`, { response: name, id: "patworks:data:UnitMismatch" });
+      if (!one?.unit) found.set(key, { name: one?.name ?? name, unit, dataset });
+    });
+  }
+  const Y = list.flatMap((d) => {
+    const at = [...found.keys()].map((key) => d.responseNames.findIndex((name) => nameKey(name || "y") === key));
+    return d.ids.flatMap((_, i) => at.map((j) => (j < 0 ? NaN : d.Y[i * d.responseNames.length + j])));
+  });
+  const all = [...found.values()];
+  return { Y: Float64Array.from(Y), responseNames: all.map(({ name }) => name), responseUnits: all.map(({ unit }) => unit) };
 }
 
 /** The class labels of stacked datasets, when all have them under one name and of one kind (as PATworks keeps its class column); otherwise none. */
@@ -7942,7 +7976,7 @@ async function augmentDataset(dataset, augmenters, options = {}) {
   return new Dataset({
     ...dataset,
     X,
-    y: Float64Array.from(repeat(Array.from(dataset.y))),
+    ...inPlace(dataset, Float64Array.from(repeat(Array.from(dataset.Y)))),
     ids,
     roles: repeat(dataset.roles),
     sourceRows: repeat(dataset.sourceRows),
@@ -12066,7 +12100,7 @@ function datasetWithClasses(dataset, labels, options = {}) {
   const list =
     typeof labels === "function"
       ? dataset.ids.map((id, position) =>
-          labels({ id, role: dataset.roles[position], reference: dataset.y[position], group: dataset.groups?.[position] ?? null, position }),
+          labels(withReference(dataset, position, { id, role: dataset.roles[position], group: dataset.groups?.[position] ?? null, position })),
         )
       : labels && typeof labels.length === "number"
         ? Array.from(labels)

@@ -6,12 +6,16 @@
 //    what it refuses. The values and refusals of PATworks' own tests of
 //    SpectralData (SpectralDataTest: responsesNamesAndUnitsAreAligned,
 //    invalidShapesAreRejected, responseKeepsNamedResponsesWithTheirUnits;
-//    SpectralDataOperationsTest: referencesSelectRowsWithFiniteResponses).
+//    SpectralDataOperationsTest: referencesSelectRowsWithFiniteResponses,
+//    averageCombinesReplicates, stackingMatchesResponsesAndColumnsByName,
+//    stackingRejectsDifferentAxesAndUnits), and what average(), row(),
+//    withClasses(), stack() and toCSV() make of several, by hand.
 // 2. Every export of web/patworks.js on such a dataset. No function may go on
 //    with the first response in silence, so each is in one of four lists:
 //      SPECTRA   it uses the spectra, the classes or the samples alone: it
 //                gives what it gives with one response, to the last bit
-//      SEVERAL   it takes several (with the check of its numbers further down)
+//      SEVERAL   it takes several: each response of what it gives is what it
+//                gives for that response alone, to the last bit
 //      REFUSES   it needs the references, and says SEVERAL_RESPONSES
 //      NO_DATA   it is not given a dataset
 //    An export that is in none fails: a new function says here what it does.
@@ -147,6 +151,53 @@ console.log("\nA dataset with several responses\n");
   check("window(), withSamples(), withoutSamples(), withGroups(), join() and assignRoles() leave Y as it is", [study.window(2, 3), study.withSamples([{ name: "pH", values: [4, 5, 6, 7] }]), study.withoutSamples(), study.withGroups("Temperature"), study.join({ columns: [{ name: "id", values: study.ids }, { name: "pH", values: [4, 5, 6, 7] }] }), study.assignRoles({ ids: ["s2"], testIds: [] })].every((d) => d.Y === study.Y && same(d.responseNames, study.responseNames)));
 }
 
+console.log("\nIts rows averaged, stacked and written\n");
+{
+  const small = (X, fields) => new pw.Dataset({ name: "small", axis: Float64Array.from({ length: X[0].length }, (_, k) => 1000 + 100 * k), axisName: "Wavelength", axisUnit: "nm", X: Float64Array.from(X.flat()), ids: X.map((_, i) => `s${i + 1}`), roles: X.map(() => "calibration"), sourceRows: X.map((_, i) => i), source: {}, ...fields });
+  const table = (d) => [...d.responseNames.map((name, j) => `${name} (${d.responseUnits[j]}): ${list(d.Y.filter((_, k) => k % d.responseNames.length === j)).join(" ")}`)];
+
+  // averageCombinesReplicates, whose response is the first here; the second has none of A
+  const scans = small([[1, 2], [3, 4], [10, 20], [11, 12], [30, 40]], { Y: Float64Array.of(1, NaN, NaN, NaN, 5, 2, 3, NaN, 7, 4), responseNames: ["y", "Fat"], responseUnits: ["", "%"], samples: [{ name: "SampleID", values: ["A", "A", "B", "A", "B"] }, { name: "Batch", values: [1, 1, 2, 1, 2] }, { name: "Site", values: Array(5).fill("x") }] });
+  const mean = scans.average();
+  check("average(): the mean of the values there are, each response by itself; NaN where there is none", same([mean.ids, list(mean.X), table(mean)], [["A", "B"], [5, 6, 20, 30], ["y (): 2 6", "Fat (%): NaN 3"]]), JSON.stringify(table(mean)));
+  check("... NumReplicates counts the rows, not the values", same([mean.column("NumReplicates").values, mean.column("Batch").values].map(list), [[3, 2], [1, 2]]));
+  const median = scans.average({ statistic: "median" });
+  check("... and the median", same([list(median.X), table(median)], [[3, 4, 20, 30], ["y (): 2 6", "Fat (%): NaN 3"]]), JSON.stringify(table(median)));
+  const pooled = mean.average({ by: "Site" });
+  check("... of what was averaged before", same([list(pooled.X), table(pooled), list(pooled.column("NumReplicates").values)], [[12.5, 18], ["y (): 4", "Fat (%): 3"], [5]]), JSON.stringify(table(pooled)));
+
+  // row(), and the row that a function of withClasses() is given
+  const row = scans.row("s3");
+  check("row(): references by name in the place of reference", same(row.references, { y: 5, Fat: 2 }) && same(Object.keys(row), ["id", "role", "sourceRow", "spectrum", "references"]) && Number.isNaN(scans.row("s1").references.Fat), JSON.stringify(row));
+  await refused("... and its reference is refused, as y is", () => row.reference, "SEVERAL_RESPONSES");
+  check("withClasses() gives its function references by name too", same(pw.datasets.withClasses(scans, ({ references, role, position }) => `${role} ${position} ${references.y > 3 && references.Fat > 0}`).classes, ["calibration 0 false", "calibration 1 false", "calibration 2 true", "calibration 3 false", "calibration 4 true"]));
+  await refused("... which cannot go on with reference", () => pw.datasets.withClasses(scans, (one) => (one.reference > 3 ? "high" : "low")), "SEVERAL_RESPONSES");
+  const alone = scans.response("Fat").row("s3");
+  check("with one response both are as they were", same([alone.reference, Object.keys(alone)], [2, ["id", "role", "sourceRow", "reference", "spectrum"]]));
+
+  // stackingMatchesResponsesAndColumnsByName
+  const X = [[1, 2, 3, 4, 5], [2, 3, 5, 4, 6], [1, 1, 2, 3, 3], [4, 2, 5, 1, 3], [2, 5, 3, 6, 4], [3, 3, 4, 4, 5]];
+  const api = small(X.slice(0, 2), { name: "example", y: Float64Array.of(1.2, 2.1), responseName: "API", responseUnit: "mg", ids: ["S1", "S2"], samples: [{ name: "Batch", values: [1, 2] }] });
+  const other = small(X.slice(4), { name: "other", Y: Float64Array.of(7, 8, 9, 10), responseNames: ["Hardness", "API"], responseUnits: ["kp", "mg"], ids: ["S5", "S6"], samples: [{ name: "Coated", values: [true, false] }] });
+  const stacked = pw.datasets.stack([api, other]);
+  check("stack(): responses matched by name, NaN where a dataset lacks one", same(table(stacked), ["API (mg): 1.2 2.1 8 10", "Hardness (kp): NaN NaN 7 9"]) && same(list(stacked.X), [...X.slice(0, 2), ...X.slice(4)].flat()), JSON.stringify(table(stacked)));
+  check("... beside the columns about the rows", same([stacked.ids, list(stacked.column("Batch").values), list(stacked.column("Coated").values)], [["S1", "S2", "S5", "S6"], [1, 2, "NaN", "NaN"], ["NaN", "NaN", 1, 0]]));
+  check("... in the order in which they come", same(table(pw.datasets.stack([other, api])), ["Hardness (kp): 7 9 NaN NaN", "API (mg): 8 10 1.2 2.1"]));
+  const plain = small([[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]], { name: "plain", y: new Float64Array(2).fill(NaN), responseName: "", responseUnit: "", ids: ["1", "2"] });
+  check("... a dataset without references adds no name", same(table(pw.datasets.stack([plain, other])), ["Hardness (kp): NaN NaN 7 9", "API (mg): NaN NaN 8 10"]));
+  check("... its values without a name are those of y, as PATworks calls them", same(table(pw.datasets.stack([other, new pw.Dataset({ ...plain, y: Float64Array.of(3, NaN) })])), ["Hardness (kp): 7 9 NaN NaN", "API (mg): 8 10 NaN NaN", "y (): NaN NaN 3 NaN"]));
+  const renamed = (more) => new pw.Dataset({ ...other, ids: ["S7", "S8"], name: "later", ...more });
+  check("... an empty unit agrees with any, and is filled in", same(table(pw.datasets.stack([renamed({ responseUnits: "" }), other])), ["Hardness (kp): 7 9 7 9", "API (mg): 8 10 8 10"]) && same(pw.datasets.stack([other, renamed({ responseUnits: "" })]).responseUnits, ["kp", "mg"]));
+  await refused("two units of one response", () => pw.datasets.stack([api, renamed({ responseUnits: ["kp", "g"] })]), "UNIT_MISMATCH", 'API is in "mg" in example and in "g" in later: bring it to one unit first.', "patworks:data:UnitMismatch");
+  await refused("... also where the first of three names none", () => pw.datasets.stack([renamed({ responseUnits: "" }), other, new pw.Dataset({ ...api, responseUnit: "g" })]), "UNIT_MISMATCH", 'API is in "mg" in other and in "g" in example: bring it to one unit first.');
+  check("... one dataset by itself", same(table(pw.datasets.stack([other])), table(other)));
+  await refused("two datasets of one response each stay as they were: not another name", () => pw.datasets.stack([api, small(X.slice(4), { y: Float64Array.of(1, 2), responseName: "Fat", responseUnit: "" })]), "RESPONSE_MISMATCH");
+
+  // toCSV(), by hand
+  const names = new pw.Dataset({ ...other, Y: Float64Array.of(7, NaN, 0.5, 9, -2, Infinity), responseNames: ["Fat", "Class", "API (mg)"], responseUnits: ["% (w/w)", "", ""], samples: [{ name: "Fat", values: [1, 2] }], groups: ["a", "b"], groupName: "Lot" });
+  check("toCSV(): a column for each response with its unit, an empty cell for a missing value", same(pw.datasets.toCSV(names, { samples: true }).split("\n"), ["id,role,Fat_1,Lot,Fat [% (w/w)],Class (),API (mg) (),1000,1100,1200,1300,1400", "S5,calibration,1,a,7,,0.5,2,5,3,6,4", "S6,calibration,2,b,9,-2,Infinity,3,3,4,4,5", ""]), pw.datasets.toCSV(names, { samples: true }));
+}
+
 // ------------------------------------------------------------ the study of the calls
 
 const data = JSON.parse(readFileSync(`${root}tools/fixtures/contract_data.json`, "utf8"));
@@ -280,13 +331,6 @@ const SPECTRA = {
 const evaluated = async ({ test, model }) => [test, await model.predict(first.test)];
 /** What needs the references, and takes one response here so far (or in PATworks too). */
 const REFUSES = {
-  // ---- the dataset itself: step S2 of A8
-  "Dataset (row)": ({ cal }) => cal.row("C1"),
-  "Dataset (average)": ({ cal }) => cal.average({ by: "SampleID" }),
-  "datasets.toCSV": ({ cal }) => pw.datasets.toCSV(cal),
-  "datasets.stack": ({ cal, test }) => pw.datasets.stack([cal, test]),
-  "datasets.withClasses (a function, which is given the reference)": ({ cal }) => pw.datasets.withClasses(cal, (row) => (row.reference > 2 ? "a" : "b")),
-  "augmentation.augment": ({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })]),
   // ---- models
   ...Object.fromEntries(Object.entries({ pls: () => pw.pls({ components: 2 }), pcr: () => pw.pcr({ components: 2 }), mlr: () => pw.mlr(), knnRegression: () => pw.knnRegression({ neighbors: 3 }), cls: () => pw.cls({ algorithm: "ls" }), pacls: () => pw.pacls(), huberPls: () => pw.huberPls({ components: 2 }), kernelPls: () => pw.kernelPls({ components: 2 }), locallyWeightedPls: () => pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: () => pw.lssvm(), sport: () => pw.sport({ views: [[pw.snv()], []], components: [1, 1] }), predictorEnvelope: () => pw.predictorEnvelope({ dimension: 2 }) })
     .map(([name, model]) => [name, ({ cal }) => P(pw.selectFeatures({ features: [2, 9, 17, 30] }), model()).fit(cal)])),
@@ -353,8 +397,21 @@ const REFUSES = {
   fitPACLS: ({ cal }) => pw.fitPACLS(cal),
   recipe: ({ cal }) => pw.recipe({ study: cal, window: [1000, 1390], template: pls }),
 };
-/** Which of them takes several, with the step of A8 that opened it. (None yet: S1 has the dataset and the contract.) */
-const SEVERAL = {};
+/** What takes several: a call (with the name of the response that is looked at), and how to find that one in what it gives (a dataset: its response of that name). */
+const SEVERAL = {
+  "Dataset (row)": [({ cal }) => cal.ids.map((id) => cal.row(id)), (rows, name) => rows.map(({ references, spectrum, ...row }) => ({ ...row, reference: references[name], spectrum }))],
+  "Dataset (average)": [({ cal }) => cal.average({ by: "SampleID" })],
+  "Dataset (average, median)": [({ cal }) => cal.average({ by: "Batch", statistic: "median" })],
+  "datasets.stack": [({ cal, test }) => pw.datasets.stack([test, cal])],
+  "datasets.toCSV": [({ cal }) => pw.datasets.toCSV(cal, { samples: true }), (text, name) => {
+    const [header, ...lines] = text.split("\n").map((line) => line.split(","));
+    const others = NAMES.filter((one) => one !== name);
+    const kept = header.flatMap((head, j) => (others.some((one) => head.startsWith(one)) ? [] : [j]));
+    return [header, ...lines].map((cells) => kept.filter((j) => j < cells.length).map((j) => cells[j]).join(",")).join("\n");
+  }],
+  "datasets.withClasses (a function of the references)": [({ cal }, name) => pw.datasets.withClasses(cal, (row) => `${(row.references ? row.references[name] : row.reference) > 2}`)],
+  "augmentation.augment": [({ cal }) => pw.augmentation.augment(cal, [pw.augmentation.addNoise({ scale: 0.001, seed: 3 })], { copies: 2 })],
+};
 
 /** Not given a dataset with references: factories of steps and models that need no fit to be known, designs, names, numbers and results of other functions. */
 const NO_DATA = `
@@ -401,6 +458,23 @@ for (const [name, run] of Object.entries(SPECTRA)) {
   }
 }
 check(`${Object.keys(SPECTRA).length} calls that use no references give what they give with one response, to the last bit`, !other.length, other.join("\n         "));
+
+{
+  // With missing values, which are other rows for each response.
+  const lacking = new pw.Dataset({ ...several, Y: several.Y.map((v, k) => (k % 7 === 3 ? NaN : v)) });
+  const wrong = [];
+  /** All of it, the references too; the fields of a dataset in any order. */
+  const full = (v) => (v instanceof pw.Dataset ? inWords([Object.keys(v).sort().map((key) => [key, v[key]]), v.y, v.responseName, v.responseUnit]) : inWords(v));
+  for (const [name, [run, pick = (dataset, one) => dataset.response(one)]] of Object.entries(SEVERAL)) {
+    const given = (study) => ({ cal: study.role("calibration"), test: study.role("test") });
+    for (const one of NAMES) {
+      const [got, alone] = [full(pick(await run(given(lacking), one), one)), full(await run(given(lacking.response(one)), one))];
+      const at = [...got].findIndex((c, i) => c !== alone[i]);
+      if (got !== alone) wrong.push(`${name}, ${one}: ${[got, alone].map((text) => text.slice(Math.max(0, at - 60), at + 60)).join("\n             then: ")}`);
+    }
+  }
+  check(`${Object.keys(SEVERAL).length} calls that take several give of each response what they give of it alone, to the last bit`, !wrong.length, wrong.join("\n         "));
+}
 
 /** The refusals the contract words, with the function that takes one response in front: every model and step, and these routes. The others are those of the dataset's own y. */
 const WORDED = ["crossValidate", "imputedCrossValidate", "bootstrapPLS", "screenPLS", "intervalPLSSearch", "multiIntervalPLSSearch", "splitConformal", "predictionEnsemble"];

@@ -18,13 +18,13 @@
 - Title: Dataset
 - Stage: data
 - Purpose: Holds spectra, axis, one or several responses, ids, roles, batches, classes and any other column about the samples, and cuts, joins, sorts and averages them together.
-- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; response("Fat") is the dataset of one, which a model is fitted on, and whereReferences("Fat") keeps the samples that have a value.
+- Use it when: In a script you need part of a study, or more about its samples: one range, one instrument, from cold to warm, or repeat scans averaged. Reference values, batches, classes and other columns stay with their spectra. With several responses, Y and responseNames hold them; response("Fat") is the dataset of one, which a model is fitted on, and whereReferences("Fat") keeps the samples that have a value. average() takes the mean of the values there are, for each response by itself.
 - Not when: You average rows that are not scans of one sample: average() goes by the name alone. Take out bad scans and cosmic rays before you average. Averaging makes noise smaller, not a difference between days or fillings. Scans you do not average must stay together in the cross-validation: withGroups("SampleID") for the data and { method: "groups" } for the folds. Words such as low and high have no order, so sortBy() refuses them.
 - Also called: spectraldata, container, table, rows, subset, window, select, ids, column, metadata, temperature, operator, time, join, sort, order, average, replicates, withSamples, withGroups, where, average scans, several responses, multiple responses, multiresponse, missing reference values, whereReferences, hasReference
 - Needs: nothing
 - Script name: Dataset
 - Compare with: stack, readTable, removeCosmicRays, makeSplits
-- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order; check_responses.mjs[A dataset with several responses] what PATworks' tests give and refuse
+- Evidence: samples_patworks.json#average; samples_patworks.json#join; samples_reference.json#average; samples_reference.json#order; check_responses.mjs[A dataset with several responses] what PATworks' tests give and refuse; check_responses.mjs[Its rows averaged, stacked and written] its replicates with gaps
 
 <!-- expect: \d+ scans of \d+ samples, averaged to \d+ spectra; noise \d\.\d\d % of the range of the data before, \d\.\d\d % after -->
 ```js
@@ -324,12 +324,12 @@ print(`In Python: import my_model; my_model.predict(spectrum)${d ? ", or my_mode
 - Title: Join data sets
 - Stage: data
 - Purpose: Puts the spectra of several files, instruments or days under one another.
-- Use it when: Spectra of several days, instruments or kinds of file must go into one model. A model that has seen the differences between days copes better with a new day.
-- Not when: The days or instruments differ and you only join them: this corrects nothing. Look with kernelTwoSampleTest, correct with a transfer, and test by leaving out a whole day. Batches with one name in two files become one batch, so "batch 1" of Monday and of Tuesday have to get other names first. The axes must agree in every point; the example shows how to bring them together.
-- Also called: merge, concatenate, append, combine
+- Use it when: Spectra of several days, instruments or kinds of file must go into one model. A model that has seen the differences between days copes better with a new day. Where a file has several reference values, they are matched by name, with a gap where another file lacks one.
+- Not when: The days or instruments differ and you only join them: this corrects nothing. Look with kernelTwoSampleTest, correct with a transfer, and test by leaving out a whole day. Batches with one name in two files become one batch, so "batch 1" of Monday and of Tuesday have to get other names first. Files with one reference value each must have the same one, name and unit. The axes must agree in every point; the example shows how to bring them together.
+- Also called: merge, concatenate, append, combine, several responses
 - Needs: files
 - Compare with: SpectralData, XAxisInterpolator, kernelTwoSampleTest, withReferences
-- Evidence: samples_patworks.json#stacking; check_io.mjs[stack: another axis is AXIS_MISMATCH] what is refused
+- Evidence: samples_patworks.json#stacking; check_io.mjs[stack: another axis is AXIS_MISMATCH] what is refused; check_responses.mjs[Its rows averaged, stacked and written] several responses
 
 | Option | What it does | Unit | Default | Start with |
 | --- | --- | --- | --- | --- |

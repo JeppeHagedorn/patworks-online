@@ -5630,6 +5630,16 @@ const model = await template.fit(fat.role("calibration"));
 - **What stays with the rows.** `take`, `select`, `role`, `where`, `sortBy`,
   `window`, `join`, `withSamples` and `withGroups`, preprocessing, transfer and
   `new pw.Dataset({ ...study, X })` keep every response.
+- **Together, averaged, written.** `average()` takes the mean of the values that
+  are there, each response by itself, and NaN where a sample has none. `stack()`
+  matches responses by name, with NaN where a dataset lacks one: the first
+  dataset gives the order, an empty unit agrees with any, two units of one
+  response are `UNIT_MISMATCH`, and a dataset without references adds NaN and no
+  name. `toCSV()` writes a column for each response, with its unit.
+  `augment()` repeats the values of a row for its copies. `row()` has
+  `references: { Moisture: 12.1, Protein: 9.8, Fat: NaN }`, and so has the row
+  that a function of `withClasses()` is given; its `reference` throws as `y`
+  does.
 - **What takes it so far.** Everything that uses no reference values gives what
   it gives with one response: preprocessing and `fitSteps`, PCA, classifiers,
   `sbc`, mixtures with `pureSpectra`, splits, transfer, `mcr`, and a model fitted
@@ -5638,17 +5648,20 @@ const model = await template.fit(fat.role("calibration"));
   and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
   data.response("Moisture"). PATworks takes several.` Methods that take one
   response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
-  `carsSelector`, `recursivePLSSelector`) name no such limit. `average`, `row`,
-  `stack` and `toCSV` are among those that wait, and the readers read one
+  `carsSelector`, `recursivePLSSelector`) name no such limit. The readers read one
   response column; `withReferences` puts its one response in place of all.
 - **Differences from PATworks.** Positions count from 0. The names must differ
   from each other and not be empty: PATworks lets two equal names in, gives the
   first of them, and refuses them only when datasets are put together. Its
   `withReferences(D, R)` is `whereReferences(R)` here, as `withReferences` was
   taken, and gives a dataset without rows where this one says `EMPTY`.
+  Datasets of one response each that differ in its name or unit are still
+  `RESPONSE_MISMATCH` in `stack()`, where PATworks matches them by name too: a
+  wrong name in one file would otherwise leave half of every response empty.
 
 `tools/check_responses.mjs` holds the values of PATworks' own tests of
-`SpectralData` and gives such a dataset to every function of the module.
+`SpectralData`, with those of stacking and averaging, and gives such a dataset
+to every function of the module.
 
 ## Information about the samples
 
@@ -5818,7 +5831,7 @@ const more = data.withSamples([{ name: "Site", values: ["north", "south", "north
   No row is `EMPTY`: a dataset has at least one.
 - **`data.average({ by, statistic })`** makes one row of the rows with the same
   entry: the mean or median per channel (a gap stays a gap), and of the
-  reference values that are there. `by` is `"SampleID"` unless given. The rest
+  reference values that are there, each response by itself. `by` is `"SampleID"` unless given. The rest
   is the first row's, and `NumReplicates` counts the rows. Calibration
   and test rows under one entry are `MIXED_ROLES`: their average would carry
   test data into the calibration.
@@ -7296,7 +7309,7 @@ Class labels live on the dataset beside the numeric response, as PATworks'
 non-empty strings or all whole numbers, one per row: the labels PATworks'
 `PLSDA` accepts) and `dataset.className`. `pw.datasets.withClasses(dataset, labels)` sets them
 from a list or a function of each row (`{ id, role, reference, group,
-position }`); they follow the rows through `role()`, `select()`, `take()`,
+position }`, or `references` by name with several responses); they follow the rows through `role()`, `select()`, `take()`,
 `window()` and `assignRoles()`; `fromCSV` and `withReferences` read them
 from a class column (see *Your own spectra (CSV)*), and `stack()` keeps them
 when every dataset has them under one name and of one kind; the
@@ -8080,10 +8093,13 @@ node tools/check_glucose.mjs
   of the refusals, each number by its bits. `--write` only adds results.
 - `tools/check_responses.mjs` makes datasets with several responses: the values
   and refusals of PATworks' own tests of `SpectralData`, what stays with the
-  rows and the variables, and what is refused. Then it gives one to every
+  rows and the variables, what averaging, stacking and `toCSV` make of them by
+  hand, and what is refused. Then it gives one to every
   function of `web/patworks.js`: what uses the spectra, the classes or the
-  samples alone gives what it gives with one response, to the last bit, and
-  what needs the references says `SEVERAL_RESPONSES`. A new function fails there
+  samples alone gives what it gives with one response, to the last bit; what
+  takes several gives of each what it gives of that one alone, also with other
+  rows missing in each; and what needs the references and takes one says
+  `SEVERAL_RESPONSES`. A new function fails there
   until it is put in one of the lists.
 - `tools/check_compose.mjs` runs `columnTransformer`, `featureUnion`, `pca()`
   and band features as steps against `compose_patworks.json` (PATworks' tests)
