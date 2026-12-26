@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What PATworks' eight .mat files hold, for tools/check_own_studies.mjs.
 
-    python3 -I tools/make_own_studies_reference.py /path/to/patworks out.json
+    python3 -I tools/make_own_studies_reference.py /path/to/patworks out.json [/path/to/granules]
 
 The files are the ones in +patworks/+datasets/data/studies of a checkout of
 PATworks. Most of them may not be passed on, so out.json is no part of this
@@ -18,7 +18,8 @@ line says so.
 
 `datasets`: the tablets, barley, straw and glucose as PATworks'
 patworks.datasets.load gives them, written from load.m and not from the code of
-this repository.
+this repository. With the folder of the four files of the granules, which PATworks
+has not either, `granules`: what its loadBjerringGranules.m gives, likewise.
 """
 import hashlib
 import importlib.util
@@ -169,6 +170,36 @@ def glucose(s, text):
     }
 
 
+def granules(folder):
+    """loadBjerringGranules.m, lines 34-74: each vial, in the order of the ids, with the mean of its three scans."""
+    view = {}
+    for state in ["ambient_moisture", "moisture_controlled"]:
+        name = f"Granules_NIR_data_{state}"
+        d = scipy.io.loadmat(folder / f"{name}.mat")[name][0, 0]
+        name = f"Granules_API_reference_{state}"
+        reference = scipy.io.loadmat(folder / f"{name}.mat")[name].ravel().astype(float)
+        rows, cols = (d["include"][axis, 0].ravel().astype(int) - 1 for axis in (0, 1))
+        labels, roles = ([str(text).strip() for text in d["label"][0, 0, k].ravel()] for k in (0, 1))
+        assert str(d["label"][0, 1, 1][0]).strip().lower() == "role"
+        scans = [(*re.fullmatch(r"(RH[^_]+)_(.+_v[0-9]+)\.([0-9]+)", labels[row]).groups(), row) for row in rows]
+        ids = sorted({vial for _, vial, _, _ in scans})
+        of = {vial: [scan for scan in scans if scan[1] == vial] for vial in ids}
+        for three in of.values():
+            assert sorted(scan[2] for scan in three) == ["0", "1", "2"]
+            assert all(len(set(values)) == 1 for values in ([scan[0] for scan in three], [roles[scan[3]] for scan in three], [reference[scan[3]] for scan in three]))
+        first = [of[vial][0][3] for vial in ids]
+        view[state] = {
+            "ID": ids, "Role": [roles[row] for row in first], "Humidity": [of[vial][0][0] for vial in ids], "Y": reference[first],
+            "Axis": d["axisscale"][1, 0].ravel().astype(float)[cols], "X": np.array([d["data"][[scan[3] for scan in of[vial]]][:, cols].astype(float).sum(axis=0) / 3 for vial in ids]),
+        }
+    a, b = view.values()
+    assert a["ID"] == b["ID"] and np.array_equal(a["Y"], b["Y"]) and np.array_equal(a["Axis"], b["Axis"]) and set(b["Role"]) <= {"Cal", "Test"}
+    return {state: {
+        "X": of_numbers(spectra), "Y": of_numbers(b["Y"]), "Axis": of_numbers(b["Axis"]), "ID": of_texts(b["ID"]),
+        "Role": of_texts([{"Cal": "calibration", "Test": "test"}[role] for role in b["Role"]]), "HumidityCode": of_texts(b["Humidity"]),
+    } for state, spectra in [("ambient", a["X"]), ("controlled", b["X"])]}
+
+
 AS_DATASET = {"tablets": tablets, "barley": assayed_or_not, "straw": assayed_or_not, "glucose": glucose}
 files = {}
 datasets = {}
@@ -194,5 +225,6 @@ for name in NAMES:
                 agree += of_texts([None if isinstance(text, float) else str(text) for text in other[key].ravel(order="C")], other[key].shape) == values[f"study.{key}"]
 assert agree == total, f"mat-io reads {total - agree} of {total} string arrays otherwise"
 
-pathlib.Path(sys.argv[2]).write_text(json.dumps({"files": files, "datasets": datasets}) + "\n")
+own = {"granules": granules(pathlib.Path(sys.argv[3]))} if len(sys.argv) > 3 else {}
+pathlib.Path(sys.argv[2]).write_text(json.dumps({"files": files, "datasets": datasets, **own}) + "\n")
 print(f"{len(files)} files with {sum(len(f['values']) for f in files.values())} arrays and texts, {sum(f['strings'] for f in files.values())} of them strings; " + (f"mat-io reads the same {total} string arrays" if matio else "mat-io is not installed, so the strings were not compared with it"))

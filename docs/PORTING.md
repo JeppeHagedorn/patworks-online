@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 157 ported, 53 partly ported, 0 in progress, 27 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 158 ported, 53 partly ported, 0 in progress, 26 planned, 17 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -403,7 +403,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | Capability | Status | Value | Browser | Note |
 |---|---|---|---|---|
 | `load` | partly ported | – | – | `pw.datasets.load("beer")`, the name in any case; for every other study it says why that is not on this page and which file of PATworks it is (`web/example-studies.js`). `load("tablets", { file })` makes the dataset of your own copy, which must have the SHA-256 of PATworks' file; so do barley, straw and glucose. `tools/check_own_studies.mjs` compares them with load.m written in Python and with PATworks' tests. `tools/check_glucose.mjs` runs glucose as b882c28 loads it, 728 spectra of 37 batches; missing as datasets: corn, which has four responses (package A8; `SEVERAL_RESPONSES` until then), and iris, for which it is not decided yet whether its data will be on this page; `loadStudy` gives the arrays of both from your own copy |
-| `loadBjerringGranules` | planned, wave 13 | – | – | package A13: reads your own copy, four MAT files; `pw.datasets.readMAT` reads such files, objects of class `dataset` too |
+| `loadBjerringGranules` | ported | – | – | `pw.datasets.loadBjerringGranules(files)`, the four MAT files of your own copy by name. Two datasets with the same vials, `ambient` and `controlled`, where PATworks has a table of vials, two matrices and an axis; without `SourceFolder`. Held to PATworks' `GranuleViewsTest.m`; the real files against a Python version of the function (`tools/check_own_studies.mjs`) |
 | `loadCoffee` | planned, wave 13 | – | – | package A13: it is not decided yet whether its data will be on this page; `pw.datasets.load("coffee")` says which files they are |
 | `loadFermentationTest` | planned, wave 13 | – | – | package A13: as `loadCoffee`; `pw.datasets.load("fermentationTest")` |
 | `loadFermentationTrain` | planned, wave 13 | – | – | package A13: as `loadCoffee`; `pw.datasets.load("fermentationTrain")` |

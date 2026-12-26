@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { STUDIES } from "../web/example-studies.js";
 import * as pw from "../web/patworks.js";
 import { laterParts } from "./later_parts.mjs";
+import { matFile } from "./mat_writer.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const json = (path) => JSON.parse(readFileSync(root + path, "utf8"));
@@ -199,6 +200,12 @@ STUDIES.tablets.sha256 = createHash("sha256").update(tablets()[1].file.bytes).di
 await held("datasets.load", "datasets.load() with a file", tablets, (...args) => pw.datasets.load(...args));
 await held("datasets.loadStudy", "datasets.loadStudy()", () => ["Beer", { fetch: async (url) => new Response(readFileSync(url)) }], (...args) => pw.datasets.loadStudy(...args));
 await held("datasets.loadStudy", "datasets.loadStudy() with a file", tablets, (...args) => pw.datasets.loadStudy(...args));
+/** The objects of PATworks' test with their reference values, which are in the order of the scans. */
+const granules = () => [Object.fromEntries([["ambient_moisture", [2, 2, 2, 5, 5, 5]], ["moisture_controlled", [5, 5, 5, 2, 2, 2]]].flatMap(([state, references]) => [
+  [`Granules_NIR_data_${state}.mat`, new Uint8Array(readFileSync(root + "tools/fixtures/mat/patworks_legacy_objects.mat"))],
+  [`Granules_API_reference_${state}.mat`, { name: "a.mat", bytes: matFile({ [`Granules_API_reference_${state}`]: references }) }],
+]))];
+await held("datasets.loadBjerringGranules", "datasets.loadBjerringGranules()", granules, (...args) => pw.datasets.loadBjerringGranules(...args));
 await held("datasets.readMAT", "datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (...args) => pw.datasets.readMAT(...args));
 await held("datasets.fromXLSX", "datasets.fromXLSX()", () => [{ name: "tidy.xlsx", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/xlsx/pw_tidy.xlsx")) }, { response: "Moisture" }], (...args) => pw.datasets.fromXLSX(...args));
 const csv = "id,1000,1010,1020\na,1,2,3\nb,2,3,5\n";
@@ -225,6 +232,7 @@ console.log("\nThe first call, which loads the file of the function\n");
   const noise = { groups: true, method: "replicates", gain: 0.001 };
   await first("removeCosmicRays()", (fresh) => [scans(fresh), { ...noise }], (fresh) => fresh.removeCosmicRays);
   await first("removeCosmicRays() with onProgress", (fresh) => [scans(fresh), { ...noise, onProgress: () => {} }], (fresh) => fresh.removeCosmicRays);
+  await first("datasets.loadBjerringGranules()", granules, (fresh) => fresh.datasets.loadBjerringGranules);
   await first("datasets.readMAT()", () => [{ name: "a.mat", bytes: new Uint8Array(readFileSync(root + "tools/fixtures/mat/scipy_v7.mat")) }], (fresh) => fresh.datasets.readMAT);
   await first("datasets.load() with a file", tablets, (fresh) => fresh.datasets.load);
   await first("datasets.loadStudy() with a file", tablets, (fresh) => fresh.datasets.loadStudy);

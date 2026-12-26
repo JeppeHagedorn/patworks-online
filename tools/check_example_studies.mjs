@@ -12,6 +12,9 @@
 //     tools/check_own_studies.mjs);
 //   - loadStudy() gives the arrays of beer with the numbers of PublicStudiesTest.m,
 //     and those of made-up files, a tensor among them, value for value;
+//   - loadBjerringGranules() passes the three tests of PATworks'
+//     GranuleViewsTest.m on the files that test makes, leaves out the rows and
+//     columns that a file does, and refuses each fault by the right identifier;
 //   - the catalogue has the files, sizes, SHA-256, sources and citations of
 //     PATworks (tools/fixtures/example_studies_patworks.json, taken from its
 //     catalog.json and from the files by tools/extract_example_studies_fixtures.py);
@@ -296,8 +299,11 @@ console.log("\nFrom a file of your own\n");
       X: matrix([5, 3, 1, 0.5, 6, 2, 4, 1.5], 2, 4), y: row(1, 2), xAxis: row(1, 2, 3, 4), classValues: row(1, 2), classNames: ["setosa", "versicolor"],
       featureNames: ["Sepal Length", "Sepal Width", "Petal Length", "Petal Width"], featureUnits: ["cm", "cm", "cm", "cm"], originalRows: row(1, 2), sampleIds: ["1", "2"],
     });
-    const { X, y, XUnassayed: _, ...rest } = await inPlaceOf("barley", matFile({ study: barley }), () => pw.datasets.loadStudy("barley", { file: matFile({ study: barley }) }));
+    const { X: _X, y: _y, XUnassayed: _, ...rest } = await inPlaceOf("barley", matFile({ study: barley }), () => pw.datasets.loadStudy("barley", { file: matFile({ study: barley }) }));
     check("one name or unit of a response is a list too, as in loadStudy.m; the unit of the axis is a text", JSON.stringify([rest.responseNames, rest.responseUnits, rest.xAxisUnits, rest.growthLocation]) === JSON.stringify([["protein"], ["%"], "nm", ["Greenhouse", "Field", "Greenhouse"]]) ? "" : JSON.stringify(rest));
+    const others = { XUnassayed: [[1, 2]], BatchID: [2, 1], VisibleRangeNm: [[400, 1098]], NIRRangeNm: [[1100, 2496]], DroppedNaNWavelengthsNm: 2498 };
+    const s = await inPlaceOf("straw", matFile({ study: others }), () => pw.datasets.loadStudy("straw", { file: matFile({ study: others }) }));
+    check("one row of spectra is a list; the other names, and one number", JSON.stringify(lists([s.XUnassayed, s.batchId, s.visibleRangeNm, s.nirRangeNm, s.droppedNaNWavelengthsNm])) === JSON.stringify([row(1, 2), row(2, 1), row(400, 1098), row(1100, 2496), 2498]) ? "" : JSON.stringify(s));
   }
   check("nothing is fetched for it", asked ? `${asked} files` : "");
   {
@@ -359,6 +365,137 @@ console.log("\nFrom a file of your own\n");
   check("no file of a study in this check: the catalogue is as it was", STUDIES.tablets.sha256 === upstream.studies.tablets.sha256 && STUDIES.barley.sha256 === upstream.studies.barley.sha256 ? "" : "it is changed");
 }
 
+console.log("\nThe granules, in files as PATworks' GranuleViewsTest.m makes them\n");
+{
+  const states = { ambient: "ambient_moisture", controlled: "moisture_controlled" };
+  const list = (name, values) => (JSON.stringify(values.here) === JSON.stringify(values.want) ? "" : `${name}: ${JSON.stringify(values.here)}, not ${JSON.stringify(values.want)}`);
+  /**
+   * The four files of makeFiles() in that test: six scans, of two vials, at three
+   * wavenumbers, those of the controlled state in another order and larger by 5.
+   * `change(state, d)` changes what goes into the files of a state.
+   */
+  const four = (change = () => {}) => Object.fromEntries(Object.entries(states).flatMap(([state, called]) => {
+    const order = state === "controlled" ? [3, 4, 5, 0, 1, 2] : [0, 1, 2, 3, 4, 5];
+    const none = { data: [], shape: [0, 0] };
+    const d = {
+      data: order.map((i) => [0, 6, 12].map((column) => i + 1 + column + (state === "controlled" ? 5 : 0))),
+      scans: order.map((i) => `RH00_${i < 3 ? "API02_RW1_v1" : "API05_RW1_v2"}.${i % 3}`),
+      roles: order.map((i) => (i < 3 ? "Cal" : "Test")),
+      called: "Role",
+      references: order.map((i) => (i < 3 ? 2 : 5)),
+      axis: [30, 20, 10],
+      rows: [1, 2, 3, 4, 5, 6],
+      cols: [1, 2, 3],
+      names: [`Granules_NIR_data_${called}`, `Granules_API_reference_${called}`],
+    };
+    change(state, d);
+    // (By places [row or column, 1 or 2, set]: {1,1,1}, {1,1,2}, {1,2,1}, {1,2,2}, then the columns'.)
+    const label = { cells: [d.scans, d.roles, none, d.called, none, none, none, none], shape: [2, 2, 2] };
+    const spectra = d.whole ?? { data: d.data, label, include: { cells: [[d.rows], none, [d.cols], none], shape: [2, 2] }, axisscale: { cells: [none, none, [d.axis], none], shape: [2, 2] } };
+    return [[`Granules_NIR_data_${called}.mat`, matFile({ [d.names[0]]: spectra })], [`Granules_API_reference_${called}.mat`, matFile({ [d.names[1]]: d.references })]];
+  }));
+  const open = (files) => pw.datasets.loadBjerringGranules(files);
+  /** A dataset of the granules in plain lists. */
+  const plain = (d) => ({ name: d.name, ids: d.ids, roles: d.roles, y: [...d.y], X: [...d.X], axis: [...d.axis], about: [d.axisName, d.axisUnit, d.responseName, d.responseUnit], samples: d.samples.columns.map(({ name, values }) => [name, ...values]), rows: d.sourceRows, groups: d.groups });
+  const want = (state, X, more = {}) => ({
+    name: `granules, ${state}`, ids: ["API02_RW1_v1", "API05_RW1_v2"], roles: ["calibration", "test"], y: [2, 5], X, axis: [30, 20, 10],
+    about: ["Wavenumber", "cm^-1", "API", "% w/w"], samples: [["HumidityCode", "RH00", "RH00"]], rows: state === "ambient" ? [0, 3] : [3, 0], groups: null, ...more,
+  });
+
+  const files = four();
+  const { ambient, controlled, scansPerVial, ...rest } = await open(files);
+  check("reorderedMoistureViewsJoinByVial: the vials of both states, and the difference of 5", [
+    list("ambient", { here: plain(ambient), want: want("ambient", [2, 8, 14, 5, 11, 17]) }),
+    list("controlled", { here: plain(controlled), want: want("controlled", [7, 13, 19, 10, 16, 22]) }),
+    scansPerVial === 3 && !Object.keys(rest).length ? "" : "scansPerVial",
+  ]);
+  const hash = (name) => createHash("sha256").update(files[name]).digest("hex");
+  check("each has its own files, whose data it is, on what terms, and what to beware of", [[ambient, states.ambient], [controlled, states.controlled]].map(([{ source }, called]) =>
+    source.file === `Granules_NIR_data_${called}.mat` && source.sha256 === hash(source.file) && source.referenceFile === `Granules_API_reference_${called}.mat` && /Bjerring/.test(source.credit) && source.sourceURL.startsWith("https://") && source.terms && source.split && source.notes.length === 3 ? "" : JSON.stringify(source)));
+  {
+    // The line of the notes, as it stands there.
+    const line = /data\.withSamples.*?\.withGroups\("Granules"\)/.exec(controlled.source.notes[1])?.[0];
+    const grouped = line && new Function("data", `return ${line}`)(controlled);
+    check("the vials of one make as groups, by the line in the notes", grouped?.groups?.join() === "API02_RW1,API05_RW1" ? "" : `${line}: ${grouped?.groups}`);
+  }
+  const code = async (what, bad, codeOf, id, ...said) => {
+    const error = await refusal(() => open(bad));
+    check(`${what}: ${id ?? codeOf}`, [
+      error instanceof pw.PatworksError && error.code === codeOf && error.details?.id === id ? "" : `${error.code} ${error.details?.id} ${error.message}`,
+      ...said.map((part) => (error.message?.includes(part) ? "" : `it does not say ${part}: ${error.message}`)),
+    ]);
+  };
+  const only = (which, edit) => four((state, d) => state === which && edit(d));
+  await code("rejectsIncompatibleReference", only("controlled", (d) => (d.references = [9, 9, 9, 2, 2, 2])), "PAIRING_MISMATCH", "patworks:datasets:Pairing", "API05_RW1_v2 has the reference value 5 in one and 9 in the other");
+  {
+    // legacyDatasetFallbackIsQuietAndPreservesVials: the objects of both states are in one file, which is each state's.
+    const old = new Uint8Array(readFileSync(`${root}tools/fixtures/mat/patworks_legacy_objects.mat`));
+    const { ambient, controlled } = await open({ ...files, "Granules_NIR_data_ambient_moisture.mat": old, "Granules_NIR_data_moisture_controlled.mat": { name: "copy.mat", bytes: old.buffer } });
+    check("legacyDatasetFallbackIsQuietAndPreservesVials: objects of the class dataset", [
+      list("ambient", { here: [ambient.ids, ambient.roles, [...ambient.y], [...ambient.axis], [...ambient.X]], want: [["API02_RW1_v1", "API05_RW1_v2"], ["calibration", "test"], [2, 5], [30, 20, 10], [2, 8, 14, 5, 11, 17]] }),
+      list("controlled", { here: [controlled.ids, [...controlled.X]], want: [ambient.ids, [7, 13, 19, 10, 16, 22]] }),
+    ]);
+  }
+  {
+    // A seventh scan and a second channel that the file leaves out; the roles and the humidity of the ambient state are not used.
+    const { ambient, controlled } = await open(four((state, d) => {
+      d.data = [[100, 100, 100], ...d.data];
+      d.data.forEach((row) => row.splice(1, 0, NaN));
+      d.scans = ["no scan", ...d.scans.map((scan) => scan.replace("RH00", state === "ambient" ? "RHNapN" : "RH11p0"))];
+      d.roles = ["", ...(state === "ambient" ? d.roles.map(() => "  Batch 1") : d.roles.map((role) => ` ${role}`))];
+      d.called = " rolE ";
+      d.references = [NaN, ...d.references];
+      d.axis = [30, 25, 20, 10];
+      d.rows = [7, 6, 5, 4, 3, 2];
+      d.cols = [1, 3, 4];
+    }));
+    const samples = [["HumidityCode", "RH11p0", "RH11p0"]];
+    check("rows and columns that the file leaves out are left out, and the first row of a vial is its first in the order that the file gives", [
+      list("ambient", { here: plain(ambient), want: want("ambient", [2, 8, 14, 5, 11, 17], { rows: [3, 6], samples }) }),
+      list("controlled", { here: plain(controlled), want: want("controlled", [7, 13, 19, 10, 16, 22], { rows: [6, 3], samples }) }),
+    ]);
+  }
+
+  const { "Granules_API_reference_ambient_moisture.mat": _, "Granules_NIR_data_moisture_controlled.mat": spectra, ...two } = files;
+  await code("two files of the four, one under another name", { ...two, "Granules_NIR_data_moisture_controlled (1).mat": spectra, "beer.csv": "" }, "MISSING_FILE", "patworks:datasets:File", "missing: Granules_API_reference_ambient_moisture.mat, Granules_NIR_data_moisture_controlled.mat. (Granules_NIR_data_moisture_controlled (1).mat is none of these names.)", "Granules.zip", "https://");
+  {
+    // The `files` of a script throws for a name that it has not.
+    const cell = new Proxy(Object.freeze({ __proto__: null, ...two }), { get: (target, name) => { if (typeof name !== "string" || name in target || name === "then") return target[name]; throw new Error(`No attached file is called "${name}".`); } });
+    await code("the same with the files of the script cell", cell, "MISSING_FILE", "patworks:datasets:File", "missing: Granules_API_reference_ambient_moisture.mat, Granules_NIR_data_moisture_controlled.mat. They");
+  }
+  for (const [what, given] of [["nothing", undefined], ["a folder", "granules"], ["a list", [spectra]]]) await code(`${what} in the place of the files`, given, "INVALID_OPTION", undefined, "the four files of the study by their names");
+  check("no options", (await refusal(() => pw.datasets.loadBjerringGranules(files, { state: "ambient" }))).code === "INVALID_OPTION" ? "" : "taken");
+  await code("text in the place of bytes", { ...files, "Granules_NIR_data_ambient_moisture.mat": "text" }, "NO_BYTES", undefined, "it was given text");
+  await code("a file that is no MAT file", { ...files, "Granules_NIR_data_ambient_moisture.mat": new Uint8Array(300) }, (await refusal(() => pw.datasets.readMAT(new Uint8Array(300)))).code, undefined, "Granules_NIR_data_ambient_moisture.mat");
+
+  const format = (what, id, edit, ...said) => code(what, only("controlled", edit), "STUDY_FORMAT", `patworks:datasets:${id}`, ...said);
+  await format("a variable of another name", "Variable", (d) => (d.names[0] = "x"), "Granules_NIR_data_moisture_controlled.mat has no variable Granules_NIR_data_moisture_controlled; it has x");
+  await format("the same in the references", "Variable", (d) => (d.names[1] = "y"), "has no variable Granules_API_reference_moisture_controlled; it has y");
+  await format("numbers and no object", "DatasetLayout", (d) => (d.whole = d.data), "no data, include, label, axisscale");
+  await format("a text and no object", "DatasetLayout", (d) => (d.whole = "x"), "no data, include, label, axisscale");
+  await format("labels for too few rows", "DatasetLayout", (d) => d.scans.pop(), "5 labels for 6 rows");
+  await format("roles for too few rows", "DatasetLayout", (d) => d.roles.pop(), "5 roles for 6 rows");
+  await format("too few wavenumbers", "DatasetLayout", (d) => d.axis.pop(), "2 wavenumbers for 3 columns");
+  await format("too few reference values", "DatasetLayout", (d) => d.references.pop(), "Granules_API_reference_moisture_controlled.mat has 5 numbers for its 6 rows");
+  await format("references that are text", "DatasetLayout", (d) => (d.references = "six"), "has no numbers");
+  await format("rows that are not there", "DatasetLayout", (d) => (d.rows = [1, 2, 7]), "which rows of data count");
+  await format("columns that are not there", "DatasetLayout", (d) => (d.cols = [0]), "which columns of data count");
+  await format("labels that are not called Role", "Role", (d) => (d.called = "Batch"), 'called "Batch", and not "Role"');
+  for (const label of ["API02_RW1_v1.0", "RH00_API02_RW1.0", "RH00_API02_RW1_v1", "RH_API02_RW1_v1.0", "RH00_API02_RW1_v1.0b"]) await format(`the scan "${label}"`, "Identity", (d) => (d.scans[3] = label), `"${label}"`, "RH11p0_API02p00_RW1p0_v12.0");
+  await format("a scan twice", "Replicates", (d) => (d.scans[1] = d.scans[0]), "API05_RW1_v2", "has the scans 0, 0, 2, and needs 0, 1 and 2");
+  await format("a vial with two scans", "Replicates", (d) => (d.rows = [1, 2, 4, 5, 6]), "API05_RW1_v2", "has the scans 0, 1, and needs");
+  await format("a vial with no reference value", "Replicates", (d) => (d.references = [NaN, NaN, NaN, 2, 2, 2]), "has no reference value");
+  await format("one scan with another reference value", "Replicates", (d) => (d.references[5] = 3), "API02_RW1_v1", "not the same reference value");
+  await format("one scan without a reference value", "Replicates", (d) => (d.references[5] = NaN), "API02_RW1_v1", "not the same reference value");
+  await format("one scan with another role", "Replicates", (d) => (d.roles[4] = "Test"), "not the same role");
+  await format("one scan at another humidity", "Replicates", (d) => (d.scans[4] = d.scans[4].replace("RH00", "RH11")), "not the same humidity");
+  await code("a scan with a gap", only("ambient", (d) => (d.data[4][1] = NaN)), "STUDY_FORMAT", "MATLAB:validators:mustBeFinite", '"RH00_API05_RW1_v2.1" in Granules_NIR_data_ambient_moisture.mat has no number at 20');
+  const pairing = (what, edit, ...said) => code(what, only("controlled", edit), "PAIRING_MISMATCH", "patworks:datasets:Pairing", ...said);
+  await pairing("another vial in one state", (d) => (d.scans = d.scans.map((scan) => scan.replace("v2", "v3"))), "API05_RW1_v3, API05_RW1_v2 is only in one of them");
+  await pairing("other wavenumbers in one state", (d) => (d.axis[2] = 11), "wavenumbers differ");
+  await pairing("a role that is neither Cal nor Test", (d) => (d.roles = d.roles.map((role) => role.toLowerCase())), 'gives API02_RW1_v1 the role "cal"');
+}
+
 console.log(`\nThe catalogue against PATworks' (${upstream.patworksCommit.slice(0, 7)})\n`);
 const sameTexts = (texts, upstreams) => texts.length === upstreams.length && upstreams.every((text, k) => text.length === texts[k].length && [...text].every((letter, i) => letter === "?" || letter === texts[k][i]));
 check(`the ${names.length} studies beside beer`, JSON.stringify(Object.keys(STUDIES).sort()) === JSON.stringify(names) ? "" : Object.keys(STUDIES).join(", "));
@@ -369,7 +506,7 @@ for (const [name, study] of Object.entries(others)) {
   if (study.citation && !sameTexts([here.citation ?? ""], [study.citation])) faults.push(`citation: ${here.citation}`);
   if (study.task && (study.task === "multiway") !== Boolean(here.multiway)) faults.push(`it is ${study.task}`);
   if (study.authors && !sameTexts(ARRAYS[name].authors, study.authors)) faults.push(`authors: ${ARRAYS[name].authors}`);
-  check(`${name}: file, size, SHA-256${study.citation ? ", source and citation" : ""}`, faults);
+  check(`${name}: file, size, SHA-256${study.citation ? ", source, authors and citation" : ""}`, faults);
 }
 
 check("beer: source and authors", ARRAYS.beer.sourceURL === ours.sourceURL && sameTexts(ARRAYS.beer.authors, ours.authors) ? "" : JSON.stringify(ARRAYS.beer));
@@ -381,7 +518,7 @@ const there = files.filter((path) => {
   const size = statSync(`${root}${path}`, { throwIfNoEntry: false })?.size;
   return large.has(size) && createHash("sha256").update(readFileSync(`${root}${path}`)).digest("hex") === large.get(size).sha256;
 });
-check(`none of its ${files.length} files is a file of these studies`, files.length > 100 ? there : "git lists no files");
+check(`none of its ${files.length} files is a file of these studies`, files.length > 100 ? [...there, ...files.filter((path) => /(^|\/)granules[_.]/i.test(path))] : "git lists no files");
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nEvery example study has its answer, and none of their files is here.");
 process.exit(failures ? 1 : 0);

@@ -12,28 +12,32 @@
 //     of another study is refused by its name;
 //   - pw.datasets.loadStudy(name, { file }) gives every array of the same file
 //     under its name here, and the sizes and values that PublicStudiesTest.m
-//     has; the tensor of dorrit is taken by multiwayPCA().
+//     has; the tensor of dorrit is taken by multiwayPCA();
+//   - with the folder of the four files of the granules, which PATworks has not
+//     either: pw.datasets.loadBjerringGranules() gives the vials and mean
+//     spectra that the same script works out from loadBjerringGranules.m.
 // Four of these files were written by MATLAB (barley, glucose, straw, tablets).
 // Only names and "ok" are printed, never a value.
 //
 //   python3 -I tools/make_own_studies_reference.py /path/to/patworks /tmp/own.json
 //   node tools/check_own_studies.mjs /path/to/patworks /tmp/own.json
+// (and /path/to/granules at the end of both)
 //
 // Exits non-zero on any failure.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as pw from "../web/patworks.js";
 import { STUDIES } from "../web/example-studies.js";
 
-const [patworks, reference] = process.argv.slice(2);
+const [patworks, reference, folder] = process.argv.slice(2);
 if (!reference) {
-  console.error("usage: node tools/check_own_studies.mjs <checkout of PATworks> <file of tools/make_own_studies_reference.py>");
+  console.error("usage: node tools/check_own_studies.mjs <checkout of PATworks> <file of tools/make_own_studies_reference.py> [<folder of the granules>]");
   process.exit(2);
 }
 const root = fileURLToPath(new URL("..", import.meta.url));
-const { files, datasets } = JSON.parse(readFileSync(reference, "utf8"));
+const { files, datasets, granules } = JSON.parse(readFileSync(reference, "utf8"));
 const bytesOf = (name) => new Uint8Array(readFileSync(`${patworks}/+patworks/+datasets/data/studies/${name}.mat`));
 
 let failures = 0;
@@ -235,6 +239,25 @@ for (const name of Object.keys(said)) {
   const s = await pw.datasets.loadStudy("beer", { fetch: async (url) => new Response(readFileSync(url)) });
   const { study } = await pw.datasets.readMAT(bytesOf("beer"));
   check("beer, from the page's own file: the arrays of beer.mat", ["X", "y", "XTest", "yTest", "XAxis", "XAxisUnits"].flatMap((field) => lacking(s, { [field]: study[field] })));
+}
+
+if (folder) {
+  console.log("\nThe granules, against loadBjerringGranules.m in Python\n");
+  const attached = Object.fromEntries(readdirSync(folder).map((name) => [name, new Uint8Array(readFileSync(`${folder}/${name}`))]));
+  const { scansPerVial, ...both } = await pw.datasets.loadBjerringGranules(attached);
+  const share = (values) => JSON.stringify(Object.entries(Object.groupBy(values, (value) => value)).map(([value, those]) => [value, those.length]).sort());
+  for (const [state, total] of [["ambient", 117483.49238], ["controlled", 115122.27725]]) {
+    const d = both[state];
+    check(`${state}: ${d.rows} vials of ${d.cols} channels, their reference values, ids, roles and humidity`, granules ? differing({ ...parts(d, ["HumidityCode"], [], []), ID: known(d.ids), labels: undefined }, granules[state]) : `${reference} was made without the granules`);
+    check(`${state}: the numbers of the study`, [
+      d.rows === 216 && d.cols === 1899 && scansPerVial === 3 && same(d.axis, range(11544, -4, 1899)) ? "" : "the numbers of vials and channels, or the axis",
+      share(d.roles) === '[["calibration",144],["test",72]]' && share(d.column("HumidityCode").values) === '[["RH11p0",54],["RH33p0",54],["RH43p0",54],["RH62p0",54]]' ? "" : "the roles or the humidities",
+      same([...new Set(d.y)].sort((a, b) => a - b), [2, 5.25, 8.5, 10, 11.75, 15]) ? "" : "the six levels",
+      Math.abs(d.X.reduce((sum, value) => sum + value, 0) - total) < 1e-5 ? "" : "the sum of the mean spectra",
+    ]);
+    const makes = Object.values(Object.groupBy(d.ids.map((id, i) => ({ make: id.replace(/_v\d+$/, ""), role: d.roles[i] })), ({ make }) => make));
+    check(`${state}: 18 makes, each with 8 vials for calibration and 4 for test, as a note says`, makes.length === 18 && makes.every((vials) => share(vials.map(({ role }) => role)) === '[["calibration",8],["test",4]]') ? "" : "otherwise");
+  }
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nYour own copies are read as they are.");

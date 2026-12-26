@@ -1,7 +1,8 @@
 // PATworks' example studies by name, as datasets (pw.datasets.load) and as plain
-// arrays (pw.datasets.loadStudy), and MAT files (pw.datasets.readMAT; the reader
-// is mat.js). patworks.js loads this file with the first of these calls, but not
-// for load("beer"). No DOM.
+// arrays (pw.datasets.loadStudy), the granules of M. Bjerring, which PATworks has
+// not either (pw.datasets.loadBjerringGranules), and MAT files
+// (pw.datasets.readMAT; the reader is mat.js). patworks.js loads this file with
+// the first of these calls, but not for load("beer"). No DOM.
 //
 // None of these studies is on the page, and nothing of them is here but their
 // names, sizes, SHA-256 and terms: a file of data is added only once it is
@@ -324,6 +325,36 @@ export const ROWS = {
   },
 };
 
+/**
+ * The granules: near-infrared spectra of 216 vials, three scans of each, taken
+ * before and after the vials stood at a controlled humidity. Each state has two
+ * files, of the spectra and of the reference values, with one variable each that
+ * is called as the file. PATworks has no hash of them, so they are known by what
+ * is in them, which loadBjerringGranules.m checks.
+ */
+const GRANULES = {
+  states: { ambient: "ambient_moisture", controlled: "moisture_controlled" },
+  source: {
+    credit: "Mathias Bjerring (MSc thesis) and the University of Copenhagen Chemometrics group",
+    citation: "Granules in glass vials analysed by NIR, https://ucphchemometrics.com/granulesnir/",
+    sourceURL: "https://ucphchemometrics.com/granulesnir/",
+    terms: "public use as is, says the site; the text that comes with the data names no licence",
+    description: "near-infrared spectra of granules in glass vials, each the mean of three scans, with the content of the model substance (BSA) in % w/w",
+    split: "calibration and test as in the file of the controlled state, for both states",
+    notes: [
+      "The two datasets have the same vials in the same order: ambient is before, controlled after they stood at the humidity of HumidityCode.",
+      'Vials whose ids differ only in the number at the end hold granules of one make: validate with these together. data.withSamples([{ name: "Granules", values: data.ids.map((id) => id.replace(/_v\\d+$/, "")) }]).withGroups("Granules") makes them the groups.',
+      "As supplied, every make has vials for calibration and for test, so the test says nothing about granules of a new make.",
+    ],
+  },
+};
+
+/** The item of a cell at these places (from 0), undefined where there is none. */
+const itemOf = (cell, ...at) => (cell?.cells && at.every((k, axis) => k < (cell.shape[axis] ?? 1)) ? cell.cells[cell.shape.reduce((sum, size, axis) => sum * size + (at[axis] ?? 0), 0)] : undefined);
+/** The rows of a char matrix, or the texts of a cell, without the blanks around them. */
+const linesOf = (value) => (typeof value === "string" ? [value] : Array.isArray(value) ? value : (value && textsOf(value)) || []).map((text) => String(text).trim());
+const alike = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+
 const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
@@ -421,6 +452,107 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     return (await variablesOf(it, held)).study;
   }
 
+  /** pw.datasets.loadBjerringGranules(): the vials in both states, from the four files of the study by name. */
+  async function loadBjerringGranules(files) {
+    const states = Object.entries(GRANULES.states).map(([state, called]) => ({ state, spectra: `Granules_NIR_data_${called}`, references: `Granules_API_reference_${called}` }));
+    const names = states.flatMap(({ spectra, references }) => [spectra, references]).map((name) => `${name}.mat`);
+    if (!isPlainObject(files)) throw new PatworksError("INVALID_OPTION", `loadBjerringGranules() takes the four files of the study by their names, as the script cell has them in files: { "${names[0]}": its bytes, ... }.`);
+    const missing = names.filter((name) => files[name] === undefined || files[name] === null);
+    if (missing.length) {
+      const others = Object.keys(files).filter((name) => !names.includes(name));
+      throw new PatworksError("MISSING_FILE", `loadBjerringGranules() needs four files under their own names; missing: ${missing.join(", ")}.${others.length ? ` (${others.join(", ")} is none of these names.)` : ""} They are in Granules.zip, at ${GRANULES.source.sourceURL}.`, { id: "patworks:datasets:File", missing });
+    }
+    const held = Object.fromEntries(names.map((name) => [name, bytesOf({ ...(isPlainObject(files[name]) ? files[name] : { bytes: files[name] }), name }, "loadBjerringGranules()").held]));
+    const [ambient, controlled] = [await vialsOf(states[0], held), await vialsOf(states[1], held)];
+
+    const unlike = (message) => {
+      throw new PatworksError("PAIRING_MISMATCH", `The two states of the granules do not belong together: ${message}.`, { id: "patworks:datasets:Pairing" });
+    };
+    const { ids, y, axis } = controlled;
+    if (!alike(ambient.ids, ids)) unlike(`${[...ids.filter((id) => !ambient.ids.includes(id)), ...ambient.ids.filter((id) => !ids.includes(id))].slice(0, 5).join(", ")} is only in one of them`);
+    const other = ids.findIndex((_, i) => ambient.y[i] !== y[i]);
+    if (other >= 0) unlike(`${ids[other]} has the reference value ${ambient.y[other]} in one and ${y[other]} in the other`);
+    if (!alike(ambient.axis, axis)) unlike("their wavenumbers differ");
+    const none = controlled.roles.findIndex((role) => role !== "Cal" && role !== "Test");
+    if (none >= 0) unlike(`the controlled one gives ${ids[none]} the role "${controlled.roles[none]}" and not Cal or Test`);
+
+    const hashes = Object.fromEntries(await Promise.all(states.map(async ({ state, spectra }) => [state, await sha256Hex(held[`${spectra}.mat`])])));
+    const dataset = ({ state, spectra, references }, { X, first }) => new Dataset({
+      name: `granules, ${state}`,
+      X,
+      y: Float64Array.from(y),
+      ids: [...ids],
+      roles: controlled.roles.map((role) => (role === "Cal" ? "calibration" : "test")),
+      sourceRows: first,
+      axis: Float64Array.from(axis),
+      axisName: "Wavenumber",
+      axisUnit: "cm^-1",
+      responseName: "API",
+      responseUnit: "% w/w",
+      samples: [{ name: "HumidityCode", values: controlled.humidity }],
+      source: { file: `${spectra}.mat`, sha256: hashes[state], referenceFile: `${references}.mat`, ...GRANULES.source, notes: [...GRANULES.source.notes] },
+    });
+    return { ambient: dataset(states[0], ambient), controlled: dataset(states[1], controlled), scansPerVial: 3 };
+  }
+
+  /** The vials of one state of the granules, by name: readView() of loadBjerringGranules.m. Everything is in the order of `ids`. */
+  async function vialsOf({ spectra, references }, held) {
+    const wrong = (id, message) => {
+      throw new PatworksError("STUDY_FORMAT", `${message}.`, { id });
+    };
+    /** The variable that a file is named after. */
+    const variable = async (name) => {
+      const all = await variablesOf(`${name}.mat`, held[`${name}.mat`], { file: `${name}.mat` });
+      return name in all ? all[name] : wrong("patworks:datasets:Variable", `${name}.mat has no variable ${name}; it has ${Object.keys(all).join(", ")}`);
+    };
+    const object = await variable(spectra);
+    const reference = (await variable(references))?.data;
+    // (An object of PLS_Toolbox's class dataset, or the same as a struct. Labels, include and axis scale are cells: the first index is 1 for the rows and 2 for the columns, the third is the set of labels.)
+    const { data, include, label, axisscale } = object?.fields ?? object ?? {};
+    const layout = (message) => wrong("patworks:datasets:DatasetLayout", `${spectra}.mat is not laid out as the study's: ${message}`);
+    const lacking = Object.entries({ data, include, label, axisscale }).filter(([, field]) => !(field?.data ?? field?.cells)).map(([field]) => field);
+    if (lacking.length) layout(`its variable has no ${lacking.join(", ")}`);
+    if (!(data.data instanceof Float64Array) || data.shape.length !== 2) layout("data is no matrix of numbers");
+    const [scans, channels] = data.shape;
+    /** The rows or columns that are included, from 0. */
+    const [rows, cols] = [[0, scans], [1, channels]].map(([axis, count]) => {
+      const chosen = Array.from(itemOf(include, axis, 0)?.data ?? [], (place) => place - 1);
+      return chosen.length && chosen.every((place) => Number.isInteger(place) && place >= 0 && place < count) ? chosen : layout(`include does not say which ${axis ? "columns" : "rows"} of data count`);
+    });
+    const [labels, roles] = [0, 1].map((set) => linesOf(itemOf(label, 0, 0, set)));
+    const scale = itemOf(axisscale, 1, 0)?.data ?? [];
+    if (labels.length !== scans) layout(`it has ${labels.length} labels for ${scans} rows`);
+    if (scale.length !== channels) layout(`it has ${scale.length} wavenumbers for ${channels} columns`);
+    const [called = ""] = linesOf(itemOf(label, 0, 1, 1));
+    if (called.toLowerCase() !== "role") wrong("patworks:datasets:Role", `The second set of labels in ${spectra}.mat is called "${called}", and not "Role"`);
+    if (roles.length !== scans) layout(`it has ${roles.length} roles for ${scans} rows`);
+    if (!(reference instanceof Float64Array) || reference.length !== scans) layout(`${references}.mat has ${reference?.length ?? "no"} numbers for its ${scans} rows`);
+
+    const vials = new Map();
+    for (const row of rows) {
+      const [, humidity, vial, scan] = /^(RH[^_]+)_(.+_v[0-9]+)\.([0-9]+)$/.exec(labels[row]) ?? wrong("patworks:datasets:Identity", `The label "${labels[row]}" in ${spectra}.mat is not that of a scan, such as RH11p0_API02p00_RW1p0_v12.0: a humidity, a vial and the number of the scan`);
+      if (!vials.has(vial)) vials.set(vial, []);
+      vials.get(vial).push({ row, scan: Number(scan), y: reference[row], role: roles[row], humidity });
+      const gap = cols.find((col) => !Number.isFinite(data.data[row * channels + col]));
+      if (gap !== undefined) wrong("MATLAB:validators:mustBeFinite", `The scan "${labels[row]}" in ${spectra}.mat has no number at ${scale[gap]}`);
+    }
+    const ids = [...vials.keys()].sort((a, b) => (a < b ? -1 : 1));
+    const mean = new Float64Array(ids.length * cols.length);
+    const each = ids.map((id, k) => {
+      const three = vials.get(id);
+      const [first] = three;
+      const odd = ["y", "role", "humidity"].find((key) => three.some((scan) => scan[key] !== first[key]));
+      const numbers = three.map(({ scan }) => scan).sort((a, b) => a - b);
+      const refuse = (message) => wrong("patworks:datasets:Replicates", `The vial ${id} in ${spectra}.mat ${message}`);
+      if (!alike(numbers, [0, 1, 2])) refuse(`has the scans ${numbers.join(", ")}, and needs 0, 1 and 2`);
+      if (!Number.isFinite(first.y)) refuse("has no reference value");
+      if (odd) refuse(`has not the same ${{ y: "reference value", role: "role", humidity: "humidity" }[odd]} in its three scans`);
+      cols.forEach((col, j) => (mean[k * cols.length + j] = three.reduce((sum, { row }) => sum + data.data[row * channels + col], 0) / 3));
+      return first;
+    });
+    return { ids, X: mean, axis: cols.map((col) => scale[col]), first: each.map(({ row }) => row), y: each.map((scan) => scan.y), roles: each.map(({ role }) => role), humidity: each.map((scan) => scan.humidity) };
+  }
+
   /** The bytes of a file that `asked` was given, as they are now, and its name (null when it has none). */
   function bytesOf(file, asked) {
     const { name = null, bytes } = isPlainObject(file) ? file : { bytes: file };
@@ -451,5 +583,5 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     }
   }
 
-  return { load, loadStudy, readMAT };
+  return { load, loadBjerringGranules, loadStudy, readMAT };
 }

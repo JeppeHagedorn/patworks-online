@@ -1010,6 +1010,16 @@ export const datasets = {
     onlyOptions("datasets.loadStudy()", options, ["file", "fetch"]);
     return viaPart(exampleStudies, "loadStudy", [name, options], false);
   },
+  /**
+   * M. Bjerring's granules from the four files of Granules.zip, by name:
+   * loadBjerringGranules(files) in the script cell. Gives { ambient,
+   * controlled, scansPerVial: 3 }, two datasets with the same vials.
+   */
+  async loadBjerringGranules(files, options = {}) {
+    onlyOptions("datasets.loadBjerringGranules()", options, []);
+    // (Of all the files attached only these are held; one by another name is for the refusal.)
+    return viaPart(exampleStudies, "loadBjerringGranules", [isPlainObject(files) ? Object.fromEntries(Object.entries(files).filter(([name]) => /granules/i.test(name))) : files], false);
+  },
   /** The same as load("beer"), from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);

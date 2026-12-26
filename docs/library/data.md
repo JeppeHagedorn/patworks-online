@@ -61,6 +61,19 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Compare with: fromCSV, readTable, readMAT
 - Evidence: beer_reference.json#cases
 
+## loadBjerringGranules
+
+- Title: Granules at two humidities (Bjerring)
+- Stage: data
+- Purpose: Opens an open near-infrared study of 216 vials of granules, each measured before and after it stood at a controlled humidity, from its four files.
+- Use it when: You want to see on real data what moisture does to a calibration, and to try what helps: preprocessing, transfer, or both states in one model. Get Granules.zip from ucphchemometrics.com/granulesnir, unpack it (on an iPad with a tap), attach the four .mat files under their own names, and call datasets.loadBjerringGranules(files). It gives two studies, ambient and controlled, with the same vials in the same order; each spectrum is the mean of three scans, the response is the model substance in % w/w.
+- Not when: You want to know how a calibration does on granules of a new make. There are 18 makes with 12 vials each, and the test vials given with the study are of the same makes as those for calibration. Validate with whole makes left out; .source.notes has the line that makes them the groups. The humidities are those of the controlled state, also in the ambient one. The files are not on this page, because no licence comes with them.
+- Also called: example, demo, granules, granulate, moisture, humidity, api, tablets, paired, desiccator, public data
+- Needs: files
+- On the page: script-files-input
+- Compare with: load+loadStudy, readMAT, SpectralData
+- Evidence: check_example_studies.mjs[reorderedMoistureViewsJoinByVial] the numbers of PATworks' own test
+
 ## subtractReference
 
 - Title: Reference arithmetic

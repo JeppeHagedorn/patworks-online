@@ -57,8 +57,8 @@ export function valueOf(value, name = "") {
     return matrix(CHAR, [value.length, width], name, element(2, Uint8Array.from(byColumns(value.flatMap((text) => [...ascii(text.padEnd(width))]), [value.length, width]))));
   }
   if (Array.isArray(value)) return valueOf({ data: value.flat(), shape: [value.length, value[0]?.length ?? 1] }, name);
-  if (value.data) return matrix(DOUBLE, value.shape, name, doubles(byColumns(value.data, value.shape)));
-  if (value.cells) return matrix(CELL, value.shape, name, ...byColumns(value.cells, value.shape).map((item) => valueOf(item)));
+  if (value.shape && value.data) return matrix(DOUBLE, value.shape, name, doubles(byColumns(value.data, value.shape)));
+  if (value.shape && value.cells) return matrix(CELL, value.shape, name, ...byColumns(value.cells, value.shape).map((item) => valueOf(item)));
   const fields = Object.entries(value);
   return matrix(STRUCT, [1, 1], name, element(5, raw(new Int32Array([32]))), element(1, ascii(fields.map(([field]) => field.padEnd(32, "\0")).join(""))), ...fields.map(([, item]) => valueOf(item)));
 }

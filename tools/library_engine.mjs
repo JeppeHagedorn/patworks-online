@@ -212,6 +212,7 @@ export const CALLS = {
   interpolateAxis: "pw.interpolateAxis(cal, { commonXAxis: cal.axis })",
   exportModel: "await pw.exportModel(await template.fit(cal), {})",
   "datasets.fromJCAMP": "pw.datasets.fromJCAMP(\"##TITLE=\", {})",
+  "datasets.loadBjerringGranules": "await pw.datasets.loadBjerringGranules({}, {})",
   "datasets.fromSPC": "pw.datasets.fromSPC(new Uint8Array(600), {})",
   "datasets.importSpectra": "await pw.datasets.importSpectra([], {})",
   "datasets.fromMRSpectra": "await pw.datasets.fromMRSpectra(\"{}\", {})",
