@@ -4,5 +4,9 @@
  "variable importance": ["RandomForest regression"],
  "out of bag error": ["RandomForest regression", "RandomForest classification"],
  "random forest classifier": ["RandomForest classification"],
- "entropy": ["RandomForest classification"]
+ "entropy": ["RandomForest classification"],
+ "gradient boosting": ["GradientBoosting regression"],
+ "boosted trees": ["GradientBoosting regression"],
+ "xgboost": ["GradientBoosting regression"],
+ "early stopping": ["GradientBoosting regression"]
 }

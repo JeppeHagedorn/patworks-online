@@ -557,7 +557,7 @@ section("the drawer", async () => {
       const [rows, name, words] = [document.querySelector("#library .rows"), document.querySelector("#library .rows dt"), document.querySelector("#library .rows dd")];
       return [document.querySelector("#library .count").textContent, rows.firstElementChild.localName, name?.checkVisibility() && name.textContent, words?.getBoundingClientRect().bottom < innerHeight / 2, rows.querySelector("p")?.textContent ?? null];
     });
-    for (const [typed, name] of [["gaussian process", "GaussianProcess"], ["one class SVM", "OneClassSVM"], ["robust PCA", "RobustPCA"], ["gradient boosting", "GradientBoosting"], ["gaussian process regression", "GaussianProcess"], ["gaussian process model", "GaussianProcess"], ["svm classification", "SVMDA"], ["one class svm outliers", "OneClassSVM"], ["gradient boosting classifier", "GradientBoosting"]]) {
+    for (const [typed, name] of [["gaussian process", "GaussianProcess"], ["one class SVM", "OneClassSVM"], ["robust PCA", "RobustPCA"], ["neural network regression", "CNN1D"], ["gaussian process regression", "GaussianProcess"], ["gaussian process model", "GaussianProcess"], ["svm classification", "SVMDA"], ["one class svm outliers", "OneClassSVM"], ["neural network classifier", "CNN1D"]]) {
       await look(page, typed);
       check(`${at}: "${typed}": what PATworks has comes first, in sight, and the methods here with some of the words after it`, [await answer(), (await shownRows(page)).length > 0], [[`No method here is found for “${typed}”, but PATworks has:`, "details", name, true, "Methods here with some of these words:"], true]);
     }

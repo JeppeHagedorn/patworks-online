@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 158 ported, 54 partly ported, 0 in progress, 27 planned, 15 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 159 ported, 54 partly ported, 0 in progress, 27 planned, 14 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -137,7 +137,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `correctBias` | ported | high | easy | `pw.correctBias(model, dataset, options)` |
 | `DomainInvariantPLS` | ported | medium | moderate | `pw.domainInvariantPls({ components, regularization, preprocessing }).fit(source, target)`: labelled source and unlabelled target datasets; predictions centred on the target (default) or source mean; one response; no Metadata/persistence |
 | `GaussianProcess` | waiting for a real need | low | hard | searches its kernel settings with MATLAB's optimisers and random restarts, so they may differ. `pw.lssvm()` covers smooth nonlinear calibrations, without the predictive SD |
-| `GradientBoosting` | waiting for a real need | low | moderate | could be ported. Meant for a moderate number of variables: PATworks' own help recommends PLS for full spectra with a linear response. The draws of a seed (`mrg32k3a`) would not be MATLAB's |
+| `GradientBoosting` | ported | low | moderate | pipeline model `pw.gradientBoostingRegressor()` (`GradientBoostingRegressor` in recipes): every option; `null` for Inf. NumTreesFitted, InitialPrediction, TrainLoss, ValidationLoss, ValidationRows and ImpurityImportance in `details`, `fitted.trees()`, `binEdges()`, predictStages(X) as `fitted.predictStages(dataset)`, diagnostics(X, Y) as `fitted.diagnostics(dataset)`, score as `evaluate().r2`. `fit(dataset, { onProgress })` tells how far it is. The draws of a seed are not MATLAB's (`mt19937ar` started from the seed and the number of the tree, in place of a substream of `mrg32k3a`); without held-out rows, subsamples and drawn variables nothing is drawn |
 | `HuberPLS` | ported | medium | easy | pipeline model `pw.huberPls()` (fit, predict, transform, crossValidate refitting every fold); TuningConstant (Inf = PLS), MaxIterations, Tolerance, Scale; training weights and convergence in `details` |
 | `KernelPLS` | partly ported | low | easy | pipeline model `pw.kernelPls()`; rbf, polynomial and linear kernels, KernelScale auto or fixed, Degree, Offset, Scale; transform gives the scores; missing: several responses (PATworks takes a response matrix, and since b882c28 solves for its response weights instead of iterating; datasets carry one) |
 | `KNN` | ported | low | easy | Euclidean, cosine and shrunk Mahalanobis distances, equal / 1/d / 1/d² weights, Scale, findNeighbors; q responses in Rust and the `KnnRegressorModel` binding, one in JS: `pw.knnRegression()` ends a pipeline (crossValidate refits per fold, evaluate); `diagnostics()` refused (`pw.evaluate` gives the residuals and metrics) |

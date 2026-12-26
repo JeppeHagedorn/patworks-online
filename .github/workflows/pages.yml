@@ -207,7 +207,7 @@ jobs:
       # ---- multiway
       # ---- imaging
       # ---- trees
-      - name: Random forests against PATworks' tests, trees and forests made in Python, and scikit-learn's error
+      - name: Random forests and gradient boosting against PATworks' tests, trees and models made in Python, and scikit-learn
         run: node tools/check_trees.mjs
       # ---- regression
       # ---- plots

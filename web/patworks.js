@@ -21222,22 +21222,25 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- imaging
 
 // ---- trees
-const treesPart = familyPart("Random forests", () => import("./trees.js"), () => ({ scoreResponse }));
+const treesPart = familyPart("The models of trees", () => import("./trees.js"), () => ({ scoreResponse }));
 /** A limit on trees or bins: a whole number, or null for none, as which a step keeps Infinity and "inf" too. */
 const limit = (least) => (f, name, value) => (value === null || isInfinity(value) ? value : wholeAtLeast(f, name, value, least));
 const noLimit = (o) => Object.fromEntries(Object.entries(o).map(([key, value]) => [key, isInfinity(value) ? null : value]));
+/** NumPredictorsToSample: one of `words` (the first is the default) or a number of variables. */
+const triedVariables = (kind, ...words) => [words[0], (f, name, value) => {
+  if (!words.includes(value) && !(Number.isInteger(value) && value > 0)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be ${words.map(shown).join(", ")} or a whole number of at least 1; got ${shown(value)}. (patworks:${kind}:NumPredictorsToSample)`);
+}];
+const treeSeed = [2300, (f, name, value) => wholeNumber(value, `${name} of ${f}`, 0, 4294967295)];
 const forestOptions = (minLeafSize, kind) => ({
   numTrees: [100, whole(1)],
-  numPredictorsToSample: ["auto", (f, name, value) => {
-    if (value !== "auto" && value !== "all" && !(Number.isInteger(value) && value > 0)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be "auto", "all" or a whole number of at least 1; got ${shown(value)}. (patworks:${kind}:NumPredictorsToSample)`);
-  }],
+  numPredictorsToSample: triedVariables(kind, "auto", "all"),
   minLeafSize: [minLeafSize, whole(1)],
   maxDepth: [null, limit(0)],
   maxNumSplits: [null, limit(0)],
   numBins: [256, limit(2)],
   bootstrap: [true, yesNo],
   permutationImportance: [false, yesNo],
-  seed: [2300, (f, name, value) => wholeNumber(value, `${name} of ${f}`, 0, 4294967295)],
+  seed: treeSeed,
 });
 /**
  * A random forest for a number (patworks.regression.RandomForest; Breiman
@@ -21264,6 +21267,40 @@ export const randomForestRegressor = later(treesPart, "randomForestRegressor()",
  * oobProbabilities and the importances.
  */
 export const randomForestClassifier = later(treesPart, "randomForestClassifier()", "RandomForestClassifier", { ...forestOptions(1, "classification"), splitCriterion: ["gini", choice("gini", "entropy")] }, noLimit);
+/** A number above 0 and at most 1. */
+const shareOfOne = (f, name, value) => {
+  if (!(typeof value === "number" && value > 0 && value <= 1)) throw new PatworksError("INVALID_OPTION", `${name} of ${f} must be a number above 0 and at most 1; got ${shown(value)}.`);
+};
+const boostingOptions = (kind) => ({
+  numTrees: [100, whole(1)],
+  learningRate: [0.1, shareOfOne],
+  maxDepth: [3, limit(1)],
+  minLeafSize: [1, whole(1)],
+  maxNumSplits: [null, limit(1)],
+  numPredictorsToSample: triedVariables(kind, "all"),
+  subsample: [1, shareOfOne],
+  numBins: [256, limit(2)],
+  validationFraction: [0, number({ nonNegative: true, below: 1 })],
+  numIterationsNoChange: [10, whole(1)],
+  seed: treeSeed,
+});
+/**
+ * Gradient boosting for a number (patworks.regression.GradientBoosting;
+ * Friedman 2001, 2002): from the mean response on, each of `numTrees` (100)
+ * small trees is fitted to what the trees before it leave over, and
+ * `learningRate` (0.1) of it is added. `maxDepth` (3; null: no limit),
+ * `minLeafSize` (1) and `maxNumSplits` keep a tree small; `subsample` (1) is
+ * the share of the rows and `numPredictorsToSample` ("all") how many of the
+ * variables a tree and a split may look at, drawn from `seed` (2300; other
+ * draws than MATLAB's); `numBins` as for a forest. `validationFraction` (0)
+ * holds rows out and stops when their error has not improved for
+ * `numIterationsNoChange` (10) trees; the trees up to the best are kept. A
+ * fitted one has numTreesFitted, trainLoss, validationLoss, validationRows,
+ * initialPrediction and impurityImportance in `details`, and trees(),
+ * predictStages(dataset), binEdges() and diagnostics(dataset).
+ * fit(dataset, { onProgress }) tells how many trees are made.
+ */
+export const gradientBoostingRegressor = later(treesPart, "gradientBoostingRegressor()", "GradientBoostingRegressor", boostingOptions("regression"), noLimit);
 
 // ---- regression
 
