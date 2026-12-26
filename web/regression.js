@@ -151,7 +151,7 @@ export function functions({ Dataset, FittedRegressor, FittedStandalone, Patworks
     const reference = Float64Array.from(y, (v, i) => {
       if (typeof v === "number") return v;
       if (v === null || v === undefined) return NaN;
-      throw regressorFailure("patworks:regression:Labels", `y[${i}], of ${first.ids[i]}, is ${typeof v === "string" ? shown(v) : `a ${typeof v}`}, not a number (use NaN or null for a pair without a reference value).`, "INVALID_OPTION");
+      throw regressorFailure("patworks:regression:Labels", `y[${i}], of ${first.ids[i]}, is ${typeof v === "string" ? shown(v) : `${typeof v === "object" ? "an" : "a"} ${typeof v}`}, not a number (use NaN or null for a pair without a reference value).`, "INVALID_OPTION");
     });
     const infinite = first.ids.filter((_, i) => Math.abs(reference[i]) === Infinity);
     if (infinite.length) throw labels(`The reference value of ${infinite.slice(0, 5).join(", ")} is infinite; write NaN for a pair without one.`);
