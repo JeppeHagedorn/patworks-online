@@ -15,10 +15,12 @@
 // calculation, which draws the same orders, and the Shapley values also
 // against their definition (explain_reference.json,
 // tools/make_explain_reference.py); and with PLS alone against its
-// coefficients. Then what a caller sees: every kind of fitted model is taken,
-// and what cannot be explained is refused with what to do.
+// coefficients. Then what a caller sees, and what cannot be explained is
+// refused with what to do. At the end all five functions on every model and
+// every step of web/contract.js, those of the later families too.
 
 import { readFileSync } from "node:fs";
+import { MODELS, STEPS, declared, declaredModel } from "../web/contract.js";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
 
 const root = new URL("..", import.meta.url);
@@ -531,7 +533,7 @@ async function refusedEffects(call, count, list) {
   await refused("a gap in a spectrum", {}, ["NON_FINITE", test.ids[0]], { data: new pw.Dataset({ ...test, X: test.X.map((v, k) => (k === 7 ? NaN : v)) }) });
   await refused("no spectra", {}, ["EMPTY"], { data: test.take([]) });
   await refused("no dataset", {}, ["INVALID_OPTION", "dataset"], { data: test.X });
-  await refused("a prediction that is no number, by the name of the spectrum", {}, ["NON_FINITE patworks:explain:Prediction", test.ids[4]], { model: (d) => d.ids.map((id) => (id === test.ids[4] ? NaN : 1)) });
+  await refused("a prediction that is no number, by the name of the spectrum and what was changed in it", {}, ["NON_FINITE patworks:explain:Prediction", ": With the variable at ", test.ids[4]], { model: (d) => d.ids.map((id) => (id === test.ids[4] ? NaN : 1)) });
   await refused("an onProgress that is no function", { onProgress: true }, ["INVALID_OPTION", "onProgress"]);
   await refused("a seed, as nothing is drawn", { seed: 1 }, ["INVALID_OPTION", "seed"]);
 }
@@ -646,5 +648,133 @@ console.log("\naccumulatedLocalEffects: what a caller sees\n");
   await refused("more predictions than allowed, and how they come about", { maxEvaluations: 39 }, ["TOO_LARGE patworks:explain:Budget", "40 predictions", "both edges of its bin", "allows 39"]);
 }
 await called("accumulatedLocalEffects()", (d) => pw.accumulatedLocalEffects(fitted, d, { feature: 35, numBins: 3 }), { data: test });
+
+// ------------------------------------- every model and step of the contract
+
+/** The data of check_contract.mjs: 36 rows of 40 variables, 6 groups, 2 classes. */
+const small = json("tools/fixtures/contract_data.json");
+const study = new pw.Dataset({ ...datasetOf(small.X, small.y), axis: Float64Array.from(small.axis), groups: small.y.map((_, i) => `g${Math.floor(i / 6)}`), groupName: "GroupLabels", classes: small.y.map((_, i) => (i % 2 ? "b" : "a")), className: "class" });
+const quarters = [0, 1, 2, 3].map((k) => listed([10 * k, 10 * (k + 1)]));
+
+/** All five functions on a fitted model: of each true when it gives what it must, else how it is refused or what is wrong. */
+async function allFive(model) {
+  const options = model.classes?.length ? { classLabel: model.classes[0] } : {};
+  const predicted = await model.predict(study);
+  const gateway = await pw.predictionGateway(model, options).catch(() => null);
+  const values = gateway && (await gateway.predict(study)).values;
+  const [feature, rows] = [7, study.rows];
+  const runs = {
+    // The numbers of a regression model are its own predictions; the scores of the classifiers are compared above.
+    predictionGateway: async () => alike((await (await pw.predictionGateway(model, options)).predict(study)).values, model.classes?.length ? values : (predicted.values ?? predicted.concentrations.X)) && values.every(Number.isFinite),
+    // Scored against the predictions themselves, the spectra as they are have no error, and a shuffle has none or some.
+    permutationImportance: async () => {
+      const { baselineScore, meanImportance } = await pw.permutationImportance(model, study, { ...options, reference: values, variableGroups: quarters, numRepeats: 2 });
+      return baselineScore === 0 && meanImportance.every((v) => v >= 0) && meanImportance.some((v) => v > 0);
+    },
+    permutationShapley: async () => {
+      const found = await pw.permutationShapley(model, study.take([0, 13]), study.take([5, 20, 33]), { ...options, variableGroups: quarters, numPermutations: 3 });
+      return alike(found.prediction, [values[0], values[13]]) && unexplained(found) <= 1e-12 * Math.max(1, ...values.map(Math.abs)) && found.values.some((row) => row.some((v) => v !== 0));
+    },
+    // At the value that a spectrum has, its curve is at its prediction.
+    partialDependence: async () => {
+      const { ice, partialDependence } = await pw.partialDependence(model, study, { ...options, feature, grid: [study.X[feature]] });
+      return ice[0][0] === values[0] && Number.isFinite(partialDependence[0]);
+    },
+    accumulatedLocalEffects: async () => {
+      const { effects, binCounts, hasGaps } = await pw.accumulatedLocalEffects(model, study, { ...options, feature, numBins: 4 });
+      return !hasGaps && Math.abs(effects.reduce((sum, v, k) => sum + v * binCounts[k], 0)) <= 1e-12 * rows * Math.max(1, ...values.map(Math.abs));
+    },
+  };
+  const found = {};
+  for (const [name, run] of Object.entries(runs)) found[name] = await run().then((good) => good || "another result", (error) => `${error.code ?? error.name}${error.details?.id ? ` ${error.details.id}` : ""}`);
+  return found;
+}
+/** Say how the five took a model, against `refused`: the functions that must refuse it, each with the code. `why`, when it is not the model that they refuse. */
+function told(name, found, refused = {}, why = "") {
+  const wrong = Object.entries(found).filter(([f, how]) => how !== (refused[f] ?? true));
+  const no = Object.keys(refused);
+  check(`${name}: ${no.length === 5 ? `refused by all five, ${refused[no[0]]}` : no.length ? `all but ${no.join(" and ")}${why || ", which refuses it"} (${refused[no[0]]})` : "all five"}`, !wrong.length, JSON.stringify(Object.fromEntries(wrong)));
+}
+
+console.log("\nEvery model of the contract through all five functions\n");
+{
+  const mixture = { pureSpectra: small.pure, component: 0 };
+  const models = {
+    pls: pw.pls({ components: 2 }), "pls(em)": pw.pls({ components: 2, missingX: "em" }), "pls(simpls)": pw.pls({ components: 2, algorithm: "simpls" }), "pls(dspls)": pw.pls({ components: 2, algorithm: "dspls" }), pcr: pw.pcr({ components: 2 }), mlr: pw.mlr(),
+    plsda: pw.plsda({ components: 2 }), "plsda(em)": pw.plsda({ components: 2, missingX: "em" }), simca: pw.simca({ components: 2 }), knn: pw.knn({ neighbors: 3 }), discriminantAnalysis: pw.discriminantAnalysis({ regularization: 0.5 }),
+    knnRegression: pw.knnRegression({ neighbors: 3 }), cls: pw.cls({ algorithm: "ls" }), pacls: pw.pacls(), "cls(library)": pw.cls({ ...mixture, algorithm: "ls" }), "pacls(library)": pw.pacls(mixture),
+    huberPls: pw.huberPls({ components: 2 }), kernelPls: pw.kernelPls({ components: 2 }), lwpls: pw.locallyWeightedPls({ components: 2, numNeighbors: 12 }), lssvm: pw.lssvm(), sport: pw.sport({ views: [[pw.snv()], []], components: [1, 1] }),
+  };
+  // Of the later families each with its defaults (PredictorEnvelope, RobustPLS and so on).
+  const later = Object.keys(MODELS).filter((op) => declaredModel({ op }).module === "more");
+  for (const op of later) models[op] = { op, version: 1 };
+  const seen = new Set(["PredictionEnsemble"]);
+  for (const [name, step] of Object.entries(models)) {
+    seen.add(step.op);
+    const fitted = await pw.pipeline(step).fit(study);
+    told(name, await allFive(fitted));
+    if (fitted.classes?.length) {
+      const { baselineScore } = await pw.permutationImportance(fitted, study, { predictionType: "labels", variableGroups: quarters, numRepeats: 1 });
+      const { labels } = await fitted.predict(study);
+      check("... and its labels, by the share that is right", baselineScore === labels.filter((label, i) => label === study.classes[i]).length / study.rows);
+    }
+    fitted.dispose();
+  }
+  check(`these are all ${Object.keys(MODELS).length} models of the contract, ${later.length} of them of later families, and the ensemble`, Object.keys(MODELS).every((op) => seen.has(op)), Object.keys(MODELS).filter((op) => !seen.has(op)).join());
+  const pls = () => pw.pipeline(pw.snv(), pw.pls({ components: 2 }));
+  const one = await pls().fit(study);
+  told("predictionEnsemble", await allFive(await pw.predictionEnsemble([pls(), pw.pipeline(pw.pcr({ components: 2 }))]).fit(study)));
+  told("splitConformal", await allFive(await pw.splitConformal(pls(), { coverage: 0.8 }).fit(study)));
+  told("biasCorrected", await allFive(await pw.biasCorrected(one).fit(study)));
+  const parts = (d) => ({ low: d.window(d.axis[0], d.axis[19]), high: d.window(d.axis[20], d.axis[39]) });
+  const blocks = await pw.multiBlockRegressor().fit(parts(study));
+  const five = [() => pw.predictionGateway(blocks), () => pw.permutationImportance(blocks, study), () => pw.permutationShapley(blocks, study.take([0]), study, { variableGroups: quarters }), () => pw.partialDependence(blocks, study), () => pw.accumulatedLocalEffects(blocks, study)];
+  const said = [];
+  for (const run of five) said.push(await refusal(run));
+  check("a model of several blocks: refused by all five, with the function that makes the blocks", said.every((text) => text.startsWith("UNSUPPORTED_MODEL") && text.includes("function that makes the blocks")), said.join(" | "));
+  told("a model behind a transfer", await allFive((await pw.directStandardization().fit({ primary: study, secondary: study })).withModel(one)));
+}
+
+console.log("\nEvery step of the contract before pls(), through all five functions\n");
+{
+  const held = await pw.pipeline(pw.pls({ components: 2 })).fit(study);
+  const between = (start, end) => ({ start, end });
+  /** Options of the steps that do nothing here, or cannot be made, with their defaults; and the variants that the contract tells apart. */
+  const OPTIONS = {
+    SavGol: [{ window: 7, polyOrder: 2 }, { window: 5, polyOrder: 2, dimension: 1 }],
+    ModifiedSincFilter: [{ window: 9 }, { window: 9, dimension: 1 }],
+    IntensityConverter: [{ inputUnit: "transmittance", outputUnit: "absorbance" }], RangeSelector: [between(1050, 1300)], IndexSelector: [{ features: [2, 5, 7, 8, 11, 25] }], BandNormalizer: [between(1050, 1150)], PeakNormalizer: [{ point: 1120 }],
+    GaussianSmoother: [{ sigma: 15 }], LOWESSSmoother: [{ span: 0.3 }], PSplineSmoother: [{ numKnots: 12 }], BEADS: [{ cutoff: 0.05, maxIterations: 5 }], BackgroundFit: [{ background: small.pure[0] }], VSN: [{ numCouples: 20, numIterations: 30 }],
+    SpectralBandFeatures: [{ bands: [[1050, 1150], [1200, 1300]] }], EISC: [{}, { constituentSpectra: small.pure }], EPO: [{ xExternal: small.external }], GLSW: [{ xExternal: small.external }, { mode: "grouped" }], GroupCenter: [{ mode: "within" }, { mode: "centroid" }],
+    IntervalPLSSelector: [{ width: 10, components: 2 }], CARSSelector: [{ numIterations: 8, numComponents: 2 }], MCUVESelector: [{ numResamples: 20, numComponents: 2 }], SPASelector: [{ numVariables: 6 }], CovSelSelector: [{ topK: 6 }], PCA: [{ numComponents: 4 }],
+    ColumnTransformer: [{ branches: pw.columnTransformer([["low", pw.snv(), between(1050, 1150)], ["high", pw.meanCenter(), between(1200, 1300)]]).branches }],
+    FeatureUnion: [{ branches: pw.featureUnion([["spectra", pw.snv()], ["scores", pw.pca({ numComponents: 3 })]]).branches }, { branches: pw.featureUnion([["all", "passthrough"], ["batches", pw.groupCenterStep()]]).branches }],
+    VIPSelector: [pw.vipSelector(held, { threshold: 0.5 })], SRSelector: [pw.srSelector(held, { threshold: 0.0001 })],
+  };
+  const functions = ["predictionGateway", "permutationImportance", "permutationShapley", "partialDependence", "accumulatedLocalEffects"];
+  /** Steps with a limit of their own that a mixed spectrum can miss: OPLEC a path length above 0, the place of a peak that there is one highest value. */
+  const CANNOT = { OPLEC: { permutationImportance: "NON_FINITE_OUTPUT" }, SpectralBandFeatures: Object.fromEntries(["permutationImportance", "permutationShapley"].map((f) => [f, "TRANSFORM_FAILED patworks:preprocessing:BandPeak"])) };
+  let count = 0;
+  for (const op of Object.keys(STEPS)) {
+    for (const options of OPTIONS[op] ?? [{}]) {
+      const step = { version: 1, ...options, op };
+      const { mixesRows, rows } = declared(step);
+      const said = Object.entries(options).filter(([key, value]) => (key === "dimension" || key === "mode") && value !== undefined).map(([key, value]) => `${key}: ${value}`);
+      const refused = mixesRows ? functions : rows.some(({ at }) => at !== "fit") ? ["permutationShapley"] : [];
+      count++;
+      const fitted = await pw.pipeline(step, pw.pls({ components: 2 })).fit(study);
+      told(`${op}${said.length ? ` (${said.join(", ")})` : ""}`, await allFive(fitted), CANNOT[op] ?? Object.fromEntries(refused.map((f) => [f, "UNSUPPORTED_MODEL"])), CANNOT[op] && ": the step cannot take a spectrum put together from two");
+      if (!CANNOT[op]) continue;
+      const text = await refusal(() => pw.permutationImportance(fitted, study, { variableGroups: quarters, numRepeats: 2 }));
+      if (op === "SpectralBandFeatures") {
+        const variableGroups = [0, 1].map((k) => listed([20 * k, 20 * (k + 1)])); // each of its bands within one of them
+        const [importance, shapley] = [await pw.permutationImportance(fitted, study, { variableGroups, numRepeats: 5 }), await pw.permutationShapley(fitted, study.take([0, 13]), study.take([5, 20, 33]), { variableGroups, numPermutations: 3 })];
+        check("... groups that do not cut its bands are taken by both", importance.meanImportance.every(Number.isFinite) && unexplained(shapley) <= 1e-10);
+      }
+      check("... and the message says which variables are those of another spectrum", /: With group_\d shuffled \(repeat [12]\): /.test(text), text);
+    }
+  }
+  console.log(`    ${count} steps in ${Object.keys(STEPS).length} kinds`);
+}
 
 finish("Checks of the explanations passed.");

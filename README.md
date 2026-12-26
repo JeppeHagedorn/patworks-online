@@ -4882,6 +4882,20 @@ slope, to 10⁻¹². The model is called twice, once per side, and
 Every one of the 926 wavelengths of beer with its 40 calibration spectra (74,080
 predictions) takes 4 s of a desktop processor.
 
+What the five functions take, each tried on the data of `check_contract.mjs`
+(36 spectra of 40 variables in 6 batches):
+
+| Fitted model | Outcome |
+| --- | --- |
+| `pls()` (also `"simpls"`, `"dspls"` and `missingX: "em"`), `pcr`, `mlr`, `cls` and `pacls` (with references or with pure spectra), `huberPls`, `kernelPls`, `locallyWeightedPls`, `knnRegression`, `lssvm`, `sport`, `predictorEnvelope()` | all five |
+| `plsda()` (also `missingX: "em"`), `simca`, `knn`, `discriminantAnalysis` | all five, with `classLabel`; `permutationImportance` also of the labels |
+| `predictionEnsemble`, `splitConformal`, `biasCorrected`, a model behind a transfer (`withModel`) | all five |
+| any of the steps of a pipeline but those below, before `pls()` | all five |
+| `savgol()` and `modifiedSincFilter()` with `dimension: 1` | refused by all five: a prediction depends on the spectra beside it |
+| `groupCenterStep()` with `mode: "within"`, also in a branch | `permutationShapley` refuses it: a mixture of two spectra has no batch |
+| `oplec()`, `spectralBandFeatures()` with the place of a peak | taken, but a spectrum put together from two can be one that the step itself refuses, in `permutationImportance` and for the second also in `permutationShapley`; the message says what was changed. Groups that do not cut a band help the second |
+| a model of several blocks | refused by all five; a function that makes the blocks is taken |
+
 Differences from PATworks: the axis, groups and columns come with the dataset,
 so there is no Metadata; `discriminantAnalysis()` has a score too, its
 posterior, where PATworks refuses and asks for a function; a model with a step

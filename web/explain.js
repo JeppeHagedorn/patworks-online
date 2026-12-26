@@ -251,10 +251,16 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
     if (!Number.isInteger(maximum) || maximum < 1) throw fail("INVALID_OPTION", "Budget", `maxEvaluations must be a whole number of at least 1; got ${shown(maximum)}.`);
     if (required > maximum) throw fail("TOO_LARGE", "Budget", `This asks the model for ${required} predictions (${sum}), and maxEvaluations allows ${maximum}. ${less}, or raise maxEvaluations.`);
     const work = { predictionRows: 0, predictionCalls: 0, maxEvaluations: maximum, fits: 0 };
-    const predict = (dataset) => {
+    /** The predictions of a dataset; `how` it was changed is said when the model refuses a row that it takes as measured. */
+    const predict = async (dataset, how = "") => {
       work.predictionRows += dataset.rows;
       work.predictionCalls++;
-      return gateway.predicted(dataset);
+      try {
+        return await gateway.predicted(dataset);
+      } catch (error) {
+        if (how && error instanceof PatworksError) error.message = `With ${how}: ${error.message}`;
+        throw error;
+      }
     };
     return { predict, work };
   }
@@ -384,7 +390,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       for (const [r, order] of orders.entries()) {
         const changed = X.slice();
         for (let i = 0; i < rows; i++) for (const c of group) changed[i * cols + c] = X[order[i] * cols + c];
-        permuted[done] = await metric.score(await predict(withSpectra(dataset, changed)), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
+        permuted[done] = await metric.score(await predict(withSpectra(dataset, changed), `${names[g]} shuffled (repeat ${r + 1})`), `the spectra with ${names[g]} shuffled (repeat ${r + 1})`);
         done++;
         if (onProgress) await onProgress({ stage: "permutations", done, total });
       }
@@ -582,7 +588,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
 
     const predicted = new Float64Array(grid.length * rows);
     for (const [k, value] of grid.entries()) {
-      predicted.set(await predict(withSpectra(dataset, changed(dataset, feature, () => value))), k * rows);
+      predicted.set(await predict(withSpectra(dataset, changed(dataset, feature, () => value)), `the variable at ${value}`), k * rows);
       if (onProgress) await onProgress({ stage: "grid", done: k + 1, total: grid.length });
     }
     return {
@@ -631,7 +637,7 @@ export function functions({ Dataset, PatworksError, checkDataset, declared, engi
       const bins = engine().explainBins(values, edges);
       const ends = [];
       for (const end of [0, 1]) {
-        ends.push(await predict(withSpectra(dataset, changed(dataset, feature, (row) => edges[bins[row] + end]))));
+        ends.push(await predict(withSpectra(dataset, changed(dataset, feature, (row) => edges[bins[row] + end])), `the variable at the ${end ? "upper" : "lower"} edge of its bin`));
         if (onProgress) await onProgress({ stage: "edges", done: end + 1, total: 2 });
       }
       table = listsOf(summed(() => engine().explainLocalEffects(edges, bins, ends[0], ends[1])), edges.length - 1);
