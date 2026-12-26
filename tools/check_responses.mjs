@@ -198,6 +198,63 @@ console.log("\nIts rows averaged, stacked and written\n");
   check("toCSV(): a column for each response with its unit, an empty cell for a missing value", same(pw.datasets.toCSV(names, { samples: true }).split("\n"), ["id,role,Fat_1,Lot,Fat [% (w/w)],Class (),API (mg) (),1000,1100,1200,1300,1400", "S5,calibration,1,a,7,,0.5,2,5,3,6,4", "S6,calibration,2,b,9,-2,Infinity,3,3,4,4,5", ""]), pw.datasets.toCSV(names, { samples: true }));
 }
 
+console.log("\nIts references read from files\n");
+{
+  const table = (d) => (d.responseNames.length > 1 ? d.responseNames.map((name, j) => `${name} (${d.responseUnits[j]}): ${list(d.Y.filter((_, k) => k % d.responseNames.length === j)).join(" ")}`) : [`${d.responseName} (${d.responseUnit}): ${list(d.y).join(" ")} (y)`]);
+  const { fromCSV, withReferences, toCSV } = pw.datasets;
+
+  // fromCSV(), by hand: decimal commas in one of the columns only, gaps, columns before and after the spectrum
+  const text = ["id;role;Fat (%);batch;1000;1100;class;Water [g/kg];pH;Operator", "a;cal;12,5;m1;1;2;ok;;7;Ann", "b;test;NA;m1;3;4;bad;813;6;Bo", "c;cal;;m2;5;6;ok;790;;Ann"].join("\n");
+  const read = fromCSV(text, { response: ["Water", "Fat (%)", "pH"], samples: true });
+  check("fromCSV({ response: [...] }): the columns named, with or without the unit, in that order", same(table(read), ["Water (g/kg): NaN 813 790", "Fat (%): 12.5 NaN NaN", "pH (): 7 6 NaN"]), JSON.stringify(table(read)));
+  check("... and the rest as with one", same([read.ids, read.roles, read.groups, read.classes, read.samples.names, list(read.X), list(read.axis)], [["a", "b", "c"], ["calibration", "test", "calibration"], ["m1", "m1", "m2"], ["ok", "bad", "ok"], ["Operator"], [1, 2, 3, 4, 5, 6], [1000, 1100]]), JSON.stringify([read.groups, read.classes, read.samples.names]));
+  check("... its decimal mark is found in any of them", read.source.decimalMark === "," && same(table(fromCSV(text, { response: ["Water", "pH"] })), ["Water (g/kg): NaN 813 790", "pH (): 7 6 NaN"]) && fromCSV(text, { response: ["Water", "pH"] }).source.decimalMark === ".");
+  check("a column headed as named is taken before one that is called so but for its unit", same(table(fromCSV("id,Fat (%),Fat,Water,1000,1100\na,1,2,3,4,5\n", { response: ["Water", "Fat"] })), ["Water (): 3", "Fat (): 2"]));
+  check("a list of one gives an ordinary dataset", same([table(fromCSV(text, { response: ["Fat"] })), Object.keys(fromCSV(text, { response: ["Fat"] }))], [["Fat (%): 12.5 NaN NaN (y)"], Object.keys(fromCSV(text, { response: "Fat" }))]));
+  check("a batch column can be one of them, and is then no batch", same([table(fromCSV("id,lot,Fat,1000,1100\na,1,2,4,5\nb,2,5,4,5\n", { response: ["Fat", "lot"] })), fromCSV("id,lot,Fat,1000,1100\na,1,2,4,5\n", { response: ["Fat", "lot"] }).groups], [["Fat (): 2 5", "lot (): 1 2"], null]));
+  await refused("several columns and no name: how to name them", () => fromCSV("id,Fat,Water,1000,1100\na,1,2,4,5\n"), "AMBIGUOUS_RESPONSE", 'Several columns could be the response ("Fat", "Water"); name one with { response: "..." }, or several with { response: ["...", "..."] }.');
+  await refused("a name that is not there", () => fromCSV(text, { response: ["Fat", "Protein"] }), "UNKNOWN_COLUMN", 'No column is called "Protein".');
+  await refused("an empty list", () => fromCSV(text, { response: [] }), "INVALID_OPTION", "response names no column.");
+  await refused("one column twice", () => fromCSV(text, { response: ["Fat", "Fat (%)"] }), "INVALID_OPTION", 'response names the column "Fat (%)" twice.');
+  await refused("two columns of one name, in two units", () => fromCSV("id,Fat (%),Fat (g),1000,1100\na,1,2,4,5\n", { response: ["Fat (%)", "Fat (g)"] }), "INVALID_OPTION", 'responseNames needs 2 different names, and responseUnits a text for each or one for all; got ["Fat","Fat"] and ["%","g"].', "patworks:data:Responses");
+  await refused("a column of text among them", () => fromCSV(text, { response: ["Fat", "Operator"] }), "INVALID_NUMBER", 'Line 2, column "Operator": "Ann" is not a number. If the column holds class labels, head it "class" (or name it with { classes: "..." }).');
+  await refused("a cell with the other decimal mark", () => fromCSV(text.replace(";813;", ";81.3;"), { response: ["Fat", "Water"] }), "MIXED_DECIMALS", 'The numbers use both "," (1 cells) and "." (1 cells) as decimal mark; thousands separators such as 1.234 are not supported. Export the numbers without thousands separators.');
+  await refused("one of them as the class column too", () => fromCSV(text, { response: ["Fat", "class"], classes: "class" }), "INVALID_OPTION", '"class" cannot be both the response and the class column: name one column with { response } and another with { classes }.');
+  await refused("one of them among the samples too", () => fromCSV(text, { response: ["Fat", "pH"], samples: ["pH"] }), "INVALID_OPTION", '"pH" is named both in samples and as the response; leave it out of samples.');
+
+  // withReferences(), by hand: the rows in another order, one more, both in the place of what the spectra had
+  const spectra = new pw.Dataset({ name: "spectra", axis: Float64Array.of(1, 2), axisName: "x", axisUnit: "", X: Float64Array.of(1, 2, 3, 4, 5, 6), Y: Float64Array.of(1, 2, 3, 4, 5, 6), responseNames: ["old", "older"], ids: ["a", "b", "c"], roles: ["calibration", "calibration", "test"], sourceRows: [0, 1, 2], source: {} });
+  const lab = "Sample\tprotein (%)\tFat (g/kg)\tLot\tNote\nc\t9,5\t\tL2\tx\nz\t1\t2\tL9\ty\na\tNaN\t31\tL1\tz\nb\t10,25\t28,5\tL1\tw\n";
+  const joined = withReferences(spectra, lab, { response: ["Fat", "Protein"], samples: ["Note"], name: "lab.tsv" });
+  check("withReferences({ response: [...] }): each row's values, by id, in the order of the list", same(table(joined), ["Fat (g/kg): 31 28.5 NaN", "protein (%): NaN 10.25 9.5"]), JSON.stringify(table(joined)));
+  check("... the decimal mark is found in any of them", same(table(withReferences(spectra, lab.replace("28,5", "28"), { response: ["Fat", "Protein"] })), ["Fat (g/kg): 31 28 NaN", "protein (%): NaN 10.25 9.5"]));
+  check("... with the batches and the columns of the table, and the rows that nobody asked for", same([joined.groups, joined.samples.columns[0].values, joined.source.references.ignored, joined.source.references.lines, joined.roles], [["L1", "L1", "L2"], ["z", "w", "x"], ["z"], [4, 5, 2], spectra.roles]));
+  check("... what the spectra had is gone, also where the table has one response or only classes", same([table(withReferences(spectra, lab, { response: ["Fat"] })), table(withReferences(spectra, "id,class\na,x\nb,y\nc,x\n"))], [["Fat (g/kg): 31 28.5 NaN (y)"], [" (): NaN NaN NaN (y)"]]));
+  check("... also on spectra with one response, or none", same(table(withReferences(spectra.response("old"), lab, { response: ["Fat", "Protein"] })), table(joined)) && spectra.responseNames[0] === "old");
+  await refused("several columns and no name: how to name them", () => withReferences(spectra, lab, { ignore: ["Note"] }), "AMBIGUOUS_RESPONSE", 'Several columns could be the response ("protein (%)", "Fat (g/kg)"); name one with { response: "..." }, or several with { response: ["...", "..."] }.');
+  await refused("a cell that is no number", () => withReferences(spectra, lab.replace("28,5", "low"), { response: ["Protein", "Fat"], name: "lab.tsv" }), "INVALID_NUMBER", 'lab.tsv: Line 5, column "Fat (g/kg)": "low" is not a number. If the column holds class labels, head it "class" (or name it with { classes: "..." }).');
+  for (const [what, response] of [["a number among the names", ["Fat", 1]], ["an empty name", ["Fat", " "]]]) await refused(what, () => withReferences(spectra, lab, { response }), "INVALID_OPTION", "response must be a column name (a non-empty string, or a list of them).");
+  await refused("an empty list", () => withReferences(spectra, lab, { response: [] }), "INVALID_OPTION", "response names no column.");
+  await refused("... and classes stay one column", () => withReferences(spectra, lab, { classes: ["Note"] }), "INVALID_OPTION", "classes must be a column name (a non-empty string).");
+
+  // Each of them is what it is when it is read alone.
+  const whole = (d) => JSON.stringify(Object.keys(d).sort().map((key) => [key, ArrayBuffer.isView(d[key]) ? list(d[key]) : d[key]]));
+  const alike = (names, load) => names.every((name) => whole(load(names).response(name)) === whole(load(name)));
+  check("each response of a file is what it is when that one is named alone", alike(["Water", "Fat", "pH"], (response) => fromCSV(text.replace("12,5", "12"), { response, samples: ["Operator"] })) && alike(["protein", "Fat"], (response) => withReferences(spectra, lab, { response, samples: ["Note"] })));
+
+  // fromTable() has its cases in tools/check_readers.mjs; the workbook of PATworks' ReadTableTest reads alike
+  const [csv, xlsx] = ["csv", "xlsx"].map((type) => readFileSync(new URL(`fixtures/xlsx/pw_tidy.${type}`, import.meta.url)));
+  const options = { response: ["Moisture", "Day"], responseUnit: ["%", ""], axisName: "Wavelength", axisUnit: "nm" };
+  const books = [pw.datasets.fromTable(csv.toString("utf8"), options), await pw.datasets.fromXLSX(new Uint8Array(xlsx), options)];
+  check("fromTable() and fromXLSX({ response: [...] }): the same columns of a table and of its workbook", books.every((d) => same(table(d), ["Moisture (%): 2.5 3.1 2.8", "Day (): 1 1 2"]) && same(d.source.responseColumns, ["Moisture", "Day"]) && same(d.samples.names, ["Batch"])), JSON.stringify(books.map(table)));
+
+  // toCSV() and back
+  const X = Float64Array.from({ length: 8 }, (_, k) => 1 / (k + 3));
+  const odd = new pw.Dataset({ name: "odd", axis: Float64Array.of(900.5, 1000.25), axisName: "x", axisUnit: "", X, Y: Float64Array.of(0.1, NaN, 1e-300, Infinity, -0.3, 2 / 3, NaN, 1, 5, 6, 7, 8, NaN, NaN, NaN, NaN), responseNames: ["Fat", "Class", "API (mg)", "Water, total"], responseUnits: ["% (w/w)", "", "", "g/kg"], ids: ["1", "2", "3", "4"], roles: ["test", "calibration", "calibration", "test"], groups: ["a", "b", "b", "a"], groupName: "Lot", classes: ["x", "y", "x", "x"], className: "kind", samples: [{ name: "Fat", values: [1, 2, 3, 4] }, { name: "Day", values: ["2026-01-31", "2026-02-01", null, "2026-02-02"], type: "time" }], sourceRows: [0, 1, 2, 3], source: {} });
+  const back = fromCSV(toCSV(odd, { samples: true }), { response: odd.responseNames, samples: ["Fat_1", "Day"] });
+  check("toCSV() -> fromCSV({ response: data.responseNames }): every bit, name and unit", ["Y", "X", "axis"].every((key) => back[key].length === odd[key].length && odd[key].every((v, k) => Object.is(v, back[key][k]))) && same([back.responseNames, back.responseUnits, back.ids, back.roles, back.groups, back.classes, list(back.column("Fat_1").values)], [odd.responseNames, odd.responseUnits, odd.ids, odd.roles, odd.groups, odd.classes, [1, 2, 3, 4]]), toCSV(odd, { samples: true }));
+}
+
 // ------------------------------------------------------------ the study of the calls
 
 const data = JSON.parse(readFileSync(`${root}tools/fixtures/contract_data.json`, "utf8"));

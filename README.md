@@ -4986,7 +4986,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   training; test, validation, val, prediction). A column with an empty
   header, such as the row index pandas or R write, is ignored. The response
   header can carry its unit as `name (unit)` or `name [unit]`. With more than
-  one candidate response column, name it: `fromCSV(text, { response: "glucose" })`;
+  one candidate response column, name it: `fromCSV(text, { response: "glucose" })`,
+  or several with a list (see [Several responses](#several-responses));
   a candidate that merely counts the rows (1, 2, 3, …) is refused as a
   likely sample number. `{ ignore: ["Time", "Temp"] }` leaves columns out by
   their headers, whatever they hold. Of `Moisture (%)` and `Moisture`, the
@@ -5234,8 +5235,8 @@ files together:
   in `error.details.ids`); rows without a spectrum are ignored and listed in
   `dataset.source.references.ignored` (spectra matched by file name in
   `byFileName`). `{ response: "…" }` names the response column when there
-  are several; `{ group: "…" }` the group column, `{ classes: "…" }` the
-  classes; `{ ignore: ["…"] }` leaves columns out and `{ samples: ["…"] }`
+  are several, or a list of them those to read; `{ group: "…" }` the group
+  column, `{ classes: "…" }` the classes; `{ ignore: ["…"] }` leaves columns out and `{ samples: ["…"] }`
   keeps them with the spectra, as for `fromCSV`. A column headed exactly as
   named is taken before one that is so called but for its unit.
 - `pw.datasets.stack([a, b, …], { name })` puts the rows of datasets on one
@@ -5613,6 +5614,10 @@ const study = new pw.Dataset({ ...rest,
 study.hasReference("Fat");                                    // [true, false, …], one per row
 const fat = study.response("Fat").whereReferences();          // that response, and the rows that have it
 const model = await template.fit(fat.role("calibration"));
+
+// From files: the columns named, in that order, an empty cell where nothing was measured
+const read = pw.datasets.fromCSV(files["spectra.csv"], { response: ["Moisture", "Fat"] });
+const lab = pw.datasets.withReferences(spectra, files["lab.csv"], { response: ["Moisture", "Fat"] });
 ```
 
 - **Choose.** `response(which)` gives a dataset with that response, its unit and
@@ -5631,6 +5636,16 @@ const model = await template.fit(fat.role("calibration"));
 - **What stays with the rows.** `take`, `select`, `role`, `where`, `sortBy`,
   `window`, `join`, `withSamples` and `withGroups`, preprocessing, transfer and
   `new pw.Dataset({ ...study, X })` keep every response.
+- **From files.** `fromCSV`, `withReferences`, `fromTable` and `fromXLSX` take a
+  list as `{ response }`. In a CSV file and in a table of references the units
+  are those of the headers (`Fat (g/kg)`), `fromTable` and `fromXLSX` take
+  `{ responseUnit }`, one for all or a list. The decimal mark is found in all of
+  these columns; a cell that is no number is refused with its line and column.
+  Nothing is guessed: a file with several candidates and no name is
+  `AMBIGUOUS_RESPONSE`. `withReferences` puts the table's responses
+  in the place of all that the spectra had. `toCSV()` and
+  `fromCSV(text, { response: study.responseNames })` give the same values back,
+  to the last bit.
 - **Together, averaged, written.** `average()` takes the mean of the values that
   are there, each response by itself, and NaN where a sample has none. `stack()`
   matches responses by name, with NaN where a dataset lacks one: the first
@@ -5649,8 +5664,9 @@ const model = await template.fit(fat.role("calibration"));
   and this dataset has 3 ("Moisture", "Protein", "Fat"): give it
   data.response("Moisture"). PATworks takes several.` Methods that take one
   response in PATworks too (`huberPls`, `sport`, `predictorEnvelope`, `oplec`,
-  `carsSelector`, `recursivePLSSelector`) name no such limit. The readers read one
-  response column; `withReferences` puts its one response in place of all.
+  `carsSelector`, `recursivePLSSelector`) name no such limit. The page reads one
+  response, and asks which. The readers of instrument files take one too
+  (`{ y, responseName }`); join a table to what they give.
 - **Differences from PATworks.** Positions count from 0. The names must differ
   from each other and not be empty: PATworks lets two equal names in, gives the
   first of them, and refuses them only when datasets are put together. Its
@@ -5659,10 +5675,13 @@ const model = await template.fit(fat.role("calibration"));
   Datasets of one response each that differ in its name or unit are still
   `RESPONSE_MISMATCH` in `stack()`, where PATworks matches them by name too: a
   wrong name in one file would otherwise leave half of every response empty.
+  A CSV file or a table of references with two columns of one name in two units
+  (`Fat (%)`, `Fat (g)`) is refused when both are named: rename one.
 
 `tools/check_responses.mjs` holds the values of PATworks' own tests of
-`SpectralData`, with those of stacking and averaging, and gives such a dataset
-to every function of the module.
+`SpectralData`, with those of stacking and averaging, reads such files, and gives
+such a dataset to every function of the module; `tools/check_readers.mjs` has the
+tables of `fromTable`.
 
 ## Information about the samples
 
@@ -8095,7 +8114,8 @@ node tools/check_glucose.mjs
 - `tools/check_responses.mjs` makes datasets with several responses: the values
   and refusals of PATworks' own tests of `SpectralData`, what stays with the
   rows and the variables, what averaging, stacking and `toCSV` make of them by
-  hand, and what is refused. Then it gives one to every
+  hand, what the readers read (several columns, units, decimal commas, empty
+  cells) and what is refused. Then it gives one to every
   function of `web/patworks.js`: what uses the spectra, the classes or the
   samples alone gives what it gives with one response, to the last bit; what
   takes several gives of each what it gives of that one alone, also with other

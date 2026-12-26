@@ -1,4 +1,8 @@
 {
  "several responses": ["SpectralData"],
- "missing reference values": ["SpectralData"]
+ "missing reference values": ["SpectralData"],
+ "several reference columns": ["readTable", "fromCSV", "withReferences"],
+ "table with several responses": ["readTable"],
+ "join lab values several responses": ["withReferences"],
+ "stack files several responses": ["stack"]
 }

@@ -1108,7 +1108,8 @@ export const datasets = {
   },
   /**
    * Spectra from CSV text: one row per spectrum, columns "id", "role"
-   * (calibration/test), one response column and one class column (headed
+   * (calibration/test), one response column (or several, when options.response
+   * lists them) and one class column (headed
    * class, classe, category or label, or named with { classes }; see
    * csv.js for when it is one: dataset.classes, dataset.className), all
    * optional, then one
@@ -1189,7 +1190,8 @@ export const datasets = {
   /**
    * Spectra with their reference values from a table (CSV, TSV or TXT text):
    * one row per spectrum, an id column (id, sample, sample id, name, file,
-   * filename or spectrum), one response column ("moisture (%)"), and
+   * filename or spectrum), one response column ("moisture (%)") or those that
+   * options.response lists, and
    * optionally role (calibration/test), group (group, batch, run or lot)
    * and class (class, classe, category or label: the class labels, which
    * may replace the response) columns; headers in any case. Delimiter and decimal mark as fromCSV.
@@ -1205,7 +1207,8 @@ export const datasets = {
    * row with that id (DUPLICATE_ID; keyed by file name they match). Rows
    * without a spectrum are ignored and listed in source.references.ignored.
    * Without a role column the spectra keep their roles, without a group
-   * column their groups. Missing response cells (empty, NA) become NaN. A
+   * column their groups. The table's references take the place of all that the
+   * spectra had. Missing response cells (empty, NA) become NaN. A
    * response column that counts the rows is refused (AMBIGUOUS_RESPONSE),
    * and so is a spectra file (SPECTRA_NOT_TABLE). See csv.js.
    * options.samples keeps other columns of the table with the spectra, as in
@@ -1654,7 +1657,8 @@ function joinReferences(dataset, text, options) {
   }
   checkImportOptions({ name: options.name });
   for (const key of ["response", "classes", "group"]) {
-    if (options[key] !== undefined && (typeof options[key] !== "string" || options[key].trim() === "")) throw new PatworksError("INVALID_OPTION", `${key} must be a column name (a non-empty string).`);
+    const names = key === "response" ? [options.response].flat() : [options[key]];
+    if (options[key] !== undefined && !names.every((name) => typeof name === "string" && name.trim() !== "")) throw new PatworksError("INVALID_OPTION", `${key} must be a column name (a non-empty string${key === "response" ? ", or a list of them" : ""}).`);
   }
   if (options.delimiter !== undefined && ![",", ";", "\t"].includes(options.delimiter)) throw new PatworksError("INVALID_OPTION", 'delimiter must be ",", ";" or "\\t".');
   const tableName = options.name ?? "the reference table";
@@ -1757,10 +1761,11 @@ function joinReferences(dataset, text, options) {
   const matched = new Set(match);
   if (matched.size !== n) throw new PatworksError("INTERNAL", "withReferences gave one reference row to two spectra; please report this.");
   const ignored = table.ids.filter((_, r) => !matched.has(r));
+  const { responseNames, responseUnits, responseName, responseUnit } = table;
   const joined = new Dataset({
-    ...withY(dataset, Float64Array.from(match, (r) => table.y[r])),
-    responseName: table.responseName,
-    responseUnit: table.responseUnit,
+    ...(table.Y
+      ? { ...withoutReferences(dataset), Y: partOfY(table.Y, responseNames.length, match, [...responseNames.keys()]), responseNames, responseUnits }
+      : { ...withY(dataset, Float64Array.from(match, (r) => table.y[r])), responseName, responseUnit }),
     roles: table.roles ? match.map((r) => table.roles[r]) : dataset.roles,
     groups: table.groups ? match.map((r) => table.groups[r]) : dataset.groups,
     groupName: table.groups ? table.groupName : dataset.groupName,
