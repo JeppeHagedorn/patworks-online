@@ -206,7 +206,7 @@ jobs:
       # ---- maps
       # ---- multiway
       # ---- imaging
-      - name: Similarity to target spectra against PATworks' tests, NumPy and SciPy
+      - name: Similarity to target spectra and pure pixels against PATworks' tests, NumPy and SciPy
         run: node tools/check_imaging.mjs
       # ---- trees
       # ---- regression

@@ -229,6 +229,7 @@ pub mod predictor_envelope;
 
 // ---- imaging
 pub mod spectral_similarity;
+pub mod unmixing;
 
 // ---- trees
 

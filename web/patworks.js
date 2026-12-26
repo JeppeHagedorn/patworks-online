@@ -21211,7 +21211,7 @@ export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "Pre
 // ---- multiway
 
 // ---- imaging
-const imagingPart = familyPart("Spectral similarity", () => import("./imaging.js"), () => ({ choice, matrixInput, number, sameAxis, wave7Options }));
+const imagingPart = familyPart("Spectral similarity and unmixing", () => import("./imaging.js"), () => ({ choice, matrixInput, number, sameAxis, wave7Options, whole }));
 /**
  * The cosine of the angle between every spectrum and every target spectrum
  * (patworks.detection.spectralSimilarity): 1 the same shape, 0 unrelated, -1
@@ -21225,6 +21225,20 @@ const imagingPart = familyPart("Spectral similarity", () => import("./imaging.js
  */
 export async function spectralSimilarity(...args) {
   return viaPart(imagingPart, "spectralSimilarity", args, false);
+}
+/**
+ * The `count` pure pixels of an image and the fractions of these in every
+ * pixel (patworks.detection.unmixSuccessiveProjection): successive projection,
+ * then least squares with fractions of at least 0 that sum to 1. `spectra`: one
+ * row per pixel (a dataset, { X, rows, cols } or rows), column by column of the
+ * image as PATworks unfolds it; imageSize [height, width] is checked and kept.
+ * mask: one true or false per pixel, the pixels to use. maxIterations (500) and
+ * tolerance (1e-8) of the fractions, per block of tileSize (8192) pixels.
+ * Returns { endmembers, pixelIndices (rows from 0), pixelIds, abundances,
+ * residual, converged, iterations, ids, imageSize }.
+ */
+export async function unmixSuccessiveProjection(...args) {
+  return viaPart(imagingPart, "unmixSuccessiveProjection", args, false);
 }
 
 // ---- trees

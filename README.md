@@ -4823,6 +4823,28 @@ listed. New here: spectra on another axis than the targets are refused, and a
 clutter that varies by less than 10⁻¹⁶⁰ of its level, 0/0 in PATworks, is taken
 as any other. `node tools/check_imaging.mjs`.
 
+### Pure pixels of an image
+
+```js
+// The 3 most different pixels, and the fractions of these in every pixel. One row per pixel,
+// down the first column of the image, then down the second: MATLAB's reshape(cube, [], bands).
+const { endmembers, pixelIndices, abundances, residual, converged } =
+  await pw.unmixSuccessiveProjection(spectra, 3, { imageSize: [height, width], mask }); // mask: true for the pixels to use
+```
+
+`detection.unmixSuccessiveProjection`, complete: successive projection (Gillis
+and Vavasis 2014), then least squares with fractions of at least 0 that sum to 1,
+by accelerated projected gradient as in PATworks. It holds what PATworks' own
+tests state, at their tolerances. On 48 made-up pixels it takes the same pixels
+and the same number of steps as NumPy, and its fractions are within 10⁻⁷ of the
+exact minimum, found there by trying every set of materials. One material too
+many is noise: the steps then do not settle in 500, and `converged` is false.
+Not compared with MATLAB.
+
+New here: rows instead of a cube (`imageSize` is checked and given back), rows
+counted from 0, the ids of the chosen pixels, and used pixels with a gap are
+refused by name. `node tools/check_imaging.mjs`.
+
 <!-- ---- trees -->
 <!-- ---- regression -->
 <!-- ---- plots -->

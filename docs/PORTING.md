@@ -14,7 +14,7 @@ What each status means:
 
 A page view reproduces the question a PATworks plot answers, not its options or its look. *Value* is the inventory's judgement of its worth for process analytics (core, high, medium, low); *browser* how well it suits WebAssembly in a browser; rows added in wave 10 were not judged (–). No status claims equality with MATLAB, which has not been run.
 
-Summary: 157 ported, 54 partly ported, 0 in progress, 27 planned, 16 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
+Summary: 158 ported, 54 partly ported, 0 in progress, 27 planned, 15 waiting for a real need, 21 excluded, 24 page view, 38 page view in part, 43 no page view yet (of 380).
 
 The 380 rows name 405 of the 410 public functions and classes; the other 5 are old names kept for compatibility, noted at the row of the current name.
 
@@ -331,7 +331,7 @@ The 380 rows name 405 of the 410 public functions and classes; the other 5 are o
 | `iterativeTargetDetection` | waiting for a real need | low | moderate | imaging: labels the pixels of a spectral image |
 | `spectralSimilarity` | ported | medium | easy | JS `pw.spectralSimilarity` (`web/imaging.js`): SAM, GSAM and ACE of any spectra against any targets, Clutter, Regularization; Center, UndefinedSamples and UndefinedTargets in the result. `pw.spectralDistance` covers distances between spectra |
 | `StreamingRX` | waiting for a real need | low | easy | imaging: scores the lines of a line-scan camera as they arrive |
-| `unmixSuccessiveProjection` | waiting for a real need | low | moderate | imaging: finds pure pixels. `pw.mcr` resolves mixtures without an image |
+| `unmixSuccessiveProjection` | ported | medium | moderate | JS `pw.unmixSuccessiveProjection` (`web/imaging.js`): one row per pixel, column by column of the image, with imageSize; Mask, MaxIterations, Tolerance, TileSize. Pixel numbers from 0. `pw.mcr` resolves mixtures without pure pixels |
 
 ## multiway
 

@@ -110,6 +110,39 @@ def similarity(root):
     ]
 
 
+def unmixing(root):
+    # (reshape(x, [h w p]) is a cube whose pixels, column by column, are the rows of x.)
+    src = Source(root, "Hyperspectral016Test.m")
+    return [
+        {
+            "name": "pure pixels recovered, mixtures reconstructed",
+            "source": src.pin("purePixelsRecoveredAndMixturesReconstructed", "x=[1 0 0;0 1 0;0 0 1;.2 .3 .5;.1 .7 .2;0 .4 .6]; cube=reshape(x,[2 3 3]);",
+                              "u=patworks.detection.unmixSuccessiveProjection(cube,3);", "t.verifyEqual(sort(u.PixelIndices(:)),(1:3)');",
+                              "t.verifyEqual(c*u.Endmembers,x,AbsTol=1e-7);", "t.verifyEqual(sum(c,2),ones(6,1),AbsTol=1e-9);", "t.verifyGreaterThanOrEqual(min(c,[],'all'),-1e-10);"),
+            "X": [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.2, 0.3, 0.5], [0.1, 0.7, 0.2], [0, 0.4, 0.6]], "imageSize": [2, 3], "count": 3,
+            "sortedPixels": [0, 1, 2], "reconstructionTol": 1e-7,
+        },
+        {
+            "name": "a pixel outside the mask gets no fractions",
+            "source": src.pin("maskAndDegenerateEndmembers", "x=[1 0;0 1;.4 .6;10 10]; mask=logical([1 1;1 0]);",
+                              "u=patworks.detection.unmixSuccessiveProjection(reshape(x,[2 2 2]),2,Mask=mask);", "t.verifyTrue(all(isnan(u.Abundances(2,2,:)),'all'));"),
+            "X": [[1, 0], [0, 1], [0.4, 0.6], [10, 10]], "imageSize": [2, 2], "count": 2, "mask": [True, True, True, False], "withoutFractions": [3],
+        },
+        {
+            "name": "an image of one spectrum has no two endmembers",
+            "source": src.pin("maskAndDegenerateEndmembers", "t.verifyError(@()patworks.detection.unmixSuccessiveProjection(ones(2,3,4),2), ...", "'patworks:detection:Rank');"),
+            "X": [[1] * 4] * 6, "imageSize": [2, 3], "count": 2, "error": "patworks:detection:Rank",
+        },
+        {
+            "name": "a large common baseline leaves two fractions as they are",
+            "source": src.pin("commonSpectralBaselinePreservesTwoMaterialFractions", "spectra=[101 100;100 101;100.25 100.75;100.8 100.2];",
+                              "result=patworks.detection.unmixSuccessiveProjection(reshape(spectra,[2 2 2]),2);", "t.verifyEqual(fractions*result.Endmembers,spectra,AbsTol=1e-9);",
+                              "t.verifyTrue(result.Converged);"),
+            "X": [[101, 100], [100, 101], [100.25, 100.75], [100.8, 100.2]], "imageSize": [2, 2], "count": 2, "reconstructionTol": 1e-9,
+        },
+    ]
+
+
 def main() -> None:
     root = pathlib.Path(sys.argv[1])
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
@@ -118,6 +151,7 @@ def main() -> None:
         "patworksCommit": commit,
         "note": "Transcribed from the MATLAB tests named in each case's source.",
         "similarity": similarity(root),
+        "unmixing": unmixing(root),
     }
     target = pathlib.Path(__file__).resolve().parents[1] / "crates/patworks-core/tests/fixtures/imaging_patworks.json"
     target.write_text(json.dumps(out, indent=1) + "\n")

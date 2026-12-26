@@ -1,5 +1,8 @@
 {
  "spectral angle mapper": ["spectralSimilarity"],
  "adaptive cosine estimator": ["spectralSimilarity"],
- "identify material": ["spectralSimilarity"]
+ "identify material": ["spectralSimilarity"],
+ "endmember extraction": ["unmixSuccessiveProjection"],
+ "pure pixels": ["unmixSuccessiveProjection"],
+ "fraction map": ["unmixSuccessiveProjection"]
 }

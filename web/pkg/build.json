@@ -1,10 +1,10 @@
 {
  "files": {
   "patworks_extra.js": "b7b0990153dab80836107c0c22a07a62f9b275bbacecb60f6ba7f41e9c50830b",
-  "patworks_extra_bg.wasm": "bb0e5cbef9b8813c6b6365e8f2eea335fc38b1e344f66397a7b35cff1e6a78fe",
-  "patworks_more.js": "6bc6a28bcd1ea33b1ce9bd24aaabdd9cbab670a11e02930612a824bea2399266",
-  "patworks_more_bg.wasm": "45e5354c7ed306ad19e2588071a5c2ac38eb9574dbb23316c2990d6d8e443778",
+  "patworks_extra_bg.wasm": "97b0360750170bd2d99889cf8c53e0942342c21db9a1cc685cd309d97ff09dbd",
+  "patworks_more.js": "0a78873a0965df18c494805fef63b80d5d015eec3223382279a6e838e66999d4",
+  "patworks_more_bg.wasm": "57b2ff4773cea6dbf0f4888fc5ffa217614ae42d603663e239c1248ce5a205a0",
   "patworks_wasm.js": "4b101bc1bcb02bb4c250da93360b19fd22fd8701c11a9a715d623d1f4e7f8598",
-  "patworks_wasm_bg.wasm": "080ae6f177aa0bad6415724bd8dd24d82657200c0a800827067dde08cc4f2bd5"
+  "patworks_wasm_bg.wasm": "f03791460ec4f1f5b8afb223bac317b9bd86d01eefc1e9074ef107f99bee2219"
  }
 }
