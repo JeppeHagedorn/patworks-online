@@ -1,6 +1,6 @@
 # Adding a family of methods
 
-Since wave 12 every new family has files of its own: its engine code is in the third WebAssembly module (`pkg/patworks_more`), its JavaScript in one part file, both loaded with the first call. In the files that all families share, each has a place marked with its name (`---- robust`): write only under your own mark, and two families made at the same time merge without a conflict. The example is the predictor envelope (family `envelope`, one regression model). Marked places: `envelope robust explain impute svm projection maps multiway imaging trees regression`; `plots` has one only where it needs it. A family that is not among them adds its mark at the end of each list.
+Since wave 12 every new family has files of its own: its engine code is in the third WebAssembly module (`pkg/patworks_more`), its JavaScript in one part file, both loaded with the first call. In the files that all families share, each has a place marked with its name (`---- robust`): write only under your own mark, and two families made at the same time merge without a conflict there (`check_families.mjs` tries it). Rows of `docs/PORTING.md` that stand beside each other are the exception: settle those by hand. The example is the predictor envelope (family `envelope`, one regression model). Marked places: `envelope robust explain impute svm projection maps multiway imaging trees regression`; `plots` has one only where it needs it. A family that is not among them adds its mark at the end of each list.
 
 ## Files
 
@@ -15,17 +15,22 @@ Since wave 12 every new family has files of its own: its engine code is in the t
 
 ## Registrations, each under your mark
 
-- `crates/patworks-core/src/lib.rs`: `pub mod <name>;` in its alphabetical place. `crates/patworks-wasm/src/more/mod.rs`: `mod <family>;`. Nothing after the `;`.
+- `crates/patworks-core/src/lib.rs`, at its end: `pub mod <name>;`. `crates/patworks-wasm/src/more/mod.rs`: `mod <family>;`. Nothing after the `;`.
 - `web/patworks.js`, a part and one line per model or step, with a comment for the caller (start size: the comment counts too):
 
       const envelopePart = familyPart("The predictor envelope", () => import("./envelope.js"));
       export const predictorEnvelope = later(envelopePart, "predictorEnvelope()", "PredictorEnvelope", { dimension: [2, whole(1)], numBasis: [24, whole(1)], maxIterations: [100, whole(1)] });
 
-  The options are `name: [default, check, "PATworks' name" where camelCase does not give it]`; the checks are `whole(least)`, `number({ positive, nonNegative, below })`, `choice("a", "b")`, `yesNo` or `(f, name, value) => value`. A last argument `(o) => o` judges options together. A default is a value that JSON can hold (`null`, not `Infinity`): recipes are JSON.
+  The options are `name: [default, check, "PATworks' name" where camelCase does not give it]`; the checks are `whole(least)`, `number({ positive, nonNegative, below })`, `choice("a", "b")`, `yesNo` or `(f, name, value) => value`. A last argument `(o) => o` judges options together. A default is a value that JSON can hold (`null`, not `Infinity`): recipes are JSON. Lists and objects among the options are copied and frozen for you, typed arrays as plain lists.
 - A function that is no model or step: `export async function tsne(...args) { return viaPart(mapsPart, "tsne", args, false); }`; `functions()` returns `tsne`. `false`: without the extras module. A function that waits before it has read its data takes `stable(dataset)` first.
 - Two classes of one name (`RandomForest` of `regression` and of `classification`) need two names here, as op and as function, and their rows of `docs/PORTING.md` say which: compare `knn()` and `knnRegression()`.
 - What a part file takes from `patworks.js` is in `familyNeeds()`; what only yours needs, name in a third argument of `familyPart`: `() => ({ applySteps })`.
-- `web/contract.js`, twice: a step under STEPS (`RobustPCA: { ...laterStep, output: "features", axis: "gone" }`; the fields are explained above the table: learns `"none"`, `"x"` or `"y"`, output, axis, rows), a model under MODELS (`PredictorEnvelope: laterRegressor` or `laterClassifier`). `learns` decides about leaks: say less than the truth and a fold is fitted on its own test rows.
+- `web/contract.js`, twice: a model under MODELS (`PredictorEnvelope: laterRegressor` or `laterClassifier`), a step under STEPS. `laterStep` is a step that learns from the spectra and keeps the columns; say what differs (the fields are explained above the table):
+  - `RobustPCA: { ...laterStep, output: "features", axis: "gone" }`: new columns, at no wavelength; `output: "chosen"`: some of the columns, chosen by what it learned; `"subset"`: always the same ones; `learns: "none"`: every spectrum by itself.
+  - `TopColumns: { ...laterStep, learns: "y", response: "numeric", output: "chosen" }`: it learns from the reference values. Both fields: `learns` alone does not give it `y`, and `response` lets the routes that have no reference values (`fitSteps()`, a classifier) refuse it.
+  - `rows: [{ field: "group", at: "fit+predict" }]`: it reads the groups (`at: "fit"`: only when fitted).
+
+  They decide about leaks: say less than the truth and a fold is fitted on its own test rows.
 - `node tools/new_protocol.mjs web/<family>.js`: the offline list.
 - `tools/check_long_data.mjs`, only where a call in your file spreads a list among its arguments: what the list holds, as it must be short (`Math.max(...values)` overflows the stack in Safari from 65,536 values).
 - `.github/workflows/pages.yml`: the step that runs your check. `README.md`: one section, with evidence, differences from PATworks and the check. `docs/PORTING.md`: the row, then `node tools/check_porting.mjs --write`.
@@ -38,13 +43,14 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
       return {
         codes: { "patworks:regression:Rank": "COMPONENTS_UNAVAILABLE" }, // the engine's id: the code of the PatworksError
         models: { PredictorEnvelope: { fit: (step, { X, y, rows, cols, axis, dataset }) => engine().EnvelopeModel.fit(...), Fitted: FittedEnvelope } },
-        steps: { RobustPCA: { fit: (step, input) => ({ transform: (X, rows) => ..., names, details, warnings, free }) } },
+        steps: { RobustPCA: { fit: (step, input) => ({ transform: (X, rows, dataset) => ..., names, details, warnings, free }) } },
       };
     }
 
 - `fit` is synchronous and gets the rows of the fold, already preprocessed. `Fitted` is needed only for methods beyond predicting; the default is `FittedRegressor`, or `FittedLaterClassifier` of `families.js`.
-- A step gives `transform`, and where the columns change `names` (new features) or `kept` (places of the columns it keeps); `transformed` when the fit has the result already; `free` for its engine object.
-- An error without an id in `codes` is `FIT_FAILED`. An error thrown in JavaScript ends with its id in parentheses, as the engine's do.
+- A step gives `transform`, and where the columns change `names` (new features) or `kept` (places of the columns it keeps); `transformed` when the fit has the result already; `free` for its engine object. A result of another length or with a value that is not finite is refused for you, in the fit and for new rows.
+- What is known of the rows is in `dataset`, in `fit` and in `transform`, where it is of the rows of that call: `dataset.groups`, and `dataset.column(name)` for a column about the samples (it refuses data without it, by name). Its `X` and `axis` are those that reached the step. What is to be predicted is there in the fit alone: `classes`, and `y` with `response: "numeric"` (else NaN).
+- An error whose id is in `codes` gets that code, in the fit and for new rows; another is `FIT_FAILED`, `TRANSFORM_FAILED` or `PREDICT_FAILED`. An error thrown in JavaScript ends with its id in parentheses, as the engine's do.
 - In several responses the hooks are not there yet: a dataset has one.
 
 ## Build and check

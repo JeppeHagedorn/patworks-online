@@ -173,7 +173,6 @@ pub mod pls_algorithms;
 pub mod pls_missing;
 pub mod plsda;
 pub mod plsda_search;
-pub mod predictor_envelope;
 pub mod prep_completions;
 pub mod preprocess;
 pub mod recursive_pls;
@@ -205,6 +204,34 @@ pub mod uncertainty_propagation;
 pub mod variable_selection;
 pub mod variogram;
 pub mod vsn;
+
+// The later families (docs/ADDING_A_FAMILY.md): their modules, each under the
+// line of its family, so that families made at the same time do not meet in
+// the same lines. (Nothing after the `;`: source_id.rs reads the line. The
+// table above has no row for them: the head of each file says what it ports.)
+
+// ---- envelope
+pub mod predictor_envelope;
+
+// ---- robust
+
+// ---- explain
+
+// ---- impute
+
+// ---- svm
+
+// ---- projection
+
+// ---- maps
+
+// ---- multiway
+
+// ---- imaging
+
+// ---- trees
+
+// ---- regression
 
 pub use cv::{cross_validate, cross_validate_pls, CvModel, CvResult};
 pub use error::{Error, Result};

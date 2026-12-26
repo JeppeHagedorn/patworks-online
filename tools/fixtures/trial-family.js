@@ -1,6 +1,8 @@
 // A family of methods for tools/check_families.mjs alone (it is not part of
-// web/): four small ones in JavaScript whose results the built-in steps give
-// too, or that a few lines compute, to try the ways a family is hooked in.
+// web/): small ones in JavaScript whose results the built-in steps give too, or
+// that a few lines compute, to try the ways a family is hooked in: a step for
+// each thing one can learn from or give, one that fails with new rows, and a
+// classifier.
 
 export function functions({ PatworksError, engine, families, onlyOptions, stable }) {
   if (typeof engine().sourceId !== "function") throw new Error("the engine's third module is not there");
@@ -24,6 +26,8 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
         return meansOf(Float64Array.from(own.flatMap((i) => Array.from(X.subarray(i * cols, (i + 1) * cols)))), own.length, cols);
       });
       this.farthest = step.farthest;
+      this.least = step.least;
+      this.penalties = step.penalties ?? names.map(() => 1);
       this.rows = dataset.rows;
       NearestMean.alive++;
     }
@@ -31,7 +35,8 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
       return JSON.stringify({ rows: this.rows });
     }
     classify(X, rows) {
-      const distances = eachRow(X, rows, this.means.length, (x, out) => this.means.forEach((m, k) => (out[k] = Math.hypot(...x.map((v, j) => v - m[j])))));
+      if (rows < this.least) throw new Error("Too few rows here. (patworks:trial:TooFew)");
+      const distances = eachRow(X, rows, this.means.length, (x, out) => this.means.forEach((m, k) => (out[k] = this.penalties[k] * Math.hypot(...x.map((v, j) => v - m[j])))));
       const labels = Array.from({ length: rows }, (_, i) => {
         const own = Array.from(distances.subarray(i * this.means.length, (i + 1) * this.means.length));
         const k = own.indexOf(Math.min(...own));
@@ -58,6 +63,58 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
       return { means: meansOf(d.X, d.rows, d.cols).map((v) => v + shift) };
     },
     steps: {
+      /** Keeps the `top` columns that correlate best with the reference values. (TrialTopUnsaid is the same, declared without its response.) */
+      ...Object.fromEntries(["TrialTop", "TrialTopUnsaid"].map((name) => [name, {
+        fit({ top }, { X, y, rows, cols }) {
+          const mean = meansOf(X, rows, cols);
+          const middle = y.reduce((sum, v) => sum + v, 0) / rows;
+          const r = Array.from({ length: cols }, (_, j) => {
+            let [xy, xx] = [0, 0];
+            for (let i = 0; i < rows; i++) {
+              const d = X[i * cols + j] - mean[j];
+              xy += d * (y[i] - middle);
+              xx += d * d;
+            }
+            return Math.abs(xy) / Math.sqrt(xx);
+          });
+          const kept = r.map((_, j) => j).sort((a, b) => r[b] - r[a] || a - b).slice(0, top).sort((a, b) => a - b);
+          return { kept, transform: (X, rows) => eachRow(X, rows, kept.length, (x, out) => kept.forEach((j, k) => (out[k] = x[j]))), details: { r } };
+        },
+      }])),
+      /** Lifts every spectrum by how far the sample's own entry in a column about the samples is from the calibration mean; what it saw of the rows is in `seen`. */
+      TrialLift: {
+        fit({ column }, { dataset }) {
+          const seen = [];
+          const entries = (d) => {
+            seen.push({ rows: d.rows, axis: d.axis[0], x: d.X[0], references: d.y.some((v) => !Number.isNaN(v)), classes: d.classes !== null, groups: d.groups?.slice() ?? null });
+            return column === "" ? d.groups.map((name) => Number(name.slice(1))) : Array.from(d.column(column).values);
+          };
+          const values = entries(dataset);
+          const mean = values.reduce((sum, v) => sum + v, 0) / values.length;
+          return {
+            transform(X, rows, d) {
+              const own = entries(d);
+              const cols = X.length / rows;
+              return X.map((v, k) => v + 0.01 * (own[Math.floor(k / cols)] - mean));
+            },
+            details: { mean, seen },
+          };
+        },
+      },
+      /** Passes the spectra on, and those of rows it was not fitted on in the way `gives` says. */
+      TrialFault: {
+        fit({ gives }) {
+          let fitted = false;
+          return {
+            transform(X, rows) {
+              const now = fitted ? gives : "all";
+              fitted = true;
+              if (now === "few") throw new Error("Too few rows here. (patworks:trial:TooFew)"); // (as the engine says its own)
+              return now === "gap" ? X.map((v, k) => (k === X.length - 1 ? NaN : v)) : now === "short" ? X.slice(1) : X;
+            },
+          };
+        },
+      },
       TrialCenter: {
         fit(step, { X, rows, cols }) {
           const mean = meansOf(X, rows, cols);
@@ -79,6 +136,17 @@ export function functions({ PatworksError, engine, families, onlyOptions, stable
       },
     },
     models: {
+      /** The mean of the reference values for every row; fewer rows than `least` are refused as the engine would. */
+      TrialMean: {
+        fit: ({ least }, { y }) => ({
+          details: () => JSON.stringify({ mean: y.reduce((sum, v) => sum + v, 0) / y.length }),
+          predict(X, rows) {
+            if (rows < least) throw new Error("Too few rows here. (patworks:trial:TooFew)");
+            return new Float64Array(rows).fill(y.reduce((sum, v) => sum + v, 0) / y.length);
+          },
+          free() {},
+        }),
+      },
       TrialNearestMean: {
         fit(step, input) {
           const labels = input.dataset.classes;

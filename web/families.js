@@ -4,7 +4,7 @@
 // file and the engine's third module (pkg/patworks_more). No DOM.
 // docs/ADDING_A_FAMILY.md says how a family uses it.
 
-export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, engineCall, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, rowsApart, stepName }) {
+export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName }) {
   // ------------------------------------------------------------- steps
   //
   // The engine fits and applies a whole chain of its own steps at once. A step
@@ -26,31 +26,70 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     return parts;
   }
 
+  /**
+   * The rows of a call as a step of a family sees them: `X` and `axis` as they
+   * reach it, with the groups and the columns of samples they have. What is to
+   * be predicted is there only when a fit gives it: `y` (else NaN), where
+   * contract.js says that the step learns from it, and `classes`.
+   */
+  const asSeen = (dataset, X, axis, { y = null, classes = null } = {}) => new Dataset({ ...dataset, X, axis, y: y ?? new Float64Array(dataset.ids.length).fill(NaN), classes });
+
+  /**
+   * What `give` makes of `data` in a step of a family: refused where a step of
+   * the engine is too, for a value that is no finite number (with the sample),
+   * and its errors with the codes of the family.
+   */
+  function given({ op, codes }, data, width, failed, give) {
+    try {
+      const X = give();
+      if (X.length !== data.rows * width) throw new PatworksError("ENGINE_FAILED", `${op} gave ${X.length} values for ${data.rows} rows of ${width} columns.`);
+      const bad = X.findIndex((v) => !Number.isFinite(v));
+      if (bad >= 0) {
+        const id = data.ids[Math.floor(bad / width)];
+        throw new PatworksError("NON_FINITE_OUTPUT", `${op} gave a value that is no finite number for ${id}.`, { ids: [id] });
+      }
+      return X;
+    } catch (error) {
+      throw regressorError(error, failed, data, codes);
+    }
+  }
+
   /** Fit a step of a family: what its fit() gives, with what came out of it as fitPreprocessing says it. */
-  function fitStep(step, dataset) {
-    const { part } = laterOf(step);
-    const cols = dataset.cols;
+  function fitStep(written, dataset) {
+    const step = resolvedLater(written); // (a script may have written it by hand: checked, and its defaults filled in)
+    const { op } = step;
+    const { steps, codes } = laterOf(step).part.now;
+    const { cols } = dataset;
+    const learnsY = declared(step).response === "numeric";
+    const data = asSeen(dataset, dataset.X, dataset.axis, { y: learnsY ? dataset.y : null, classes: dataset.classes });
+    const input = laterInput(data, { X: data.X, cols, axis: data.axis });
+    if (!learnsY) {
+      Object.defineProperty(input, "y", {
+        get() {
+          throw new PatworksError("INVALID_STEP", `${op} reads the reference values, and its line in contract.js does not say so: { ...laterStep, learns: "y", response: "numeric" }.`);
+        },
+      });
+    }
     let fitted;
     try {
-      fitted = part.now.steps[stepName(step.op)].fit(step, laterInput(dataset, { X: dataset.X, cols, axis: dataset.axis }));
+      fitted = steps[op].fit(step, input);
       const { names = null, kept = null } = fitted;
-      const X = fitted.transformed ?? fitted.transform(dataset.X, dataset.rows);
       const width = names?.length ?? kept?.length ?? cols;
-      if (X.length !== dataset.rows * width) throw new PatworksError("ENGINE_FAILED", `${step.op} gave ${X.length} values for ${dataset.rows} rows of ${width} columns.`);
-      const bad = X.findIndex((v) => !Number.isFinite(v));
-      if (bad >= 0) throw new PatworksError("NON_FINITE_OUTPUT", `${step.op} gave a value that is no finite number for ${dataset.ids[Math.floor(bad / width)]}.`, { ids: [dataset.ids[Math.floor(bad / width)]] });
+      const X = given({ op, codes }, data, width, "FIT_FAILED", () => fitted.transformed ?? fitted.transform(data.X, data.rows, asSeen(dataset, data.X, data.axis)));
       const columns = names ? null : (kept ?? Array.from({ length: cols }, (_, j) => j));
       return {
         X,
         cols: width,
+        op,
+        codes,
         handle: fitted,
         kept: columns,
-        axis: columns && columns.map((j) => dataset.axis[j]),
+        axis: columns && columns.map((j) => data.axis[j]),
         features: names && names.map((name) => ({ name, branch: null, column: null, axis: null })),
       };
     } catch (error) {
       fitted?.free?.();
-      throw regressorError(error, "FIT_FAILED", dataset, part.now.codes);
+      throw regressorError(error, "FIT_FAILED", data, codes);
     }
   }
 
@@ -75,6 +114,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
     let layout = { kept: Array.from(dataset.axis, (_, j) => j), axis: Array.from(dataset.axis), features: null };
     try {
       for (const { at, steps: engines, step } of partsOf(steps)) {
+        const { axis } = data;
         let made;
         try {
           made = engines ? fitPreprocessing(engines, data, response) : fitStep(step, data);
@@ -83,7 +123,7 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
           if (layout.axis || !/patworks:(data:SpectralAxis|preprocessing:NoAxis)/.test(error?.message)) throw error;
           throw new PatworksError(error.code, `${error.message} The columns that reach it were computed by ${steps[at - 1].op} and stand at no wavelength: put it before that step.`, error.details);
         }
-        parts.push({ at, op: step?.op, handle: made.handle, before: layout });
+        parts.push({ at, op: made.op, codes: made.codes, width: made.cols, axis, handle: made.handle, before: layout });
         layout = through(layout, made);
         data = new Dataset({ ...data, X: made.X, axis: Float64Array.from(layout.axis ?? new Float64Array(made.cols).fill(NaN)) });
       }
@@ -111,19 +151,24 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       this.laterWarnings = parts.flatMap(({ op, handle }) => (op ? (handle.warnings ?? []) : []));
     }
 
-    #through(X, rows, codes) {
-      for (const { op, handle } of this.#parts) {
-        X = codes && !op && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);
+    /** `dataset`: the rows that X holds, for what is known of each (its own X is as it was before the first step). */
+    #through(X, rows, codes, dataset) {
+      for (const part of this.#parts) {
+        const { op, handle, width, axis } = part;
+        if (op) {
+          const data = asSeen(dataset, X, axis);
+          X = given(part, data, width, "TRANSFORM_FAILED", () => handle.transform(data.X, rows, data));
+        } else X = codes && typeof handle.transformGrouped === "function" ? handle.transformGrouped(X, rows, codes) : handle.transform(X, rows);
       }
       return X;
     }
 
-    transform(X, rows) {
-      return this.#through(X, rows, null);
+    transform(X, rows, dataset) {
+      return this.#through(X, rows, null, dataset);
     }
 
-    transformGrouped(X, rows, codes) {
-      return this.#through(X, rows, codes);
+    transformGrouped(X, rows, codes, dataset) {
+      return this.#through(X, rows, codes, dataset);
     }
 
     /** One list of the engine's chains (JSON), its columns those of the data. */
@@ -186,7 +231,13 @@ export function functions({ ClassPredictions, Dataset, FittedNativeClassifier, L
       onlyOptions("predict()", others, []);
       if (apart) return rowsApart(this, dataset, "predict()", (data) => this.predict(data));
       const X = preparedRows(this, dataset);
-      const { labels, ...more } = engineCall("PREDICT_FAILED", () => this.classify(X, dataset.rows));
+      let result;
+      try {
+        result = this.classify(X, dataset.rows);
+      } catch (error) {
+        throw regressorError(error, "PREDICT_FAILED", dataset, LATER[this.modelType].part.now.codes);
+      }
+      const { labels, ...more } = result;
       return new ClassPredictions({ ids: dataset.ids.slice(), classes: this.classes.slice(), className: this.className, model: this.modelType, labels: Array.from(labels, (k) => (k < 0 ? null : this.classes[k])), ...more });
     }
 

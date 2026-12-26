@@ -2389,7 +2389,7 @@ class FittedSteps {
     try {
       return this.#output(dataset, chainRows(this.#handle, dataset.X, dataset));
     } catch (error) {
-      throw preprocessError(error, dataset, null, "TRANSFORM_FAILED");
+      throw error instanceof PatworksError ? error : preprocessError(error, dataset, null, "TRANSFORM_FAILED");
     }
   }
 
@@ -2867,12 +2867,14 @@ const FEATURES = {
 /**
  * Rows `X` of `dataset` through a fitted preprocessing: the one place that
  * applies one. A step that reads groups gets the rows' groups, coded as at
- * fit; a group unseen at fit gets a code of its own.
+ * fit; a group unseen at fit gets a code of its own. (A step of a later
+ * family reads the rows' own columns from `dataset`; the engine takes no more
+ * than it reads.)
  */
 function chainRows(preprocessor, X, dataset) {
   const names = preprocessor?.prepGroupNames;
-  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows);
-  return preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups));
+  if (!names || typeof preprocessor.transformGrouped !== "function") return preprocessor.transform(X, dataset.rows, dataset);
+  return preprocessor.transformGrouped(X, dataset.rows, fittedGroupCodes(names, dataset.groups), dataset);
 }
 
 /** The codes of `groups` (or none) in the order `names` that a fit gave them; a group it did not see gets a new one. */
@@ -3549,7 +3551,8 @@ export function groupSpellingWarnings(dataset, names) {
 }
 
 /** A pipeline template: preprocessing steps, then a model: pls(), pcr(), mlr(), knnRegression(), a classifier: plsda(), simca(), knn(), discriminantAnalysis(), or a mixture model: cls(), pacls(). */
-export function pipeline(...steps) {
+export function pipeline(...given) {
+  const steps = given.map((step) => (laterEntry(step) ? resolvedLater(step) : step));
   const last = steps[steps.length - 1];
   resolvePlan(isAnyModel(last) ? { steps } : steps, "build");
   const template = templateOf(steps, last);
@@ -16932,7 +16935,7 @@ class FittedRegressor {
     try {
       return run();
     } catch (error) {
-      throw regressorError(error, "PREDICT_FAILED", dataset);
+      throw regressorError(error, "PREDICT_FAILED", dataset, LATER[this.modelType]?.part.now.codes);
     }
   }
 
@@ -21119,17 +21122,23 @@ const familyNeeds = () => ({
 });
 
 /** The machinery that the families share: the chain of steps with one of theirs in it, and their fitted classifier. */
-const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, engineCall, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, rowsApart, stepName }));
+const familiesPart = laterPart("The later families", () => import("./families.js"), () => ({ ClassPredictions, Dataset, FittedNativeClassifier, LATER, PatworksError, declared, errorOption, fitPreprocessing, laterInput, onlyOptions, preparedRows, regressorError, resolvedLater, rowsApart, stepName }));
 
 /** laterPart() of a family: its file, with the engine's third module and families.js. */
 const familyPart = (what, load, needs) => laterPart(what, () => Promise.all([load(), morePart.get(), familiesPart.get()]).then(([file]) => file), () => ({ ...familyNeeds(), ...needs?.() }));
 
 /** The models and steps of the later families, by their op: { part, factory }. */
-const LATER = {};
+const LATER = Object.create(null);
+/** The entry of a model or step of theirs, whatever spelling it has; undefined for any other. */
+const laterEntry = (step) => LATER[step?.op] ?? LATER[stepName(step?.op)];
 /** The part files that `steps` (a model at their end or not) need. */
-const laterFiles = (steps) => [...new Set(steps.map((s) => LATER[s?.op] ?? LATER[stepName(s?.op)]).filter(Boolean))].map((entry) => entry.part);
-/** A step of theirs, however it was written, as its factory makes it. */
-const resolvedLater = ({ op, version, ...options }) => LATER[stepName(op)].factory(options);
+const laterFiles = (steps) => [...new Set(steps.map(laterEntry).filter(Boolean))].map((entry) => entry.part);
+/** A model or step of theirs, however it was written, as its factory makes it. */
+function resolvedLater(step) {
+  const { op, version = 1, ...options } = step;
+  if (version !== 1) throw new PatworksError("INVALID_OPTION", `This engine reads version 1 of ${op}; got version ${shown(version)}.`);
+  return laterEntry(step).factory(options);
+}
 /** What the steps of theirs learned, of a fitted chain. */
 const stepDetails = (handle) => (handle?.laterSteps ?? []).map((s) => ({ ...s }));
 /** What a model or a step of theirs is fitted on. */
@@ -21140,6 +21149,14 @@ const whole = (least) => (f, name, value) => wholeAtLeast(f, name, value, least)
 const number = (range) => (f, name, value) => finiteNumber(f, name, value, range);
 const choice = (...allowed) => (f, name, value) => member(f, name, value, allowed);
 const yesNo = regressorFlag;
+
+/** An option as a step keeps it: its lists (typed arrays as plain ones, for a recipe) and plain objects are copies, and cannot be changed. */
+function keptOption(value) {
+  if (ArrayBuffer.isView(value)) return Object.freeze(Array.from(value));
+  if (Array.isArray(value)) return Object.freeze(value.map(keptOption));
+  if (Object.getPrototypeOf(value ?? 0) !== Object.prototype) return value;
+  return Object.freeze(Object.fromEntries(Object.entries(value).map(([key, inside]) => [key, keptOption(inside)])));
+}
 
 /**
  * Register a model or a step of a later family and give its factory. `name` as
@@ -21154,7 +21171,7 @@ function later(part, name, op, options, check) {
   const factory = (given = {}) => {
     const o = wave7Options(name, given, defaults, aliases);
     for (const [key, [, rule]] of list) o[key] = rule?.(name, key, o[key]) ?? o[key];
-    return Object.freeze({ op, version: 1, ...(check?.(o) ?? o) });
+    return keptOption({ op, version: 1, ...(check?.(o) ?? o) });
   };
   LATER[op] = { part, factory };
   const { kind } = declaredModel({ op });

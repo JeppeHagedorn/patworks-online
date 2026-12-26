@@ -33,8 +33,9 @@
  *               spectra and the response). "x" may be cautious (MSC with a
  *               reference), never the reverse
  *   response    "none" or "numeric" (a step that learns y)
- *   rows        per-row fields it reads: [{ field: "group", at: "fit" or
- *               "fit+predict" }]
+ *   rows        whether it reads the rows' groups: [{ field: "group", at:
+ *               "fit" or "fit+predict" }]. (A later step that reads a column
+ *               of samples says so itself, when the data do not have it)
  *   missing     "refuses" or "accepts" spectra with NaN, as the first step;
  *               "em" for a pca() that imputes, which no route takes yet
  *   holdsFittedModel  it carries a model fitted before, on all its rows
@@ -68,7 +69,12 @@ const smoother = { item: "smoother", module: "extra" };
 const selector = { item: "selector", module: "extra", learns: "y", response: "numeric", output: "chosen" };
 const responseFilter = { item: "filter", module: "extra", learns: "y", response: "numeric" };
 const composite = { item: "composite", module: "extra", output: "features" };
-/** A step of a later family that keeps the columns and learns from the spectra; what differs is said beside it. */
+/**
+ * A step of a later family that keeps the columns and learns from the spectra;
+ * what differs is said beside it. One that learns from the reference values
+ * says both `learns: "y"` and `response: "numeric"`: without the second it
+ * would be let into a route that has none, and it does not get them.
+ */
 const laterStep = { item: "later", module: "more", learns: "x" };
 const ifEmpty = (option, yes, no) => (s) => (given(s[option]) ? no : yes);
 

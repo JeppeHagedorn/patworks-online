@@ -11,6 +11,10 @@
 //   await called("tsne()", (d) => pw.tsne(d, { numComponents: 2 }), { data });
 //   finish();
 //
+// A step that learns from the reference values is declared so in contract.js,
+// `{ ...laterStep, learns: "y", response: "numeric" }`: step() then expects
+// fitSteps() to refuse it. One that says nothing does not get them.
+//
 // Results are compared number for number (Object.is), not within a limit: a
 // refit in a fold, a grid search and a reopened recipe run the same code on the
 // same rows as a fit by hand. tools/check_contract.mjs looks for the names in
@@ -58,6 +62,11 @@ async function counted(run, at) {
   return Object.entries(counts).filter(([, { made }]) => made);
 }
 
+/** The lists (typed arrays too) and plain objects in `value`, itself first. */
+const insides = (value) => (ArrayBuffer.isView(value) ? [value] : Array.isArray(value) || Object.getPrototypeOf(value ?? 0) === Object.prototype ? [value, ...Object.values(value).flatMap(insides)] : []);
+/** A copy of options as a script may write them: its lists and plain objects are new. */
+const written = (value) => (ArrayBuffer.isView(value) ? value.slice() : Array.isArray(value) ? value.map(written) : insides(value).length ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, written(v)])) : value);
+
 /** `at`: the folder of the patworks.js that `pw` is, web/ if not said. */
 export function familyChecks(pw, at = web) {
   let failures = 0;
@@ -76,9 +85,10 @@ export function familyChecks(pw, at = web) {
     process.exit(failures ? 1 : 0);
   };
 
-  /** What holds for a pipeline, given by `make(settings)`: used by model() and step(). */
+  /** What holds for a pipeline, given by `make(settings, own)`, `own` the step or model itself (by its factory if not said): used by model() and step(). */
   async function pipelineHolds(name, make, { data, settings, classes, gaps }) {
     const template = () => make(settings[0]);
+    const asGiven = [data.X, data.y].map((list) => Float64Array.from(list));
     const foldIds = Array.from({ length: data.rows }, (_, i) => i % 4);
     const rows = (test) => foldIds.map((_, i) => i).filter(test);
     const held = async (settings, d = data) => {
@@ -98,6 +108,11 @@ export function familyChecks(pw, at = web) {
     const some = rows((i) => i % 5 === 2);
     const few = said(await fitted.predict(data.take(some))).slice(0, some.length);
     check("a row's result does not depend on the rows beside it", alike(few, some.map((i) => all[i])));
+    const unknown = new pw.Dataset({ ...data, y: new Float64Array(data.rows).fill(NaN), classes: null });
+    check("nor on the reference value or the class it has itself", alike(said(await fitted.predict(unknown)), all));
+    const byHandWritten = await make(settings[0], { op: name, version: 1, ...settings[0] }).fit(data);
+    check("written by hand, { op, version, ... }, it is the same step", alike(said(await byHandWritten.predict(data)), all));
+    byHandWritten.dispose();
 
     const cv = await pw.crossValidate(template(), data, { foldIds });
     const byHand = await held(settings[0]);
@@ -168,6 +183,7 @@ export function familyChecks(pw, at = web) {
       if (!classes) await pw.gridSearch(({ k }) => make(settings[k]), { k: [0] }, data, { foldIds, refit: false });
     }, at);
     check(`the engine's objects made in the folds are freed (${objects.map(([n, { made }]) => `${n} ${made}`).join(", ") || "none"})`, objects.every(([, { made, freed }]) => made === freed), JSON.stringify(objects));
+    check("the data are left as they were", alike(Array.from(data.X), Array.from(asGiven[0])) && alike(Array.from(data.y), Array.from(asGiven[1])));
     return { all, byHand };
   }
 
@@ -177,29 +193,64 @@ export function familyChecks(pw, at = web) {
     check(`${name}: the factory gives a plain step of that name, which cannot be changed`, made.op === name && Object.isFrozen(made) && JSON.stringify(JSON.parse(JSON.stringify(made))) === JSON.stringify(made), JSON.stringify(made));
     const unknown = await refusal(() => factory({ noSuchOption: 1 }));
     check("an option it does not have is refused by name", unknown.startsWith("INVALID_OPTION") && unknown.includes("noSuchOption"), unknown);
+    const loose = settings.filter((s) => {
+      const given = written(s);
+      const step = factory(given);
+      const text = JSON.stringify(step);
+      for (const inside of insides(given)) for (const key of Object.keys(inside)) inside[key] = 0;
+      return JSON.stringify(step) !== text || !insides(step).every(Object.isFrozen);
+    });
+    check("what the caller changes in its lists afterwards does not reach it", !loose.length, JSON.stringify(loose));
   }
 
   /** A model at the end of a pipeline: `name` PATworks' name, `factory` its function, `settings` two or more that differ, the first the one looked at; `gaps: "taken"` where it takes missing values. */
   async function model(name, factory, { data, settings, steps = () => [pw.snv()], gaps = "refused" }) {
     console.log(`\n${name} as a pipeline model\n`);
     await optionsHold(name, factory, settings);
-    const make = (s) => pw.pipeline(...steps(), factory(s));
+    const make = (s, own = factory(s)) => pw.pipeline(...steps(), own);
     const kind = pw.pipeline(factory(settings[0])).constructor.name;
     const asStep = await Promise.all([() => pw.resolveSteps([pw.snv(), factory(settings[0])]), () => pw.preprocess(data, [factory(settings[0])])].map(refusal));
     check("among preprocessing steps it is refused", asStep[0].startsWith("INVALID_STEP") && asStep[1].startsWith("INVALID_OPTION"), asStep.join(" / "));
     return pipelineHolds(name, make, { data, settings, classes: /Classifier/.test(kind), gaps });
   }
 
-  /** A step before a model (`before`, which decides the kind of the pipeline). */
+  /** A step before a model (`before`, which decides the kind of the pipeline). What contract.js says that it learns is held too. */
   async function step(name, factory, { data, settings, steps = () => [], before = pw.pls({ components: 1 }), gaps = "refused" }) {
     console.log(`\n${name} as a step\n`);
     await optionsHold(name, factory, settings);
-    const make = (s) => pw.pipeline(...steps(), factory(s), before);
+    const { declared } = await import(new URL("contract.js", at).href);
+    const { learns, response } = declared(factory(settings[0]));
+    const make = (s, own = factory(s)) => pw.pipeline(...steps(), own, before);
     const out = await pipelineHolds(name, make, { data, settings, classes: /Classifier/.test(make(settings[0]).constructor.name), gaps });
+    if (response === "numeric") {
+      // fitSteps() has no reference values to give, and before a classifier they do not reach a step.
+      check('it learns from the reference values, and web/contract.js says so: learns "y"', learns === "y", learns);
+      const alone = await refusal(() => pw.fitSteps([...steps(), factory(settings[0])], data));
+      check("pw.fitSteps() refuses it and says why", alone.startsWith("INVALID_OPTION") && alone.includes(name) && /reference values/.test(alone), alone);
+      const two = new pw.Dataset({ ...data, classes: data.ids.map((_, i) => (i % 2 ? "a" : "b")), className: "class" });
+      const blind = await refusal(() => pw.pipeline(...steps(), factory(settings[0]), pw.knn({ neighbors: 3 })).fit(two));
+      check("before a classifier it is refused too", /^(INVALID_STEP patworks:preprocessing:MissingResponse|UNSUPPORTED_PIPELINE)/.test(blind), blind);
+      return out;
+    }
     const alone = await pw.fitSteps([...steps(), factory(settings[0])], data);
     const transformed = await alone.transform(data);
     check("pw.fitSteps() fits and applies it alone", transformed.X.length === data.rows * transformed.cols && transformed.X.every(Number.isFinite), `${transformed.X.length}`);
-    alone.dispose?.();
+    alone.dispose();
+    // What it may not learn from: changed for the fit alone, it changes nothing in what the step gives.
+    const ready = steps().length ? await (await pw.fitSteps(steps(), data)).transform(data) : data;
+    const given = async (d) => {
+      const fitted = await pw.fitSteps([factory(settings[0])], d);
+      const { X } = await fitted.transform(ready);
+      fitted.dispose();
+      return Array.from(X);
+    };
+    const changed = {};
+    if (learns !== "y" && ready.classes) changed["the classes"] = new pw.Dataset({ ...ready, classes: ready.classes.slice().reverse() });
+    if (learns === "none") changed["the rows it is fitted on"] = ready.take(ready.ids.flatMap((_, i) => (i % 2 ? [] : [i])));
+    const whole = await given(ready);
+    const found = [];
+    for (const [what, other] of Object.entries(changed)) if (!alike(await given(other), whole)) found.push(what);
+    if (Object.keys(changed).length) check(`web/contract.js says learns "${learns}", and it does not learn from ${Object.keys(changed).join(" or ")}`, !found.length, `it does from ${found.join(" and ")}`);
     return out;
   }
 
