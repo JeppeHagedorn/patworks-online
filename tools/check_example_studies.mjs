@@ -54,6 +54,7 @@ for (const [name, study] of Object.entries(others)) {
     else {
       for (const said of [name, study.file, study.folder, study.bytes < 1e6 ? `${Math.round(study.bytes / 1e3)} kB` : `${(study.bytes / 1e6).toFixed(1)} MB`, ...(study.others ?? []).map((other) => other.file)]) if (!message.includes(said)) faults.push(`it does not say ${said}: ${message}`);
       for (const key of ["file", "folder", "bytes", "sha256", "others"]) if (JSON.stringify(details[key]) !== JSON.stringify(study[key])) faults.push(`details.${key} is ${JSON.stringify(details[key])}`);
+      if (!message.endsWith(`Attach your own copy: ${study.file.endsWith(".mat") ? "await pw.datasets.readMAT" : "pw.datasets.fromCSV"}(files["${study.file}"]) reads ${study.file.endsWith(".mat") ? "its spectra and values" : "the spectra"}.`)) faults.push(`it does not say how to read a copy: ${message}`);
       if (details.study !== name || !details.credit || !details.citation || !details.terms || !details.sourceURL) faults.push(`details: ${JSON.stringify(details)}`);
     }
   }
@@ -75,7 +76,7 @@ for (const options of [{ output: "matrix" }, { file: new Uint8Array(1) }]) for (
 check("nothing is fetched for a refusal", asked ? `${asked} files` : "");
 check("the list waits for the first of these names, and a page without it says so", [
   laterParts.includes("example-studies.js") && !atStart().has("example-studies.js") ? "" : "it loads at the start",
-  await without("example-studies.js", (alone) => saidBy(alone.datasets.load("iris"))).then((said) => (/^LOAD_FAILED: The list of example studies did not load; is the device offline\?/.test(said) ? "" : said)),
+  await without("example-studies.js", (alone) => saidBy(alone.datasets.load("iris"))).then((said) => (/^LOAD_FAILED: The file for example studies and MAT files did not load; is the device offline\?/.test(said) ? "" : said)),
 ]);
 
 console.log(`\nThe catalogue against PATworks' (${upstream.patworksCommit.slice(0, 7)})\n`);

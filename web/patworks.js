@@ -981,7 +981,7 @@ export async function curation() {
   return new Curation({ Dataset, PatworksError });
 }
 
-const exampleStudies = laterPart("The list of example studies", () => import("./example-studies.js"), () => ({ PatworksError }));
+const exampleStudies = laterPart("The file for example studies and MAT files", () => import("./example-studies.js"), () => ({ PatworksError, isPlainObject, viewOf }));
 
 export const datasets = {
   /**
@@ -1000,6 +1000,16 @@ export const datasets = {
   /** The same, from JSON already read (Node, tests). */
   fromJSON(json) {
     return Dataset.fromStudy(json);
+  },
+  /**
+   * The variables of MATLAB's .mat file (version 7 or 6) as plain data, by
+   * name: numbers of any class are { data, shape }, row by row, char is a text
+   * or a list of texts, a cell { cells, shape }, a struct an object. `file` is
+   * the bytes, or { name, bytes }. See mat.js for every kind of value.
+   */
+  async readMAT(file, options = {}) {
+    onlyOptions("datasets.readMAT()", options, []);
+    return viaPart(exampleStudies, "readMAT", [file], false);
   },
   /** A copy with class labels (a list, a function of each row, or the name of a column; see datasetWithClasses). */
   withClasses(dataset, labels, options) {

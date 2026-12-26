@@ -58,7 +58,7 @@ export const NEEDS = {
   made: ["files", "own function", "plan", "blocks", "pure spectra", "second instrument", "temperatures", "repeats", "external spectra"],
 };
 /** Entries for what only this port has: no row of PORTING.md. */
-export const ONLY_HERE = ["recipe", "openRecipe", "fitSteps", "fromCSV", "withReferences", "withClasses", "stack"];
+export const ONLY_HERE = ["recipe", "openRecipe", "fitSteps", "fromCSV", "withReferences", "withClasses", "stack", "readMAT"];
 const FIELDS = ["Title", "Stage", "Purpose", "Use it when", "Not when", "Also called", "Needs", "On the page", "Script name", "Model", "Compare with", "Evidence", "Time"];
 const REQUIRED = ["Title", "Stage", "Purpose", "Use it when", "Not when", "Also called", "Needs"];
 

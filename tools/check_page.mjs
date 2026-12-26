@@ -3738,6 +3738,17 @@ await instrumentContext.close();
     await rd.locator("#script-output pre").allTextContents(),
     ["true true true true string string string", "t01.0 t10.opus t11", "0 0 0 0"],
   );
+  // A small MATLAB file, x = uint8 numbers 1 2 3: every byte of it is ASCII, so only its name says that it is no text.
+  const mat = Buffer.concat([
+    Buffer.from("MATLAB 5.0 MAT-file, x = [1 2 3]".padEnd(124)),
+    Buffer.from("0001494d 0e00000030000000 06000000080000000600000000000000 05000000080000000100000003000000 0100010078000000 0200030001020300".replaceAll(" ", ""), "hex"),
+  ]);
+  await rd.setInputFiles("#script-files-input", [{ name: "x.mat", mimeType: "application/octet-stream", buffer: mat }]);
+  await rd.waitForFunction(() => /x\.mat/.test(document.getElementById("script-files").textContent));
+  await rd.fill("#script", 'const pw = await import("./patworks.js");\nconst { x } = await pw.datasets.readMAT(files["x.mat"]);\nprint(files["x.mat"] instanceof Uint8Array, x.shape.join(" x "), x.data.join(" "));');
+  await rd.locator("#script-run").tap();
+  await rd.waitForFunction(() => /1 x 3|^Stopped/.test(`${document.getElementById("script-output").textContent}${document.getElementById("script-status").textContent}`), null, { timeout: 30000 });
+  check("readers attach: a .mat file is bytes, and readMAT takes it", [/x\.mat \(1 kB, bytes\)/.test(await rd.textContent("#script-files")), (await rd.locator("#script-output pre").allTextContents()).at(-1)], [true, "true 1 x 3 1 2 3"]);
   await rdContext.close();
 }
 

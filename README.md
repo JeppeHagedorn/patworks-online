@@ -4906,9 +4906,9 @@ script, and nothing carries over between runs. Inside a script:
 - `files["name"]` holds the attached files (*Attach files…*, or *Open
   spectra…*): text as a string (CSV, JCAMP-DX, reference tables, JSON
   sidecars); SPC (`.spc`), OPUS (any file that starts with the OPUS
-  signature, whatever its name), MRSpectra (`.mrspectra`) and other binary
-  files as a `Uint8Array`, which is what `fromSPC`, `fromOPUS` and
-  `fromMRSpectra` take.
+  signature, whatever its name), MRSpectra (`.mrspectra`), MATLAB (`.mat`)
+  and other binary files as a `Uint8Array`, which is what `fromSPC`,
+  `fromOPUS`, `fromMRSpectra` and `readMAT` take.
 
 Runtime errors show the line (syntax errors cannot, as the browser reports
 them without one). At most 200 outputs per run are shown. ⌘/Ctrl-Enter runs; Tab indents (Esc, then Tab, leaves
@@ -5035,8 +5035,8 @@ T1,test,4.24,0.1786,0.1772,0.1763,…
   is not a file (`NO_TEXT`).
 - Files in the script cell are read as UTF-8, as UTF-16 when they start with
   a byte-order mark (Excel's "Unicode Text"), and otherwise as Windows-1252,
-  which the cell then says (once, naming the files). SPC (`.spc`) and
-  MRSpectra (`.mrspectra`) files reach a script as bytes, a `Uint8Array`,
+  which the cell then says (once, naming the files). SPC (`.spc`),
+  MRSpectra (`.mrspectra`) and MATLAB (`.mat`) files reach a script as bytes, a `Uint8Array`,
   whatever their contents (a `.mrspectra` binary can happen to be valid
   UTF-8); so does a file of any name that starts with the OPUS signature
   (`0A 0A FE FE`, never valid UTF-8: every OPUS file, `.0`, `.1`, … or
@@ -5971,6 +5971,49 @@ of these names. `node tools/check_example_studies.mjs` compares it with
 PATworks' catalogue (`tools/extract_example_studies_fixtures.py`: files, sizes,
 SHA-256, sources, citations), tries every name, and finds none of the files in
 this repository.
+
+A copy of your own opens in the script cell: attach the file, then
+`await pw.datasets.readMAT(files["tablets.mat"])` for a `.mat` file (below), or
+`pw.datasets.fromCSV(files["coffee_spectra.csv"])` for the spectra of a CSV file.
+
+## MATLAB files
+
+`pw.datasets.readMAT(file)` gives the variables of a `.mat` file, by name, as plain
+data; `file` is its bytes or `{ name, bytes }`:
+
+```js
+const { X, wavelengths, ids } = await pw.datasets.readMAT(files["mydata.mat"]);
+print(X.shape); // [60, 926]: X.data has row after row
+```
+
+| In MATLAB | Here |
+| --- | --- |
+| numbers of any class, logical | `{ data, shape }`, also for one number: `data` is a `Float64Array`, the last index running fastest (MATLAB's order is the reverse); logical ones have `logical: true` |
+| `'text'` (char) | a text; several rows are a list of texts, each with its blanks at the end |
+| cell | `{ cells, shape }`, in the same order |
+| struct | an object; an array of them is `{ items, shape }` |
+| object of the old kind, such as PLS_Toolbox's `dataset` | `{ class, fields }`: its data, nothing of it is run |
+| string (`"text"`), table, datetime, categorical, function handle, sparse, complex, 64-bit integers that a number here cannot hold | `{ unsupported: "string" }` and so on, so that the rest of the file opens |
+
+Files of versions 6 and 7 are read, packed or not. `MAT_UNSUPPORTED` refuses version 7.3
+(HDF5), version 4 and files with their bytes in reverse, and says how to save
+them again; `INVALID_MAT` is for a file that is damaged, cut short or none; `TOO_LARGE`
+is above 64 MB, or 256 MB when unpacked (counted over the whole file,
+and as what its values take here, before room is made for them). A
+file does not say how many variables it has, so one that is cut exactly between two of
+them opens with those before. `web/mat.js` is loaded with the first file.
+
+PATworks has no function of this kind (MATLAB's `load` reads these files), so
+the reference is an independent one: `node tools/check_mat.mjs` compares every value of
+files that SciPy's `savemat` wrote, or that were put together byte by byte from
+MathWorks' description of the format (`tools/make_mat_fixtures.py`; made-up numbers), with
+what SciPy's `loadmat` reads in them, and the two synthetic `dataset` objects of
+PATworks' tests with the numbers of `GranuleViewsTest.m`. No file that MATLAB itself
+wrote is among them. The eight of PATworks' studies were compared with SciPy by
+hand when this was built, 346 arrays and texts, all the same; by their headers MATLAB
+wrote four of them (barley, glucose, straw, tablets) and SciPy the others. The check then
+cuts each file at every byte, changes bytes in 6000 copies, and tries files made to do
+harm and every limit.
 
 ## Batches: grouped validation and scoring
 
@@ -7937,6 +7980,7 @@ NODE_PATH=$(npm root -g) node tools/check_monitor_page.mjs
 node tools/check_io.mjs
 node tools/check_xlsx.mjs
 node tools/check_example_studies.mjs
+node tools/check_mat.mjs
 ```
 
 ```bash
@@ -8159,6 +8203,8 @@ node tools/check_glucose.mjs
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
 - `tools/check_example_studies.mjs` asks for every example study of PATworks by
   name (see *Example studies*).
+- `tools/check_mat.mjs` reads MATLAB files with `readMAT` and compares every value
+  with what SciPy reads in them; then damaged and harmful ones (see *MATLAB files*).
 - `tools/check_samples.mjs` follows the information about the samples
   (`dataset.samples`) through the readers, `stack`, `toCSV` and every function
   that gives a dataset back, row by row, and holds `stack` to PATworks' own
@@ -8539,7 +8585,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `example-studies.js` (PATworks' example studies by name), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `example-studies.js` (PATworks' example studies by name, and `readMAT`, which loads `mat.js`, the reader of MATLAB files), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

@@ -1,5 +1,7 @@
-// PATworks' example studies by name, for pw.datasets.load(). patworks.js loads
-// this file with the first name that is not "beer". No DOM.
+// PATworks' example studies by name (pw.datasets.load), and MAT files
+// (pw.datasets.readMAT, which reads your own copy of most of them; the reader
+// is mat.js). patworks.js loads this file with the first name that is not
+// "beer", or the first MAT file. No DOM.
 //
 // None of these studies is on the page, and nothing of them is here but their
 // names, sizes, SHA-256 and terms: a file of data is added only once it is
@@ -108,14 +110,14 @@ export const STUDIES = {
 const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1000))} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 /** The functions, made with what they take from patworks.js, which is the caller. */
-export function functions({ PatworksError }) {
+export function functions({ PatworksError, isPlainObject, viewOf }) {
   /** Why a study is not here, and which file it is. */
   function notHere(name) {
     const { what, why, multiway, ...study } = STUDIES[name];
     const { file, bytes, others = [] } = study;
     const files = [`${file} (${size(bytes)})`, ...others.map((other) => other.file)].join(" with ");
     const where = `PATworks has it as ${files}, in the folder ${study.folder} of its repository.`;
-    const own = file.endsWith(".csv") ? ` Attach your own copy: pw.datasets.fromCSV(files["${file}"]) reads the spectra.` : "";
+    const own = ` Attach your own copy: ${file.endsWith(".csv") ? `pw.datasets.fromCSV(files["${file}"]) reads the spectra` : `await pw.datasets.readMAT(files["${file}"]) reads its spectra and values`}.`;
     if (multiway) {
       return new PatworksError("MULTIWAY", `The ${name} study (${what}) is an array of three dimensions, not a table of spectra, so load() cannot give it. It is not on this page either: ${why}. ${where}${own}`, { id: "patworks:datasets:Multiway", study: name, ...study });
     }
@@ -133,5 +135,25 @@ export function functions({ PatworksError }) {
     throw notHere(name);
   }
 
-  return { load };
+  /** pw.datasets.readMAT(): what a MAT file holds, as mat.js gives it. */
+  async function readMAT(file) {
+    const { name = null, bytes } = isPlainObject(file) ? file : { bytes: file };
+    if (name !== null && (typeof name !== "string" || name.trim() === "")) throw new PatworksError("INVALID_OPTION", "A file's name must be a non-empty string.");
+    if (typeof bytes === "string") throw new PatworksError("NO_BYTES", "readMAT needs the bytes of a .mat file (a Uint8Array; under Node, readFileSync without an encoding); it was given text. The script cell gives a file as bytes when its name ends in .mat.");
+    const view = bytes === undefined || bytes === null ? null : viewOf(bytes);
+    if (!view) throw new PatworksError("NO_BYTES", `readMAT needs the bytes of a .mat file (ArrayBuffer or Uint8Array) or { name, bytes }; it was given ${bytes === undefined ? "undefined (is the file attached, under that exact name?)" : bytes === null ? "null" : Array.isArray(bytes) ? "a list" : `a value of type ${typeof bytes}`}.`);
+    const held = new Uint8Array(new Uint8Array(view.buffer, view.byteOffset, view.byteLength)); // (a copy: reading waits between two variables)
+    const { MatError, readMat } = await import("./mat.js").catch((error) => {
+      throw new PatworksError("LOAD_FAILED", `The reader of MAT files did not load; is the device offline? (${error.message})`);
+    });
+    try {
+      return await readMat(held);
+    } catch (error) {
+      if (error instanceof RangeError) throw new PatworksError("TOO_LARGE", `${name ?? "The file"} needs more memory than there is; save fewer variables in it, or fewer rows.`);
+      if (!(error instanceof MatError)) throw error;
+      throw new PatworksError(error.code, `${name ?? "The file"} ${error.message}.`, name === null ? undefined : { file: name });
+    }
+  }
+
+  return { load, readMAT };
 }

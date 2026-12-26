@@ -52,13 +52,13 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Title: Built-in study (beer)
 - Stage: data
 - Purpose: Opens the beer NIR study: 40 calibration and 20 test samples.
-- Use it when: You want to try a method or a script before you have data of your own, or show a colleague a result that both of you can repeat. The samples are beers measured from 400 to 2250 nm, with their original extract in % Plato. PATworks has ten more studies: in a script, datasets.load("tablets") says why that one is not on this page, which file it is and where to find it; "iris", "coffee" and the others likewise.
+- Use it when: You want to try a method or a script before you have data of your own, or show a colleague a result that both of you can repeat. The samples are beers measured from 400 to 2250 nm, with their original extract in % Plato. PATworks has ten more studies: in a script, datasets.load("tablets") says why that one is not on this page, which file it is and where to find it; "iris", "coffee" and the others likewise. A copy of your own is read with readMAT, or with fromCSV.
 - Not when: You want to know what suits your own data. These are 60 samples from one instrument, without batches or repeat scans, and the test beers lie inside the range of the calibration: errors are lower than you should expect in a process. Above 1358 nm the mean absorbance is over 3, so hardly any light is left there; that is almost half of the points.
 - Also called: example, demo, data, sample, dataset, nir, public data, iris, coffee, corn, tablets, barley, straw, glucose, dorrit, fermentation
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load
-- Compare with: fromCSV, readTable
+- Compare with: fromCSV, readTable, readMAT
 - Evidence: beer_reference.json#cases
 
 ## subtractReference
@@ -139,6 +139,37 @@ show("dark subtracted, a white for each sample", pw.divideByReference(light, net
 - Script name: datasets.fromSPC
 - Compare with: readJCAMP, importSpectra, withReferences
 - Evidence: check_io.mjs[x ${d.cols}, every value)] files that another program wrote from the description of the format come back value for value; check_xlsx.mjs[sortByTime: SPC spectra in acquisition order] importSpectra can put a series in the order of time
+
+## readMAT
+
+- Title: Read a MATLAB file
+- Stage: data
+- Purpose: Reads the variables of a .mat file: numbers, texts, cells and structs, by name.
+- Use it when: The spectra were saved in MATLAB or Octave, or come from a public data set as .mat. Attach the file to the script cell. The result has every variable by name: the numbers of a matrix are in .data, row after row, and its size is in .shape. Look at that first, then say which matrix holds the spectra, which the wavelengths and which the reference values.
+- Not when: The file is of version 7.3, which MATLAB needs above 2 GB and some people have as their default: save it again with "-v7". Text in double quotes, tables and dates of MATLAB are not read; they come as { unsupported: "string" }, and the rest of the file opens. In MATLAB, cellstr(ids) turns such ids into a cell, which is read. Nothing tells spectra in columns from spectra in rows: with as many samples as wavelengths, draw one before you go on.
+- Also called: import, open, file, mat, matlab, matlab file, octave, scipy, workspace, eigenvector, pls toolbox, dataset object, struct
+- Needs: files
+- Compare with: load+loadStudy, readTable, SpectralData, withReferences
+- Evidence: check_mat.mjs[1. Every value, against SciPy] files with every kind of value, read as another program reads them; check_mat.mjs[2. PATworks' objects of class dataset] the numbers of PATworks' own test
+
+<!-- expect: X is \d+ x \d+, axis is 1 x \d+; every value as it was: yes -->
+```js
+// A small MAT file with the spectra, made here, and read again. For a file of your own, attach it and begin at readMAT, with its bytes in place of made.
+const join = async (...parts) => new Uint8Array(await new Blob(parts).arrayBuffer());
+const text = (letters) => new TextEncoder().encode(letters);
+const part = (type, values) => join(new Uint32Array([type, values.byteLength]), values, new Uint8Array(-values.byteLength & 7));
+const matrix = async (name, rows, cols, at) => part(14, await join(
+  await part(6, new Uint32Array([6, 0])), await part(5, new Int32Array([rows, cols])), await part(1, text(name)),
+  await part(9, Float64Array.from({ length: rows * cols }, (_, k) => at(k % rows, Math.floor(k / rows)))))); // MATLAB keeps columns together
+const made = await join(text("MATLAB 5.0 MAT-file".padEnd(124)), new Uint8Array([0, 1, 73, 77]),
+  await matrix("X", cal.rows, cal.cols, (i, j) => cal.X[i * cal.cols + j]), await matrix("axis", 1, cal.cols, (i, j) => cal.axis[j]));
+
+const { X, axis } = await pw.datasets.readMAT(made);
+print(`X is ${X.shape.join(" x ")}, axis is ${axis.shape.join(" x ")}; every value as it was: ${X.data.every((v, i) => Object.is(v, cal.X[i])) ? "yes" : "no"}`);
+const [rows] = X.shape;
+const spectra = new pw.Dataset({ ...cal, X: X.data, axis: axis.data, ids: Array.from({ length: rows }, (_, i) => `row ${i + 1}`), samples: null });
+print(`A dataset of ${spectra.rows} spectra from ${spectra.axis[0]} to ${spectra.axis[spectra.cols - 1]} ${spectra.axisUnit}`);
+```
 
 ## FeatureSchema
 

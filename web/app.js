@@ -2820,7 +2820,7 @@ async function readText(file) {
 // values that can happen to be valid UTF-8). Their files reach scripts as
 // bytes whatever their contents. OPUS files are known by their signature
 // (never valid UTF-8), whatever their name.
-const BINARY_NAME = /\.(spc|mrspectra)$/i;
+const BINARY_NAME = /\.(spc|mrspectra|mat)$/i;
 // Every OPUS file starts with these four bytes.
 const OPUS_SIGNATURE = [0x0a, 0x0a, 0xfe, 0xfe];
 const hasOpusSignature = (bytes) => bytes.length >= 4 && OPUS_SIGNATURE.every((b, k) => bytes[k] === b);

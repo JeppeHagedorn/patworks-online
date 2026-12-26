@@ -101,6 +101,8 @@ jobs:
       # wave 12: the example studies
       - name: Every example study of PATworks has its answer, and none of their files is here
         run: node tools/check_example_studies.mjs
+      - name: MATLAB files against SciPy and PATworks' numbers, damaged and harmful ones
+        run: node tools/check_mat.mjs
       - name: Calibration transfer against its references
         run: node tools/check_transfer.mjs
       - name: Model-selection workflows against their references
