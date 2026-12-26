@@ -225,6 +225,8 @@ jobs:
         run: node tools/check_imaging.mjs
       # ---- trees
       # ---- regression
+      - name: The later regressors against PATworks' tests, NumPy and SciPy
+        run: node tools/check_regression.mjs
       # ---- plots
       # ---- performance
       - name: The performance of a method against PATworks' tests and NumPy, and what is refused

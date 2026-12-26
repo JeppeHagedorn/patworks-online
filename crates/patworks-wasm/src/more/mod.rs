@@ -33,6 +33,7 @@ mod multiway;
 mod imaging;
 // ---- trees: RandomForest, GradientBoosting
 // ---- regression: GaussianProcess, ConsistencyRegressor, PairedBarlowRegressor, bayesianCLS
+mod regression;
 
 // ---- performance: the numbers of assessMethodPerformance
 mod performance;

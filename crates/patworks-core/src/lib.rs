@@ -250,6 +250,10 @@ pub mod unmixing;
 // ---- trees
 
 // ---- regression
+pub mod bayesian_cls;
+pub mod consistency;
+pub mod gaussian_process;
+pub mod paired_barlow;
 
 // ---- performance
 pub mod method_performance;

@@ -3701,6 +3701,8 @@ function notAStep(item, last = false) {
       ? "a transfer or registration is fitted on its own: fit the pipeline on what its transform() returns (a fitted transfer also gives withModel(fittedPipeline))."
       : typeof item.fit === "function" || typeof item.transform === "function"
         ? "it is fitted and applied on its own: fit it, and fit the pipeline on what its transform() returns."
+        : typeof item.fitPaired === "function"
+          ? "it is a model of two datasets with the same samples: preprocess both, and call its fitPaired(first, second)."
         : "only preprocessing steps (pw.snv(), pw.savgol(...), a selector or a filter) may come before the model.";
   return `${name}, ${what}: ${advice}`;
 }
@@ -21279,6 +21281,106 @@ export async function streamingRx(...args) {
 // ---- trees
 
 // ---- regression
+const regressionPart = familyPart("The later regressors", () => import("./regression.js"), () => ({ FittedStandalone, finiteNumber, matrixOf, member, mixtureMatrix, regressorFlag, sameAxis, scoreResponse, wave7Options, wholeAtLeast, wholeNumber }));
+/** Where the search of gaussianProcess() begins: "auto" or a positive number (a length scale: or a list of them). */
+const kernelStart = (f, name, value) => {
+  if (typeof value === "string" && value.toLowerCase() === "auto") return "auto";
+  const list = name === "lengthScale" && Array.isArray(value) ? value : [value];
+  if (!list.length || !list.every((v) => Number.isFinite(v) && v > 0)) throw regressorFailure("patworks:regression:InvalidHyperparameter", `${name} of ${f} must be "auto" or a positive number${name === "lengthScale" ? ", with ard: true also a list of one for each variable" : ""}; got ${shown(value)}.`);
+};
+/**
+ * Gaussian process regression (patworks.regression.GaussianProcess), for a
+ * smooth relation of any shape with a standard deviation for every
+ * prediction: small near the calibration samples, large away from them.
+ * Meant for a few variables: put pca() in front of spectra. `kernel`:
+ * "squaredexponential", or for rougher relations "matern52" and "matern32";
+ * `ard` (false): a length scale for each variable. The length scale, the
+ * signal SD and the noise SD make the calibration data most likely, searched
+ * from `lengthScale`, `signalSD` and `noiseSD` ("auto"; in SDs of the
+ * spectra and of the response) and from `numRestarts` (2) random points of
+ * `seed` (2300) around them; `optimize` false takes them as they are. The
+ * noise SD stays above `minNoiseSD` (1e-4). A fitted one has
+ * predictInterval(dataset, { coverage, includeNoise }), diagnostics(dataset)
+ * and, in `details`, what was found and every search. The time goes with the
+ * cube of the number of samples: a few hundred at most.
+ */
+export const gaussianProcess = later(regressionPart, "gaussianProcess()", "GaussianProcess", {
+  kernel: ["squaredexponential", choice("squaredexponential", "matern32", "matern52")], ard: [false, yesNo], lengthScale: ["auto", kernelStart], signalSD: ["auto", kernelStart], noiseSD: ["auto", kernelStart],
+  optimize: [true, yesNo], minNoiseSD: [1e-4, number({ positive: true })], numRestarts: [2, whole(0)], seed: [2300, (f, name, value) => void wholeNumber(value, name, 0, 4294967295)], scale: [true, yesNo], maxIterations: [200, whole(1)], tolerance: [1e-5, number({ positive: true })],
+}, (o) => {
+  if (Array.isArray(o.lengthScale) && !o.ard && o.lengthScale.length !== 1) throw regressorFailure("patworks:regression:InvalidHyperparameter", `lengthScale of gaussianProcess() is one number without ard: true; got ${o.lengthScale.length} of them.`);
+});
+/** A model of two views of every sample, with its options: fitPaired() in regression.js. */
+const pairedModel = (op, o) => {
+  Object.freeze(o);
+  return Object.freeze({ method: op, options: o, describe: () => ({ op, version: 1, ...o }), fitPaired: (...views) => viaPart(regressionPart, "fitPaired", [op, o, ...views], false) });
+};
+/**
+ * A linear calibration that also learns from samples without a reference
+ * value (patworks.regression.ConsistencyRegressor): every sample is measured
+ * in two views (two instruments, two states), few of them are assayed.
+ * fitPaired(first, second, y) takes the views as datasets with the same
+ * samples row for row, and `y` (that of `first`) with NaN where there is none.
+ * `method` "paired" (default): a ridge regression (`regularization`, 1e-4)
+ * whose predictions may differ little between the views, as `consistencyWeight`
+ * (1) says; one model for both. "teacher": `teacherUpdates` (8) rounds in which
+ * the predictions of the first view stand in for the missing references of the
+ * second where both agree within `maxDisagreement` (Infinity), with a constant
+ * for the second view: predict(dataset, { view: "second" }). `syntheticCount`
+ * (0) pairs more are made up by a small network of `ganEpochs` (100) from
+ * `seed` (271). No step of a pipeline: preprocess both views first.
+ */
+export function consistencyRegressor(options = {}) {
+  const f = "consistencyRegressor()";
+  const o = wave7Options(f, options, { method: "paired", regularization: 1e-4, consistencyWeight: 1, teacherUpdates: 8, maxDisagreement: "Infinity", syntheticCount: 0, ganEpochs: 100, seed: 271 });
+  o.method = member(f, "method", o.method, ["paired", "teacher"]);
+  finiteNumber(f, "regularization", o.regularization, { positive: true });
+  finiteNumber(f, "consistencyWeight", o.consistencyWeight, { nonNegative: true });
+  if (isInfinity(o.maxDisagreement)) o.maxDisagreement = "Infinity"; // (as JSON holds it)
+  else finiteNumber(f, "maxDisagreement", o.maxDisagreement, { positive: true });
+  for (const [name, least] of [["teacherUpdates", 1], ["syntheticCount", 0], ["ganEpochs", 1]]) wholeAtLeast(f, name, o[name], least);
+  wholeNumber(o.seed, "seed", 0, 4294967295);
+  if (o.syntheticCount && o.method !== "teacher") throw regressorFailure("patworks:regression:Generator", `syntheticCount of ${f} works with method: "teacher" only.`);
+  return pairedModel("ConsistencyRegressor", o);
+}
+/**
+ * As consistencyRegressor(), on variables that the two views agree on
+ * (patworks.regression.PairedBarlowRegressor): the spectra of both, as scores
+ * of `numBasis` (24) principal components, go through a linear map to
+ * `dimension` (5) variables, learned so that each is the same in both views,
+ * no two say the same (`redundancy`, 0.05) and the references follow from them
+ * (`supervisedWeight`, 1), in at most `epochs` (80) steps. One linear model for
+ * either view: fitPaired(first, second, y), predict(dataset).
+ */
+export function pairedBarlowRegressor(options = {}) {
+  const f = "pairedBarlowRegressor()";
+  const o = wave7Options(f, options, { dimension: 5, numBasis: 24, epochs: 80, redundancy: 0.05, supervisedWeight: 1 });
+  for (const name of ["dimension", "numBasis", "epochs"]) wholeAtLeast(f, name, o[name], 1);
+  for (const name of ["redundancy", "supervisedWeight"]) finiteNumber(f, name, o[name], { nonNegative: true });
+  return pairedModel("PairedBarlowRegressor", o);
+}
+/**
+ * How much of each pure spectrum is in every spectrum, with the interval that
+ * holds it at `confidence` (0.95) (patworks.regression.bayesianCLS): the
+ * spectra are taken as amounts times pure spectra plus noise that is alike in
+ * all channels, and the amounts given the spectrum are sampled by Markov
+ * chains. `spectra` and `pureSpectra` (one row for each component): a dataset,
+ * { X, rows, cols } or rows. `constraint`: "simplex" (default), fractions
+ * that sum to one; "nonnegative"; "unconstrained". `baselineOrder` (-1, none):
+ * a polynomial of the channel number, to order 4, may lie under each spectrum.
+ * `numChains` (4) chains of `numDraws` (1000) after `numWarmup` (400) steps,
+ * from `seed` (2300). `priorAlpha` (1): Dirichlet prior of the fractions, one
+ * number or one for each; `priorPrecision` (0): pulls the amounts to zero.
+ * Resolves to { posteriorMean, posteriorMedian, posteriorSD, credibleLower,
+ * credibleUpper, map } as { X, rows, cols } (map with "simplex": the likeliest
+ * draw in the logs of the amounts, so never 0), posteriorCorrelation (a matrix
+ * for each spectrum), noiseSigmaMean, diagnostics { ess, splitRHat, mcse,
+ * acceptanceRate, numDrawsPerChain, numChains }, with keepDraws: true draws
+ * (for each spectrum, chain after chain), and warnings.
+ */
+export function bayesianCLS(...args) {
+  return viaPart(regressionPart, "bayesianCLS", args, false);
+}
 
 // ---- performance
 const performancePart = familyPart("The assessment of a method's performance", () => import("./method-performance.js"), () => ({ sprintfG }));

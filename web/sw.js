@@ -118,6 +118,7 @@ const ASSETS = [
   "imaging.js",
   // ---- trees
   // ---- regression
+  "regression.js",
   // ---- plots
   // ---- performance
   "method-performance.js",

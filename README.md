@@ -5614,6 +5614,179 @@ with advice instead of a failed factorization. `node tools/check_imaging.mjs`.
 
 <!-- ---- trees -->
 <!-- ---- regression -->
+### Gaussian process regression
+
+```js
+// Four scores of the spectra; the kernel settings are searched, a length scale for each score
+const fitted = await pw.pipeline(pw.snv(), pw.pca({ numComponents: 4 }), pw.gaussianProcess({ ard: true })).fit(cal);
+await fitted.predict(test);                                // also in crossValidate, gridSearch, nestedValidate, recipe
+await fitted.predictInterval(test, { coverage: 0.95 });    // { ids, values, sd, lower, upper, quantile, ... }
+await fitted.predictInterval(test, { includeNoise: false }); // of the mean of many repeated references, not of one
+await fitted.diagnostics(test);                            // residuals, also over their SDs, metrics, settings
+fitted.details;                                            // lengthScale, signalSD, noiseSD, logMarginalLikelihood, optimization, ...
+fitted.warnings;                                           // a search that did not settle, almost no noise, too many length scales
+```
+
+`regression.GaussianProcess` (Rasmussen and Williams 2006) for one response:
+three kernels, one length scale or one for each variable, settings that make
+the calibration most likely, PATworks' projected L-BFGS search with its bounds
+and stopping rules.
+
+What its numbers were compared with: PATworks' own tests hold at their
+tolerances (those on random data with data of our own). With given settings the
+predictions, SDs and likelihood agree with NumPy, and with scikit-learn, to
+2·10⁻¹³ (limit 10⁻¹¹); the likelihood and its gradient with central differences
+in 60-digit arithmetic to 1·10⁻¹⁴. In six searches SciPy's optimisers, from the
+same three starts, ended nowhere better (within 10⁻⁸). Not compared with
+MATLAB: the random starts are other draws than MATLAB's for the same seed, so
+where the likelihood has several maxima the settings can differ. The search
+from the starting values has no random part; `numRestarts: 0` leaves only that.
+
+**The intervals assume that the model is right.** On beer (SNV, 4 components,
+5 folds) 31 of the 40 left-out samples lie in their 95 % interval, not 38, and
+17 of the 20 test samples. With 6 components and `ard: true` on spectra without
+SNV it was 13 of 20. `pw.splitConformal()` around the pipeline sets its width
+from samples set aside and needs no such assumption. Each of the three searches
+took 0.1 s with 100 samples, 1 s with 400 and 6 s with 800, under Node on a
+shared server: a fit takes three times that. `node tools/check_regression.mjs`.
+
+### Two views of every sample, few with a reference
+
+```js
+// The same samples on two instruments, row for row; first.y is NaN where there is no reference value
+const both = await pw.consistencyRegressor({ consistencyWeight: 1 }).fitPaired(first, second);
+await both.predict(test);                                   // one model for either instrument
+const own = await pw.consistencyRegressor({ method: "teacher" }).fitPaired(first, second);
+await own.predict(test2, { view: "second" });               // with the constant of the second instrument
+own.details;                                                // coef, intercept, center, viewOffset, labeledCount, pseudoLabelCounts, ...
+```
+
+`regression.ConsistencyRegressor`, complete: "paired", one ridge problem with
+a penalty on the difference between the predictions of the views (Sindhwani,
+Niyogi and Belkin 2005); "teacher", rounds of pseudo-labels (Lee 2013) with a
+constant for the second view; and made-up pairs from a small generative
+adversarial network. It is a model of two datasets and so no step of
+`pw.pipeline()`, as in PATworks: preprocess both views before.
+
+PATworks' own tests hold, its stored coefficients to 10⁻¹⁰. Nine fits on beer
+with a made-up second instrument and on small data agree with the stacked
+least-squares problem that NumPy solves in all variables (3·10⁻¹¹; limit 10⁻⁷),
+the pairs taken in every round included. The network is compared with one whose
+gradients NumPy takes from the two losses by a complex step, given the same
+random numbers. Not compared with MATLAB: the made-up pairs are other ones than
+MATLAB's for the same seed; without `syntheticCount` nothing is random.
+
+Two things differ on purpose. With more than two channels per pair the problem
+is solved in coordinates from a QR factorisation where PATworks takes them from
+an SVD: the same solution. Where the penalty is lost to rounding beside the
+squares of large numbers (raw counts with the default `regularization`), the
+least-squares problem is solved without squaring them. For beer times a million
+that agrees with 50-digit arithmetic to 10⁻¹¹, where the equations that PATworks
+solves, in NumPy, are off by up to 0.18 % Plato.
+The first round of "teacher" counts the constant difference between the views in
+full, so a `maxDisagreement` below it takes no pair at all: a warning says so.
+A fit with 600 pairs of 1700 channels takes 6 s ("teacher" 2 s), under Node on a
+shared server.
+
+### Variables that two views agree on
+
+```js
+const both = await pw.pairedBarlowRegressor({ dimension: 5, numBasis: 24 }).fitPaired(first, second); // as above
+await both.predict(test2);                                  // one linear model for either instrument
+both.details;                                               // coef, intercept, center, encoder, loss (of every step), converged, ...
+```
+
+`regression.PairedBarlowRegressor`, complete. The spectra of both views, as
+principal component scores of equal weight, go through one linear map to a few
+variables. The map is found by steps down the gradient of a loss of three parts:
+each variable is the same in both views and no two say the same (the
+"redundancy reduction" of Barlow Twins, Zbontar et al. 2021), and a ridge
+regression on them fits the references there are. The result is one linear model
+of the spectrum. Nothing in it is random. The number of steps is part of the
+model: with the default 80 the loss on beer was still falling, and
+`details.converged` says so.
+
+PATworks' own test holds. The gradient agrees with one that NumPy takes by a
+complex step (10⁻¹²) and with central differences. Six fits on beer with a
+made-up second instrument and on small data agree with a descent written again
+in NumPy, the loss of every step and the predictions of both views to 10⁻¹¹
+(limits 10⁻⁹ and 10⁻⁷). Not compared with MATLAB. More variables than the
+spectra have directions are refused with both numbers, as there.
+
+A fit with 600 pairs of 1700 channels takes 7 s, under Node on a shared server.
+Nearly all of it goes into the principal components: many of the 24 lie in the
+noise, where the quick routes of `pw.pca()` do not hold their error limits. Here
+the large components are taken out first and the others found in the rest (with
+the full SVD the same fit took 43 s). On noisy spectra the values agree with the
+full SVD to 10⁻¹² and the vectors to 10⁻⁹; where no cut is safe the full SVD is
+used. A smaller `numBasis` is faster.
+
+### Amounts of pure spectra, with their limits
+
+```js
+const found = await pw.bayesianCLS(mixtures, pureSpectra, { constraint: "simplex", baselineOrder: 1 });
+found.posteriorMean;                                        // { X, rows, cols }: a row for each spectrum, a column for each pure spectrum
+found.credibleLower; found.credibleUpper;                   // an amount lies between them with probability `confidence` (0.95)
+found.posteriorCorrelation[0];                              // which amounts of the first spectrum trade places
+found.noiseSigmaMean; found.diagnostics; found.warnings;    // noise of a channel; { ess, splitRHat, mcse, acceptanceRate, ... }
+```
+
+`regression.bayesianCLS`: every option but NJobs, every result. It takes a
+spectrum as amounts times pure spectra, over a polynomial if asked, plus normal
+noise that is independent and alike in all channels, and samples the amounts that
+agree with it. "unconstrained" draws from their multivariate t distribution
+directly; "nonnegative" and "simplex" walk by random steps that are taken or
+refused (Metropolis), the step size set in the warm-up. Whether the chains agree
+is in `diagnostics` (R-hat of split chains, effective sample size by Geyer's
+rule, standard error of the mean); chains that have not settled are named in
+`warnings`. The limits hold what the noise leaves open. They know nothing of a
+component that is missing or of a wrong pure spectrum.
+
+Evidence. PATworks' own tests hold at their tolerances, but for one statement:
+that six 95 % intervals hold the truth depends on noise that only MATLAB draws.
+With NumPy's, one amount lies 2.00 SD off in the exact posterior too, so 3 SD
+are asked. In 13 cases the posterior can be had without sampling, as a t
+distribution or by integration on a grid in NumPy: 80,000 draws gave means and
+SDs within 2.4 standard errors, the noise to 0.06 %, with R-hat below 1.001. The
+sampler written again in NumPy from the formulas, on the same random numbers,
+gives the same chains (10⁻¹³; limit 10⁻⁹). Of 400 made-up mixtures, 90 %
+intervals held the true amounts in 87.5 to 90.5 %.
+`node tools/check_regression.mjs`, `cargo test -p patworks-core --test bayesian_cls`.
+
+Not compared with MATLAB, whose draws are others for the same seed: PATworks
+takes normal numbers from substreams of `mrg32k3a`; here every chain has a
+Mersenne Twister of its own, started from the seed and the number of the chain.
+Three things differ on purpose, so that units do not matter: the smallest
+residual that counts, the smallest amount that "nonnegative" starts from and the
+ridge of the start go with the size of the spectra, where PATworks has fixed
+numbers. With amounts in mol/L and molar absorptivities its start of 10⁻⁶ would
+be as large as the amounts. A pure spectrum that is zero, or that the baseline
+takes out whole, is refused unless the sum or `priorPrecision` settles its
+amount.
+
+Kept as PATworks has it: the noise that is expected beforehand is that of the
+starting point, the least-squares amounts moved to the nearest allowed ones.
+Where the pure spectra are much alike that point can fit badly, and the limits
+come out far too wide, with no warning. With "simplex" this takes a few channels
+(two beers in 3 channels: the noise 15 times too large; in 10 channels 1.3
+times). With "nonnegative" it takes an amount near zero: where noise makes its
+least-squares amount negative it is set to zero and the others are not fitted
+again. Of 60 spectra of one beer, with a second one as a pure spectrum too, the
+worst had the noise 5 times too large in 58 channels, 4 times in 103 and 1.1
+times in 926. `map` of "simplex" is the draw with the largest density of the
+logs of the amounts, which is zero at the edge: something absent gets a small
+positive `map` (0.011 in one test, at a posterior SD of 0.009), where the most
+probable amount is 0. More components take more draws: with the default ones and
+"simplex" the chains settled for 100 of 100 made-up spectra of two components,
+99 of three, 98 of five and none of ten.
+
+Where a pure spectrum is a mixture of the others only sums of amounts are known.
+`warnings` says so with every constraint, and that one must be left out: the
+chains of "nonnegative" and "simplex" hardly move along what is not known (with
+"simplex" 30,000 steps each did not settle them in one test). A spectrum takes 5
+to 11 ms with 2 to 5 components, a thousand 5 to 10 s, under Node on a shared
+server.
+
 <!-- ---- plots -->
 <!-- ---- performance -->
 ### The performance of a finished method
@@ -9702,7 +9875,7 @@ node tools/check_glucose.mjs
 | --- | --- |
 | `crates/patworks-core` | The port. Pure Rust, no dependencies, testable natively. |
 | `crates/patworks-wasm` | `wasm-bindgen` bindings: flat `Float64Array` matrices in, typed arrays out. |
-| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
+| `web/` | The page (also `sw.js`, the offline copy, and `manifest.webmanifest` with `icons/`): `patworks.js` (public API), `contract.js` (what each step and model needs, and what each fitting function takes), `csv.js` (CSV reading), `sample-table.js` (information about the samples), `curation-plan.js` (what to leave out by hand), `workbook.js` (Excel workbooks), `scans.js` (repeat scans), `doe-design.js` (plans of experiments and the design space), `validation-studies.js` (challenges and spectral precision), `process-runs.js` (the replay of a run, and scans matched to samples), `studies.js` (surveys, screening and what to assay next), `responses.js` (several responses), `families.js` (what the families from wave 12 on share), a file for each of them (`envelope.js`, `regression.js`, `explain.js`, `imaging.js`, `method-performance.js`, `projection.js`, `maps.js`, `multiway.js`, `robust.js`), `reports.js` (reports as one page) and `model-export.js` (a fitted model as Python source), each loaded on first use, `jcamp.js` and `spc.js` (JCAMP-DX and SPC reading), `fit-core.js` (the fit both the page and the public API use), `analysis.js` (the page's pipeline), `batches.js` (batch labels, whole-batch folds and scores), `batch-card.js` (the split map), `engine-worker.js` (runs it off the page thread), `diagnostics-card.js`, `sample-diagnostics.js` and `diagnostics-worker.js` (the Sample diagnostics card), `plot.js` (canvas charts), `press.js` (what waits while a control is pressed), `app.js` (controls, linked plots, selection, blind mode, code panel, save/open), `page-state.js` (what the parts of the page share), `log-entries.js` (the entries of the two logs), `records.js` (a study's record in the browser's storage), `locked-model.js` (models shown or locked here, and what an opened file may show), `log-views.js` (the log lists and the storage warning), `curation.js` (exclusions), `stages.js` (the page in stages: list, bar and addresses, loaded with the first stage) and `stages.css` (which parts of the page each stage shows), `script-cell.js` and `script-worker.js` (the script cell), `model-checks.js` and `model-checks-worker.js` (the Model checks card), `transfer-card.js` and `transfer-worker.js` (the Calibration transfer card), `recipe-card.js` (a recipe opened in the page, loaded with the first one), `recipe-fit.js` (steps and models the controls cannot show), `recipe-views.js` (what the page shows of such a model), `library.js` with `library.css` (the drawer of the Library, loaded with the first press), `library-list.json` and `library-data.json` (what it shows, built from `docs/library`), `example-setup.js` (an example as a script on the study on screen), `classify.js` (the view of PLS-DA and other classifiers, loaded on first use), `boot.js` (one page or stages, before anything is drawn; start-up diagnostic), `bench.html` with `bench.js`, `bench-worker.js` and `bench-core.js` (benchmarks on the device), `pkg/` (built modules: `patworks_wasm` at start, `patworks_extra` and `patworks_more` on first use), `data/beer.json`, `data/bench-reference.json`. |
 | `examples/` | Scripts against the public API. |
 | `docs/` | `PORTING.md` (every public PATworks function and where it stands), `INTEGRATION_PLAN.md` (the waves and packages), `SCRIPT_RECIPES.md` (tested examples), `ADDING_A_FAMILY.md` (how a family of methods is added), `library/` (one entry per method, and the two files built from them; `library/README.md` says how to write one). |
 | `tools/` | Build script, data conversion, reference generation, checks and benchmark. |

@@ -1,0 +1,14 @@
+{
+ "gaussian process": ["GaussianProcess"],
+ "kriging": ["GaussianProcess"],
+ "prediction with error bar": ["GaussianProcess", "SplitConformalRegressor"],
+ "nonlinear regression with uncertainty": ["GaussianProcess"],
+ "semi-supervised": ["ConsistencyRegressor"],
+ "few reference values": ["ConsistencyRegressor"],
+ "two instruments": ["ConsistencyRegressor", "DirectStandardization", "DomainInvariantPLS"],
+ "barlow twins": ["PairedBarlowRegressor"],
+ "self-supervised": ["PairedBarlowRegressor"],
+ "credible interval": ["bayesianCLS"],
+ "mcmc": ["bayesianCLS"],
+ "how sure are the fractions": ["bayesianCLS"]
+}
