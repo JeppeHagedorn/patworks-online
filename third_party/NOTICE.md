@@ -51,6 +51,8 @@ licence:
 | `web/data/train_hplc.csv` | `train_hplc.csv`: their glucose, by HPLC | `0e3b66aa278f39607e17a4ec386167804d692b25e46fb5e6b22fb508bc6c4e71` |
 | `web/data/on-demand/coffee_spectra.csv.gz` | `coffee_spectra.csv`: 60 infrared spectra of brewed coffee | `540fac378bb4842e6200b951c71923f8af3b2f3ddbde69941c124fa035f27212` |
 | `web/data/on-demand/coffee_labels.csv` | `coffee_labels.csv`: the country of each | `6574164087fc7da2c78dd9c77d1a177f1311e7a92af50d4118f641910ca11a56` |
+| `web/data/on-demand/fermentation_spectra.csv.gz` | `fermentation_spectra.csv`: 1629 infrared spectra taken during one fermentation, 428 to 1833 cm-1 | `31a68d3103f49728098056c4a145f4394a9d03e89df261792e5bdffef8fdb499` |
+| `web/data/on-demand/fermentation_hplc.csv` | `fermentation_hplc.csv`: glucose, xylose, acetic acid, ethanol and furfural in 34 samples of it, by HPLC | `00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e` |
 
 Credit: Pau Cabaneros, chemotools.
 

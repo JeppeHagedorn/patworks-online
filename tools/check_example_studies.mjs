@@ -5,9 +5,11 @@
 //     has it, and the numbers of PublicStudiesTest.m; every other study of PATworks
 //     has the answer that is right for it (which file, how large, where, why it
 //     is not on the page), and anything else is refused with the names;
-//   - loadCoffee() and loadFermentationTrain() give the files of chemotools: every
-//     value as NumPy reads it, the numbers of DatasetsTest.m, and what their notes
-//     say of them; load() and loadStudy() refuse these names, as PATworks', and
+//   - loadCoffee(), loadFermentationTrain() and loadFermentationTest() give the
+//     files of chemotools: every value as NumPy reads it, the numbers of
+//     DatasetsTest.m, and what their notes say of them, with what they say to do;
+//     the README's model of the fermentation, run as it stands there, predicts what
+//     NumPy and SciPy do (tools/make_example_studies_reference.py); load() and loadStudy() refuse these names, as PATworks', and
 //     say which function gives the study; a
 //     file that does not come, is damaged or of another version is refused;
 //   - the tablets, barley, straw and glucose open from a file: with the SHA-256
@@ -36,7 +38,7 @@
 //
 //   node tools/check_example_studies.mjs
 //
-// Exits non-zero on any failure. Needs git; no copy of a study and no WebAssembly.
+// Exits non-zero on any failure. Needs git; no copy of a study.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -67,7 +69,7 @@ const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 console.log("\nBy name\n");
 const { beer: ours, ...others } = upstream.studies;
 /** The studies on the page beside beer. */
-const onPage = ["coffee", "fermentationTrain", "iris"];
+const onPage = ["coffee", "fermentationTest", "fermentationTrain", "iris"];
 const away = Object.entries(others).filter(([name]) => !onPage.includes(name));
 const beer = pw.datasets.fromJSON(JSON.parse(readFileSync(`${root}web/data/beer.json`, "utf8")));
 for (const name of ["beer", "Beer", "BEER"]) {
@@ -87,7 +89,7 @@ for (const [name, study] of away) {
       if (details.repository !== PATWORKS) faults.push(`details.repository is ${details.repository}`);
       for (const key of ["file", "folder", "bytes", "sha256", "others"]) if (JSON.stringify(details[key]) !== JSON.stringify(study[key])) faults.push(`details.${key} is ${JSON.stringify(details[key])}`);
       const [rows, call] = [asked === "load" && name in ROWS, `("${name}", { file: files["${study.file}"] })`];
-      const how = !study.file.endsWith(".mat") ? `pw.datasets.fromCSV(files["${study.file}"]) reads the spectra` : rows ? `await pw.datasets.load${call} opens it` : `await pw.datasets.loadStudy${call} gives its arrays`;
+      const how = rows ? `await pw.datasets.load${call} opens it` : `await pw.datasets.loadStudy${call} gives its arrays`;
       if (!message.endsWith(`Attach your own copy: ${how}.`)) faults.push(`it does not say how to read a copy: ${message}`);
       if (details.study !== name || !details.credit || !details.citation || !details.terms || !details.sourceURL) faults.push(`details: ${JSON.stringify(details)}`);
     }
@@ -104,7 +106,7 @@ for (const [name, study] of away) {
   check("barley and straw: the README counts spectra, as some samples have two", [["barley", "308 spectra with protein, 80 without"], ["straw", "909 spectra with sugar release, 203 without"]].map(([name, words]) => (row(name)?.endsWith(words) ? "" : row(name))));
 }
 check("dorrit has PATworks' identifier", (await refusal(() => pw.datasets.load("dorrit"))).details?.id === "patworks:datasets:Multiway" ? "" : "another one");
-check("the studies whose terms allow it are said to be added later, the others not", away.map(([name]) => name).filter((name) => /not added yet/.test(STUDIES[name].why) !== ["fermentationTest"].includes(name)));
+check("none is away only because it is not added yet: the reason is in the terms of each", away.map(([name]) => name).filter((name) => !/no terms|rights|author's own data/.test(STUDIES[name].why)));
 check("the studies on the page have a file and no reason to be away", Object.keys(others).filter((name) => Boolean(STUDIES[name].here) !== onPage.includes(name) || Boolean(STUDIES[name].why) === onPage.includes(name)));
 const names = Object.keys(others).sort();
 for (const name of ["unknown", "", " beer", "constructor", "__proto__", "toString", "granules"]) {
@@ -201,7 +203,11 @@ console.log("\nOn the page: iris\n");
   asked = 0;
 }
 
-/** What each of the others on the page is: DatasetsTest.m's numbers (`tested`), the fields, and what its notes say of the numbers (`noted`). */
+/**
+ * What each of the others on the page is: DatasetsTest.m's numbers (`tested`),
+ * the fields, and what its notes say of the numbers (`noted`): of the dataset,
+ * and of the whole result where it has more than one (fermentationTest).
+ */
 const OF_CHEMOTOOLS = {
   coffee: {
     shape: [60, 1841],
@@ -215,6 +221,42 @@ const OF_CHEMOTOOLS = {
       d.source.notes[0].includes("espresso") && d.source.notes[0].includes("moka pot") ? "" : "how they were brewed",
       d.source.notes[2].includes("0 to 1840") ? "" : "the axis",
     ],
+  },
+  fermentationTest: {
+    shape: [1629, 1047],
+    role: "test",
+    tested: (d, { spectra: _, hplc, aligned, ...rest }) => {
+      const { rows, names, units, columns, ...more } = hplc;
+      const table = Float64Array.from({ length: rows * names.length }, (_, i) => columns[names[i % names.length]][Math.floor(i / names.length)]);
+      const { shape, sha256: digest } = others.fermentationTest.asNumbers["fermentation_hplc.csv"];
+      return [
+        same(d.X.slice(0, 3), [1.878788, 1.185065, 1.247312]) && same(d.axis.slice(0, 3), [428, 429, 431]) ? "" : "another number than in DatasetsTest.m",
+        same(["time", "glucose", "xylose"].map((name) => columns[name][0]), [0, 44.41567094, 21.25891737]) && aligned === false ? "" : "another HPLC sample than in DatasetsTest.m, or aligned",
+        rows === 34 && same([rows, names.length], shape) && sha256(new Uint8Array(table.buffer)) === digest && names.every((name) => columns[name] instanceof Float64Array && columns[name].length === rows) ? "" : "another HPLC table than NumPy reads",
+        names.join() === "time,glucose,xylose,acetic_acid,ethanol,furfural" && names.join() === Object.keys(columns).join() && units.join() === "h,g/L,,,," && !Object.keys({ ...rest, ...more }).length ? "" : "names, units or another field",
+        d.y.every(Number.isNaN) && d.responseName === "" && d.responseUnit === "" && d.axisName === "Wavenumber" && d.axisUnit === "cm^-1" && d.classes === null ? "" : "names, units or a response",
+      ];
+    },
+    noted: (d, { hplc }) => {
+      const [paired, empty, glucose, range, units] = d.source.notes;
+      const { time, glucose: measured } = hplc.columns;
+      // The two lines, as they stand in the notes.
+      const line = (note, pattern) => new Function("spectra", `return ${pattern.exec(note)?.[0]}`)(d);
+      const run = line(empty, /spectra\.take\(.*\)\)/);
+      const extent = ({ X }) => X.reduce(([low, high], value) => [Math.min(low, value), Math.max(high, value)], [Infinity, -Infinity]);
+      const used = extent(line(range, /spectra\.window\(\d+, \d+\)/).take(run.sourceRows));
+      const wide = extent(run.window(600, 800));
+      const hours = (minutes) => (((run.rows - 1) * minutes) / 60).toFixed(1);
+      return [
+        hours(1.25) === "33.9" && time.at(-1).toFixed(1) === "33.9" && hours(1.5) === "40.6" && paired.includes("With 1.25 the run ends at 33.9 hours, as the samples do; with 1.5 at 40.6") ? "" : "when the run ends",
+        run.rows === 1626 && run.ids.at(-1) === "T1626" && d.X.subarray(1626 * 1047).every((value) => value === 1) && run.ids.every((_, i) => new Set(run.X.subarray(i * 1047, i * 1047 + 1019)).size > 1) && empty.startsWith("T1627 to T1629 are no spectra: every value in them is 1") ? "" : "the spectra that are none",
+        measured.findIndex((value) => value === 4) === 24 && measured.slice(24).every((value) => value === 4) && time[24].toFixed(1) === "23.9" && Math.min(...measured.slice(0, 24)).toFixed(5) === "4.00004" && glucose.includes("falls to 4.00004 g/L and is exactly 4 in the last 10, from 23.9 hours on") ? "" : "the glucose at the end",
+        wide.map(Math.round).join() === "-4064,2401" && range.includes("Between 600 and 800 cm^-1 the values run from -4064 to 2401") ? "" : `600 to 800 cm^-1: ${wide}`,
+        used.map((value) => value.toFixed(2)).join(" to ") === "0.62 to 1.02" && range.includes("(0.62 to 1.02)") ? "" : `950 to 1500 cm^-1: ${used}`,
+        range.includes(`(${extent(mixtures.window(950, 1500)).map((value) => value.toFixed(2)).join(" to ")})`) ? "" : "the spectra for calibration",
+        units.includes("glucose in g/L") ? "" : "the units",
+      ];
+    },
   },
   fermentationTrain: {
     shape: [21, 1047],
@@ -235,7 +277,8 @@ const OF_CHEMOTOOLS = {
     },
   },
 };
-for (const [name, { shape, tested, noted }] of Object.entries(OF_CHEMOTOOLS)) {
+const mixtures = await pw.datasets.loadFermentationTrain(disk);
+for (const [name, { shape, role = "calibration", tested, noted }] of Object.entries(OF_CHEMOTOOLS)) {
   const { by, here, ...known } = STUDIES[name];
   console.log(`\nOn the page: ${by}()\n`);
   const call = (options = disk) => pw.datasets[by](options);
@@ -244,31 +287,32 @@ for (const [name, { shape, tested, noted }] of Object.entries(OF_CHEMOTOOLS)) {
   const unpacked = kept.map((bytes) => (bytes[0] === 0x1f ? gunzipSync(bytes) : bytes));
   check(`${files.join(" and ")} are those of chemotools, byte for byte`, unpacked.map(sha256).join() === [others[name].sha256, ...others[name].others.map((other) => other.sha256)].join() ? "" : "they are not");
   asked = 0;
-  const d = await call();
+  const whole = await call();
+  const d = whole.spectra ?? whole;
   check("a call fetches each of its files once", asked === files.length ? "" : `${asked} files`);
   const [rows, cols] = shape;
   const table = new Float64Array([...d.axis, ...d.X]);
   check(`${rows} spectra of ${cols} values, each as NumPy reads it, and the numbers of DatasetsTest.m`, [
     d.rows === rows && d.cols === cols && same(others[name].asNumbers[files[0]].shape, [rows + 1, cols]) ? "" : `${d.rows} x ${d.cols}`,
     sha256(new Uint8Array(table.buffer)) === others[name].asNumbers[files[0]].sha256 ? "" : "another value or axis",
-    ...tested(d),
+    ...tested(d, whole),
   ]);
-  check("every spectrum in the order of the file, for calibration, with an id of its own and no groups or columns", [
+  check(`every spectrum in the order of the file, for ${role}, with an id of its own and no groups or columns`, [
     d.name === name && d.groups === null && d.samples === null ? "" : "name, groups or samples",
-    same(d.ids, Array.from({ length: rows }, (_, i) => `C${i + 1}`)) && same(d.sourceRows, d.ids.map((_, i) => i)) && d.roles.every((role) => role === "calibration") ? "" : "ids, rows and roles",
+    same(d.ids, Array.from({ length: rows }, (_, i) => `${role === "test" ? "T" : "C"}${i + 1}`)) && same(d.sourceRows, d.ids.map((_, i) => i)) && d.roles.every((one) => one === role) ? "" : "ids, rows and roles",
   ]);
   const { source } = d;
   check("its source: the files, whose they are, the commit and the licence, the split, and what to beware of", [
     source.file === files[0] && source.sha256 === others[name].sha256 && source.referenceFile === files[1] ? "" : "files",
     source.description === known.what && source.credit === known.credit && source.sourceURL === known.sourceURL && source.citation.includes("commit d6e26c5bd5e652722e74d242021f8b327de34599") && source.terms.startsWith("MIT licence, Copyright (c) 2026 Pau Cabaneros") && source.terms.endsWith("/LICENSE") ? "" : JSON.stringify(source),
-    source.split && source.signalLabel === "Absorbance" && source.notes.length === 3 ? "" : "split, signal or notes",
-    ...noted(d),
+    source.split && source.signalLabel === "Absorbance" && source.notes.length === (role === "test" ? 5 : 3) ? "" : "split, signal or notes",
+    ...noted(d, whole),
   ]);
   const again = pw.datasets.fromCSV(pw.datasets.toCSV(d));
-  check("written as CSV and read again: the same", same(again.X, d.X) && same(again.y, d.y) && same(again.classes ?? [], d.classes ?? []) ? "" : JSON.stringify(again).slice(0, 200));
-  const text = JSON.stringify(d);
-  for (const list of [d.X, d.y, d.axis]) list.fill(0);
-  for (const list of [d.ids, d.source.notes]) list.length = 0;
+  check("written as CSV and read again: the same", same(again.X, d.X) && same(again.roles, d.roles) && same(again.y, d.y) && same(again.classes ?? [], d.classes ?? []) ? "" : JSON.stringify(again).slice(0, 200));
+  const text = JSON.stringify(whole);
+  for (const list of [d.X, d.y, d.axis, ...Object.values(whole.hplc?.columns ?? {})]) list.fill(0);
+  for (const list of [d.ids, d.source.notes, ...(whole.hplc ? [whole.hplc.names, whole.hplc.units] : [])]) list.length = 0;
   check("changing a result changes no later one", JSON.stringify(await call()) === text ? "" : "it does");
 
   asked = 0;
@@ -314,6 +358,32 @@ for (const [name, { shape, tested, noted }] of Object.entries(OF_CHEMOTOOLS)) {
   check("a page that cannot compare the hash opens its own files all the same", (await lacking("crypto", () => refusal(call))).code === "done" ? "" : "it does not");
   check("a page without the file of functions says so", await without("example-studies.js", (alone) => saidBy(alone.datasets[by]())).then((said) => (/^LOAD_FAILED: The file for example studies and MAT files did not load/.test(said) ? "" : said)));
   asked = 0;
+}
+
+console.log("\nA model of the mixtures in the fermentation\n");
+{
+  const reference = JSON.parse(readFileSync(`${root}tools/fixtures/example_studies_reference.json`, "utf8"));
+  const section = readFileSync(`${root}README.md`, "utf8").split("\n`loadFermentationTest()` gives")[1].split("\n`loadCoffee()` gives")[0];
+  const [, code] = /```js\n([^]*?)```/.exec(section);
+  await pw.load({ module: readFileSync(`${root}web/pkg/patworks_wasm_bg.wasm`) });
+  const { fetch } = globalThis;
+  globalThis.fetch = disk.fetch;
+  const AsyncFunction = (async () => {}).constructor;
+  const { values, run, time, glucose, train, model } = await new AsyncFunction("pw", `${code}\nreturn { values, run, time, glucose, train, model };`)(pw).finally(() => (globalThis.fetch = fetch));
+  const rms = (errors) => Math.sqrt(errors.reduce((sum, error) => sum + error * error, 0) / errors.length);
+  const apart = (minutes) => rms(Array.from(time, (hour, k) => values[Math.min(Math.round((60 * hour) / minutes), run.rows - 1)] - glucose[k]));
+  const third = (is) => train.take(train.ids.map((_, i) => i).filter((i) => (i % 3 === 2) === is));
+  const judged = await (await model.fit(third(false))).predict(third(true));
+  const found = { mixtures: rms(Array.from(judged.values, (value, i) => value - third(true).y[i])), 1.25: apart(1.25), 1.5: apart(1.5) };
+  const wanted = { mixtures: reference.mixtures, ...reference.apart };
+  const close = (a, b) => Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b)); // (the same steps in another order of sums: they agree to about 1e-12)
+  check("the README's lines give what NumPy and SciPy give: the prediction of every 100th spectrum, and the three errors", [
+    values.length === 1626 && reference.run.every((value, k) => close(values[100 * k], value)) ? "" : `another prediction: ${reference.run.map((value, k) => values[100 * k] - value)}`,
+    ...Object.entries(wanted).map(([what, value]) => (close(found[what], value) ? "" : `${what}: ${found[what]}, and not ${value}`)),
+  ]);
+  const say = (value) => `${value.toFixed(1)} g/L`;
+  const flat = section.replace(/\s+/g, " ");
+  check("... and the README has these errors", [`${say(wanted[1.25])} with 1.25 minutes`, `${say(wanted[1.5])} with 1.5`, `from the other fourteen with an error of ${say(wanted.mixtures)}`].filter((words) => !flat.includes(words)));
 }
 
 console.log("\nFrom a file of your own\n");
@@ -562,12 +632,10 @@ console.log("\nFrom a file of your own\n");
     ["the study of this page", "beer", madeUp(), "STUDY_FILE", "is on this page"],
     ["one that is no table", "dorrit", madeUp(), "MULTIWAY", "three dimensions"],
     ["the other one", "iris", madeUp(), "STUDY_FILE", 'The iris study is on this page, so load("iris") takes no file'],
-    ["one of CSV files", "fermentationTest", madeUp(), "STUDY_FILE", 'fromCSV(files["fermentation_spectra.csv"])'],
     ["as arrays, a file that is not PATworks'", "loadStudy corn", madeUp(), "STUDY_FILE", "is not PATworks' corn.mat"],
     ["as arrays, a name of no attached file", "loadStudy dorrit", undefined, "NO_BYTES", 'loadStudy("dorrit") needs the bytes', "is the file attached"],
     ["as arrays, the study of this page", "loadStudy beer", madeUp(), "STUDY_FILE", 'so loadStudy("beer") takes no file'],
     ["as arrays, the other one", "loadStudy iris", undefined, "STUDY_FILE", 'so loadStudy("iris") takes no file'],
-    ["as arrays, one of CSV files", "loadStudy fermentationTest", madeUp(), "STUDY_FILE", 'fromCSV(files["fermentation_spectra.csv"])'],
     ["a name of no study", "unknown", madeUp(), "UNKNOWN_STUDY", "no study called"],
   ]) {
     const [name, asked = "load"] = call.split(" ").reverse();
@@ -799,7 +867,7 @@ check(`none of its ${files.length} files is a file of a study that is not on the
 const notices = readFileSync(`${root}third_party/NOTICE.md`, "utf8");
 /** Which files of data are not in the notices, with the SHA-256 of what they were made from (null: a licence text or our own numbers). */
 const unsaid = (paths) => paths.filter((path) => {
-  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv.gz": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/coffee_spectra.csv.gz": [others.coffee.sha256], "web/data/on-demand/coffee_labels.csv": [others.coffee.others[0].sha256], "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
+  const from = { "web/data/beer.json": [ours.sha256], "web/data/iris.json": [others.iris.sha256], "web/data/train_spectra.csv.gz": [others.fermentationTrain.sha256], "web/data/train_hplc.csv": [others.fermentationTrain.others[0].sha256], "web/data/bench-reference.json": null, "web/data/on-demand/coffee_spectra.csv.gz": [others.coffee.sha256], "web/data/on-demand/coffee_labels.csv": [others.coffee.others[0].sha256], "web/data/on-demand/fermentation_spectra.csv.gz": [others.fermentationTest.sha256], "web/data/on-demand/fermentation_hplc.csv": [others.fermentationTest.others[0].sha256], "web/data/on-demand/CHEMOTOOLS_LICENSE.txt": null }[path];
   return from !== null && !(from && notices.includes(`\`${path}\``) && from.every((hash) => notices.includes(hash)));
 });
 const data = files.filter((path) => path.startsWith("web/data/"));

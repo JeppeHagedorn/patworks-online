@@ -5949,6 +5949,7 @@ These studies are on this page:
 | `pw.datasets.load("beer")` | visible and near-infrared, 60 beers with their original extract | public use as is, with the citation |
 | `pw.datasets.load("iris")` | 4 measures of 150 flowers of 3 species, no spectra | CC BY 4.0 |
 | `pw.datasets.loadFermentationTrain()` | infrared, 21 synthetic spectra with glucose | MIT |
+| `pw.datasets.loadFermentationTest()` | infrared, 1629 spectra of one real fermentation, and 34 HPLC samples; 6.3 MB, needs a network | MIT |
 | `pw.datasets.loadCoffee()` | 60 infrared spectra, 20 of each of 3 coffees; 1 MB, needs a network | MIT |
 
 Iris is there to try a classifier on data that everybody knows:
@@ -5981,6 +5982,31 @@ holds the spectra, the axis and the glucose. The two files are those of chemotoo
 packed with gzip (80 kB) by `tools/convert_studies.py`; after unpacking they must have the SHA-256 of
 chemotools' own. They are in the offline copy.
 
+`loadFermentationTest()` gives the fermentation itself: `spectra`, a dataset without a response, and
+`hplc`, a table of 34 samples with glucose, xylose, acetic acid, ethanol and furfural
+(`{ rows, names, units, columns }`):
+
+```js
+const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+const train = (await pw.datasets.loadFermentationTrain()).window(950, 1500);
+const model = pw.pipeline(pw.step("LinearBaseline"), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 6 }));
+const run = spectra.take(spectra.ids.map((_, i) => i).slice(0, 1626)).window(950, 1500); // the last three are empty
+const { values } = await (await model.fit(train)).predict(run);                          // g/L, one for each spectrum
+const { time, glucose } = hplc.columns;                                                  // hours, g/L
+```
+
+The two are not paired (`aligned` is `false`), and PATworks does not pair them either: the samples have their
+times, and the files give none for the spectra. chemotools says one was taken every 1.25 minutes, and in one
+place of its tutorial about every 1.5. With this model, which is the one of that tutorial, the error at the 34
+samples is 5.7 g/L with 1.25 minutes and 10.9 g/L with 1.5. Seven of the synthetic spectra are predicted from
+the other fourteen with an error of 1.4 g/L: the error among those is not that of the process. NumPy and SciPy
+give the same three numbers (`tools/make_example_studies_reference.py`).
+
+`spectra.source.notes` tells what else to beware of. The last three spectra are empty: every value is 1. The
+glucose of the samples ends at exactly 4 g/L, as if 4 had been added to it. The files state no unit: hours,
+and g/L for glucose, are from the tutorial, and the unit of the other four substances is `""`. The Library's
+example draws the run against time.
+
 `loadCoffee()` gives brewed coffee from Ethiopia, Brazil and Vietnam, with the country as the class and
 no response:
 
@@ -5999,8 +6025,8 @@ The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers.
 chemotools again, in `web/data/on-demand/`: they are fetched when a script asks for them, and are not in the
 offline copy.
 
-PATworks has seven more. None of them is here: most come without the right to pass
-them on, and the fermentation itself is not added yet. `load`
+PATworks has six more. None of them is here: most come without the right to pass
+them on. `load`
 knows each of them all the same, and its refusal says why it is not here, which file of PATworks
 it is, how large, and in which folder of which repository (also in
 `error.details`, with the file's SHA-256, the credit, the citation and the terms):
@@ -6010,7 +6036,6 @@ it is, how large, and in which folder of which repository (also in
 | `barley` | near-infrared, 308 spectra with protein, 80 without | no terms for passing it on |
 | `corn` | near-infrared, 80 samples on 3 instruments, 4 responses | no terms for passing it on |
 | `dorrit` | fluorescence, 23 mixtures x 116 x 18 wavelengths | terms in doubt |
-| `fermentationTest` | infrared, 1629 spectra of one run, 34 HPLC samples | not added yet (MIT) |
 | `glucose` | Raman, 728 spectra of 37 batches | the author's own data, given out with PATworks |
 | `straw` | visible and near-infrared, 909 spectra with sugar release, 203 without | no terms for passing it on |
 | `tablets` | near-infrared, 655 tablets on 2 instruments | no terms for passing it on |
@@ -6109,8 +6134,6 @@ const oil = new pw.Dataset({
 
 `node tools/check_own_studies.mjs` compares every field with what `readMAT` reads in the
 file, and with the sizes and values in PATworks' `PublicStudiesTest.m`.
-
-The spectra of a CSV file open with `pw.datasets.fromCSV(files["fermentation_spectra.csv"])`.
 
 ### Granules at two humidities
 
@@ -8209,7 +8232,7 @@ node tools/check_library.mjs
 
 ```bash
 python3 tools/convert_glucose.py /path/to/patworks
-python3 -I tools/convert_studies.py /path/to/patworks --check iris fermentationTrain coffee
+python3 -I tools/convert_studies.py /path/to/patworks --check
 ```
 
 ```bash
@@ -8391,7 +8414,8 @@ node tools/check_glucose.mjs
   `tools/fixtures/xlsx` (see *Excel workbooks and importSpectra*).
 - `tools/check_example_studies.mjs` asks for every example study of PATworks by
   name (see *Example studies*), compares iris with scikit-learn's copy and the
-  spectra of chemotools with what NumPy reads in its files, and looks for each
+  spectra of chemotools with what NumPy reads in its files, the predictions of a
+  fermentation with those of NumPy and SciPy, and looks for each
   file of `web/data/` in `third_party/NOTICE.md`.
 - `tools/check_mat.mjs` reads MATLAB files with `readMAT` and compares every value
   with what SciPy reads in them, and strings with what mat-io reads; then damaged
@@ -10399,7 +10423,7 @@ identifiers. Indices and fold numbers are 0-based.
 - `web/data/beer.json` is written by `tools/convert_beer.py` from PATworks'
   `beer.mat`, values unchanged; `web/data/iris.json` by
   `tools/convert_studies.py` from its `iris.mat`, and `web/data/train_spectra.csv.gz`,
-  `train_hplc.csv` and the two of coffee in `web/data/on-demand/` from its copies of the
+  `train_hplc.csv` and the four files of data in `web/data/on-demand/` from its copies of the
   files of chemotools.
 
 ## Data and licences
@@ -10414,7 +10438,7 @@ The iris data are credited to R. A. Fisher and Edgar Anderson: Fisher (1936),
 [doi:10.24432/C56C76](https://doi.org/10.24432/C56C76), under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), written as JSON here.
 
-The spectra of coffee, and those made for a fermentation with their glucose, are credited to Pau Cabaneros:
+The spectra of coffee, those of a fermentation with its HPLC samples, and those made for it with their glucose, are credited to Pau Cabaneros:
 [chemotools](https://github.com/paucablop/chemotools), MIT licence; the spectra are packed with gzip here.
 
 The code is MIT-licensed. The PLS kernel derives from IKPLS (Apache License

@@ -7,7 +7,7 @@ Reads `+patworks/+datasets/data/studies/catalog.json` for the eight studies of
 load() and loadStudy() (file, size, SHA-256, source, authors, citation), compares each
 size and hash with the file itself, and takes the same of the six CSV files of
 loadCoffee(), loadFermentationTrain() and loadFermentationTest(), which no
-catalogue lists. Of the tables of numbers among those that the page has it takes
+catalogue lists. Of the tables of numbers among these it takes
 `asNumbers` too: what NumPy reads in them, as the shape and the SHA-256 of the
 doubles, row by row (the axis of spectra is the first row). No value of a study is
 written: sizes, hashes and texts only.
@@ -33,7 +33,7 @@ CSV = {
 }
 
 # How many lines stand above the numbers.
-NUMBERS = {"coffee_spectra.csv": 0, "train_spectra.csv": 0, "train_hplc.csv": 1}
+NUMBERS = {"coffee_spectra.csv": 0, "train_spectra.csv": 0, "train_hplc.csv": 1, "fermentation_spectra.csv": 0, "fermentation_hplc.csv": 1}
 
 root = pathlib.Path(sys.argv[1])
 

@@ -180,7 +180,23 @@
      "bytes": 2140,
      "sha256": "00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e"
     }
-   ]
+   ],
+   "asNumbers": {
+    "fermentation_spectra.csv": {
+     "shape": [
+      1630,
+      1047
+     ],
+     "sha256": "66b5df18ecaabb3da339fcc446c49f8394c76e8646e2ca58d9bfd05cafdd18f1"
+    },
+    "fermentation_hplc.csv": {
+     "shape": [
+      34,
+      6
+     ],
+     "sha256": "a277440cd368ebc6db5bb5abec92e11300763c4ef973bbeb6152f5ee06663d17"
+    }
+   }
   }
  }
 }

@@ -1,7 +1,7 @@
 // PATworks' example studies by name, as datasets (pw.datasets.load) and as plain
-// arrays (pw.datasets.loadStudy), those of chemotools (pw.datasets.loadCoffee
-// and loadFermentationTrain), the granules of M. Bjerring, which
-// PATworks has not either (pw.datasets.loadBjerringGranules), and MAT files
+// arrays (pw.datasets.loadStudy), those of chemotools (pw.datasets.loadCoffee,
+// loadFermentationTrain and loadFermentationTest), the granules of M. Bjerring,
+// which PATworks has not either (pw.datasets.loadBjerringGranules), and MAT files
 // (pw.datasets.readMAT; the reader is mat.js). patworks.js loads this file with
 // the first of these calls, but not for load("beer"). No DOM.
 //
@@ -32,7 +32,6 @@
 export const PATWORKS = "https://github.com/JeppeHagedorn/patworks";
 const MAT_FOLDER = "+patworks/+datasets/data/studies";
 const CSV_FOLDER = "+patworks/+datasets/data";
-const NOT_YET = "its terms allow it, but it is not added yet";
 const READ_AS_IT_IS = "pw.datasets.readMAT() reads it as it is.";
 const NO_TERMS = "its source gives no terms for passing it on";
 const CHEMOTOOLS = {
@@ -81,8 +80,9 @@ export const STUDIES = {
   },
   fermentationTest: {
     ...CHEMOTOOLS,
-    why: NOT_YET,
     what: "1629 infrared spectra taken during one fermentation, and 34 samples analysed by HPLC at times of their own",
+    by: "loadFermentationTest",
+    here: [{ url: new URL("./data/on-demand/fermentation_spectra.csv.gz", import.meta.url) }, { url: new URL("./data/on-demand/fermentation_hplc.csv", import.meta.url) }],
     file: "fermentation_spectra.csv", bytes: 15237508, sha256: "31a68d3103f49728098056c4a145f4394a9d03e89df261792e5bdffef8fdb499",
     others: [{ file: "fermentation_hplc.csv", bytes: 2140, sha256: "00c9a2150c70697ac7f1a377d74fb78756100e20eb4fc24d46fd510ef844be0e" }],
   },
@@ -376,8 +376,18 @@ const OF_CHEMOTOOLS = {
       "The axis is the place in the spectrum, 0 to 1840: the files give no wavenumbers. That the values are absorbances is what chemotools' tutorial says.",
     ],
   },
+  fermentationTest: {
+    split: "none in the files: the whole run is for test, and loadFermentationTrain() has the spectra for calibration",
+    notes: [
+      "The spectra and the HPLC samples are not paired: hplc.columns.time has the hours of the samples, and the files give no time for the spectra. chemotools says one was taken every 1.25 minutes, and in one place of its tutorial about every 1.5. With 1.25 the run ends at 33.9 hours, as the samples do; with 1.5 at 40.6.",
+      "T1627 to T1629 are no spectra: every value in them is 1, and a model predicts something for them all the same. Leave them out: spectra.take(spectra.ids.map((_, i) => i).slice(0, 1626)).",
+      "The glucose of the samples falls to 4.00004 g/L and is exactly 4 in the last 10, from 23.9 hours on, as if 4 had been added to every value. The files do not say so, and chemotools' tutorial adds another 4 before it draws them: what a model is off by may not all be its own error.",
+      "Use 950 to 1500 cm^-1, as that tutorial does: spectra.window(950, 1500). Between 600 and 800 cm^-1 the values run from -4064 to 2401. Also in the range to use the run lies higher (0.62 to 1.02) than the spectra of loadFermentationTrain() (0.44 to 0.64), so a model of these needs a baseline step or a derivative.",
+      "The files name no unit: wavenumbers in cm^-1, absorbance, hours and glucose in g/L are what that tutorial says. It gives none for the other four substances.",
+    ],
+  },
   fermentationTrain: {
-    split: "none in the files: all 21 are for calibration, and the test is a real fermentation",
+    split: "none in the files: all 21 are for calibration, and loadFermentationTest() has a real fermentation for test",
     notes: [
       "chemotools calls these spectra synthetic: they were made for the calibration and are not samples of a fermentation. An error among them, cross-validated or not, is not the error in a real run.",
       "Use 950 to 1500 cm^-1, as chemotools' tutorial does: data.window(950, 1500). Between 600 and 800 cm^-1 the values run from -147.5 to 18.3, and from 1799 cm^-1 on they are 0 in every spectrum.",
@@ -434,7 +444,6 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     if (name === "beer") return `Beer is on this page, and await pw.datasets.${asked}("beer") takes no file`;
     const { file, here, by } = STUDIES[name];
     if (here) return `await pw.datasets.${by ? `${by}()` : `${asked}("${name}")`} gives it without a file`;
-    if (file.endsWith(".csv")) return `pw.datasets.fromCSV(files["${file}"]) reads the spectra`;
     const rows = asked === "load" && name in ROWS;
     return `await pw.datasets.${rows ? "load" : "loadStudy"}("${name}", { file: files["${file}"] }) ${rows ? "opens it" : "gives its arrays"}`;
   }
@@ -482,7 +491,6 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     if (asked === "load" && name === "corn") {
       throw new PatworksError("SEVERAL_RESPONSES", `The corn study has four responses (moisture, oil, protein and starch), and a dataset here has one. ${howToRead(name, asked)}: the spectra of the three instruments (blocks), and the responses in the columns of one array, from which you choose.`, { study: name, responses: ["moisture", "oil", "protein", "starch"] });
     }
-    if (STUDIES[name].file.endsWith(".csv")) throw new PatworksError("STUDY_FILE", `${asked}() does not open the ${name} study from a file: ${howToRead(name, asked)}.`, { study: name });
     return ownCopy(name, options.file, asked);
   }
 
@@ -541,8 +549,8 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     }));
   }
 
-  /** A study of chemotools as a dataset: every spectrum in the order of the file and for calibration, and the `fields` that differ from one study to the next. */
-  function ofChemotools(name, text, fields) {
+  /** A study of chemotools as a dataset: every spectrum in the order of the file, all with one `role`, and the `fields` that differ from one study to the next. */
+  function ofChemotools(name, text, fields, role = "calibration") {
     const { file, sha256, others, credit, citation, sourceURL, terms, what } = STUDIES[name];
     const { X, axis, rows } = spectraOf(text);
     const each = (of) => Array.from({ length: rows }, (_, i) => of(i));
@@ -550,9 +558,10 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     return new Dataset({
       name,
       X,
+      y: new Float64Array(rows).fill(NaN),
       axis,
-      ids: each((i) => `C${i + 1}`),
-      roles: each(() => "calibration"),
+      ids: each((i) => `${role === "test" ? "T" : "C"}${i + 1}`),
+      roles: each(() => role),
       sourceRows: each((i) => i),
       ...fields,
       source: { file, sha256, referenceFile: others[0].file, credit, citation, sourceURL, terms, description: what, split, signalLabel: "Absorbance", notes: [...notes] },
@@ -563,7 +572,7 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
   async function loadCoffee(options = {}) {
     const [spectra, labels] = await fromPage("coffee", options);
     const classes = labels.trimEnd().split("\n").slice(1);
-    return ofChemotools("coffee", spectra, { y: new Float64Array(classes.length).fill(NaN), responseName: "", responseUnit: "", classes, className: "Origin", axisName: "Variable", axisUnit: "" });
+    return ofChemotools("coffee", spectra, { responseName: "", responseUnit: "", classes, className: "Origin", axisName: "Variable", axisUnit: "" });
   }
 
   /** pw.datasets.loadFermentationTrain(): the spectra with their glucose. */
@@ -571,6 +580,25 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     const [spectra, hplc] = await fromPage("fermentationTrain", options);
     const [responseName, ...values] = hplc.trimEnd().split("\n");
     return ofChemotools("fermentationTrain", spectra, { y: Float64Array.from(values, Number), responseName, responseUnit: "g/L", axisName: "Wavenumber", axisUnit: "cm^-1" });
+  }
+
+  /**
+   * pw.datasets.loadFermentationTest(): { spectra, hplc, aligned: false }. The
+   * spectra are a dataset without a response, and `hplc` the table of the
+   * samples: { rows, names, units, columns }, each column by its name in the
+   * file, "" for a unit that nobody states. They are not put together here:
+   * the files do not say when a spectrum was taken.
+   */
+  async function loadFermentationTest(options = {}) {
+    const [text, table] = await fromPage("fermentationTest", options);
+    const [names, ...lines] = table.trimEnd().split("\n").map((line) => line.split(","));
+    const units = { time: "h", glucose: "g/L" };
+    const spectra = ofChemotools("fermentationTest", text, { responseName: "", responseUnit: "", axisName: "Wavenumber", axisUnit: "cm^-1" }, "test");
+    return {
+      spectra,
+      hplc: { rows: lines.length, names, units: names.map((name) => units[name] ?? ""), columns: Object.fromEntries(names.map((name, k) => [name, Float64Array.from(lines, (line) => Number(line[k]))])) },
+      aligned: false,
+    };
   }
 
   /** The study in a file of the user's own, which must be PATworks'. */
@@ -724,5 +752,5 @@ export function functions({ Dataset, PatworksError, datasets, isPlainObject, sha
     }
   }
 
-  return { load, loadBjerringGranules, loadCoffee, loadFermentationTrain, loadStudy, readMAT };
+  return { load, loadBjerringGranules, loadCoffee, loadFermentationTest, loadFermentationTrain, loadStudy, readMAT };
 }

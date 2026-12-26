@@ -1020,6 +1020,11 @@ export const datasets = {
     onlyOptions("datasets.loadFermentationTrain()", options, ["fetch"]);
     return viaPart(exampleStudies, "loadFermentationTrain", [options], false);
   },
+  /** The fermentation itself (chemotools): { spectra, hplc, aligned: false }, with the HPLC samples on times of their own. 6.3 MB, as loadCoffee(). */
+  async loadFermentationTest(options = {}) {
+    onlyOptions("datasets.loadFermentationTest()", options, ["fetch"]);
+    return viaPart(exampleStudies, "loadFermentationTest", [options], false);
+  },
   /**
    * M. Bjerring's granules from the four files of Granules.zip, by name:
    * loadBjerringGranules(files) in the script cell. Gives { ambient,

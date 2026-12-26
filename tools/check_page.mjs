@@ -4118,10 +4118,10 @@ const askLarge = () =>
   }, large[0]);
 check(`offline: until here nobody has asked for a file of ${ON_DEMAND}`, [large.length > 0, largeAsked], [true, []]);
 check(`offline: such a file comes with a network, and is not saved (${large[0]})`, await askLarge(), [statSync(join(web, large[0])).size, false]);
-await offline.fill("#script", 'const pw = await import("./patworks.js"); const coffee = await pw.datasets.loadCoffee(); print(`${coffee.rows} ${coffee.cols} ${coffee.classes.at(-1)}`);');
+await offline.fill("#script", 'const pw = await import("./patworks.js"); const coffee = await pw.datasets.loadCoffee(); const { spectra, hplc } = await pw.datasets.loadFermentationTest(); print(`${coffee.rows} ${coffee.cols} ${coffee.classes.at(-1)}, ${spectra.rows} ${spectra.X[0]} ${hplc.rows} ${hplc.columns.glucose[0]}`);');
 await offline.locator("#script-run").tap();
 await offline.waitForFunction(() => /^(Done|Stopped)/.test(document.getElementById("script-status").textContent));
-check(`a script opens the coffee study from ${ON_DEMAND}, two files`, [await offline.locator("#script-output pre").first().textContent(), largeAsked.length], ["60 1841 Vietnam", 3]);
+check(`a script opens the coffee study and the fermentation from ${ON_DEMAND}, two files each`, [await offline.locator("#script-output pre").first().textContent(), largeAsked.length], ["60 1841 Vietnam, 1629 1.878788 34 44.41567094", 5]);
 await offlineContext.setOffline(true);
 await offline.reload();
 await offline.waitForFunction(() => document.getElementById("tile-rmsep").textContent !== "–", null, { timeout: 30000 });
@@ -9802,7 +9802,7 @@ await broken.close();
 check("every action left the page idle within 30 s", idleTimeouts, 0);
 check("console errors", errors, []);
 check("requests to other hosts", foreign, []);
-check(`nobody but the checks above has asked for a file of ${ON_DEMAND}`, largeAsked.length, 3);
+check(`nobody but the checks above has asked for a file of ${ON_DEMAND}`, largeAsked.length, 5);
 await browser.close();
 server.close();
 if (failures) {

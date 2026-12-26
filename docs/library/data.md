@@ -58,7 +58,7 @@ table(mean.ids.map((id, i) => ({ id, temperature: column(mean, "Temperature")[i]
 - Needs: nothing
 - On the page: study-beer
 - Script name: datasets.load
-- Compare with: loadCoffee, loadFermentationTrain, fromCSV, readTable, readMAT
+- Compare with: loadCoffee, loadFermentationTrain, loadFermentationTest, fromCSV, readTable, readMAT
 - Evidence: beer_reference.json#cases
 
 ## loadCoffee
@@ -99,7 +99,7 @@ print("They may differ by country, by brewing or by the order of measuring: with
 - Not when: You want to know how good such a model is in a process. chemotools calls these spectra synthetic: they are mixtures made for the calibration and not samples of a fermentation, and their error is not that of a run. Do not use the whole range. Between 600 and 800 cm-1 its values fall to -147, and from 1799 cm-1 on they are all 0. With 21 spectra the error itself is uncertain.
 - Also called: example, demo, public data, fermentation, bioprocess, yeast, glucose, infrared, mid infrared, ir, ftir, atr, chemotools, wavenumber range
 - Needs: nothing
-- Compare with: load+loadStudy, loadCoffee, fromCSV
+- Compare with: loadFermentationTest, load+loadStudy, loadCoffee, fromCSV
 - Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
 
 <!-- expect: all wavenumbers, 1047 channels: error of 7 mixtures \d+\.\d g/L -->
@@ -114,7 +114,44 @@ for (const [range, rows] of [["all wavenumbers", mixtures], ["950 to 1500 cm-1",
   const { rmse } = await pw.evaluate(judged, await (await model.fit(third(rows, false))).predict(judged));
   print(`${range}, ${rows.cols} channels: error of ${judged.rows} mixtures ${rmse.toFixed(1)} ${rows.responseUnit}`);
 }
-print("They were made for the calibration: how far the model is off in a real fermentation they cannot tell.");
+print("They were made for the calibration: how far the model is off in a real fermentation they cannot tell; loadFermentationTest() has one.");
+```
+
+## loadFermentationTest
+
+- Title: Fermentation run with HPLC results (chemotools)
+- Stage: data
+- Purpose: Opens an example study: 1629 infrared spectra taken during one yeast fermentation of 34 hours, and a table of 34 analyses by HPLC, at times of their own.
+- Use it when: You want to see what a calibration does in a process, spectrum after spectrum, or to try monitoring on a real run. Fit a model to loadFermentationTrain, predict spectra, and set the result beside hplc.columns.glucose by time. The study is 6.3 MB and needs a network: the page fetches it when a script asks for it, and the offline copy does not have it. The notes in spectra.source say what to beware of.
+- Not when: You need a reference value for each spectrum. The files do not say when a spectrum was taken; chemotools gives 1.25 minutes from one to the next, and in one place 1.5, and the error hangs on it. The last three spectra are empty, with every value 1: leave them out. The glucose ends at exactly 4 g/L, as if 4 had been added to it. Outside 950 to 1500 cm-1 the values are wild. And it is one run: how the next one goes it cannot tell.
+- Also called: example, demo, public data, fermentation, bioprocess, yeast, ethanol, glucose, xylose, hplc, online, real time, time series, process monitoring, infrared, mid infrared, ir, ftir, atr, chemotools
+- Needs: nothing
+- Compare with: loadFermentationTrain, load+loadStudy, replayReferenceRun, kalmanModel
+- Evidence: check_example_studies.mjs[each as NumPy reads it] every value as NumPy reads it in the files of chemotools
+
+<!-- expect: 7 mixtures, predicted from the others: error 1\.4 g/L -->
+<!-- expect: the fermentation, a spectrum every 1\.25 minutes: error 5\.7 g/L at 34 HPLC samples -->
+<!-- expect: the fermentation, a spectrum every 1\.5 minutes: error 10\.9 g/L at 34 HPLC samples -->
+<!-- expect: At the start the model says 65\.5 g/L, and HPLC 44\.4 -->
+```js
+// Glucose during a real fermentation, from a model of mixtures that were made for it, beside the results of the laboratory.
+const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+const mixtures = (await pw.datasets.loadFermentationTrain()).window(950, 1500);
+const only = (set, keep) => set.take(set.ids.map((_, i) => i).filter(keep));
+const model = pw.pipeline(pw.step("LinearBaseline"), pw.savgol({ window: 15, polyOrder: 2, derivative: 1 }), pw.pls({ components: 6 }));
+const judged = only(mixtures, (i) => i % 3 === 2);
+const { rmse } = await pw.evaluate(judged, await (await model.fit(only(mixtures, (i) => i % 3 !== 2))).predict(judged));
+print(`7 mixtures, predicted from the others: error ${rmse.toFixed(1)} g/L`);
+const run = only(spectra, (i) => i < 1626).window(950, 1500); // the last three are empty
+const { values } = await (await model.fit(mixtures)).predict(run);
+const { time, glucose } = hplc.columns; // hours, g/L
+const at = (minutes) => Array.from(time, (hour) => values[Math.min(Math.round((60 * hour) / minutes), run.rows - 1)]);
+for (const minutes of [1.25, 1.5]) { // from one spectrum to the next: chemotools gives both, the files neither
+  const off = at(minutes).map((v, k) => v - glucose[k]);
+  print(`the fermentation, a spectrum every ${minutes} minutes: error ${Math.sqrt(off.reduce((sum, v) => sum + v * v, 0) / off.length).toFixed(1)} g/L at ${off.length} HPLC samples`);
+}
+print(`At the start the model says ${values[0].toFixed(1)} g/L, and HPLC ${glucose[0].toFixed(1)}: an error among mixtures is not the error in the process.`);
+plot.line({ x: Array.from(time), ys: [at(1.25), at(1.5), Array.from(glucose)], names: ["model, 1.25 minutes", "model, 1.5 minutes", "HPLC"], xLabel: "hour", yLabel: "glucose, g/L", title: "One fermentation" });
 ```
 
 ## loadBjerringGranules

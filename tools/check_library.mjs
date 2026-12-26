@@ -1190,6 +1190,15 @@ const SAYS = {
       return Math.trunc(Math.min(...train.window(600, 800).X)) === -147 && Math.trunc(Math.min(...train.X)) === -147 && train.window(1799, 1833).X.every((v) => v === 0);
     },
   },
+  loadFermentationTest: {
+    says: /The last three spectra are empty, with every value 1: leave them out\. The glucose ends at exactly 4 g\/L/,
+    was: ["The last three", "The last two"],
+    shown: async () => {
+      const { spectra, hplc } = await pw.datasets.loadFermentationTest();
+      const empty = spectra.ids.filter((_, i) => spectra.X.subarray(i * spectra.cols, (i + 1) * spectra.cols).every((v) => v === 1));
+      return empty.join() === "T1627,T1628,T1629" && spectra.rows === 1629 && hplc.columns.glucose.slice(-10).every((v) => v === 4) && hplc.columns.time.at(-1) < 34;
+    },
+  },
   subtractReference: {
     says: /Subtracting one solvent spectrum from all absorbance spectra does not change a PLS model, unless SNV, MSC or another step/,
     was: ["does not change a PLS model, unless", "changes a PLS model, even when no"],
