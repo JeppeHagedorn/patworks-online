@@ -567,9 +567,16 @@ else {
 // Each fold in turn is left out of the screen, which divides the others again.
 const count = new Set(foldIds).size;
 const where = count > 5 ? `on the ${count} folds on screen, joined to 5` : "on the folds on screen";
-const five = ({ groups, classes }) => { // whole batches in at most 5 folds: one of many at a time takes very long. Those of one class follow each other, so that they go to different folds
-  const sorted = [...new Set(classes)].flatMap((kind) => [...new Set(groups)].filter((name) => classes[groups.indexOf(name)] === kind));
-  return { foldIds: groups.map((name) => sorted.indexOf(name) % 5) };
+const five = ({ groups, classes }) => { // whole batches in at most 5 folds: one of many at a time takes very long. The rarest class first, each batch where fewest of its class are, so that they go to different folds
+  const held = [...new Set(classes)].map((kind) => [...new Set(groups.filter((_, i) => classes[i] === kind))]).sort((a, b) => a.length - b.length);
+  const parts = [[], [], [], [], []];
+  for (const its of held) {
+    for (const name of its.filter((one) => !parts.flat().includes(one))) {
+      const full = parts.map((part) => cal.rows * part.filter((one) => its.includes(one)).length + part.length);
+      parts[full.indexOf(Math.min(...full))].push(name);
+    }
+  }
+  return { foldIds: groups.map((name) => parts.findIndex((part) => part.includes(name))) };
 };
 const labels = [];
 const outside = async (fold) => {
@@ -578,9 +585,8 @@ const outside = async (fold) => {
   (await bestEstimator.predict(spectra.take(test))).labels.forEach((label, k) => (labels[test[k]] = label));
 };
 const unknown = lackingIn(outer);
-const rests = [...new Set(outer)].map((fold) => outer.map((_, i) => i).filter((i) => outer[i] !== fold)); // what is left without each of those folds,
-const folded = rests.map((rest) => (whole ? five(cal.take(rest)).foldIds : rest)); // and the folds, or the samples, it is divided into
-const few = [...new Set(cal.classes)].filter((name) => rests.some((rest, k) => new Set(folded[k].filter((_, j) => cal.classes[rest[j]] === name)).size < 2)); // too few of a class left
+const unit = whole ? cal.groups : cal.ids;
+const few = [...new Set(cal.classes)].filter((name) => outer.some((fold) => new Set(unit.filter((_, i) => outer[i] !== fold && cal.classes[i] === name)).size < 2)); // too few of a class left without one of those folds
 try {
   if (!lacking.length && unknown.length) print(`the screen as a whole could not be judged: ${unknown.join(", ")}: once the folds are joined, all spectra of such a class lie in one`);
   else if (!lacking.length && few.length)
@@ -603,7 +609,7 @@ try {
 - Purpose: Picks samples to analyse that add the most together.
 - Use it when: You have a calibration with few samples, many spectra without reference values, and a laboratory that takes several samples at once. It divides the others into as many clusters as you want samples, and takes from each one that is typical of it and unlike the calibration. So the chosen ones differ from each other too. Preprocess first: distances between the spectra decide.
 - Not when: You have no calibration yet: Kennard-Stone. Samples come one at a time and you can fit again after each: choose the next sample. The reference values of the calibration play no part in the choice, so it cannot see which contents are missing. The set must show the error of new samples: samples chosen to be unlike do not. Odd spectra may be chosen: look at Q and T² first. On a good range random samples do as well, as on beer at 1100 to 1328 nm.
-- Also called: active learning, assay, lab, batch, gaussian process, sample selection
+- Also called: active learning, assay, lab, batch, sample selection
 - Needs: response, new spectra
 - Compare with: nextReferenceSample, selectSamples
 - Evidence: selection_workflows_patworks.json#selectAssayBatch[knownInputsAndGroupingForBatchSelection]; selection_workflows_reference.json#selectAssayBatch[raw spectra, pairs, 4]

@@ -68,7 +68,7 @@ const unit = whole ? cal.groups : cal.ids; // the scans of a batch that is kept 
 const units = [...new Set(unit)];
 const training = [...new Set(foldIds)].map((fold) => new Set(unit.filter((_, i) => foldIds[i] !== fold)).size); // samples or batches to learn from
 const few = Math.min(most, Math.max(1, Math.floor(cal.cols / 2)), Math.min(...training) - 1);
-let state = whole ? 2300 : 1; // from 1 on, five batches hardly change places
+let state = whole || units.length < 10 ? 2300 : 1; // from 1 on, five of them hardly change places
 const deal = () => {
   const drawn = units.map((name) => [(state = (state * 48271) % 2147483647), Array.from(cal.y).filter((_, i) => unit[i] === name)]);
   const lists = drawn.sort((a, b) => a[0] - b[0]).map(([, list]) => list);

@@ -972,17 +972,42 @@ async function joinedFaults(entry) {
         const done = await run(pw, entry.code, setting(pw, some, { folds: { method: "loo" } }));
         if (done.error || !says.test(done.text)) faults.push(`${entry.name}, ${size} samples of a class: it does not print ${says}: ${done.error?.message ?? done.text}`);
       }
-      // Three batches of a class in three of the joined folds. Batches of one class each can always be divided again; where every batch holds several classes two of them can meet in one fold, and the example says so before the engine does.
+      // Three batches of a class in three of the joined folds: two are left, and they go to different folds, also where every batch holds several classes.
       const twelve = synthetic(pw, { rows: 36, cols: 24, classes: 2, batches: Array(12).fill(3), seed: 2 });
       const inThree = (i) => [0, 1, 7].includes(Math.floor(i / 3));
       for (const [kind, of, says] of [
         ["whole batches", (i) => (inThree(i) ? "special" : `class ${"AB"[Math.floor(i / 3) % 2]}`), /the screen as a whole, on samples it did not see: \d+ right/],
-        ["one scan in each of three batches", (i) => (i % 3 === 0 ? "class A" : i % 3 === 2 && inThree(i) ? "special" : "class B"), /could not be judged: special: .*takes at least three batches of a class/],
+        ["one scan in each of three batches", (i) => (i % 3 === 0 ? "class A" : i % 3 === 2 && inThree(i) ? "special" : "class B"), /the screen as a whole, on samples it did not see: \d+ right/],
       ]) {
         const done = await run(pw, entry.code, setting(pw, new pw.Dataset({ ...twelve, classes: twelve.classes.map((_, i) => of(i)) }), { folds: { method: "groups" }, whole: true }));
         if (done.error || !says.test(done.text)) faults.push(`${entry.name}, a class of ${kind} out of 12: it does not print ${says}: ${done.error?.message ?? done.text}`);
       }
     }
+  }
+  return faults;
+}
+
+/** Whole batches of which one is a single scan, or a single batch: too small to judge, which the example says before the engine does. */
+const TOO_SMALL = { nestedValidate: [[[1, 5], [1, 1]], /^too few batches: a search needs/m], detectionPerformance: [[[1, 9], [10]], /^too few: 1 of the first class and 9 of the others/m] };
+async function smallFaults(entry) {
+  const [layouts, says] = TOO_SMALL[entry.name];
+  const faults = [];
+  for (const batches of layouts) {
+    const study = synthetic(pw, { rows: batches.reduce((a, b) => a + b), batches, classes: 2, test: 4, seed: 2 });
+    const { text, error } = await run(pw, entry.code, setting(pw, new pw.Dataset({ ...study, classes: study.ids.map((_, i) => (i ? "bad" : "good")) }), { folds: { method: "groups" }, whole: true }));
+    if (error || !says.test(text)) faults.push(`${entry.name}, whole batches of ${batches.join(" and ")}: it does not print ${says}: ${error?.message ?? text}`);
+  }
+  return faults;
+}
+/** Where bootstrapPLS shows values of other samples, no sample has its own, also with very few of them. */
+async function keptFaults(entry) {
+  const faults = [];
+  for (const rows of [5, 6, 8]) {
+    const given = setting(pw, synthetic(pw, { rows, test: 4, seed: 2 }), { model: pw.pls({ components: 1 }) });
+    const { seen, error, text } = await runSeen(pw, entry.code, given);
+    const calls = seen.filter(({ name }) => name === "bootstrapPLS").map(({ args }) => args[1].y);
+    const kept = calls[1]?.filter((v, i) => v === given.cal.y[i]).length;
+    if (error || kept !== 0) faults.push(`${entry.name} on ${rows} samples: ${kept} keep their own value: ${error?.message ?? text}`);
   }
   return faults;
 }
@@ -2867,6 +2892,8 @@ check(`... on the designs of cross-validation the page writes, and with whole ba
 check("... and the half that judges PACLS does not choose its shapes", await judgedFaults(examples.find(({ name }) => name === "PACLS")));
 check("... and the other half does, whatever the folds on screen", await chosenFaults(examples.find(({ name }) => name === "PACLS")));
 check("... and what a search prints beside its own number as a whole comes from the same folds, also where those on screen are joined, and a class these leave out is named", (await Promise.all(SEARCHES.map((name) => joinedFaults(examples.find((entry) => entry.name === name))))).flat());
+check("... and a study too small to judge is told so in words", (await Promise.all(Object.keys(TOO_SMALL).map((name) => smallFaults(examples.find((entry) => entry.name === name))))).flat());
+check("... and the values of other samples in bootstrapPLS are those of others, also with five samples", await keptFaults(examples.find(({ name }) => name === "bootstrapPLS")));
 check("... and modelContributions explains only what is above its limit", await explainedFaults(examples.find(({ name }) => name === "modelContributions")));
 const onModels = await total(modelFaults, instrument);
 check(`... with the models they say they take, and no other: ${onModels.runs} runs`, onModels.faults);
@@ -2950,6 +2977,10 @@ const KINDLY = {
   "one class svm outliers": "OneClassSVM outliers",
   "autoencoder model": "Autoencoder decomposition",
   "regression with random forest": "RandomForest regression",
+  "gaussian process": "GaussianProcess regression",
+  "neural network": "CNN1D regression",
+  "neural network regression": "CNN1D regression",
+  "neural network classification": "CNN1D classification",
 };
 const kindFaults = (list, search = searchOf(list)) =>
   Object.entries(KINDLY).flatMap(([typed, wanted]) => {
@@ -2962,6 +2993,10 @@ check(`... also as these methods are usually called, for ${Object.keys(KINDLY).l
 const hereFaults = (search) =>
   Object.entries({ "cls regression": "CLS", "cls model": "CLS", "pca decomposition": "PCA" }).flatMap(([typed, wanted]) => ((all) => (!all.elsewhere && (all.found[0] ?? all.close[0])?.n === wanted ? [] : [`"${typed}": elsewhere ${all.elsewhere}, first ${(all.found[0] ?? all.close[0])?.n}, not ${wanted}`]))(search(typed)));
 check("... but not before a method that is here and called so", hereFaults(searchOf(JSON.parse(now.list))));
+/** Where a method that is here answers too, it stands first, and the same kind of method in PATworks is named after it. */
+const besideFaults = (search) =>
+  ["svm regression", "support vector regression"].flatMap((typed) => (({ found, more }) => (found[0]?.n === "LSSVM" && more[0]?.n === "SVR" ? [] : [`"${typed}": ${found[0]?.n} and ${more[0]?.n} first, not LSSVM and SVR`]))(search(typed)));
+check("... and beside a method that is here the one that only PATworks has", besideFaults(searchOf(JSON.parse(now.list))));
 check("... but not to words that stand only in a note about it", ((all) => (all.more.length && all.close.length && !all.elsewhere ? [] : [`"random seed" gives ${JSON.stringify(all.more.map(({ n }) => n))}, elsewhere ${all.elsewhere}`]))(searchOf(JSON.parse(now.list))("random seed")));
 /** The search as it was: every word or nothing. */
 const everyWord = (list) => ((search) => (typed) => ({ ...search(typed), close: [] }))(searchOf(list));
@@ -3082,8 +3117,10 @@ const planted = {
   ...Object.fromEntries(["screenPLS", "plsdaPathSearch", "screenPLSDA"].map((name) => [`joined folds without a word, and the numbers of the folds on screen (${name})`, async () => joinedFaults(await entryFrom(name, "new Set(foldIds).size;", "5;"))])),
   "a class that only the joined folds leave out, without a word": async () => joinedFaults(await entryFrom("plsdaPathSearch", "if (unknown.length)", "if (false)")),
   "a screen that two samples of a class are too few for, in the engine's words": async () => joinedFaults(await entryFrom("screenPLSDA", "!lacking.length && few.length", "false")),
-  "batches of a class that meet in one fold of the rest, counted as two": async () => joinedFaults(await entryFrom("screenPLSDA", "(whole ? five(cal.take(rest)).foldIds : rest)", "rest.map((i) => (whole ? cal.groups : cal.ids)[i])")),
-  "three batches of a class put into one fold of the rest": async () => joinedFaults(await entryFrom("screenPLSDA", "[...new Set(classes)].flatMap((kind) => [...new Set(groups)].filter((name) => classes[groups.indexOf(name)] === kind))", "[...new Set(groups)]")),
+  "three batches of a class put into one fold of the rest": async () => joinedFaults(await entryFrom("screenPLSDA", /const held = .*/, "const held = [[...new Set(groups)]];")),
+  "a study too small to judge, in the engine's words (nestedValidate)": async () => smallFaults(await entryFrom("nestedValidate", ', "CV_FAILED"]', "]")),
+  "the same in detectionPerformance": async () => smallFaults(await entryFrom("detectionPerformance", "both(cohort) ? await", "cohort.length ? await")),
+  "five samples that keep their own values": async () => keptFaults(await entryFrom("bootstrapPLS", "whole || units.length < 10 ?", "whole ?")),
   "three samples asked for that are there, without a word of the joined folds": async () => joinedFaults(await entryFrom("screenPLSDA", ", in different folds also once many folds are joined to 5", "")),
   "a hundred folds judged one by one (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "count > 5 ? {", "false ? {")),
   "joined folds without a word (nestedValidate)": async () => joinedFaults(await entryFrom("nestedValidate", "if (count > 5) print", "if (false) print")),
@@ -3107,12 +3144,12 @@ const planted = {
   "a useless score said to find none within the limit": async () => (await studyFaults(await entryFrom("detectionPerformance", 'maxFalsePositiveRate ? "no threshold with so few finds one" :', 'true ? "no threshold with so few finds one" :'))).faults,
   "one page saved under two names": async () => (await studyFaults(await entryFrom("writeValidationReport", 'const parts = written["files"];', 'const parts = { "report.html": written.html, ...written["files"] };'))).faults,
   ...Object.fromEntries(["pairedModelComparison", "bootstrapPCA", "bootstrapPLS", "writeValidationReport", "kernelTwoSampleTest", "SplitConformalRegressor"].map((name) => [`no word that the folds divide batches in ${name}`, async () => onBatches(name, /\n *if \(!whole && new Set\(cal\.groups\)\.size > 1\) print\(.*/, "")])),
-  "the same in detectionPerformance": async () => onBatches("detectionPerformance", "!byBatch && new Set(cal.groups).size > 1", "whole && !byBatch"),
+  "no word of samples taken one by one in detectionPerformance": async () => onBatches("detectionPerformance", "!byBatch && new Set(cal.groups).size > 1", "whole && !byBatch"),
   "a shift of two channels where they lie wide apart": async () => (await studyFaults(await entryFrom("challengeModel", "(2 * Math.min(...ends)) / 3", "2 * Math.abs(cal.axis[1] - cal.axis[0])"))).faults.filter((fault) => fault.includes("wavenumbers")),
   "a size written as 2e+2": async () => (await studyFaults(await entryFrom("challengeModel", "+worst.severity.toPrecision(3)", "worst.severity.toPrecision(2)"))).faults.filter((fault) => fault.includes("does not print")),
   ...Object.fromEntries(["detectionPerformance", "pairedClassifierComparison"].map((name) => [`more components than a training set of 2 samples (${name})`, async () => onBatches(name, ", cal.rows - largest - 1));", "));")])),
   "steps of a shift that are too wide": async () => (await studyFaults(await entryFrom("challengeModel", "-0.1, -0.05, -0.02, 0, 0.02, 0.05, 0.1,", "0,"))).faults.filter((fault) => /on beer:/.test(fault)),
-  "an option the function's refusal does not name, left out of the table": async () => (await building("imputedCrossValidate", /\| imputer \|.*\n/, "")).faults,
+  "an option that a function takes beside those it hands on, left out of the table": async () => (await building("imputedCrossValidate", /\| imputer \|.*\n/, "")).faults,
   "an entry without its advice": async () => (await building("MCR", /- Use it when: .*\n- Not when: .*\n/, "")).faults.filter((fault) => /MCR: "(?:Use it when|Not when)" is missing/.test(fault)),
   "an entry with a control on the page and without its advice": async () => (await building("PCA", /- Not when: .*\n/, "")).faults.filter((fault) => /PCA: "Not when" is missing/.test(fault)),
   "a new method with a title only": async () => (await building("MCR", /- Use it when: [^]*/, "- Also called: curve resolution\n- Needs: response\n")).faults.filter((fault) => /MCR: .*needs an example/.test(fault)),
