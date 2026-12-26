@@ -181,6 +181,7 @@ const NOT_SHOWN = {
   "replayReferenceRun.spectralWindow": "1 is the only value that is taken",
   "design.mixtureDegree": "needs factors that are parts of a mixture",
   "permutationTest.direction": "of an error only a low score is good: minimize is what auto finds, and maximize is refused",
+  "GaussianProcess.maxIterations": "a limit on the steps of a search, which ends sooner on a small study (tools/check_regression.mjs tries fewer)",
   "correctBias.maxIterations": "the weights settle in fewer than 50 rounds on a small study",
   "BiasCorrectedRegressor.maxIterations": "as for correctBias",
   "design.maxCandidates": "a limit on the size of a list, which no small study reaches",
@@ -211,7 +212,7 @@ const NOT_SHOWN = {
   "screenPLSDA.maxPipelines": "the same",
 };
 /** What else an option needs before it can be shown, beside its "only with". */
-const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 } };
+const SHOWN_WITH = { "design.numStarts": { numRuns: 14 }, "design.avoidDuplicates": { numRuns: 14 }, "ConsistencyRegressor.ganEpochs": { method: "teacher" }, "ConsistencyRegressor.seed": { method: "teacher" } };
 /** For such a script: the spectra at about 60 channels. */
 const FEWER = "const spectra = pw.preprocess(cal, [pw.selectFeatures({ features: Array.from(cal.axis, (_, j) => j).filter((j) => j % Math.ceil(cal.cols / 60) === 0) })]);";
 /** A script that shows a default where the example cannot, or takes long: it calls the function twice, and the options of the second call are refused with the default. */

@@ -574,7 +574,7 @@ console.log("\nWhat a fitted robust PLS gives, and what is refused\n");
     check(`robustComponents left out: ${taken} for ${numComponents} components of ${rows} samples`, details.robustComponentsFitted === taken, details.robustComponentsFitted);
   }
   written("Left out: 10, or numComponents + 1 if that is more, but at most as many as the data have and half the number of samples.", "docs/library/robust.md");
-  check("README.md names robustPls() where it says what the third module holds", /A third module, [^|]*?holds the families[^|]*?`pw\.robustPca\(\)`, `pw\.robustPls\(\)`[^|]*?\) and loads/.test(documents["README.md"]));
+  check("README.md has robustPls() among the families of the third module", /## The families from wave 12 on[^]*?robustPls\(/.test(documents["README.md"]));
   await say("one reference value for all", "FIT_FAILED patworks:robust:NoPredictiveCovariance", withY(cal, cal.y.map(() => 12)), { numComponents: 2 }, /./);
 }
 

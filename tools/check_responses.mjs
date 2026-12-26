@@ -377,6 +377,10 @@ const SPECTRA = {
   normalizationReport: ({ cal, test }) => pw.normalizationReport([pw.snv()], test, { fitOn: cal }),
   backgroundFit: async ({ cal, test }) => (await pw.fitStep(pw.backgroundFit({ background: test.take([0]) }), cal)).transform(cal),
   "epo (a dataset as the external spectra)": ({ cal, test }) => through(P(pw.epo({ xExternal: test, numComponents: 1 }), pw.plsda({ components: 1 })), { cal, test }),
+  bayesianCLS: ({ cal }) => pw.bayesianCLS(cal, pure, { numDraws: 100, numWarmup: 50, numChains: 1 }),
+  // (their references are given by themselves, one for each pair)
+  consistencyRegressor: async ({ cal, test }) => (await pw.consistencyRegressor().fitPaired(cal, cal, cal.ids.map((_, i) => i % 5))).predict(test),
+  pairedBarlowRegressor: async ({ cal, test }) => (await pw.pairedBarlowRegressor({ epochs: 5 }).fitPaired(cal, cal, cal.ids.map((_, i) => i % 5))).predict(test),
   // ---- spectra and samples
   selectSamples: ({ cal }) => pw.selectSamples(cal, { count: 5, steps: [pw.snv()] }),
   makeSplits: ({ cal }) => pw.makeSplits(cal, { method: "kfold", numFolds: 4 }),

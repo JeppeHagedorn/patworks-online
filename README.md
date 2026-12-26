@@ -4767,7 +4767,7 @@ steps, a regressor and a classifier) is registered in a copy of `web/` and
 runs in `fit`, `predict`, `crossValidate`, the searches, recipes and saved
 files, with its models refitted in every fold and freed after it.
 
-The third module is 663 kB of WebAssembly (251 kB gzipped) and 138 kB of bindings (written here by `tools/build.sh`).
+The third module is 935 kB of WebAssembly (344 kB gzipped) and 180 kB of bindings (written here by `tools/build.sh`).
 
 <!-- ---- envelope -->
 ### The predictor envelope
