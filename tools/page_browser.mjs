@@ -69,6 +69,16 @@ function withFont(family) {
   return { ...process.env, FONTCONFIG_FILE: join(folder, "fonts.conf") };
 }
 
+/**
+ * In the page: what is watched for its size changed again in the frame that told of it. WebKit reports that as an error of the
+ * page; Chromium only tells the page itself, so here it is thrown once more, for the checks that want no page to log an error.
+ */
+function asError() {
+  addEventListener("error", ({ message }) => {
+    if (message.startsWith("ResizeObserver loop")) setTimeout(() => { throw new Error(message); });
+  });
+}
+
 /** Start the browser asked for, with the font asked for; with --view=stages every page of the app opens in stages (page_stages.mjs). */
 export async function launchBrowser() {
   const playwright = createRequire(import.meta.url)("playwright");
@@ -91,6 +101,7 @@ export async function launchBrowser() {
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (...options) => {
     const context = await newContext(...options);
+    if (browserName !== "webkit") await context.addInitScript(asError);
     context.on("page", (page) => {
       const resize = page.setViewportSize.bind(page);
       page.setViewportSize = async (size) => {

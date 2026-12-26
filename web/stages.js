@@ -158,7 +158,11 @@ export function attachStages(host, late) {
   // The header is as high as its buttons need; what stands beside the page begins under it.
   new ResizeObserver(([{ target }]) => root.style.setProperty("--head", `${target.offsetHeight}px`)).observe(document.querySelector(".masthead"));
   // (Upright the list stays on top, and is higher where its stages take two rows: what the browser scrolls to stops under it.)
-  new ResizeObserver(() => root.style.setProperty("--list", `${nav.offsetHeight}px`)).observe(nav);
+  // Only then: on its side the list reaches from the header to the bar, and would change again in the frame that measured the header.
+  const [listSize, upright] = [new ResizeObserver(() => root.style.setProperty("--list", `${nav.offsetHeight}px`)), matchMedia("(max-width: 900px)")];
+  const measured = () => (upright.matches ? listSize.observe(nav) : listSize.disconnect());
+  upright.addEventListener("change", measured);
+  measured();
 
   // The way back to one page: the same address without a stage. (With a key held it is a link like others: a new tab.)
   const [toStages, toPage] = [$("view-stages"), $("view-page")];
