@@ -22,6 +22,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { familyChecks } from "./family_checks.mjs";
+import { sized } from "./module_size.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FAMILIES = ["envelope", "robust", "explain", "impute", "svm", "projection", "maps", "multiway", "imaging", "trees", "regression"];
@@ -125,6 +126,13 @@ console.log("\nThe seeded places\n");
   const merged = [...conflict(["Summary: 5 ported (of 9)."], ["Summary: 6 ported (of 9)."]), "text", table[0], ...conflict(["| a |"], ["| b |"]), table[2], ...conflict(["| row | ported |"], ["| row | planned |"])];
   check("after_merge.mjs: conflict marks around what tools write in PORTING.md go, those around a person's lines stay",
     settled(merged.join("\n")) === ["Summary: 5 ported (of 9).", "text", ...table, ...merged.slice(-5)].join("\n") && settled(readFileSync(`${root}docs/PORTING.md`, "utf8")) === readFileSync(`${root}docs/PORTING.md`, "utf8"));
+  // Two families were built, so tools/build.sh wrote two sizes of the third module into README.md.
+  const readme = readFileSync(`${root}README.md`, "utf8");
+  const built = (family, module) => sized(readme, { module, gzipped: module / 2, bindings: 2e4 }).replace(`<!-- ---- ${family} -->\n`, `<!-- ---- ${family} -->\nThe section of ${family}\n`);
+  [built("robust", 4e5), readme, built("trees", 5e5)].forEach((text, k) => writeFileSync(three[k], text));
+  const both = spawnSync("git", ["merge-file", "-p", ...three], { encoding: "utf8", maxBuffer: 1 << 28 });
+  check("and those around the size of the third module in README.md, where two families give the only conflict",
+    both.status === 1 && settled(both.stdout) === built("robust", 4e5).replace("<!-- ---- trees -->\n", "<!-- ---- trees -->\nThe section of trees\n"), `${both.status} conflicts`);
 }
 
 await step("TrialCenter", pw.trialCenter, { data, settings: [{}], steps: () => [pw.standardScale()], before: pw.pls({ components: 2 }) });

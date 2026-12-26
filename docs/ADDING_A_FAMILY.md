@@ -34,7 +34,7 @@ Since wave 12 every new family has files of its own: its engine code is in the t
   They decide about leaks: say less than the truth and a fold is fitted on its own test rows.
 - `node tools/new_protocol.mjs web/<family>.js`: the offline list.
 - `tools/check_long_data.mjs`, only where a call in your file spreads a list among its arguments: what the list holds, as it must be short (`Math.max(...values)` overflows the stack in Safari from 65,536 values).
-- `.github/workflows/pages.yml`: the step that runs your check. `README.md`: one section, with evidence, differences from PATworks and the check. `docs/PORTING.md`: the row, then `node tools/check_porting.mjs --write`.
+- `.github/workflows/pages.yml`: the step that runs your check. `README.md`: one section, with evidence, differences from PATworks and the check. The size of the third module there is not yours to write: `tools/build.sh` does. `docs/PORTING.md`: the row, then `node tools/check_porting.mjs --write`.
 
 Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nestedValidate`, `permutationTest`, `recipe`, `openRecipe`, ensembles and `splitConformal` read these tables.
 
@@ -57,7 +57,7 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
 ## Build and check
 
     CARGO_BUILD_JOBS=2 cargo test -p patworks-core --test <family>
-    tools/build.sh                              # commit web/pkg with it; the start and extras modules must keep their size
+    tools/build.sh                              # commit web/pkg and README.md (its line with the third module's size) with it; the start and extras modules must keep their size
     node tools/check_<family>.mjs
     node tools/check_families.mjs               # the hooks and the marks
     node tools/check_contract.mjs               # two minutes; a new model or step changes no cell of its table (your check tries it)
@@ -68,4 +68,4 @@ Nothing else: `pipeline`, `fit`, `predict`, `crossValidate`, `gridSearch`, `nest
 
 ## After a merge
 
-`web/pkg`, the Library's two files, the golden table and the recorded offline lists are written by tools, so git keeps one side of them (`.gitattributes`). Settle what people wrote, then `node tools/after_merge.mjs` writes them anew.
+`web/pkg`, the Library's two files, the golden table and the recorded offline lists are written by tools, so git keeps one side of them (`.gitattributes`). The counts in `docs/PORTING.md` and the third module's size in `README.md` are written by tools too: two families give a conflict there, which is not yours to settle. Settle what people wrote, then `node tools/after_merge.mjs` writes all of them anew.
