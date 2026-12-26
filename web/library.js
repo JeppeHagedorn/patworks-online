@@ -45,6 +45,8 @@ function near(a, b) {
 
 /** What the kind of a method is called too: "random forest classifier", "autoencoder model". */
 const KINDS = { regression: "regressor model", classification: "classifier model", outliers: "model", decomposition: "model", multiway: "model" };
+/** Other names of methods that only PATworks has: they count as its name. */
+const ALSO = { SVR: "svm support vector machine", SVMDA: "support vector machine", OneClassSVM: "support vector machine", MLP: "neural network deep learning", CNN1D: "neural network deep learning" };
 const FEW = 3; // with fewer entries that have every word, those that have some of them are given too
 const CLOSEST = 12; // how many of these
 /**
@@ -62,7 +64,7 @@ export function searchOf({ e, rest }) {
   const entries = e.map((item) => ({ item, names: [item.n, item.j ?? "", item.t].map(spaced), parts: [[4, wordsOf(`${item.n.replaceAll("+", " ")} ${item.j ?? ""} ${item.t}`)], [2, wordsOf(item.q)], [1, wordsOf(item.p)]], phrases: [item.t, ...item.q.split(",")].map(spaced).join(" | ") }));
   const others = rest.map((item) => {
     const [name, kind, note] = [item.n, `${item.m} ${KINDS[item.m] ?? ""}`, (item.r ?? "").replace(/\S+\.(?:html|js)#\S+/g, "")].map(wordsOf);
-    return { item, names: [spaced(item.n)], kind, parts: [[4, name], [1, [...kind, ...note]]], phrases: "" };
+    return { item, names: [spaced(item.n)], kind, parts: [[4, [...name, ...wordsOf(ALSO[item.n] ?? "")]], [1, [...kind, ...note]]], phrases: "" };
   });
   const match = (words, word, loose) => {
     const start = stem(word);

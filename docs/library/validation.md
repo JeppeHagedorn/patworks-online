@@ -134,7 +134,7 @@ const units = [...new Set(unit)];
 let state = 1;
 const place = units.map(() => (state = (state * 48271) % 2147483647));
 const order = Array.from(units.keys()).sort((a, b) => place[a] - place[b]);
-const from = (k) => order[whole ? (order.indexOf(k) + 1) % order.length : k]; // a few batches in a random circle, each with the values of the next, so that none keeps its own
+const from = (k) => order[whole || units.length < 10 ? (order.indexOf(k) + 1) % order.length : k]; // a few samples or batches in a random circle, each with the values of the next, so that none keeps its own
 const lists = units.map((_, k) => Array.from(some.y).filter((_, i) => unit[i] === units[from(k)]));
 const next = (list) => list[list.push(list.shift()) - 1]; // its values in turn
 const dealt = new pw.Dataset({ ...some, y: Float64Array.from(unit, (name) => next(lists[units.indexOf(name)])) });
@@ -254,8 +254,8 @@ const model = ({ preprocessing, components }) => pw.pipeline(...steps[preprocess
 const grid = { preprocessing: Object.keys(steps), components: Array.from({ length: Math.min(8, some.cols - 1) }, (_, k) => k + 1) };
 const search = (rows, design) => pw.gridSearch(model, grid, rows, design);
 const rows = whole ? some : new pw.Dataset({ ...some, groups: null, groupName: null }); // samples one by one unless batches are kept whole
-const few = (error) => (["NESTED_INNER_SAMPLES", "NO_SUCCESSFUL_CANDIDATES"].includes(error.code) ? null : Promise.reject(error));
-const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), rows, folds);
+const few = (error) => (["NESTED_INNER_SAMPLES", "NO_SUCCESSFUL_CANDIDATES", "CV_FAILED"].includes(error.code) ? null : Promise.reject(error));
+const foldIds = (await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), rows, folds).catch(few))?.foldIds ?? [];
 const count = new Set(foldIds).size;
 if (count > 5) print(`the ${count} folds on screen are joined to 5, for speed: both errors belong to these`);
 const outer = count > 5 ? { foldIds: foldIds.map((fold) => fold % 5) } : folds;
@@ -603,7 +603,7 @@ const both = (cohort) => ["calibration", "others"].every((part) => [true, false]
 const byBatch = whole && both(chooses(cal.groups)); // whole batches when they are kept whole
 const cohort = chooses(byBatch ? cal.groups : cal.ids);
 const yesNo = new pw.Dataset({ ...cal, y: Float64Array.from(isPositive, Number), classes: null, className: null });
-const { foldIds } = await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), yesNo, folds);
+const { foldIds } = both(cohort) ? await pw.crossValidate(pw.pipeline(pw.pls({ components: 1 })), yesNo, folds) : { foldIds: [] };
 const lone = [true, false].filter((kind) => new Set(foldIds.filter((_, i) => isPositive[i] === kind)).size < 2); // a kind that lies whole in one fold
 const lacking = [...new Set(cal.classes.filter((_, i) => lone.includes(isPositive[i])))];
 if (!both(cohort)) print(`too few: ${isPositive.filter(Boolean).length} of the first class and ${isPositive.filter((is) => !is).length} of the others; each half needs some of both`);

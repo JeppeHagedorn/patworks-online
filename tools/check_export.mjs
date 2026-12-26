@@ -781,6 +781,16 @@ check("web/model-export.js is not among the files that patworks.js starts with",
   const spectra = (its) => its.cal.X.fill(1);
   check("spectra of the fit changed after the first call do not reach it", (await held(model, spectra)).said[0] === wanted);
   check("... nor a bundle", (await held(bundle, spectra)).said[0] === bundled);
+  // A model without a step reads the spectra themselves; a bundle predicts its probes before it reads them.
+  const bare = async (after) => {
+    const rows = cal.take(cal.ids.map((_, i) => i));
+    const own = await fresh.pipeline(fresh.pls({ components: 3 })).fit(rows);
+    const promise = text(fresh.exportBundle(own, probes));
+    after(rows);
+    return promise;
+  };
+  const untouched = await bare(() => {});
+  check("... nor a later bundle of a model without a step", untouched.includes("def predict(") && (await bare(({ X }) => X.fill(1))) === untouched);
   check("probes changed after the first call do not reach it", (await held(bundle, (its) => its.probes.X.fill(1))).said[0] === bundled);
   check("spectra changed before it are refused", /^NOT_CALIBRATION: The spectra this pipeline was fitted on were changed after the fit/.test((await held((its) => (spectra(its), model(its)), () => {})).said[0]));
   const { its, said } = await held((its) => [model(its), model(its)], (its) => its.fitted.dispose());

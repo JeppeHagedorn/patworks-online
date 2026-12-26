@@ -336,8 +336,6 @@ export function namesIn(message) {
 export const camel = (name) => name[0].toLowerCase() + name.slice(1);
 /** The same for a function that lists its own names: a matrix keeps its capital there (F, P0). */
 const written = (name) => (/^[A-Z]\d*$/.test(name) ? name : camel(name));
-/** Options that a function takes for itself and hands the rest on, so that the refusal of an unknown one, which comes from there, does not name them. Each is asked for all the same: the function must refuse a wrong value by its name. */
-const UNNAMED = { imputedCrossValidate: ["imputer"] };
 /** Taken so that a script of PATworks runs, and without a meaning here: a page has one worker; `xAxis` is another word for `axis`. */
 export const IGNORED = ["nJobs", "xAxis"];
 
@@ -468,11 +466,6 @@ export async function exampleOptions(pw, code, given, name) {
   const refused = await ask({ __x: 1 });
   const names = namesIn(refused ?? "");
   if (!names) throw new Error(`pw.${name}() does not refuse an unknown option by naming those it takes${refused ? `: ${refused}` : ""}`);
-  for (const option of UNNAMED[name] ?? []) {
-    if (names.includes(option)) throw new Error(`pw.${name}() names its option ${option} now; take it out of UNNAMED (tools/library_engine.mjs)`);
-    if (!/must be/.test((await ask({ [option]: "__x" })) ?? "")) throw new Error(`pw.${name}() takes no option ${option}, which UNNAMED (tools/library_engine.mjs) says it does`);
-    names.push(option);
-  }
   const { calls } = await runWith(pw, code, given, name, BARE);
   const printed = plain(calls[0]?.result?.options) ? calls[0].result.options : {};
   const facts = [];

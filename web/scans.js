@@ -349,7 +349,7 @@ export function functions({ Dataset, PatworksError, callback, hampel, labelsOf, 
       );
     }
     if (unfitted.length) {
-      warnings.push(`${unfitted.length === 1 ? "Group" : "Groups"} ${someOf(unfitted)}: the offset between the scans could not be told from their scale (too little structure above the noise), so the line goes through zero.`);
+      warnings.push(`${unfitted.length === 1 ? "Group" : "Groups"} ${someOf(unfitted)}: the offset between the scans could not be told from their scale (too little structure above the noise), so the line goes through zero. If they differ by an offset all the same, or the background changed between them, a strong narrow band can be taken for a cosmic ray: look at the events there.`);
     }
     if (noisy.length) {
       const middle = noisy.sort((a, b) => a - b)[noisy.length >> 1];
