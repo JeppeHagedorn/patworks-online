@@ -100,6 +100,11 @@ console.log("\nThe seeded places\n");
   const bindings = readFileSync(`${root}crates/patworks-wasm/src/more/mod.rs`, "utf8");
   check("crates/patworks-wasm/src/more/mod.rs too", FAMILIES.every((f) => bindings.includes(`// ---- ${f}: `)));
 
+  // (The mode a file has in git. A copy without git has none to look at.)
+  const listed = spawnSync("git", ["-C", root, "ls-files", "-s"], { encoding: "utf8", maxBuffer: 1 << 28 }).stdout ?? "";
+  const programs = listed.split("\n").flatMap((line) => (line.startsWith("100755") ? [line.split("\t")[1]] : []));
+  check("of the files in git only tools/build.sh is marked as a program", !listed || programs.join() === "tools/build.sh", programs.join(", "));
+
   // Every family writes two lines under its marks, from one start, and their branches are merged one after another.
   const isMark = (line, f) => new RegExp(`^\\s*(//|#|<!--) ---- ${f}(:| -->|$)`).test(line);
   const three = ["ours", "base", "theirs"].map((name) => `${folder}/merge-${name}`);
