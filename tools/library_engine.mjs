@@ -125,9 +125,9 @@ export const NO_OPTIONS = {
 export async function run(pw, code, given) {
   const done = { error: null, text: "", tables: [], plots: [], figures: [], saved: [], ms: 0 };
   const lines = [];
-  // As in script-worker.js: plot(figure), or a list of figures, and plot.line and plot.scatter.
-  const plot = (figures) => {
-    for (const figure of [figures].flat()) {
+  // As in script-worker.js: plot(figure, ...), or a list of figures, and plot.line and plot.scatter.
+  const plot = (...given) => {
+    for (const figure of given.length ? given.flat() : [undefined]) {
       if (!figure?.figure) throw new TypeError("plot() takes a figure of pw.plots: plot(await pw.plots.spectra(cal)).");
       done.figures.push(figure);
     }

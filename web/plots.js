@@ -257,13 +257,13 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
   const spectraHave = (count) => (count === 1 ? "1 spectrum has" : `${count} spectra have`);
   const lineOf = (colours) => (group) => ({ colour: colours.get(group), shape: "line" });
 
-  /** The mean and the standard deviation (n - 1; 0 for a single row) of some rows, column by column. A gap in one of them is a gap in both. */
+  /** The mean and the standard deviation (n - 1; 0 for a single row, NaN for none) of some rows, column by column. A gap in one of them is a gap in both. */
   function meanAndSD(X, cols, rows) {
     const [mean, sd] = [new Float64Array(cols), new Float64Array(cols)];
     for (const i of rows) for (let j = 0; j < cols; j++) mean[j] += X[i * cols + j];
     for (let j = 0; j < cols; j++) mean[j] /= rows.length;
     for (const i of rows) for (let j = 0; j < cols; j++) sd[j] += (X[i * cols + j] - mean[j]) ** 2;
-    for (let j = 0; j < cols; j++) sd[j] = rows.length > 1 ? Math.sqrt(sd[j] / (rows.length - 1)) : 0;
+    for (let j = 0; j < cols; j++) sd[j] = rows.length > 1 ? Math.sqrt(sd[j] / (rows.length - 1)) : rows.length ? 0 : NaN;
     return { mean, sd };
   }
 
@@ -320,6 +320,8 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const gaps = Array.from({ length: rows }, (_, i) => X.subarray(i * cols, (i + 1) * cols).reduce((sum, value) => sum + !Number.isFinite(value), 0));
     const broken = gaps.filter((count) => count > 0).length;
     const empty = gaps.filter((count) => count === cols).length;
+    // A spectrum without any value has no part in a mean, which would have none either.
+    const withValues = (list) => list.filter((i) => gaps[i] < cols);
     const rowsOf = new Map(colour.groups.map((group) => [group, []]));
     if (colour.kind === "categorical") colour.values.forEach((group, i) => rowsOf.get(group).push(i));
     // So many lines, whatever is asked for, that the figure stays within what one may hold; five more are for a mean, its band and the edges of that.
@@ -328,10 +330,11 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     let scale;
     let drawn = rows;
     let banded = [];
+    let averaged = false;
     if (summary === "mean") {
       const groups = colour.kind === "categorical" ? colour.groups : ["All"];
       const colours = coloursOf(groups);
-      const of = groups.map((group) => rowsOf.get(group) ?? ids.map((_, i) => i));
+      const of = groups.map((group) => withValues(rowsOf.get(group) ?? ids.map((_, i) => i)));
       const [means, sds] = [new Float64Array(groups.length * cols), new Float64Array(groups.length * cols)];
       of.forEach((list, k) => {
         const { mean, sd } = meanAndSD(X, cols, list);
@@ -352,7 +355,8 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       drawn = shownGroups.length;
       if (drawn < groups.length) notes.push(`The means of ${drawn} of ${groups.length} groups are drawn; the tables have all.`);
       else if ([...colours.values()].filter((value) => value === "muted").length) notes.push("The groups in grey are drawn without their standard deviation; the tables have it.");
-      if (broken) notes.push(`${spectraHave(broken)} gaps; where one has, the mean of its group has one too.`);
+      if (broken > empty) notes.push(`${spectraHave(broken - empty)} gaps; where one has, the mean of its group has one too.`);
+      if (empty) notes.push(`${spectraHave(empty)} no value at all, and no part in the mean.`);
     } else {
       const colours = coloursOf(colour.groups);
       const chosen = spread(colour.kind === "categorical" ? [...rowsOf.values()] : [ids.map((_, i) => i)], room);
@@ -372,26 +376,29 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       marks.push(lines(y, drawn, more));
       tables = [];
       if (drawn < rows) {
-        const { mean, sd } = meanAndSD(X, cols, ids.map((_, i) => i));
+        const n = rows - empty;
+        const { mean, sd } = meanAndSD(X, cols, withValues(ids.map((_, i) => i)));
+        averaged = mean.some(Number.isFinite);
         const [low, high] = [mean.map((value, j) => value - sd[j]), mean.map((value, j) => value + sd[j])];
         const edges = new Float64Array(2 * cols);
         edges.set(low);
         edges.set(high, cols);
         // (So many lines hide the band behind them: its edges are over them.)
-        if (mean.some(Number.isFinite)) {
-          marks.push({ mark: "band", x: axis, low, high, colour: "ink" }, lines(edges, 2, { colour: "ink", thin: true, quiet: true }), lines(mean, 1, { colour: "ink", names: [`Mean of all ${rows}`], quiet: true }));
-          legend.push({ label: `Mean of all ${rows}`, colour: "ink", shape: "line" }, { label: "± 1 SD of all", colour: "ink", shape: "band" });
+        if (averaged) {
+          const name = empty ? `Mean of ${n}` : `Mean of all ${n}`;
+          marks.push({ mark: "band", x: axis, low, high, colour: "ink" }, lines(edges, 2, { colour: "ink", thin: true, quiet: true }), lines(mean, 1, { colour: "ink", names: [name], quiet: true }));
+          legend.push({ label: name, colour: "ink", shape: "line" }, { label: empty ? `± 1 SD of ${n}` : "± 1 SD of all", colour: "ink", shape: "band" });
         }
         const both = new Float64Array(2 * cols);
         both.set(mean);
         both.set(sd, cols);
-        tables.push({ name: "Mean and SD", columns: [{ name: "Of all", values: ["Mean", "SD"] }, { name: "N", values: [rows, rows] }], matrix: { columns: axis, values: both } });
+        tables.push({ name: "Mean and SD", columns: [{ name: "Of all", values: ["Mean", "SD"] }, { name: "N", values: [n, n] }], matrix: { columns: axis, values: both } });
         own.push(`${drawn} of ${rows} drawn`);
         notes.push(`${drawn} of ${rows} spectra are drawn, evenly spread${colour.kind === "categorical" && colour.groups.length > 1 ? " over each group" : ""}; the table has all.${drawn === maxLines && maxLines < LINES.most ? ` maxLines draws up to ${LINES.most}.` : ""}`);
       }
       if (broken > empty) notes.push(`${spectraHave(broken - empty)} gaps, where ${broken - empty === 1 ? "its line breaks" : "their lines break"}.`);
-      if (empty) notes.push(`${spectraHave(empty)} no value at all, and no line.`);
-      if (broken && drawn < rows) notes.push("Where one has a gap, the mean of all has one too.");
+      if (empty) notes.push(`${spectraHave(empty)} no value at all, and no line${drawn < rows ? " or part in the mean" : ""}.`);
+      if (broken > empty && drawn < rows) notes.push(averaged ? "Where one has a gap, the mean of all has one too." : "One or another has a gap at every place of the axis, so there is no mean of all.");
       tables.unshift({ name: "Spectra", columns: [{ name: "Sample", values: ids }, ...colourColumns(colour), ...(drawn < rows ? [{ name: "Drawn", values: ids.map((_, i) => picked.has(i)), quiet: true }] : [])], matrix: { columns: axis, values: X } });
     }
     if (colour.kind === "continuous" && summary === "mean") notes.push("These values are no groups, so all spectra are in one mean.");
@@ -401,7 +408,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const extent = rangeOf(...marks.flatMap(({ mark, y, low, high }) => (mark === "lines" ? [y] : mark === "band" ? [low, high] : [])));
     const told = rangeOf(marks.find(({ mark }) => mark === "lines").y); // (of what is drawn, not of the mean and its band beside it)
     const count = `${rows} ${rows === 1 ? "spectrum" : "spectra"}`;
-    const what = summary === "mean" ? `The mean of ${drawn > 1 ? `${drawn} groups of ` : rows > 1 ? "all " : ""}${count}${banded.length ? ", with ± 1 standard deviation," : ""}` : `${drawn < rows ? `${drawn} of ` : ""}${count}`;
+    const what = summary === "mean" ? `The mean of ${drawn > 1 ? `${drawn} groups of ` : empty ? `${rows - empty} of ` : rows > 1 ? "all " : ""}${count}${banded.length ? ", with ± 1 standard deviation," : ""}` : `${drawn < rows ? `${drawn} of ` : ""}${count}`;
     const by = summary === "mean" && drawn === 1 ? "" : colouredBy(colour);
     return {
       figure: FORM,
@@ -535,6 +542,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const all = ids.map((_, i) => i);
     const info = { components: shownOnes, numSamples: rows };
     let outside = null;
+    let ofAll = false; // (an ellipse of all samples, not of a group)
     const curves = [];
     if (ellipse === true) {
       const n = calibration.length / cols;
@@ -550,11 +558,11 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       const large = groups.filter((group) => (rowsOf.get(group) ?? all).length >= 3);
       if (!large.length) throw refuse("TOO_FEW_ROWS", `An ellipse needs at least three samples, and ${groups.length > 1 ? "no group has so many" : `there ${rows === 1 ? "is" : "are"} ${rows}`}; ellipse: false leaves it out.`, "patworks:plotting:InvalidEllipse");
       info.confidence = confidence;
-      const every = groups[0] === "All" && !rowsOf.has("All");
+      ofAll = groups[0] === "All" && !rowsOf.has("All");
       // Several groups share a colour from the fourth on: each ellipse has the name of its group beside it, and a tap says whose it is.
       info.ellipses = large.map((group, k) => {
         const { curve, ...found } = dataEllipse(x, y, rowsOf.get(group) ?? all, confidence);
-        curves.push({ ...curve, colour: every ? "limit" : styles.get(group).colour, names: [`Ellipse of ${every ? "the samples" : group}`], table: 1, rows: [k], ...(large.length > 1 && { labels: [group] }) });
+        curves.push({ ...curve, colour: ofAll ? "limit" : styles.get(group).colour, names: [`Ellipse of ${ofAll ? "the samples" : group}`], table: 1, rows: [k], ...(large.length > 1 && { labels: [group] }) });
         return { group, ...found };
       });
       const small = groups.filter((group) => !large.includes(group));
@@ -571,7 +579,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
       beyond.sort((i, j) => far(j) - far(i));
     }
     const named = new Set(beyond.slice(0, POINTS.named));
-    if (beyond.length > named.size) notes.push(`The names of the ${named.size} farthest of the ${beyond.length} samples outside are written; the table has all.`);
+    if (beyond.length > named.size) notes.push(`The names of the ${named.size} farthest of the ${beyond.length} samples outside are written, as far as there is room; the table has all.`);
 
     // Those with a name are drawn, whatever is left out.
     const others = (colour.kind === "categorical" ? [...rowsOf.values()] : [all]).map((list) => list.filter((i) => !named.has(i)));
@@ -592,7 +600,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     if (named.size) points.labels = chosen.map((i) => (named.has(i) ? ids[i] : ""));
     marks.push(points);
     if (ellipse === true) legend.push({ label: `${percent(confidence)} T² limit`, colour: "limit", shape: "dash" });
-    if (ellipse === "group") legend.push({ label: `${percent(confidence)} ellipse of ${info.ellipses.length > 1 ? "each group" : "the samples"}`, colour: "limit", shape: "dash" });
+    if (ellipse === "group") legend.push({ label: `${percent(confidence)} ellipse of ${info.ellipses.length > 1 ? "each group" : ofAll ? "the samples" : info.ellipses[0].group}`, colour: "limit", shape: "dash" });
     if (chosen.length < rows) notes.push(`${chosen.length} of ${rows} samples are drawn, evenly spread; the table has all.`);
     if (colour.missing?.every(Boolean)) notes.push("No sample has a value to colour it by.");
 
@@ -676,7 +684,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     if (isPredictions(given.pooledPredictions) && isList(testCounts)) {
       // Splits that do not test each sample just once: those tested once have a prediction, one that was tested again has several.
       const again = testCounts.filter((count) => count > 1).length;
-      if (again) throw refuse("INVALID_OPTION", `This cross-validation tested ${again === 1 ? "1 sample" : `${again} samples`} more than once, and has no one prediction for ${again === 1 ? "it" : "each"}: give ${name} one of its splits, as in cv.splitPredictions[0] with cal.take(cv.splits[0].testIndices), or a cross-validation with { folds }.`, "patworks:plot:Prediction");
+      if (again) throw refuse("INVALID_OPTION", `This cross-validation tested ${again === 1 ? "1 sample" : `${again} samples`} more than once, and has no one prediction for ${again === 1 ? "it" : "each"}: give ${name} one of its splits by the name of what it is, as in { "cross-validation": cv.splitPredictions[0] } with cal.take(cv.splits[0].testIndices), or a cross-validation with { folds }.`, "patworks:plot:Prediction");
       return { by: given.pooledPredictions, validated };
     }
     if (isList(given.rows) && given.rmse !== undefined) throw refuse("INVALID_OPTION", `${name} got the errors that evaluate() gives: give it the model, or what its predict() gives.`, "patworks:plot:Prediction");
@@ -715,7 +723,7 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const place = new Map(source.ids.map((id, i) => [id, i]));
     if (place.size < source.ids.length) throw refuse("INVALID_OPTION", `An id occurs twice among the predictions given to ${name}, and cannot say which sample each belongs to: give them as a list, in the order of the samples.`, "patworks:plot:Prediction");
     const without = ids.filter((id) => !place.has(id));
-    if (without.length === rows || (without.length && !partly)) throw refuse("SHAPE_MISMATCH", `There ${without.length === 1 ? "is no prediction" : "are no predictions"} for ${someOf(without)}: got ${source.ids.length} predictions for ${rows} samples. Give the samples that have one, as in cal.take(rows), or a list with null for the others.`, "patworks:plot:Prediction");
+    if (without.length === rows || (without.length && !partly)) throw refuse("SHAPE_MISMATCH", `There ${without.length === 1 ? "is no prediction" : "are no predictions"} for ${someOf(without)}: got ${source.ids.length} predictions for ${rows} samples. Give the samples that have one, as in cal.take(rows), or a list with null for the others; predictions of samples that were left out by that name, as in { "cross-validation": predictions }.`, "patworks:plot:Prediction");
     return { values: Float64Array.from(ids, (id) => source.values[place.get(id)] ?? NaN), warnings: source.warnings };
   }
 
@@ -745,23 +753,30 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
     const isModel = typeof model?.predict === "function" || typeof model?.fit === "function";
     const result = resultOf(name, model);
     let sources;
+    let byName = false;
     if (result) sources = [{ ...result, set: "cross-validation" }];
     else if (!isModel && isPlain(model) && !isPredictions(model)) {
       sources = [];
+      byName = true;
       for (const [set, by] of Object.entries(model)) sources.push({ ...(await inSet(set, () => resultOf(name, by) ?? { by })), set });
       if (!sources.length) throw refuse("INVALID_OPTION", `${name} got no model: { calibration: fitted, "cross-validation": cv } names each.`, "patworks:plot:Prediction");
     } else sources = [{ by: model, set: null }];
+    if (datasets.length > 1 && byName) throw refuse("INVALID_OPTION", `Sets that are given by name are compared on one dataset, and ${name} got two: give one of them, or one fitted model without a name for both.`, "patworks:plot:NoModel");
     if (datasets.length > 1 && !isModel) throw refuse("INVALID_OPTION", `Predictions that were made before are those of one dataset: ${name} cannot show those of ${datasets[1].name ? `a second one, ${datasets[1].name},` : "a second one"} without a model.`, "patworks:plot:NoModel");
 
     const notes = [];
     const sets = [];
     const narrowed = new Set();
+    const weighted = []; // the RMSE that a cross-validation has of its own
+    const lacking = []; // the sets without a prediction for samples that another set may show
     let leftOut = 0;
     for (const d of datasets) {
       const { y, ids, roles, rows } = d;
       const known = Array.from(y, Number.isFinite);
       if (!known.includes(true)) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no reference values to compare predictions with.`, "patworks:plot:NoReference");
       const there = [...new Set(roles)].sort((a, b) => rankOf(a) - rankOf(b));
+      const drawn = new Set();
+      const absent = [];
       for (const { by, set, validated } of sources) {
         const find = () => predictionsOf(name, by, d, Boolean(validated));
         const { values, warnings = [] } = await (sources.length > 1 ? inSet(set, find) : find());
@@ -778,24 +793,39 @@ export function functions({ Dataset, PatworksError, formatG, onlyOptions, predic
         let found = 0;
         for (const { of, ...part } of parts) {
           const all = Array.from({ length: rows }, (_, i) => i).filter((i) => of.includes(roles[i]));
-          const kept = all.filter((i) => known[i] && Number.isFinite(values[i]));
+          const has = (i) => known[i] && Number.isFinite(values[i]);
+          const kept = all.filter(has);
           if (kept.length) {
             sets.push({ ...part, error: errorName(part.role), dataset: d, rows: kept, ids: kept.map((i) => ids[i]), reference: Float64Array.from(kept, (i) => y[i]), predictions: Float64Array.from(kept, (i) => values[i]) });
-            leftOut += all.length - kept.length;
-          } else if (parts.length > 1) notes.push(`The ${all.length} ${part.role} samples have no reference values or no predictions, and are not shown.`);
+            for (const i of kept) drawn.add(i);
+          }
+          if (kept.length < all.length) absent.push({ set: kept.length ? sets.at(-1) : part, role: part.role, whole: !kept.length, rows: all.filter((i) => !has(i)) });
           found += kept.length;
         }
         if (validated && found === values.filter(Number.isFinite).length) {
           // (Its own RMSE may count the samples by their weights.)
           const { predictions: p, reference } = sets.at(-1);
           const rmse = Math.sqrt(p.reduce((sum, value, i) => sum + (value - reference[i]) ** 2, 0) / found);
-          if (Math.abs(validated.rmse - rmse) > 1e-9 * rmse) notes.push(`The cross-validation itself gives an RMSE of ${numberText(validated.rmse, d.responseUnit)}, with its weights or for other reference values; here every sample counts once.`);
+          if (Math.abs(validated.rmse - rmse) > 1e-9 * rmse) weighted.push({ set, text: numberText(validated.rmse, d.responseUnit) });
         }
         if (!found) throw refuse("MISSING_RESPONSES", `${d.name || "The dataset"} has no sample with both a reference value and a prediction.`, "patworks:plot:NoReference");
       }
+      // Each sample that no set shows counts once; what one set shows and another has no prediction for is said of that set.
+      const missing = new Set();
+      for (const { set, role, whole, rows: without } of absent) {
+        const nowhere = without.filter((i) => !drawn.has(i));
+        const elsewhere = without.length - nowhere.length;
+        if (elsewhere) lacking.push({ set, count: elsewhere });
+        const text = `The ${nowhere.length} ${role} samples have no reference values or no predictions, and are not shown.`;
+        if (!whole) for (const i of nowhere) missing.add(i);
+        else if (nowhere.length && !notes.includes(text)) notes.push(text);
+      }
+      leftOut += missing.size;
     }
+    if (weighted.length) notes.push(`${weighted.length > 1 ? "The cross-validations themselves give" : "The cross-validation itself gives"} an RMSE of ${weighted.length > 1 ? someOf(weighted.map(({ set, text }) => `${text} (${set})`)) : weighted[0].text}, with ${weighted.length > 1 ? "their" : "its"} weights or for other reference values; here every sample counts once.`);
     if (narrowed.size) notes.push(`The ${narrowed.size > 1 ? "sets" : "set"} ${someOf([...narrowed])} ${narrowed.size > 1 ? "have the samples of their names" : "has the samples of its name"} alone.`);
     if (leftOut) notes.push(`${leftOut === 1 ? "1 sample" : `${leftOut} samples`} without a reference value or a prediction ${leftOut === 1 ? "is" : "are"} left out.`);
+    for (const { set, count } of lacking) notes.push(`The set ${set.set} has no prediction for ${count} of the samples shown.`);
     const errors = sets.map(({ error }) => error);
     // Two sets of one name: all are numbered, or no one could tell them apart.
     if (new Set(sets.map(({ set }) => set)).size < sets.length) sets.forEach((s, k) => (s.set = `${s.set} (${k + 1})`));

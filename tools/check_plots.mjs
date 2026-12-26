@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { LIMITS, THEMES, csvCell, csvOf, faultOf, words } from "../web/figure.js";
 import { LIMITS as KEPT } from "../web/plots.js";
 import { familyChecks, loadEngine } from "./family_checks.mjs";
+import { run } from "./library_engine.mjs";
 import { atStart, laterParts, saidBy, without } from "./later_parts.mjs";
 
 const root = new URL("..", import.meta.url);
@@ -348,6 +349,17 @@ console.log("\nplots.spectra(): colours\n");
   const scaler = await pw.fitSteps([pw.poissonScale()], said);
   const kept = { "as read": said, "some channels": pw.preprocess(said, [pw.selectFeatures({ features: [1, 2, 5] })]), "a window": said.window(110, 150), "gaps filled": await fitted(pw.fittedImputerStep(), gappy), "no steps": pw.preprocess(said, []), "taken back": await centre.inverseTransform(await centre.transform(said)), "a scaler taken back": await scaler.inverseTransform(await scaler.transform(said)), "two joined": pw.datasets.stack([said.take([0, 1]), said.take([2, 3])]) };
   const changed = { "after SNV": pw.preprocess(said, [pw.snv()]), "after SNV of some channels": pw.preprocess(pw.preprocess(said, [pw.snv()]), [pw.selectFeatures({ features: [1, 2, 5] })]), "some of the samples of it": pw.preprocess(said, [pw.snv()]).take([0, 1]), "by fitted steps": await fitted(pw.minMaxScale()), "what they were fitted on": (await pw.fitSteps([pw.minMaxScale()], said)).transformed, "centred by group": await centre.transform(said), "a report on it": (await pw.normalizationReport([pw.snv()], said)).transformed, "joined with the others": pw.datasets.stack([pw.preprocess(said, [pw.snv()]).take([0, 1]), said.take([2, 3])]) };
+  // The same after the functions that are no steps, and after those that only move or fill what was measured.
+  const pair = small(6, 9, { X: said.X.map((v, k) => 1.1 * v + 0.05 * Math.sin(k)) });
+  const wavy = new pw.Dataset({ ...said, X: said.X.map((v, k) => v + Math.sin(k)) });
+  const design = await pw.loadingSpaceStandardization({ numComponents: 1, polynomialOrder: 1 }).fit(wavy, { sampleIds: ["a", "b", "c", "a", "b", "c"], temperature: [20, 20, 20, 30, 30, 30] });
+  Object.assign(kept, { "on another axis": pw.interpolateAxis(said, { commonXAxis: [110, 125, 140] }), "gaps filled by an imputer": await (await pw.fittedImputer().fit(gappy)).transform(gappy) });
+  Object.assign(changed, {
+    "less a reference": pw.subtractReference(said, 0.5), "over a reference": pw.divideByReference(said, 2), "times a factor": pw.scaleByFactor(said, 1000), "plus an offset": pw.addOffset(said, -3),
+    "by a transfer": await (await pw.directStandardization().fit({ primary: pair, secondary: said })).transform(said), "at another temperature": (await design.standardize(wavy, { temperature: 25 })).data,
+    "registered": await (await pw.spectralRegistration({ maxShift: 1 }).fit(wavy)).transform(wavy),
+    "by a function of one's own": pw.metadataFunction({ func: (d) => ({ X: d.X.map((v) => 2 * v), rows: d.rows, cols: d.cols }) }).fit(said).transform(said), "by one that is checked": pw.checkMetadataFunction("scaleByFactor", said, { metadata: { factor: 2 } }),
+  });
   const labelled = async (list) => Promise.all(Object.entries(list).map(async ([what, d]) => `${what}: ${await label(d)}`));
   is("the unit of the files is that of their values, not of what preprocessing made of them", [await labelled(kept), await labelled(changed)], [Object.keys(kept).map((what) => `${what}: Absorbance`), Object.keys(changed).map((what) => `${what}: Preprocessed signal`)]);
 }
@@ -360,8 +372,17 @@ console.log("\nplots.spectra(): colours\n");
   const gaps = (rows) => small(rows, 5, { X: Float64Array.from({ length: rows * 5 }, (_, k) => (k === 1 || k >= 5 * (rows - 1) ? NaN : k)) });
   const [few, many] = [await spectra(gaps(4)), await spectra(gaps(5), { maxLines: 3 })];
   sound("spectra without a value", many);
-  is("a spectrum without a value has no line, and the note says so beside those with gaps", [few.note, many.note], ["1 spectrum has gaps, where its line breaks. 1 spectrum has no value at all, and no line.", "3 of 5 spectra are drawn, evenly spread; the table has all. maxLines draws up to 1000. 1 spectrum has gaps, where its line breaks. 1 spectrum has no value at all, and no line. Where one has a gap, the mean of all has one too."]);
-  is("... and where no mean is left there is none in the legend", [marksOf(many, "band").length, many.legend], [0, []]);
+  is("a spectrum without a value has no line, and the note says so beside those with gaps", [few.note, many.note], ["1 spectrum has gaps, where its line breaks. 1 spectrum has no value at all, and no line.", "3 of 5 spectra are drawn, evenly spread; the table has all. maxLines draws up to 1000. 1 spectrum has gaps, where its line breaks. 1 spectrum has no value at all, and no line or part in the mean. Where one has a gap, the mean of all has one too."]);
+  // Rows 0, 5, 10, 15 and k = 1 a gap: the mean of the four with values, and none where the first has its gap.
+  const [middle] = marksOf(many, "lines").slice(-1);
+  is("... which takes nothing from the mean of the others", [Array.from(middle.y, String), column(many.tables[1], "N"), rowOf(many.tables[1], 1).map((v) => +v.toFixed(12)).map(String), many.legend.map(({ label }) => label)], [["7.5", "NaN", "9.5", "10.5", "11.5"], [4, 4], ["6.454972243679", "NaN", ...Array(3).fill("6.454972243679")], ["Mean of 4", "± 1 SD of 4"]]);
+  const grouped = await spectra(gaps(5), { summary: "mean", colorBy: ["a", "a", "b", "b", "b"] });
+  sound("a group with a spectrum without a value", grouped);
+  is("... nor from the mean of its group", [Array.from(grouped.tables[0].matrix.values, String).slice(5), column(grouped.tables[0], "N"), grouped.note, (await spectra(gaps(5), { summary: "mean" })).says.slice(0, 29)], [["12.5", "13.5", "14.5", "15.5", "16.5"], [2, 2], "1 spectrum has gaps; where one has, the mean of its group has one too. 1 spectrum has no value at all, and no part in the mean.", "The mean of 4 of 5 spectra, w"]);
+  const nowhere = await spectra(small(5, 5, { X: Float64Array.from({ length: 25 }, (_, k) => (k % 6 ? k : NaN)) }), { maxLines: 3 });
+  is("where no mean is left there is none in the legend, and the note says so", [marksOf(nowhere, "band").length, nowhere.legend, nowhere.note.endsWith("so there is no mean of all.")], [0, [], true]);
+  const none = await spectra(small(5, 5, { X: new Float64Array(25).fill(NaN) }), { maxLines: 3, summary: "mean" });
+  is("a mean of no spectrum has no value and no deviation", [column(none.tables[0], "N"), [0, 1].flatMap((k) => Array.from(none.tables[k].matrix.values)).every(Number.isNaN)], [[0], true]);
 }
 
 console.log("\nplots.spectra(): more spectra than can be told apart\n");
@@ -594,6 +615,12 @@ console.log("\nplots.scores(): limits and ellipses of a PCA of the beers, agains
 
 console.log("\nplots.scores(): every model that has scores\n");
 {
+  const fit = await pw.pca({ numComponents: 2 }).fit(cal);
+  const one = await scores(fit, cal, { colorBy: cal.ids.map((_, i) => (i < 2 ? "tiny" : "large")), ellipse: "group" });
+  is("where one group alone has an ellipse, the legend says whose it is", [labels(one), one.note], [["tiny", "large", "95 % ellipse of large"], "tiny has fewer than three samples, and no ellipse."]);
+  is("... and of all samples it is theirs", labels(await scores(fit, cal, { ellipse: "group" })), ["95 % ellipse of the samples"]);
+}
+{
   const classes = new pw.Dataset({ ...beer, classes: Array.from(beer.y, (v) => (v < 11 ? "light" : "strong")), className: "Kind" });
   const own = classes.role("calibration");
   const fit = (...steps) => pw.pipeline(...steps).fit(own);
@@ -653,7 +680,7 @@ console.log("\nplots.scores(): groups, names and many samples\n");
   const named = await scores({ ...holding(cloud), ...study }, small(74, 2));
   sound("samples far outside", named);
   is("of 14 samples outside the names of the 12 farthest are written", [named.info.numOutside, marksOf(named, "points")[0].labels.filter(Boolean)], [14, Array.from({ length: 12 }, (_, i) => `s${i + 63}`)]);
-  check("... what the model said of the samples is in the note, and those outside in the sentence", named.note === "One sample had gaps. The names of the 12 farthest of the 14 samples outside are written; the table has all." && /; 14 are outside the 95 % limit: .* and 9 more\.$/.test(named.says), [named.note, named.says].join(" | "));
+  check("... what the model said of the samples is in the note, and those outside in the sentence", named.note === "One sample had gaps. The names of the 12 farthest of the 14 samples outside are written, as far as there is room; the table has all." && /; 14 are outside the 95 % limit: .* and 9 more\.$/.test(named.says), [named.note, named.says].join(" | "));
   const count = 25000;
   const many = await scores(holding(Array.from({ length: count }, (_, i) => [Math.sin(i), Math.cos(1.3 * i)])), { colorBy: Array.from({ length: count }, (_, i) => (i < 5 ? "few" : "many")) });
   sound("25,000 samples", many);
@@ -893,12 +920,12 @@ console.log("\nplots.predicted(): what may predict\n");
     const classes = new pw.Dataset({ ...cal, classes: cal.ids.map((_, i) => "ab"[i % 2]) });
     const found = await model.predict(cal);
     const refusals = {
-      "samples tested more than once": [twice, new RegExp(`tested ${twice.testCounts.filter((count) => count > 1).length} samples more than once.*cv\\.splitPredictions\\[0\\] with cal\\.take\\(cv\\.splits\\[0\\]\\.testIndices\\)`)],
+      "samples tested more than once": [twice, new RegExp(`tested ${twice.testCounts.filter((count) => count > 1).length} samples more than once.*\\{ "cross-validation": cv\\.splitPredictions\\[0\\] \\} with cal\\.take\\(cv\\.splits\\[0\\]\\.testIndices\\)`)],
       "a search": [search, /result of a search: give its bestCV, .*bestEstimator/],
       "the errors of a model": [await pw.evaluate(cal, found), /errors that evaluate\(\) gives/],
       "values without ids": [{ values: found.values }, /have no ids/],
       "classes": [await pw.crossValidate(pw.pipeline(pw.snv(), pw.plsda({ components: 2 })), classes, { folds: 5 }), /this cross-validation predicts classes/],
-      "some of the samples": [twice.splitPredictions[0], /There are no predictions for .*as in cal\.take\(rows\), or a list with null/],
+      "some of the samples": [twice.splitPredictions[0], /There are no predictions for .*as in cal\.take\(rows\), or a list with null for the others; predictions of samples that were left out by that name, as in \{ "cross-validation": predictions \}/],
     };
     const missed = [];
     for (const [what, [source, said]] of Object.entries(refusals)) {
@@ -906,10 +933,24 @@ console.log("\nplots.predicted(): what may predict\n");
       if (!said.test(alone) || /The set/.test(alone) || !said.test(among) || !/The set "second": /.test(among)) missed.push(`${what}: ${alone} | ${among}`);
     }
     is(`${Object.keys(refusals).length} results that are no predictions of these samples: each refusal says what to give, and of which set`, missed, []);
-    is("... which then has a figure", (await Promise.all([predicted(search.bestCV, cal), predicted(search.bestEstimator, cal), predicted(twice.splitPredictions[0], cal.take(twice.splits[0].testIndices))])).map(({ info }) => info.metrics.map(({ metric, n }) => `${metric} ${n}`).join()), ["RMSECV 40", "RMSEC 40", `RMSEC ${twice.splits[0].testIndices.length}`]);
+    is("... which then has a figure", (await Promise.all([predicted(search.bestCV, cal), predicted(search.bestEstimator, cal), predicted({ "cross-validation": twice.splitPredictions[0] }, cal.take(twice.splits[0].testIndices))])).map(({ info }) => info.metrics.map(({ metric, n }) => `${metric} ${n}`).join()), ["RMSECV 40", "RMSEC 40", `RMSECV ${twice.splits[0].testIndices.length}`]);
     const weighted = await pw.crossValidate(template, cal, { folds: 10, weights: cal.ids.map((_, i) => 1 + (i % 3)) });
     const [plain, noted] = [await predicted(cv, cal), await predicted(weighted, cal)];
     is("where a cross-validation has weights, the note says that its own error is another", [plain.note, noted.info.metrics[0].rmse === plain.info.metrics[0].rmse, noted.note], [undefined, true, `The cross-validation itself gives an RMSE of ${weighted.rmse.toPrecision(3)} % Plato, with its weights or for other reference values; here every sample counts once.`]);
+    const other = await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 2 })), cal, { folds: 10, weights: cal.ids.map((_, i) => 1 + (i % 3)) });
+    is("... and of two of them, which has which", (await predicted({ "PLS 4": weighted, "PLS 2": other }, cal)).note, `The cross-validations themselves give an RMSE of ${weighted.rmse.toPrecision(3)} % Plato (PLS 4) and ${other.rmse.toPrecision(3)} % Plato (PLS 2), with their weights or for other reference values; here every sample counts once.`);
+    // Who is missing, and where: a sample that another set shows is not left out of the figure.
+    const inNote = async (sources, d = beer) => {
+      const { note, info } = await predicted(sources, d);
+      return [note, info.numLeftOut];
+    };
+    const twenty = "20 samples without a reference value or a prediction are left out.";
+    is("a sample that one set has no prediction for and another shows is not left out: the note names the set", await inNote({ calibration: model, "cross-validation": cv, test: model }), ["The sets calibration and test have the samples of their names alone. The set cross-validation has no prediction for 20 of the samples shown.", 0]);
+    is("samples that no set shows are counted once", await inNote({ "PLS 4": cv, "PLS 2": await pw.crossValidate(pw.pipeline(pw.snv(), pw.pls({ components: 2 })), cal, { folds: 10 }) }), [twenty, 20]);
+    const known = Array.from((await model.predict(beer)).values);
+    const partly = known.map((v, i) => (beer.roles[i] === "test" ? null : v));
+    is("a part of a set without any prediction is named too, or said once where no set has it", [await inNote({ A: partly, B: model }), await inNote({ A: partly, B: partly })], [["The set A, test has no prediction for 20 of the samples shown.", 0], ["The 20 test samples have no reference values or no predictions, and are not shown.", 0]]);
+    is("sets by name with two datasets: the refusal says that they go with one", await refusal(() => predicted({ A: model, B: model }, cal, test)).then((text) => [/Sets that are given by name are compared on one dataset, and plots\.predicted\(\) got two/.test(text), /made before/.test(text), text.endsWith("(patworks:plot:NoModel)")]), [true, false, true]);
     const corrected = async (options) => (await predicted(await pw.biasCorrected(model, options).fit(test), test)).subtitle;
     is("a corrected model says so", [await corrected({ useSlope: false }), await corrected({})], ["PLS  ·  4 LV  ·  SNV  ·  bias corrected  ·  beer (test, n = 20)", "PLS  ·  4 LV  ·  SNV  ·  slope and bias corrected  ·  beer (test, n = 20)"]);
   }
@@ -1060,6 +1101,12 @@ await called("plots.predicted(): the arguments of a call", (d) => pw.plots.predi
   const [first, later] = [await without("no such file", both), await both(pw)];
   check("a change right after the first call, while plots.js is still loading, does not reach its figure", first[0] === first[1]);
   check("... nor right after a later one", later[0] === later[1]);
+}
+
+{
+  // What runs the examples of the Library sees the figures that the script cell would draw.
+  const { figures, error } = await run(pw, "const f = await pw.plots.spectra(cal); plot(f, f); plot([f]);", { cal });
+  is("plot(a, b) shows both figures to the check of the examples, as in the script cell", [figures.length, error, (await run(pw, "plot();", {})).error?.name], [3, null, "TypeError"]);
 }
 
 finish("plots.js and the form of its figures passed.");

@@ -6168,7 +6168,7 @@ class FittedTransfer {
     } catch (error) {
       throw transferError(error, "TRANSFORM_FAILED");
     }
-    return new Dataset({ ...dataset, X });
+    return new Dataset({ ...dataset, X, source: sourceAfter(dataset, [{ op: this.method }]) });
   }
 
   /** The map as a dense matrix: transform(X) = X T + bias, T row-major (cols x cols). */
@@ -6383,7 +6383,7 @@ function referenceHelper(name, key, operation, check) {
     check?.(reference);
     const out = new Float64Array(rows * cols);
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) out[i * cols + j] = operation(X[i * cols + j], reference.at(i, j));
-    return input instanceof Dataset ? new Dataset({ ...input, X: out }) : { ...input, X: out };
+    return input instanceof Dataset ? new Dataset({ ...input, X: out, source: sourceAfter(input, [{ op: name }]) }) : { ...input, X: out };
   };
 }
 
@@ -6564,10 +6564,10 @@ function spectraOf(input, what) {
 /** A list of rows of a row-major block (a typed array or a list). */
 const rowList = (X, rows, cols) => Array.from({ length: rows }, (_, i) => Array.from(X.slice(i * cols, (i + 1) * cols)));
 
-/** A result like its input: a Dataset (same rows, `axis`) or { X, rows, cols }. */
-function likeInput(source, X, cols, axis) {
-  if (source.dataset) return new Dataset({ ...source.dataset, X, axis: axis ?? source.dataset.axis });
-  return { X, rows: source.rows, cols, ...(axis ? { axis } : {}) };
+/** What `op` made of its input, and like it: a Dataset (same rows and axis) or { X, rows, cols }. */
+function likeInput(source, X, cols, op) {
+  if (source.dataset) return new Dataset({ ...source.dataset, X, source: sourceAfter(source.dataset, [{ op }]) });
+  return { X, rows: source.rows, cols };
 }
 
 /** Labels (strings or numbers, one per row) as 0-based codes in order of first appearance, or sorted (`sorted`). */
@@ -6804,7 +6804,7 @@ class FittedLss {
     if (!s.X.every(Number.isFinite)) throw adaptationFail("MATLAB:validators:mustBeFinite", "transform(): the spectra must be finite.");
     const out = adaptationCall(() => handle.transform(s.X, s.rows, t), "TRANSFORM_FAILED");
     try {
-      return { data: likeInput(s, Float64Array.from(out.X), s.cols), warnings: Array.from(out.warnings) };
+      return { data: likeInput(s, Float64Array.from(out.X), s.cols, "LoadingSpaceStandardization"), warnings: Array.from(out.warnings) };
     } finally {
       out.free();
     }
@@ -6929,7 +6929,7 @@ class FittedRegistration {
     checkRegisteredAxis(this, dataset, strict ? "transform()" : "register()");
     const out = adaptationCall(() => (this.anchorNames ? handle.register(dataset.X, dataset.rows, strict) : handle.register(dataset.X, dataset.rows)), "TRANSFORM_FAILED");
     try {
-      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X) }), details: JSON.parse(out.json) };
+      return { data: new Dataset({ ...dataset, axis: Float64Array.from(this.outputAxis), X: Float64Array.from(out.X), source: sourceAfter(dataset, [{ op: this.anchorNames ? "PiecewiseSpectralRegistration" : "SpectralRegistration" }]) }), details: JSON.parse(out.json) };
     } finally {
       out.free();
     }
@@ -7215,7 +7215,7 @@ class FittedMetadataFunction {
     const result = applyMetadataFunction(this.#config, this.metadataFields, metadataInput(s), metadata);
     const out = metadataOutput(result);
     if (!out) return result;
-    if (s.dataset && out.rows === s.rows && out.cols === s.cols) return new Dataset({ ...s.dataset, X: Float64Array.from(out.X) });
+    if (s.dataset && out.rows === s.rows && out.cols === s.cols) return likeInput(s, Float64Array.from(out.X), s.cols, "MetadataFunctionTransformer");
     return { X: Float64Array.from(out.X), rows: out.rows, cols: out.cols };
   }
 
@@ -7258,7 +7258,7 @@ export function checkMetadataFunction(func, input, { metadata = {}, preserveFeat
   }
   if (out.rows !== s.rows) throw adaptationFail("patworks:adaptation:OutputContract", "The function must preserve the input sample count.");
   if (preserveFeatures && out.cols !== s.cols) throw adaptationFail("patworks:adaptation:OutputContract", "The function must preserve the input feature count.");
-  if (s.dataset && out.cols === s.cols) return new Dataset({ ...s.dataset, X: Float64Array.from(out.X) });
+  if (s.dataset && out.cols === s.cols) return likeInput(s, Float64Array.from(out.X), s.cols, "MetadataFunctionTransformer");
   return { X: Float64Array.from(out.X), rows: out.rows, cols: out.cols };
 }
 
